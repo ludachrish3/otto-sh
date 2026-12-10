@@ -1396,7 +1396,7 @@ def _main(monkeypatch: pytest.MonkeyPatch, repo: Path, *args: str) -> int:
 
 _SCOPE_FIELDS = [
     "quick", "guards", "packages", "files", "paths", "special", "special_tip", "bed",
-    "unknown", "full_commit", "bed_modules",
+    "unknown", "full_commit", "bed_modules", "api_docs",
 ]  # fmt: skip
 
 
@@ -2668,7 +2668,8 @@ def test_goal_classification_lives_in_the_oracle():
         "chaos-embedded",
     ]
     assert gs.LIVE_GOALS == gs.RANGE_TARGETS == ["check-breaking"]
-    assert gs.STAMPED_GOALS == gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.BED_GOALS
+    assert gs.DOCS_GOALS == ["docs"]
+    assert gs.STAMPED_GOALS == gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.DOCS_GOALS + gs.BED_GOALS
     assert gs.goals("make check-breaking RANGE=a..b") == ["check-breaking"]
     assert gs.is_live("make check-breaking RANGE=a..b")
     assert gs.lane_key("make check-breaking RANGE=a..b") == "make check-breaking"
@@ -3207,3 +3208,144 @@ def test_the_host_record_flag_runs_the_lane_only_for_a_diff_reaching_an_input(
     args = argparse.Namespace(repo=Path(), base="b", tip="t")
     assert gs._eligible_verb(args, None, "--host-record-eligible", gs.host_record_reach) == 0
     assert capsys.readouterr().out == f"run={'true' if eligible else 'false'}\n"
+
+
+# -- #1928: a src file the API reference renders is a docs change in both columns --------
+
+_API_PAGE = "docs/api/internals/host/x.rst"
+_DOCUMENTED = "src/otto/host/documented.py"
+_UNDOCUMENTED = "src/otto/host/undocumented.py"
+_DOCSTRING_ONLY = {
+    ("base", _DOCUMENTED): '"""Old summary."""\n',
+    ("head", _DOCUMENTED): '"""New summary, see :func:`otto.host.elsewhere.f`."""\n',
+    ("base", _UNDOCUMENTED): '"""Old summary."""\n',
+    ("head", _UNDOCUMENTED): '"""New summary, see :func:`otto.host.elsewhere.f`."""\n',
+    ("head", _API_PAGE): "Host internals\n==============\n\n.. automodule:: otto.host.documented\n",
+}
+
+
+def _api_scope(path: str) -> "gs.Scope":
+    """Classify a docstring-only change to *path* against the real tree plus the fixtures."""
+    real = _at_head("", None)
+
+    def read(rev: str, p: str) -> "str | None":
+        return _DOCSTRING_ONLY[(rev, p)] if (rev, p) in _DOCSTRING_ONLY else real(rev, p)
+
+    head = _head_paths() | {_DOCUMENTED, _UNDOCUMENTED, _API_PAGE}
+    return gs.classify([gs.Change(path, "M")], read, "base", "head", head)
+
+
+def test_api_rendered_maps_each_autodoc_target_to_its_defining_file():
+    page = "docs/api/a.md"
+    text = (
+        ".. automodule:: otto.alpha\n"
+        "   .. autoclass:: otto.beta.Gamma\n"
+        ".. autofunction:: otto.pkg.helper\n"
+        "```{automodule} otto.delta\n```\n"
+        ".. automodule:: otto.gone\n"
+        ".. autodata:: otto.epsilon.VALUE\n"
+    )
+    paths = {
+        page,
+        "docs/guide.md",  # not an API page: never read
+        "src/otto/alpha.py",
+        "src/otto/beta.py",
+        "src/otto/pkg/__init__.py",
+        "src/otto/delta.py",
+        "src/otto/epsilon.py",
+        "src/otto/unrendered.py",
+    }
+    seen = []
+
+    def read(rev, path):
+        seen.append(path)
+        return text if path == page else ".. automodule:: otto.unrendered\n"
+
+    assert gs.api_rendered(read, "head", paths) == {
+        "src/otto/alpha.py",
+        "src/otto/beta.py",
+        "src/otto/pkg/__init__.py",
+        "src/otto/delta.py",
+        "src/otto/epsilon.py",
+    }
+    assert seen == [page], "only the API reference's pages are read"
+
+
+@pytest.mark.parametrize(("path", "rendered"), [(_DOCUMENTED, True), (_UNDOCUMENTED, False)])
+def test_a_docstring_change_runs_make_docs_in_both_columns_only_when_the_api_renders_it(
+    path, rendered
+):
+    """One decision (`api_reach`) drives the commit column and the tip alike."""
+    scope = _api_scope(path)
+    assert scope.classes == [gs.SRC_LEAF]
+    assert scope.api_docs == ([path] if rendered else [])
+    assert gs.api_reach(scope) is rendered
+    commit = gs.commands(scope, tip=False, base="origin/main")
+    tip = gs.commands(scope, **TIP)
+    assert ("make docs" in commit) is rendered
+    assert ("make docs" in tip) is rendered
+    undocumented = gs.commands(_api_scope(_UNDOCUMENTED), tip=False, base="origin/main")
+
+    def same(lines: "list[str]", module: str) -> "list[str]":
+        return [line.replace(module, "<module>") for line in lines if line != "make docs"]
+
+    assert same(commit, path) == same(undocumented, _UNDOCUMENTED), "only the docs line differs"
+    without = [line for line in tip if line != "make docs"]
+    assert without == [
+        "make check-breaking",
+        "make check-vocabulary",
+        "make check-python",
+        "make collect-check",
+        "make coverage-bed",
+        "make conformance-bed",
+        "make docs-captures-check",
+    ], "the docs lane is the only line the API decision adds"
+    if rendered:
+        assert tip.index("make docs") == tip.index("make collect-check") + 1, (
+            "after the static goals, before the first bed goal"
+        )
+
+
+def test_the_tip_stamps_the_docs_lane_and_never_leases_for_it():
+    scope = _api_scope(_DOCUMENTED)
+    docs = [line for line in gs.commands(scope, **TIP) if line == "make docs"]
+    assert docs == ["make docs"]
+    assert gs.goals("make docs") == gs.DOCS_GOALS
+    assert not gs.is_live("make docs")
+    assert not gs.is_bed("make docs")
+    assert "docs" in gs.STAMPED_GOALS
+    assert "docs" not in gs.COMMIT_ONLY_GOALS
+
+
+def test_a_docs_page_change_keeps_its_build_in_the_commit_column_only():
+    """The `docs` class is unchanged: the tip leaves its build to the pull request's CI."""
+    scope = _scope([gs.Change("docs/a.md", "M")], {("head", "docs/a.md"): "x\n"})
+    assert not gs.api_reach(scope)
+    assert "make docs" in gs.commands(scope, tip=False, base="origin/main")
+    assert "make docs" not in gs.commands(scope, **TIP)
+
+
+def test_a_deleted_module_its_page_still_renders_runs_the_docs_build():
+    files = {("head", _API_PAGE): ".. automodule:: otto.host.documented\n"}
+    scope = _scope([gs.Change(_DOCUMENTED, "D")], files)
+    assert scope.api_docs == [_DOCUMENTED]
+
+
+def test_the_real_reference_renders_the_modules_whose_docstrings_failed_ci():
+    """#1919 (docker_host) and #1927 (gcovformat) changed only docstrings in these files."""
+    head = _head_paths()
+    rendered = gs.api_rendered(_at_head("", None), "head", head)
+    assert {"src/otto/host/docker_host.py", "src/otto/host/gcovformat.py"} <= rendered
+    assert all(p.startswith("src/otto/") and p in head for p in rendered)
+
+
+def test_every_autodoc_directive_is_on_an_api_page():
+    """`api_rendered` reads only API_PAGES: a directive elsewhere would go unseen."""
+    pages = [p for p in _tracked("docs") if p.endswith((".rst", ".md"))]
+    outside = [
+        p
+        for p in pages
+        if not p.startswith(gs.API_PAGES)
+        and gs._AUTODOC.search((CHECKOUT_ROOT / p).read_text(encoding="utf-8"))
+    ]
+    assert not outside, f"autodoc directives outside {gs.API_PAGES}: {outside}"

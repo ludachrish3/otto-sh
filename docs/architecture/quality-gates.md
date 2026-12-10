@@ -352,7 +352,8 @@ The landing runs the other half. **The bed lanes are local, and the
 names for the tip (see
 [Gating a branch before it lands](../contributing.md#gating-a-branch-before-it-lands)):
 `make check-vocabulary` for every diff, `make check-python` and `make
-collect-check` for a diff that touches Python,
+collect-check` for a diff that touches Python, `make docs` for a diff that
+changes a `src/otto/` file the API reference renders,
 `make coverage-bed` (the bed half of `make coverage`'s selection) for every
 `BED_REACH` tip, and the diff's bed lanes. It records each as a stamp under the
 clone's common git dir, keyed by the committed tree (`HEAD^{tree}`), and posts
