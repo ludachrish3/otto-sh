@@ -571,7 +571,7 @@ class HostSpec(OttoModel):
     interfaces: Annotated[dict[str, InterfaceSpec], Convert(_value_only(_to_interfaces))] = Field(
         default_factory=dict
     )
-    log: LogMode | None = None
+    log: LogMode = LogMode.DEFAULT
     telnet_options: Annotated[TelnetOptionsSpec, Convert(_value_only(_to_runtime))] = (
         TelnetOptionsSpec()
     )

@@ -745,8 +745,8 @@ class ShellCommand:
     cumulative budget.
     """
 
-    log: "LogMode | None" = None
-    """Per-command logging disposition. ``None`` inherits the run-level ``log`` value."""
+    log: LogMode = LogMode.DEFAULT
+    """Per-command logging disposition. ``DEFAULT`` inherits the run-level ``log`` value."""
 
     parse: Any = None
     """Per-command parse spec. ``None`` takes the call's ``parse``."""
@@ -805,10 +805,10 @@ def _normalize_expects(
     return pairs
 
 
-def command_log_mode(own: "LogMode | None", call: "LogMode | None" = None) -> "LogMode | None":
+def command_log_mode(own: "LogMode", call: LogMode = LogMode.DEFAULT) -> "LogMode":
     """Return the mode a command sets: its own when it sets one, else the call's.
 
-    ``None`` when neither sets one: the command inherits the host's standing
+    ``DEFAULT`` when neither sets one: the command inherits the host's standing
     mode and, past that, the run's default, which the host's
     ``_effective_log`` folds in at the emit seam, never here. A ``NEVER`` on
     the call is never loosened by the command's own mode
@@ -839,11 +839,11 @@ def _announce_dry_send(
 
 def decline_command(
     cmd: str,
-    mode: LogMode | None,
+    mode: LogMode,
     *,
     host_name: str,
     log_command: "Callable[[str, LogMode], None]",
-    fold: "Callable[[LogMode | None], LogMode]",
+    fold: "Callable[[LogMode], LogMode]",
 ) -> CommandResult:
     """Announce *cmd* a dry run will not send, and return the one decline every entry returns.
 
@@ -863,7 +863,7 @@ def _resolve_command(
     item: "str | ShellCommand",
     default_expects: "Expect | list[Expect] | None",
     default_timeout: float | None,
-    default_log: LogMode | None = None,
+    default_log: LogMode = LogMode.DEFAULT,
     default_parse: Any = None,
 ) -> ShellCommand:
     """Coerce ``item`` to a ``ShellCommand`` whose ``None`` fields inherit from defaults.
@@ -917,7 +917,7 @@ class _PreparedCommand:
     cmd: str
     expects: "list[Expect | CredentialExpect] | None"
     timeout: float | None
-    log: LogMode | None
+    log: LogMode
     """:func:`command_log_mode` of the command's own mode and the call's, decided once."""
     reads_credential_fd: bool = False
     """The elevation's :attr:`ElevatedCommand.reads_credential_fd`; ``False`` unelevated."""
@@ -1070,8 +1070,8 @@ class Host(Protocol):
     implement the family-specific hooks.
     """
 
-    log: LogMode | None
-    """Standing per-host logging disposition; ``None`` inherits the run's default.
+    log: LogMode
+    """Standing per-host logging disposition; ``DEFAULT`` inherits the run's default.
     Resolved with the per-command mode by ``BaseHost._effective_log`` at the
     emit seam."""
 
@@ -1189,7 +1189,7 @@ class Host(Protocol):
         *,
         expects: Expect | list[Expect] | None = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
         sudo: bool = False,
         user: str | None = None,
         terminal: bool | None = None,
@@ -1267,7 +1267,7 @@ class Host(Protocol):
         *,
         expects: Expect | list[Expect] | None = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
         sudo: bool = False,
         user: str | None = None,
         terminal: bool | None = None,
@@ -1337,7 +1337,7 @@ class Host(Protocol):
         *,
         user: str | None = None,
         terminal: bool | None = None,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
     ) -> "AwaitableContext[HostSession]":
         """Open a named auxiliary session on this host.
 
@@ -1372,7 +1372,7 @@ class Host(Protocol):
         self,
         text: str | SecretStr,
         *,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
     ) -> None:
         """Send raw text to the host's persistent session without waiting for a response.
 
@@ -1388,7 +1388,7 @@ class Host(Protocol):
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
     ) -> str:
         """Wait for *pattern* to appear in the host's session output.
 
@@ -1988,8 +1988,8 @@ class BaseHost(ABC):
     name: str = ""
     """Human-readable name; a family fills an empty name in ``__post_init__``."""
 
-    log: LogMode | None = field(default=None, repr=False)
-    """Standing per-host logging disposition. ``None`` (the default) inherits the
+    log: LogMode = field(default=LogMode.DEFAULT, repr=False)
+    """Standing per-host logging disposition. ``DEFAULT`` (the default) inherits the
     run's (:func:`~otto.host.host.run_default_log_mode`); ``NORMAL`` shows this host's command
     I/O on the console, ``QUIET`` keeps it in ``verbose.log`` but off the
     console, ``NEVER`` redacts it everywhere (warnings/errors are unaffected).
@@ -2188,7 +2188,7 @@ class BaseHost(ABC):
     ####################
 
     # Spec: docs/superpowers/specs/2026-08-15-dry-run-contract-design.md, section 4.
-    def _dry_run_result(self, cmd: str, log: LogMode | None = None) -> CommandResult:
+    def _dry_run_result(self, cmd: str, log: LogMode = LogMode.DEFAULT) -> CommandResult:
         """Announce *cmd* and return a decline that cannot be read as its answer.
 
         The returned :class:`~otto.result.NotRunResult` is ``Status.NotRun``
@@ -2697,7 +2697,7 @@ class BaseHost(ABC):
         *,
         expects: Expect | list[Expect] | None = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
         sudo: bool = False,
         user: str | None = None,
         terminal: bool | None = None,
@@ -2837,7 +2837,7 @@ class BaseHost(ABC):
         *,
         expects: Expect | list[Expect] | None,
         timeout: float,
-        log: LogMode | None,
+        log: LogMode,
         sudo: bool,
         user: str | None,
         terminal: bool | None = None,
@@ -2937,7 +2937,7 @@ class BaseHost(ABC):
         prepared = [self._apply_sudo(sc) if sudo else _prepared(sc) for sc in resolved]
         return await _run_cmds_with_budget(_run_pc, prepared, timeout)
 
-    def _session_fold(self) -> "Callable[[LogMode | None], LogMode]":
+    def _session_fold(self) -> "Callable[[LogMode], LogMode]":
         """Return the fold this family's sessions use: how a session's mode takes the host's.
 
         The one decision for every session this host builds or declines: the
@@ -2951,7 +2951,7 @@ class BaseHost(ABC):
         """
         return self._effective_log
 
-    def _effective_log(self, log: LogMode | None) -> LogMode:
+    def _effective_log(self, log: LogMode) -> LogMode:
         """Return the mode a command logs under: the per-command *log* over this host's own.
 
         The one place a host resolves a command's mode
@@ -2973,7 +2973,7 @@ class BaseHost(ABC):
         cmd: str,
         timeout: float,
         expects: list[Expect | CredentialExpect] | None = None,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
         user: "str | None" = None,
         terminal: bool | None = None,
         exec_escapes: bool = False,
@@ -3088,7 +3088,7 @@ class BaseHost(ABC):
             float,
             Opt(help="Seconds before the command is abandoned; use inf for unbounded.", min=0.0),
         ] = DEFAULT_COMMAND_TIMEOUT,
-        log: Annotated[LogMode | None, Exclude] = None,
+        log: Annotated[LogMode, Exclude] = LogMode.DEFAULT,
         sudo: bool = False,
         user: Annotated[
             str | None,
@@ -3194,7 +3194,7 @@ class BaseHost(ABC):
         *,
         expects: Expect | list[Expect] | None = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
         sudo: bool = False,
         user: str | None = None,
         parse: Any = None,
@@ -3250,7 +3250,7 @@ class BaseHost(ABC):
         *,
         timeout: float,
         user: str | None = None,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
         on_typed: "Callable[[], None] | None" = None,
     ) -> "asyncio.Task[CommandResult]":
         """Start *cmd* as :meth:`exec` does; return its task once the command has been typed.
@@ -3301,7 +3301,7 @@ class BaseHost(ABC):
         *,
         expects: Expect | list[Expect] | None,
         timeout: float,
-        log: LogMode | None,
+        log: LogMode,
         sudo: bool,
         user: str | None,
         terminal: bool | None = None,
@@ -3525,7 +3525,7 @@ class BaseHost(ABC):
         self,
         cmd: str,
         timeout: float,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
         user: str | None = None,
         *,
         expects: "list[Expect | CredentialExpect] | None" = None,
@@ -3614,7 +3614,7 @@ class BaseHost(ABC):
         *,
         cmd: str,
         timeout: float,
-        log: LogMode | None,
+        log: LogMode,
         user: str | None,
         expects: "list[Expect | CredentialExpect] | None",
         exec_input: "ExecInput | None",
@@ -3651,7 +3651,7 @@ class BaseHost(ABC):
         *,
         cmd: str,
         timeout: float,
-        log: LogMode | None,
+        log: LogMode,
         user: str | None,
         expects: "list[Expect | CredentialExpect] | None",
         exec_input: "ExecInput | None",
@@ -3716,7 +3716,7 @@ class BaseHost(ABC):
         *,
         user: str | None = None,
         terminal: bool | None = None,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
     ) -> "AwaitableContext[HostSession]":
         """Open a named persistent shell session.
 
@@ -3857,7 +3857,7 @@ class BaseHost(ABC):
         self,
         text: str | SecretStr,
         *,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
     ) -> None:
         """Send raw text to the host's persistent session.
 
@@ -3881,7 +3881,7 @@ class BaseHost(ABC):
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
     ) -> str:
         """Wait for *pattern* in the session output.
 
@@ -3910,7 +3910,7 @@ class BaseHost(ABC):
         timeout = _validate_timeout(timeout)
         if is_dry_run():
             refuse_declined_match(pattern, self.name, self._log_command)
-        if log is None:
+        if log is LogMode.DEFAULT:
             # The hook's original two-argument call: an override written before
             # `log` existed keeps working wherever no other mode is asked for.
             return await self._expect_one(pattern, timeout)
@@ -3920,7 +3920,7 @@ class BaseHost(ABC):
         self,
         pattern: str | re.Pattern[str],
         timeout: float,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
     ) -> str:
         """Wait for a pattern in the host's session output stream, logging the read under *log*.
 
@@ -5691,7 +5691,7 @@ class ExecOwnOptions(TypedDict, total=False):
     """The keywords :func:`exec_own` forwards; each is :meth:`BaseHost.exec`'s."""
 
     timeout: float
-    log: LogMode | None
+    log: LogMode
     expects: "Expect | list[Expect] | None"
     sudo: bool
     user: str | None
@@ -5702,7 +5702,7 @@ class RunOwnOptions(TypedDict, total=False):
     """The keywords :func:`run_own` forwards; each is :meth:`BaseHost.run`'s."""
 
     timeout: float
-    log: LogMode | None
+    log: LogMode
     expects: "Expect | list[Expect] | None"
     sudo: bool
     user: str | None
@@ -5869,9 +5869,7 @@ def _is_suppressed(host: object | None) -> bool:
     return _EVERY_HOST in suppressed or (host is not None and id(host) in suppressed)
 
 
-async def _with_session_log(
-    opening: "Awaitable[HostSession]", log: LogMode | None
-) -> "HostSession":
+async def _with_session_log(opening: "Awaitable[HostSession]", log: LogMode) -> "HostSession":
     """Await *opening* and give the session it hands back its own mode, *log*.
 
     Here, above every family's ``_open_session`` and its dry-run arm, so one
@@ -5879,7 +5877,7 @@ async def _with_session_log(
     (``HostSession._take_log``).
     """
     session = await opening
-    if log is not None:
+    if log is not LogMode.DEFAULT:
         session._take_log(log)  # noqa: SLF001 — intra-package: the handle open_session returns
     return session
 

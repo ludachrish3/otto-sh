@@ -488,7 +488,7 @@ def _two_sided_sinks():
         log.setLevel(prior_level)
 
 
-def _local(log: "LogMode | None" = LogMode.NORMAL) -> LocalHost:
+def _local(log: "LogMode" = LogMode.NORMAL) -> LocalHost:
     return LocalHost(log=log)
 
 
@@ -647,7 +647,7 @@ class TestDryRunHonoursTheCallersLogMode:
 
 
 def _expected_mode(
-    own: "LogMode | None", call: "LogMode | None", standing: "LogMode | None", default: LogMode
+    own: "LogMode", call: "LogMode", standing: "LogMode", default: LogMode
 ) -> LogMode:
     """This module's own statement of the rule a command's mode resolves by.
 
@@ -658,15 +658,15 @@ def _expected_mode(
     layers = [standing, call, own]
     if LogMode.NEVER in layers:
         return LogMode.NEVER
-    return next((m for m in reversed(layers) if m is not None), default)
+    return next((m for m in reversed(layers) if m is not LogMode.DEFAULT), default)
 
 
-_MODES_OR_UNSET = [None, *LogMode]
-"""Every mode a layer can set, and ``None``: the layer sets none and inherits."""
+_MODES_OR_UNSET = list(LogMode)
+"""Every mode a layer can set, ``DEFAULT`` among them: the layer sets none and inherits."""
 
 
 def _mode_id(prefix: str):
-    return lambda m: f"{prefix}{m.name if m else 'unset'}"
+    return lambda m: f"{prefix}{m.name}"
 
 
 async def _only(results):
@@ -986,14 +986,14 @@ class TestANamedSessionFoldsTheHostsStandingMode:
         assert not any("otto-dry-send" in ln for ln in console.lines())
 
 
-_UNSET_OR = [None, LogMode.NORMAL, LogMode.QUIET, LogMode.NEVER]
+_UNSET_OR = list(LogMode)
 
 
-def _mode_id(mode: "LogMode | None") -> str:
-    return "unset" if mode is None else mode.name
+def _mode_id(mode: "LogMode") -> str:
+    return mode.name
 
 
-def _layers_say(*layers: "LogMode | None", default: LogMode) -> "LogMode | None":
+def _layers_say(*layers: LogMode, default: LogMode) -> "LogMode | None":
     """The precedence #1873 asks for, restated for the oracle: ``None`` is not logged.
 
     ``NEVER`` on any layer, then the innermost layer that sets a mode, then the
@@ -1001,7 +1001,7 @@ def _layers_say(*layers: "LogMode | None", default: LogMode) -> "LogMode | None"
     """
     if LogMode.NEVER in layers:
         return None
-    return next((mode for mode in reversed(layers) if mode is not None), default)
+    return next((mode for mode in reversed(layers) if mode is not LogMode.DEFAULT), default)
 
 
 async def _open_and_drive(host, *, session_mode, call, dry: bool, opened_dry: bool):
@@ -1057,7 +1057,11 @@ class TestANamedSessionCarriesItsOwnMode:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("standing", "session_mode"),
-        [(LogMode.NORMAL, LogMode.QUIET), (LogMode.QUIET, LogMode.NORMAL), (None, LogMode.NEVER)],
+        [
+            (LogMode.NORMAL, LogMode.QUIET),
+            (LogMode.QUIET, LogMode.NORMAL),
+            (LogMode.DEFAULT, LogMode.NEVER),
+        ],
         ids=["quiets-a-normal-host", "opens-up-a-quiet-host", "never"],
     )
     @pytest.mark.parametrize("opened", ["live", "during-a-dry-run"])
@@ -1069,18 +1073,22 @@ class TestANamedSessionCarriesItsOwnMode:
         build, folds = _NAMED_SESSION_FAMILIES[family]
         dry = opened != "live"
         modes = await _open_and_drive(
-            build(standing), session_mode=session_mode, call=None, dry=dry, opened_dry=dry
+            build(standing),
+            session_mode=session_mode,
+            call=LogMode.DEFAULT,
+            dry=dry,
+            opened_dry=dry,
         )
-        host_layer = standing if folds else None
+        host_layer = standing if folds else LogMode.DEFAULT
         default = LogMode.NORMAL if dry else LogMode.QUIET
-        said = _layers_say(host_layer, session_mode, None, default=default)
+        said = _layers_say(host_layer, session_mode, LogMode.DEFAULT, default=default)
         assert modes == ([] if said is None else [said, said]), f"{family} logged {modes}"
 
     @pytest.mark.asyncio
     async def test_suppress_command_output_still_quiets_a_normal_session(self):
         from otto.host.host import SuppressCommandOutput
 
-        host = _local(log=None)
+        host = _local(log=LogMode.DEFAULT)
         _record_every_session(host._session_mgr)
         session = await host.open_session("worker", log=LogMode.NORMAL)
         try:
@@ -1097,14 +1105,14 @@ class TestANamedSessionCarriesItsOwnMode:
         assert modes == [LogMode.QUIET]
 
     @pytest.mark.asyncio
-    async def test_a_session_opened_without_a_mode_reports_none(self):
-        host = _local(log=None)
+    async def test_a_session_opened_without_a_mode_reports_default(self):
+        host = _local(log=LogMode.DEFAULT)
         mgr = host._session_mgr
         _record_every_session(mgr)
         quiet = await host.open_session("quiet", log=LogMode.QUIET)
         plain = await host.open_session("plain")
         try:
-            assert (quiet.log, plain.log) == (LogMode.QUIET, None)
+            assert (quiet.log, plain.log) == (LogMode.QUIET, LogMode.DEFAULT)
         finally:
             await quiet.close()
             await plain.close()

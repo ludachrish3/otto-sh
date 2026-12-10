@@ -438,7 +438,12 @@ class TestConsoleTermExecRunsOnTheDefaultSession:
         ran: list = []
 
         async def fake_run_cmd(
-            cmd, expects=None, timeout=0.0, log=None, write_progress=None, exec_input=None
+            cmd,
+            expects=None,
+            timeout=0.0,
+            log=LogMode.DEFAULT,
+            write_progress=None,
+            exec_input=None,
         ):
             ran.append((cmd, expects, timeout))
             return CommandResult(status=Status.Success, output="out", command=cmd, retcode=0)

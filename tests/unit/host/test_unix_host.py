@@ -1243,7 +1243,7 @@ class TestConsoleTermTransfers:
             cmd,
             expects=None,
             timeout=0.0,
-            log=None,
+            log=LogMode.DEFAULT,
             write_progress=None,
             exec_input=None,
             owned=False,  # otto's own commands (the file ops, the transfer, the probe) are owned

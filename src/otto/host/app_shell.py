@@ -698,7 +698,7 @@ class AppShell:
         parse: Any = None,
         expects: Expect | list[Expect] | None = None,
         timeout: float | None = None,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
     ) -> ShellResult:
         """Run one line in the REPL and return its :class:`~otto.result.ShellResult`.
 

@@ -308,6 +308,9 @@ it. Because locals are read where the exception is logged, a local whose
 Whether a host's command echo and output *show up* is a per-host and
 per-command disposition, {class}`~otto.logger.mode.LogMode`:
 
+- `DEFAULT` — inherit: take the mode of the next layer out. Every `log`
+  parameter and field starts here, so the three modes below are only ever
+  overrides.
 - `NORMAL` — logged at the call's native level, visible everywhere.
 - `QUIET` — suppressed from the console and `console.log`, kept in
   `verbose.log`. For routine chatter: file-op read bodies, `lsmod` scrapes,
@@ -333,13 +336,13 @@ $ otto --show-commands --lab bench host router1 run "uname -r"
 That default is decided in one place,
 {func}`~otto.host.host.run_default_log_mode`, and applies only where nothing
 sets a mode. A host's `log` field, a call's `log=` and a
-{class}`~otto.host.host.ShellCommand`'s `log` are all unset (`None`) until
-you set them.
+{class}`~otto.host.host.ShellCommand`'s `log` are all `LogMode.DEFAULT`
+until you set them.
 
 ### How the layers combine
 
-Each layer that sets a mode is a choice; an unset layer passes the choice
-outward. {func}`~otto.logger.mode.resolve_mode` reads them nearest first:
+Each layer that sets a mode is a choice; a layer left at `DEFAULT` passes
+the choice outward. {func}`~otto.logger.mode.resolve_mode` reads them nearest first:
 
 1. `NEVER` on **any** layer wins. If either party considers the I/O
    sensitive, nothing loosens the redaction.

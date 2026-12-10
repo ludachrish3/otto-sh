@@ -29,10 +29,10 @@ class _Host:
     id = "h1"
 
     def __init__(self) -> None:
-        self.modes: list[LogMode | None] = []
+        self.modes: list[LogMode] = []
 
     @cli_exposed
-    async def exec(self, cmd: str, log: Annotated[LogMode | None, Exclude] = None) -> None:
+    async def exec(self, cmd: str, log: Annotated[LogMode, Exclude] = LogMode.DEFAULT) -> None:
         self.modes.append(log)
 
     @cli_exposed

@@ -595,7 +595,7 @@ async def test_run_command_with_global_suppression(caplog):
                 assert get_logging_command_output_enabled() is False
                 for log in caplog.records:
                     assert _HostFilter().filter(log) is False
-                assert host.log is None  # the host's own mode is never written
+                assert host.log is LogMode.DEFAULT  # the host's own mode is never written
             assert get_logging_command_output_enabled() is True
     finally:
         await host.close()
@@ -628,8 +628,8 @@ async def test_run_command_with_local_suppression():
         # In a run that shows commands, so the QUIET is the host's own doing.
         with active_context(log_command_output=True):
             assert get_logging_command_output_enabled() is True
-            host._log_command("echo hello world", host._effective_log(None))
-            host._log_output("hello world", host._effective_log(None))
+            host._log_command("echo hello world", host._effective_log(LogMode.DEFAULT))
+            host._log_output("hello world", host._effective_log(LogMode.DEFAULT))
         cmd_records = [r for r in captured if getattr(r, "host", None) is host]
         assert cmd_records
         for record in cmd_records:
