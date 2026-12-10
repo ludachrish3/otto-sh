@@ -782,22 +782,25 @@ class PosixPrivilege(UserlandHost):
     ) -> "list[Cred]":
         """Switch the default session to *user* and stamp it.
 
-        The host's adapter onto :func:`~otto.host.login_proxy.switch_and_stamp`.
+        The host's adapter onto :func:`~otto.host.login_proxy.switch_and_stamp`,
+        in one turn of the default session (``BaseHost._default_line_turn``):
+        no other caller's line lands between the switch's lines.
         """
-        mgr = self._live_session_mgr()  # ty: ignore[missing-attribute]
-        return await switch_and_stamp(
-            io=_HostProxyIO(self),
-            creds=self._switch_creds(),
-            user=user,
-            password=password,
-            current_user=mgr.current_user,
-            stamp=mgr._set_current_user,  # noqa: SLF001 — intra-package access to SessionManager._set_current_user for user elevation
-            host_id=getattr(self, "name", ""),
-            shell_prefix=self._shell_prefix(),
-            # getattr, not self.term: see _su_cred's note above -- this
-            # mixin also backs term-less hosts (LocalHost, DockerContainerHost).
-            term=getattr(self, "term", None),
-        )
+        async with self._default_line_turn():  # ty: ignore[missing-attribute]
+            mgr = self._live_session_mgr()  # ty: ignore[missing-attribute]
+            return await switch_and_stamp(
+                io=_HostProxyIO(self),
+                creds=self._switch_creds(),
+                user=user,
+                password=password,
+                current_user=mgr.current_user,
+                stamp=mgr._set_current_user,  # noqa: SLF001 — intra-package access to SessionManager._set_current_user for user elevation
+                host_id=getattr(self, "name", ""),
+                shell_prefix=self._shell_prefix(),
+                # getattr, not self.term: see _su_cred's note above -- this
+                # mixin also backs term-less hosts (LocalHost, DockerContainerHost).
+                term=getattr(self, "term", None),
+            )
 
     @asynccontextmanager
     async def as_user(
@@ -856,8 +859,16 @@ class PosixPrivilege(UserlandHost):
         longer the live default session (a stop that could not confirm the
         shell left it dead), the switch died with it: there is nothing to
         undo, nothing is typed and no session is opened to type into. Its
-        stamp is still put back.
+        stamp is still put back. The undo is one turn of the default session,
+        as the switch is.
         """
+        async with self._default_line_turn():  # ty: ignore[missing-attribute]
+            await self._undo_switch_in_turn(applied, prev, switched)
+
+    async def _undo_switch_in_turn(
+        self, applied: "list[Cred]", prev: str, switched: "ShellSession | None"
+    ) -> None:
+        """:meth:`_undo_switch`'s body, inside the default session's turn."""
         mgr = self._live_session_mgr()  # ty: ignore[missing-attribute]
         if switched is None or mgr._live_default_session() is not switched:  # noqa: SLF001 — intra-package read of the switched session
             if switched is not None:

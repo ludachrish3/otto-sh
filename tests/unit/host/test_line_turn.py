@@ -1,7 +1,8 @@
 """The line turn: one call at a time on a host whose commands share one line.
 
 A console and an embedded host run ``run`` and ``exec`` on one session, so
-concurrent calls take turns (``BaseHost._line_turn``); the turn is held
+concurrent calls take turns (``BaseHost._line_turn``, the default session's
+turn); the turn is held
 across a ``run(user=...)``'s switch. A ``session_setup`` hook that calls
 ``host.run()``/``host.exec()`` on its own host while its session opens is
 refused by name, before it could wait on anything.
@@ -37,9 +38,13 @@ def embedded_host() -> ZephyrHost:
 def spy_acquisitions(
     host: BaseHost, monkeypatch: pytest.MonkeyPatch, *, also: "list[str] | None" = None
 ) -> list[str]:
-    """Record, in order, each entry into the line turn, the console lock and each named method."""
+    """Record, in order, each entry into the line turn, the console lock and each named method.
+
+    The line turn is the default session's (``_default_line_turn``), which
+    ``run`` takes on every host and ``_line_turn`` names on a shared line.
+    """
     order: list[str] = []
-    turn = host._line_turn
+    turn = host._default_line_turn
 
     @asynccontextmanager
     async def line_turn() -> AsyncIterator[None]:
@@ -47,7 +52,7 @@ def spy_acquisitions(
         async with turn():
             yield
 
-    monkeypatch.setattr(host, "_line_turn", line_turn)
+    monkeypatch.setattr(host, "_default_line_turn", line_turn)
     for name in also or []:
         real = getattr(host, name)
 
@@ -122,13 +127,16 @@ async def test_gathered_calls_on_an_embedded_host_never_interleave(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_gathered_calls_on_ssh_still_overlap(unix_host_ssh, monkeypatch):
-    """The control: a host whose exec has channels of its own takes no turn."""
+    """The control: a host whose exec has channels of its own takes no turn for it.
+
+    The ``run`` takes the default session's turn; the execs, on sessions of
+    their own, overlap it.
+    """
     probe = InFlight()
     monkeypatch.setattr(unix_host_ssh._live_session_mgr(), "exec_pooled", probe.exec_pooled)
     monkeypatch.setattr(unix_host_ssh._live_session_mgr(), "run_cmd", probe.run_cmd)
     await asyncio.gather(*(unix_host_ssh.exec(f"c{i}") for i in range(4)), unix_host_ssh.run("r"))
     assert probe.max_in_flight == 5
-    assert unix_host_ssh._line_lock is None
 
 
 @pytest.mark.asyncio
@@ -250,7 +258,7 @@ async def test_a_caller_cancelled_while_waiting_for_the_turn_never_takes_it(
     with pytest.raises(asyncio.CancelledError):
         await second
     assert seq == ["cmd:a"]
-    assert not console_unix_host._line_lock._lock.locked()
+    assert not console_unix_host._line_lock.taken
 
 
 @pytest.mark.asyncio
@@ -274,10 +282,9 @@ async def test_a_call_that_raises_while_holding_the_turn_releases_it(
 
 def test_the_turn_is_new_on_a_new_loop(console_unix_host):
     asyncio.run(_touch(console_unix_host))
-    first = console_unix_host._line_lock
-    assert first is not None
+    first = console_unix_host._line_lock._lock
     asyncio.run(_touch(console_unix_host))
-    assert console_unix_host._line_lock is not first
+    assert console_unix_host._line_lock._lock is not first
 
 
 def test_one_line_decision(console_unix_host, unix_host_ssh):

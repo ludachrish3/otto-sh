@@ -50,6 +50,12 @@ answers = ["extend/sessions"]
 source = "a task for #1591: a named session's log lines show its name"
 
 [[task]]
+id = "commands-at-once-one-session"
+ask = "My test runs several commands on one device at the same time with asyncio.gather. Can they mix up each other's output, and what happens when two run on the same shell?"
+answers = ["extend/sessions", "extend/async-patterns"]
+source = "a task for #1901: a session runs one call at a time"
+
+[[task]]
 id = "parse-command-output"
 ask = "A command on my device prints a table. I want its rows back as objects with typed fields, not text I split myself."
 answers = ["extend/parse-command-output"]

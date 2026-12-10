@@ -93,6 +93,50 @@ handle is then stale: its `close()` leaves the new session alone, and using it
 raises an error that says a newer session took the name. A handle used after
 its own `close()` raises too, and leaves nothing open.
 
+(session-one-call-at-a-time)=
+
+### Calls made at once on one session
+
+A session runs one call at a time. When several coroutines call one session
+at once, each waits its turn, in the order the calls were made, and gets
+its own command's output and status. This holds for the host's `run` (on its
+default session), for `run` on one named session, for `send` and `expect`,
+and for `cmd()` on one application shell, on every transport:
+
+```{doctest}
+>>> async def two_at_once():
+...     first, second = await asyncio.gather(host.run("echo first"), host.run("echo second"))
+...     return first.only.output, second.only.output
+>>> run(two_at_once())
+('first', 'second')
+```
+
+What one call holds the session for:
+
+- A `run` given a list of commands is one call: its commands run one after
+  the other, and no other caller's command runs between them.
+- `run(user=...)` switches the user, runs its commands and switches back
+  in one turn, so no other caller's command runs as that user.
+- The `timeout` of a call counts from its turn, not from the moment it was
+  made: time spent waiting for another call to end is not charged to it.
+- `send` and `expect` are one call each. A `send` and the `expect` that reads
+  its answer are two calls, so another caller's command can run between them;
+  drive such a dialogue from one coroutine, or on a named session of its
+  own. A `send` that answers a prompt of a command still running waits until
+  that command ends; answer a command's prompts with its `expects` instead.
+- In `as_user()`, the switch is one call and the switch back is another. The
+  block between them holds nothing, so a call another coroutine makes on the
+  same session during the block runs as the switched user.
+- A `cmd()` still waiting when its application ends, or when its block
+  leaves the application, is refused before anything is typed, as a line sent
+  after that would be.
+
+Calls on different sessions do not wait for each other. To run commands on
+one host at the same time, use a named session per stream, or `exec`, which
+on most hosts runs each command on a session of its own
+({ref}`named-sessions-vs-exec`). On a console or an embedded host every
+command shares one line, so `exec` waits its turn there too.
+
 ### Closing a session
 
 `async with host.open_session(...)` closes the session when the block ends,

@@ -54,10 +54,12 @@ aggregate status plus individual per-command results:
 
 ## Running commands concurrently with asyncio.gather
 
-Use {meth}`~otto.host.host.Host.exec` for concurrent-safe execution.
-Unlike `run`, each `exec` call runs on a pooled session no other call holds
+Use {meth}`~otto.host.host.Host.exec` to run commands at the same time.
+Each `exec` call runs on a pooled session no other call holds
 ({ref}`host-exec-pool`), and shares no shell state with the calls before it
-({ref}`what the exec frame isolates <exec-frame-shell-state>`):
+({ref}`what the exec frame isolates <exec-frame-shell-state>`). Gathered
+`run` calls are safe too, but they take turns on the host's one session, one
+after the other ({ref}`session-one-call-at-a-time`):
 
 ```{doctest}
 >>> import asyncio
@@ -79,7 +81,7 @@ Unlike `run`, each `exec` call runs on a pooled session no other call holds
 | | `run` | `exec` |
 | --- | --- | --- |
 | Session | Persistent (state carries over) | A pooled session of its own; no state carries over |
-| Concurrent-safe | No (shares one shell) | Yes |
+| Gathered calls | Take turns on one shell, each getting its own result | Run at the same time |
 | Use case | Sequential steps that depend on shell state | Independent commands in parallel |
 
 ## Multi-host concurrent operations

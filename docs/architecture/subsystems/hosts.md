@@ -419,23 +419,43 @@ profile that defines a function of that name defeats it.
 
 ### Concurrency and the line turn
 
+A session runs one call at a time ({ref}`session-one-call-at-a-time`). Each
+`ShellSession` has a turn (`ShellSession._turn`, a `_LineTurn`), and every
+step that types on it waits for that turn, in the order the callers asked:
+`send`, `expect`, `run_cmd`, an application's launch, line and leave, and
+`enter_frame` (the `_in_own_turn` decorator, through `in_turn` in
+`otto.host.host`). A call that types several steps holds the turn across
+all of them, from the layer that composes them: a named session's `run` (a
+list of commands is one call), its `switch_user`, the switch and the switch
+back of its `as_user`, and an application shell's `cmd`, whose refusals so
+see the session as the turn found it.
+
+The host's default sessions share one turn, the host's
+(`BaseHost._line_lock`): the session manager hands it to every default
+session it publishes, so a call that holds it holds the default session
+whichever one is open, and the host's `run` takes it on every host
+(`_host_entry(..., default_session=True)`), as does the switch and the
+switch back of the host's `as_user`. Until a session is published it types
+under its own turn, so a `session_setup` hook or a login proxy typing while
+the session opens never waits for a caller holding the host's turn.
+
 On most hosts an `exec` has a session of its own, so gathered
 `exec` calls run at the same time. A host whose commands all share one line
 cannot do that: a unix host on a `console` term (`run` and `exec` both type
 on the console's one shell) and every embedded host (one console, nothing
 beside it). One decision says which hosts these are,
 `BaseHost._shares_one_line()`, and on them every call takes **the line
-turn** (`BaseHost._line_turn()`) and holds it until it ends, so gathered
-calls run one after another and each gets its own result. The
-`exec-concurrent` contract checks that on every cell.
+turn** (`BaseHost._line_turn()`, the default session's turn) and holds it
+until it ends, so gathered calls run one after another and each gets its
+own result. The `exec-concurrent` contract checks that on every cell.
 
 Every host-level entry point that types on the host enters it through one
 sequence, `BaseHost._host_entry()`: `run`, `exec`, an embedded host's
 `exists`, `ls` and `rm`, the commands its file transfer and binary loader
 type, and the userland's probes. In order:
 
-1. the loop claim (`_claim_loop`), which starts a new turn when the host
-   moves to a new event loop;
+1. the loop claim (`_claim_loop`); a turn used on a new event loop starts
+   a new lock there;
 2. the refusal of a hook's re-entry (below);
 3. the turn itself, before anything opens the session, and so before the
    connection manager's own console lock.
@@ -448,8 +468,9 @@ and its command: no other call runs on the line between them. A task
 created inside the turn (the task `asyncio.wait_for` runs a probe in on
 Python 3.10 and 3.11) re-enters it; a task that is still waiting when its
 holder has left waits for the turn like any other caller. One lock order
-holds everywhere: the line turn first, then the userland's lock, then the
-connection manager's console lock.
+holds everywhere: the line turn first, then the session manager's open
+locks, then the userland's lock, then the connection manager's console
+lock.
 
 What a caller holding the turn is responsible for: tasks it gathers inside
 the turn all re-enter it together, so they are not serialised against each
@@ -462,9 +483,10 @@ commands an embedded host's file transfer and binary loader type take the
 turn one command at a time, since a gathered transfer runs its files in
 tasks of their own.
 
-`send`, `expect` and a scoped `as_user` block do not take the turn (`send`
-and `expect` do take the re-entry refusal): a
-send/expect dialogue spans several calls, and an `as_user` block runs the
+The host's `send` and `expect` take only the re-entry refusal at the host
+layer; the session takes its turn for each of them, so a send/expect
+dialogue spans several turns. A scoped `as_user` block takes the turn for
+its switch and for its switch back, not for the block: the block runs the
 caller's own code, which may gather calls of its own. Calls made inside an
 `as_user` block take the turn each, as anywhere else.
 
