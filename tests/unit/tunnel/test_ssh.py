@@ -265,27 +265,61 @@ class TestCommandsOnARealShell:
         assert authorized_line(first.stdout).startswith(f"{KEY_OPTIONS} ssh-ed25519 ")
         assert (tmp_path / ".ssh" / "otto-tunnel").stat().st_mode & 0o777 == 0o600
 
-    def test_a_refused_login_prints_no_and_what_ssh_said_and_exits_zero(
-        self, tmp_path: Path
-    ) -> None:
-        # Nothing listens on the discard port of the test network's address.
-        done = _sh(
-            tmp_path, login_check_command("localhost").replace("localhost", "-p 9 localhost")
-        )
-        assert done.returncode == 0
-        assert done.stdout.startswith("no ")
-        assert done.stdout.strip() != "ok"
-
 
 class TestLoginCheck:
-    def test_it_makes_the_login_a_tunnel_process_makes(self) -> None:
+    def test_it_makes_the_login_a_tunnel_process_makes_and_forwards_over_it(self) -> None:
         assert login_check_command("10.0.0.2") == (
             "out=$(ssh -i '~/.ssh/otto-tunnel' -o IdentitiesOnly=yes -o BatchMode=yes "
             "-o StrictHostKeyChecking=accept-new "
             "-o 'UserKnownHostsFile=~/.ssh/otto-tunnel.known_hosts' "
-            "-o NoHostAuthenticationForLocalhost=yes -o ConnectTimeout=10 10.0.0.2 true "
-            "</dev/null 2>&1) && echo ok || printf 'no %s\\n' \"$out\""
+            "-o NoHostAuthenticationForLocalhost=yes -o ConnectTimeout=10 "
+            "-W 127.0.0.1:22 10.0.0.2 </dev/null 2>&1) && echo ok || "
+            'case "$out" in *"open failed: connect failed"*) echo ok ;; '
+            "*) printf 'no %s\\n' \"$out\" ;; esac"
         )
+
+    @staticmethod
+    def _answer(tmp_path: Path, ssh_script: str) -> str:
+        """What the probe prints when the ``ssh`` it runs is *ssh_script*."""
+        fake = tmp_path / "bin" / "ssh"
+        fake.parent.mkdir()
+        fake.write_text(f"#!/bin/sh\n{ssh_script}\n")
+        fake.chmod(0o755)
+        sh = shutil.which("sh")
+        assert sh is not None
+        done = subprocess.run(
+            [sh, "-c", login_check_command("10.0.0.2")],
+            env={**os.environ, "PATH": f"{fake.parent}:{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        assert done.returncode == 0
+        return done.stdout
+
+    def test_a_forwarded_connection_that_opened_is_ok(self, tmp_path: Path) -> None:
+        assert self._answer(tmp_path, "echo SSH-2.0-OpenSSH_9.6; exit 0") == "ok\n"
+
+    def test_a_peer_that_refuses_to_forward_is_not_ok(self, tmp_path: Path) -> None:
+        refused = (
+            "echo 'channel 0: open failed: administratively prohibited: open failed' >&2; "
+            "echo 'stdio forwarding failed' >&2; exit 255"
+        )
+        answer = self._answer(tmp_path, refused)
+        assert answer.startswith("no channel 0: open failed: administratively prohibited")
+
+    def test_a_forward_the_peer_allowed_and_could_not_connect_is_ok(self, tmp_path: Path) -> None:
+        # Its sshd is on another port: the forward was allowed, which is the question.
+        unanswered = (
+            "echo 'channel 0: open failed: connect failed: Connection refused' >&2; "
+            "echo 'stdio forwarding failed' >&2; exit 255"
+        )
+        assert self._answer(tmp_path, unanswered) == "ok\n"
+
+    def test_a_refused_key_is_not_ok(self, tmp_path: Path) -> None:
+        answer = self._answer(tmp_path, "echo 'Permission denied (publickey).' >&2; exit 255")
+        assert answer == "no Permission denied (publickey).\n"
 
 
 @dataclass
@@ -305,7 +339,7 @@ class _Hop:
         if command == IDENTITY_COMMAND:
             return self.identity_output if self.identity_output is not None else f"{self.key} x\n"
         if command.startswith("out=$(ssh "):
-            peer = command.split(" true </dev/null", maxsplit=1)[0].rsplit(" ", 1)[-1]
+            peer = command.split(" </dev/null", maxsplit=1)[0].rsplit(" ", 1)[-1]
             if peer in self.refuses:
                 return "no Permission denied (publickey).\n"
             return "ok\n"

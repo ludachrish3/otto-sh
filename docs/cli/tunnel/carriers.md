@@ -99,8 +99,9 @@ before it launches anything, in three steps, each on every hop at once:
    A login with that key gets no shell and no terminal, and any command it
    asks for runs `true` instead.
 3. **A login check.** Each hop makes every login its processes will make,
-   with the same options. If one fails, `add` refuses and launches nothing
-   ([Troubleshooting](#troubleshooting)).
+   with the same options, and opens one forwarded connection over it, to the
+   peer's own sshd. If a login fails, or a hop's sshd refuses to forward,
+   `add` refuses and launches nothing ([Troubleshooting](#troubleshooting)).
 
 Every step is safe to repeat: a second `add` on the same path finds the key
 and the lines in place, changes nothing, and only makes the login check.
@@ -132,7 +133,7 @@ dry run test1 <-> test2: no device was contacted — nothing was read and nothin
   would: first create an ssh key on each hop that has none (~/.ssh/otto-tunnel), add it to
     ~/.ssh/authorized_keys on the hops that hop logs in to (its neighbours, and itself for
     an endpoint), allowed port forwarding only, and confirm each of those logins works
-    without a password
+    without a password and may forward a port
   would: start each process below detached, with its argv[0] replaced by an `otto-tunnel:v2`
     sentinel …
   would: test2 fwd/egress: ssh -N -M -S ~/.ssh/otto-tunnel-127.0.0.1-49152 -o ControlPersist=no
@@ -208,9 +209,10 @@ otto --lab unix tunnel remove tun-f68934aae535-8080
 | Message | Cause | What to do |
 | ------- | ----- | ---------- |
 | `host 'test3' is missing ssh, ssh-keygen and/or bash (required for tunnels)` | One of the three is not on that host's `PATH`. | Install the OpenSSH client on the host, or use the `socat` carrier. |
-| `host 'test1' cannot log in to 'test3' (192.168.1.13) over ssh with ~/.ssh/otto-tunnel, which the ssh carrier needs: … Permission denied (publickey,password).` | `test3`'s sshd refused the key. It has public-key login off, reads keys from another file (`AuthorizedKeysFile`), finds the home directory or `~/.ssh` writable by others, or the user name on `test1` has no account on `test3`. | Fix the sshd setting or the permissions, or name the user in a `Host` block ([Requirements](#requirements)). |
+| `host 'test1' cannot log in to 'test3' (192.168.1.13) over ssh with ~/.ssh/otto-tunnel and forward a port through it, which the ssh carrier needs: … Permission denied (publickey,password).` | `test3`'s sshd refused the key. It has public-key login off, reads keys from another file (`AuthorizedKeysFile`), finds the home directory or `~/.ssh` writable by others, or the user name on `test1` has no account on `test3`. | Fix the sshd setting or the permissions, or name the user in a `Host` block ([Requirements](#requirements)). |
 | `… cannot log in to 'test3' (192.168.1.13) …: ssh: connect to host 192.168.1.13 port 22: Connection refused` (or `Connection timed out`) | No sshd answers on port 22 at that hop's tunnel address, or a firewall drops it. | Start sshd, have it listen on that address, open port 22 between the hops, or name its port in a `Host` block. |
 | `… cannot log in to 'test1' (127.0.0.1) …` | The endpoint's sshd does not answer on its loopback. | Have sshd listen on `127.0.0.1` as well (`ListenAddress`). |
 | `… cannot log in to 'test3' (192.168.1.13) …: … Host key verification failed.` | `test3` was rebuilt and has a new host key, which no longer matches the one recorded on `test1`. | On `test1`, run `ssh-keygen -R 192.168.1.13 -f ~/.ssh/otto-tunnel.known_hosts`, then add again. |
 | `host 'test3' has no usable ssh key for tunnels at ~/.ssh/otto-tunnel.pub (ssh-keygen said: …)` | `ssh-keygen` could not write the key, or the `.pub` file is not a public key. | Check that `~/.ssh` is writable; delete a broken `~/.ssh/otto-tunnel` and `~/.ssh/otto-tunnel.pub`, then add again. |
-| The add succeeds and `list` shows `ok`, but a client's connection closes at once | A hop's sshd refuses to forward (`AllowTcpForwarding no`, or a `PermitOpen` that leaves the port out). The login check cannot see that: sshd refuses a forward only when a connection uses it. | Run `otto tunnel check … --carrier ssh --protocol tcp`, which sends payloads, then allow forwarding in that hop's `sshd_config`. |
+| `… cannot log in to 'test3' (192.168.1.13) …: channel 0: open failed: administratively prohibited: open failed` | `test3`'s sshd accepts the key and refuses to forward: `AllowTcpForwarding no`, or a `PermitOpen` that allows no loopback address. | Allow forwarding in that hop's `sshd_config` and reload sshd, or use the `socat` carrier. |
+| The add succeeds and `list` shows `ok`, but a client's connection closes at once | A hop's `PermitOpen` allows some ports and leaves the tunnel's out. The login check forwards to port 22, so it cannot see a rule about another port. | Run `otto tunnel check … --carrier ssh --protocol tcp`, which sends payloads, then widen `PermitOpen` in that hop's `sshd_config`. |
