@@ -1,5 +1,8 @@
 """Every session handle knows the host it belongs to (``HostSession.host``)."""
 
+import gc
+import weakref
+
 import pytest
 from typing_extensions import override
 
@@ -154,3 +157,20 @@ async def test_the_login_bridge_session_knows_its_host():
     finally:
         SESSION_SETUPS.unregister(name="session-host-bridge")
     assert seen == [("bridge", host)]
+
+
+@pytest.mark.asyncio
+async def test_a_held_session_keeps_its_host_alive():
+    """A caller holding only the session still reaches the host it must close."""
+    host = _local()
+    _on_the_stream_fake(host)
+    session = await host.open_session("worker")
+    ref = weakref.ref(host)
+    del host
+    gc.collect()
+    try:
+        assert ref() is not None
+        assert session.host is ref()
+    finally:
+        await session.close()
+        await session.host.close()

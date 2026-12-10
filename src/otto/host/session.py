@@ -5588,7 +5588,17 @@ class HostSession:
 
     @property
     def host(self) -> "Host":
-        """The host this session belongs to.
+        """The host this session belongs to, the one whose ``open_session`` built it.
+
+        The same object, not a copy: ``session.host is host``. A dry run's
+        :class:`DeclinedSession` answers it too, and so does the handle a
+        session-setup hook receives.
+
+        The reference is a strong one, and a session keeps its host alive: a
+        caller that holds only the session (``await LocalHost().open_session(...)``)
+        can still reach the host it must close. It makes no new cycle the
+        collector has not already got, since the host's own session manager
+        holds the host as well.
 
         Raises:
             RuntimeError: the session was built by a manager that was never
