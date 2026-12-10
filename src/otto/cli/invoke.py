@@ -641,11 +641,8 @@ def prepare_command_target(
     target: Callable[..., Any] = func
     if ctx_name is not None:
         target = _inject_ctx(func, ctx_name)
-    own_cls: "OptionsClass | None" = None
-    if options_cls is not None and dataclasses.is_dataclass(options_cls):
-        own_cls = options_cls
-    if own_cls is not None or path is not None:
-        target = _wrap_with_options(target, own_cls, project=project, path=path)
+    if options_cls is not None or path is not None:
+        target = _wrap_with_options(target, options_cls, project=project, path=path)
     if target is not func:
         target.__otto_cli_prepared__ = True  # ty: ignore[missing-attribute]
         target.__otto_handler__ = func  # ty: ignore[missing-attribute]

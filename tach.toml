@@ -592,7 +592,10 @@ layer = "foundation"
 # from above by otto.project.actions, its one installer (spec 2026-10-11
 # placement-and-phases §2.1, §3.2); the catalog never imports the project layer.
 # otto.pre_lab_scope: the admission kinds an instruction's resolution names. Function-scope.
-depends_on = ["otto.errors", "otto.registry", "otto.pre_lab_scope"]
+# otto.params: options_parameter refuses an options= class that is not one through
+# require_options_class, the one check (#1942). Function-scope; a foundation leaf that
+# never imports the catalog, so no cycle.
+depends_on = ["otto.errors", "otto.registry", "otto.pre_lab_scope", "otto.params"]
 
 [[modules]]
 path = "otto.instructions"
