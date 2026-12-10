@@ -20,6 +20,7 @@ from typing import (
     Final,
     ForwardRef,
     Literal,
+    TypeAlias,
     TypeVar,
     cast,
     get_args,
@@ -45,6 +46,24 @@ if TYPE_CHECKING:
 
 T = TypeVar("T")
 
+OptionsClass: TypeAlias = type[Any]
+"""The type of an options class, whether built by :func:`options`, pydantic or ``dataclasses``.
+
+The one annotation every parameter and attribute that holds an options class
+uses (``instruction(options=...)``, :func:`options_params`, ...). It is a plain
+class type rather than ``type[_typeshed.DataclassInstance]``: pyright gives a
+``@dataclass_transform`` class such as an ``@options`` one no
+``__dataclass_fields__``, so that protocol refuses the classes otto asks users
+to write (#1942). Its fields are read through ``_options_fields``, the one
+place the class is taken to be a dataclass.
+"""
+
+
+def _options_fields(cls: OptionsClass) -> "tuple[dataclasses.Field[Any], ...]":
+    """Return the dataclass fields of options class *cls*, an ``OptionsClass``."""
+    return dataclasses.fields(cast("type[DataclassInstance]", cls))
+
+
 __all__ = [
     "EVERY_VERB",
     "OPTIONS",
@@ -63,7 +82,7 @@ __all__ = [
 
 
 def build_options(
-    opts_cls: type, kwargs: dict[str, Any], *, suppliers: "Mapping[str, type] | None" = None
+    opts_cls: OptionsClass, kwargs: dict[str, Any], *, suppliers: "Mapping[str, type] | None" = None
 ) -> Any:
     """Construct an Options instance; convert pydantic ``ValidationError`` to a clean library error.
 
@@ -110,7 +129,7 @@ def build_options(
 
 
 def _problem(
-    opts_cls: type, loc: "Sequence[Any]", msg: str, suppliers: "Mapping[str, type]"
+    opts_cls: OptionsClass, loc: "Sequence[Any]", msg: str, suppliers: "Mapping[str, type]"
 ) -> str:
     """One pydantic problem as ``build_options`` reports it, naming a foreign supplier."""
     where = ".".join(str(p) for p in loc)
@@ -276,7 +295,7 @@ def _strip_annotated(tp: Any) -> Any:
     return get_args(tp)[0] if get_origin(tp) is Annotated else tp
 
 
-def sensitive_field_names(cls: "type[DataclassInstance | pydantic.BaseModel]") -> "set[str]":
+def sensitive_field_names(cls: "OptionsClass | type[pydantic.BaseModel]") -> "set[str]":
     """Return the field names on *cls* whose VALUE must never be shown or stored.
 
     *cls* is a dataclass (stdlib or pydantic) or a pydantic model. A field is
@@ -308,7 +327,7 @@ def sensitive_field_names(cls: "type[DataclassInstance | pydantic.BaseModel]") -
         }
     bare_types = _field_types(cls)
     names: set[str] = set()
-    for f in dataclasses.fields(cls):
+    for f in _options_fields(cls):
         if not f.repr:
             names.add(f.name)
             continue
@@ -326,7 +345,7 @@ def sensitive_names(classes: "Iterable[type]") -> frozenset[str]:
     """
     names: set[str] = set()
     for cls in classes:
-        names |= sensitive_field_names(cast("type[DataclassInstance]", cls))
+        names |= sensitive_field_names(cls)
     return frozenset(names)
 
 
@@ -359,7 +378,7 @@ def _default_hidden(annotation: Any) -> Any:
     return Annotated[(base, *hidden)]
 
 
-def options_params(opts_cls: "type[DataclassInstance]") -> list[inspect.Parameter]:
+def options_params(opts_cls: OptionsClass) -> list[inspect.Parameter]:
     """Convert an Options dataclass into inspect.Parameters for Typer.
 
     Each field must be annotated as ``Annotated[T, typer.Option(...)]`` so that
@@ -375,7 +394,7 @@ def options_params(opts_cls: "type[DataclassInstance]") -> list[inspect.Paramete
     params: list[inspect.Parameter] = []
     hints = get_type_hints(opts_cls, include_extras=True)
     sensitive = sensitive_field_names(opts_cls)
-    for field in dataclasses.fields(opts_cls):
+    for field in _options_fields(opts_cls):
         name = field.name
         typ = hints[name]
         if name in sensitive:
@@ -412,9 +431,7 @@ def declaring_class(cls: type, field_name: str) -> type:
     raise KeyError(field_name)
 
 
-def shared_field_values(
-    target_cls: "type[DataclassInstance]", source: Any | None
-) -> dict[str, Any]:
+def shared_field_values(target_cls: OptionsClass, source: Any | None) -> dict[str, Any]:
     """Values of *source* for the fields it shares with *target_cls* by name.
 
     A field is shared when both classes carry an ``init=True`` field of that
@@ -432,13 +449,13 @@ def shared_field_values(
     source_names = {f.name for f in dataclasses.fields(source) if f.init}
     return {
         f.name: getattr(source, f.name)
-        for f in dataclasses.fields(target_cls)
+        for f in _options_fields(target_cls)
         if f.init and f.name in source_names
     }
 
 
 def _pick(
-    cls: type,
+    cls: OptionsClass,
     *,
     kwargs: "Mapping[str, Any]",
     given: "frozenset[str] | None",
@@ -453,7 +470,7 @@ def _pick(
     """
     return {
         f.name: kwargs[f.name]
-        for f in dataclasses.fields(cast("DataclassInstance", cls))
+        for f in _options_fields(cls)
         if f.init and f.name in kwargs and (offered or given is None or f.name in given)
     }
 
@@ -510,7 +527,7 @@ class OptionsSource:
         """Build a source over one options instance, a library caller's."""
         return cls(instance=instance)
 
-    def build(self, opts_cls: "type[DataclassInstance]") -> Any:
+    def build(self, opts_cls: OptionsClass) -> Any:
         """Return *opts_cls*'s options from this source; pydantic validates a built one.
 
         In this order: *instance* itself when it is of exactly *opts_cls*;
@@ -609,7 +626,7 @@ class OptionsEntry:
 class OptionsOrigin:
     """A resolved options class with the project that registered it (``None`` is otto)."""
 
-    cls: type
+    cls: OptionsClass
     project: str | None
 
 
@@ -1252,7 +1269,7 @@ def merge_option_params(
     spelled_by: dict[str, str] = {}
     params: list[inspect.Parameter] = []
     for origin in origins:
-        for param in options_params(cast("type[DataclassInstance]", origin.cls)):
+        for param in options_params(origin.cls):
             declared = declaring_class(origin.cls, param.name)
             owner = _owner(origin, declared, param.name)
             if param.name in reserved:
@@ -1377,7 +1394,7 @@ _COMMAND_OPTIONS: "contextvars.ContextVar[RecordedOptions | None]" = contextvars
 
 def init_field_names(cls: type) -> list[str]:
     """Return the ``init=True`` field names of dataclass *cls*."""
-    return [f.name for f in dataclasses.fields(cast("DataclassInstance", cls)) if f.init]
+    return [f.name for f in _options_fields(cls) if f.init]
 
 
 def _init_values(instance: Any) -> dict[str, Any]:

@@ -27,7 +27,7 @@ from .invoke import prepare_command_target
 if TYPE_CHECKING:
     from ..config.cache_sections import EntryPath, EntryScope
     from ..declared import BootstrapResult
-    from ..params import Registration
+    from ..params import OptionsClass, Registration
 
 __all__ = ["CLI_COMMANDS", "CommandSpec", "cli_command", "register_cli_command"]
 
@@ -170,7 +170,7 @@ def register_cli_command(  # noqa: PLR0913 — one keyword per CommandSpec field
 
 def cli_command(
     *,
-    options: type | None = None,
+    options: "OptionsClass | None" = None,
     name: str | None = None,
     help: str | None = None,  # noqa: A002 — mirrors typer's own `help=` keyword
     lab_free: bool = False,

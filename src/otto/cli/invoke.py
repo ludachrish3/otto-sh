@@ -54,7 +54,6 @@ from ..params import (
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
-    from _typeshed import DataclassInstance
     from rich.text import Text
     from typer.core import TyperGroup
 
@@ -67,7 +66,7 @@ if TYPE_CHECKING:
     from ..inventory.view import InventoryView
     from ..invocation import ContextBinding, RunPolicy
     from ..labs.loader import Lab
-    from ..params import RecordedOptions
+    from ..params import OptionsClass, RecordedOptions
     from ..pre_lab_scope import OfferScope, PreLabReason, ScopeRecord
     from ..reservations.check import ReservationBackendError, ReservationGateResult
     from ..result import Result
@@ -426,12 +425,12 @@ def _own_option_names(cls: "type | None") -> frozenset[str]:
     """
     if cls is None:
         return frozenset()
-    return frozenset(p.name for p in options_params(cast("type[DataclassInstance]", cls)))
+    return frozenset(p.name for p in options_params(cls))
 
 
 def _wrap_with_options(
     func: Callable[..., Any],
-    opts_cls: "type[DataclassInstance] | None",
+    opts_cls: "OptionsClass | None",
     *,
     project: str | None = None,
     path: "Sequence[str] | None" = None,
@@ -602,7 +601,7 @@ def leaf_preparation(
 
 def prepare_command_target(
     func: Callable[..., Any],
-    options_cls: type | None = None,
+    options_cls: "OptionsClass | None" = None,
     *,
     project: str | None = None,
     path: "Sequence[str] | None" = None,
@@ -642,7 +641,7 @@ def prepare_command_target(
     target: Callable[..., Any] = func
     if ctx_name is not None:
         target = _inject_ctx(func, ctx_name)
-    own_cls: "type[DataclassInstance] | None" = None
+    own_cls: "OptionsClass | None" = None
     if options_cls is not None and dataclasses.is_dataclass(options_cls):
         own_cls = options_cls
     if own_cls is not None or path is not None:
@@ -3476,7 +3475,7 @@ class OwnOptions:
     parameters that is not a field of *cls*.
     """
 
-    cls: type | None = None
+    cls: "OptionsClass | None" = None
     project: str | None = None
     bodies: "Callable[[], list[OptionsOrigin]] | None" = None
     finishes_dry_run: bool = False
@@ -3719,7 +3718,7 @@ def candidate_of(
         key,
         project,
         entries,
-        lambda: options_params(cast("type[DataclassInstance]", resolve())),
+        lambda: options_params(resolve()),
     )
 
 

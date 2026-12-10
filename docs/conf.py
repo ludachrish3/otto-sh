@@ -345,6 +345,10 @@ _INTERNAL_ALIASES = {
     # otto.labs.sources: the parsed [[lab.sources]] entry alias, named bare in
     # the string annotations of otto.config.project and of its own module.
     "DeclaredLabSource": "otto.labs.sources.DeclaredLabSource",
+    # otto.params.OptionsClass: the options-class alias (#1942), a
+    # TYPE_CHECKING-only import named bare in the string annotations of
+    # otto.instruction_catalog, otto.cli.invoke and otto.cli.registry.
+    "OptionsClass": "otto.params.OptionsClass",
     # otto.coverage.reporter
     "TierSpec": "otto.coverage.reporter.TierSpec",
     # TYPE_CHECKING-only imports in the coverage capture code: gcov_capture.py's
@@ -442,7 +446,7 @@ _EXTERNAL_DOC_LINKS = {
     # (host/option_specs.py) ``login_timeout``'s ``Field(gt=0)`` as ``Gt(gt=0)``.
     # _typeshed.DataclassInstance is a stub-only protocol (it exists in
     # typeshed, never at runtime), so no inventory can serve it; it is the
-    # annotation on ``otto.params.options_params``'s options-class parameter.
+    # annotation on the options-class parameters of ``otto.host.options``.
     "DataclassInstance": "https://github.com/python/typeshed/blob/main/stdlib/_typeshed/__init__.pyi",
     "annotated_types.Ge": "https://github.com/annotated-types/annotated-types#gt-ge-lt-le",
     "annotated_types.Le": "https://github.com/annotated-types/annotated-types#gt-ge-lt-le",
