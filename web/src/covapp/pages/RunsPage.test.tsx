@@ -22,7 +22,8 @@ const RUNS: RunJson[] = [
     board: "stm32h7-rev3",
     host: "router-a",
     labs: ["lab-1", "lab-2"],
-    captured_at: "2026-07-21",
+    captured_at: "2026-07-21T09:00:00Z",
+    captured_at_display: "2026-07-21 09:00 UTC",
     base_commit: "8f3c21a000ff",
     note: "full regression sweep",
   }),
@@ -33,7 +34,8 @@ const RUNS: RunJson[] = [
     board: "stm32h7-rev3",
     host: "router-b",
     labs: ["lab-1", "lab-2"],
-    captured_at: "2026-07-21",
+    captured_at: "2026-07-21T09:00:00Z",
+    captured_at_display: "2026-07-21 09:00 UTC",
     base_commit: "8f3c21a000ff",
     note: "full regression sweep",
   }),
@@ -44,7 +46,8 @@ const RUNS: RunJson[] = [
     board: "host",
     host: "ci-01",
     labs: [],
-    captured_at: "2026-07-22",
+    captured_at: "2026-07-22T09:00:00Z",
+    captured_at_display: "2026-07-22 09:00 UTC",
     base_commit: "8f3c21a000ff",
   }),
   makeRun({
@@ -54,7 +57,8 @@ const RUNS: RunJson[] = [
     board: "stm32h7-rev2",
     host: "bench-3",
     labs: ["lab-3"],
-    captured_at: "2026-06-02",
+    captured_at: "2026-06-02T09:00:00Z",
+    captured_at_display: "2026-06-02 09:00 UTC",
     tester: { name: "M. Reyes" },
     ticket: "FW-1188",
     base_commit: "41d9e02aabbc",
@@ -68,7 +72,8 @@ const RUNS: RunJson[] = [
     board: "stm32f4-rev1",
     host: "bench-2",
     labs: ["lab-3"],
-    captured_at: "2025-11-14",
+    captured_at: "2025-11-14T09:00:00Z",
+    captured_at_display: "2025-11-14 09:00 UTC",
     ticket: "FW-0961",
     base_commit: "c07771fzzzzz",
   }),
@@ -277,6 +282,21 @@ describe("RunsPage", () => {
     expect(screen.queryByTestId("run-detail-nightly-full")).toBeNull();
   });
 
+  // #895: the narrow Captured column wrapped the raw ISO string mid-date
+  // ("2026-07-" / "21T09:00:00Z"). The row and the capture detail render the
+  // Python-formatted `captured_at_display`, never the raw `captured_at`.
+  it("renders the formatted capture time in the row and the capture detail, never the raw ISO", () => {
+    const index = buildIndex();
+    renderPage(index);
+    const row = screen.getByTestId("run-row-field bring-up");
+    expect(row.textContent).toContain("2026-06-02 09:00 UTC");
+    expect(row.textContent).not.toContain("2026-06-02T09:00:00Z");
+    fireEvent.click(row);
+    const meta = screen.getByTestId("capture-meta-4");
+    expect(meta.textContent).toContain("2026-06-02 09:00 UTC");
+    expect(meta.textContent).not.toContain("T09:00:00Z");
+  });
+
   it("expanded detail shows the base commit with a remap suffix when remapped", () => {
     const index = buildIndex();
     renderPage(index);
@@ -369,7 +389,8 @@ describe("RunsPage", () => {
             host: "h1",
             product: "app",
             source: "manual",
-            captured_at: "2026-11-01",
+            captured_at: "2026-11-01T09:00:00Z",
+            captured_at_display: "2026-11-01 09:00 UTC",
             ticket: "FW-1",
             note: "manual sweep",
           }),
@@ -379,7 +400,8 @@ describe("RunsPage", () => {
             tier: "bench",
             host: "h1",
             product: "app",
-            captured_at: "2026-11-02",
+            captured_at: "2026-11-02T09:00:00Z",
+            captured_at_display: "2026-11-02 09:00 UTC",
             ticket: "FW-2",
             note: "bench sweep",
           }),

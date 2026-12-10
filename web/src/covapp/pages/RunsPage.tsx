@@ -205,7 +205,9 @@ function CaptureMeta({ run, index }: { run: RunJson; index: IndexPayload }) {
         {run.labs.length > 0 ? run.labs.join(", ") : "—"}
       </span>
       <span className="text-quaternary">Captured</span>
-      <span className="break-words font-medium text-secondary">{run.captured_at || "—"}</span>
+      <span className="break-words font-medium text-secondary">
+        {run.captured_at_display || "—"}
+      </span>
       <span className="text-quaternary">Tester</span>
       <span className="break-words font-medium text-secondary">{run.tester?.name ?? "—"}</span>
       <span className="text-quaternary">Ticket</span>
@@ -460,7 +462,7 @@ function ContextRow({
         <span className="max-w-full break-words text-tertiary">
           {first && first.labs.length > 0 ? first.labs.join(", ") : "—"}
         </span>
-        <span className="text-tertiary tabular-nums">{first?.captured_at ?? "—"}</span>
+        <span className="text-tertiary tabular-nums">{first?.captured_at_display || "—"}</span>
         <ContribCell ctx={ctx} totalLines={index.total_lines} tierColor={tierColor} />
         <StatusCell ctx={ctx} />
       </button>

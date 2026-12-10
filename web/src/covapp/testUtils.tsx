@@ -86,6 +86,7 @@ export function makeRun(overrides: Partial<RunJson> = {}): RunJson {
     run_dir: "",
     labs: [],
     captured_at: "2026-07-21",
+    captured_at_display: "2026-07-21 00:00 UTC",
     tester: null,
     ticket: null,
     note: null,
