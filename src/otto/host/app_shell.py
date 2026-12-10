@@ -44,6 +44,9 @@ from .parsing import (  # noqa: F401 — the parsing engine's old import path: t
     parsed_result,
 )
 
+# isort: split
+from .host import in_turn
+
 if TYPE_CHECKING:
     from .session import HostSession
 
@@ -196,6 +199,23 @@ class AppShellTimeoutError(OttoError, TimeoutError):
 # without the fast-fail post-timeout path inheriting the looser budget. See the
 # app-shell recovery e2e.
 _EXIT_RECOVERY_TIMEOUT = 10.0
+
+
+def _app_line(app: "AppShell") -> object:
+    """Return the turn of the session *app* types on, or ``None`` while it has none yet."""
+    try:
+        session = app.session
+    except RuntimeError:
+        return None
+    return getattr(session._session, "_turn", None)  # noqa: SLF001 — intra-package: the turn of the session the application runs in
+
+
+_in_app_turn = in_turn(_app_line)
+"""Run an :class:`AppShell` line inside its session's turn: refusals, line and reply alike.
+
+Concurrent lines to one application so take turns, in the order they were
+sent, and each reads its own reply; a line still waiting when the
+application ended or left is refused as one sent then would be."""
 
 
 async def _close_quietly(session: "HostSession", host_name: str) -> None:
@@ -793,6 +813,10 @@ class AppShell:
                 message += f": {_last_lines(output)}"
             raise AppShellExitedError(message, command=text, retcode=status, output=output)
         return parsed_result(ShellResult(status=Status.Success, command=text, output=output), parse)
+
+    # Wrapped here rather than decorated, which reads the same: the whole
+    # line, its refusals included, runs inside its session's turn.
+    cmd = _in_app_turn(cmd)  # ty: ignore[invalid-assignment] — the same signature, wrapped
 
     @property
     def exit_status(self) -> int | None:

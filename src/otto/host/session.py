@@ -160,14 +160,34 @@ from .host import (
     Expect,
     ShellCommand,
     _announce_dry_send,
+    _LineTurn,
     _owned_choice,
     _takes_own,
+    held_turn,
+    in_turn,
     is_dry_run,
     refuse_declined_elevation,
     refuse_declined_match,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _turn_of(session: object) -> object:
+    """Return the turn *session* types under (``ShellSession._turn``); ``None`` on a stand-in."""
+    return getattr(session, "_turn", None)
+
+
+def _handle_turn(handle: object) -> object:
+    """Return the turn of the session a :class:`HostSession` wraps; ``None`` before it wraps one."""
+    return _turn_of(getattr(handle, "_session", None))
+
+
+_in_own_turn = in_turn(_turn_of)
+"""Run a :class:`ShellSession` typing step inside the session's turn (``ShellSession._turn``)."""
+
+_in_session_turn = in_turn(_handle_turn)
+"""Run a :class:`HostSession` call inside the turn of the session it wraps, across all its steps."""
 
 _UNMEASURED = Measurement(UNMEASURED, calibrated=False)
 """A session no handshake has measured (or one whose dialect has no calibration line)."""
@@ -1536,6 +1556,14 @@ class ShellSession(ABC, _ReadHookGuard):
         # send() or expect() waits for that next use rather than stopping at
         # once: it ran no command of otto's, so there is nothing to stop.
         self._needs_recovery = False
+        # One caller at a time types on this session: every typing step
+        # (send, expect, run_cmd, a launch, an application's line, its leave,
+        # enter_frame) waits for this turn, in the order the callers asked
+        # (_in_own_turn). A default session types under its manager's turn
+        # instead, given to it once it is published (SessionManager._line,
+        # the host's BaseHost._line_lock), so the host's run holds the one
+        # turn every default session it opens types under.
+        self._turn = _LineTurn()
         self._on_output: Callable[[str], None] = lambda _: None
         # Optional per-command write-progress sink: (bytes_written, total).
         # Set transiently around a single framed write (see _run_cmd_inner) and
@@ -2431,6 +2459,7 @@ class ShellSession(ABC, _ReadHookGuard):
                 f"command output is left as it arrived"
             )
 
+    @_in_own_turn
     async def enter_frame(self, *, frame: CommandFrame, timeout: float | None = None) -> None:
         """Switch this session to *frame* and run that frame's handshake.
 
@@ -2601,6 +2630,7 @@ class ShellSession(ABC, _ReadHookGuard):
         """
         refuse_if_terminal_would_act_on(self._frame, cmd, terminal=self.reads_a_terminal, host=host)
 
+    @_in_own_turn
     async def send(self, text: str | SecretStr) -> None:
         """Send raw text to the session's stdin.
 
@@ -2617,6 +2647,7 @@ class ShellSession(ABC, _ReadHookGuard):
             self._needs_recovery = True
             raise
 
+    @_in_own_turn
     async def expect(
         self,
         pattern: str | re.Pattern[str],
@@ -2653,6 +2684,7 @@ class ShellSession(ABC, _ReadHookGuard):
             self._needs_recovery = True
             raise
 
+    @_in_own_turn
     async def run_cmd(
         self,
         *,
@@ -2747,6 +2779,7 @@ class ShellSession(ABC, _ReadHookGuard):
             disposable=disposable,
         )
 
+    @_in_own_turn
     async def _launch_cmd(
         self,
         *,
@@ -2823,6 +2856,7 @@ class ShellSession(ABC, _ReadHookGuard):
         self._alive = False
         raise exc
 
+    @_in_own_turn
     async def _app_cmd(
         self,
         *,
@@ -2988,6 +3022,7 @@ class ShellSession(ABC, _ReadHookGuard):
         self._log_rest(line_log, sink, ended=reply.final_lines, tail=reply.tail, value=None)
         return AppReply(text=reply.body, status=status)
 
+    @_in_own_turn
     async def _leave_app(
         self,
         *,
@@ -5687,6 +5722,7 @@ class HostSession:
 
         raise terminal_refusal(host=self._host_id, terminal=False, reason=_NO_TERMINAL_SWITCH)
 
+    @_in_session_turn
     async def switch_user(self, *, user: str = "", password: str | SecretStr | None = None) -> None:
         """``su`` *this* session to *user* (default root), tracking :attr:`current_user`.
 
@@ -5750,17 +5786,20 @@ class HostSession:
         if is_dry_run():
             self._refuse_elevation("as_user", user)
         prev = self.current_user
-        applied = await switch_and_stamp(
-            io=self,
-            creds=self._creds,
-            user=user,
-            password=password,
-            current_user=self._session.current_user,
-            stamp=_stamp_of(self._session),
-            host_id=self._host_id,
-            shell_prefix=self._session._new_shell_prefix(),  # noqa: SLF001 — the session this handle wraps
-            term=self._term,
-        )
+        # The switch is one turn, and so is its undo; the block between
+        # them is the caller's, and holds none.
+        async with held_turn(_handle_turn(self)):
+            applied = await switch_and_stamp(
+                io=self,
+                creds=self._creds,
+                user=user,
+                password=password,
+                current_user=self._session.current_user,
+                stamp=_stamp_of(self._session),
+                host_id=self._host_id,
+                shell_prefix=self._session._new_shell_prefix(),  # noqa: SLF001 — the session this handle wraps
+                term=self._term,
+            )
         # Narrowed local: `self._creds` re-widens to `list[Cred] | None` once
         # captured by the nested `_undo` closure below (attribute narrowing
         # doesn't cross closure boundaries), so bind it here where the
@@ -5768,6 +5807,10 @@ class HostSession:
         creds = self._creds
 
         async def _undo() -> None:
+            async with held_turn(_handle_turn(self)):
+                await _undo_in_turn()
+
+        async def _undo_in_turn() -> None:
             # A session that is no longer alive has no shell to leave: typing
             # the undo would only replace the block's error with a refusal.
             if not self.alive:
@@ -5803,6 +5846,7 @@ class HostSession:
         ):
             yield self
 
+    @_in_session_turn
     async def run(
         self,
         cmds: str | ShellCommand | Sequence[str | ShellCommand],
@@ -6045,6 +6089,7 @@ class HostSession:
         _relay_expect_read(self._session, text, self._log_output, self._fold_log(log))
         return text
 
+    @_in_session_turn
     async def _app_cmd(
         self,
         text: str,
@@ -7412,6 +7457,15 @@ class SessionManager:
         # names (notably the unique `__exec_pool_N__` names) connect in
         # parallel while same-name callers still resolve to one session.
         self._named_session_locks: dict[str, asyncio.Lock] = {}
+        # The turn of the default sessions: every one this manager publishes
+        # types under it (_ensure_session), so a caller that holds it holds
+        # the default session whichever one is open, and a replacement
+        # session keeps the callers' order. The host hands its own
+        # (BaseHost._live_session_mgr); until then, and on a manager no host
+        # serves through, it is the manager's. Until a session is published
+        # it types under its own turn, so a session_setup hook or a login
+        # proxy typing while it opens never waits for a caller holding this.
+        self._line = _LineTurn()
         # Opens begun and not yet finished (waiting for their lock included):
         # a session is registered only once its open completes, so a manager
         # with one in flight is not empty however empty it looks.
@@ -7928,6 +7982,8 @@ class SessionManager:
                 with suppress(Exception):  # pragma: no cover - best-effort cleanup
                     await new_session.close()
                 raise
+            # Published: from here on it types under the default line's turn.
+            new_session._turn = self._line  # noqa: SLF001 — the manager's own session
             if plain:
                 self._plain_session = new_session
             else:

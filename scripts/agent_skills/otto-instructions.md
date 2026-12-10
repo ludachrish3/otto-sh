@@ -87,12 +87,13 @@ raises `EmptySelectionError` (from `otto.lab`) naming what emptied it.
 <!-- skill:end-derived -->
 
 <!-- skill:fact run-vs-exec -->
-<!-- skill:derived docs/extend/async-patterns.md#when-to-use-run-vs-exec sha=ae33f0144b7f -->
+<!-- skill:derived docs/extend/async-patterns.md#when-to-use-run-vs-exec sha=bf9bfb69ed97 -->
 `await host.run(cmd)` uses the host's one persistent shell: `cd` and exported
-variables carry over to the next `run`, and a list of commands runs in order. It is
-not safe to run concurrently on one host. `await host.exec(cmd)` takes a session of
-its own with no shell state carried over, so independent commands can go through
-`asyncio.gather(host.exec("a"), host.exec("b"))`.
+variables carry over to the next `run`, and a list of commands runs in order.
+Gathered `run` calls on one host take turns on that shell, each getting its own
+result, so they do not run at the same time. `await host.exec(cmd)` takes a session
+of its own with no shell state carried over, so independent commands can run at the
+same time through `asyncio.gather(host.exec("a"), host.exec("b"))`.
 <!-- skill:end-derived -->
 
 <!-- skill:fact result-only-truthiness -->

@@ -1408,8 +1408,7 @@ class TestConsoleExec:
             await host.exec("boom", user="root")
 
         assert who["user"] == "test", "the switch was not undone"
-        assert host._line_lock is not None
-        assert not host._line_lock._lock.locked(), "the failed exec kept the line"
+        assert not host._line_lock.taken, "the failed exec kept the line"
         after = await asyncio.wait_for(host.exec("id -un"), timeout=1.0)
         assert after.output == "test"
         assert events == ["as root", "run boom as root", "back", "run id -un as test"]
@@ -1456,7 +1455,7 @@ class TestConsoleExec:
         )
         await asyncio.gather(host.exec("a"), host.exec("b"))
         assert events[:2] == ["start a", "start b"]
-        assert host._line_lock is None
+        assert host._line_lock._loop is None, "an exec took the default session's turn"
 
     @pytest.mark.asyncio
     async def test_a_run_gathered_with_an_exec_serialises_on_a_console(self, monkeypatch):
@@ -1476,7 +1475,7 @@ class TestConsoleExec:
 
     @pytest.mark.asyncio
     async def test_a_run_gathered_with_an_exec_overlaps_on_ssh(self, host: UnixHost, monkeypatch):
-        """The control: off a console, ``run`` takes no line lock and ``exec`` does not wait."""
+        """The control: off a console, ``exec`` does not wait for a default-session ``run``."""
         events: list[str] = []
 
         async def slow(cmd, *_a, **_kw):
@@ -1493,7 +1492,6 @@ class TestConsoleExec:
         )
         await asyncio.gather(host.run("a"), host.exec("b"))
         assert events[:2] == ["start a", "start b"]
-        assert host._line_lock is None
 
     @pytest.mark.asyncio
     async def test_run_as_another_user_on_a_console_does_not_wait_on_itself(self, monkeypatch):

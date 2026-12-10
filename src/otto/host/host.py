@@ -10,6 +10,7 @@ from collections.abc import (
     AsyncGenerator,
     Awaitable,
     Callable,
+    Coroutine,
     Generator,
     Mapping,
     Sequence,
@@ -41,7 +42,9 @@ from typing import (
     Annotated,
     Any,
     ClassVar,
+    Concatenate,
     Literal,
+    ParamSpec,
     Protocol,
     TypedDict,
     TypeGuard,
@@ -1255,10 +1258,11 @@ class Host(Protocol):
         pool of shell sessions (e.g.
         :class:`~otto.host.unix_host.UnixHost`,
         :class:`~otto.host.local_host.LocalHost`) run each call on a pooled
-        session no other call holds, so ``exec`` is safe to use concurrently
-        from multiple coroutines. Families exposing only a single console (e.g.
-        :class:`~otto.host.embedded_host.EmbeddedHost`) share the persistent
-        session and are **not** concurrency-safe — see the concrete class.
+        session no other call holds, so concurrent ``exec`` calls from
+        multiple coroutines run at the same time. Families exposing only a
+        single console (e.g. :class:`~otto.host.embedded_host.EmbeddedHost`)
+        share the persistent session: concurrent calls take turns on it, one
+        at a time, each getting its own result.
 
         Args:
             cmd: The command, or a :class:`ShellCommand` carrying its own
@@ -1777,7 +1781,13 @@ still holds it; once the holder has left, the claim it carries reads released.""
 
 
 class _LineTurn:
-    """One call at a time on a line every command of a host shares.
+    """One call at a time on a line: a session's shell, or the line a host's commands share.
+
+    Every session has one (``ShellSession._turn``), and the host's default
+    sessions share the host's (``BaseHost._line_lock``, handed to them by
+    their session manager), which is also the turn of a host whose commands
+    share one line (``BaseHost._line_turn``). Callers wait their turn in the
+    order they asked for it.
 
     Re-entrant within the holder's context, while the holder holds it: a
     call back into the host from the holder (``run(user=...)``'s own ``run``,
@@ -1787,6 +1797,10 @@ class _LineTurn:
     its holder's turn waits for the turn like any other caller. A task
     cancelled while it waits never takes the turn.
 
+    Bound to the event loop it is used on: a use on another loop starts a
+    fresh lock there, since a contended lock stays bound to the loop it
+    served.
+
     What the holder is responsible for: tasks it gathers inside its turn
     all re-enter it together, so they are not serialised against each
     other; and a task that re-entered and is still running when the holder
@@ -1794,10 +1808,24 @@ class _LineTurn:
     spawns tasks inside its turn awaits them one at a time, before it leaves.
     """
 
-    __slots__ = ("_lock",)
+    __slots__ = ("_lock", "_loop")
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def _lock_here(self) -> asyncio.Lock:
+        """Return the lock for the running loop, a fresh one when the loop changed."""
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop:
+            self._lock = asyncio.Lock()
+            self._loop = loop
+        return self._lock
+
+    @property
+    def taken(self) -> bool:
+        """Whether some caller holds the turn now."""
+        return self._lock.locked()
 
     @asynccontextmanager
     async def held(self) -> AsyncGenerator[None, None]:
@@ -1805,12 +1833,55 @@ class _LineTurn:
         if any(key is self for key in _HOLDS.live_keys()):
             yield
             return
-        await self._lock.acquire()
+        lock = self._lock_here()
+        await lock.acquire()
         try:
             with _HOLDS.claimed(self):
                 yield
         finally:
-            self._lock.release()
+            lock.release()
+
+
+def held_turn(turn: object) -> "AbstractAsyncContextManager[None]":
+    """Hold *turn* for a block; nothing for ``None`` (no line yet) or a stand-in without one.
+
+    A stand-in is a test double for a session, which carries no turn of
+    otto's.
+    """
+    return turn.held() if isinstance(turn, _LineTurn) else nullcontext()
+
+
+_TurnP = ParamSpec("_TurnP")
+_TurnR = TypeVar("_TurnR")
+_TurnOwner = TypeVar("_TurnOwner")
+
+
+def in_turn(
+    turn_of: "Callable[[Any], object]",
+) -> "Callable[[Callable[Concatenate[_TurnOwner, _TurnP], Coroutine[Any, Any, _TurnR]]], Callable[Concatenate[_TurnOwner, _TurnP], Coroutine[Any, Any, _TurnR]]]":  # noqa: E501 — one annotation, not splittable
+    """Run the decorated method inside the turn *turn_of* returns for its object.
+
+    The one way a typing entry takes its session's turn
+    (``_LineTurn``): the shell session's own typing steps, a session
+    handle's compound calls and an application's line each name the turn of
+    the line they type on, and the call waits for it before anything in the
+    method runs, its refusals included, so a refusal sees the line as the
+    turn found it. What :func:`held_turn` holds nothing for takes no turn.
+    """
+
+    def decorate(
+        method: "Callable[Concatenate[_TurnOwner, _TurnP], Coroutine[Any, Any, _TurnR]]",
+    ) -> "Callable[Concatenate[_TurnOwner, _TurnP], Coroutine[Any, Any, _TurnR]]":
+        @functools.wraps(method)
+        async def in_its_turn(
+            owner: _TurnOwner, /, *args: _TurnP.args, **kwargs: _TurnP.kwargs
+        ) -> _TurnR:
+            async with held_turn(turn_of(owner)):
+                return await method(owner, *args, **kwargs)
+
+        return in_its_turn
+
+    return decorate
 
 
 OPENS_AWAITABLE_CONTEXT = "__otto_opens_awaitable_context__"
@@ -2048,11 +2119,15 @@ class BaseHost(ABC):
     the managers whenever a loop other than this one claims the host, and a
     rebuild clears it."""
 
-    _line_lock: "_LineTurn | None" = field(default=None, init=False, repr=False, compare=False)
-    """The turn every call takes on a host whose commands share one line
-    (:meth:`_line_turn`); ``None`` until first use and whenever a loop takes
-    ownership (:meth:`_claim_loop`), since a contended lock stays bound to
-    the loop it served."""
+    _line_lock: "_LineTurn" = field(
+        default_factory=_LineTurn, init=False, repr=False, compare=False
+    )
+    """The turn of this host's default session (:meth:`_default_line_turn`).
+
+    Handed to every session manager the host serves through
+    (:meth:`_live_session_mgr`), whose default sessions type under it, so a
+    rebuilt manager keeps the callers' order. Bound to the loop it is used
+    on (:class:`_LineTurn`)."""
 
     _generation: int = field(default=0, init=False, repr=False, compare=False)
     """This host's connection epoch: bumped whenever its connection managers are replaced
@@ -2703,8 +2778,12 @@ class BaseHost(ABC):
                 ``sudo=True``, an enclosing ``as_user()``, an earlier
                 ``switch_user()``).
 
-        On a host whose commands share one line (a console, an embedded
-        host) a call waits for the one before it to end.
+        Calls on one host take turns on its default session: a call made
+        while another runs waits for it to end, in the order the calls were
+        made, and each gets its own commands' results. A sequence is one
+        call, run whole before the next call's first command. On a host
+        whose commands share one line (a console, an embedded host) an
+        ``exec`` takes the same turn.
 
         See Also:
             :meth:`exec`: one-off commands, on a session of their own on ssh,
@@ -2713,7 +2792,7 @@ class BaseHost(ABC):
                 :attr:`~otto.host.command_frame.CommandFrame.isolates_exec`'s
                 answer for the session's dialect.
         """
-        async with self._host_entry("run"):
+        async with self._host_entry("run", default_session=True):
             return await self._run_in_turn(
                 cmds,
                 expects=expects,
@@ -2873,8 +2952,9 @@ class BaseHost(ABC):
         Called by :meth:`run` for both the single-string and list forms. The
         session is stateful — ``cd``, exported variables and other shell state
         persist between calls, as in an interactive terminal — and sequential:
-        ``run()`` from two coroutines at once corrupts the session's output
-        (:meth:`exec` is the concurrent shape). The arms, in order:
+        :meth:`run` holds the session's turn, so calls from two coroutines at
+        once run one after the other (:meth:`exec` is the concurrent shape).
+        The arms, in order:
 
         1. The dry-run decline (``_dry_run_result``), which contacts nothing.
         2. ``_prepare_live_session``: the container host resolves its
@@ -2883,8 +2963,9 @@ class BaseHost(ABC):
            the host's own manager, or, on a container, the manager of the
            identity the call runs as.
 
-        A family contributes those hooks and nothing else; the line turn
-        (:meth:`_line_turn`) is taken by :meth:`run`, above this. The *user*
+        A family contributes those hooks and nothing else; the default
+        session's turn (:meth:`_default_line_turn`) is taken by :meth:`run`,
+        above this. The *user*
         the unix family honours never reaches here: :meth:`run` wraps the call
         in ``as_user`` and calls back in with ``user=None``.
 
@@ -2995,8 +3076,9 @@ class BaseHost(ABC):
         the single-command shape of ``run``'s signature, parameter for
         parameter. On ssh, telnet and the local host it runs on a pooled
         shell session, one no other call holds (a terminal where the host
-        offers one, as for ``run``, unless *terminal* says otherwise) — that is what makes ``exec``
-        concurrency-safe where ``run`` is not; a container hands it to its
+        offers one, as for ``run``, unless *terminal* says otherwise) — that is what lets
+        ``exec`` calls run at the same time, where ``run`` calls take turns on
+        the one session; a container hands it to its
         parent as ``docker exec``, and a family with a single console runs it
         on the default session. The result's ``output`` is the command's
         output as :ref:`command-output-contract` defines it.
@@ -3937,10 +4019,6 @@ class BaseHost(ABC):
         # or merely closed on, never serve this one.
         if self._served_loop is not None and self._served_loop is not loop:
             self.rebuild_connections()
-        if self._served_loop is not loop:
-            # The turn is per-loop state too; a close and reuse on the same
-            # loop keeps it, so a call still holding it keeps its turn.
-            self._line_lock = None
         self._owner_loop = loop
         self._served_loop = loop
         self._generation += 1
@@ -3967,36 +4045,52 @@ class BaseHost(ABC):
         entry point that types on the host (``run``, ``exec``, an embedded
         host's ``exists``/``ls``/``rm``, transfers, ``load`` and ``unload``,
         the userland's probes) claims the loop, refuses a hook's re-entry and
-        then takes this turn. Re-entrant within the holder's
-        context while it holds it (see :class:`_LineTurn`), so ``run(user=...)`` holds one turn
-        across the switch, its command and the switch back, and an ``exec``
-        holds one across its sudo probe and its command. One lock order: it is
-        taken before the userland's lock and the connection manager's console
-        lock, never inside either. A host
-        whose commands do not share one line takes nothing.
+        then takes this turn. It is the turn of the host's default session
+        (:meth:`_default_line_turn`): where every command shares one line,
+        that session is the line. A host whose commands do not share one
+        line takes nothing here; its ``run`` takes the default session's
+        turn all the same (:meth:`_host_entry`), and its ``exec`` has a
+        session of its own.
         """
         if not self._shares_one_line():
             return nullcontext()
-        # Claimed first: the turn is per-loop state a new owner replaces.
+        return self._default_line_turn()
+
+    def _default_line_turn(self) -> "AbstractAsyncContextManager[None]":
+        """Take the turn of this host's default session, which ``run``, ``send`` and ``expect`` use.
+
+        The host's own turn (:attr:`_line_lock`), which every default session
+        its session manager opens types under, so a call that holds it holds
+        that session whichever one is open. Re-entrant within the
+        holder's context while it holds it (see :class:`_LineTurn`), so
+        ``run(user=...)`` holds one turn across the switch, its command and
+        the switch back, and an ``exec`` on a shared line holds one across
+        its sudo probe and its command. One lock order: it is taken before
+        the session manager's open locks, the userland's lock and the
+        connection manager's console lock, never inside any of them.
+        """
         self._claim_loop()
-        if self._line_lock is None:
-            self._line_lock = _LineTurn()
         return self._line_lock.held()
 
     @asynccontextmanager
-    async def _host_entry(self, verb: str) -> AsyncGenerator[None, None]:
+    async def _host_entry(
+        self, verb: str, *, default_session: bool = False
+    ) -> AsyncGenerator[None, None]:
         """Enter the host for one call that types on it: the one entry sequence.
 
         Claims the running loop, refuses a ``session_setup`` hook's call back
         into a host still opening above it (named by *verb*), then takes the
-        line turn (:meth:`_line_turn`). Every host-level entry point that
+        line turn: the default session's (:meth:`_default_line_turn`) for a
+        call that types on that session whatever the host (*default_session*:
+        ``run``), else :meth:`_line_turn`. Every host-level entry point that
         types on the host goes through this, so the three steps cannot be
         spelled with a subset at one of them. ``send`` and ``expect`` take
-        only the refusal: they sit outside the turn.
+        only the refusal here; the session takes its turn for each of them.
         """
         self._claim_loop()
         self._refuse_establishing(verb)
-        async with self._line_turn():
+        turn = self._default_line_turn() if default_session else self._line_turn()
+        async with turn:
             yield
 
     def _refuse_establishing(self, verb: str) -> None:
@@ -4108,6 +4202,8 @@ class BaseHost(ABC):
         # manager learns its host, whoever built it (a family's rebuild, a
         # reconnect, or a custom host's own construction).
         mgr._host = self  # noqa: SLF001 — intra-package: the host's own manager
+        # ... and the turn its default sessions type under: the host's own.
+        mgr._line = self._line_lock  # noqa: SLF001 — intra-package: the host's own manager
         return mgr
 
     @final
