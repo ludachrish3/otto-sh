@@ -1807,3 +1807,58 @@ def test_the_host_and_its_session_manager_give_a_new_shell_one_prefix(shell_hist
     )
     assert host._shell_prefix() == session._new_shell_prefix()
     assert host._shell_prefix() == shell_prefix(BashFrame(), shell_history=shell_history)
+
+
+# ── elevation_usable: may a fallback do root work here? (#1895) ──────────
+
+
+@pytest.mark.asyncio
+async def test_elevation_is_usable_with_the_password_the_prompt_asks_for(monkeypatch):
+    """A resolved sudo and the login's password: usable, with nothing measured."""
+    from otto.host import elevated_transfer, privilege
+
+    measured = AsyncMock()
+    monkeypatch.setattr(elevated_transfer, "sudo_usable", measured)
+    host = _host_wired_to(_declared_userland("sudo"), [Cred(login="admin", password="secret")])
+
+    assert await privilege.elevation_usable(host) is True
+    measured.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", [True, "`sudo -n true` it exited 1 (no password held)"])
+async def test_sudo_with_no_password_held_is_measured_once(monkeypatch, verdict):
+    """Passwordless sudo is the transfers' measurement (``sudo_usable``), not a second one."""
+    from otto.host import elevated_transfer, privilege
+
+    measured = AsyncMock(return_value=verdict)
+    monkeypatch.setattr(elevated_transfer, "sudo_usable", measured)
+    host = _host_wired_to(_declared_userland("sudo"), [Cred(login="admin")])
+
+    assert await privilege.elevation_usable(host) == verdict
+    measured.assert_awaited_once_with(host)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("elevation", "said"),
+    [("su", "no root cred with a password to answer su"), ("none", "neither sudo nor su")],
+)
+async def test_a_host_that_cannot_elevate_says_why(elevation, said):
+    from otto.host import privilege
+
+    host = _host_wired_to(_declared_userland(elevation), [Cred(login="admin", password="pw")])
+
+    verdict = await privilege.elevation_usable(host)
+
+    assert verdict is not True
+    assert said in verdict
+
+
+@pytest.mark.asyncio
+async def test_a_root_session_needs_no_elevation():
+    from otto.host import privilege
+
+    host = _host_wired_to(_declared_userland("none"), [Cred(login="root")])
+
+    assert await privilege.elevation_usable(host) is True

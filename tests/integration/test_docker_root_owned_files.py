@@ -29,6 +29,7 @@ Requires:
     vagrant up test3
 """
 
+import logging
 import re
 import shlex
 from collections.abc import AsyncIterator
@@ -48,7 +49,8 @@ from otto.docker.compose import (
     remove_project_staging,
 )
 from otto.docker.deployment import deploy, teardown, use_case_site
-from otto.docker.staging import cleanup_project, compose_dir, use_case_compose_paths_for
+from otto.docker.staging import cleanup_project, use_case_compose_paths_for
+from otto.host import privilege
 from otto.host.docker_host import parent_staging_root, stack_containers_command
 from otto.host.errors import HostCommandError
 from otto.host.host import exec_own
@@ -425,8 +427,30 @@ async def test_declared_image_compose_down_of_a_stopped_stack_succeeds(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("torn_down")
-async def test_pulled_image_cleanup_fails_and_asks_for_root(parent, tree, project_obj):
-    """Cleanup names no image to trust, so it fails with the path and the root removal."""
+async def test_pulled_image_cleanup_removes_it_as_root(parent, tree, project_obj, caplog):
+    """Cleanup names no image to trust; the login can sudo on the bed, so otto removes it as root.
+
+    The removal through docker stops at the no-trusted-image check, and otto
+    removes the tree as root through the host's own sudo (#1895).
+    """
+    with caplog.at_level(logging.WARNING, logger="otto.docker.staging"):
+        result = await remove_project_staging(parent, project_obj)
+    assert result.status == Status.Success, result.msg
+    assert await _gone(parent, tree), await _ls(parent, tree)
+    assert "otto deleted it as root" in caplog.text, caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("torn_down")
+async def test_pulled_image_cleanup_fails_and_asks_for_root_when_it_cannot_elevate(
+    parent, tree, project_obj, monkeypatch
+):
+    """A parent that cannot elevate keeps the failure, with the path and the root removal."""
+
+    async def cannot(host):
+        return "no sudo for this test"
+
+    monkeypatch.setattr(privilege, "elevation_usable", cannot)
     result = await remove_project_staging(parent, project_obj)
     assert result.status == Status.Failed, result
     assert str(tree) in result.msg, result.msg
@@ -495,10 +519,12 @@ async def test_a_compose_up_while_up_names_the_take_down_and_then_succeeds(
 async def test_a_compose_down_while_up_names_the_take_down(
     parent, lab, project_obj, project_key, kind
 ):
-    """After the take-down a ``down`` succeeds, except on the pulled stack.
+    """After the take-down a ``down`` succeeds.
 
     A ``down`` is not asked to bring anything up, so it trusts only the
-    declared images: on the pulled stack it ends with the no-trusted-image note.
+    declared images: on the pulled stack the removal through docker stops at
+    the no-trusted-image check, and otto removes the compose directory as
+    root (the login can sudo on the bed, #1895).
     """
     result = await compose_down(project=project_obj, lab=lab, parent=parent.id)
     assert not result.is_ok, result.output
@@ -507,16 +533,8 @@ async def test_a_compose_down_while_up_names_the_take_down(
 
     await _run_take_down(parent, result.output)
     again = await compose_down(project=project_obj, lab=lab, parent=parent.id)
-    if kind == DECLARED:
-        assert again.is_ok, again.output
-        assert await _helpers_left(parent, project_key) == ""
-        return
-    base = compose_dir(parent_staging_root(parent), project_key)
-    assert not again.is_ok, again.output
-    assert _NO_TRUSTED_IMAGE in again.output, again.output
-    assert again.output.endswith(
-        f"`sudo rm -rf {path_operand(base)}`; then repeat the operation."
-    ), again.output
+    assert again.is_ok, again.output
+    assert await _helpers_left(parent, project_key) == ""
 
 
 # -- The bed's docker, measured once ---------------------------------------------------------

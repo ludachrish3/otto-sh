@@ -30,7 +30,7 @@ from otto.docker.staging import (
     stack_cleanup_command,
     unstage_command,
 )
-from otto.host import docker_cli
+from otto.host import docker_cli, privilege
 from otto.host.docker_cli import (
     IMAGE_ID_FORMAT,
     ContainerInspection,
@@ -191,6 +191,16 @@ def parent():
 @pytest.fixture(autouse=True)
 def _fixed_nonce(monkeypatch):
     monkeypatch.setattr(staging, "_nonce", lambda: _NONCE)
+
+
+@pytest.fixture(autouse=True)
+def _cannot_elevate(monkeypatch):
+    """The parent cannot elevate unless a test says so: the docker route alone is tested."""
+
+    async def usable(host):
+        return "no sudo here"
+
+    monkeypatch.setattr(privilege, "elevation_usable", usable)
 
 
 async def _remove(parent, path: Path = _COMPOSE, **kw):
@@ -440,8 +450,9 @@ async def test_a_finish_still_refused_after_the_helper_removed_everything_says_s
     assert removal.note == (
         f"this login could not delete {_COMPOSE} ({_REFUSED}); otto removed what was left "
         f"in it through docker with {_REF}, and this login's removal then still failed: "
-        f"rm: busy. Someone with root on test3 can delete {_COMPOSE} there, after checking "
-        f"that nothing is mounted beneath it, for example with `sudo rm -rf {_COMPOSE}`; "
+        "rm: busy; otto did not delete it as root: this login cannot elevate on test3 "
+        f"(no sudo here). Someone with root on test3 can delete {_COMPOSE} there, after "
+        f"checking that nothing is mounted beneath it, for example with `sudo rm -rf {_COMPOSE}`; "
         "then repeat the operation."
     )
 
@@ -976,3 +987,201 @@ async def test_a_skipped_compose_image_name_reaches_staging_s_message(parent, tm
         raised.value
     )
     assert _no_docker_run(parent)
+
+
+# ── removal as root, once the docker route stopped (#1895) ───────────────
+
+_NO_IMAGE = _inspect(_REF)
+_MOUNTS = staging.mounts_beneath_command(_COMPOSE)
+_ROOT_RM = _rm(_COMPOSE)
+
+
+@pytest.fixture
+def elevates(monkeypatch, parent):
+    """The parent can elevate; its root work is recorded and answered from a queue.
+
+    The removal goes through the shared dispatch (``root_work_results``),
+    which reaches the host's own ``run(..., sudo=True)``.
+    """
+    from unittest.mock import AsyncMock
+
+    from otto.result import Results
+
+    asked = []
+
+    async def usable(host):
+        asked.append(host)
+        return True
+
+    monkeypatch.setattr(privilege, "elevation_usable", usable)
+    object.__setattr__(parent, "root_work_needs_sudo", lambda: True)
+    answers = [_ok()]
+
+    async def run(cmd, **kwargs):
+        one = answers.pop(0) if len(answers) > 1 else answers[0]
+        return Results.collect(items=[one])
+
+    mock = AsyncMock(side_effect=run)
+    object.__setattr__(parent, "run", mock)
+    return type("Elevates", (), {"asked": asked, "run": mock, "answers": answers})
+
+
+def _root_runs(elevates) -> "list[tuple[str, bool]]":
+    return [(c.args[0], c.kwargs.get("sudo")) for c in elevates.run.call_args_list]
+
+
+@pytest.mark.asyncio
+async def test_with_no_trusted_image_a_parent_that_elevates_removes_it_as_root(
+    parent, elevates, caplog
+):
+    _answer(parent, _refused(**{_NO_IMAGE: _fail("Error: No such image: alpine:3.20")}))
+
+    with caplog.at_level(logging.WARNING, logger="otto.docker.staging"):
+        removal = await _remove(parent)
+
+    assert removal.result.is_ok
+    assert removal.note == ""
+    assert _root_runs(elevates) == [(_ROOT_RM, True)]
+    own = _own(parent)
+    assert own.index(_MOUNTS) < len(own) - 1
+    assert own[-1] == _step1()
+    assert _no_docker_run(parent)
+    assert "no trusted image was found" in caplog.text
+    assert "otto deleted it as root" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stopped",
+    [
+        pytest.param({_NO_IMAGE: _fail("Error: No such image")}, id="no-image"),
+        pytest.param({_proving(): _exit(125, "unknown option bind-recursive")}, id="docker-old"),
+        pytest.param({_look(): _ok()}, id="daemon-does-not-see-it"),
+        pytest.param({_step1(): [_fail(_REFUSED), _fail("rm: busy"), _ok()]}, id="finish-failed"),
+    ],
+)
+async def test_every_stop_that_names_a_root_removal_now_runs_it(parent, elevates, stopped):
+    _answer(parent, _refused(**stopped))
+
+    removal = await _remove(parent)
+
+    assert removal.result.is_ok, removal.note
+    assert removal.note == ""
+    assert _root_runs(elevates) == [(_ROOT_RM, True)]
+
+
+@pytest.mark.asyncio
+async def test_a_parent_that_cannot_elevate_keeps_today_s_failure_and_says_why(parent, monkeypatch):
+    async def usable(host):
+        return "`sudo -n true` it exited 1 (no password held)"
+
+    monkeypatch.setattr(privilege, "elevation_usable", usable)
+    _answer(parent, _refused(**{_NO_IMAGE: _fail("Error: No such image")}))
+
+    removal = await _remove(parent)
+
+    assert not removal.result.is_ok
+    assert (
+        "otto did not delete it as root: this login cannot elevate on test3 "
+        "(`sudo -n true` it exited 1 (no password held))" in removal.note
+    )
+    assert f"sudo rm -rf {_COMPOSE}" in removal.note
+    assert _MOUNTS not in _own(parent)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stopped",
+    [
+        pytest.param({_UP: _ok("abc123")}, id="running"),
+        pytest.param({direct_names_command(_COMPOSE): _exit(3)}, id="newline-name"),
+    ],
+)
+async def test_a_stop_before_the_checks_passed_never_elevates(parent, elevates, stopped):
+    _answer(parent, _refused(**stopped))
+
+    removal = await _remove(parent)
+
+    assert not removal.result.is_ok
+    assert elevates.asked == []
+    assert elevates.run.call_count == 0
+    assert "as root" not in removal.note
+
+
+@pytest.mark.asyncio
+async def test_a_shape_check_that_fails_never_elevates(parent, elevates):
+    tables = _tables()
+    tables[_COMPOSE] = "directory 0 755"
+    _answer(parent, _refused(), paths=tables)
+
+    removal = await _remove(parent)
+
+    assert "the shape check failed" in removal.note
+    assert elevates.asked == []
+    assert elevates.run.call_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mounts", "said"),
+    [
+        (_exit(3, f"{_COMPOSE}/data"), f"something is mounted at or beneath it ({_COMPOSE}/data)"),
+        (_exit(127, "awk: not found"), "it could not read the mount table (awk: not found)"),
+        (_timed_out(), "checking the mounts beneath it timed out"),
+    ],
+    ids=["mounted", "unreadable", "timed-out"],
+)
+async def test_a_mount_beneath_it_or_one_otto_cannot_rule_out_stops_root(
+    parent, elevates, mounts, said
+):
+    _answer(parent, _refused(**{_NO_IMAGE: _fail("Error: No such image"), _MOUNTS: mounts}))
+
+    removal = await _remove(parent)
+
+    assert not removal.result.is_ok
+    assert f"otto did not delete it as root: {said}" in removal.note
+    assert elevates.run.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_root_removal_that_fails_is_the_result_and_said(parent, elevates):
+    elevates.answers[:] = [_fail("rm: cannot remove 'x': Device or resource busy")]
+    _answer(parent, _refused(**{_NO_IMAGE: _fail("Error: No such image")}))
+
+    removal = await _remove(parent)
+
+    assert not removal.result.is_ok
+    assert (
+        "otto's removal of it as root failed: rm: cannot remove 'x': Device or resource busy"
+        in removal.note
+    )
+    assert f"sudo rm -rf {_COMPOSE}" in removal.note
+
+
+@pytest.mark.asyncio
+async def test_the_cleanup_guard_s_outcome_after_the_root_removal_is_the_answer(parent, elevates):
+    guard = stack_cleanup_command(_ROOT, _KEY)
+    tree_rm = _rm(_TREE)
+    _answer(
+        parent,
+        {
+            guard: [_fail(_REFUSED), _ok(STAGING_KEPT)],
+            direct_names_command(_TREE): _ok("compose"),
+            _NO_IMAGE: _fail("Error: No such image"),
+            _UP: _ok(),
+            _CONTAINERS: _ok(),
+        },
+    )
+
+    removal = await _remove(parent, _TREE, guarded=True)
+
+    assert removal.outcome == STAGING_KEPT
+    assert _root_runs(elevates) == [(tree_rm, True)]
+
+
+def test_the_mount_check_reads_the_path_from_the_environment():
+    """A path is never spliced into the awk program, where awk would expand it."""
+    command = staging.mounts_beneath_command(Path("/tmp/otto-docker-u/k/compose"))
+    assert command.startswith("P=/tmp/otto-docker-u/k/compose awk ")
+    assert command.endswith(" /proc/self/mountinfo")
+    assert "otto-docker-u" not in command.split(" awk ", 1)[1]

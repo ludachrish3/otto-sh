@@ -123,7 +123,7 @@ MKDIR_ALL = "mkdir -p -- {paths}"
 MKDIR_ALL_PLAIN = "mkdir -p {paths}"
 """``PosixFileOps._mkdir_all``."""
 TRUE = "true"
-"""The usability probe of ``sudo`` and ``su`` (``elevated_transfer._sudo_usable``)."""
+"""The usability probe of ``sudo`` and ``su`` (``elevated_transfer.sudo_usable``)."""
 
 
 def sh_c(script: str, holes: str) -> str:
