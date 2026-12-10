@@ -1564,6 +1564,11 @@ class ShellSession(ABC, _ReadHookGuard):
         # the host's BaseHost._line_lock), so the host's run holds the one
         # turn every default session it opens types under.
         self._turn = _LineTurn()
+        # Set when otto stopped a command it gave up on (a timeout, a cancel, a
+        # refused password) on this disposable session (a pooled exec's,
+        # ExecInput.disposable), confirmed or not: the session is left dead on
+        # purpose, and the exec pool closes it as a designed disposal.
+        self._disposed = False
         self._on_output: Callable[[str], None] = lambda _: None
         # Optional per-command write-progress sink: (bytes_written, total).
         # Set transiently around a single framed write (see _run_cmd_inner) and
@@ -3594,6 +3599,8 @@ class ShellSession(ABC, _ReadHookGuard):
         from ..lifecycle import compensate
 
         self._needs_recovery = True
+        if disposable:
+            self._disposed = True
         try:
             await compensate(
                 self._stop_interrupted_command(restore=restore, disposable=disposable),
@@ -8627,8 +8634,14 @@ class SessionManager:
         frame has no identity guard; and, where the transport limits its idle
         sessions (:meth:`_idle_exec_sessions_kept`), only while its free-list
         holds fewer live ones than that.
+
+        A session closed only because otto stopped a command it gave up on
+        (``ShellSession._disposed``) is logged at DEBUG: that disposal is by
+        design. A lost transport, terminal record or identity, or a session
+        no longer its user, is logged at WARNING.
         """
         lost = session._session.identity_lost  # noqa: SLF001 — the manager's own pooled session
+        disposed = session._session._disposed  # noqa: SLF001 — the manager's own pooled session
         unguarded = session._session.identity_unguarded  # noqa: SLF001 — the manager's own pooled session
         keepable = (
             session.alive
@@ -8665,12 +8678,23 @@ class SessionManager:
             with suppress(Exception):
                 await session.close()
         else:
-            logger.warning(
-                "%s: not pooling exec session %s (alive=%s, baseline_lost=%s, user=%r, "
-                "opened for %r, identity_lost=%s)",
+            # Otto stopped a command it gave up on here and left the session
+            # dead by design (ShellSession._disposed): that is a disposal, not a
+            # fault. Anything else that fails the rule is unexpected.
+            designed = (
+                disposed
+                and session.current_user == key
+                and not session.exec_baseline_lost
+                and not lost
+            )
+            logger.log(
+                logging.DEBUG if designed else logging.WARNING,
+                "%s: not pooling exec session %s (alive=%s, disposed=%s, baseline_lost=%s, "
+                "user=%r, opened for %r, identity_lost=%s)",
                 self._name,
                 session.name,
                 session.alive,
+                disposed,
                 session.exec_baseline_lost,
                 session.current_user,
                 key,
