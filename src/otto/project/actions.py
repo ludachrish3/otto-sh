@@ -41,8 +41,8 @@ import asyncio
 import dataclasses
 import functools
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, cast
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from .. import layout
 from ..host.product import _owned_by
@@ -78,6 +78,9 @@ if TYPE_CHECKING:
     from ..config.project import Project
     from ..host.host import BaseHost, Host
     from ..run_context import OttoContext, ProjectContextView
+
+_A = TypeVar("_A")
+"""One host's answer to a question :func:`_ask_every_host` asks of every host."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -677,6 +680,31 @@ async def _docker_staging_left(host: "Host", project: "Project") -> bool:
     return bool(survey.remove)
 
 
+async def _ask_every_host(
+    ctx: "ProjectContextView", probe: "Callable[[Host], Awaitable[_A]]"
+) -> "Iterator[_A]":
+    """Ask *probe* of every host of *ctx*'s walk at once; yield the answers in fleet order.
+
+    THE fan-out of the project layer's install-state questions (``status``,
+    ``out_of_date``, ``is_clean``; #1870): through ``do_for_all_hosts``, so the
+    hosts are the walk's own and every host is asked at the same time, while on
+    one host *probe* asks one thing after another (the concurrency rule,
+    ``otto.host.waves``). The answers come back in fleet order however the
+    hosts finished, and an exception a host's probe raised is raised when the
+    iteration reaches that host, not before: a caller that stops at an earlier
+    host's answer returns what the host-by-host walk returned.
+    """
+    answers = await ctx.do_for_all_hosts(probe, with_owner=False)
+
+    def _in_fleet_order() -> "Iterator[_A]":
+        for answer in answers.values():
+            if isinstance(answer, BaseException):
+                raise answer
+            yield answer
+
+    return _in_fleet_order()
+
+
 class ProjectActions:
     """One project's lifecycle across the lab; subclass to override any part of it.
 
@@ -1166,18 +1194,19 @@ class ProjectActions:
         that need to tell "nothing to install" from "nothing installed" ask
         :attr:`owns_products`.
         """
+        owner = self.project.name
+
+        async def _count(host: "Host") -> tuple[int, int]:
+            owned = _owned_by(host.products, owner)
+            if not owned or await _stopped(host):
+                return 0, len(owned)  # a stopped container's products are not installed
+            return sum([await product.is_installed(host) for product in owned]), len(owned)
+
         installed = 0
         total = 0
-        for host in self.ctx.all_hosts():
-            owned = _owned_by(host.products, self.project.name)
-            if not owned:
-                continue
-            total += len(owned)
-            if await _stopped(host):
-                continue  # a stopped container's products are not installed
-            for product in owned:
-                if await product.is_installed(host):
-                    installed += 1
+        for host_installed, host_total in await _ask_every_host(self.ctx, _count):
+            installed += host_installed
+            total += host_total
         if total == 0 or installed == 0:
             return InstallState.UNINSTALLED
         return InstallState.INSTALLED if installed == total else InstallState.PARTIAL
@@ -1201,13 +1230,13 @@ class ProjectActions:
         A project whose freshness comes from something otto cannot see
         overrides this, as it overrides :meth:`status`.
         """
-        stale: list[str] = []
-        for host in self.ctx.all_hosts():
-            owned = _owned_by(host.products, self.project.name)
-            if not owned:
-                continue
-            stale += [f"{host.id}/{p.name}" for p in owned if not await p.is_current(host)]
-        return stale
+        owner = self.project.name
+
+        async def _stale(host: "Host") -> list[str]:
+            owned = _owned_by(host.products, owner)
+            return [f"{host.id}/{p.name}" for p in owned if not await p.is_current(host)]
+
+        return [entry for entries in await _ask_every_host(self.ctx, _stale) for entry in entries]
 
     async def is_uninstalled(self) -> bool:
         """Whether none of this project's products is installed anywhere on the fleet.
@@ -1249,25 +1278,26 @@ class ProjectActions:
         docker parent usually carries none of this project's products, and the
         products pass skips such a host.
         """
-        for host in self.ctx.all_hosts():
-            products = _owned_by(host.products, self.project.name)
-            tools = _owned_by(host.dev_tools, self.project.name)
+        project = self.project
+
+        async def _clean(host: "Host") -> bool:
+            products = _owned_by(host.products, project.name)
+            tools = _owned_by(host.dev_tools, project.name)
             if not (products or tools) or await _stopped(host):
-                continue  # nothing of ours here, or a stopped container: nothing installed
-            for product in products:
-                if await product.is_installed(host):
+                return True  # nothing of ours here, or a stopped container: nothing installed
+            for item in (*products, *tools):
+                if await item.is_installed(host):
                     return False
-            for tool in tools:
-                if await tool.is_installed(host):
-                    return False
-            if not await host.coverage_dirs_clean(owner=self.project.name):
+            if not await host.coverage_dirs_clean(owner=project.name):
                 return False
-            if not await host.staged_files_absent(owner=self.project.name):
-                return False
-        for host in self.ctx.all_hosts():
-            if await _docker_staging_left(host, self.project):
-                return False
-        return True
+            return await host.staged_files_absent(owner=project.name)
+
+        async def _staging_gone(host: "Host") -> bool:
+            return not await _docker_staging_left(host, project)
+
+        if not all(await _ask_every_host(self.ctx, _clean)):
+            return False
+        return all(await _ask_every_host(self.ctx, _staging_gone))
 
 
 def declare() -> None:

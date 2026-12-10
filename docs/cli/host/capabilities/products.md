@@ -62,6 +62,11 @@ Because it runs before staging, a product's own `is_installed` must be safe to
 call then: it should only read the host, and it must not depend on the staged
 artifact being present.
 
+The lab-wide walks (`otto run install`, `status` and `status --full`)
+ask every host at once and one product at a time on each host. So one
+product's `is_installed` can be running for several hosts at the same moment:
+keep anything it remembers per host, never in one shared attribute.
+
 There is no force mode. To install a product again, uninstall it first. The
 one exception is an installed product that is not current
 ({ref}`class-entries`, ground rule 3).
