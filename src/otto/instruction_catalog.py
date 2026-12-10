@@ -45,9 +45,8 @@ from .registry import (
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
 
-    from _typeshed import DataclassInstance
-
     from .config.project import Project
+    from .params import OptionsClass
 
 
 @dataclasses.dataclass(frozen=True)
@@ -69,7 +68,7 @@ class InstructionEntry:
     name: str
     module: str
     handler: "Callable[..., Awaitable[Any]] | None" = None
-    options_cls: "type[DataclassInstance] | None" = None
+    options_cls: "OptionsClass | None" = None
     project: "ProjectInstruction | None" = None
     help: str | None = None
 
@@ -132,7 +131,7 @@ class ProjectInstructionMark:
     """
 
     name: str
-    options_cls: "type[DataclassInstance] | None"
+    options_cls: "OptionsClass | None"
     shape: dict[str, Any]
     help: str | None
 
@@ -168,7 +167,7 @@ class ProjectInstructionBody:
     method_name: str
     """The attribute name of the method on :attr:`owner_class`."""
 
-    options_cls: "type[DataclassInstance] | None"
+    options_cls: "OptionsClass | None"
     """The options class the method takes, or ``None``."""
 
     project: str | None
@@ -221,7 +220,7 @@ class ProjectInstruction:
         return next((body for body in self.bodies if body.project is None), None)
 
     @property
-    def first_party_options(self) -> "type[DataclassInstance] | None":
+    def first_party_options(self) -> "OptionsClass | None":
         """Return the options class of otto's own body (:attr:`first_party_body`), if any."""
         body = self.first_party_body
         return None if body is None else body.options_cls
@@ -254,7 +253,7 @@ def instruction_path(name: str) -> list[str]:
     return [INSTRUCTION_GROUP, name]
 
 
-def options_parameter(func: "Callable[..., Any]", opts_cls: type | None) -> str | None:
+def options_parameter(func: "Callable[..., Any]", opts_cls: "OptionsClass | None") -> str | None:
     """Name the parameter of *func* annotated exactly *opts_cls*, or ``None`` for no class.
 
     Raises:
@@ -799,7 +798,7 @@ def _declares_self(func: Callable[..., Any]) -> bool:
 
 def instruction(
     *args: Any,
-    options: "type[DataclassInstance] | None" = None,
+    options: "OptionsClass | None" = None,
     walk: str | None = None,
     continue_on_failure: bool | None = None,
     require_dependencies: bool | None = None,

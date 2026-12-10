@@ -7,6 +7,9 @@ and the reference can link them. The public names are on :doc:`/api/params`.
 
 .. currentmodule:: otto.params
 
+.. autodata:: otto.params.OptionsClass
+   :annotation:
+
 .. autofunction:: otto.params.build_options
 
 .. autofunction:: otto.params.contains_secret_type
