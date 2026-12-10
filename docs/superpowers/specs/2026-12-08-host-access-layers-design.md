@@ -39,6 +39,17 @@ that carry them, and in "What Chris ruled". The leak is #1888, and Chris
 ruled it is fixed before the rest of this conformance work. Astra reviews
 this revision; no other review for now.
 
+Revision 16, 2026-12-10, adds one thing Chris asked for that day: `~` in a
+transfer's path means a home, the remote end's on a remote host and the
+local user's on the local side, on every transfer backend, ftp included.
+It is written in part 4 ("Paths"), in landings 1 and 2, and in "What Chris
+ruled". Astra reviewed it on 2026-12-10, and its seven findings are
+applied, and a second pass's three: a working escape for a file named `~`, the order against
+`default_dest_dir`, a positive identity and the right view for the
+lookup, ftp through its stage, the missing checks, `account()` reused
+rather than restated, the local `~` set apart from `$HOME`'s, and
+containers in part 1's user order, staged, and checked in landing 8.
+
 File and line citations are as the code stood on 2026-12-08, just before
 0.22.0, and they drift from there.
 
@@ -904,9 +915,135 @@ host elevates: theirs for `sudo`, root's for `su` (`privilege.py:684-690`).
     file twice on every put on a host whose login is root. Both are observations of today, not two conforming
     results. Until Chris rules the page shows both, and landing 5 is not
     done until one result is ruled, built and checked.
-- **Paths.** A relative source or destination is taken from the user's home,
-  or under the host's `default_dest_dir` where that is set, as an elevated
-  transfer does today (`elevated_transfer.py:78-80`).
+- **Paths.** A relative path on the host is taken from the user's home,
+  with one exception: a `put`'s relative destination (or the default one)
+  is taken from the host's `default_dest_dir` where that is set. A `get`'s
+  relative source is always taken from the user's home. That is what an
+  elevated transfer does today (`elevated_transfer.py:78-80`), and
+  `RemoteHost._resolve_dest` already joins a relative destination onto
+  `default_dest_dir`. A relative path on the local side is taken from
+  otto's working directory, as Python takes it.
+- **`~` is a home** (Chris, 2026-12-10). A path whose first part is `~`
+  (the whole path `~`, or one starting `~/`) names a home, on every
+  transfer backend:
+  - on a remote host, the home of the user the transfer is for (part 1):
+    with no user named the host's login, with a user named that user
+    (`user="root"` included: root's home), and inside `as_user()` the
+    block's user;
+  - on the local side (a `put`'s source, a `get`'s destination), and on the
+    local host, always the home of the account otto itself runs as
+    (Chris, 2026-12-10): the account of the process's real user id
+    (`os.getuid()`), looked up in the account database (`pwd.getpwuid`).
+    Nothing else moves it: not the reservation identity (`--holder
+    USERNAME`, "check reservations as USERNAME instead of the current
+    user", `otto.reservations.identity`), which is a separate mechanism;
+    not a user named on the call; not an `as_user()` block; not `$HOME`,
+    so an exported `HOME` or `sudo -E` does not move it either. Under
+    `sudo otto` the real user is root, so it is root's home. This differs
+    on purpose from the `~` in otto's own settings (`known_hosts`,
+    `home_root.py`), which `Path.expanduser` takes from `$HOME`: those
+    name otto's configuration, this names a file a person moves, and the
+    two are documented side by side.
+
+  **The order.** `~` is resolved first, before `default_dest_dir`, before
+  a path is joined to a home, and before a recursive transfer asks whether
+  the source is a directory or walks it (`recursive_transfer.py`). The
+  result is absolute, so `default_dest_dir` never applies to it. So `~/a`
+  and `a` name one file for a `get`'s source, and for a `put`'s
+  destination on a host with no `default_dest_dir`; with one set, `a` is
+  under it and `~/a` is still in the home. On the local host with a user
+  named they differ too: `a` is that user's (part 1), `~/a` is otto's
+  own. Both differences are ruled, and the page shows them.
+
+  **The rest of the path's first part.** A first part that starts with
+  `~` and names something else (`~name`, `~name/a`) is refused before any
+  byte moves, until Chris rules on it, because backends would otherwise
+  differ on it. A `~` that is not the first part (`a/~`, `a/~b`) is an
+  ordinary character and travels as written. So a backend never receives
+  a path whose first part starts with `~`. A file really named `~` is
+  reached through a path whose first part is something else: `~/~` in the
+  home, an absolute path elsewhere. `./~` does not work: the transfer API
+  takes `Path`, and `Path("./~")` is `Path("~")`.
+
+  **One decision, one place.** The rule is pure path composition in
+  layer 4, beside `against_home` (`elevated_transfer.py`), which already
+  takes a relative path from a home: the two become one function that
+  takes a path and the home and returns the absolute path. The home is
+  measured by the measurement the stage already needs, `account()` in
+  the same module (UID, GID and home, through the shell's `~name`, which
+  reads the account database the way `getpwnam` does, LDAP and other NSS
+  accounts included, and never `$HOME`). It is extracted into layer 3's
+  executor for every backend, not restated. No backend expands `~`, and
+  no carrier's own idea of it (an sftp server's, a shell's, none at all
+  where nc or the shell backend quote the path) decides the result.
+
+  **ftp.** The resolved path is where the file is placed, not what ftp is
+  handed. ftp ends at a stage, like any carrier with accounts of its own
+  ("What a transfer gets", above): it carries to the stage's path in its
+  own view, mapped where the host's entry maps it, and the term's session
+  moves the file from the stage to the resolved path as the user. A
+  `get` is the mirror. So ftp needs nothing of its own for `~`, and it
+  never resolves `~` against its own account.
+
+  **Through a proxy, the home is the end user's** (Chris, 2026-12-10): the
+  account at the end of the chain, never the account otto got in as, and
+  in a chain of several hops only the last account counts. On the bed's
+  `mysql` proxy user, reached from `vagrant`, `~/a` is under the home the
+  account database names for `mysql`, never `/home/vagrant/a`. Four ways
+  to get it wrong, and the rule that closes each:
+
+  - *Asking the access account.* The carrier logs in as the access
+    account, so its own idea of `~` (an sftp server's, an ftp server's) is
+    that account's home. Closed by resolving before the carrier.
+  - *Trusting `$HOME` in the switched shell.* Whether `HOME` follows a
+    switch depends on the switch: util-linux `su` sets it even without
+    `-`, but not with `-m`; `sudo` follows its `env_reset` and
+    `always_set_home` policy; a registered proxy can do anything, and
+    the shipped e2e test's `sudo su -s /bin/bash mysql` is one such. So
+    neither `$HOME` nor the shell's bare `~` after a switch is read.
+  - *Resolving for the configured name instead of the reached one.* The
+    home is looked up for the user the switch proved it reached: the
+    name the identity probe answered (`id -un`, `login_proxy._resync_shell`),
+    not the name the entry asked for. An empty answer (a userland with no
+    `id`) proves liveness only, as it does today, so it proves no
+    identity: a `~` on that session is refused.
+  - *Looking in the wrong view.* The account database answers the same
+    whichever account asks only while the shell sees the same files. A
+    switch through `su` or `sudo` does not change that, so the lookup may
+    run on the login's own session, as `account()` does. A registered
+    proxy that changes what the shell can see (a chroot, a container; see
+    "The layers") needs the lookup run in the reached account's view, as
+    it needs the stage's path there.
+
+  A lookup that finds nothing, an answer that is not an absolute path,
+  and a home that does not exist refuse the transfer before any byte
+  moves, and none of them is ever answered with the access account's home
+  or any other fallback. Debian and Ubuntu packages often give a service
+  account the home `/nonexistent`, and the guests' `mysql` may be one (the
+  Vagrantfile installs the package without naming a home; not yet read
+  off a guest). The plan reads it; if it is, the lab's provisioning gives
+  the proxy user a real home, since a proxy user whose `~` is refused
+  checks only the refusal.
+
+  **Other kinds of host.** In a container, `~` is the home, in the
+  container's own account database, of the user the transfer is for, in
+  part 1's order: the user named on the call, then the `as_user()` block's
+  user, then the service's declared user, then the user the image runs as
+  when none is declared. `docker cp` takes no user and writes with the
+  daemon's rights, so it is a carrier like any other whose write is not
+  the user's: it carries to a stage, and a command in the container as
+  the user puts the file at the resolved path (a `get` is the mirror),
+  under the contract above. A numeric user with no entry in the
+  container's database has no home: `~` is refused. A host with no
+  account database otto can read (an embedded console or telnet target
+  without one) is a declared gap: `~` is refused there, before any byte
+  moves. Both are checked in landing 8, with the container cells and the
+  one-line hosts.
+
+  Today no transfer resolves a `~` in its path arguments
+  (`src/otto/host/transfer/`, `elevated_transfer.py`); `account()`
+  resolves `~name` only to measure a home. So what each backend does with
+  one is not known, and the record measures it (landing 1).
 - **Any backend, one result.** Changing the transfer backend does not change
   the owner, the mode or a denial. For root onto a file that exists that
   does not hold yet (above). Carriage may be any account. Where otto
@@ -1624,7 +1761,7 @@ stand-in); `sudo` asking again after a wrong password: the stand-in ends
 | `run`, `exec` | `user`: none and each kind. `sudo`: off, on. `terminal`: unset, false. Inside `as_user()`: no; a user with a credential of their own; the chain user; the chain user with a `password`; a user with no credential with a `password` |
 | a named handle | `switch_user` and `as_user` to each kind, with and without `password`; `switch_user` with no user, which is root |
 | `AppShell` | on the host and on a handle. `user`: none, the class default, each kind. On every scenario, the container ones included |
-| `put`, `get` | on each transfer backend the host is built with. `user`: none and each kind. `mode`: unset, set. One file, a file onto an existing file another user owns, a file by a relative path with and without `default_dest_dir`, and a directory with a nested file. Inside `as_user()`. Two files with `concurrent` on, on nc only |
+| `put`, `get` | on each transfer backend the host is built with. `user`: none and each kind. `mode`: unset, set. One file, a file onto an existing file another user owns, a file by a relative path with and without `default_dest_dir`, a file by a `~/` path on the remote side and on the local side, a bare `~` as a `put`'s destination, a directory by a `~/` path, and a directory with a nested file. Inside `as_user()`. Two files with `concurrent` on, on nc only |
 | `login` | `user`: none and each kind. Inside `as_user()`, with no `--user` |
 
 Each step the record writes notes whether a byte of the frame reached the
@@ -1752,7 +1889,37 @@ Added for the placement contract and for part 1 of the guarantee:
 - A `put` that is interrupted onto a file another account owns, and a `put`
   onto a program that is running: what each backend leaves is asserted as
   it is today and shown on the page.
-- A `put` and a `get` by a relative path, as a named user: the user's home.
+- A `put` and a `get` by a relative path, as a named user, on a host with no
+  `default_dest_dir`: the user's home.
+- A `put` and a `get` by a `~/` path, on every backend, ftp included: with
+  no user named the file is in the login's home, as a named user in that
+  user's home, as `user="root"` in root's home, inside `as_user()` in the
+  block's user's home, and on a proxied login in the login's own home, not
+  the via account's. For a `get`'s source, and for a `put`'s destination
+  on a host with no `default_dest_dir`, it is the same file the relative
+  path names; with `default_dest_dir` set, the relative one is under it
+  and the `~/` one is still in the home. A backend that differs today
+  carries a strict expected failure naming its issue.
+- A bare `~` as a `put`'s destination: the file lands in the home. A
+  directory by a `~/` path, both ways: the whole tree is under the home.
+  `~/~`: a file named `~` in the home. `~name/a`: refused before any byte
+  moves, on every backend.
+- The local side's `~/` with a reservation holder set (`--holder` another
+  name), and on the local host with a user named and inside `as_user()`:
+  each is otto's own account's home. A test that runs otto with `HOME`
+  pointed elsewhere checks that the account database, not `$HOME`, is read.
+- `~/` as the lab's `mysql` proxy user ("Proxy users in the lab"): the
+  file lands in the home the account database names for `mysql`, and
+  nothing is written under the access account's home. Once over the
+  declared `sudo-su-shell` proxy, and once over a proxy that keeps the
+  access account's `HOME` (`su -m`, or a registered proxy that sets `HOME`
+  to the via account's), so a result read from `$HOME` is caught. The same
+  on a proxied-login leg with no user named, for the login's own home, and
+  over a chain of two hops, for the last account's home.
+- A `~` the rule cannot answer: a proxied session whose identity probe
+  answered empty, and an account whose home does not exist. Each is
+  refused before any byte moves, and nothing lands in the access account's
+  home.
 - Several files in flight inside `as_user()`: every one is the block's
   user's.
 - No user named, on the leg whose transfer protocol has a credential of its
@@ -2046,6 +2213,15 @@ here, after the container cells give them a contract seen red. The container
 cells are published when this landing ends, with an application shell on
 each parent the suite has.
 
+`~` in a transfer is checked here for the hosts landing 2 leaves out
+(part 4, "`~` is a home"): on a container cell, a `put` and a `get` by a
+`~/` path land in the home of the user named on the call, of the
+`as_user()` block's user, of the declared service user, and of the
+image's own user when none is declared, each placed as that user, not by
+`docker cp`'s write; a container user given as a number with no account
+entry refuses `~` before any byte moves. On an embedded or one-line host
+with no account database, `~` is refused before any byte moves.
+
 | Part | Direction | Must be measured first |
 |---|---|---|
 | One session core over routes | The core takes a route; ssh, local, telnet, console, the dry-run twin and the login bridge each supply one. The bytes and the closing of a route are layer 1's; framing and recovery are layer 2's. Today's `ShellSession` hooks are not copied across one for one | Reads and unread bytes; what a stop reports; close against abandon; the hand-back of a line that outlives its session. The tests bound to the transport halves of `ShellSession` (by a reviewer's count 16 test subclasses in 13 files and 54 private reads in 14 files) move to a supported seam first, in a landing with no product change |
@@ -2283,6 +2459,24 @@ Ruling 8 he made the same day, on seeing the first record.
    to have conflicting testing standards", written in as "An application
    shell in a container: another contributor's work".
 
+11. **`~` in a transfer's path, 2026-12-10.** In his words: "handling of
+    the tilde character to mean the Remote ends home for locations on
+    remote hosts and the local user's home on local hosts. This should
+    apply to all file transfers FTP might be a difficult case, but
+    otherwise I think all of the other file transfers should get that
+    basically for free. So FTP might need some customization on top of
+    that to make it conform to other protocols." Written in part 4
+    ("`~` is a home") and as checks in landings 1 and 2. Then: "We would
+    need to think that through to make sure that the home that is
+    evaluated is of the end user after the proxy, as opposed to the
+    initial access user." Written in as "Through a proxy, the home is the
+    end user's", with a bed check that catches a home read from `$HOME`.
+    Then: "the local home should always just be the literal user that is
+    running [otto]. It should never be the run as user, basically the user
+    that someone else is trying to run under for lab reservations. That's
+    a separate mechanism. The tilde should always evaluate to the actual
+    user's home that is running it." Written into part 4's local side.
+
 Coming later, with evidence: each refused row's class; the one result of a
 put onto a file that exists, for root and for anyone else (part 4); the
 conformance lane's new ceiling; whether a guest's provisioning changes, if the plan's
@@ -2385,6 +2579,34 @@ Revision 15, not yet approved:
 - The eight items a container application-shell pull request is read
   against, and that the container cells have one definition whichever
   lands first.
+
+Revision 16, not yet approved:
+
+- `~` is resolved by otto, once, before the backend, rather than left to
+  each carrier, so that ftp and nc need no case of their own. Whether the
+  other carriers would "get it for free" is not assumed: the record
+  measures what each does with `~` today.
+- "The remote end's home" is the home of the user the transfer is for, so
+  `~` follows `user=`, `as_user()` and a proxied login. It is resolved
+  before `default_dest_dir`, so a `~/` destination ignores that setting.
+- Only a first part that is exactly `~` is a home. A first part `~name` is
+  refused until Chris rules on it; a `~` anywhere else is an ordinary
+  character. A file named `~` is reached as `~/~` or by an absolute path.
+- The home is measured by `account()`, extracted for every backend: the
+  shell's `~name`, which reads the account database, never `$HOME` or a
+  bare `~`. An empty identity proof or a missing home refuses `~`, never
+  falls back to the access account.
+- "The user running otto" is the process's real user id, looked up in the
+  account database, not `$HOME`: under `sudo otto` that is root, and an
+  exported `HOME` does not change it. This differs from the `~` in otto's
+  own settings, which keeps `$HOME`. Strike this if a person's `HOME`
+  should win for transfers too.
+- On the local host with a user named, `~` is otto's own home while a
+  relative path is that user's; I read "always" as covering this case too.
+- In a container, `~` is the transfer's user's home in the container's
+  own account database, in part 1's order, ending at the image's own user
+  when none is declared; `docker cp` ends at a stage like any carrier
+  whose write is not the user's. Checked in landing 8.
 
 ## Left to the builder
 
