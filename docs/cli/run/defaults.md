@@ -685,6 +685,11 @@ inputs changed; {ref}`docker-compose-kind`) gets one line after the table:
 It is still installed: the line changes neither the project's state nor the
 exit code. `otto run install`, and `install --ensure`, update it.
 
+`status` asks every host at once, so a big lab answers in about the time
+its slowest host takes. On one host it asks one product after another. The
+table and the out-of-date lines still come out in fleet order, whichever
+host answered first.
+
 A project with nothing to say about its install state — no products anywhere, no
 registered actions, a docs-only project — is **not counted**: it is absent from the
 table rather than listed with a made-up state, and it cannot drag the aggregate

@@ -8,6 +8,7 @@ Pinned by ``test_registration_survives_a_repeat_run`` below, which registers
 the same project name a second time in the same process.
 """
 
+import asyncio
 import contextlib
 import logging
 
@@ -2478,3 +2479,163 @@ async def test_phased_cleanup_lays_its_options_for_every_phase_s_uninstall(
         ("plain", product_logs, product_logs),
         ("parent", product_logs, product_logs),
     ]
+
+
+# ── the install-state questions ask hosts concurrently (#1870) ────────────────
+
+
+class _ConcurrentCtx(_FakeCtx):
+    """The double with the REAL fan-out: ``OttoContext.do_for_all_hosts``, borrowed.
+
+    The base double applies *method* host by host, which certifies call shapes
+    but can never show two hosts asked at once. Borrowing the production seam
+    (over this double's ``all_hosts``) is what lets these tests see the
+    concurrency the walks get in a run, without a second copy of it here.
+    """
+
+    do_for_all_hosts = OttoContext.do_for_all_hosts
+
+
+class _Gate:
+    """A rendezvous: every caller waits until *n* have arrived, or fails after a bound.
+
+    Asked one host after another, the first caller would wait for a second
+    that never comes; the bound turns that hang into a failure.
+    """
+
+    def __init__(self, n):
+        self.n = n
+        self.arrived = 0
+        self.open = asyncio.Event()
+
+    async def meet(self):
+        self.arrived += 1
+        if self.arrived == self.n:
+            self.open.set()
+        await asyncio.wait_for(self.open.wait(), timeout=5)
+
+
+class _GatedItem(_FakeItem):
+    """A product whose ``is_installed``/``is_current`` meet at *gate* first, and that
+    records how many of its host's questions were in flight at once."""
+
+    def __init__(self, name, owner, gate, in_flight, **kwargs):
+        super().__init__(name, owner, **kwargs)
+        self.gate = gate
+        self.in_flight = in_flight  # {host id: [now, peak]}, shared by a host's products
+
+    async def _asked(self, host):
+        count = self.in_flight.setdefault(host.id, [0, 0])
+        count[0] += 1
+        count[1] = max(count)
+        try:
+            if self.gate is not None:
+                await self.gate.meet()
+            await asyncio.sleep(0)
+        finally:
+            count[0] -= 1
+
+    async def is_installed(self, host):
+        await self._asked(host)
+        return await super().is_installed(host)
+
+    async def is_current(self, host):
+        await self._asked(host)
+        return await super().is_current(host)
+
+
+def _gated_fleet(n_hosts=3, per_host=2, **item_kwargs):
+    """*n_hosts* hosts of *per_host* acme products each, whose first products meet at one gate."""
+    gate = _Gate(n_hosts)
+    in_flight = {}
+    hosts = [
+        _FakeHost(
+            f"h{i}",
+            products=[
+                _GatedItem(f"p{j}", "acme", gate if j == 0 else None, in_flight, **item_kwargs)
+                for j in range(per_host)
+            ],
+        )
+        for i in range(n_hosts)
+    ]
+    return _ConcurrentCtx(hosts), hosts, in_flight
+
+
+@pytest.mark.asyncio
+async def test_status_asks_every_host_at_once_and_one_host_one_thing_at_a_time():
+    # Kills: the host-by-host walk (#1870), where the first host's question
+    # waits at the gate for hosts never asked yet; and a fan-out inside one
+    # host, which the concurrency rule (otto.host.waves) forbids.
+    ctx, _hosts, in_flight = _gated_fleet(installed=True)
+    assert await _actions(ctx).status(StatusOptions()) is InstallState.INSTALLED
+    assert {host: peak for host, (_, peak) in in_flight.items()} == {"h0": 1, "h1": 1, "h2": 1}
+
+
+@pytest.mark.asyncio
+async def test_out_of_date_asks_every_host_at_once_and_keeps_fleet_order():
+    ctx, hosts, in_flight = _gated_fleet(installed=True, current=False)
+    finished = []
+
+    class _Late(_GatedItem):
+        """h0's last product answers only after every other host has finished."""
+
+        async def is_current(self, host):
+            answer = await super().is_current(host)
+            await asyncio.wait_for(others_done.wait(), timeout=5)
+            finished.append(host.id)
+            return answer
+
+    others_done = asyncio.Event()
+    late = hosts[0].products[-1]
+    hosts[0].products[-1] = _Late(late.name, "acme", None, in_flight, installed=True, current=False)
+    for host in hosts[1:]:
+        last = host.products[-1]
+
+        async def _done(h, _orig=last.is_current):
+            answer = await _orig(h)
+            finished.append(h.id)
+            if len(finished) == len(hosts) - 1:
+                others_done.set()
+            return answer
+
+        last.is_current = _done
+
+    stale = await _actions(ctx).out_of_date()
+
+    assert finished[-1] == "h0"  # h0 really did answer last ...
+    assert stale == [f"h{i}/p{j}" for i in range(3) for j in range(2)]  # ... yet comes first
+    assert {host: peak for host, (_, peak) in in_flight.items()} == {"h0": 1, "h1": 1, "h2": 1}
+
+
+@pytest.mark.asyncio
+async def test_is_clean_asks_every_host_at_once():
+    ctx, _hosts, in_flight = _gated_fleet(installed=False)
+    assert await _actions(ctx).is_clean()
+    assert {host: peak for host, (_, peak) in in_flight.items()} == {"h0": 1, "h1": 1, "h2": 1}
+
+
+class _Raises(_FakeItem):
+    async def is_installed(self, host):
+        raise ConnectionError(f"{host.id} unreachable")
+
+
+@pytest.mark.asyncio
+async def test_is_clean_answers_as_the_host_by_host_walk_did():
+    # Asked at once, the hosts still decide in fleet order: a dirty host ahead
+    # of an unreachable one is False, an unreachable one ahead of a dirty one raises.
+    dirty = _FakeHost("h0", products=[_FakeItem("p", "acme", installed=True)])
+    down = _FakeHost("h1", products=[_Raises("p", "acme")])
+    assert await _actions(_ConcurrentCtx([dirty, down])).is_clean() is False
+    with pytest.raises(ConnectionError, match="h1 unreachable"):
+        await _actions(_ConcurrentCtx([down, dirty])).is_clean()
+
+
+@pytest.mark.asyncio
+async def test_status_raises_the_first_host_in_fleet_order_that_could_not_be_asked():
+    hosts = [
+        _FakeHost("h0", products=[_FakeItem("p", "acme", installed=True)]),
+        _FakeHost("h1", products=[_Raises("p", "acme")]),
+        _FakeHost("h2", products=[_Raises("p", "acme")]),
+    ]
+    with pytest.raises(ConnectionError, match="h1 unreachable"):
+        await _actions(_ConcurrentCtx(hosts)).status(StatusOptions())
