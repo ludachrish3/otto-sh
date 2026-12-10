@@ -503,10 +503,13 @@ class _FlakyResyncIO:
 async def test_resync_shell_retries_past_timeouts_then_succeeds():
     io = _FlakyResyncIO(fail_times=2)
     await _resync_shell(io, host_id="h1", hop_login="mysql")
-    assert io._calls == 3  # 2 failed attempts + the one that finally landed
-    # One fresh "echo <marker>" probe per attempt, and no closing probe: the
-    # read that matched the last probe read past every earlier answer.
-    assert len(io.sent) == 3
+    # 2 failed attempts, the one that landed, and the closing probe's read:
+    # the attempts shared one marker, so the match may have been an earlier
+    # send's answer, and the closing probe reads the later ones off the line.
+    assert io._calls == 4
+    assert len(io.sent) == 4
+    assert len(set(io.sent[:3])) == 1, "every resend of one resync carries the same marker"
+    assert io.sent[3] != io.sent[0], "the closing probe carries markers of its own"
 
 
 @pytest.mark.asyncio
