@@ -45,6 +45,7 @@ SUBCOMMAND_HELP = [
     ["inventory", "lookup", "--help"],
     ["lab", "render", "--help"],
     ["link", "impair", "--help"],
+    ["log", "sort", "--help"],
     ["schema", "export", "--help"],
     ["skill", "install", "--help"],
     ["tunnel", "add", "--help"],
