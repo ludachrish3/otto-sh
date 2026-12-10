@@ -762,6 +762,7 @@ member	otto.examples.app_shell:PyRepl.prompt	attribute
 member	otto.examples.app_shell:PyRepl.quit_cmd	attribute
 member	otto.examples.app_shell:PyRepl.raise_for_status	method	sync	-
 member	otto.examples.app_shell:PyRepl.session	property:g--
+member	otto.examples.app_shell:PyRepl.starts	attribute
 member	otto.examples.app_shell:PyRepl.user	attribute
 abstract	otto.examples.app_shell:PyRepl	-
 name	otto.examples.app_shell:Row	model
@@ -872,6 +873,7 @@ member	otto.host.app_shell:AppShell.posix_shell	attribute
 member	otto.host.app_shell:AppShell.quit_cmd	attribute
 member	otto.host.app_shell:AppShell.raise_for_status	method	sync	-
 member	otto.host.app_shell:AppShell.session	property:g--
+member	otto.host.app_shell:AppShell.starts	attribute
 member	otto.host.app_shell:AppShell.user	attribute
 abstract	otto.host.app_shell:AppShell	-
 name	otto.host.app_shell:AppShellActiveError	class
@@ -6978,6 +6980,7 @@ member	otto:AppShell.posix_shell	attribute
 member	otto:AppShell.quit_cmd	attribute
 member	otto:AppShell.raise_for_status	method	sync	-
 member	otto:AppShell.session	property:g--
+member	otto:AppShell.starts	attribute
 member	otto:AppShell.user	attribute
 abstract	otto:AppShell	-
 name	otto:CommandResult	class
