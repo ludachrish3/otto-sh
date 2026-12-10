@@ -26,6 +26,18 @@ answers = ["cli/concurrency"]
 source = "a task for #1896: the global --concurrency/--no-concurrency switch"
 
 [[task]]
+id = "log-grouped-by-host"
+ask = "My run touched six hosts and has finished. Is there a log file where each host's lines are together instead of mixed by time?"
+answers = ["cli/output-directories", "cli/log/index"]
+source = "a task for #1897: synchronous.log, the run's log grouped by lane"
+
+[[task]]
+id = "rebuild-grouped-log-after-crash"
+ask = "My run was killed part way and its folder has no synchronous.log. How do I get one from the logs that are there?"
+answers = ["cli/log/index", "cli/output-directories"]
+source = "a task for #1897: otto log sort rebuilds synchronous.log from verbose.log"
+
+[[task]]
 id = "coverage-fail-under"
 ask = "Can otto fail my test run when my product's line coverage is under 80%?"
 answers = ["cli/cov/thresholds"]

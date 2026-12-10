@@ -424,6 +424,7 @@ class MetricCollector:
         results = await fan_out(
             (self._collect_one(target, timeout, commands) for target, commands in entries),
             return_exceptions=True,
+            lanes=[target.host.id for target, _commands in entries],
         )
         ts = event_ops.utc_now()
         for (target, _commands), result in zip(entries, results, strict=True):

@@ -1710,6 +1710,7 @@ class OttoContext:
             recancel=True,
             return_exceptions=True,
             concurrency=concurrency,
+            lanes=[h.id for h in hosts],
         )
         return dict(zip([h.id for h in hosts], results, strict=True))
 

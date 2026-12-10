@@ -21,6 +21,41 @@ Handlers hang off a `QueueListener`, so slow file I/O (e.g. logs on NFS)
 never blocks the event loop, and old run directories are pruned under a
 time-boxed budget so rotation cannot stall startup on slow mounts.
 
+### Lanes and `synchronous.log`
+
+A record carries the *lane* it was logged in: the branch of a fan-out that
+was running, or `main`. The lane is a context
+variable, so a task started inside a branch inherits it. Three rules keep it
+one decision:
+
+- **One place sets it.** `fan_out` in `otto.fan_out` runs each branch named
+  by the `lanes=` argument in that lane (`parent/name` when nested). No call
+  site sets the variable, and a site that fans out per host passes the host
+  ids. The variable itself is in `otto.logger.formatters`, which every
+  command loads; `otto.fan_out` is loaded only by a run that fans out.
+- **One place reads it.** A filter on the queue handler stamps the record on
+  the thread that logged it. The listener's thread could not: it runs in no
+  branch. `verbose.log` writes the stamp on every line; the console and
+  `console.log` do not show it.
+- **One function builds the grouped file.**
+  {func}`otto.logger.synchronous.write_synchronous_log` reads a run's
+  `verbose.log` and `command` file and writes `synchronous.log`. The sinks
+  call it once the listener has stopped and the files are complete (a normal
+  exit, `reset()`, or a later run directory replacing this one), and
+  `otto log sort` calls it on a directory whose run ended some other way. It
+  reads the clock and the process for nothing, so both give the same file.
+- **One place decides whether a run writes it.** A project's
+  `[logging] synchronous_log` reaches the sinks through
+  `otto.session.install_logging`, the call that also carries
+  `[logging.levels]`, for the CLI and for a library caller alike.
+  `otto.session.logs.synchronous_log_wanted` combines the active projects
+  (one `false` turns it off), and the sinks read the answer when the files
+  close. `otto log sort` is not subject to it: it is an explicit request.
+
+The bounded stop a forced exit uses does not write the file: it may give up
+on a listener that is still writing, and it must not wait on a slow disk.
+{ref}`synchronous-log` describes the file for a reader.
+
 ### One writer for the terminal
 
 The listener prints the console's records on its own thread, while the CLI
