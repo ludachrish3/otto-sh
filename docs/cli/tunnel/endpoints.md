@@ -23,11 +23,12 @@ composes a docker stack as a side effect.
 
 A container entry never takes `@iface` — containers have no modeled
 `interfaces` — its data-plane IP is instead resolved through its parent via
-`docker inspect` at add time. The container's two tagged `socat` processes
+`docker inspect` at add time. The container's two tagged processes
 launch through the **container's own** command execution (a `docker exec`
 by way of the parent), and because containers have no systemd user
 manager, the launch always falls back to the `setsid`-detached path (see
-[Old-OS portability](portability.md#old-os-portability)) rather than `systemd-run --user`.
+[Old-OS portability](portability.md#old-os-portability)) rather than `systemd-run --user`. A container endpoint works with the `ssh`
+carrier only when the container runs an sshd ({doc}`carriers`).
 
 ```bash
 otto --lab unix tunnel add --hosts test2,test1@eth2,test1.compose.web --port 8080
@@ -45,18 +46,23 @@ on its `PATH`. Missing either fails `add` loudly, naming the host; there is
 no auto-install. This applies to every hop in the chain, not just the
 endpoints.
 
+`socat` is the default carrier's tool. A tunnel added with `--carrier ssh`
+needs `ssh`, `ssh-keygen` and a running sshd on every hop instead, and no
+`socat`; see [the ssh carrier's requirements](carriers.md#requirements).
+
 Whether a host qualifies is the
 [`has_bash`](../../configuration/lab/host-fields.md#common-optional) capability, not a check against
 a specific host class: it defaults to `true` for Unix hosts (including the
 built-in `local` host and Docker containers) and `false` for embedded
 targets, and can be overridden per host in `lab.json` for a host that
-defies the norm. `add` live-checks both `bash` and `socat` (`command -v`)
-on every chain host regardless; `has_bash` is the declared capability that
+defies the norm. `add` live-checks `bash` and the carrier's tools
+(`command -v`) on every chain host regardless; `has_bash` is the declared capability that
 separately gates which hosts discovery (`list`, `remove`) bothers to scan
 at all.
 
 A UDP tunnel's carrier ports are UDP, so a firewall between hops must pass
-UDP on them, not just TCP. Carrier ports come from above each host's
-ephemeral range — see how they are allocated under **Previewing:
+UDP on them, not just TCP. With the `ssh` carrier the carrier ports listen
+on loopback, and only port 22 crosses between hops. Carrier ports come from
+above each host's ephemeral range — see how they are allocated under **Previewing:
 `--dry-run`** in {doc}`index`.
 

@@ -2,7 +2,7 @@
 
 *Reference.*
 
-Create a tunnel: a chain of `socat` processes across lab hosts that carries one
+Create a tunnel: a chain of processes across lab hosts that carries one
 port's traffic end to end. To test whether a path can carry a tunnel
 without building one, see {doc}`check`.
 
@@ -20,10 +20,10 @@ otto --lab unix tunnel add --hosts test1@eth2,test3,test2 --port 6001
 | ------ | -------- | ----------- |
 | `--hosts` | yes | Ordered, comma-separated `host[@iface]` path — **two or more entries**. The first and last entries are the tunnel's two endpoints; anything between is an explicit intermediate hop. |
 | `--port` | yes | The service port, used at **both** endpoints — a client sends to `--port` on either endpoint host, and (absent `--dest`) it's delivered to `--port` on the other. One value keeps the tunnel traceable by port at every hop. Several ports or inclusive `LO-HI` ranges, comma-separated (`8080,10000-10010`), add one tunnel per port; see [Several ports at once](#several-ports-at-once). |
-| `--protocol` | no (default `tcp`) | The service protocol the endpoints speak, validated against the selected carrier's supported protocols. The default `socat` carrier supports `tcp` and `udp`, and carries each as itself between hops: a UDP tunnel keeps every datagram whole and separate, up to 65,507 bytes (the IPv4 maximum). |
+| `--protocol` | no (default `tcp`) | The service protocol the endpoints speak, validated against the selected carrier's supported protocols. The default `socat` carrier supports `tcp` and `udp`, and carries each as itself between hops: a UDP tunnel keeps every datagram whole and separate, up to 65,507 bytes (the IPv4 maximum). The `ssh` carrier supports `tcp` only. |
 | `--dest` | no (default: loopback on the far endpoint) | Deliver the far endpoint's traffic on to a **third** host instead of terminating on that host's loopback — see *Relaying with `--dest`*, next. |
-| `--carrier` | no (default `socat`) | Tunnel transport — a registered `TunnelCarrier` name, applied chain-wide. See [Custom carriers](../../extend/network-api.md#custom-tunnel-carriers). |
-| `--idle-timeout` | no (default: never) | Seconds of silence after which a connection (TCP) or flow (UDP) is dropped; default never. See [Idle timeout](#idle-timeout). |
+| `--carrier` | no (default `socat`) | Tunnel transport, applied chain-wide: `socat`, `ssh` (encrypted between hops, TCP only), or a registered custom carrier. See {doc}`carriers`; to write one, see [Custom carriers](../../extend/network-api.md#custom-tunnel-carriers). |
+| `--idle-timeout` | no (default: never) | Seconds of silence after which a connection (TCP) or flow (UDP) is dropped; default never. Refused with `--carrier ssh`. See [Idle timeout](#idle-timeout). |
 | `--exist-ok` | no | If this tunnel is already up, healthy and the same in every setting, say so and succeed instead of refusing. See [When the tunnel is already up](#when-the-tunnel-is-already-up). |
 | `--ensure` | no | Like `--exist-ok`, and rebuild the tunnel if it is up but degraded. |
 
@@ -88,6 +88,9 @@ that use a new source port per request (many DNS resolvers, some SNMP
 managers): without it, each such request leaves one socat process per hop
 until the tunnel is removed.
 
+The `ssh` carrier cannot drop an idle connection, so `--idle-timeout` with
+`--carrier ssh` is refused before any host is contacted ({doc}`carriers`).
+
 ## `@iface` interface pinning
 
 Each `--hosts` entry may pin a specific interface with `host@iface`, where
@@ -106,7 +109,8 @@ entries never take `@iface` — see
 specify; it never auto-routes from the lab's topology. `--hosts a,c,b`
 tunnels through `c` as an explicit intermediate hop; `--hosts a,b` is
 direct. Every hop in the chain — intermediate or endpoint — needs a working
-`bash` and `socat` (see [Host requirements](endpoints.md#host-requirements)); an
+`bash` and the carrier's tools, `socat` by default (see
+[Host requirements](endpoints.md#host-requirements)); an
 intermediate hop only relays the carrier onward, it never terminates
 the tunneled protocol itself.
 
@@ -123,7 +127,7 @@ By default a tunnel delivers to loopback (`127.0.0.1`) on both endpoint
 hosts — the local service is expected to listen there, or on any address
 other than the endpoint's own tunnel bind (see the loop-hazard note below).
 Passing `--dest C` overrides delivery on the **far** endpoint only: the last
-`--hosts` entry keeps its own two `socat` processes, but instead of handing
+`--hosts` entry keeps its own two processes, but instead of handing
 traffic to its own loopback it relays onward to `C`, so the packet `C`
 receives is sourced from the far endpoint's own interface — an ordinary
 `far-endpoint → C` packet, not a loopback- or SSH-sourced one the way an
@@ -170,7 +174,7 @@ hosts rarely reach for the same port.
 
 `add` then spawns the tagged processes and **verifies** every one of them
 actually came up before reporting success. If any is missing (a bind collision,
-a port race, a host that turned out not to have `socat`), `add` tears down
+a port race, a process that exited at once), `add` tears down
 everything it already started and raises, naming exactly what failed — no
 half-built tunnel survives a failed `add`. How the spawn is ordered to make that
 safe is covered in {doc}`../../architecture/subsystems/network`.

@@ -109,8 +109,11 @@ from the lab topology. Each host in the chain carries **two** tagged processes,
 one per direction; an endpoint's pair terminates the tunneled protocol
 (ingress and egress), an intermediate hop's pair only relays the carrier
 onward — a stream for a TCP tunnel, individual datagrams for a UDP one. What
-actually runs at each role is a pluggable `TunnelCarrier` — socat by default —
-applied chain-wide.
+actually runs at each role is a pluggable `TunnelCarrier` — socat by default,
+or ssh — applied chain-wide. A carrier may also prepare the hops before the
+launch (`TunnelCarrier.prepare`): the ssh carrier gives each hop a key and
+admits it on the hops that hop logs in to, since each of its processes is an
+`ssh -L` master logged in to the next hop ({doc}`../../cli/tunnel/carriers`).
 
 **Bidirectional by construction.** Every tunnel is two mirrored chains. A
 single chain is already two-way for an in-flight exchange — socat relays
@@ -240,6 +243,8 @@ Tunnels — `otto.tunnel`:
 - {mod}`otto.tunnel.model` — `Tunnel`/`TunnelHop` and the ordered-chain id
 - {mod}`otto.tunnel.socat` — the socat carrier and the pure command-builder
   layer it wraps
+- {mod}`otto.tunnel.ssh` — the ssh carrier: one `ssh -L` master per process,
+  and the hop-to-hop login its `prepare` sets up
 - {mod}`otto.tunnel.manage` — `add`/`remove` orchestration, the post-launch
   verify and teardown
 - {mod}`otto.tunnel.discovery` — the `(command, pure parser)` live scan

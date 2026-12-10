@@ -47,6 +47,7 @@ says so.
 | `tc` with the `sch_netem` kernel module | `otto link` impairments | iproute2's `tc`; BusyBox's is not enough |
 | `ip` with `ip netns`, `ping`, and python3 or `socat` | `otto link check` ([What each host needs](cli/link/check.md#what-each-host-needs)) | any |
 | `socat` | Tunnels with the default carrier, on every hop ({doc}`cli/tunnel/endpoints`) | 1.7; otto's own tests run 1.8 |
+| `ssh`, `ssh-keygen` and a running sshd | Tunnels with the `ssh` carrier, on every hop ({doc}`cli/tunnel/carriers`) | OpenSSH 7.6 |
 | `bash` | Tunnels (every hop), `otto link check`, and `otto link impair --expire` | any; 5.0 for timed socat probes, which report `no-clock` with older bash ({doc}`cli/check-verdicts`) |
 | `insmod`, `rmmod` | Kernel-module products | any |
 | `tar`, `mktemp` | Fetching coverage data from the host | any |

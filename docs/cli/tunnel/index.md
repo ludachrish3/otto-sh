@@ -7,8 +7,8 @@ tunnels** that carry a service's traffic across one or more lab hosts. To
 degrade a link's traffic instead, see {doc}`../link/index`. The rules and
 walkthroughs for `otto tunnel` are under `otto tunnel` in {doc}`../topics`.
 
-A tunnel is an ordered chain of `socat` processes, tagged and spawned
-directly on lab hosts, that carries the traffic end-to-end across
+A tunnel is an ordered chain of tagged processes (`socat` by default, or
+`ssh`; see {doc}`carriers`), spawned directly on lab hosts, that carries the traffic end-to-end across
 one or more hops. A tunnel rides one or more **links**: the topology edges
 declared in `lab.json`, or derived from each host's management `hop` (see
 {ref}`lab-links`). Links document routes that exist;
@@ -36,8 +36,8 @@ end, each served by its own mirrored chain of processes. There is no
 ```
 
 Create, list, and remove host-resident bidirectional tunnels. Multi-hop
-chains are on {doc}`add`; see also {doc}`endpoints`, {doc}`identity` and
-{doc}`portability`. To find out whether a path works before you build a
+chains are on {doc}`add`; see also {doc}`endpoints`, {doc}`carriers`,
+{doc}`identity` and {doc}`portability`. To find out whether a path works before you build a
 tunnel on it, run {doc}`check`; the versions otto has been proven on are
 listed on {doc}`../known-good`.
 
@@ -65,8 +65,8 @@ otto tunnel check  --hosts <h0[@if],h1[@if],...,hn-1[@if]> --port <P> [--protoco
 | `--port` | `add`, `check` | Service port, used at both endpoints; `check` only looks at it, and builds on a scratch port. `add` also takes a list and `LO-HI` ranges, one tunnel per port; see [Several ports at once](add.md#several-ports-at-once) |
 | `--protocol` | `add`, `check` | `tcp` (default for `add`) or `udp`; `check` also takes `both`, its default |
 | `--dest` | `add`, `check` | Far-end delivery override; defaults to loopback on the last `--hosts` entry |
-| `--carrier` | `add`, `check` | Tunnel transport — a registered `TunnelCarrier` name, applied chain-wide; default `socat`. See [Custom carriers](../../extend/network-api.md#custom-tunnel-carriers) |
-| `--idle-timeout` | `add` | Drop a TCP connection or UDP flow idle this many seconds; default never. See [Idle timeout](add.md#idle-timeout) |
+| `--carrier` | `add`, `check` | Tunnel transport, applied chain-wide: `socat` (the default), `ssh`, or a registered custom carrier. See {doc}`carriers` |
+| `--idle-timeout` | `add` | Drop a TCP connection or UDP flow idle this many seconds; default never, and refused with `--carrier ssh`. See [Idle timeout](add.md#idle-timeout) |
 | `--exist-ok` | `add` | Succeed with a tunnel already up when it matches in every setting. See [When the tunnel is already up](add.md#when-the-tunnel-is-already-up) |
 | `--ensure` | `add` | Like `--exist-ok`, and rebuild a degraded match. See [When the tunnel is already up](add.md#when-the-tunnel-is-already-up) |
 | `--report` | `check` | Also write the full result as JSON to this path |

@@ -36,7 +36,7 @@ KNOWN_HOSTS_PATH = "~/.ssh/otto-tunnel.known_hosts"
 """Host keys the tunnel processes have accepted, kept apart from the user's own file."""
 
 KEY_OPTIONS = 'command="true",no-agent-forwarding,no-pty,no-user-rc,no-X11-forwarding'
-"""What an admitted key may do: forward ports, and run ``true`` (the login check).
+"""An admitted key may forward ports and run ``true`` (the login check), nothing else.
 
 Spelled option by option, not as ``restrict,port-forwarding``, so an sshd
 older than OpenSSH 7.2 reads the line too."""

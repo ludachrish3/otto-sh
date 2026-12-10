@@ -17,7 +17,7 @@ wrong:
   it couldn't, reports any process still alive after the kill as a
   survivor, and **exits non-zero** whenever any of that happened — so a
   script checking the exit code learns the reap was incomplete instead of
-  being told it succeeded while a stray `socat` may still be running.
+  being told it succeeded while a stray process may still be running.
 
 ## Old-OS portability
 
@@ -30,4 +30,7 @@ manager, including inside Docker containers). The `socat` address forms, the
 discovery `ps` command all stay within an old-stable portability floor
 (pre-`etimes`, procps/socat compatible back to Linux 2.6.32-era
 userland).
+
+That floor is the default `socat` carrier's. The `ssh` carrier needs OpenSSH
+7.6 or newer on every hop ({doc}`carriers`).
 
