@@ -374,20 +374,20 @@ def options_params(opts_cls: "type[DataclassInstance]") -> list[inspect.Paramete
     """
     params: list[inspect.Parameter] = []
     hints = get_type_hints(opts_cls, include_extras=True)
-    flds = {f.name: f for f in dataclasses.fields(opts_cls)}
     sensitive = sensitive_field_names(opts_cls)
-    for name, typ in hints.items():
-        default = _field_default(flds[name])
+    for field in dataclasses.fields(opts_cls):
+        name = field.name
+        typ = hints[name]
         if name in sensitive:
             # Never shown by --help, and so never written to the completion
             # cache either (its serialiser stores no default for a flag whose
             # help hides it): a ``repr=False`` default may be a credential.
-            typ = _default_hidden(typ)  # noqa: PLW2901 — the hidden form replaces the hint
+            typ = _default_hidden(typ)
         params.append(
             inspect.Parameter(
                 name,
                 inspect.Parameter.KEYWORD_ONLY,
-                default=default,
+                default=_field_default(field),
                 annotation=typ,
             )
         )

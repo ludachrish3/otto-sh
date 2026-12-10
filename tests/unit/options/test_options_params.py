@@ -11,10 +11,11 @@ default; an inherited field appears alongside the class's own.
 import dataclasses
 import inspect
 from dataclasses import dataclass
-from typing import Annotated, Optional
+from typing import Annotated, ClassVar, Optional
 
 import pytest
 import typer
+from typer.testing import CliRunner
 
 from otto.params import (
     OptionsCollisionError,
@@ -48,6 +49,18 @@ def test_an_optional_field_defaults_to_none():
 
     (param,) = options_params(Opts)
     assert param.default is None
+
+
+def test_a_class_variable_does_not_become_a_flag():
+    @dataclass
+    class Opts:
+        KIND: ClassVar[str] = "suite"
+        name: Annotated[str, typer.Option()] = "default"
+
+    (param,) = options_params(Opts)
+    result = CliRunner().invoke(app_with(param), ["--help"], color=False)
+    assert result.exit_code == 0, result.output
+    assert "--name" in result.output
 
 
 def test_fields_from_several_bases_are_combined():
