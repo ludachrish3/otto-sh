@@ -490,7 +490,7 @@ async def probe_ownership(
     Raises:
         ~otto.result.CommandNotRunError: this is a dry run.
         ~otto.host.errors.HostUnreachableError: the command gave no exit
-            status (:func:`~otto.host.exit_status.gave_no_exit_status`: it
+            status (``gave_no_exit_status``: it
             timed out, or its session died), so there is no answer to read.
         ~otto.host.errors.StagingRefusedError: the answer is not one otto can
             read, so nothing about the paths is known.

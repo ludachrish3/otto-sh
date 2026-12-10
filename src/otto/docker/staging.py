@@ -107,7 +107,7 @@ def _staging_failure(
     """Pick the error type for a failed staging command; the text is the caller's.
 
     A command that gave no exit status (its timeout killed it, or its
-    session died: :func:`~otto.host.exit_status.gave_no_exit_status`) never
+    session died: ``gave_no_exit_status``) never
     delivered a verdict, so it is an unreachable-host failure; anything else
     ran on the parent and reported the failure itself. Only for
     :meth:`~otto.host.host.Host.exec` results — ``put`` returns a plain
@@ -635,7 +635,7 @@ class _Fallback:
 
 
 def _ran(result: CommandResult) -> bool:
-    """Return whether *result* is of a command that ran to its end (:func:`ran_to_its_end`)."""
+    """Return whether *result* is of a command that ran to its end (``ran_to_its_end``)."""
     return ran_to_its_end(result)
 
 
