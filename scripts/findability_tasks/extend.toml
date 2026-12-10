@@ -78,3 +78,9 @@ id = "app-launch-arguments"
 ask = "The program my test drives needs a command-line option and an environment variable set when it starts. Where do I put them?"
 answers = ["extend/drive-an-application"]
 source = "a task for the AppShell surface: args= and env="
+
+[[task]]
+id = "app-inside-app"
+ask = "My test drives a shell inside a container, and from that shell it starts a second interactive program with its own prompt. How do I drive the second program, then get back to the first?"
+answers = ["extend/drive-an-application"]
+source = "a task for #1899: an AppShell whose target is another AppShell"
