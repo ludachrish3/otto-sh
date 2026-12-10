@@ -277,7 +277,7 @@ describe("App shell", () => {
   it("overflow menu is icon-advanced: chord addons on action rows, none on the chord-less theme row", async () => {
     const user = userEvent.setup();
     render(<App />);
-    // menu-shortcuts only renders once data is loaded (Finding [1]).
+    // menu-palette only renders once data is loaded (Finding [1]).
     await importMinimal();
     await user.click(screen.getByTestId("overflow-menu"));
     // jsdom is non-mac -> Ctrl-form labels (shortcuts.ts formatBinding).
@@ -285,22 +285,28 @@ describe("App shell", () => {
     expect(screen.getByTestId("menu-export").textContent).toContain("Ctrl S");
     // Theme is now chord-less (⌘L removed — macOS captures it): no keycap addon.
     expect(screen.getByTestId("menu-theme").textContent).not.toContain("Ctrl");
-    expect(screen.getByTestId("menu-shortcuts").textContent).toContain("Ctrl K");
+    expect(screen.getByTestId("menu-palette").textContent).toContain("Ctrl K");
   });
 
-  it("Keyboard shortcuts… menu item opens the command palette", async () => {
+  // #884: the row opens the palette, so it is named for the palette — not
+  // "Keyboard shortcuts…", which in the coverage report opens a real
+  // shortcuts sheet (covapp/chrome/ShortcutsDialog.tsx).
+  it("Command palette… menu item is named for and opens the command palette", async () => {
     const user = userEvent.setup();
     render(<App />);
     await importMinimal();
     await user.click(screen.getByTestId("overflow-menu"));
-    await user.click(await screen.findByTestId("menu-shortcuts"));
+    const item = await screen.findByTestId("menu-palette");
+    expect(item.textContent).toContain("Command palette…");
+    expect(item.textContent).not.toContain("Keyboard shortcuts");
+    await user.click(item);
     expect(useUiStore.getState().paletteOpen).toBe(true);
   });
 
   // Finding [1]: CommandLayer mounts only inside App's hasData Router
   // branch (no shortcuts on the EmptyState screen, per spec) — the
   // AppBar's palette triggers (SearchTrigger, the overflow menu's
-  // "Keyboard shortcuts…" row) must not render before data exists, or an
+  // "Command palette…" row) must not render before data exists, or an
   // openPalette() call queues against nothing and the palette springs
   // open the instant data loads.
   it("palette triggers are absent on the empty state and appear once data loads", async () => {
@@ -308,7 +314,7 @@ describe("App shell", () => {
     expect(screen.queryByTestId("search-trigger")).toBeNull();
     const user = userEvent.setup();
     await user.click(screen.getByTestId("overflow-menu"));
-    expect(screen.queryByTestId("menu-shortcuts")).toBeNull();
+    expect(screen.queryByTestId("menu-palette")).toBeNull();
     await user.keyboard("{Escape}");
     await importMinimal();
     expect(screen.getByTestId("search-trigger")).toBeTruthy();
