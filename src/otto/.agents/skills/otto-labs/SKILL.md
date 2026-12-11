@@ -3,7 +3,7 @@ name: otto-labs
 description: "Describe hosts and labs for otto: a lab.json or lab.jsonnet file, its labs table, elements and host entries (ip, os_type, creds, hop), the [[lab.sources]] entry that reads them, and checking a host with --list-hosts, --show-lab and `otto host <id> probe`. Use when the user adds a device, a lab or a jump host, or otto says a lab is not declared or a host id is unknown. Not for the rest of .otto/settings.toml or OTTOPATH (otto-projects), instructions (otto-instructions) or tests (otto-tests)."
 metadata:
   generator: otto
-  otto_version: "0.22.0"
+  otto_version: "0.23.0"
 ---
 
 # Describing hosts and labs

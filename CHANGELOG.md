@@ -5,6 +5,73 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.0] - 2026-12-11
+
+### Added
+
+- **tunnel**: a carrier sets how many ports one add takes; ssh takes 32 (#1952)
+- **tunnel**: an ssh carrier that forwards over SSH local port forwarding (#1952)
+- **result**: Results.gather runs awaits concurrently and aggregates them
+- **fleet**: an all_remote_hosts() walk yields the fleet typed RemoteHost
+- **cov**: say why a .gcno cannot be read, with its version and byte order (#1859)
+- **cov**: log why the unit tier drops a product's source files
+
+
+### Changed
+
+- **cov**: gcovfile reads strings and the header length from gcovformat
+
+
+### Documentation
+
+- **spec**: otto_kmodcov on kernels 2.6.16 to 2.6.31, proven on booted guests (#1956)
+- **tunnel**: a docstring first line Sphinx reads as prose, not a type (#1952)
+- **tunnel**: spell out keepalive messages (#1952)
+- **tunnel**: the ssh carrier, its requirements and when to choose it (#1952)
+- **spec**: ~ in a transfer's path is a home, on every backend (#1800)
+- **spec**: the command frame never reaches a person, an app shell works on every session and host, and the lab declares its proxy users (#1800)
+- **host**: pages say what otto does when a call names a user, from a record of every verb on every kind of host (#1818)
+- **spec**: one place for each decision about how work reaches a host, and as whom (#1800)
+
+
+### Fixed
+
+- **tunnel**: a failed add's rollback waits for the processes it killed to exit
+- **logging**: every line of a multi-line log record carries its time and level
+- **tunnel**: the ssh carrier's login check proves the hop may forward (#1952)
+- **host**: a password otto types at su's or a login's prompt waits for the flush that may follow it (#1898)
+- **transfer**: accept GNU md5sum escaped filename records
+- **transfer**: reject short console hexdumps
+- **test**: fail listings whose marker expression selects nothing
+- **test**: validate stability threshold percentages
+- **options**: keep class variables out of command options
+- **gate-scope**: list the apt helper's test among the workflow readers (#1598)
+- **ci**: read apt-cache output whole, not through an early-exit pipe (#1598)
+- **docker**: a deployment render leaves no empty otto-adapter directory behind
+- **cli**: help keeps otto's width default under a forced terminal with TERM=dumb
+- **host**: a pooled exec session otto stopped on purpose is closed at DEBUG, not WARNING
+- **cov**: StringOverrunError is OttoError-rooted; docstrings build clean
+- **suite**: otto test no longer warns that `ctx` and the session monitor fixture are deprecated under pytest 9.2
+- **cov**: run timestamps read as one formatted line in the coverage report
+- **session**: one call at a time on a session, whatever the transport (#1901)
+- **docker**: remove staging the login cannot delete as root when docker cannot (#1895)
+- **host**: a container's session gives its programs a dumb terminal, as every session does (#1889)
+- **BREAKING** **host**: a login proxy's readiness probes no longer reach the console or the logs (#1888)
+- **options**: a dataclasses.field(default_factory=...) field is an optional flag
+- **result**: a failing Results with no msg names its failed commands
+- **logger**: WARN and CRIT print in their colours on the console
+- **cov**: pass through source bytes that are not UTF-8, now and in history (#1861)
+- **host**: put and get over scp into a missing directory no longer land the file as the directory (#1842)
+- **cov**: a big-endian target's coverage is read, notes and data alike (#1854)
+- **cov**: a report opened from its index.html lands on the coverage root (#1838)
+
+
+### Maintenance
+
+- **matrix**: re-measure the kmodcov matrix
+- **matrix**: re-measure the bed support matrix
+
+
 ## [0.22.0] - 2026-12-08
 
 ### Added
@@ -3006,7 +3073,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - added GitHub templates
 - set up release management
 
-[Unreleased]: https://github.com/ludachrish3/otto-sh/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/ludachrish3/otto-sh/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/ludachrish3/otto-sh/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/ludachrish3/otto-sh/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/ludachrish3/otto-sh/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/ludachrish3/otto-sh/compare/v0.19.0...v0.20.0
