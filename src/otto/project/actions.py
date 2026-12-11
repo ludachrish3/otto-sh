@@ -37,7 +37,6 @@ orchestrator's to perform once (spec section 5):
   ``opts.toolchain`` is read by the orchestrator, not at this layer.
 """
 
-import asyncio
 import contextlib
 import dataclasses
 import functools
@@ -560,7 +559,9 @@ async def _teardown_splits(
     """
     passed: list[dict[str, Result | BaseException]] = []
     for hosts in phases:
-        probed = await asyncio.gather(*(_stopped(host) for host in hosts), return_exceptions=True)
+        from ..fan_out import fan_out  # at the call: only a run that fans out loads it
+
+        probed = await fan_out((_stopped(host) for host in hosts), return_exceptions=True)
         aside: dict[str, Result | BaseException] = {}
         for host, stopped in zip(hosts, probed, strict=True):
             if isinstance(stopped, BaseException):
@@ -578,13 +579,17 @@ async def _with_whole(
 ) -> "dict[str, Result | BaseException]":
     """Run the wave runner's hosts (*layered*) and the whole-verb hosts (*whole*) concurrently.
 
+    One after the other when the run has concurrency off (``otto.fan_out``).
+
     Both finish before either's outcome is read; ``None`` is a side with no
     host. A raise from the runner itself (not a host's step, which it
     captures) is re-raised once both are done.
     """
     steps = [step for step in (layered, whole) if step is not None]
     merged: dict[str, Result | BaseException] = {}
-    for outcome in await asyncio.gather(*steps, return_exceptions=True):
+    from ..fan_out import fan_out  # at the call: only a run that fans out loads it
+
+    for outcome in await fan_out(steps, return_exceptions=True):
         if isinstance(outcome, BaseException):
             raise outcome
         merged.update(outcome)
@@ -684,25 +689,25 @@ async def _docker_staging_left(host: "Host", project: "Project") -> bool:
 @contextlib.asynccontextmanager
 async def _ask_every_host(
     ctx: "ProjectContextView", probe: "Callable[[Host], Awaitable[_A]]"
-) -> "AsyncGenerator[AsyncIterator[asyncio.Future[_A]], None]":
-    """Ask *probe* of every host of *ctx*'s walk at once; hand the answers back in fleet order.
+) -> "AsyncGenerator[AsyncIterator[_A], None]":
+    """Ask *probe* of the hosts of *ctx*'s walk; hand the answers back in fleet order.
 
     THE fan-out of the project layer's install-state questions (``status``,
     ``out_of_date``, ``is_clean``; #1870). The hosts are the view's own walk
     (``ctx.all_hosts()``, which ``do_for_all_hosts`` lists through too), and
-    every one is asked at the same time, while on one host *probe* asks one
+    the run decides whether to ask hosts together. On one host *probe* asks one
     thing after another (the concurrency rule, ``otto.host.waves``).
 
     Each answer is reached in fleet order once that host has answered,
-    however the others finished (``otto.cancel_safe.in_argument_order``):
-    ``.result()`` gives it, or raises what that host's probe raised. A reader
+    however the others finished (``otto.fan_out.ordered_results``):
+    the iterator gives it, or raises what that host's probe raised. A reader
     stops at the answer that decides its question, as the host-by-host walk
     did, and leaving the block cancels the hosts still being asked. Those
     later hosts may already have been contacted; none is waited out.
     """
-    from ..cancel_safe import in_argument_order  # function-scope: import-light
+    from ..fan_out import ordered_results  # function-scope: import-light
 
-    async with in_argument_order(probe(host) for host in list(ctx.all_hosts())) as answers:
+    async with ordered_results(probe(host) for host in list(ctx.all_hosts())) as answers:
         yield answers
 
 
@@ -1211,7 +1216,7 @@ class ProjectActions:
         total = 0
         async with _ask_every_host(self.ctx, _count) as answers:
             async for answer in answers:
-                host_installed, host_total = answer.result()
+                host_installed, host_total = answer
                 installed += host_installed
                 total += host_total
         if total == 0 or installed == 0:
@@ -1246,7 +1251,7 @@ class ProjectActions:
         stale: list[str] = []
         async with _ask_every_host(self.ctx, _stale) as answers:
             async for answer in answers:
-                stale.extend(answer.result())
+                stale.extend(answer)
         return stale
 
     async def is_uninstalled(self) -> bool:
@@ -1309,7 +1314,7 @@ class ProjectActions:
         for probe in (_clean, _staging_gone):
             async with _ask_every_host(self.ctx, probe) as answers:
                 async for answer in answers:
-                    if not answer.result():
+                    if not answer:
                         return False  # decided: the hosts still being asked are cancelled
         return True
 

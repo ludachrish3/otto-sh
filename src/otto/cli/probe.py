@@ -196,9 +196,9 @@ async def _probe_one(target: ProbeTarget) -> ProbeResult:
 
 async def _probe_all(targets: "list[ProbeTarget]") -> "list[ProbeResult]":
     """Probe every host concurrently, in the order the references named them."""
-    import asyncio
+    from ..fan_out import fan_out
 
-    return list(await asyncio.gather(*(_probe_one(target) for target in targets)))
+    return await fan_out(_probe_one(target) for target in targets)
 
 
 async def probe_references(references: "list[LabReference]") -> "list[ProbeResult]":

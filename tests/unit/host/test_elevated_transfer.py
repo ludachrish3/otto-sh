@@ -171,7 +171,7 @@ def _staged_put(monkeypatch: pytest.MonkeyPatch, host: UnixHost) -> list[tuple[l
     """Make the login's own upload succeed for every file; return what it was asked."""
     asked: list[tuple[list[Path], Path]] = []
 
-    async def put_files(*, src_files, dest_dir, show_progress, mode, concurrent=True):
+    async def put_files(*, src_files, dest_dir, show_progress, mode, concurrency=True):
         asked.append((list(src_files), dest_dir))
         assert mode is None, "the stage copy carries no mode: it is set after the chown"
         return Result(
@@ -425,7 +425,7 @@ class TestRootLogin:
             return object()
 
         class Direct:
-            async def put_files(self, *, src_files, dest_dir, show_progress, mode, concurrent):
+            async def put_files(self, *, src_files, dest_dir, show_progress, mode, concurrency):
                 direct.append((list(src_files), dest_dir))
                 return Result(status=Status.Success)
 
@@ -539,7 +539,7 @@ class TestRootLogin:
             raise AssertionError("the tree was listed as the login")
 
         class Direct:
-            async def get_files(self, *, src_files, dest_dir, show_progress, concurrent):
+            async def get_files(self, *, src_files, dest_dir, show_progress, concurrency):
                 return Result(
                     status=Status.Success,
                     value={
@@ -761,7 +761,7 @@ class TestElevatedPut:
         box.install(monkeypatch, host)
         src = _src(tmp_path)
 
-        async def put_files(*, src_files, dest_dir, show_progress, mode, concurrent=True):
+        async def put_files(*, src_files, dest_dir, show_progress, mode, concurrency=True):
             return Result(
                 status=Status.Error,
                 value={src: Result(status=Status.Error, msg="scp: write failed")},
@@ -963,7 +963,7 @@ def _fetch_all(monkeypatch: pytest.MonkeyPatch, host: UnixHost) -> list[list[Pat
     """Make the login's own fetch succeed for every file; return what it was asked."""
     fetched: list[list[Path]] = []
 
-    async def get_files(*, src_files, dest_dir, show_progress, concurrent=True):
+    async def get_files(*, src_files, dest_dir, show_progress, concurrency=True):
         fetched.append(list(src_files))
         return Result(
             status=Status.Success,

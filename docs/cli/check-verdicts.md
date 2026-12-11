@@ -150,7 +150,7 @@ What running two checks against the same hosts at once does differs by
 check: see {doc}`otto link check <link/check>` and
 {doc}`otto tunnel check <tunnel/check>`, under *Cleanup and leftovers*. From
 Python, `check_tunnel` calls may share a `Lab`, even run concurrently with
-`asyncio.gather`; give each concurrent `check_link` its own `Lab`.
+`otto.gather`; give each concurrent `check_link` its own `Lab`.
 
 ## The report file
 

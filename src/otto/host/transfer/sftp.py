@@ -256,13 +256,13 @@ class SftpFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         sftp_conn = await open_sftp_or_attribute(
             self._connections, host=self._name, attempted=f"GET {len(src_files)} file(s)"
         )
         return await self._get_files_sftp(
-            sftp_conn, src_files, dest_dir, progress_factory, concurrent=concurrent
+            sftp_conn, src_files, dest_dir, progress_factory, concurrency=concurrency
         )
 
     @override
@@ -272,13 +272,13 @@ class SftpFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         sftp_conn = await open_sftp_or_attribute(
             self._connections, host=self._name, attempted=f"PUT {len(src_files)} file(s)"
         )
         return await self._put_files_sftp(
-            sftp_conn, src_files, dest_dir, progress_factory, concurrent=concurrent
+            sftp_conn, src_files, dest_dir, progress_factory, concurrency=concurrency
         )
 
     async def _get_files_sftp(
@@ -288,7 +288,7 @@ class SftpFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         progress_factory: TransferProgressFactory | None = None,
         *,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         async def _get_one(src: Path) -> Result:
             _progress = (
@@ -303,7 +303,9 @@ class SftpFileTransfer(UnixFileTransfer):
             )
             return Result(status=Status.Success, value=dest_dir / src.name)
 
-        return await self.dispatch_per_file(src_files, transfer_one=_get_one, concurrent=concurrent)
+        return await self.dispatch_per_file(
+            src_files, transfer_one=_get_one, concurrency=concurrency
+        )
 
     async def _put_files_sftp(
         self,
@@ -312,7 +314,7 @@ class SftpFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         progress_factory: TransferProgressFactory | None = None,
         *,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         async def _put_one(src: Path) -> Result:
             _progress = (
@@ -327,4 +329,6 @@ class SftpFileTransfer(UnixFileTransfer):
             )
             return Result(status=Status.Success, value=dest_dir / src.name)
 
-        return await self.dispatch_per_file(src_files, transfer_one=_put_one, concurrent=concurrent)
+        return await self.dispatch_per_file(
+            src_files, transfer_one=_put_one, concurrency=concurrency
+        )

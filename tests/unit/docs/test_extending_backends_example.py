@@ -61,7 +61,7 @@ def test_the_example_backend_satisfies_the_backend_contract(example_class):
     """The published example is a backend otto would actually accept.
 
     This is the check that goes red when an abstract hook's signature moves
-    under the page -- ``concurrent`` by keyword is exactly such a move.
+    under the page -- ``concurrency`` by keyword is exactly such a move.
     """
     assert_transfer_backend_conforms(example_class)
 

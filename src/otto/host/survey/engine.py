@@ -69,7 +69,7 @@ from .own_commands import (
 )
 from .owners import DEFAULT_PORTS, SSH_SWEEP_PORTS, SWEEP_ALTERNATES, protocol_for_owner
 from .snmp_check import check_snmp
-from .sweep import SweepRow, parse_scan_ports, sweep_port_set, sweep_ports
+from .sweep import SweepRow, parse_scan_ports, sweep_port_set, sweep_ports, sweep_time_bound
 from .verdict import (
     BOUND_MARGIN_S,
     DIAL_TIMEOUT_S,
@@ -1656,7 +1656,7 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
     ]
     swept = await _bounded(
         deadline,
-        SWEEP_DIAL_TIMEOUT_S * len(ports) + 2.0,
+        sweep_time_bound(len(ports), dial_timeout=SWEEP_DIAL_TIMEOUT_S) + 2.0,
         sweep_ports(
             ports,
             dial_for(host, timeout=SWEEP_DIAL_TIMEOUT_S),

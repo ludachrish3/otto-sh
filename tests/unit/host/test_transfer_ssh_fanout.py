@@ -176,11 +176,11 @@ async def test_no_concurrent_moves_one_file_at_a_time(
     recorder = _FanoutRecorder()
     backend = _make_backend(backend_name, monkeypatch, recorder)
     files = [tmp_path / f"f{i}.bin" for i in range(6)]
-    await _run(backend, direction, files, tmp_path, concurrent=False)
-    assert recorder.peak == 1, f"peak in-flight was {recorder.peak}, expected 1 (concurrent=False)"
+    await _run(backend, direction, files, tmp_path, concurrency=False)
+    assert recorder.peak == 1, f"peak in-flight was {recorder.peak}, expected 1 (concurrency=False)"
     assert recorder.order == [f.name for f in files], (
         f"completion order was {recorder.order}, expected source order preserved "
-        f"under concurrent=False"
+        f"under concurrency=False"
     )
 
 

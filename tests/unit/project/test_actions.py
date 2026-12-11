@@ -2651,15 +2651,22 @@ class _NeverAnswers(_FakeItem):
 
 
 @pytest.mark.asyncio
-async def test_is_clean_decided_at_a_dirty_first_host_waits_out_no_later_host():
+@pytest.mark.parametrize("concurrency", [True, False])
+async def test_is_clean_decided_at_a_dirty_first_host_waits_out_no_later_host(concurrency):
+    from otto.invocation import RunPolicy, install_policy, reset_binding
+
     # Kills: reading the answers only once every host has answered (#1948's
     # review), which waits out an unreachable later host's whole timeout where
     # the host-by-host walk returned False at the first host.
     never = _NeverAnswers("p", "acme")
     dirty = _FakeHost("h0", products=[_FakeItem("p", "acme", installed=True)])
     hung = _FakeHost("h1", products=[never])
-    assert await asyncio.wait_for(_actions(_FakeCtx([dirty, hung])).is_clean(), timeout=5) is False
-    assert never.cancelled.is_set(), "the later host's question was left running"
+    binding = install_policy(RunPolicy(concurrency=concurrency))
+    try:
+        assert await asyncio.wait_for(_actions(_FakeCtx([dirty, hung])).is_clean(), timeout=5) is False
+    finally:
+        reset_binding(binding)
+    assert never.cancelled.is_set() is concurrency
 
 
 @pytest.mark.asyncio

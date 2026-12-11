@@ -689,7 +689,7 @@ async def test_warming_a_transfer_resolves_the_userland_it_will_read():
     with pytest.raises(RuntimeError, match="read before resolve"):
         _ = ft._nc_listener_prefix
 
-    await ft._warmup_for_transfer(1)
+    await ft._warmup_for_transfer(1, concurrency=True)
 
     assert ft._nc_listener_prefix == f"timeout -t {_NC_LISTENER_HARD_CAP_S} "
 

@@ -685,7 +685,7 @@ inputs changed; {ref}`docker-compose-kind`) gets one line after the table:
 It is still installed: the line changes neither the project's state nor the
 exit code. `otto run install`, and `install --ensure`, update it.
 
-`status` asks every host at once, so a big lab answers in about the time
+`status` asks every host at once by default, so a big lab answers in about the time
 its slowest host takes. On one host it asks one product after another. The
 table and the out-of-date lines still come out in fleet order, whichever
 host answered first. A host that fails stops the walk as soon as every host

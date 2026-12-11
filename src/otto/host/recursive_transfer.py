@@ -19,7 +19,6 @@ directory — it exists — but is NOT descended, and is marked with a separate
 "zero children" as "empty".
 """
 
-import asyncio
 import os
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
@@ -192,11 +191,11 @@ def _walk_local(root: Path) -> _LocalTree:
 
 
 async def _run_levels(
-    coros: "list[Coroutine[Any, Any, Result]]", *, concurrent: bool
+    coros: "list[Coroutine[Any, Any, Result]]", *, concurrency: bool
 ) -> "list[Result]":
     """Run one ``host.put``/``host.get`` per directory level.
 
-    Together under ``asyncio.gather`` when *concurrent*: every level's files
+    Through ``otto.fan_out.fan_out``. Together when *concurrency*: every level's files
     then compete for the SAME transfer object's semaphore, so the whole tree
     stays within the protocol's cap while a deep tree of small files fills it
     instead of draining it level by level. In order otherwise. In both modes,
@@ -206,34 +205,9 @@ async def _run_levels(
     holds the drain for as long as it takes -- bounded in practice by each
     backend's own cancellation cleanup timeouts.
     """
-    if concurrent:
-        tasks = [asyncio.ensure_future(coro) for coro in coros]
-        try:
-            return list(await asyncio.gather(*tasks))
-        except BaseException:
-            # A raise from one level must not leave its siblings' tasks
-            # running detached — cancel them, then drain (`return_exceptions`)
-            # so their own CancelledError is collected here rather than
-            # surfacing later as an unretrieved task exception.
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            raise
-    landed: list[Result] = []
-    try:
-        for coro in coros:
-            # Not a list comprehension: a mid-sequence raise must leave
-            # `landed` holding exactly what completed, so the except branch
-            # below knows which coroutines were never started.
-            landed.append(await coro)  # noqa: PERF401
-    except BaseException:
-        # A raise mid-sequence must not leave the remaining coroutine
-        # objects un-awaited and un-closed (a ResourceWarning, and a leaked
-        # generator) — the one that raised is already spent.
-        for coro in coros[len(landed) + 1 :]:
-            coro.close()
-        raise
-    return landed
+    from ..fan_out import fan_out  # at the call: only a run that fans out loads it
+
+    return await fan_out(coros, concurrency=concurrency)
 
 
 async def _put_one_tree(
@@ -244,7 +218,7 @@ async def _put_one_tree(
     mode: "int | str | None",
     user: "str | None",
     show_progress: bool,
-    concurrent: bool,
+    concurrency: bool,
 ) -> Result:
     from .host import is_dry_run
 
@@ -275,12 +249,12 @@ async def _put_one_tree(
             mode=mode,
             user=user,
             show_progress=show_progress,
-            concurrent=concurrent,
+            concurrency=concurrency,
         )
         for level in tree.levels
         if level.files
     ]
-    for landed in await _run_levels(coros, concurrent=concurrent):
+    for landed in await _run_levels(coros, concurrency=concurrency):
         for src, outcome in (landed.value or {}).items():
             per_file[src.relative_to(root)] = outcome
     return aggregate_transfer(per_file=per_file)
@@ -294,7 +268,7 @@ async def put_tree(
     mode: "int | str | None",
     user: "str | None",
     show_progress: bool,
-    concurrent: bool,
+    concurrency: bool,
 ) -> Result:
     """Upload *src_files*, walking each directory among them; plain files ride one ordinary put.
 
@@ -320,7 +294,7 @@ async def put_tree(
     ``LocalHost`` refuses a non-``None`` *user* upstream, before any of
     this runs.
 
-    *concurrent* fans the levels out together under the backend's own cap.
+    *concurrency* fans the levels out together under the backend's own cap.
     """
     check = parse_file_mode(value=mode)
     if not check.is_ok:
@@ -342,7 +316,7 @@ async def put_tree(
             mode=mode,
             user=user,
             show_progress=show_progress,
-            concurrent=concurrent,
+            concurrency=concurrency,
         )
         per_source.update(flat.value or {})
     for src in src_files:
@@ -354,7 +328,7 @@ async def put_tree(
                 mode=mode,
                 user=user,
                 show_progress=show_progress,
-                concurrent=concurrent,
+                concurrency=concurrency,
             )
     return aggregate_transfer(per_file={src: per_source[src] for src in src_files})
 
@@ -367,7 +341,7 @@ async def _get_one_tree(
     *,
     user: "str | None",
     show_progress: bool,
-    concurrent: bool,
+    concurrency: bool,
 ) -> Result:
     try:
         dest_root.mkdir(parents=True, exist_ok=True)
@@ -386,11 +360,11 @@ async def _get_one_tree(
     per_file: dict[Path, Result] = {}
     coros = [
         host.get(
-            files, dest_root / rel, user=user, show_progress=show_progress, concurrent=concurrent
+            files, dest_root / rel, user=user, show_progress=show_progress, concurrency=concurrency
         )
         for rel, files in by_level.items()
     ]
-    for landed in await _run_levels(coros, concurrent=concurrent):
+    for landed in await _run_levels(coros, concurrency=concurrency):
         for src, outcome in (landed.value or {}).items():
             per_file[src.relative_to(root)] = outcome
     return aggregate_transfer(per_file=per_file)
@@ -403,7 +377,7 @@ async def get_tree(
     *,
     user: "str | None",
     show_progress: bool,
-    concurrent: bool,
+    concurrency: bool,
     walk: "Callable[[Path], Awaitable[RemoteListing]] | None" = None,
 ) -> Result:
     """Download *src_files*, walking each that the host reports as a directory.
@@ -414,7 +388,7 @@ async def get_tree(
     ``NotRun`` entry previewing its destination, because a fabricated
     listing would read as "nothing to transfer".
 
-    *concurrent* fans the levels out together under the backend's own cap.
+    *concurrency* fans the levels out together under the backend's own cap.
 
     *walk* lists one source; ``None`` is the host's own ``_walk_remote``. A
     unix ``get(user=...)`` that elevates passes a walk that lists as that user
@@ -459,11 +433,11 @@ async def get_tree(
                 dest_dir / src.name,
                 user=user,
                 show_progress=show_progress,
-                concurrent=concurrent,
+                concurrency=concurrency,
             )
     if plain:
         flat = await host.get(
-            plain, dest_dir, user=user, show_progress=show_progress, concurrent=concurrent
+            plain, dest_dir, user=user, show_progress=show_progress, concurrency=concurrency
         )
         per_source.update(flat.value or {})
     return aggregate_transfer(per_file={src: per_source[src] for src in src_files})
