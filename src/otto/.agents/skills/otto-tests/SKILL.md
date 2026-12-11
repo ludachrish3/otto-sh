@@ -3,7 +3,7 @@ name: otto-tests
 description: "Use for any test work in a project that has .otto/settings.toml: its suite runs under `otto test`, not plain pytest. Adding, fixing, selecting or running a test; otto's fixtures (ctx, module_dir, test_dir, expect, monitor); hosts in a test; flags on `otto test` (options classes); async fixtures; test order and --seed; property-based tests with Hypothesis (@given) for host-free logic such as output parsers. Not for `otto run` instructions (otto-instructions), settings.toml (otto-projects), or lab files and hosts (otto-labs)."
 metadata:
   generator: otto
-  otto_version: "0.22.0"
+  otto_version: "0.23.0"
 ---
 
 # Writing and running otto tests

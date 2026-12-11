@@ -3,7 +3,7 @@ name: otto-projects
 description: "Use for any change to a project's .otto/settings.toml (adding a library or tests directory, an init module, name, version, [project] lab_patterns and host_patterns), and when otto cannot find or load a project (OTTOPATH, `no otto project found`, `failed to load`), or for `otto init` and its doctor. Not for lab files or [[lab.sources]] contents (otto-labs), writing an instruction (otto-instructions), or writing tests (otto-tests)."
 metadata:
   generator: otto
-  otto_version: "0.22.0"
+  otto_version: "0.23.0"
 ---
 
 # Managing an otto project
