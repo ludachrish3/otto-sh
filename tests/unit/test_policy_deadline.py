@@ -111,25 +111,27 @@ def test_preparation_reads_no_deadline_when_discovery_is_unavailable(monkeypatch
 
 
 def test_discovery_fills_the_prepared_deadline(monkeypatch):
-    from otto.run_context import fill_teardown_deadline, prepared_policy
+    from otto.config.project import fill_discovered
+    from otto.run_context import prepared_policy
 
     monkeypatch.setenv("OTTO_TEARDOWN_DEADLINE", "7.5")
     assert config_project.discovered_teardown_deadline() == 7.5
     policy = prepared_policy()
     assert policy.teardown_deadline == 10.0  # nothing read before the fill
-    fill_teardown_deadline(policy)
+    fill_discovered(policy)
     assert policy.teardown_deadline == 7.5
 
 
 def test_failed_discovery_leaves_ten_seconds_even_under_an_ambient_policy(monkeypatch, tmp_path):
-    from otto.run_context import fill_teardown_deadline, prepared_policy
+    from otto.config.project import fill_discovered
+    from otto.run_context import prepared_policy
 
     monkeypatch.setenv("OTTOPATH", str(tmp_path / "missing"))
     ambient = install_policy(RunPolicy(teardown_deadline=3.0))  # an outer run's deadline
     try:
         assert config_project.discovered_teardown_deadline() is None
         policy = prepared_policy()
-        fill_teardown_deadline(policy)
+        fill_discovered(policy)
         assert policy.teardown_deadline == 10.0  # never the ambient 3.0
     finally:
         reset_binding(ambient)

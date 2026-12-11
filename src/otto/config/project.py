@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 
     from ..declared import DeclaredEntry
     from ..inventory.view import InventoryView
+    from ..invocation import RunPolicy
     from ..labs.composite import LabStatusReport
     from ..labs.sources import DeclaredLabSource
     from ..models.dependencies import ParsedDependency
@@ -885,6 +886,58 @@ def discovered_teardown_deadline() -> "float | None":
         return get_env().teardown_deadline
     except Exception:  # noqa: BLE001 — discovery unavailable (bare library use): the default stands
         return None
+
+
+def _env_concurrency() -> "bool | None":
+    """``OTTO_CONCURRENCY`` as discovery parsed it, or ``None`` (unset, or discovery fails)."""
+    try:
+        return get_env().concurrency
+    except Exception:  # noqa: BLE001 — discovery unavailable (bare library use): the default stands
+        return None
+
+
+def settings_concurrency() -> "bool | None":
+    """Return the ``concurrency`` key of the user settings file, or ``None`` for none.
+
+    A user settings file that cannot be read states nothing here: whoever
+    needs that file reports its error.
+    """
+    from .user_settings import (
+        load_user_settings,  # function-scope: only a run that fans out reads the file
+    )
+
+    try:
+        settings = load_user_settings()
+    except ValueError:
+        return None
+    return None if settings is None else settings.concurrency
+
+
+def fill_discovered(policy: "RunPolicy", *, concurrency: "bool | None" = None) -> None:
+    """Fill *policy* with what the environment states: the teardown deadline and ``concurrency``.
+
+    The one step every preparer of a run runs once discovery can answer: the
+    CLI root callback, the CLI's lab context when no callback ran,
+    ``open_context`` and the library ``run_tests``. The deadline is
+    ``OTTO_TEARDOWN_DEADLINE``; when discovery fails, *policy*'s is left as
+    it is (10 s from a fresh policy), and another policy's is never read.
+    *concurrency* is the caller's explicit choice (``--concurrency`` or
+    ``--no-concurrency``, ``open_context(concurrency=...)``) and wins; ``None``
+    takes ``OTTO_CONCURRENCY``. When neither states it, the user settings' key
+    is left on *policy* as its pending statement
+    (:attr:`~otto.context.RunPolicy.concurrency_pending`), which the first
+    fan-out asks: the settings file is not opened for a command that never
+    fans out.
+    """
+    deadline = discovered_teardown_deadline()
+    if deadline is not None:
+        policy.teardown_deadline = deadline
+    stated = _env_concurrency() if concurrency is None else concurrency
+    if stated is None:
+        policy.concurrency_pending = settings_concurrency
+    else:
+        policy.concurrency = stated
+        policy.concurrency_pending = None
 
 
 def _lab_rows(

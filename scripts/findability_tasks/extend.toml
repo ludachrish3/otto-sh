@@ -84,3 +84,9 @@ id = "app-inside-app"
 ask = "My test drives a shell inside a container, and from that shell it starts a second interactive program with its own prompt. How do I drive the second program, then get back to the first?"
 answers = ["extend/drive-an-application"]
 source = "a task for #1899: an AppShell whose target is another AppShell"
+
+[[task]]
+id = "my-gather-ignores-no-concurrency"
+ask = "My instruction runs a command on two hosts with asyncio.gather. With --no-concurrency they still run at the same time. What should I write so that they run one after the other?"
+answers = ["extend/async-patterns", "cli/concurrency", "setup/writing-instructions"]
+source = "a task for #1896: otto.gather, the gather that follows the run's concurrency setting"

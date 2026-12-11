@@ -203,7 +203,7 @@ async def do_for_all_hosts(
     *args: Any,
     pattern: re.Pattern[str] | None = None,
     filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
-    concurrent: bool = True,
+    concurrency: "bool | None" = None,
     include_containers: bool = False,
     include_local: bool = False,
     allow_empty: bool = True,
@@ -224,9 +224,11 @@ async def do_for_all_hosts(
         filter: Host predicate, forwarded to :func:`all_hosts`. Like every
             name in ``otto.run_context.WALK_SELECTION`` it is the walk's own
             and never reaches *method*.
-        concurrent: When ``True`` (default), run all calls via
-            ``asyncio.gather`` with ``return_exceptions=True``.
-            When ``False``, execute serially.
+        concurrency: ``True`` runs all calls at once, ``False`` one host
+            after another. ``None`` (the default) follows the run's
+            ``concurrency`` setting (``--concurrency/--no-concurrency``,
+            on unless turned off). Either way a host's exception is its
+            value in the mapping.
         include_containers: Forwarded to :func:`all_hosts`. When
             ``False`` (default), container hosts are excluded.
         include_local: Forwarded to :func:`all_hosts`. When ``False``
@@ -259,7 +261,7 @@ async def do_for_all_hosts(
         *args,
         pattern=pattern,
         filter=filter,
-        concurrent=concurrent,
+        concurrency=concurrency,
         include_containers=include_containers,
         include_local=include_local,
         allow_empty=allow_empty,
@@ -272,7 +274,7 @@ async def run_on_all_hosts(
     *,
     pattern: re.Pattern[str] | None = None,
     filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
-    concurrent: bool = True,
+    concurrency: "bool | None" = None,
     timeout: float = DEFAULT_COMMAND_TIMEOUT,
     include_containers: bool = False,
     include_local: bool = False,
@@ -288,8 +290,9 @@ async def run_on_all_hosts(
         cmds: Command string or list of command strings.
         pattern: Compiled id regex, forwarded to :func:`all_hosts`.
         filter: Host predicate, forwarded to :func:`all_hosts`.
-        concurrent: When ``True`` (default), run all calls via
-            ``asyncio.gather``.  When ``False``, execute serially.
+        concurrency: ``True`` runs all hosts at once, ``False`` one host
+            after another. ``None`` (the default) follows the run's
+            ``concurrency`` setting (``--concurrency/--no-concurrency``).
         timeout: Per-host timeout forwarded to ``run``. Defaults to
             :data:`~otto.host.host.DEFAULT_COMMAND_TIMEOUT`.
         include_containers: Forwarded to :func:`do_for_all_hosts`. When
@@ -320,7 +323,7 @@ async def run_on_all_hosts(
         cmds,
         pattern=pattern,
         filter=filter,
-        concurrent=concurrent,
+        concurrency=concurrency,
         timeout=timeout,
         include_containers=include_containers,
         include_local=include_local,

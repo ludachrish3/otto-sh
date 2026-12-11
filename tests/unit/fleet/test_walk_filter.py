@@ -355,8 +355,8 @@ _ALLOWED_DIFFERENCES = {
     ("OttoContext", "run_on_all_hosts"): ({"_scope_owner"}, set()),
     # The view stamps owner= on the method (with_owner says whether), and its
     # dispatch knobs travel to the context through **kwargs unchanged.
-    ("ProjectContextView", "do_for_all_hosts"): ({"with_owner"}, {"concurrent"}),
-    ("ProjectContextView", "run_on_all_hosts"): (set(), {"concurrent", "timeout"}),
+    ("ProjectContextView", "do_for_all_hosts"): ({"with_owner"}, {"concurrency"}),
+    ("ProjectContextView", "run_on_all_hosts"): (set(), {"concurrency", "timeout"}),
 }
 
 
@@ -386,7 +386,7 @@ async def test_a_view_walk_takes_what_it_took_before(lab_hosts):
     with patch("otto.host.unix_host.UnixHost.run", new_callable=AsyncMock, return_value=ran):
         positional = await view.run_on_all_hosts("true")
         keyword = await view.run_on_all_hosts(cmds="true")
-        both = await view.run_on_all_hosts(["true"], concurrent=False, timeout=5.0)
+        both = await view.run_on_all_hosts(["true"], concurrency=False, timeout=5.0)
     assert list(positional) == list(keyword) == list(both) == ["test1", "test2", "test3"]
     assert _ids(view.all_hosts()) == ["test1", "test2", "test3"]
 

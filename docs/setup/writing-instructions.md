@@ -91,6 +91,21 @@ function or a `pattern=` id regex, grouping recipes, fanning work out with
 {func}`~otto.fleet.run_on_all_hosts` and {func}`~otto.fleet.do_for_all_hosts`,
 and what the {term}`fleet` holds.
 
+To run several different calls at once, await them through `otto.gather`
+rather than `asyncio.gather`:
+
+```python
+import otto
+
+version, uptime = await otto.gather(router.exec("show version"), router.exec("uptime"))
+```
+
+It takes and returns what `asyncio.gather` does, and it follows the run: under
+`otto --no-concurrency` the calls run one after another, in the order written
+({doc}`../cli/concurrency`). {meth}`Results.gather <otto.result.Results.gather>`
+does the same and hands back one result for the lot
+({doc}`../extend/async-patterns`).
+
 (instruction-coverage)=
 ## Behaving differently under coverage
 

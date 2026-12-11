@@ -43,7 +43,16 @@ missing `DEST` of a plain file.
 | `--mode TEXT` | backend default | **`put` only.** Octal permission bits for the uploaded file(s) — `755`, `0644`, `0o4755`. Always read as octal, never decimal |
 | `--user NAME` | none | Transfer as this owner. What each host family does with it — elevate and chown, authenticate as them, ignore it, or refuse — is declared per family in {doc}`families`. Whether `--user` works on your kind of host, and how otto becomes that user, is in {doc}`users`: what otto did when run against simulated hosts, not yet measured on a real one. |
 | `-r`, `--recursive` | off | Transfer each directory among `SRC...` as a tree, landing under `DEST` with its own name. Without it a directory source is refused. Semantics (layout, result shape, symlinks, dry run): {ref}`recursive-transfers` |
-| `--concurrent` / `--no-concurrent` | on | Move several files at once, up to the transfer protocol's `max_concurrent_transfers`; `--no-concurrent` moves one file at a time. Every file is attempted either way: {ref}`concurrent-transfers` |
+
+`put` and `get` move several files at once, up to the transfer protocol's
+`max_concurrent_transfers`, and every file is attempted
+({ref}`concurrent-transfers`). They take no flag for that. To move one file
+at a time, put the global `--no-concurrency` before the command
+({doc}`../concurrency`):
+
+```console
+$ otto --lab my_lab --no-concurrency host dut1 put a.bin b.bin /tmp
+```
 
 (put-user-elevation)=
 ### `--user` on a unix host

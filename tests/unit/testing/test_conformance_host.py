@@ -169,7 +169,7 @@ class TestTheStructuralRules:
                 mode=None,
                 show_progress=True,
                 recursive=False,
-                concurrent=True,
+                concurrency=True,
             ):
                 return None
 
@@ -707,10 +707,10 @@ class _Conforming(BaseFileTransfer):
     def create(cls, ctx):
         return cls("probe")
 
-    async def run_put(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+    async def run_put(self, src_files, dest_dir, progress_factory, *, concurrency=True):
         return {}
 
-    async def run_get(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+    async def run_get(self, src_files, dest_dir, progress_factory, *, concurrency=True):
         return {}
 
 
@@ -735,7 +735,7 @@ class TestTheTransferBackendRules:
 
     def test_a_backend_missing_a_keyword_the_base_class_passes_is_refused(self):
         class NoProgressFactory(_Conforming):
-            async def run_put(self, src_files, dest_dir, *, concurrent=True):
+            async def run_put(self, src_files, dest_dir, *, concurrency=True):
                 return {}
 
         with pytest.raises(
@@ -746,7 +746,7 @@ class TestTheTransferBackendRules:
 
     def test_a_backend_missing_a_keyword_the_host_passes_is_refused(self):
         class NoMode(_Conforming):
-            async def put_files(self, *, src_files, dest_dir, show_progress=True, concurrent=True):
+            async def put_files(self, *, src_files, dest_dir, show_progress=True, concurrency=True):
                 return None
 
         with pytest.raises(
@@ -765,7 +765,7 @@ class TestTheTransferBackendRules:
     def test_a_backend_leaving_a_method_abstract_is_refused(self):
         class StillAbstract(_Conforming):
             @abstractmethod
-            async def run_get(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+            async def run_get(self, src_files, dest_dir, progress_factory, *, concurrency=True):
                 """Reopened, so the class cannot be instantiated."""
 
         with pytest.raises(AssertionError, match=r"leaves run_get abstract"):
@@ -859,7 +859,7 @@ class _RecordsItsProbe(LocalHost):
         user=None,
         show_progress=True,
         recursive=False,
-        concurrent=True,
+        concurrency=True,
     ):
         _PROBED_UNDER.append(is_dry_run())
 

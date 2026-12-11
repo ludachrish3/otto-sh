@@ -906,7 +906,7 @@ async def test_put_and_get_pass_concurrent_to_the_backend(monkeypatch, tmp_path:
     """A local copy carries one file at a time, but the keyword must still
     reach the backend: the backend, not the family, is where the fan-out
     decision lives, so a family that swallowed it would make
-    ``--no-concurrent`` a silent no-op on this host alone."""
+    ``--no-concurrency`` a silent no-op on this host alone."""
     from otto.result import Result
 
     host = LocalHost()
@@ -914,17 +914,17 @@ async def test_put_and_get_pass_concurrent_to_the_backend(monkeypatch, tmp_path:
     src.write_text("a")
     seen: dict[str, object] = {}
 
-    async def put_files(*, src_files, dest_dir, show_progress, mode, concurrent):
+    async def put_files(*, src_files, dest_dir, show_progress, mode, concurrency):
         files = src_files
-        seen["put"] = concurrent
+        seen["put"] = concurrency
         return Result(
             status=Status.Success,
             value={f: Result(status=Status.Success, value=dest_dir / f.name) for f in files},
         )
 
-    async def get_files(*, src_files, dest_dir, show_progress, concurrent):
+    async def get_files(*, src_files, dest_dir, show_progress, concurrency):
         files = src_files
-        seen["get"] = concurrent
+        seen["get"] = concurrency
         return Result(
             status=Status.Success,
             value={f: Result(status=Status.Success, value=dest_dir / f.name) for f in files},
@@ -933,8 +933,8 @@ async def test_put_and_get_pass_concurrent_to_the_backend(monkeypatch, tmp_path:
     monkeypatch.setattr(host._file_transfer, "put_files", put_files)
     monkeypatch.setattr(host._file_transfer, "get_files", get_files)
 
-    await host.put([src], tmp_path / "dest", concurrent=False)
-    await host.get([src], tmp_path / "back", concurrent=False)
+    await host.put([src], tmp_path / "dest", concurrency=False)
+    await host.get([src], tmp_path / "back", concurrency=False)
 
     assert seen == {"put": False, "get": False}
 
@@ -946,7 +946,7 @@ def test_local_transfer_is_one_file_at_a_time() -> None:
     down is that a future override fails HERE, beside the promise. The
     families table in ``docs/api/host/transfer.rst`` and both
     ``Host.put``/``Host.get`` docstrings name this backend as one that runs
-    one file at a time whatever ``concurrent`` says, and nothing else checks
+    one file at a time whatever ``concurrency`` says, and nothing else checks
     that claim against the class.
     """
     from otto.host.local_host import LocalFileTransfer

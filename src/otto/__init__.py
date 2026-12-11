@@ -27,6 +27,7 @@ if not any(isinstance(h, _logging.NullHandler) for h in _otto_logger.handlers):
 if TYPE_CHECKING:
     from otto.cli import app
     from otto.cli.registry import cli_command, register_cli_command
+    from otto.fan_out import gather
     from otto.host.app_shell import AppShell
     from otto.host.login_proxy import Cred, register_login_proxy
     from otto.host.parsing import Parsed
@@ -61,6 +62,7 @@ __all__ = [
     "all_remote_hosts",
     "app",
     "cli_command",
+    "gather",
     "get_context",
     "get_host",
     "get_lab",
@@ -93,6 +95,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "get_lab": ("otto.fleet", "get_lab"),
     "load_lab": ("otto.labs.loader", "load_lab"),
     "run_on_all_hosts": ("otto.fleet", "run_on_all_hosts"),
+    "gather": ("otto.fan_out", "gather"),
     "OttoContext": ("otto.context", "OttoContext"),
     "get_context": ("otto.context", "get_context"),
     "open_context": ("otto.context", "open_context"),

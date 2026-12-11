@@ -1025,6 +1025,11 @@ class RootOptions:
     also installs it as the variant of the run's policy
     (:class:`otto.context.RunPolicy`), which is what the registry and
     providers read."""
+    concurrency: "bool | None" = None
+    """``--concurrency/--no-concurrency``: the explicit choice, ``None`` when
+    neither was given (the run then follows ``OTTO_CONCURRENCY``, else the
+    user settings' ``concurrency`` key, else on). The root callback fills the
+    run's policy with it (:func:`otto.config.project.fill_discovered`)."""
     probe: bool = False
     """``--probe``: under a dry run, open a connection to each host the command
     names (spec §3). Defaults so a caller that predates the flag still builds;
@@ -1325,7 +1330,7 @@ def _ensure_lab_context(ctx: typer.Context, recorded: "RecordedOptions | None") 
 
 def _build_lab_run(ctx: typer.Context) -> _LabRun:
     """Build the invocation's lab, bootstrap result, policy and reservation gate, once."""
-    from ..run_context import fill_teardown_deadline
+    from ..config.project import fill_discovered
 
     meta = ctx.meta
     opts = root_options(ctx)
@@ -1344,7 +1349,7 @@ def _build_lab_run(ctx: typer.Context) -> _LabRun:
         policy = RunPolicy(dry_run=opts.dry_run, variant="field" if opts.field else "debug")
         binding = install_policy(policy)
         ctx.find_root().call_on_close(lambda: reset_binding(binding))
-        fill_teardown_deadline(policy)
+        fill_discovered(policy, concurrency=opts.concurrency)
 
     result = bootstrap()  # already run by entry(): the cached composition root
     projects = result.projects

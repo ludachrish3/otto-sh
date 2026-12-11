@@ -100,7 +100,7 @@ layer = "topology"
 # Shared by otto.link and otto.tunnel, so it may import NEITHER (they stay
 # decoupled; see the otto.link entry). Host probing only.
 # otto.console: render.py's feature column is an id_column (a foundation leaf).
-depends_on = ["otto.host", "otto.version", "otto.errors", "otto.result", "otto.console"]
+depends_on = ["otto.fan_out", "otto.host", "otto.version", "otto.errors", "otto.result", "otto.console"]
 
 [[modules]]
 path = "otto.cli"
@@ -132,7 +132,7 @@ layer = "entry"
 # ids and argvs. Function-local, so no verb's `--help` loads rich.console.
 # otto._agent_skills: skill.py's `otto skill install` is a thin layer over its
 # install_skills()/check_skills().
-depends_on = ["otto._agent_skills", "otto._shim_complete", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.params", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.config.corpus_snapshot", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope"]
+depends_on = ["otto.fan_out", "otto._agent_skills", "otto._shim_complete", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.params", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.config.corpus_snapshot", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope"]
 
 [[modules]]
 path = "otto.config"
@@ -288,6 +288,9 @@ path = "otto.run_context"
 # otto.invocation.
 layer = "run"
 depends_on = [
+    # otto.fan_out: every fan-out awaits through the one helper that reads
+    # the run's concurrency setting.
+    "otto.fan_out",
     "otto.config",
     "otto.host",
     # The composed state: compose() starts composition through the initiator.
@@ -614,6 +617,9 @@ depends_on = ["otto.instruction_catalog", "otto.run_context", "otto.params", "ot
 path = "otto.host"
 layer = "host"
 depends_on = [
+    # otto.fan_out: every fan-out awaits through the one helper that reads
+    # the run's concurrency setting.
+    "otto.fan_out",
     # otto.cancel_safe: the bounded awaits sessions, telnet and the output codec use.
     "otto.cancel_safe",
     "otto.logger",
@@ -938,7 +944,7 @@ layer = "workflows"
 # (gate G6, the one sanctioned poll spelling).
 # otto.monitor.*: the lower files this module imports, each a module of its own
 # (below).
-depends_on = ["otto.host", "otto.cancel_safe", "otto.models", "otto._webassets", "otto.result", "otto.link", "otto.filesystem", "otto.logger", "otto.console", "otto.errors", "otto.utils", "otto.fleet", "otto.run_context", "otto.lifecycle", "otto.tunnel", "otto.monitor.broadcast", "otto.monitor.errors", "otto.monitor.event_ops", "otto.monitor.events", "otto.monitor.formats", "otto.monitor.parsers", "otto.monitor.snmp", "otto.monitor.store", "otto.monitor.tls", "otto.config.scope", "otto.declared"]
+depends_on = ["otto.fan_out", "otto.host", "otto.cancel_safe", "otto.models", "otto._webassets", "otto.result", "otto.link", "otto.filesystem", "otto.logger", "otto.console", "otto.errors", "otto.utils", "otto.fleet", "otto.run_context", "otto.lifecycle", "otto.tunnel", "otto.monitor.broadcast", "otto.monitor.errors", "otto.monitor.event_ops", "otto.monitor.events", "otto.monitor.formats", "otto.monitor.parsers", "otto.monitor.snmp", "otto.monitor.store", "otto.monitor.tls", "otto.config.scope", "otto.declared"]
 
 # The monitor's eleven lower files, one tach module each, at topology (spec
 # 2026-10-11 placement-and-phases §3.11). They are not one subpackage module:
@@ -1084,6 +1090,9 @@ layer = "workflows"
 # (actions._dispatch_remove_docker_staging, plan._docker_staging_gap); the edge
 # points down (workflows -> run), and otto.docker never imports this layer.
 depends_on = [
+    # otto.fan_out: every fan-out awaits through the one helper that reads
+    # the run's concurrency setting.
+    "otto.fan_out",
     "otto.registry",
     "otto.docker",
     "otto.result",
@@ -1147,6 +1156,16 @@ layer = "foundation"
 depends_on = []
 
 [[modules]]
+path = "otto.fan_out"
+layer = "foundation"
+# The one place a fan-out is run, at once or one branch at a time: fan_out
+# reads the run's concurrency setting (otto.invocation's policy) and gathers
+# through otto.cancel_safe. A leaf below otto.host, so every layer's fan-out
+# (transfers, waves, checks, tunnels, the collector's tick, Results.gather)
+# shares it.
+depends_on = ["otto.cancel_safe", "otto.invocation"]
+
+[[modules]]
 path = "otto.result"
 layer = "foundation"
 # otto.errors is for CommandNotRunError's OttoError base. Like config's edge
@@ -1155,8 +1174,9 @@ layer = "foundation"
 # two peers, precisely to avoid a result->host edge -- otto.host depends on
 # otto.result, so that direction is both a runtime circular import and an
 # import cycle tach refuses.
-# otto.cancel_safe: Results.gather awaits through gather_cancelling. Function-local.
-depends_on = ["otto.utils", "otto.errors", "otto.cancel_safe"]
+# otto.fan_out: Results.gather awaits through fan_out (which runs it on
+# otto.cancel_safe's gather_cancelling). Function-local.
+depends_on = ["otto.fan_out", "otto.utils", "otto.errors"]
 
 [[modules]]
 path = "otto.suite"
@@ -1218,7 +1238,7 @@ layer = "topology"
 # otto.check IS allowed: it's the shared check core (otto tunnel check uses
 # it the same way otto link check does), and otto.check imports neither.
 # otto.lab_view: add_tunnel's conflict scan reads the whole lab (whole_lab).
-depends_on = ["otto.host", "otto.models", "otto.registry", "otto.lifecycle", "otto.logger", "otto.errors", "otto.check", "otto.utils", "otto.lab_view"]
+depends_on = ["otto.fan_out", "otto.host", "otto.models", "otto.registry", "otto.lifecycle", "otto.logger", "otto.errors", "otto.check", "otto.utils", "otto.lab_view"]
 
 [[modules]]
 path = "otto.utils"

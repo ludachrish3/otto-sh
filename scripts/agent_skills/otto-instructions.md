@@ -63,7 +63,7 @@ nothing.
 ### 3. Reach hosts
 
 <!-- skill:fact host-accessors -->
-<!-- skill:derived docs/setup/writing-instructions.md#accessing-hosts sha=15d114418cca -->
+<!-- skill:derived docs/setup/writing-instructions.md#accessing-hosts sha=ae2748dbea9a -->
 Hosts come from `otto.lab`, never from a parameter: `get_host("router1")` for one
 host by id, `all_hosts()` for every host in the run's fleet, narrowed with
 `all_hosts(filter=lambda h: h.id.startswith("router"))` or `pattern=re.compile(...)`
@@ -93,7 +93,10 @@ variables carry over to the next `run`, and a list of commands runs in order.
 Gathered `run` calls on one host take turns on that shell, each getting its own
 result, so they do not run at the same time. `await host.exec(cmd)` takes a session
 of its own with no shell state carried over, so independent commands can run at the
-same time through `asyncio.gather(host.exec("a"), host.exec("b"))`.
+same time through `otto.gather(host.exec("a"), host.exec("b"))`. Write `otto.gather`,
+not `asyncio.gather`: it takes the same arguments and follows the run, so
+`otto --no-concurrency` runs the calls one after another. `Results.gather(...)` does
+the same and returns one `Results` for the lot.
 <!-- skill:end-derived -->
 
 <!-- skill:fact result-only-truthiness -->

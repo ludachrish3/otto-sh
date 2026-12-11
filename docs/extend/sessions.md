@@ -111,8 +111,9 @@ default session), for `run` on one named session, for `send` and `expect`,
 and for `cmd()` on one application shell, on every transport:
 
 ```{doctest}
+>>> import otto
 >>> async def two_at_once():
-...     first, second = await asyncio.gather(host.run("echo first"), host.run("echo second"))
+...     first, second = await otto.gather(host.run("echo first"), host.run("echo second"))
 ...     return first.only.output, second.only.output
 >>> run(two_at_once())
 ('first', 'second')
@@ -226,10 +227,13 @@ A program with a prompt of its own (a database shell, a vendor CLI,
 command and prompt once on a class, then send each line with `cmd()` and get
 back a result. See {doc}`drive-an-application`.
 
+(periodic-tasks)=
 ## Periodic tasks
 
 To run a command at a fixed interval, pair `host.run(...)` with
-`asyncio.sleep(...)` under `asyncio.gather` so execution and waiting overlap:
+`asyncio.sleep(...)` under `asyncio.gather` so execution and waiting overlap.
+This is the one place to keep `asyncio.gather` rather than `otto.gather`: the
+timer has to run beside the command, with or without `--no-concurrency`.
 
 ```python
 import asyncio

@@ -35,7 +35,7 @@ def _chain_tree(root: Path) -> None:
 
 
 class _PeakTrackingHost:
-    """Fake host recording each ``put`` call's in-flight count and ``concurrent`` kwarg."""
+    """Fake host recording each ``put`` call's in-flight count and ``concurrency`` kwarg."""
 
     def __init__(self) -> None:
         self.peak = 0
@@ -45,8 +45,8 @@ class _PeakTrackingHost:
     async def _mkdir_all(self, paths, *, user=None):
         return Result(status=Status.Success, value={})
 
-    async def put(self, files, dest_dir, *, mode, user, show_progress, concurrent):
-        self.calls.append((dest_dir, concurrent))
+    async def put(self, files, dest_dir, *, mode, user, show_progress, concurrency):
+        self.calls.append((dest_dir, concurrency))
         self._in_flight += 1
         self.peak = max(self.peak, self._in_flight)
         await asyncio.sleep(0.01)
@@ -61,7 +61,7 @@ async def _put(host, src, dest, **kw):
     kw.setdefault("mode", None)
     kw.setdefault("user", None)
     kw.setdefault("show_progress", False)
-    kw.setdefault("concurrent", True)
+    kw.setdefault("concurrency", True)
     return await put_tree(host, src, dest, **kw)
 
 
@@ -74,11 +74,11 @@ async def test_levels_launch_together_when_concurrent(tmp_path: Path):
     dest.mkdir()
     host = _PeakTrackingHost()
 
-    result = await _put(host, [tree], dest, concurrent=True)
+    result = await _put(host, [tree], dest, concurrency=True)
 
     assert result.status == Status.Success, result.msg
     assert host.peak == 3
-    assert all(concurrent is True for _, concurrent in host.calls)
+    assert all(concurrency is True for _, concurrency in host.calls)
 
 
 @pytest.mark.asyncio
@@ -90,7 +90,7 @@ async def test_levels_run_in_order_when_not_concurrent(tmp_path: Path):
     dest.mkdir()
     host = _PeakTrackingHost()
 
-    result = await _put(host, [tree], dest, concurrent=False)
+    result = await _put(host, [tree], dest, concurrency=False)
 
     assert result.status == Status.Success, result.msg
     assert host.peak == 1
@@ -99,7 +99,7 @@ async def test_levels_run_in_order_when_not_concurrent(tmp_path: Path):
         dest / "tree" / "L1" / "L2",
         dest / "tree" / "L1" / "L2" / "L3",
     ]
-    assert all(concurrent is False for _, concurrent in host.calls)
+    assert all(concurrency is False for _, concurrency in host.calls)
 
 
 class _CancelObservingHost:
@@ -112,7 +112,7 @@ class _CancelObservingHost:
     async def _mkdir_all(self, paths, *, user=None):
         return Result(status=Status.Success, value={})
 
-    async def put(self, files, dest_dir, *, mode, user, show_progress, concurrent):
+    async def put(self, files, dest_dir, *, mode, user, show_progress, concurrency):
         name = dest_dir.name
         if name == "L2":
             await asyncio.sleep(0.01)
@@ -142,7 +142,7 @@ async def test_a_raise_cancels_and_drains_the_other_levels(tmp_path: Path):
     host = _CancelObservingHost()
 
     with pytest.raises(RuntimeError, match="boom"):
-        await _put(host, [tree], dest, concurrent=True)
+        await _put(host, [tree], dest, concurrency=True)
 
     assert sorted(host.cancelled) == ["L1", "L3"]
     assert host.finished == []
@@ -161,7 +161,7 @@ async def test_sequential_raise_never_starts_the_remaining_level(tmp_path: Path)
         async def _mkdir_all(self, paths, *, user=None):
             return Result(status=Status.Success, value={})
 
-        async def put(self, files, dest_dir, *, mode, user, show_progress, concurrent):
+        async def put(self, files, dest_dir, *, mode, user, show_progress, concurrency):
             name = dest_dir.name
             if name == "L3":
                 started["L3"] = True
@@ -176,7 +176,7 @@ async def test_sequential_raise_never_starts_the_remaining_level(tmp_path: Path)
     host = _RaisingHost()
 
     with pytest.raises(RuntimeError, match="boom"):
-        await _put(host, [tree], dest, concurrent=False)
+        await _put(host, [tree], dest, concurrency=False)
 
     assert started["L3"] is False
 
@@ -287,7 +287,7 @@ async def test_a_per_file_failure_is_that_files_entry_and_later_levels_still_run
     assert entry.value[Path("a.txt")].value == dest / "tree" / "a.txt"
     assert entry.value[Path("sub/b.bin")].status == Status.Success
     assert calls
-    assert all(kw["concurrent"] is True for kw in calls)
+    assert all(kw["concurrency"] is True for kw in calls)
 
 
 @pytest.mark.asyncio

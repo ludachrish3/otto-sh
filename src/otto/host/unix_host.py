@@ -90,7 +90,6 @@ from .errors import (
 )
 from .file_ops import PosixFileOps
 from .host import (
-    CONCURRENT_HELP,
     CredentialExpect,
     Expect,
     Host,
@@ -1187,7 +1186,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         ] = None,
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
-        concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        concurrency: Annotated[bool | None, Exclude] = None,
     ) -> Result:
         """Transfer files from remote host to the local machine.
 
@@ -1201,9 +1200,12 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         2026-09-01 §4).
 
         ``recursive`` transfers each directory among the sources as a tree;
-        see :ref:`recursive-transfers`. ``concurrent`` bounds the files in
+        see :ref:`recursive-transfers`. ``concurrency`` bounds the files in
         flight; see :ref:`concurrent-transfers`.
         """
+        from ..fan_out import resolve_concurrency  # at the call: only a run that fans out loads it
+
+        concurrency = resolve_concurrency(concurrency)
         self._refuse_establishing("get")
         if user is not None:
             _validate_user(user)
@@ -1222,30 +1224,19 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 user=user,
                 show_progress=show_progress,
                 recursive=recursive,
-                concurrent=concurrent,
+                concurrency=concurrency,
             )
         if recursive:
-            if user is not None:
-                from .recursive_transfer import get_tree  # function-local: off the host import path
-
-                # Listed on the user's own connection, as their reads are.
-                with SuppressCommandOutput(host=cast("Host", self)):
-                    return await get_tree(
-                        self,
-                        src_files,
-                        dest_dir,
-                        user=user,
-                        show_progress=show_progress,
-                        concurrent=concurrent,
-                        walk=self._walker_as(user),
-                    )
+            # A user's tree is listed on the user's own connection, as their reads are.
+            walk = None if user is None else self._walker_as(user)
             with SuppressCommandOutput(host=cast("Host", self)):
                 return await self._get_tree(
                     src_files,
                     dest_dir,
                     user=user,
                     show_progress=show_progress,
-                    concurrent=concurrent,
+                    concurrency=concurrency,
+                    walk=walk,
                 )
         if is_dry_run():
             return self._dry_run_transfer("GET", src_files, dest_dir)
@@ -1254,7 +1245,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 src_files=src_files,
                 dest_dir=dest_dir,
                 show_progress=show_progress,
-                concurrent=concurrent,
+                concurrency=concurrency,
             )
 
     # TODO: Look into a way to batch a single list of files that goes to different hosts
@@ -1286,7 +1277,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         ] = None,
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
-        concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        concurrency: Annotated[bool | None, Exclude] = None,
     ) -> Result:
         """Transfer files from local machine to remote host.
 
@@ -1307,9 +1298,12 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         with no chown step.
 
         ``recursive`` transfers each directory among the sources as a tree;
-        see :ref:`recursive-transfers`. ``concurrent`` bounds the files in
+        see :ref:`recursive-transfers`. ``concurrency`` bounds the files in
         flight; see :ref:`concurrent-transfers`.
         """
+        from ..fan_out import resolve_concurrency  # at the call: only a run that fans out loads it
+
+        concurrency = resolve_concurrency(concurrency)
         self._refuse_establishing("put")
         if user is not None:
             _validate_user(user)
@@ -1330,7 +1324,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 user=user,
                 show_progress=show_progress,
                 recursive=recursive,
-                concurrent=concurrent,
+                concurrency=concurrency,
             )
         if recursive:
             with SuppressCommandOutput(host=cast("Host", self)):
@@ -1340,7 +1334,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                     mode=mode,
                     user=user,
                     show_progress=show_progress,
-                    concurrent=concurrent,
+                    concurrency=concurrency,
                 )
         if is_dry_run():
             return self._dry_run_transfer("PUT", src_files, dest_dir, mode)
@@ -1350,7 +1344,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 dest_dir=dest_dir,
                 show_progress=show_progress,
                 mode=mode,
-                concurrent=concurrent,
+                concurrency=concurrency,
             )
 
     def _walker_as(self, user: str) -> "Callable[[Path], Awaitable[RemoteListing]]":
@@ -1384,7 +1378,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         user: str,
         show_progress: bool,
         recursive: bool,
-        concurrent: bool,
+        concurrency: bool,
     ) -> Result:
         """``put(user=...)`` for a user reached by elevating (:mod:`~otto.host.elevated_transfer`).
 
@@ -1406,7 +1400,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                     mode=mode,
                     user=user,
                     show_progress=show_progress,
-                    concurrent=concurrent,
+                    concurrency=concurrency,
                 )
         if is_dry_run():
             return self._dry_run_transfer("PUT", src_files, dest_dir, mode)
@@ -1418,7 +1412,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 user=user,
                 mode=mode,
                 show_progress=show_progress,
-                concurrent=concurrent,
+                concurrency=concurrency,
             )
 
     async def _get_elevated(
@@ -1429,7 +1423,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         user: str,
         show_progress: bool,
         recursive: bool,
-        concurrent: bool,
+        concurrency: bool,
     ) -> Result:
         """``get(user=...)`` for a user reached by elevating (:mod:`~otto.host.elevated_transfer`).
 
@@ -1448,7 +1442,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                     dest_dir,
                     user=user,
                     show_progress=show_progress,
-                    concurrent=concurrent,
+                    concurrency=concurrency,
                 )
             return self._dry_run_transfer("GET", src_files, dest_dir)
         # Looked up even when every source is absolute: a --user naming no
@@ -1463,7 +1457,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                     dest_dir,
                     user=user,
                     show_progress=show_progress,
-                    concurrent=concurrent,
+                    concurrency=concurrency,
                     walk=elevated_transfer.walker(self, user),
                 )
             else:
@@ -1474,7 +1468,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                     user=user,
                     who=who,
                     show_progress=show_progress,
-                    concurrent=concurrent,
+                    concurrency=concurrency,
                 )
         by_abs = result.value if isinstance(result.value, dict) else {}
         return aggregate_transfer(

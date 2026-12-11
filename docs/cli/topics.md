@@ -17,6 +17,7 @@ output-directories
 workspace-home
 exit-codes
 dry-run
+concurrency
 projects
 check-verdicts
 known-good

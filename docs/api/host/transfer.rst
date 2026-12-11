@@ -58,11 +58,15 @@ bars, ``mode`` batching and ``user`` handling unchanged.
 Concurrent transfers
 --------------------
 
-``put`` and ``get`` move the files of one batch concurrently by default
-(``concurrent=True``; ``--concurrent`` on the CLI) and one at a time with
-``concurrent=False`` (``--no-concurrent``). The rules, stated once here:
+``put`` and ``get`` move the files of one batch concurrently by default and
+one at a time in a run with concurrency off (``otto --no-concurrency``,
+:ref:`running-without-concurrency`). On the command line that run-wide
+switch is the only one: ``otto host <id> put`` and ``get`` take no flag of
+their own. In Python the ``concurrency`` keyword is ``None`` by default,
+which follows the run's setting; ``True`` and ``False`` state it for one
+call. The rules, stated once here:
 
-* **The flag is an in-flight count, nothing more.** With ``concurrent=True``
+* **Concurrency is an in-flight count, nothing more.** With ``concurrency=True``
   a backend may have up to its protocol's ``max_concurrent_transfers`` files
   in flight; with ``False`` exactly one. Every source is attempted in both
   modes and answers its own entry -- no source is ``Skipped`` because a
@@ -74,9 +78,9 @@ Concurrent transfers
   :ref:`the host-options guide <transfer-channel-budget>` (``null`` when you
   spell it in lab data). ``shell``, ``ftp``,
   the embedded ``console`` and ``tftp``, and the local copy carry one file at
-  a time; they accept ``concurrent=True`` and run one at a time.
+  a time; they accept ``concurrency=True`` and run one at a time.
 * **One budget per transfer object.** Overlapping calls on one host -- the
-  levels of a recursive transfer, or your own ``asyncio.gather`` of several
+  levels of a recursive transfer, or your own ``otto.gather`` of several
   ``put`` calls -- share the object's semaphore, so together they never
   exceed the cap. Three hosts each receiving a tree run three independent
   budgets, and a ``user=`` transfer is its own object on its own SSH
@@ -85,19 +89,51 @@ Concurrent transfers
   for whatever else you run on that connection while the batch is in flight
   -- your own exec calls, a second transfer on another backend, an
   interactive session.
-* **Containers** forward ``concurrent`` to the staging leg through the parent
+* **Containers** forward ``concurrency`` to the staging leg through the parent
   host; the ``docker cp`` leg is one command per file. Every file that
   staged is copied; a failed ``docker cp`` is that file's entry only.
-* **Trees.** With ``concurrent=True`` every directory level's transfer is
+* **Trees.** With ``concurrency=True`` every directory level's transfer is
   launched together and the backend's cap bounds the whole tree; with
   ``False`` levels and files go one at a time.
 * **Cancellation stops the batch.** A cancellation reaching a transfer --
   a Ctrl-C, an ``asyncio.timeout`` -- cancels the files in flight and waits
   for each to finish cleaning up before it propagates, so nothing is left
   running behind it. No entry is fabricated for a cancelled file and nothing
-  is retried; with ``concurrent=False`` the files not yet reached are simply
+  is retried; with ``concurrency=False`` the files not yet reached are simply
   never started.
 * **Dry run** is unchanged: every entry is ``NotRun`` before any dispatch.
+
+.. _running-without-concurrency:
+
+Running without concurrency
+---------------------------
+
+``otto --no-concurrency`` (``OTTO_CONCURRENCY=0``, or ``concurrency = false``
+in the user settings file) turns concurrency off for a whole run, transfers
+included. :doc:`/cli/concurrency` describes the switch; for transfers it
+means:
+
+* **``concurrency=None`` is one file at a time.** ``None`` is the default of
+  ``put`` and ``get``, so a transfer that does not say otherwise moves its
+  files, and the levels of a tree, in the order given.
+* **One file at a time holds across calls.** A call that is not concurrent
+  uses one of the protocol's ``max_concurrent_transfers``, whatever the lab
+  data or the default says, and such calls on one host take turns with each
+  other. Several ``put`` calls you gather yourself therefore move one file
+  at a time between them.
+* **An explicit keyword value wins.** ``concurrency=False`` moves one call's
+  files one at a time inside a run that has concurrency on.
+  ``concurrency=True`` moves a call's files together, up to the protocol's
+  ``max_concurrent_transfers``, inside a run that has it off. The value is
+  settled once, where the call comes in, and everything that sizes the
+  transfer follows it.
+* **Time limits are unchanged.** Each file keeps its own timers; a batch
+  takes up to the sum of its files' times.
+
+Every fan-out in otto awaits through one helper, ``otto.fan_out.fan_out``,
+which is the only reader of the run's setting. A transfer backend never
+reads it: ``run_put`` and ``run_get`` receive the call's resolved ``bool``,
+and the files in flight are sized from that same value.
 
 Two behaviours changed when this landed: ``scp`` and ``sftp`` batches larger
 than the cap now queue instead of failing past a default server's

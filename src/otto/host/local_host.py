@@ -27,7 +27,6 @@ from ..utils import Arg, Exclude, Opt, Status, cli_exposed, process_user
 from .capability_grid import HostCapabilities, OptionSupport, SessionIdentity, UserSupport
 from .file_ops import PosixFileOps
 from .host import (
-    CONCURRENT_HELP,
     PROBE_TIMEOUT_S,
     BaseHost,
     is_dry_run,
@@ -74,7 +73,7 @@ class LocalFileTransfer(BaseFileTransfer):
         dest_dir: Path,
         progress_factory: TransferProgressFactory | None,
         *,
-        concurrent: bool,
+        concurrency: bool,
     ) -> dict[Path, Result]:
         # A single-directory copy, keyed by the source path exactly as passed.
         # The destination directory is made ONCE, before any file: a failure
@@ -102,7 +101,7 @@ class LocalFileTransfer(BaseFileTransfer):
             return Result(status=Status.Success, value=dest)
 
         return await self.dispatch_per_file(
-            src_files, transfer_one=_copy_one, concurrent=concurrent
+            src_files, transfer_one=_copy_one, concurrency=concurrency
         )
 
     @override
@@ -112,9 +111,9 @@ class LocalFileTransfer(BaseFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
-        return await self._do_copy(src_files, dest_dir, progress_factory, concurrent=concurrent)
+        return await self._do_copy(src_files, dest_dir, progress_factory, concurrency=concurrency)
 
     @override
     async def run_get(
@@ -123,9 +122,9 @@ class LocalFileTransfer(BaseFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
-        return await self._do_copy(src_files, dest_dir, progress_factory, concurrent=concurrent)
+        return await self._do_copy(src_files, dest_dir, progress_factory, concurrency=concurrency)
 
     @override
     async def apply_mode(self, dest_paths: list[Path], *, mode: int) -> Result:
@@ -287,7 +286,7 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
         ] = None,
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
-        concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        concurrency: Annotated[bool | None, Exclude] = None,
     ) -> Result:
         """Copy files to dest_dir on the local filesystem.
 
@@ -296,9 +295,12 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
         machinery as Unix and embedded backends.
 
         ``recursive`` transfers each directory among the sources as a tree;
-        see :ref:`recursive-transfers`. ``concurrent`` bounds the files in
+        see :ref:`recursive-transfers`. ``concurrency`` bounds the files in
         flight; see :ref:`concurrent-transfers`.
         """
+        from ..fan_out import resolve_concurrency  # at the call: only a run that fans out loads it
+
+        concurrency = resolve_concurrency(concurrency)
         if user is not None:
             raise NotImplementedError(
                 f"{self.name}: get(user=...) is not supported on LocalHost — "
@@ -307,7 +309,7 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
         src_files = self._as_sources(src_files)
         if recursive:
             return await self._get_tree(
-                src_files, dest_dir, user=user, show_progress=show_progress, concurrent=concurrent
+                src_files, dest_dir, user=user, show_progress=show_progress, concurrency=concurrency
             )
         if is_dry_run():
             return self._dry_run_transfer("GET", src_files, dest_dir)
@@ -315,7 +317,7 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
             src_files=src_files,
             dest_dir=dest_dir,
             show_progress=show_progress,
-            concurrent=concurrent,
+            concurrency=concurrency,
         )
 
     @override
@@ -340,7 +342,7 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
         ] = None,
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
-        concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        concurrency: Annotated[bool | None, Exclude] = None,
     ) -> Result:
         """Copy files to dest_dir on the local filesystem.
 
@@ -351,9 +353,12 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
         file's own permissions.
 
         ``recursive`` transfers each directory among the sources as a tree;
-        see :ref:`recursive-transfers`. ``concurrent`` bounds the files in
+        see :ref:`recursive-transfers`. ``concurrency`` bounds the files in
         flight; see :ref:`concurrent-transfers`.
         """
+        from ..fan_out import resolve_concurrency  # at the call: only a run that fans out loads it
+
+        concurrency = resolve_concurrency(concurrency)
         if user is not None:
             raise NotImplementedError(
                 f"{self.name}: put(user=...) is not supported on LocalHost — "
@@ -367,7 +372,7 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
                 mode=mode,
                 user=user,
                 show_progress=show_progress,
-                concurrent=concurrent,
+                concurrency=concurrency,
             )
         if is_dry_run():
             return self._dry_run_transfer("PUT", src_files, dest_dir, mode)
@@ -376,7 +381,7 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
             dest_dir=dest_dir,
             show_progress=show_progress,
             mode=mode,
-            concurrent=concurrent,
+            concurrency=concurrency,
         )
 
     @override

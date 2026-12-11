@@ -17,6 +17,7 @@ otto's, and are not listed here ({ref}`option-value-sources`).
 | `OTTO_LAB` | `--lab` / `-l` | Combine several with `+` |
 | `OTTO_XDIR` | `--xdir` / `-x` | Defaults to `$OTTO_HOME/otto-xdir` |
 | `OTTO_FIELD_PRODUCTS` | `--field` / `--debug` | |
+| `OTTO_CONCURRENCY` | `--concurrency` / `--no-concurrency` | `0`, `false`, `no` or `off` takes independent steps one at a time; the `concurrency` key of the user settings file is read when this is unset. See {doc}`concurrency` |
 | `OTTO_LOG_DAYS` | `--log-days` | |
 | `OTTO_LOG_LEVEL` | `--log-level` | |
 | `OTTO_LOG_RICH` | `--rich-log-file` | |

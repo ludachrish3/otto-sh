@@ -21,9 +21,9 @@ import dataclasses
 import warnings
 from collections.abc import Awaitable, Iterator, Sequence
 from dataclasses import FrozenInstanceError, dataclass, field
-from typing import Any, ClassVar, Protocol, overload, runtime_checkable
+from typing import Any, ClassVar, Generic, Protocol, overload, runtime_checkable
 
-from typing_extensions import Never, Self, deprecated, final, override
+from typing_extensions import Never, Self, TypeVar, deprecated, final, override
 
 from otto.errors import OttoError
 from otto.utils import Status, ellipsize
@@ -578,17 +578,34 @@ class ShellResult(Result):
         return copied
 
 
-def _failure(entry: CommandResult) -> str:
+_WITH_OUTPUT = (CommandResult, ShellResult)
+"""The results that ran a command and so have ``command``, ``output`` and ``parsed``.
+
+The one test of "is this entry a command's", for every reader of a
+:class:`Results`' entries: its ``output`` and ``parsed`` lists, the message
+:meth:`Results.collect` derives, and ``raise_for_status``.
+"""
+
+
+def _failure(entry: Result) -> str:
     """Name one failing entry as a derived aggregate message does.
 
     Its own ``msg`` when it has one; otherwise its command, how it ended and
     the first line it printed, the command in backticks::
 
         `cp a b` exit 1: cp: cannot stat 'a'
+
+    An application shell's line (:class:`ShellResult`) is named the same way,
+    by its status in place of a return code. An entry that is neither has only
+    its status to name.
     """
     if entry.msg:
         return entry.msg
-    if entry.timed_out:
+    if not isinstance(entry, _WITH_OUTPUT):
+        return entry.status.name.lower()
+    if isinstance(entry, ShellResult):
+        how = entry.status.name.lower()  # an application's line has no return code
+    elif entry.timed_out:
         how = "timed out"
     elif entry.retcode == -1:
         how = "did not run"
@@ -600,7 +617,7 @@ def _failure(entry: CommandResult) -> str:
     return f"`{entry.command}` {how}" + (f": {first_line}" if first_line else "")
 
 
-def _failures_msg(entries: Sequence[CommandResult]) -> str:
+def _failures_msg(entries: Sequence[Result]) -> str:
     """Derive the message :meth:`Results.collect` gives *entries*; ``""`` when none failed."""
     # A dry run's decline is not a failure: it keeps no message, as its printer expects.
     failures = [_failure(e) for e in entries if not e.is_ok and e.status is not Status.NotRun]
@@ -608,26 +625,42 @@ def _failures_msg(entries: Sequence[CommandResult]) -> str:
         return ""
     if len(entries) == 1:
         return failures[0]
-    return f"{len(failures)} of {len(entries)} commands failed: " + "; ".join(failures)
+    what = "commands" if all(isinstance(e, _WITH_OUTPUT) for e in entries) else "results"
+    return f"{len(failures)} of {len(entries)} {what} failed: " + "; ".join(failures)
+
+
+EntryT_co = TypeVar("EntryT_co", bound=Result, default=CommandResult, covariant=True)
+"""A :class:`Results`' entry type: :class:`CommandResult` unless ``Results.gather`` held others."""
+
+_R = TypeVar("_R", bound=Result)
+"""The entry type :meth:`Results.collect` is given, and so builds."""
 
 
 @final
 @dataclass(frozen=True, kw_only=True, init=False, repr=False)
-class Results(Result, Sequence[CommandResult]):
+class Results(Result, Sequence[EntryT_co], Generic[EntryT_co]):
     """Aggregate over per-command results; itself a :class:`Result`.
 
-    Returned by ``run()`` only. It is a sequence of its
-    :class:`CommandResult` entries in execution order; :attr:`output` and
-    :attr:`parsed` list theirs. Build with :meth:`collect`, which computes
-    the aggregate status: ``Success`` when every entry is ok, otherwise the
-    first non-ok entry's status. Truthiness follows
-    :attr:`~otto.result.Result.is_ok`, not emptiness.
+    ``run()`` returns one: a sequence of its :class:`CommandResult` entries
+    in execution order; :attr:`output` and :attr:`parsed` list theirs. Build
+    with :meth:`collect`, which computes the aggregate status: ``Success``
+    when every entry is ok, otherwise the first non-ok entry's status.
+    Truthiness follows :attr:`~otto.result.Result.is_ok`, not emptiness.
+
+    The entry type is a parameter that defaults to :class:`CommandResult`,
+    so a plain ``Results`` is what it always was. :meth:`gather` also takes
+    awaits that give another :class:`Result` (a ``put``, a ``get``) and then
+    returns a ``Results[Result]``, whose entries are whatever the awaits gave.
+    An application shell's :class:`ShellResult` is listed as a command's is.
+    Any other entry has no output of its own: it counts as ``""`` in
+    :attr:`output` and ``None`` in :attr:`parsed`, so both lists keep one
+    slot per entry.
     """
 
     value: ClassVar[Any]
 
-    _entries: list[CommandResult] = field(default_factory=list)
-    """The per-command results, in execution order."""
+    _entries: list[EntryT_co] = field(default_factory=list)
+    """The results, in execution order."""
 
     def __init__(
         self,
@@ -635,7 +668,7 @@ class Results(Result, Sequence[CommandResult]):
         status: Status,
         msg: str = "",
         value: Any = _UNSET,
-        _entries: Sequence[CommandResult] = (),
+        _entries: Sequence[EntryT_co] = (),
     ) -> None:
         """Store each field; a ``value=`` is the entries."""
         if value is not _UNSET:
@@ -645,7 +678,7 @@ class Results(Result, Sequence[CommandResult]):
         object.__setattr__(self, "_entries", list(_entries if value is _UNSET else value))
 
     @classmethod
-    def collect(cls, *, items: Sequence[CommandResult], msg: str = "") -> "Results":
+    def collect(cls, *, items: Sequence[_R], msg: str = "") -> "Results[_R]":
         """Build a Results from per-command entries, computing the aggregate.
 
         The status is ``Success`` when every entry is ok, otherwise the first
@@ -658,21 +691,60 @@ class Results(Result, Sequence[CommandResult]):
         its command, how it ended and its output's first line. A single
         entry's failure is named alone, without the count. An aggregate with
         no failure (all ok, or only a dry run's declines) keeps ``""``.
+
+        An entry may be any :class:`Result`. One that is not a command's
+        result is named by its ``msg``, or by its status when it has none,
+        and the count then reads "results" rather than "commands".
         """
         entries = list(items)
         status = next((e.status for e in entries if not e.is_ok), Status.Success)
-        return cls(status=status, msg=msg or _failures_msg(entries), _entries=entries)
+        return Results(status=status, msg=msg or _failures_msg(entries), _entries=entries)
+
+    @overload
+    @classmethod
+    async def gather(
+        cls,
+        *awaitables: "Awaitable[CommandResult | Results[CommandResult]]",
+        concurrency: "bool | None" = None,
+    ) -> "Results[CommandResult]": ...
+
+    @overload
+    @classmethod
+    async def gather(
+        cls, *awaitables: "Awaitable[Result]", concurrency: "bool | None" = None
+    ) -> "Results[Result]": ...
 
     @classmethod
-    async def gather(cls, *awaitables: "Awaitable[CommandResult | Results]") -> "Results":
-        """Await *awaitables* concurrently and aggregate their results with :meth:`collect`.
+    async def gather(
+        cls, *awaitables: "Awaitable[Result]", concurrency: "bool | None" = None
+    ) -> "Results[Result]":
+        """Await *awaitables* and aggregate their results with :meth:`collect`.
 
-        Each await gives a :class:`CommandResult` or a :class:`Results` (what
-        ``run()`` returns), whose entries are taken in place. Entries keep the
-        order of the arguments, not the order the awaits finished in::
+        Each await gives a :class:`Result`: a :class:`CommandResult`
+        (``exec``), a :class:`Results` (what ``run()`` returns, whose entries
+        are taken in place), or another host verb's result, such as a
+        ``put``'s or a ``get``'s. Entries keep the order of the arguments, not
+        the order the awaits finished in::
 
             res = await Results.gather(host.run("a"), other.run(["b", "c"]))
             # res: a's result, then b's and c's
+
+            res = await Results.gather(host.put([src], dest), host.exec("sync"))
+            # res: the put's Result, then the command's CommandResult
+
+        The aggregate is ok only when every entry is. When every await gives a
+        command's result the entries are :class:`CommandResult`, as ``run()``'s
+        are; otherwise they are typed :class:`Result`, and an entry is read
+        through what it is (``isinstance(entry, CommandResult)`` before its
+        ``output``).
+
+        The awaits go through ``otto.fan_out.fan_out``, as ``otto.gather``'s
+        do. With the run's concurrency on they run together; in a run with
+        ``--no-concurrency`` they are awaited one after another, in argument
+        order, and one that raises leaves the later ones unstarted.
+        *concurrency* decides for this call alone: ``True`` or ``False`` wins
+        over the run's setting, ``None`` follows it. Pass coroutines, not
+        tasks already started.
 
         An exception from any await propagates once every other await has
         been cancelled and has finished, so none is left running
@@ -680,23 +752,22 @@ class Results(Result, Sequence[CommandResult]):
 
         Raises:
             TypeError: an argument is not awaitable (nothing is started), or an
-                await gave something other than a ``CommandResult`` or a
-                ``Results``.
+                await gave something that is not a ``Result``.
         """
-        from otto.cancel_safe import gather_cancelling  # asyncio stays off this module's import
+        from otto.fan_out import fan_out  # asyncio stays off this module's import
 
-        entries: list[CommandResult] = []
-        for given in await gather_cancelling(awaitables):
+        entries: list[Result] = []
+        for given in await fan_out(awaitables, recancel=True, concurrency=concurrency):
             if isinstance(given, Results):
                 entries.extend(given)
-            elif isinstance(given, CommandResult):
+            elif isinstance(given, Result):
                 entries.append(given)
             else:
                 raise TypeError(
-                    "Results.gather takes awaits that give a CommandResult or a Results; "
+                    "Results.gather takes awaits that give a Result; "
                     f"one gave {type(given).__name__}: {ellipsize(repr(given), _SUMMARY_VALUE_CAP)}"
                 )
-        return cls.collect(items=entries)
+        return Results.collect(items=entries)
 
     @override
     @property
@@ -712,13 +783,13 @@ class Results(Result, Sequence[CommandResult]):
 
     @property
     def output(self) -> list[str]:
-        """Each command's output, in execution order."""
-        return [entry.output for entry in self._entries]
+        """Each command's output, in execution order; ``""`` for an entry that is no command's."""
+        return [e.output if isinstance(e, _WITH_OUTPUT) else "" for e in self._entries]
 
     @property
     def parsed(self) -> list[Any]:
-        """Each command's parsed object, in execution order."""
-        return [entry.parsed for entry in self._entries]
+        """Each command's parsed object, in order; ``None`` for an entry that is no command's."""
+        return [e.parsed if isinstance(e, _WITH_OUTPUT) else None for e in self._entries]
 
     def raise_for_status(
         self, *, error: type[OttoError] = HostCommandError, host: str = ""
@@ -729,8 +800,11 @@ class Results(Result, Sequence[CommandResult]):
             HostCommandError: a command's status is not ok. (Or *error*, if given.)
         """
         failure = self.first_failure
-        if failure is not None:
+        if isinstance(failure, _WITH_OUTPUT):
             failure.raise_for_status(error=error, host=host)
+        elif failure is not None:
+            where = f" on {host!r}" if host else ""
+            raise error(f"failed{where}: {failure.msg or failure.status.name.lower()}")
         return self
 
     @override
@@ -742,19 +816,19 @@ class Results(Result, Sequence[CommandResult]):
         return len(self._entries)
 
     @overload
-    def __getitem__(self, index: int) -> CommandResult: ...
+    def __getitem__(self, index: int) -> EntryT_co: ...
     @overload
-    def __getitem__(self, index: slice) -> list[CommandResult]: ...
+    def __getitem__(self, index: slice) -> list[EntryT_co]: ...
     @override
-    def __getitem__(self, index: int | slice) -> "CommandResult | list[CommandResult]":
+    def __getitem__(self, index: int | slice) -> "EntryT_co | list[EntryT_co]":
         return self._entries[index]
 
     @override
-    def __iter__(self) -> Iterator[CommandResult]:
+    def __iter__(self) -> Iterator[EntryT_co]:
         return iter(self._entries)
 
     @property
-    def only(self) -> CommandResult:
+    def only(self) -> EntryT_co:
         """The sole entry when exactly one command ran; ValueError otherwise."""
         if len(self._entries) != 1:
             raise ValueError(
@@ -763,7 +837,7 @@ class Results(Result, Sequence[CommandResult]):
         return self._entries[0]
 
     @property
-    def first_failure(self) -> CommandResult | None:
+    def first_failure(self) -> EntryT_co | None:
         """The first non-ok entry, or None when everything passed."""
         return next((e for e in self._entries if not e.is_ok), None)
 

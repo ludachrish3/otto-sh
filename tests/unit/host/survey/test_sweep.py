@@ -5,7 +5,33 @@ import asyncio
 import pytest
 
 from otto.host.survey.dial import DialOutcome
-from otto.host.survey.sweep import SweepRow, parse_scan_ports, sweep_port_set, sweep_ports
+from otto.host.survey.sweep import (
+    SweepRow,
+    parse_scan_ports,
+    sweep_port_set,
+    sweep_ports,
+    sweep_time_bound,
+)
+
+
+def test_the_sweep_s_bound_covers_every_dial_run_one_after_another():
+    """A dial waits for the connect and then for the banner, each up to its timeout.
+
+    With concurrency off the dials run in order, so the bound over the whole
+    sweep is their sum: five silent ports at 0.5 s take 5 s, not the 2.5 s two
+    dials in flight take.
+    """
+    assert sweep_time_bound(5, dial_timeout=0.5) >= 5 * (0.5 + 0.5)
+
+
+def test_the_embedded_survey_bounds_its_sweep_with_that_one_function():
+    import inspect
+
+    from otto.host.survey import engine
+
+    source = inspect.getsource(engine)
+    assert "sweep_time_bound(len(ports)" in source
+    assert "SWEEP_DIAL_TIMEOUT_S * len(ports)" not in source
 
 
 @pytest.mark.parametrize(

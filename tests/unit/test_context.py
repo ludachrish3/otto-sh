@@ -183,8 +183,30 @@ async def test_do_for_all_hosts_serial_captures_exceptions():
             raise RuntimeError("boom")
         return "ok"
 
-    results = await ctx.do_for_all_hosts(flaky, concurrent=False)
+    results = await ctx.do_for_all_hosts(flaky, concurrency=False)
     assert isinstance(results[ids[0]], RuntimeError)
+    assert results[ids[1]] == "ok"
+
+
+@pytest.mark.parametrize("concurrency", [True, False], ids=["at-once", "in-order"])
+@pytest.mark.asyncio
+async def test_do_for_all_hosts_a_call_that_cannot_be_made_is_that_host_s_value(concurrency):
+    """A raise while a host's call is built is that host's failure, not the walk's."""
+    lab = _lab_with("test1", "test2")
+    ctx = OttoContext(lab=lab)
+    ids = list(lab.hosts)
+
+    def picky(host):
+        if host.id == ids[0]:
+            raise TypeError("not this host")
+
+        async def ok():
+            return "ok"
+
+        return ok()
+
+    results = await ctx.do_for_all_hosts(picky, concurrency=concurrency)
+    assert isinstance(results[ids[0]], TypeError)
     assert results[ids[1]] == "ok"
 
 
