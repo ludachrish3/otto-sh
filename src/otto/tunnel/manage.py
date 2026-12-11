@@ -9,7 +9,7 @@ import contextlib
 import logging
 import random
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from typing import TYPE_CHECKING, Any, TypeGuard
@@ -673,28 +673,23 @@ def _raise_not_listening(
 
 
 async def _kill_tunnel_on(hosts: list[Any], *tunnel_ids: str) -> None:
-    """Best-effort reap of the *tunnel_ids*' processes on *hosts* (rollback path)."""
-    from ..check.hosts import on_every_host
+    """Best-effort reap of the *tunnel_ids*' processes on *hosts* (rollback path).
 
+    The kill settles as a remove's does (:func:`_kill_and_settle`), so the
+    failed add returns only once its processes are gone; one still listed
+    past the settle is named in a warning, and never raises over the add's
+    own error.
+    """
     observations, _unreachable = await _scan_hosts(hosts)
+    ids = set(tunnel_ids)
     by_host: dict[str, list[int]] = {}
-    host_by_id = {h.id: h for h in hosts}
     for origin, obs in observations:
-        if obs.parsed.tunnel.id in tunnel_ids:
+        if obs.parsed.tunnel.id in ids:
             by_host.setdefault(origin, []).append(obs.pid)
-
-    async def rollback_kill(host_id: str, pids: list[int]) -> None:
-        try:
-            await exec_own(
-                host_by_id[host_id],
-                kill_command(pids),
-                timeout=_TUNNEL_HOST_TIMEOUT,
-                log=LogMode.QUIET,
-            )
-        except Exception as e:  # noqa: BLE001 — rollback is best-effort by design
-            logger.warning(f"otto tunnel: rollback reap failed on {host_id!r}: {e}")
-
-    await on_every_host(rollback_kill(host_id, pids) for host_id, pids in by_host.items())
+    _killed, _lost, survivors = await _kill_and_settle({h.id: h for h in hosts}, by_host, ids)
+    if survivors:
+        left = ", ".join(f"pid {pid} on {host}" for host, pid in survivors)
+        logger.warning(f"otto tunnel: rollback of {', '.join(sorted(ids))} left {left}")
 
 
 async def _verify_chain(
@@ -1553,8 +1548,6 @@ class RemovedReport:
 
 async def _reap(lab: "LabView", predicate: Any) -> RemovedReport:
     """Discover, kill matching pids per host, then re-scan to verify (spec §10)."""
-    from ..check.hosts import on_every_host
-
     observations, unreachable_discovery = await discover_observations(lab)
     ids: set[str] = set()
     by_host: dict[str, list[int]] = {}
@@ -1563,9 +1556,33 @@ async def _reap(lab: "LabView", predicate: Any) -> RemovedReport:
             ids.add(obs.parsed.tunnel.id)
             by_host.setdefault(origin, []).append(obs.pid)
 
+    killed, unreachable, survivors = await _kill_and_settle(lab.hosts, by_host, ids)
+    unreachable.update(unreachable_discovery)
+    return RemovedReport(
+        removed_ids=sorted(ids),
+        killed=killed,
+        unreachable=sorted(unreachable),
+        survivors=survivors,
+    )
+
+
+async def _kill_and_settle(
+    hosts: "Mapping[str, Any]", by_host: dict[str, list[int]], ids: set[str]
+) -> tuple[dict[str, list[int]], set[str], list[tuple[str, int]]]:
+    """Kill *by_host*'s pids, then re-scan until the *ids*' processes have exited.
+
+    The one kill-and-settle of a remove and of a failed add's rollback. Every
+    host's kill goes at once, one ``kill`` per host. Only the hosts the kill
+    reached are re-scanned, for up to the shared settle, and what is still
+    listed then survived (spec §10). Returns the pids killed per host, the
+    hosts the kill or the last scan could not reach, and the survivors as
+    ``(host_id, pid)``.
+    """
+    from ..check.hosts import on_every_host
+
     async def reap_on(host_id: str, pids: list[int]) -> bool:
         """Kill *pids* on one host; whether the kill was delivered."""
-        host = lab.hosts[host_id]
+        host = hosts[host_id]
         kill_cmd = kill_command(pids)
         try:
             result = await exec_own(host, kill_cmd, timeout=_TUNNEL_HOST_TIMEOUT, log=LogMode.QUIET)
@@ -1580,21 +1597,18 @@ async def _reap(lab: "LabView", predicate: Any) -> RemovedReport:
             return False
         return True
 
-    # Every host's kill at once; each host gets one kill command.
     delivered = await on_every_host(reap_on(h, pids) for h, pids in by_host.items())
     killed: dict[str, list[int]] = {}
-    unreachable: set[str] = set(unreachable_discovery)
+    unreachable: set[str] = set()
     for (host_id, pids), ok in zip(by_host.items(), delivered, strict=True):
         if ok:
             killed[host_id] = sorted(pids)
         else:
             unreachable.add(host_id)
 
-    # Post-remove verify (spec §10): re-scan only the hosts we killed on, giving
-    # the killed processes the shared settle to exit before any is a survivor.
     survivors: list[tuple[str, int]] = []
     if killed:
-        verify_hosts = [lab.hosts[h] for h in killed]
+        verify_hosts = [hosts[h] for h in killed]
 
         def left(scanned: tuple[list[tuple[str, Observation]], list[str]]) -> list[tuple[str, int]]:
             post, _post_unreachable = scanned
@@ -1607,12 +1621,7 @@ async def _reap(lab: "LabView", predicate: Any) -> RemovedReport:
         # A host the last verify scan could not reach says nothing about its
         # processes: it is unreachable, never confirmed clean.
         unreachable.update(scanned[1])
-    return RemovedReport(
-        removed_ids=sorted(ids),
-        killed=killed,
-        unreachable=sorted(unreachable),
-        survivors=survivors,
-    )
+    return killed, unreachable, survivors
 
 
 _UNCHECKED_WHICH_TUNNELS = (
