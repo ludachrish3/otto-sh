@@ -39,8 +39,11 @@ A range includes both ends, so that is eleven tunnels, one `added` line
 each. Ports and ranges can be mixed, comma-separated:
 `--port 8080,8443,10000-10010` is thirteen tunnels, in that order. A port
 named twice, including by two ranges that overlap, is refused
-(`port(s) 10005 named more than once`), and so is a list of more than 1000
-ports (`add them in parts`).
+(`port(s) 10005 named more than once`), and so is a list of more ports than
+the carrier takes in one add: 1000 with `socat`, 32 with `ssh`
+(`33 ports is more than one add takes with carrier 'ssh' (32); add them in
+parts`). The limit is on one add, not on the path: further adds along the
+same path take more.
 
 The tunnels are added in one pass: otto resolves the path, checks for
 conflicts and tools, and verifies the result once for all of them, instead

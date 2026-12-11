@@ -428,8 +428,11 @@ class TestAddTunnels:
 
     def test_more_ports_than_one_add_takes_are_refused_before_any_host(self) -> None:
         lab, calls, _tunnel = _pair()
-        with pytest.raises(ValueError, match="more than one add takes"):
-            asyncio.run(add_tunnels(lab, hosts=_AB, ports=range(1, manage.MAX_BURST + 2)))
+        cap = SocatCarrier.max_ports
+        with pytest.raises(
+            ValueError, match=rf"{cap + 1} ports is more than one add takes with carrier 'socat'"
+        ):
+            asyncio.run(add_tunnels(lab, hosts=_AB, ports=range(1, cap + 2)))
         assert calls == []
 
     def test_an_ensure_burst_clears_nothing_when_another_port_is_refused(self) -> None:

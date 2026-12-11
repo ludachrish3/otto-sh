@@ -21,6 +21,7 @@ carrier on all its hops.
 | Ports open between hops | The tunnel's two carrier ports | Port 22 only |
 | Needs on every hop | `socat`, `bash` | `ssh`, `ssh-keygen`, `bash`, and a running sshd |
 | `--idle-timeout` | Yes | No: refused |
+| Ports in one `add` | 1000 | 32 |
 | Changes on the hops | None | A key, `authorized_keys` lines and a known-hosts file, [kept after the tunnel is removed](#what-otto-sets-up-on-the-hops) |
 | Docker container endpoints | Yes | Only when the container runs an sshd |
 
@@ -158,6 +159,38 @@ carrier 'ssh' cannot drop an idle connection; leave the idle timeout unset
 
 `otto tunnel check` tests both protocols unless told otherwise, so name the
 protocol when you check an ssh path: `--carrier ssh --protocol tcp`.
+
+### Several ports at once
+
+`--port` takes a list or a range with either carrier
+([Several ports at once](add.md#several-ports-at-once)), and `add` sets up
+the keys and checks the logins once for all of them:
+
+```bash
+otto --lab unix tunnel add --hosts test1@eth2,test3@eth2,test2@eth2 --port 8080,8443,9000-9002 --carrier ssh
+```
+
+Each port is a tunnel of its own, so each costs two `ssh` processes on every
+hop, and the sshd sessions answering them: six processes and up to about
+7 MB of memory per port on each hop. One `add` therefore takes at most 32 ports with
+this carrier, and refuses a longer list before any host is contacted:
+
+```text
+33 ports is more than one add takes with carrier 'ssh' (32); add them in parts
+```
+
+To put more than 32 ports on a path, add them in parts: one `add` after
+another, each of 32 ports or fewer. The limit is on one `add`, so check
+first that the hops have the memory: 32 ports took up to 230 MB on a hop of a
+three-hop path on the lab's hosts. For hundreds of ports on one path,
+`socat` is the lighter carrier.
+
+A burst logs in to each hop many times in quick succession. sshd turns away
+new connections while too many are still logging in (`MaxStartups`, 10 by
+default). A burst of 64 ports stayed under that on the lab's hosts; on a hop
+that is slow to log in, a process turned away exits, and `add` then reports
+it missing and removes every tunnel it started. Add fewer ports at a time
+there.
 
 ### The control socket
 

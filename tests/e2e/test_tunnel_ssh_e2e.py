@@ -12,6 +12,8 @@ the socat one:
 - every tagged process is an OpenSSH master (``ssh -N -M -S <socket> … -L …``)
   holding one local forward, with its control socket under ``~/.ssh``
   (``otto.tunnel.ssh.control_path``), named for the listener it holds;
+- one add of several ports (``add_tunnels``) is one set of masters per port,
+  and a port whose listener cannot bind takes the whole burst down with it;
 - ``remove_tunnel`` kills by pid, and the dying ssh deletes its own socket,
   so after a remove no ``~/.ssh/otto-tunnel-<ip>-<port>`` is left on any hop.
 
@@ -33,6 +35,7 @@ Service ports come from the 15400-15499 block in
 import asyncio
 import contextlib
 import re
+import shlex
 import uuid
 from collections.abc import Iterable
 from pathlib import Path
@@ -41,10 +44,11 @@ import pytest
 import pytest_asyncio
 
 from otto.check import Verdict
+from otto.host.errors import HostCommandError
 from otto.host.host import Host, exec_own
 from otto.labs.loader import Lab
 from otto.logger.mode import LogMode
-from otto.tunnel import add_tunnel, discover_tunnels, remove_tunnel
+from otto.tunnel import add_tunnel, add_tunnels, discover_tunnels, remove_tunnel
 from otto.tunnel.check import check_tunnel
 from otto.tunnel.discovery import DISCOVERY_PS_COMMAND, parse_process_discovery
 from otto.tunnel.manage import AddedTunnel
@@ -61,6 +65,7 @@ from tests._fixtures.tunnel_bed import (
     resolved_ip,
     spawn_tcp_echo,
     tcp_round_trip,
+    wait_for_tcp_bound,
 )
 from tests.e2e._otto_subprocess import run_otto
 
@@ -76,6 +81,8 @@ _PORT_DIRECT_A = 15402
 _PORT_DIRECT_B = 15403
 _PORT_REFUSED = 15404
 _PORT_CLI_CYCLE = 15405
+_PORTS_BURST = (15410, 15411, 15412)
+_PORTS_ROLLBACK = (15420, 15421, 15422)
 
 _MODULE_ID = "tests/e2e/test_tunnel_ssh_e2e.py"
 
@@ -406,6 +413,108 @@ async def test_second_ssh_add_on_the_same_path_shares_nothing(tunnel_lab, reap_t
         await _assert_nothing_left(tunnel_lab)
     finally:
         await kill_tagged(test2, tag)
+
+
+# ---------------------------------------------------------------------------
+# Test 3b: several ports in ONE add, and the burst's all-or-nothing rollback
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_one_ssh_add_of_three_ports_carries_each_and_removes_clean(
+    tunnel_lab, reap_tunnels
+) -> None:
+    """One ``add_tunnels`` of three ports over three hops: each port is a whole ssh tunnel.
+
+    Every port carries a payload of its own to an echo of its own, shows as
+    6 ssh masters on sockets no other port's tunnel names, and after the
+    removes no process and no control socket is left on any hop.
+    """
+    names = [name for name, _iface in _PATH]
+    test3 = tunnel_lab.hosts["test3"]
+    tag = f"otto-tunnel-ssh-e2e-echo-{uuid.uuid4().hex[:8]}"
+    try:
+        added = await add_tunnels(
+            tunnel_lab, hosts=_PATH, ports=_PORTS_BURST, protocol="tcp", carrier="ssh"
+        )
+        reap_tunnels.extend(a.tunnel.id for a in added)
+
+        assert [a.tunnel.service_port for a in added] == list(_PORTS_BURST)
+        assert all(a.created for a in added)
+        assert len({a.tunnel.id for a in added}) == len(_PORTS_BURST)
+        carrier_ports = [p for a in added for p in (a.carrier_fwd, a.carrier_rev)]
+        assert len(set(carrier_ports)) == 2 * len(_PORTS_BURST), carrier_ports
+
+        for one in added:
+            port = one.tunnel.service_port
+            await spawn_tcp_echo(test3, port, tag=tag, lifetime=_ECHO_LIFETIME_S)
+            _assert_echoed("test1", port, f"burst-port-{port}")
+        for one in added:
+            await _assert_listed_ok(tunnel_lab, one, processes=6)
+            await _assert_ssh_masters(tunnel_lab, one, names)
+
+        for one in added:
+            report = await remove_tunnel(tunnel_lab, tunnel_id=one.tunnel.id)
+            assert one.tunnel.id in report.removed_ids
+            assert report.survivors == [], f"survivors after remove: {report.survivors!r}"
+            reap_tunnels.remove(one.tunnel.id)
+
+        post = await discover_tunnels(tunnel_lab)
+        assert post.tunnels == [], [d.tunnel.id for d in post.tunnels]
+        await _assert_nothing_left(tunnel_lab)
+    finally:
+        await kill_tagged(test3, tag)
+
+
+def _port_holder_script(port: int, lifetime: float) -> str:
+    """A listener on EVERY address of the host at *port*, which answers nothing.
+
+    The wildcard bind is what makes an ssh ingress's bind of the same port on
+    the host's tunnel address fail. It exits on its own after *lifetime*.
+    """
+    return (
+        "import socket, time\n"
+        "s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
+        f"s.bind(('0.0.0.0', {port}))\n"
+        "s.listen(1)\n"
+        f"time.sleep({lifetime})\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_port_that_cannot_bind_rolls_back_the_whole_ssh_burst(tunnel_lab) -> None:
+    """Another program holds the third port on test1: the add fails, and nothing is left.
+
+    The first two ports' tunnels launch whole and the third's test1 ingress
+    exits at its bind (``ExitOnForwardFailure``). The verify names that
+    process, and the rollback removes all three tunnels, sockets included.
+    """
+    test1 = tunnel_lab.hosts["test1"]
+    held = _PORTS_ROLLBACK[-1]
+    tag = f"otto-tunnel-ssh-e2e-holder-{uuid.uuid4().hex[:8]}"
+    script = _port_holder_script(held, _ECHO_LIFETIME_S)
+    try:
+        await test1.exec(
+            f"setsid python3 -c {shlex.quote(script)} {shlex.quote(tag)} "
+            "</dev/null >/dev/null 2>&1 &",
+            timeout=15,
+            log=LogMode.QUIET,
+        )
+        await wait_for_tcp_bound(test1, "0.0.0.0", held)
+
+        with pytest.raises(HostCommandError, match="failed post-add verify") as raised:
+            await add_tunnels(
+                tunnel_lab, hosts=_PATH, ports=_PORTS_ROLLBACK, protocol="tcp", carrier="ssh"
+            )
+        message = str(raised.value)
+        assert f"-{held}'" in message, f"the failure does not name port {held}'s tunnel: {message}"
+        assert "test1/fwd/ingress" in message, message
+
+        discovery = await discover_tunnels(tunnel_lab)
+        assert discovery.tunnels == [], [d.tunnel.id for d in discovery.tunnels]
+        await _assert_nothing_left(tunnel_lab)
+    finally:
+        await kill_tagged(test1, tag)
 
 
 # ---------------------------------------------------------------------------

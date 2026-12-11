@@ -6825,6 +6825,7 @@ mro	otto.tunnel:SocatCarrier	{otto.tunnel:TunnelCarrier}
 call	otto.tunnel:SocatCarrier	sync	@manifest:construct=false
 member	otto.tunnel:SocatCarrier.egress_args	method	sync	PK:protocol:- KO:service_port:- KO:deliver_ip:- KO:carrier_port:- KO:idle_timeout:N
 member	otto.tunnel:SocatCarrier.ingress_args	method	sync	PK:protocol:- KO:service_port:- KO:bind_ip:- KO:next_ip:- KO:carrier_port:- KO:idle_timeout:N
+member	otto.tunnel:SocatCarrier.max_ports	attribute
 member	otto.tunnel:SocatCarrier.preparation	attribute
 member	otto.tunnel:SocatCarrier.prepare	method	coroutine	KO:hops:-
 member	otto.tunnel:SocatCarrier.relay_args	method	sync	PK:protocol:- KO:carrier_port:- KO:next_ip:- KO:idle_timeout:N
@@ -6839,6 +6840,7 @@ mro	otto.tunnel:SshCarrier	{otto.tunnel:TunnelCarrier}
 call	otto.tunnel:SshCarrier	sync	@manifest:construct=false
 member	otto.tunnel:SshCarrier.egress_args	method	sync	PK:protocol:- KO:service_port:- KO:deliver_ip:- KO:carrier_port:- KO:idle_timeout:N
 member	otto.tunnel:SshCarrier.ingress_args	method	sync	PK:protocol:- KO:service_port:- KO:bind_ip:- KO:next_ip:- KO:carrier_port:- KO:idle_timeout:N
+member	otto.tunnel:SshCarrier.max_ports	attribute
 member	otto.tunnel:SshCarrier.preparation	attribute
 member	otto.tunnel:SshCarrier.prepare	method	coroutine	KO:hops:-
 member	otto.tunnel:SshCarrier.relay_args	method	sync	PK:protocol:- KO:carrier_port:- KO:next_ip:- KO:idle_timeout:N
@@ -6866,6 +6868,7 @@ mro	otto.tunnel:TunnelCarrier	-
 call	otto.tunnel:TunnelCarrier	sync	-
 member	otto.tunnel:TunnelCarrier.egress_args	method	sync	PK:protocol:- KO:service_port:- KO:deliver_ip:- KO:carrier_port:- KO:idle_timeout:N
 member	otto.tunnel:TunnelCarrier.ingress_args	method	sync	PK:protocol:- KO:service_port:- KO:bind_ip:- KO:next_ip:- KO:carrier_port:- KO:idle_timeout:N
+member	otto.tunnel:TunnelCarrier.max_ports	attribute
 member	otto.tunnel:TunnelCarrier.preparation	attribute
 member	otto.tunnel:TunnelCarrier.prepare	method	coroutine	KO:hops:-
 member	otto.tunnel:TunnelCarrier.relay_args	method	sync	PK:protocol:- KO:carrier_port:- KO:next_ip:- KO:idle_timeout:N

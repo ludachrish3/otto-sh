@@ -237,6 +237,12 @@ class SshCarrier(TunnelCarrier):
     tools_description: ClassVar[str] = "ssh, ssh-keygen and/or bash"
     supports_idle_timeout: ClassVar[bool] = False
     startup_seconds: ClassVar[float] = CONNECT_TIMEOUT_S + 5
+    max_ports: ClassVar[int] = 32
+    """Each port is two ssh clients on every hop, and the sshd sessions answering them.
+
+    That is six processes and up to about 7 MB of memory per port on each hop,
+    measured on the lab's 1 GB hosts, where 32 ports took about a quarter of
+    the free memory and 64 took half."""
     preparation: ClassVar[str] = (
         f"create an ssh key on each hop that has none ({KEY_PATH}), add it to "
         "~/.ssh/authorized_keys on the hops that hop logs in to (its neighbours, and "

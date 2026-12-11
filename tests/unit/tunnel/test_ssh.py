@@ -14,7 +14,7 @@ from otto.result import CommandResult
 from otto.tunnel import manage
 from otto.tunnel.carrier import CarrierHop, TunnelCarrier, build_carrier
 from otto.tunnel.discovery import DISCOVERY_PS_COMMAND
-from otto.tunnel.manage import ResolvedHop, _carrier_hop, add_tunnel
+from otto.tunnel.manage import ResolvedHop, _carrier_hop, add_tunnel, add_tunnels
 from otto.tunnel.model import Direction, Tunnel, TunnelHop, TunnelSetup
 from otto.tunnel.sentinel import encode_sentinel
 from otto.tunnel.socat import FREE_PORT_PROBE_COMMAND, SocatCarrier
@@ -553,6 +553,27 @@ class TestAddOverSsh:
         with pytest.raises(ValueError, match="carrier 'ssh' cannot drop an idle connection"):
             asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, carrier="ssh", idle_timeout=5))
         assert calls == []
+
+    def test_more_ports_than_ssh_takes_are_refused_before_any_host(self) -> None:
+        """The cap is the carrier's own: a burst socat takes is too many for ssh."""
+        lab, calls, _tunnel = _pair()
+        cap = SshCarrier.max_ports
+        assert cap < SocatCarrier.max_ports
+        with pytest.raises(
+            ValueError,
+            match=rf"{cap + 1} ports is more than one add takes with carrier 'ssh' \({cap}\)",
+        ):
+            asyncio.run(add_tunnels(lab, hosts=_AB, ports=range(9000, 9001 + cap), carrier="ssh"))
+        assert calls == []
+
+    def test_as_many_ports_as_ssh_takes_are_planned(self) -> None:
+        lab, _calls, _tunnel = _pair()
+        cap = SshCarrier.max_ports
+        with active_context(dry_run=True):
+            added = asyncio.run(
+                add_tunnels(lab, hosts=_AB, ports=range(9000, 9000 + cap), carrier="ssh")
+            )
+        assert len(added) == cap
 
     def test_socat_still_takes_an_idle_timeout(self) -> None:
         lab, calls, _tunnel = _pair()

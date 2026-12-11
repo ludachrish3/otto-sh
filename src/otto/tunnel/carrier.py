@@ -86,6 +86,13 @@ class TunnelCarrier(ABC):
     may take, and an add waits that long for every listener before it calls
     the tunnel up."""
 
+    max_ports: ClassVar[int] = 1000
+    """The most ports one add (``--port``, ``add_tunnels``) takes with this carrier.
+
+    Each port is a tunnel to launch, two processes on every hop. A carrier
+    whose processes cost more than a socat lowers it; an add that names more
+    is refused before anything is contacted."""
+
     preparation: ClassVar[str] = ""
     """What :meth:`prepare` changes on the hops, as the rest of the sentence
     "a real run would first …"; a dry run prints it. Empty when it changes nothing."""
@@ -151,6 +158,11 @@ def _check_carrier_class(name: str, cls: object) -> None:
             f"register_carrier({name!r}): cls.supported_protocols is empty; a carrier "
             f"must declare at least one protocol (e.g. frozenset({{'tcp'}}))."
         )
+    if cls.max_ports < 1:
+        raise ValueError(
+            f"register_carrier({name!r}): cls.max_ports is {cls.max_ports!r}; a carrier "
+            "must take at least one port per add."
+        )
 
 
 def _validate_carrier_entry(
@@ -186,7 +198,8 @@ def register_carrier(
 
     Raises:
         TypeError: If *cls* is not a :class:`TunnelCarrier` subclass.
-        ValueError: If ``cls.supported_protocols`` is empty.
+        ValueError: If ``cls.supported_protocols`` is empty, or ``cls.max_ports``
+            is less than 1.
         otto.registry.DuplicateRegistration: If *name* is taken and *overwrite*
             is false.
     """
