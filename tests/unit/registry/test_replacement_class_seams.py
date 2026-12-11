@@ -17,7 +17,7 @@ _FRAMES = [frame.name for frame in BUILTIN_FRAMES]
 _LOADERS = ["llext-hex"]
 _FILESYSTEMS = ["none", "fat-ram", "littlefs"]
 _IMPAIRERS = ["netem"]
-_CARRIERS = ["socat"]
+_CARRIERS = ["socat", "ssh"]
 
 REPLACES = (
     [("otto.host.command_frame:FRAME_CLASSES", n) for n in _FRAMES]

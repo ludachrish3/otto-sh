@@ -81,7 +81,7 @@ BUILTINS: list[Builtins] = [
     Builtins("otto.labs.registry", "LAB_REPOSITORIES", {"json", "jsonnet"}),
     Builtins("otto.reservations.registry", "RESERVATION_BACKENDS", {"none", "json"}),
     Builtins("otto.link.impairer", "IMPAIRERS", {"netem"}),
-    Builtins("otto.tunnel.carrier", "CARRIERS", {"socat"}),
+    Builtins("otto.tunnel.carrier", "CARRIERS", {"socat", "ssh"}),
     Builtins(
         "otto.monitor.snmp",
         "SNMP_METRICS",
