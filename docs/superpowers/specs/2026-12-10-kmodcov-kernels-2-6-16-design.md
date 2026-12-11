@@ -27,9 +27,10 @@ That last finding is the case for the proof standard in §3: a compile column di
 - The shipped library, both backends, builds and works on every kernel from 2.6.16 on.
 - **Every kernel milestone the library claims is loaded, not only compiled.** Each one is a booted guest: 2.6.16, 2.6.25, 2.6.32, 3.13, 4.4, 5.4, 5.15 and 6.17 on x86_64, and 32-bit x86 at three of them (§4.7). A conformance suite (§4.12) runs the whole round trip on each: load, exercise, dump, reset, unload, fetch, and an `otto cov report` whose counts are checked.
 - The guests run on the unix hop VM (test1) from images published as GitHub release assets, so nothing has to be rebuilt to use them. otto reaches them over the network (telnet at least, ssh where the guest supports it), with the serial console kept as a second way in.
-- The conformance kernels have no debugfs, and no lane builds a debugfs kernel to compare against (ruling, 2026-12-11, §3). What is validated is that the counters otto reads through sysfs are right: every count the suite checks is an exact expected number.
+- One kernel image per guest, built with debugfs and with lock and memory debugging (ruling, 2026-12-11, §3). The library is driven and read through sysfs only; the demo is driven both through its debugfs file and without it, and the counts must be exact both ways. What is validated is that the counters otto reads are right.
+- Several instrumented modules loaded at once keep independent counts.
 - clang 21, built the reporting user's way (no kbuild), is proven by the same loaded round trip, not only by a clean build.
-- A nightly stability and chaos lane (§4.13) loads and unloads for hundreds of rounds and puts the library under contention, on kernels built with lock and memory debugging. It runs on those kernels and on the plain ones, and never in a routine gate.
+- A nightly stability and chaos lane (§4.13) loads and unloads for hundreds of rounds and puts the library under contention, on the same guests. It never runs in a routine gate.
 - A written contract for building the library and a consumer without kbuild, and a worked clang example in the docs that the proof lane runs as written.
 - The override surface has no holes: a `kmodcov_local.h` can replace every kernel-facing name, including the three the report hit.
 - gcc 4.7 and 4.8 get the right counter count.
@@ -61,6 +62,7 @@ Rulings from Chris, 2026-12-11, on the first draft of this spec:
 - **32-bit, and the debugfs comparison everywhere.** "Let's add a 32-bit x86 and run the debugfs comparison on both kernels, or really all kernels that we're going to test against." The comparison half was withdrawn later the same day (below).
 - **Every milestone is loaded.** "I didn't realize that so far this has only been a compile test for all of these versions. I think that we should be actually [insmodding] and doing the full round trip for all kernel versions, not necessarily with debugfs. That one was good with just the 1 or 2 test cases to validate sanity, but all of these major milestones should be [insmodded] and tested in the [kmodcov] conformance test suite."
 - **No debugfs comparison in the lanes (later, 2026-12-11).** "Let's reduce the number of [debugfs] instances. I really just need like one to make me comfortable that this is compatible. Otherwise, really we just need something that [otto] can understand in terms of counters that come out of the sysfs. So I'm actually maybe good with no [debugfs] at all. That helps cut down on testing resources, and really we just need to validate that [otto's] counters are valid." The one comparison is the spike's (§8): identical per-line counts with and without debugfs on 2.6.16 and on 2.6.25. No recurring comparison is built.
+- **One image per kernel, the debug one; several modules at once (latest, 2026-12-11).** "The only other thing that's worth validating is that multiple kernel modules can have independent counts tracked at once with [kmodcov]. Actually, in this case, maybe keeping the debug kernels is the better route, because then each product can be tested with debugfs and with sysfs. And that way we don't have to have two images of every kernel."
 - **Stability and chaos, at night only.** "We might want to add some kind of stability parameter to this as well, but run it the nightly so that we can make sure that [insmodding and rmmodding] actually is stable and not prone to bugs, or maybe even chaos tests of some kind, like many file writes to the file system or something that would cause lock contention. But this would only run at night. I wouldn't want this in the normal test suite because that would take too long."
 - **Network access.** "We might want to make these VMs accessible via the network at a very minimum, Telnet or SSH if they support it, because just going over the console is quite slow. Supporting the console is fine, but network access is going to be much better for file transfers."
 
@@ -162,17 +164,19 @@ A new reference section states what a build that bypasses kbuild must do. Every 
 
 The 32-bit choice is mine (§10): the two ranges #1956 is about, because the reporting user's word size is not known, and one modern kernel, because the compiler-defined structures the library reads are laid out differently on a 32-bit build and one old pair does not show that the modern code path is right too.
 
-**Two builds of each kernel.**
+**One build of each kernel (ruling).** Debugfs on, more than one CPU, preemption, and every lock and memory check the version offers (mutex and spinlock debugging, slab debugging, sleep-in-atomic checks, lock-order proving from 2.6.18, the leak detector from 2.6.31, the address checker where x86_64 has it). The conformance suite, the nightly lane and §4.11's attribution work all run on it.
 
-- `plain`: **no debugfs.** The conformance suite runs here. This is the configuration the library exists for.
-- `debug`: debugfs allowed (the leak detector reports through it), more than one CPU, preemption, and every lock and memory check the version offers (mutex and spinlock debugging, slab debugging, sleep-in-atomic checks, lock-order proving from 2.6.18, the leak detector from 2.6.31, the address checker where x86_64 has it). Used by the nightly lane (§4.13) and by the attribution work in §4.11.
+What one image costs, and what covers it:
+
+- *No lane runs a kernel built without debugfs,* which is the configuration the library exists for. Three things stand in: the library is checked at build time to reference no debugfs symbol, in every cell; the conformance suite runs with debugfs not mounted, except in the tests that drive the demo through it; and the spike loaded and counted correctly on 2.6.16 and 2.6.25 kernels built without debugfs (§8).
+- *A debug kernel is slower under emulation and lays some kernel structures out differently from a production kernel.* The plan measures the slowdown on one guest before sizing the lanes. If it is too slow, the lock-order prover is the first check to drop, and the matrix says which checks each guest ran with.
 
 **Source.** Each kernel is built from a pinned upstream snapshot plus a patch set kept in the tree:
 
 - build fixes for the era compiler where the tree needs them (measured for 2.6.16 and 2.6.25: lift the tree's own "no gcc 4.3 or newer" guard, keep four mutex slow-path functions the compiler otherwise discards, the vdso link flag, one assembler typo; each is the fix upstream made later);
 - on kernels before 4.16, the upstream `R_X86_64_PLT32` change, so a clang-built module loads as built. The 32-bit guests probably need the matching change for `R_386_PLT32`, which upstream made later still; to confirm when the first 32-bit clang module is loaded.
 
-The docs list every patch. A guest kernel is stock source plus exactly those. The modern kernels (3.13 on) have not been built this way yet; the existing columns use Ubuntu's packaged headers, which have debugfs on and so cannot be the `plain` build.
+The docs list every patch. A guest kernel is stock source plus exactly those. The modern kernels (3.13 on) have not been built this way yet; the existing columns use Ubuntu's packaged headers, which are not built with the checks above.
 
 **Configuration.** Small. Modules with unload, sysfs, an in-memory root, and the e1000 network driver built in, so one initramfs per word size serves every kernel.
 
@@ -188,11 +192,11 @@ The docs list every patch. A guest kernel is stock source plus exactly those. Th
 
 For every guest in the table:
 
-1. **gcc of the kernel's era, kbuild.** The conformance suite (§4.12) on the `plain` kernel.
-2. **clang 21, no kbuild (ruling: the full round trip).** The worked example (§4.5) builds the library and the demo. The same conformance suite then loads them on the `plain` kernel and checks the same counts, read back through otto with `llvm-cov` 21 as the host's coverage tool. Required on 2.6.16, 2.6.25 and 2.6.32, the kernels where the spike has already compiled and linked this way. On the newer guests it is attempted in the same landing, and the matrix records exactly what loaded: a modern kernel built by hand, outside kbuild, has not been tried, and a cell is never claimed from a compile (§3).
-3. **No comparison against debugfs (ruling).** The check that the counters are valid is the exact expected counts in items 1 and 2. The spike's comparison (§8) is the one-time evidence that a kernel with debugfs gives the same numbers.
+1. **gcc of the kernel's era, kbuild.** The conformance suite (§4.12).
+2. **clang 21, no kbuild (ruling: the full round trip).** The worked example (§4.5) builds the library and the demo. The same conformance suite then loads them and checks the same counts, read back through otto with `llvm-cov` 21 as the host's coverage tool. Required on 2.6.16, 2.6.25 and 2.6.32, the kernels where the spike has already compiled and linked this way. On the newer guests it is attempted in the same landing, and the matrix records exactly what loaded: a modern kernel built by hand, outside kbuild, has not been tried, and a cell is never claimed from a compile (§3).
+3. **Debugfs and sysfs side by side (ruling).** The library's own control files are sysfs and always were. The demo has two ways in, its debugfs file and the module parameter below; each guest runs the exercise once through each, and the counts read through sysfs must be the same exact numbers both times.
 
-The demo's control file is a debugfs file today, which is why the spike had to switch debugfs on to drive it. The demo gains a second way in that needs no debugfs, a write-only module parameter that takes the same commands (measured working from 2.6.16 up), and the conformance suite uses only that. The demo's own compatibility header grows the handful of names a 2.6.16 kernel lacks.
+The demo's control file is a debugfs file today, which is why the spike had to switch debugfs on to drive it. The demo gains a second way in that needs no debugfs, a write-only module parameter that takes the same commands (measured working from 2.6.16 up), and the conformance suite uses that everywhere except the one test of item 3. The demo's own compatibility header grows the handful of names a 2.6.16 kernel lacks.
 
 ### 4.9 otto reads gcc 4.7's files
 
@@ -252,6 +256,8 @@ Each documented behaviour of the library gets a test. At least:
 - a dump mid-run followed by the dump at unload does not double count;
 - unloading: the consumer's unload writes its counters; the library cannot be unloaded while a consumer holds it; after both are gone nothing of either is left under `/sys/module`;
 - loading again sums with the earlier capture;
+- **several instrumented modules at once (ruling):** two consumers loaded together, exercised differently, each with its own control files and its own counter files; each one's counts are exact, a dump or reset of one leaves the other's counts untouched, and unloading one leaves the other working. The fixture gains a second small consumer for this;
+- the demo driven through its debugfs file gives the same counts as through its module parameter (§4.8 item 3);
 - a consumer built by a different compiler family is refused at load with the documented message;
 - a coverage directory that cannot be written produces the documented error and leaves both modules working;
 - after every test, the kernel log holds no warning, no oops and no lock or memory report;
@@ -265,13 +271,14 @@ The plan derives the final list from `kmodcov-reference.md`, so a behaviour the 
 
 ### 4.13 The nightly stability and chaos lane
 
-A separate lane with its own marker, excluded from every routine gate and from `make coverage`, like the existing stability and chaos tiers. It runs on the `debug` kernels and on the `plain` ones.
+A separate lane with its own marker, excluded from every routine gate and from `make coverage`, like the existing stability and chaos tiers. It runs on the same guests as the conformance suite.
 
 **Stability.** A round is: load the library, load the consumer, exercise, dump, reset, exercise, unload both. The lane runs a fixed number of rounds per guest in one boot (a setting, a few hundred by default at night) and checks, every round, that the counts are exact, and at the end that nothing leaked: no module reference left, no sysfs entry left, no growth in the kernel's memory use beyond a measured allowance, no report from the leak detector where the kernel has one, and a clean kernel log.
 
 **Chaos.** Each scenario runs while rounds are in progress, and passes when the library either completes correctly or refuses with a documented error, with no warning, oops, hang or leak:
 
 - dumps and resets written from several processes at once, while the exercise commands run;
+- two consumers loading at the same moment, and one dumping while the other loads or unloads;
 - an unload racing a dump, and a load racing an unload;
 - many writers filling and churning the filesystem that holds the coverage directory during a dump (the lock contention you named);
 - the coverage directory full, read-only, or removed mid-dump;
@@ -286,7 +293,7 @@ A failure keeps the guest's console log, its kernel log and where each task was 
 
 Modelled on the BusyBox artifacts: assets of a GitHub release on the otto project, a pin file in the tree, fetch-and-verify on use.
 
-- **What is published,** per kernel, word size and build: the kernel image; a trimmed build tree (headers, configuration, the export list, the tree's build tools) that is all a module build needs; and one initramfs per word size. With them, the corresponding source for each kernel as built: the pinned upstream snapshot, the patches and the configuration. The same for the userland in the initramfs: BusyBox's source and the configuration of the binary used, and the ssh server's. These are GPL works, and whoever distributes the binaries owes the source alongside them.
+- **What is published,** per kernel and word size: the kernel image; a trimmed build tree (headers, configuration, the export list, the tree's build tools) that is all a module build needs; and one initramfs per word size. With them, the corresponding source for each kernel as built: the pinned upstream snapshot, the patches and the configuration. The same for the userland in the initramfs: BusyBox's source and the configuration of the binary used, and the ssh server's. These are GPL works, and whoever distributes the binaries owes the source alongside them.
 - **Pins.** A committed file holds every asset's SHA-256. Every fetch is verified against it. Unlike the BusyBox mirror, which stands in front of an upstream site, this release is the only place the images are served from; the recipe in the tree is the fallback. Assets are never replaced in place: a changed recipe publishes a new numbered release and re-pins.
 - **How they are built.** One script, from the recipe in the tree. It runs anywhere docker runs: slowly under emulation on the dev VM (measured: 2 to 3 minutes for a 2.6 kernel), natively on an x86_64 machine. The intended route is a manually started workflow on a hosted x86_64 machine that builds everything, boots each image through the smoke check, and attaches the result to a draft release for the maintainer to publish.
 - **Who uses them.** test1's provisioning (kernel images and initramfs), the dev VM's module builds (build trees), and the nightly job (all three).
@@ -340,9 +347,9 @@ Not measured: SMP or preemptible guest kernels, kernels with lock debugging, the
 
 Three landings, each its own pull request, each leaving the tree releasable. The guest machinery is built once, in the first.
 
-1. **The floor (#1956, #1963).** The ladder's lower arms, the override holes, the gcc 4.7 and 4.8 fix, otto reading gcc 4.7's files, the no-kbuild contract and the worked example. The guest machinery: image builder, published images, test1 provisioning, network access, lab entries. The conformance suite, run on 2.6.16 and 2.6.25 in both word sizes and on 2.6.32, with gcc 4.7 and with clang 21. The compile-time layout assertions and the load-time self-check of §4.11 item 5. The release's input mirror (§4.14). The `debug` builds of 2.6.16 and 2.6.25 in both word sizes, because §4.11's attribution work needs them and happens here, before any 2.6.16 cell is claimed. The matrix schema, collator and page that tell a loaded cell from a compiled one, since the first loaded cells arrive here.
-2. **Every milestone loaded (#1971).** The 3.13, 4.4, 5.4, 5.15 and 6.17 guests, 32-bit 5.15, their gcc and clang cells, otto reading the notes their era compilers write (#1973), the `debug` builds of these kernels, and §4.11's attribution runs repeated on each new guest.
-3. **Nightly stability and chaos (#1972).** The lane, the nightly job, any 32-bit `debug` builds not already built, and the periodic rebuild-and-compare of the published images (§4.14).
+1. **The floor (#1956, #1963).** The ladder's lower arms, the override holes, the gcc 4.7 and 4.8 fix, otto reading gcc 4.7's files, the no-kbuild contract and the worked example. The guest machinery: image builder, published images, test1 provisioning, network access, lab entries. The conformance suite, run on 2.6.16 and 2.6.25 in both word sizes and on 2.6.32, with gcc 4.7 and with clang 21. The compile-time layout assertions and the load-time self-check of §4.11 item 5. The release's input mirror (§4.14). The second consumer in the fixture. §4.11's attribution work, before any 2.6.16 cell is claimed. The matrix schema, collator and page that tell a loaded cell from a compiled one, since the first loaded cells arrive here.
+2. **Every milestone loaded (#1971).** The 3.13, 4.4, 5.4, 5.15 and 6.17 guests, 32-bit 5.15, their gcc and clang cells, otto reading the notes their era compilers write (#1973), and §4.11's attribution runs repeated on each new guest.
+3. **Nightly stability and chaos (#1972).** The lane, the nightly job, and the periodic rebuild-and-compare of the published images (§4.14).
 
 Before landing 1's plan is written, three short measurements decide whether the design stands as drawn: otto reaching a 2.6.16 guest over the network, a 32-bit 2.6.16 built and booted with gcc 4.7, and one guest booted and driven on a GitHub hosted machine, with and without hardware virtualization, timed. The first of these also settles which userland binaries run on 2.6.16.
 
@@ -351,7 +358,7 @@ Before landing 1's plan is written, three short measurements decide whether the 
 Decided 2026-12-11: "I agree with all of your recommendations." Items 1, 2, 3 and 5 stand as proposed; item 4 as amended there.
 
 1. **Where the nightly runs.** Decided: on GitHub's hosted machines, booting the published guests there (§4.13). The alternatives that are still nightly: a machine of our own registered with GitHub, or a timer on the bed.
-2. **Which kernels get a 32-bit guest.** Decided: 2.6.16, 2.6.25 and 5.15 (§4.7). Every kernel is possible at the cost of five more guests times three builds.
+2. **Which kernels get a 32-bit guest.** Decided: 2.6.16, 2.6.25 and 5.15 (§4.7). Every kernel is possible at the cost of five more guests.
 3. **How far the clang round trip must reach.** Decided as §4.8 has it. §4.8 requires it on 2.6.16, 2.6.25 and 2.6.32 and only attempts it on 3.13 to 6.17, because building a module for a modern kernel by hand, outside kbuild, is untried and may be a project of its own. If you want it required everywhere, landing 2 does not close until it works, or the modern clang cells use kbuild's own clang support instead of the no-kbuild route.
 4. **Where modules are built.** Decided 2026-12-11: on the dev VM, in era containers, from build trees fetched from the release for the run. Nothing built for the guests is kept on the dev VM after it is published (§4.14).
 5. **How much lands for 0.24.0.** Decided: landing 1 is the P0 and closes the user's report; landings 2 and 3 follow in the same milestone if it has room, in that order.
@@ -359,8 +366,8 @@ Decided 2026-12-11: "I agree with all of your recommendations." Items 1, 2, 3 an
 Calls I made, for you to overrule:
 
 - Guests start for a cell and stop after it, and are not always-on units (§4.1).
-- Two builds of each kernel: `plain` and `debug` (§4.7).
-- Guest kernels are built from upstream source, not taken from Ubuntu's packages, because the packaged kernels have debugfs on (§4.7).
+- Guest kernels are built from upstream source, not taken from Ubuntu's packages, so each has the lock and memory checks on (§4.7).
+- With one debug image per kernel, the library is checked at build time to reference no debugfs symbol, and debugfs stays unmounted outside the tests that need it (§4.7).
 - The conformance suite also runs nightly, not only at release (§4.12).
 - The existing arm64 build columns stay as compile-only cells (§2).
 - The published release also carries each kernel's source, patches and configuration (§4.14).
