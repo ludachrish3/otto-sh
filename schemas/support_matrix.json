@@ -182,7 +182,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -216,7 +216,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -250,7 +250,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -284,7 +284,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -318,7 +318,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -402,7 +402,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -639,7 +639,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -673,7 +673,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -770,7 +770,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -827,7 +827,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -861,7 +861,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -895,7 +895,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -929,7 +929,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -963,7 +963,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -1047,7 +1047,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -1284,7 +1284,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -1318,7 +1318,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -1415,7 +1415,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -1472,7 +1472,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -1506,7 +1506,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -1540,7 +1540,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -1574,7 +1574,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -1608,7 +1608,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -1692,7 +1692,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -1929,7 +1929,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -1963,7 +1963,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -2060,7 +2060,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -2117,7 +2117,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -2141,7 +2141,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -2165,7 +2165,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -2189,7 +2189,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -2213,7 +2213,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -2257,7 +2257,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -2364,7 +2364,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -2388,7 +2388,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -2445,7 +2445,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -2482,7 +2482,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -2516,7 +2516,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -2550,7 +2550,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -2584,7 +2584,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -2618,7 +2618,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -2702,7 +2702,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -2938,7 +2938,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -2954,7 +2954,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:run]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:run]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:run]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -2985,7 +2985,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:run]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3009,7 +3009,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -3033,7 +3033,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -3057,7 +3057,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -3081,7 +3081,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -3105,7 +3105,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -3159,7 +3159,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -3305,7 +3305,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3321,7 +3321,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3352,7 +3352,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3376,7 +3376,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -3400,7 +3400,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -3424,7 +3424,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -3448,7 +3448,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -3472,7 +3472,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -3516,7 +3516,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -3622,7 +3622,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3638,7 +3638,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:run]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:run]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:run]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3669,7 +3669,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:run]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3693,7 +3693,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -3717,7 +3717,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -3741,7 +3741,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -3765,7 +3765,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -3789,7 +3789,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -3843,7 +3843,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -3989,7 +3989,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -4005,7 +4005,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -4036,7 +4036,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -4060,7 +4060,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -4084,7 +4084,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -4108,7 +4108,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -4132,7 +4132,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -4156,7 +4156,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -4210,7 +4210,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -4357,7 +4357,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -4381,7 +4381,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -4438,7 +4438,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -4475,7 +4475,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_cancel_contract.py::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -4499,7 +4499,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_cancel_contract.py::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -4523,7 +4523,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_cancel_contract.py::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -4547,7 +4547,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_cancel_contract.py::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -4571,7 +4571,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_cancel_contract.py::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -4615,7 +4615,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_cancel_contract.py::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -4751,7 +4751,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -4767,7 +4767,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -4798,7 +4798,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -4822,7 +4822,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -4856,7 +4856,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -4890,7 +4890,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -4924,7 +4924,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -4958,7 +4958,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -5042,7 +5042,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -5279,7 +5279,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -5313,7 +5313,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -5410,7 +5410,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -5467,7 +5467,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -5501,7 +5501,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -5535,7 +5535,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -5569,7 +5569,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -5603,7 +5603,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -5687,7 +5687,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -5923,7 +5923,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -5939,7 +5939,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:run]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:run]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:run]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -5970,7 +5970,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:run]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -5994,7 +5994,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -6028,7 +6028,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -6062,7 +6062,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -6096,7 +6096,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -6130,7 +6130,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -6214,7 +6214,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -6451,7 +6451,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -6485,7 +6485,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -6582,7 +6582,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -6639,7 +6639,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -6673,7 +6673,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -6707,7 +6707,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -6741,7 +6741,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -6775,7 +6775,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -6859,7 +6859,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -7095,7 +7095,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -7111,7 +7111,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:run]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:run]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:run]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -7142,7 +7142,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:run]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -7166,7 +7166,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -7200,7 +7200,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -7234,7 +7234,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -7268,7 +7268,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -7302,7 +7302,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -7386,7 +7386,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -7623,7 +7623,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -7657,7 +7657,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -7754,7 +7754,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -7811,7 +7811,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -7843,7 +7843,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -7875,7 +7875,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -7907,7 +7907,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -7939,7 +7939,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -7998,7 +7998,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -8330,7 +8330,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -8353,7 +8353,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs"
@@ -8397,7 +8397,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs"
         ],
@@ -8428,7 +8428,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -8460,7 +8460,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -8492,7 +8492,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -8524,7 +8524,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -8556,7 +8556,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -8615,7 +8615,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -8947,7 +8947,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -8970,7 +8970,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs"
@@ -9014,7 +9014,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs"
         ],
@@ -9045,7 +9045,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -9077,7 +9077,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -9109,7 +9109,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -9141,7 +9141,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -9173,7 +9173,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -9232,7 +9232,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -9564,7 +9564,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -9587,7 +9587,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs"
@@ -9631,7 +9631,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs"
         ],
@@ -9662,7 +9662,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -9694,7 +9694,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -9726,7 +9726,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -9758,7 +9758,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -9790,7 +9790,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -9849,7 +9849,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -10181,7 +10181,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -10204,7 +10204,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs"
@@ -10248,7 +10248,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs"
         ],
@@ -10279,7 +10279,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -10311,7 +10311,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -10343,7 +10343,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -10375,7 +10375,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -10407,7 +10407,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -10466,7 +10466,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -10798,7 +10798,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -10821,7 +10821,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs"
@@ -10865,7 +10865,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "zephyr44_lfs"
         ],
@@ -10893,31 +10893,619 @@
     },
     "transfer-missing-dir": {
       "busybox-1.16.1": {
-        "status": "untested"
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_transfer_contract.py::test_put_and_get_into_a_missing_directory_tell_the_truth",
+        "venue": "bed",
+        "as_of": "2026-12-11",
+        "observed_on": [
+          "bb1161"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1161:telnet:nc]",
+            "element": "bb1161",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1161:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1161:telnet:shell]",
+            "element": "bb1161",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "what put() and get() over `shell` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1161:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path | what put() and get() over `shell` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+        "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1161:telnet:nc]]"
       },
       "busybox-1.21.1": {
-        "status": "untested"
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_transfer_contract.py::test_put_and_get_into_a_missing_directory_tell_the_truth",
+        "venue": "bed",
+        "as_of": "2026-12-11",
+        "observed_on": [
+          "bb1211"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1211:telnet:nc]",
+            "element": "bb1211",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1211:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1211:telnet:shell]",
+            "element": "bb1211",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "what put() and get() over `shell` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1211:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path | what put() and get() over `shell` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+        "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1211:telnet:nc]]"
       },
       "busybox-1.28.1": {
-        "status": "untested"
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_transfer_contract.py::test_put_and_get_into_a_missing_directory_tell_the_truth",
+        "venue": "bed",
+        "as_of": "2026-12-11",
+        "observed_on": [
+          "bb1281"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1281:telnet:nc]",
+            "element": "bb1281",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1281:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1281:telnet:shell]",
+            "element": "bb1281",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "what put() and get() over `shell` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1281:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path | what put() and get() over `shell` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+        "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1281:telnet:nc]]"
       },
       "busybox-1.31.0": {
-        "status": "untested"
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_transfer_contract.py::test_put_and_get_into_a_missing_directory_tell_the_truth",
+        "venue": "bed",
+        "as_of": "2026-12-11",
+        "observed_on": [
+          "bb1310"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1310:telnet:nc]",
+            "element": "bb1310",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1310:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1310:telnet:shell]",
+            "element": "bb1310",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "what put() and get() over `shell` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1310:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path | what put() and get() over `shell` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+        "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1310:telnet:nc]]"
       },
       "busybox-1.35.0": {
-        "status": "untested"
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_transfer_contract.py::test_put_and_get_into_a_missing_directory_tell_the_truth",
+        "venue": "bed",
+        "as_of": "2026-12-11",
+        "observed_on": [
+          "bb1350"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1350:console:shell]",
+            "element": "bb1350",
+            "term": "console",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "what put() and get() over `shell` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1350:console:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:nc]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1350:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:shell]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "what put() and get() over `shell` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1350:ssh:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:nc]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1350:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:shell]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "what put() and get() over `shell` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1350:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path | what put() and get() over `shell` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+        "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-busybox[bb1350:console:shell]]"
       },
       "gnu": {
-        "status": "untested"
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_transfer_contract.py::test_put_and_get_into_a_missing_directory_tell_the_truth",
+        "venue": "bed",
+        "as_of": "2026-12-11",
+        "observed_on": [
+          "test1",
+          "test2",
+          "test3",
+          "test4"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-unix[test1:ssh:ftp]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `ftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test1:ssh:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:ssh:nc]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test1:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:ssh:scp]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `scp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test1:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:ssh:sftp]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `sftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test1:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:telnet:ftp]",
+            "element": "test1",
+            "term": "telnet",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `ftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test1:telnet:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:telnet:nc]",
+            "element": "test1",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test1:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:telnet:scp]",
+            "element": "test1",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `scp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test1:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:telnet:sftp]",
+            "element": "test1",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `sftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test1:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:ftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `ftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test2:console:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:scp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `scp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test2:console:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:sftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `sftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test2:console:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:ftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `ftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test2:ssh:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:nc]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test2:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:scp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `scp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test2:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:sftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `sftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test2:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:ftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `ftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test2:telnet:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:nc]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test2:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:scp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `scp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test2:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:sftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `sftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test2:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:ftp]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `ftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test3:ssh:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:nc]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test3:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:scp]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `scp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test3:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:sftp]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `sftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test3:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:telnet:ftp]",
+            "element": "test3",
+            "term": "telnet",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `ftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test3:telnet:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:telnet:nc]",
+            "element": "test3",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test3:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:telnet:scp]",
+            "element": "test3",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `scp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test3:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:telnet:sftp]",
+            "element": "test3",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `sftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test3:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:ftp]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `ftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test4:ssh:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:nc]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test4:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:scp]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `scp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test4:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:sftp]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `sftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test4:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:telnet:ftp]",
+            "element": "test4",
+            "term": "telnet",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `ftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test4:telnet:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:telnet:nc]",
+            "element": "test4",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test4:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:telnet:scp]",
+            "element": "test4",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `scp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test4:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:telnet:sftp]",
+            "element": "test4",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "what put() and get() over `sftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test4:telnet:sftp]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `ftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path | what put() and get() over `nc` into a directory that does not exist report, and whether a regular file then sits at the directory's path | what put() and get() over `scp` into a directory that does not exist report, and whether a regular file then sits at the directory's path | what put() and get() over `sftp` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+        "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-unix[test1:ssh:ftp]]"
       },
       "zephyr-2.7": {
-        "status": "untested"
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_transfer_contract.py::test_put_and_get_into_a_missing_directory_tell_the_truth",
+        "venue": "bed",
+        "as_of": "2026-12-11",
+        "observed_on": [
+          "zephyr27_fat"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-zephyr[zephyr27_fat:telnet:console]",
+            "element": "zephyr27_fat",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "passed",
+            "observable": "what put() and get() over `console` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-zephyr[zephyr27_fat:telnet:console]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `console` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+        "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-zephyr[zephyr27_fat:telnet:console]]"
       },
       "zephyr-3.7": {
-        "status": "untested"
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_transfer_contract.py::test_put_and_get_into_a_missing_directory_tell_the_truth",
+        "venue": "bed",
+        "as_of": "2026-12-11",
+        "observed_on": [
+          "zephyr37_fat",
+          "zephyr37_lfs"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-zephyr[zephyr37_fat:telnet:console]",
+            "element": "zephyr37_fat",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "passed",
+            "observable": "what put() and get() over `console` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-zephyr[zephyr37_fat:telnet:console]]"
+          },
+          {
+            "cell_label": "bed-zephyr[zephyr37_lfs:telnet:console]",
+            "element": "zephyr37_lfs",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "passed",
+            "observable": "what put() and get() over `console` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-zephyr[zephyr37_lfs:telnet:console]]"
+          }
+        ],
+        "not_observable": [
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_transfer_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_transfer_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ],
+        "observable": "what put() and get() over `console` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+        "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-zephyr[zephyr37_fat:telnet:console]]"
       },
       "zephyr-4.4": {
-        "status": "untested"
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_transfer_contract.py::test_put_and_get_into_a_missing_directory_tell_the_truth",
+        "venue": "bed",
+        "as_of": "2026-12-11",
+        "observed_on": [
+          "zephyr44_lfs"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-zephyr[zephyr44_lfs:telnet:console]",
+            "element": "zephyr44_lfs",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "passed",
+            "observable": "what put() and get() over `console` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+            "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-zephyr[zephyr44_lfs:telnet:console]]"
+          }
+        ],
+        "not_observable": [
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_transfer_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ],
+        "observable": "what put() and get() over `console` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
+        "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-zephyr[zephyr44_lfs:telnet:console]]"
       }
     },
     "timeout": {
@@ -10925,7 +11513,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1161"
         ],
@@ -10959,7 +11547,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1211"
         ],
@@ -10993,7 +11581,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1281"
         ],
@@ -11027,7 +11615,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1310"
         ],
@@ -11061,7 +11649,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "bb1350"
         ],
@@ -11145,7 +11733,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "observed_on": [
           "test1",
           "test2",
@@ -11381,7 +11969,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -11397,7 +11985,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:run]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:run]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:run]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -11428,7 +12016,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-08",
+        "as_of": "2026-12-11",
         "probed": "tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:run]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
