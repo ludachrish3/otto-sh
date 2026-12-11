@@ -1,0 +1,60 @@
+--- a/arch/x86/vdso/Makefile	2026-12-10 20:23:48.562106213 -0600
++++ b/arch/x86/vdso/Makefile	2026-12-10 20:23:48.563106213 -0600
+@@ -25,7 +25,7 @@
+ 
+ export CPPFLAGS_vdso.lds += -P -C
+ 
+-VDSO_LDFLAGS_vdso.lds = -m elf_x86_64 -Wl,-soname=linux-vdso.so.1 \
++VDSO_LDFLAGS_vdso.lds = -m64 -Wl,-soname=linux-vdso.so.1 \
+ 		      	-Wl,-z,max-page-size=4096 -Wl,-z,common-page-size=4096
+ 
+ $(obj)/vdso.o: $(src)/vdso.S $(obj)/vdso.so
+@@ -68,7 +68,7 @@
+ vdso32-images			= $(vdso32.so-y:%=vdso32-%.so)
+ 
+ CPPFLAGS_vdso32.lds = $(CPPFLAGS_vdso.lds)
+-VDSO_LDFLAGS_vdso32.lds = -m elf_i386 -Wl,-soname=linux-gate.so.1
++VDSO_LDFLAGS_vdso32.lds = -m32 -Wl,-soname=linux-gate.so.1
+ 
+ # This makes sure the $(obj) subdirectory exists even though vdso32/
+ # is not a kbuild sub-make subdirectory.
+--- a/arch/x86/lib/copy_user_64.S	2026-12-10 20:25:38.013106265 -0600
++++ b/arch/x86/lib/copy_user_64.S	2026-12-10 20:25:38.013106265 -0600
+@@ -341,7 +341,7 @@
+ 11:	pop %rax
+ 7:	ret
+ 	CFI_ENDPROC
+-END(copy_user_generic_c)
++END(copy_user_generic_string)
+ 
+ 	.section __ex_table,"a"
+ 	.quad 1b,3b
+--- a/kernel/mutex.c	2026-12-10 20:25:59.680106275 -0600
++++ b/kernel/mutex.c	2026-12-10 20:26:03.589106277 -0600
+@@ -58,7 +58,7 @@
+  * We also put the fastpath first in the kernel image, to make sure the
+  * branch is predicted by the CPU as default-untaken.
+  */
+-static void noinline __sched
++static void noinline __sched __used
+ __mutex_lock_slowpath(atomic_t *lock_count);
+ 
+ /***
+@@ -270,7 +270,7 @@
+ /*
+  * Release the lock, slowpath:
+  */
+-static noinline void
++static noinline void __used
+ __mutex_unlock_slowpath(atomic_t *lock_count)
+ {
+ 	__mutex_unlock_common_slowpath(lock_count, 1);
+@@ -315,7 +315,7 @@
+ }
+ EXPORT_SYMBOL(mutex_lock_killable);
+ 
+-static noinline void __sched
++static noinline void __sched __used
+ __mutex_lock_slowpath(atomic_t *lock_count)
+ {
+ 	struct mutex *lock = container_of(lock_count, struct mutex, count);
