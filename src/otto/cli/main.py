@@ -26,6 +26,7 @@ from ..config._typer import (
     pending_subcommand_args,
 )
 from ..config.env import (
+    CONCURRENCY_ENV_VAR,
     DEFAULT_LOG_RETENTION_DAYS,
     FIELD_PRODUCT_ENV_VAR,
     LAB_ENV_VAR,
@@ -935,6 +936,17 @@ def main(  # noqa: PLR0913 — CLI command params
             help="Preview what would be executed without running commands on hosts.",
         ),
     ] = False,
+    concurrency: Annotated[
+        bool | None,
+        typer.Option(
+            "--concurrency/--no-concurrency",
+            envvar=CONCURRENCY_ENV_VAR,
+            help=(
+                "Run each fan-out (one call per host, one transfer per file) at once, "
+                "the default; --no-concurrency runs its branches one at a time."
+            ),
+        ),
+    ] = None,
     probe: Annotated[
         bool,
         typer.Option(
@@ -995,7 +1007,8 @@ def main(  # noqa: PLR0913 — CLI command params
     ``--list-products`` / ``--list-tools``, which load the lab inline here
     before printing and exiting when ``--lab`` is given.
     It installs the run's policy (``--field``/``--debug`` and ``--dry-run``,
-    with the teardown deadline from ``OTTO_TEARDOWN_DEADLINE``) and registers
+    with the teardown deadline from ``OTTO_TEARDOWN_DEADLINE`` and
+    ``--concurrency/--no-concurrency``) and registers
     its reset on the root context's ``call_on_close``, so the policy never
     outlives the invocation.
     """
@@ -1027,7 +1040,7 @@ def main(  # noqa: PLR0913 — CLI command params
     global _root_log_level  # noqa: PLW0603 — one per-invocation value, read by entry()'s frame
     _root_log_level = log_level
 
-    from ..config.project import discovered_teardown_deadline
+    from ..config.project import fill_discovered
     from ..invocation import RunPolicy, install_policy, reset_binding
 
     policy = RunPolicy(dry_run=dry_run, variant="field" if field else "debug")
@@ -1038,9 +1051,8 @@ def main(  # noqa: PLR0913 — CLI command params
     # escaping discovery still resets it. Close callbacks run last-in first-out,
     # so the context ensure_lab_context installs later is reset before this policy.
     ctx.find_root().call_on_close(lambda: reset_binding(policy_binding))
-    deadline = discovered_teardown_deadline()  # after installing: a failed discovery leaves 10 s
-    if deadline is not None:
-        policy.teardown_deadline = deadline
+    # After installing: a failed discovery leaves 10 s and concurrency on.
+    fill_discovered(policy, concurrency=concurrency)
 
     if xdir is None:
         # Read per invocation, never at import: OTTO_HOME may change between
@@ -1060,6 +1072,7 @@ def main(  # noqa: PLR0913 — CLI command params
         rich_log_file=rich_log_file,
         show_time=show_time,
         dry_run=dry_run,
+        concurrency=concurrency,
         probe=probe,
         holder=holder,
         skip_reservation_check=skip_reservation_check,

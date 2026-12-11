@@ -173,10 +173,10 @@ class _FtpFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         return await self._get_files_ftp(
-            src_files, dest_dir, progress_factory, concurrent=concurrent
+            src_files, dest_dir, progress_factory, concurrency=concurrency
         )
 
     @override
@@ -186,10 +186,10 @@ class _FtpFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         return await self._put_files_ftp(
-            src_files, dest_dir, progress_factory, concurrent=concurrent
+            src_files, dest_dir, progress_factory, concurrency=concurrency
         )
 
     async def _get_files_ftp(
@@ -198,12 +198,12 @@ class _FtpFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         progress_factory: TransferProgressFactory | None = None,
         *,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         # FTP moves one file at a time: aioftp.Client uses a single control
         # connection with one data channel per transfer, so concurrent ops on
         # the same client are not supported -- `concurrency_limit` stays one,
-        # and `concurrent=True` is a documented no-op here. Every file is
+        # and `concurrency=True` is a documented no-op here. Every file is
         # attempted whatever its siblings do; a failure is that file's entry.
         #
         # The connection is acquired ONCE for the batch, ABOVE the dispatch,
@@ -277,7 +277,9 @@ class _FtpFileTransfer(UnixFileTransfer):
                     raise
             return Result(status=Status.Success, value=dst)
 
-        return await self.dispatch_per_file(src_files, transfer_one=_get_one, concurrent=concurrent)
+        return await self.dispatch_per_file(
+            src_files, transfer_one=_get_one, concurrency=concurrency
+        )
 
     async def _put_files_ftp(
         self,
@@ -285,7 +287,7 @@ class _FtpFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         progress_factory: TransferProgressFactory | None = None,
         *,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         import aioftp
 
@@ -322,4 +324,6 @@ class _FtpFileTransfer(UnixFileTransfer):
                                     handler(str(src), str(dst), bytes_done, total)
             return Result(status=Status.Success, value=dst)
 
-        return await self.dispatch_per_file(src_files, transfer_one=_put_one, concurrent=concurrent)
+        return await self.dispatch_per_file(
+            src_files, transfer_one=_put_one, concurrency=concurrency
+        )

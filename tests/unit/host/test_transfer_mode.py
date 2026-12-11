@@ -128,13 +128,13 @@ class _FakeBackend(BaseFileTransfer):
         self._chmod_result = Result(status=Status.Success) if chmod_result is None else chmod_result
         self._outcomes = outcomes
 
-    async def run_put(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+    async def run_put(self, src_files, dest_dir, progress_factory, *, concurrency=True):
         self.run_put_calls += 1
         if self._outcomes is not None:
             return dict(self._outcomes)
         return {src: Result(status=Status.Success, value=dest_dir / src.name) for src in src_files}
 
-    async def run_get(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+    async def run_get(self, src_files, dest_dir, progress_factory, *, concurrency=True):
         return {}
 
     async def apply_mode(self, dest_paths, mode):
@@ -259,10 +259,10 @@ class _ConcreteUnix(UnixFileTransfer):
     transfer methods are stubbed out.
     """
 
-    async def run_put(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+    async def run_put(self, src_files, dest_dir, progress_factory, *, concurrency=True):
         return {}
 
-    async def run_get(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+    async def run_get(self, src_files, dest_dir, progress_factory, *, concurrency=True):
         return {}
 
 
@@ -460,7 +460,7 @@ async def test_docker_put_chmods_inside_the_container(monkeypatch):
     # staging leg has in flight at once, the same knob the caller passed to
     # this put(); nothing else — not mode, not user — may.)
     assert not staged_put_kwargs["args"]
-    assert set(staged_put_kwargs["kwargs"]) <= {"show_progress", "concurrent"}
+    assert set(staged_put_kwargs["kwargs"]) <= {"show_progress", "concurrency"}
 
 
 @pytest.mark.asyncio

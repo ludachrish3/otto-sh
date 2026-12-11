@@ -1,4 +1,4 @@
-"""The one recipe made for nc's fan-out: ``put`` of two files with ``concurrent`` on.
+"""The one recipe made for nc's fan-out: ``put`` of two files with ``concurrency`` on.
 
 nc moves files side by side (``NcFileTransfer.concurrency_limit`` above one), each
 on its own port and listener; every other backend this harness models moves one
@@ -34,7 +34,7 @@ async def _two_files(host: Any, scenario: Scenario, kind: UserKind | None) -> ob
         sources.append(source)
         expected[f"{DROP}/{name}"] = (data, login_of(scenario))
     before: dict[str, Planted | None] = dict.fromkeys(expected)
-    result = await host.put(sources, Path(DROP), concurrent=True)
+    result = await host.put(sources, Path(DROP), concurrency=True)
     return Transfer(result, current_world(), local_dir(), put=expected, before=before)
 
 

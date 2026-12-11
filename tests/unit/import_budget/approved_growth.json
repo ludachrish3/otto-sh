@@ -1276,16 +1276,20 @@
     {
       "surface": "host_local_get",
       "buckets": {
-        "otto:inventory": 4
+        "otto:inventory": 4,
+        "otto:*": 1,
+        "otto:fan_out": 2
       },
-      "why": "One new module file on every surface that builds the inventory view: the readers of what the settings declare moved to otto/inventory/declarations.py (#455) so that a workspace declaring no inventory can answer its completion-cache fingerprint without importing the inventory builder. Its lookups count under otto:inventory (4 file operations). In exchange help_project_warm fell by 147 file operations and completion_project_handover by 103 on 3.10, and the total over all surfaces fell on every minor CI measured."
+      "why": "One new module file on every surface that builds the inventory view: the readers of what the settings declare moved to otto/inventory/declarations.py (#455) so that a workspace declaring no inventory can answer its completion-cache fingerprint without importing the inventory builder. Its lookups count under otto:inventory (4 file operations). In exchange help_project_warm fell by 147 file operations and completion_project_handover by 103 on 3.10, and the total over all surfaces fell on every minor CI measured. otto.fan_out is a new module (#1896): the one place that decides whether a fan-out runs at once or one branch at a time. A put or a get is a fan-out over its files, so it loads the module where it dispatches them (the module's source lookup and its bytecode file). No other surface loads it: every caller imports it inside the function that fans out, and tests/unit/test_fan_out.py refuses a module-level import."
     },
     {
       "surface": "host_local_put",
       "buckets": {
-        "otto:inventory": 4
+        "otto:inventory": 4,
+        "otto:*": 1,
+        "otto:fan_out": 2
       },
-      "why": "One new module file on every surface that builds the inventory view: the readers of what the settings declare moved to otto/inventory/declarations.py (#455) so that a workspace declaring no inventory can answer its completion-cache fingerprint without importing the inventory builder. Its lookups count under otto:inventory (4 file operations). In exchange help_project_warm fell by 147 file operations and completion_project_handover by 103 on 3.10, and the total over all surfaces fell on every minor CI measured."
+      "why": "One new module file on every surface that builds the inventory view: the readers of what the settings declare moved to otto/inventory/declarations.py (#455) so that a workspace declaring no inventory can answer its completion-cache fingerprint without importing the inventory builder. Its lookups count under otto:inventory (4 file operations). In exchange help_project_warm fell by 147 file operations and completion_project_handover by 103 on 3.10, and the total over all surfaces fell on every minor CI measured. otto.fan_out is a new module (#1896): the one place that decides whether a fan-out runs at once or one branch at a time. A put or a get is a fan-out over its files, so it loads the module where it dispatches them (the module's source lookup and its bytecode file). No other surface loads it: every caller imports it inside the function that fans out, and tests/unit/test_fan_out.py refuses a module-level import."
     },
     {
       "surface": "host_ssh_exec",

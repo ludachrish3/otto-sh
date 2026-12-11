@@ -218,7 +218,9 @@ async def _scan_hosts(hosts: list[Any]) -> tuple[list[tuple[str, Observation]], 
             return [], host.id
         return [(host.id, obs) for obs in observed], None
 
-    gathered = await asyncio.gather(*(scan(h) for h in hosts))
+    from ..fan_out import fan_out  # at the call: only a run that fans out loads it
+
+    gathered = await fan_out(scan(h) for h in hosts)
     observations = [pair for host_pairs, _u in gathered for pair in host_pairs]
     unreachable = [host_id for _pairs, host_id in gathered if host_id is not None]
     return observations, unreachable

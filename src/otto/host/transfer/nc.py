@@ -1050,7 +1050,7 @@ class NcFileTransfer(UnixFileTransfer):
     def concurrency_limit(self) -> int:
         return self._max_concurrent_transfers
 
-    def _warmup_sessions(self, file_count: int, *, concurrent: bool) -> int:
+    def _warmup_sessions(self, file_count: int, *, concurrency: bool) -> int:
         """How many pooled sessions a batch of *file_count* will spend AT ONCE.
 
         What `_warmup_for_transfer` pre-opens, and it is the fan-out that sizes
@@ -1059,14 +1059,12 @@ class NcFileTransfer(UnixFileTransfer):
         cap is a telnet login handshake for a transfer that cannot start until
         another has finished and freed its session.
 
-        `concurrent=False` answers 1, and that one matters most. The flag
+        `concurrency=False` answers 1, and that one matters most. The flag
         exists to keep a host off a burst it cannot take, and a warm-up that
         still fired one handshake per file would deliver exactly that burst —
         the transfers serialized, the load not.
         """
-        if not concurrent:
-            return 1
-        return min(file_count, self.concurrency_limit)
+        return min(file_count, self.in_flight_limit(concurrency=concurrency))
 
     @override
     @classmethod
@@ -1284,10 +1282,10 @@ class NcFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         return await self._get_files_nc(
-            src_files, dest_dir, progress_factory, concurrent=concurrent
+            src_files, dest_dir, progress_factory, concurrency=concurrency
         )
 
     @override
@@ -1297,10 +1295,10 @@ class NcFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         return await self._put_files_nc(
-            src_files, dest_dir, progress_factory, concurrent=concurrent
+            src_files, dest_dir, progress_factory, concurrency=concurrency
         )
 
     # ------------------------------------------------------------------
@@ -1386,7 +1384,7 @@ class NcFileTransfer(UnixFileTransfer):
         pooled session instead of fanning out and each opening a session of
         its own (a login handshake on telnet, a login shell on ssh). It is an
         economy measure, not a correctness one: the exec pool already hands
-        *concurrent* callers distinct sessions, so there is no shared-stdin
+        *concurrency* callers distinct sessions, so there is no shared-stdin
         corruption to guard against.
         """
         async with self._control_lock:
@@ -1987,14 +1985,15 @@ class NcFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         progress_factory: TransferProgressFactory | None = None,
         *,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         if self._connections.has_tunnel:
             return await self._get_files_nc_tunneled(
-                src_files, dest_dir, progress_factory, concurrent=concurrent
+                src_files, dest_dir, progress_factory, concurrency=concurrency
             )
         await self._warmup_for_transfer(
-            self._warmup_sessions(len(src_files), concurrent=concurrent)
+            self._warmup_sessions(len(src_files), concurrency=concurrency),
+            concurrency=concurrency,
         )
         local_ip = self._get_local_ip()
 
@@ -2169,7 +2168,9 @@ class NcFileTransfer(UnixFileTransfer):
                 server.close()
                 await server.wait_closed()
 
-        return await self.dispatch_per_file(src_files, transfer_one=_get_one, concurrent=concurrent)
+        return await self.dispatch_per_file(
+            src_files, transfer_one=_get_one, concurrency=concurrency
+        )
 
     def _sender_ended_failure(
         self, src: Path, local_ip: str, port: int, task: "asyncio.Task[CommandResult]"
@@ -2223,7 +2224,7 @@ class NcFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         progress_factory: TransferProgressFactory | None = None,
         *,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         """Netcat GET through an SSH hop using a reversed-listener approach.
 
@@ -2239,7 +2240,8 @@ class NcFileTransfer(UnixFileTransfer):
         ``_put_one``.
         """
         await self._warmup_for_transfer(
-            self._warmup_sessions(len(src_files), concurrent=concurrent)
+            self._warmup_sessions(len(src_files), concurrency=concurrency),
+            concurrency=concurrency,
         )
         # Pre-fetch remote file sizes through `_control_run` — see
         # `_get_files_nc` for the rationale, which this path now shares
@@ -2401,7 +2403,9 @@ class NcFileTransfer(UnixFileTransfer):
             _logger.debug(f"{self._name}: NC get (tunneled) {src} -> {dst}")
             return await self._attempt_twice(lambda: _attempt(src, dst))
 
-        return await self.dispatch_per_file(src_files, transfer_one=_get_one, concurrent=concurrent)
+        return await self.dispatch_per_file(
+            src_files, transfer_one=_get_one, concurrency=concurrency
+        )
 
     async def _reap_nc_listener(self, port: int) -> bool:
         """Best-effort: make a lingering remote ``nc -l`` exit now; whether it connected.
@@ -2776,13 +2780,14 @@ class NcFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         progress_factory: TransferProgressFactory | None = None,
         *,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         # Fire strategy-probe + pool-warming concurrently so the
         # first-transfer handshakes don't stack up serially on the critical
         # path. On a warm host this is a no-op.
         await self._warmup_for_transfer(
-            self._warmup_sessions(len(src_files), concurrent=concurrent)
+            self._warmup_sessions(len(src_files), concurrency=concurrency),
+            concurrency=concurrency,
         )
 
         async def _attempt(src: Path, dst: Path) -> Result:
@@ -2906,7 +2911,7 @@ class NcFileTransfer(UnixFileTransfer):
             return await self._attempt_twice(lambda: _attempt(src, dst))
 
         per_file = await self.dispatch_per_file(
-            src_files, transfer_one=_put_one, concurrent=concurrent
+            src_files, transfer_one=_put_one, concurrency=concurrency
         )
         if all(r.is_ok for r in per_file.values()):
             _logger.debug("Finished nc transfers")

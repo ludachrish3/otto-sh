@@ -64,7 +64,6 @@ from .command_frame import CommandFrame, ZephyrFrame
 from .connections import ConnectionManager, TermContext, build_term_backend
 from .embedded_filesystem import EmbeddedFileSystem, NoFileSystem
 from .host import (
-    CONCURRENT_HELP,
     DEFAULT_COMMAND_TIMEOUT,
     Host,
     SuppressCommandOutput,
@@ -170,8 +169,8 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         note=(
             "A serial console has no user to switch to, and transfer ownership "
             "follows the connection's own identity. Refuses `put`/`get` with "
-            "`--recursive`; moves one file at a time, so `--concurrent` is a "
-            "no-op."
+            "`--recursive`; moves one file at a time, with or without "
+            "`--no-concurrency`."
         ),
     )
     """What this family promises. :class:`ZephyrHost` inherits it unchanged --
@@ -503,18 +502,21 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         ] = None,
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
-        concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        concurrency: Annotated[bool | None, Exclude] = None,
     ) -> Result:
         """Transfer files from the embedded host to the local machine.
 
         Delegates to :class:`~otto.host.transfer.EmbeddedFileTransfer`,
         which speaks the device shell (the ``console`` backend uses Zephyr's
         ``fs`` commands). One file at a time -- an embedded target has a
-        single console -- so ``concurrent`` is accepted and is a no-op; see
+        single console -- so ``concurrency`` is accepted and is a no-op; see
         :ref:`concurrent-transfers`.
 
         ``recursive`` is not supported: see :ref:`recursive-transfers`.
         """
+        from ..fan_out import resolve_concurrency  # at the call: only a run that fans out loads it
+
+        concurrency = resolve_concurrency(concurrency)
         if recursive:
             raise NotImplementedError(
                 f"{self.name}: get(recursive=True) is not supported on EmbeddedHost — "
@@ -534,7 +536,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
                 src_files=src_files,
                 dest_dir=dest_dir,
                 show_progress=show_progress,
-                concurrent=concurrent,
+                concurrency=concurrency,
             )
 
     @override
@@ -559,14 +561,14 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         ] = None,
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
-        concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        concurrency: Annotated[bool | None, Exclude] = None,
     ) -> Result:
         """Transfer files from the local machine to the embedded host.
 
         Delegates to :class:`~otto.host.transfer.EmbeddedFileTransfer`
         (the ``console`` backend writes via Zephyr's chunked ``fs write``).
         One file at a time -- an embedded target has a single console -- so
-        ``concurrent`` is accepted and is a no-op; see
+        ``concurrency`` is accepted and is a no-op; see
         :ref:`concurrent-transfers`.
 
         ``dest_dir`` is resolved against :attr:`default_dest_dir` so a
@@ -583,6 +585,9 @@ class EmbeddedHost(UserlandHost, RemoteHost):
 
         ``recursive`` is not supported: see :ref:`recursive-transfers`.
         """
+        from ..fan_out import resolve_concurrency  # at the call: only a run that fans out loads it
+
+        concurrency = resolve_concurrency(concurrency)
         if recursive:
             raise NotImplementedError(
                 f"{self.name}: put(recursive=True) is not supported on EmbeddedHost — "
@@ -604,7 +609,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
                 dest_dir=dest_dir,
                 show_progress=show_progress,
                 mode=mode,
-                concurrent=concurrent,
+                concurrency=concurrency,
             )
 
     ####################

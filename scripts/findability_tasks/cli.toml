@@ -20,6 +20,12 @@ answers = ["cli/dry-run"]
 source = "#594"
 
 [[task]]
+id = "one-host-at-a-time"
+ask = "My run's log mixes lines from every host. Can I make otto finish one host before it starts the next?"
+answers = ["cli/concurrency"]
+source = "a task for #1896: the global --concurrency/--no-concurrency switch"
+
+[[task]]
 id = "coverage-fail-under"
 ask = "Can otto fail my test run when my product's line coverage is under 80%?"
 answers = ["cli/cov/thresholds"]

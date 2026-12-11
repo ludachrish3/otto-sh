@@ -320,21 +320,25 @@ class XmodemTransfer(BaseFileTransfer):
     def create(cls, ctx: TransferContext) -> "XmodemTransfer":
         return cls(name=ctx.host_name, max_filename_len=ctx.max_filename_len)
 
-    async def run_put(self, src_files, dest_dir, progress_factory, *, concurrent: bool = True):
+    async def run_put(self, src_files, dest_dir, progress_factory, *, concurrency: bool = True):
         async def _put_one(src: Path) -> Result:
             progress = progress_factory() if progress_factory is not None else None
             ...  # send src over XMODEM; drive `progress` as bytes move
             return Result(status=Status.Success, value=dest_dir / src.name)
 
-        return await self.dispatch_per_file(src_files, transfer_one=_put_one, concurrent=concurrent)
+        return await self.dispatch_per_file(
+            src_files, transfer_one=_put_one, concurrency=concurrency
+        )
 
     # same shape as run_put, reading from the device instead
-    async def run_get(self, src_files, dest_dir, progress_factory, *, concurrent: bool = True):
+    async def run_get(self, src_files, dest_dir, progress_factory, *, concurrency: bool = True):
         async def _get_one(src: Path) -> Result:
             ...  # receive src over XMODEM
             return Result(status=Status.Success, value=dest_dir / src.name)
 
-        return await self.dispatch_per_file(src_files, transfer_one=_get_one, concurrent=concurrent)
+        return await self.dispatch_per_file(
+            src_files, transfer_one=_get_one, concurrency=concurrency
+        )
 
 
 register_transfer_backend("xmodem", XmodemTransfer)
@@ -342,7 +346,7 @@ register_transfer_backend("xmodem", XmodemTransfer)
 
 Both hooks hand one per-file coroutine to the base's
 {meth}`~otto.host.transfer.BaseFileTransfer.dispatch_per_file`
-rather than writing the loop themselves: it honours `concurrent` and the
+rather than writing the loop themselves: it honours `concurrency` and the
 instance's `concurrency_limit`, and an exception out of `_put_one` becomes
 that file's own `Error` entry while its siblings keep moving.
 `concurrency_limit` defaults to 1 — override it only if the protocol really
