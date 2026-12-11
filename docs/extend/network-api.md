@@ -211,6 +211,7 @@ class TunnelCarrier(ABC):
     tools_description: ClassVar[str] = ""
     supports_idle_timeout: ClassVar[bool] = True
     startup_seconds: ClassVar[float] = 0
+    max_ports: ClassVar[int] = 1000
     preparation: ClassVar[str] = ""
 
     async def prepare(self, *, hops: Sequence[CarrierHop]) -> None: ...
@@ -229,7 +230,7 @@ class TunnelCarrier(ABC):
 
 The three `*_args` builders are the class's obligations: a carrier that
 leaves one out cannot be instantiated. Only the protocol is positional; otto
-passes the rest by keyword. `prepare` and the three members above it are
+passes the rest by keyword. `prepare` and the four members above it are
 optional; see [Preparing the hops](#preparing-the-hops).
 
 `startup_seconds` is how long a launched process may take to bind its
@@ -238,6 +239,12 @@ carrier that first connects somewhere (ssh logs in) sets the longest that may
 take: an add then waits up to that long for every process to listen before it
 reports the tunnel up, and fails and removes what it started if one never
 does.
+
+`max_ports` is the most ports one add takes with the carrier (`--port` with a
+list or a range, `add_tunnels`). Each port is a tunnel, two processes on
+every hop, all launched in one pass. A carrier whose processes are costly to
+start or to keep lowers it, as the ssh carrier does (32); otto then refuses a
+longer list before any host is contacted. It must be at least 1.
 
 `idle_timeout` is `None` unless the tunnel was added with `--idle-timeout`:
 `None` means nothing the carrier launches may time out, and an int is the

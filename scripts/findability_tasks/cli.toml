@@ -188,6 +188,12 @@ answers = ["cli/tunnel/carriers"]
 source = "a task for #1952: the ssh tunnel carrier"
 
 [[task]]
+id = "tunnel-ssh-port-limit"
+ask = "I asked for forty ports in one tunnel add with the ssh carrier and it was refused as more than one add takes. How many ports does one add take over ssh, and how do I get all forty?"
+answers = ["cli/tunnel/carriers", "cli/tunnel/add"]
+source = "a task for #1952: the ssh carrier's limit of 32 ports in one add"
+
+[[task]]
 id = "see-product-waves"
 ask = "Before installing anything, how can I check which install wave each of my products is in?"
 answers = ["cli/selecting-a-lab", "cli/dry-run"]

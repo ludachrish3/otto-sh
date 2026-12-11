@@ -38,6 +38,18 @@ class TestRegistry:
         with pytest.raises(ValueError, match="supported_protocols is empty"):
             register_carrier("broken", NoProtocols)
 
+    def test_register_rejects_a_carrier_that_takes_no_port(self):
+        class NoPorts(TunnelCarrier):
+            supported_protocols = frozenset({"tcp"})
+            max_ports = 0
+
+        with pytest.raises(ValueError, match="max_ports is 0"):
+            register_carrier("broken", NoPorts)
+
+    def test_a_carrier_takes_a_thousand_ports_an_add_unless_it_says_otherwise(self):
+        assert TunnelCarrier.max_ports == 1000
+        assert SocatCarrier.max_ports == 1000
+
     def test_custom_carrier_registers_and_resolves(self):
         class FakeCarrier(TunnelCarrier):
             supported_protocols = frozenset({"tcp"})

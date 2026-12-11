@@ -1134,10 +1134,6 @@ def ensure_dest_outside_chain(dest_host: str, chain_host_ids: set[str]) -> None:
         )
 
 
-MAX_BURST = 1000
-"""The most ports one :func:`add_tunnels` (``--port``) takes: each is a tunnel to launch."""
-
-
 def _differences(wanted: Tunnel, live: Tunnel) -> list[str]:
     """Each attribute *live* differs from *wanted* in, as ``<name>: wanted X, live Y``.
 
@@ -1318,8 +1314,9 @@ async def add_tunnels(
 
     Raises:
         ValueError: *ports* is empty, names a port twice or holds more than
-            :data:`MAX_BURST`, or any refusal :func:`add_tunnel` makes, for
-            any of the ports.
+            the carrier takes in one add
+            (:attr:`~otto.tunnel.carrier.TunnelCarrier.max_ports`), or any
+            refusal :func:`add_tunnel` makes, for any of the ports.
     """
     from ..check.hosts import alongside, on_every_host
 
@@ -1346,9 +1343,10 @@ async def add_tunnels(
         raise ValueError(
             f"carrier {carrier!r} cannot drop an idle connection; leave the idle timeout unset"
         )
-    if len(ports) > MAX_BURST:
+    if len(ports) > carrier_obj.max_ports:
         raise ValueError(
-            f"{len(ports)} ports is more than one add takes ({MAX_BURST}); add them in parts"
+            f"{len(ports)} ports is more than one add takes with carrier {carrier!r} "
+            f"({carrier_obj.max_ports}); add them in parts"
         )
     exist_ok = exist_ok or ensure
     setup = TunnelSetup(carrier=carrier, idle_timeout=idle_timeout)
