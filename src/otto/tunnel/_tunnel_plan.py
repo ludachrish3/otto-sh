@@ -214,12 +214,18 @@ def _add_worst_s(hosts: int) -> float:
 
     It resolves each hop, scans for conflicts, checks each hop's tools, probes
     the port budget and launches every process; then it verifies, settles and
-    retries, diagnoses the failure, and the rollback kills on every hop.
+    retries, diagnoses the failure, and the rollback kills on every hop and
+    re-scans them, for up to the kill settle, until the killed processes exit.
     Hand-counted: update it when adding a host command to
     :func:`~otto.tunnel.manage.add_tunnel`.
     """
-    commands = hosts + 1 + hosts + 1 + 2 * hosts + 2 + hosts
-    return commands * COMMAND_ALLOWANCE_S + _VERIFY_RETRY_DELAY + _DIAGNOSIS_TIMEOUT
+    commands = hosts + 1 + hosts + 1 + 2 * hosts + 2 + hosts + 1
+    return (
+        commands * COMMAND_ALLOWANCE_S
+        + _VERIFY_RETRY_DELAY
+        + _DIAGNOSIS_TIMEOUT
+        + _KILL_SETTLE_WORST_S
+    )
 
 
 def _column_worst_s(hosts: int, protocol: str, *, split_dest: bool) -> float:

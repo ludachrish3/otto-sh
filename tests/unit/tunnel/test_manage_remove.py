@@ -476,3 +476,41 @@ class TestRemoveDryRunPreviewsTheSweep:
         assert report.plan is None
         assert report.removed_ids == [tunnel.id]
         assert sorted(report.killed) == ["a", "b", "c"]
+
+
+def test_a_failed_adds_rollback_waits_for_its_killed_processes_to_exit(settle_clock) -> None:
+    """The rollback of a failed add settles its kill as a remove does (#1952).
+
+    Its kill once returned at once, so a discovery straight after the failed
+    add could still list a killed ssh carrier and call the tunnel live. It
+    now re-scans until the killed processes are gone, within the same settle.
+    """
+    from otto.tunnel.manage import _kill_tunnel_on
+
+    tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
+    text_a, _pids_a = _full_ps(tunnel, "a", _LO, _LO + 1, 100)
+    text_b, _pids_b = _full_ps(tunnel, "b", _LO, _LO + 1, 200)
+    a = FakeHost("a", ps_texts=[text_a, ""])
+    b = FakeHost("b", ps_texts=[text_b, text_b, ""])
+
+    asyncio.run(_kill_tunnel_on([a, b], tunnel.id))
+
+    assert [c for c in b.commands if c == DISCOVERY_PS_COMMAND] == [DISCOVERY_PS_COMMAND] * 3
+    assert settle_clock.now < daemon.KILL_SETTLE_S
+
+
+def test_a_failed_adds_rollback_names_a_process_that_survives_its_kill(
+    settle_clock, caplog
+) -> None:
+    """A process still listed past the settle is named in a warning; no raise (best-effort)."""
+    from otto.tunnel.manage import _kill_tunnel_on
+
+    tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
+    text_b, pids_b = _full_ps(tunnel, "b", _LO, _LO + 1, 200)
+    b = FakeHost("b", ps_texts=[text_b])
+
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(_kill_tunnel_on([b], tunnel.id))  # no raise
+
+    assert settle_clock.now == daemon.KILL_SETTLE_S
+    assert all(f"pid {pid} on b" in caplog.text for pid in pids_b), caplog.text
