@@ -9,6 +9,7 @@ scripts and the test suite share it); the post-kill drain borrows
 """
 
 import contextlib
+import math
 import os
 import signal
 import subprocess
@@ -138,8 +139,7 @@ def group_alive(pgid: int) -> bool:
 def signal_group(pgid: int, sig: signal.Signals = signal.SIGKILL) -> None:
     """Send *sig* to group *pgid*; a group already gone is no error.
 
-    Reaping the child that leads it is the caller's: ``wait()`` or
-    ``communicate()``, whichever it reads output with.
+    Reaping the child that leads it is the caller's.
     """
     with contextlib.suppress(ProcessLookupError):
         os.killpg(pgid, sig)
@@ -176,75 +176,55 @@ class RunResult:
     output: str
 
 
-def wait_for_group(pgid: int, *, label: str) -> None:
-    """Block until NO process is left in process group *pgid*.
+def kill_group(pgid: int) -> None:
+    """SIGKILL the group *pgid*.
 
-    Polling :func:`group_alive` is the whole mechanism. No deadline and no
-    kill on purpose: the caller's job here is to never start disposing of a
-    worktree, a lease or a bed while anything the lanes spawned is still
-    alive, and a wait that gives up after N seconds would just move the
-    overlap to N seconds. A process that never exits holds the caller
-    visibly, naming itself below (as *label*), instead of racing the cleanup
-    silently.
-
-    Assumes a reaping init: a zombie is still a group member, so under a
-    PID 1 that never reaps (a bare ``tail -f`` container init) an orphaned
-    descendant would hold this forever. The dev VM (systemd) and CI
-    (``ubuntu-latest`` VMs) both reap.
+    A member we may not signal (a lane that escalated through sudo) is the
+    undrained verdict, raised as :class:`UndrainedError`.
     """
-    reported_at = time.monotonic()
-    while group_alive(pgid):
-        now = time.monotonic()
-        if now - reported_at >= _LINGER_REPORT_INTERVAL_S:
-            reported_at = now
-            pids = group_members(pgid)
-            print(
-                f"{label}: the lanes returned but processes they spawned are still "
-                f"running; waiting for them before touching anything of theirs "
-                f"(pids: {pids or 'unknown'})",
-                flush=True,
-            )
-        time.sleep(0.1)
+    try:
+        signal_group(pgid, signal.SIGKILL)
+    except PermissionError:
+        raise UndrainedError(pgid, group_members(pgid)) from None
 
 
 def drain_after_kill(proc: "subprocess.Popen[Any]") -> None:
     """SIGKILL *proc*'s group and wait :data:`POST_KILL_DRAIN_S` for it to empty.
 
     One deadline covers reaping the direct child (killed, it is a zombie until
-    its ``wait``, and a zombie is still a member of its group) and the group
+    it is reaped, and a zombie is still a member of its group) and the group
     draining. Everything that stops this from confirming an empty group is the
-    undrained verdict, never another exception: a member we may not signal (a
-    lane that escalated through sudo), the child not reaped at the budget, or
-    more interrupts while waiting (they are ignored until the deadline). Raises
-    :class:`UndrainedError` naming the members still there.
+    undrained verdict, never another exception: a member we may not signal, the
+    group not empty at the budget, or more interrupts while waiting (they are
+    ignored until the deadline). Raises :class:`UndrainedError` naming the
+    members still there. The child is reaped by ``poll``, never ``wait``: an
+    interrupt inside ``wait`` can leave its lock held (#1955).
     """
     from otto.utils import WaitTimeoutError, wait_for  # the one poll-until-deadline spelling
 
     pgid = proc.pid
     deadline = time.monotonic() + POST_KILL_DRAIN_S
-
-    def remaining() -> float:
-        return max(0.0, deadline - time.monotonic())
-
-    def empty() -> bool:
-        """One attempt: True when the group is confirmed empty, False to try again."""
+    kill_group(pgid)
+    while True:
         try:
-            proc.wait(timeout=remaining())
-            wait_for(lambda: not group_alive(pgid), remaining(), on_timeout="group not empty")
-        except (subprocess.TimeoutExpired, WaitTimeoutError):
+            wait_for(
+                lambda: proc.poll() is not None and not group_alive(pgid),
+                max(0.0, deadline - time.monotonic()),
+                on_timeout="group not empty",
+            )
+        except WaitTimeoutError:
             raise UndrainedError(pgid, group_members(pgid)) from None
         except KeyboardInterrupt:
-            if remaining() == 0.0:
-                raise UndrainedError(pgid, group_members(pgid)) from None
-            return False
-        return True
+            if time.monotonic() < deadline:
+                continue
+            raise UndrainedError(pgid, group_members(pgid)) from None
+        return
 
-    try:
-        signal_group(pgid, signal.SIGKILL)
-    except PermissionError:
-        raise UndrainedError(pgid, group_members(pgid)) from None
-    while not empty():
-        pass
+
+STOP_SIGNALS = frozenset({signal.SIGINT, signal.SIGTERM})
+"""The signals that interrupt a lane run: Ctrl+C, and the SIGTERM the gates treat the same way."""
+
+_POLL_S = 0.05
 
 
 def run_awaiting_descendants(
@@ -267,53 +247,119 @@ def run_awaiting_descendants(
     exactly when ``git worktree remove`` used to run, and a removal that
     races a writer fails (it blocked a push from ``main`` on 2026-09-03).
     ``start_new_session`` puts the child and every descendant that does not
-    ``setsid`` itself into one group; :func:`wait_for_group` then holds
-    until it is empty.
+    ``setsid`` itself into one group, and the run holds until it is empty.
+    No deadline and no kill on purpose: a process that never exits holds the
+    caller visibly, naming itself (as *label*), instead of racing the cleanup.
+    It assumes a reaping init, since a zombie is still a group member; the dev
+    VM (systemd) and CI (``ubuntu-latest`` VMs) both reap.
 
     The interrupt relay: the new session took the lanes out of the
     terminal's foreground group, so the Ctrl+C that reached the caller never
-    reached them. The first :class:`KeyboardInterrupt` forwards SIGINT to the
-    whole group and waits, unbounded, for it to empty (pytest's single-Ctrl-C
-    unwind runs the fixtures' teardown), then re-raises. A second interrupt
-    during that wait means the operator has decided the run is dead: the
-    group is SIGKILLed and waited for again, up to :data:`POST_KILL_DRAIN_S`;
-    a group still non-empty then raises :class:`UndrainedError` naming the pids,
-    and the caller decides what it may still touch (nothing of the group's).
+    reached them. The first interrupt forwards SIGINT to the whole group and
+    waits, unbounded, for it to empty (pytest's single-Ctrl-C unwind runs the
+    fixtures' teardown); then :class:`KeyboardInterrupt` is raised. A second
+    interrupt during that wait means the operator has decided the run is dead:
+    the group is SIGKILLed and waited for up to :data:`POST_KILL_DRAIN_S`,
+    further interrupts ignored. A group still non-empty then raises
+    :class:`UndrainedError` naming the pids, and the caller decides what it may
+    still touch (nothing of the group's).
+
+    The interrupts are :data:`STOP_SIGNALS`, BLOCKED for the whole run and taken
+    one at a time between polls, never raised into the middle of a step. An
+    exception raised from a signal handler can land anywhere: inside
+    ``Popen.wait`` after it took its ``_waitpid_lock`` and before the block that
+    releases it, which leaves the lock held and every later wait blocked while
+    the lane's leader stays a zombie that keeps its group alive for good; or
+    inside the relay itself, before the SIGINT went out, which leaves the lanes
+    running while the caller thinks they are gone (#1955). One ``labq cancel``
+    delivers two SIGTERMs about 0.05 ms apart, its ``killpg`` and the copy
+    ``uv run`` forwards, which is how both happened (3 of 60 cancels hung, 2
+    of 100 left the lane running). A blocked signal is pending until it is
+    taken, and a second copy of a pending signal is the same one: the two
+    SIGTERMs of a cancel are one interrupt. The lane starts with the caller's
+    mask, not the blocked one.
 
     *capture* reads the child's stdout and stderr into one text (the
     :class:`RunResult`'s output); without it the child inherits the caller's
     stdio and the output is ``""``. *shell* runs *args* as one shell line.
     """
-    stdio: dict = {}
-    if capture:
-        stdio = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True}
-    # Not a `with`: Popen's exit would wait once more, unbounded, after an
-    # undrained verdict; the pipes are closed here instead.
-    proc = subprocess.Popen(  # noqa: S603 -- the gates' own lanes
-        args, cwd=cwd, env=env, shell=shell, start_new_session=True, **stdio
-    )
-    output = ""
+    from otto.utils import wait_for  # the one poll-until-deadline spelling
 
-    def finish() -> None:
-        nonlocal output
-        if capture:
-            output = proc.communicate()[0] or output
-        else:
-            proc.wait()
-        wait_for_group(proc.pid, label=label)
-
+    caller_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
-        finish()
-    except KeyboardInterrupt:
-        signal_group(proc.pid, signal.SIGINT)
-        try:
-            finish()
-        except KeyboardInterrupt:
-            drain_after_kill(proc)
-            with contextlib.suppress(KeyboardInterrupt):
-                finish()  # the group is empty: only the captured output is left to read
-        raise
-    finally:
+        # Not a `with`: Popen's exit would wait once more, unbounded, after an
+        # undrained verdict; the pipe is closed here instead.
+        proc = subprocess.Popen(  # noqa: S603 -- the gates' own lanes
+            args,
+            cwd=cwd,
+            env=env,
+            shell=shell,
+            start_new_session=True,
+            # The gates start no threads, so nothing can hold a lock across the fork.
+            preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, caller_mask),  # noqa: PLW1509
+            stdout=subprocess.PIPE if capture else None,
+            stderr=subprocess.STDOUT if capture else None,
+        )
+        pgid = proc.pid
+        chunks: list[bytes] = []
         if proc.stdout is not None:
-            proc.stdout.close()
-    return RunResult(proc.returncode, output)
+            os.set_blocking(proc.stdout.fileno(), False)
+        read_all = proc.stdout is None
+        interrupts = 0
+        kill_deadline = 0.0
+        reported_at = time.monotonic()
+
+        def read_available() -> bool:
+            """Read what the pipe holds now; True once it reached its end."""
+            assert proc.stdout is not None  # noqa: S101 -- called only when capturing
+            while True:
+                try:
+                    chunk = os.read(proc.stdout.fileno(), 65536)
+                except BlockingIOError:
+                    return False
+                if not chunk:
+                    return True
+                chunks.append(chunk)
+
+        def take_interrupts() -> None:
+            nonlocal interrupts, kill_deadline
+            while signal.sigtimedwait(STOP_SIGNALS, 0) is not None:
+                interrupts += 1
+                if interrupts == 1:
+                    signal_group(pgid, signal.SIGINT)
+                elif interrupts == 2:  # noqa: PLR2004 -- the second interrupt is the kill
+                    kill_deadline = time.monotonic() + POST_KILL_DRAIN_S
+                    kill_group(pgid)
+
+        def done() -> bool:
+            nonlocal read_all, reported_at
+            take_interrupts()
+            if not read_all:
+                read_all = read_available()
+            if read_all and proc.poll() is not None and not group_alive(pgid):
+                return True
+            now = time.monotonic()
+            if kill_deadline and now >= kill_deadline:
+                raise UndrainedError(pgid, group_members(pgid))
+            if proc.returncode is not None and now - reported_at >= _LINGER_REPORT_INTERVAL_S:
+                reported_at = now
+                print(
+                    f"{label}: the lanes returned but processes they spawned are still "
+                    f"running; waiting for them before touching anything of theirs "
+                    f"(pids: {group_members(pgid) or 'unknown'})",
+                    flush=True,
+                )
+            return False
+
+        try:
+            wait_for(done, math.inf, interval=_POLL_S, on_timeout="never: the wait is unbounded")
+        finally:
+            if proc.stdout is not None:
+                proc.stdout.close()
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, caller_mask)
+    if interrupts:
+        raise KeyboardInterrupt
+    output = b"".join(chunks).decode(errors="replace")
+    # What text mode gave: universal newlines.
+    return RunResult(proc.returncode, output.replace("\r\n", "\n").replace("\r", "\n"))

@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -139,20 +140,45 @@ _SPAWNER_IGNORING_SIGINT = (
 )
 
 
-def _interrupt_waits(monkeypatch, pid_file: Path, times: int) -> list:
-    """Make the first *times* ``Popen.wait`` calls raise KeyboardInterrupt (once the pid exists)."""
-    real_wait = subprocess.Popen.wait
-    raised: list[int] = []
+def _signal_this_thread(signum: int) -> None:
+    """Signal the runner's thread, the one that blocks the signal.
 
-    def wait_then_interrupt(self, timeout=None):
-        if len(raised) < times:
-            raised.append(self.pid)
-            wait_for(pid_file.exists, 10.0, interval=0.02, on_timeout="no grandchild pid")
-            raise KeyboardInterrupt
-        return real_wait(self, timeout)
+    Not ``os.kill``: under xdist the worker has other threads (execnet's), and a
+    process-wide signal goes to a thread that does not block it, where SIGTERM's
+    default kills the worker. The gates run single-threaded, so there a ``labq
+    cancel``'s ``killpg`` stays pending for the one thread that blocks it, as here.
+    """
+    signal.pthread_kill(threading.get_ident(), signum)
 
-    monkeypatch.setattr(subprocess.Popen, "wait", wait_then_interrupt)
-    return raised
+
+def interrupt_polls(monkeypatch, pid_file: Path, *bursts: "tuple[int, ...]") -> list:
+    """Send each burst of real signals to this process at the start of one runner poll.
+
+    A poll starts where the runner looks for pending interrupts, so the signals land
+    while the runner has them blocked: exactly where a Ctrl-C or a ``labq cancel``
+    lands. Nothing is sent before the lane's pid file says its grandchild is up, and
+    one burst per poll, so two bursts are two interrupts and one burst's copies of a
+    signal are one. Returns the bursts sent.
+    """
+    real = signal.sigtimedwait
+    sent: list[tuple[int, ...]] = []
+    poll_starts = [True]
+
+    def sigtimedwait(sigset, timeout):
+        if poll_starts[0] and len(sent) < len(bursts) and pid_file.exists():
+            burst = bursts[len(sent)]
+            sent.append(burst)
+            for signum in burst:
+                _signal_this_thread(signum)
+        taken = real(sigset, timeout)
+        poll_starts[0] = taken is None  # the runner takes them all, then the poll goes on
+        return taken
+
+    monkeypatch.setattr(process_group.signal, "sigtimedwait", sigtimedwait)
+    return sent
+
+
+_CTRL_C = (signal.SIGINT,)
 
 
 def _gone(pid: int) -> bool:
@@ -194,7 +220,7 @@ def test_run_awaiting_descendants_passes_the_environment(tmp_path: Path):
 @pytest.mark.timeout(30)
 def test_the_first_interrupt_reaches_the_group_and_is_waited_out(tmp_path: Path, monkeypatch):
     pid_file = tmp_path / "grandchild.pid"
-    raised = _interrupt_waits(monkeypatch, pid_file, 1)
+    raised = interrupt_polls(monkeypatch, pid_file, _CTRL_C)
     with pytest.raises(KeyboardInterrupt):
         process_group.run_awaiting_descendants(
             [sys.executable, "-c", _SPAWNER, str(pid_file)], cwd=tmp_path
@@ -206,7 +232,7 @@ def test_the_first_interrupt_reaches_the_group_and_is_waited_out(tmp_path: Path,
 @pytest.mark.timeout(60)
 def test_a_second_interrupt_kills_a_group_that_ignores_the_first(tmp_path: Path, monkeypatch):
     pid_file = tmp_path / "grandchild.pid"
-    raised = _interrupt_waits(monkeypatch, pid_file, 2)
+    raised = interrupt_polls(monkeypatch, pid_file, _CTRL_C, _CTRL_C)
     with pytest.raises(KeyboardInterrupt):
         process_group.run_awaiting_descendants(
             [sys.executable, "-c", _SPAWNER_IGNORING_SIGINT, str(pid_file)], cwd=tmp_path
@@ -218,7 +244,7 @@ def test_a_second_interrupt_kills_a_group_that_ignores_the_first(tmp_path: Path,
 @pytest.mark.timeout(60)
 def test_a_group_that_outlives_the_kill_budget_is_undrained(tmp_path: Path, monkeypatch):
     pid_file = tmp_path / "grandchild.pid"
-    _interrupt_waits(monkeypatch, pid_file, 2)
+    interrupt_polls(monkeypatch, pid_file, _CTRL_C, _CTRL_C)
     monkeypatch.setattr(process_group, "POST_KILL_DRAIN_S", 0.3)
     monkeypatch.setattr(process_group, "group_alive", lambda pgid: True)  # it never empties
     monkeypatch.setattr(process_group, "group_members", lambda pgid: [4242])
@@ -242,7 +268,7 @@ def test_a_member_we_may_not_signal_is_the_undrained_verdict(tmp_path: Path, mon
     runner's Popen is dropped unreaped: the ResourceWarning that follows is the point.
     """
     pid_file = tmp_path / "grandchild.pid"
-    _interrupt_waits(monkeypatch, pid_file, 2)
+    interrupt_polls(monkeypatch, pid_file, _CTRL_C, _CTRL_C)
     real_killpg = os.killpg
 
     def killpg(pgid: int, sig: int) -> None:
@@ -266,24 +292,57 @@ def test_a_member_we_may_not_signal_is_the_undrained_verdict(tmp_path: Path, mon
 def test_more_interrupts_during_the_kill_drain_are_waited_out(tmp_path: Path, monkeypatch):
     """A third Ctrl-C does not escape as KeyboardInterrupt: the drain holds to its deadline."""
     pid_file = tmp_path / "grandchild.pid"
-    _interrupt_waits(monkeypatch, pid_file, 2)
+    sent = interrupt_polls(monkeypatch, pid_file, _CTRL_C, _CTRL_C, _CTRL_C)
     monkeypatch.setattr(process_group, "POST_KILL_DRAIN_S", 0.5)
-    polls: list[int] = []
-
-    def alive_then_interrupt(pgid: int) -> bool:
-        polls.append(pgid)
-        if len(polls) == 1:
-            raise KeyboardInterrupt
-        return True  # it never empties
-
-    monkeypatch.setattr(process_group, "group_alive", alive_then_interrupt)
+    monkeypatch.setattr(process_group, "group_alive", lambda pgid: True)  # it never empties
     monkeypatch.setattr(process_group, "group_members", lambda pgid: [4242])
     with pytest.raises(process_group.UndrainedError, match="pids 4242"):
         process_group.run_awaiting_descendants(
             [sys.executable, "-c", _SPAWNER_IGNORING_SIGINT, str(pid_file)], cwd=tmp_path
         )
-    assert len(polls) > 1, "the drain went on after the interrupt"
+    assert len(sent) == 3, "the third interrupt came during the drain"
     assert _gone(int(pid_file.read_text()))
+
+
+@pytest.mark.timeout(30)
+def test_the_two_sigterms_of_one_cancel_are_one_interrupt(tmp_path: Path, monkeypatch):
+    """``labq cancel`` signals the gate twice in a row (its killpg, and ``uv run``'s forward).
+
+    One cancel is one interrupt: the lanes get SIGINT and their teardown, never the kill
+    a second interrupt means. Before #1955 the second copy landed inside the relay of the
+    first and left the lane running, or inside ``Popen.wait`` and hung the gate for good.
+    """
+    pid_file = tmp_path / "grandchild.pid"
+    interrupt_polls(monkeypatch, pid_file, (signal.SIGTERM, signal.SIGTERM))
+    sent_to_group: list[int] = []
+    real_killpg = os.killpg
+
+    def killpg(pgid: int, sig: int) -> None:
+        if sig:  # 0 is the liveness probe, not a signal
+            sent_to_group.append(sig)
+        real_killpg(pgid, sig)
+
+    monkeypatch.setattr(process_group.os, "killpg", killpg)
+    with pytest.raises(KeyboardInterrupt):
+        process_group.run_awaiting_descendants(
+            [sys.executable, "-c", _SPAWNER, str(pid_file)], cwd=tmp_path
+        )
+    assert sent_to_group == [signal.SIGINT]
+    assert _gone(int(pid_file.read_text()))
+
+
+def test_the_lane_starts_with_the_callers_signal_mask(tmp_path: Path):
+    """The runner blocks the interrupts for itself only: a lane must still feel its Ctrl-C."""
+    result = process_group.run_awaiting_descendants(
+        ["grep", "^SigBlk:", "/proc/self/status"], cwd=tmp_path, capture=True
+    )
+    caller = next(
+        line
+        for line in Path("/proc/self/status").read_text().splitlines()
+        if line.startswith("SigBlk:")
+    )
+    assert result.output == caller + "\n"
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, []) == set(), "the caller's mask is back"
 
 
 _SPAWNER_THEN_EXIT = (
@@ -298,26 +357,27 @@ def test_an_interrupt_during_the_lingering_wait_is_relayed_too(tmp_path: Path, m
     """The direct child is gone, its descendants alive, the runner polling the group: a
     Ctrl-C there reaches the group as well, and the runner still waits it out.
 
-    Injected on the first poll of the post-child wait: the spawner ``os._exit``s right after
-    recording its grandchild's pid. A relay that wrapped only the child's own wait would
-    propagate here with the grandchild alive.
+    Sent once the direct child is reaped: the spawner ``os._exit``s right after recording
+    its grandchild's pid. A relay that wrapped only the child's own wait would return here
+    with the grandchild alive.
     """
     pid_file = tmp_path / "grandchild.pid"
-    real_sleep = process_group.time.sleep
-    raised: list[bool] = []
+    real_poll = subprocess.Popen.poll
+    reaped: list[bool] = []
 
-    def sleep_then_interrupt(seconds: float) -> None:
-        if not raised:
-            raised.append(True)
-            raise KeyboardInterrupt
-        real_sleep(seconds)
+    def poll(self):
+        status = real_poll(self)
+        if status is not None and not reaped:
+            reaped.append(True)
+            _signal_this_thread(signal.SIGINT)  # blocked: taken at the next poll
+        return status
 
-    monkeypatch.setattr(process_group.time, "sleep", sleep_then_interrupt)  # the group poll
+    monkeypatch.setattr(subprocess.Popen, "poll", poll)
     with pytest.raises(KeyboardInterrupt):
         process_group.run_awaiting_descendants(
             [sys.executable, "-c", _SPAWNER_THEN_EXIT, str(pid_file)], cwd=tmp_path
         )
-    assert raised, "the interrupt was never injected: the wait loop did not poll"
+    assert reaped, "the interrupt was never sent: the runner did not poll after the child"
     assert _gone(int(pid_file.read_text()))
 
 
