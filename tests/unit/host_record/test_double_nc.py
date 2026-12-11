@@ -183,4 +183,4 @@ async def test_the_concurrent_recipe_calls_put_once_with_both_files(monkeypatch,
     monkeypatch.setattr(calls_concurrent, "login_of", lambda _scenario: None)
     monkeypatch.setattr(calls_concurrent, "current_world", lambda: build_world("base"))
     await _two_files(_Host(), _Scenario(), None)  # type: ignore[arg-type]
-    assert seen == [(list(NAMES), Path("/tmp"), {"concurrent": True})]
+    assert seen == [(list(NAMES), Path("/tmp"), {"concurrency": True})]

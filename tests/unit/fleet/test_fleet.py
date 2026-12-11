@@ -352,7 +352,7 @@ class TestDoForAllHosts:
     @pytest.mark.asyncio
     async def test_serial_calls_all(self, three_hosts):
         """Serial mode calls method on every host and returns a dict keyed by ID."""
-        result = await do_for_all_hosts(_echo_id, concurrent=False)
+        result = await do_for_all_hosts(_echo_id, concurrency=False)
         assert set(result.keys()) == {"test1", "test2", "test3"}
         for host_id, value in result.items():
             assert value == host_id
@@ -360,7 +360,7 @@ class TestDoForAllHosts:
     @pytest.mark.asyncio
     async def test_concurrent_calls_all(self, three_hosts):
         """Concurrent mode returns the same results as serial."""
-        result = await do_for_all_hosts(_echo_id, concurrent=True)
+        result = await do_for_all_hosts(_echo_id, concurrency=True)
         assert set(result.keys()) == {"test1", "test2", "test3"}
         for host_id, value in result.items():
             assert value == host_id
@@ -375,7 +375,7 @@ class TestDoForAllHosts:
     @pytest.mark.asyncio
     async def test_serial_exception_captured(self, three_hosts):
         """In serial mode, a per-host exception is stored in the result."""
-        result = await do_for_all_hosts(_raise_for_test2, concurrent=False)
+        result = await do_for_all_hosts(_raise_for_test2, concurrency=False)
         assert isinstance(result["test2"], RuntimeError)
         assert result["test1"] == "test1"
         assert result["test3"] == "test3"
@@ -383,7 +383,7 @@ class TestDoForAllHosts:
     @pytest.mark.asyncio
     async def test_concurrent_exception_captured(self, three_hosts):
         """In concurrent mode, a per-host exception is stored in the result."""
-        result = await do_for_all_hosts(_raise_for_test2, concurrent=True)
+        result = await do_for_all_hosts(_raise_for_test2, concurrency=True)
         assert isinstance(result["test2"], RuntimeError)
         assert result["test1"] == "test1"
         assert result["test3"] == "test3"
@@ -398,7 +398,7 @@ class TestDoForAllHosts:
         result = await do_for_all_hosts(
             _method,
             "uname -a",
-            concurrent=False,
+            concurrency=False,
             timeout=5.0,
         )
         for host_id, value in result.items():
@@ -417,7 +417,7 @@ class TestRunOnAllHosts:
             new_callable=AsyncMock,
             return_value=expected,
         ):
-            result = await run_on_all_hosts("ls", concurrent=False)
+            result = await run_on_all_hosts("ls", concurrency=False)
 
         assert set(result.keys()) == {"test1", "test2", "test3"}
         for value in result.values():
@@ -434,7 +434,7 @@ class TestRunOnAllHosts:
             new_callable=AsyncMock,
             return_value=expected,
         ):
-            result = await run_on_all_hosts("ls", concurrent=True)
+            result = await run_on_all_hosts("ls", concurrency=True)
 
         assert set(result.keys()) == {"test1", "test2", "test3"}
         for value in result.values():
@@ -454,7 +454,7 @@ class TestRunOnAllHosts:
             result = await run_on_all_hosts(
                 "ls",
                 pattern=re.compile(r"test3.*"),
-                concurrent=False,
+                concurrency=False,
             )
 
         assert set(result.keys()) == {"test3"}

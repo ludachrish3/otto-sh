@@ -676,17 +676,20 @@ class Results(Result, Sequence[CommandResult]):
 
         An exception from any await propagates once every other await has
         been cancelled and has finished, so none is left running
-        (``otto.cancel_safe.gather_cancelling``).
+        (``otto.cancel_safe.gather_cancelling``). The awaits go through
+        ``otto.fan_out.fan_out``: in a run with concurrency off
+        (``--no-concurrency``) they are awaited one after another, in
+        argument order, and one that raises leaves the later ones unstarted.
 
         Raises:
             TypeError: an argument is not awaitable (nothing is started), or an
                 await gave something other than a ``CommandResult`` or a
                 ``Results``.
         """
-        from otto.cancel_safe import gather_cancelling  # asyncio stays off this module's import
+        from otto.fan_out import fan_out  # asyncio stays off this module's import
 
         entries: list[CommandResult] = []
-        for given in await gather_cancelling(awaitables):
+        for given in await fan_out(awaitables, recancel=True):
             if isinstance(given, Results):
                 entries.extend(given)
             elif isinstance(given, CommandResult):

@@ -113,7 +113,7 @@ async def test_a_refused_get_closes_its_data_socket(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         refused = await backend.run_get(
-            [directory, missing], dest, progress_factory=_progress(show_progress), concurrent=False
+            [directory, missing], dest, progress_factory=_progress(show_progress), concurrency=False
         )
         _collect()
         landed = await backend.run_get([present], dest, progress_factory=_progress(show_progress))

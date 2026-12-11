@@ -125,7 +125,25 @@ class RunPolicy:
     """Seconds a graceful teardown may take before it is abandoned.
 
     Preparation fills it from ``OTTO_TEARDOWN_DEADLINE`` once discovery has
-    run; with no policy installed, readers see this default.
+    with no policy installed, readers see this default.
+    """
+    concurrency: bool = True
+    """Whether a fan-out runs its branches at once (``--concurrency/--no-concurrency``).
+
+    ``False`` awaits every fan-out's branches one after another. Read only by
+    ``otto.fan_out``, through :meth:`settled_concurrency`; a per-call
+    ``concurrency=`` that is not ``None`` wins over it. Preparation fills it
+    from the flag, else ``OTTO_CONCURRENCY``; with no policy installed,
+    readers see this default.
+    """
+    concurrency_pending: "Callable[[], bool | None] | None" = field(
+        default=None, repr=False, compare=False
+    )
+    """A statement of :attr:`concurrency` not yet asked for: the user settings' key.
+
+    Preparation leaves it here when neither the flag nor ``OTTO_CONCURRENCY``
+    decided, so that a command which never fans out never opens the user
+    settings file. :meth:`settled_concurrency` asks it once.
     """
     coverage: CoverageCollection = field(
         default_factory=CoverageCollection, init=False, repr=False, compare=False
@@ -134,6 +152,20 @@ class RunPolicy:
 
     def __post_init__(self) -> None:
         check_variant(self.variant)
+
+    def settled_concurrency(self) -> bool:
+        """Return :attr:`concurrency`, first asking :attr:`concurrency_pending` if it is set.
+
+        The pending statement is asked once and then dropped, and its answer
+        (when it states one) is written to :attr:`concurrency`.
+        """
+        pending = self.concurrency_pending
+        if pending is not None:
+            self.concurrency_pending = None
+            stated = pending()
+            if stated is not None:
+                self.concurrency = stated
+        return self.concurrency
 
 
 class HostResolver(Protocol):

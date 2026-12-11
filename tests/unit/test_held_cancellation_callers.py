@@ -82,7 +82,7 @@ async def _nc_get_cancelled(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
     # cancellation whatever the per-file coroutine raised, which would hide
     # the site; sequentially, a per-file Exception becomes that file's entry.
     task = asyncio.ensure_future(
-        ft._get_files_nc_tunneled([Path("/remote/data.bin")], dst, concurrent=False)
+        ft._get_files_nc_tunneled([Path("/remote/data.bin")], dst, concurrency=False)
     )
     return await _cancel_once(task, listening)
 
@@ -109,7 +109,7 @@ async def _nc_put_cancelled(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
     monkeypatch.setattr(transfer_mod, "_connect_with_retry", parked_connect)
     monkeypatch.setattr(NcFileTransfer, "_wait_for_remote_listener", AsyncMock(return_value=None))
     monkeypatch.setattr(NcFileTransfer, "_cancel_and_reap", _failing_nc_reap())
-    task = asyncio.ensure_future(ft._put_files_nc([src], tmp_path / "dst", concurrent=False))
+    task = asyncio.ensure_future(ft._put_files_nc([src], tmp_path / "dst", concurrency=False))
     return await _cancel_once(task, connecting)
 
 

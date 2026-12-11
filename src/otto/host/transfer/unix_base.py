@@ -10,7 +10,6 @@ the ``"ftp"`` kind's backend,
 :meth:`prepare` when they need a real probe.
 """
 
-import asyncio
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -95,4 +94,6 @@ class UnixFileTransfer(BaseFileTransfer):
         tasks: list[Coroutine[Any, Any, Any]] = [self.prepare()]
         if self._connections.term == "telnet":
             tasks.extend(self._exec_cmd("true") for _ in range(max(file_count, 1)))
-        await asyncio.gather(*tasks, return_exceptions=True)
+        from ...fan_out import fan_out  # at the call: only a run that fans out loads it
+
+        await fan_out(tasks, return_exceptions=True)

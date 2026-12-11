@@ -304,6 +304,9 @@ UNIT_TREES = {
     # login's remote terminal size
     "_terminal": ["tests/unit", "tests/e2e/console", "tests/e2e/host/test_interact_e2e.py"],
     "result": ["tests/unit"],
+    # the one helper every fan-out awaits through (hosts, transfers, waves, checks,
+    # tunnels, the collector's tick, Results.gather)
+    "fan_out": ["tests/unit"],
     "errors": ["tests/unit"],
     "filesystem": ["tests/unit"],
     "instructions": ["tests/unit"],

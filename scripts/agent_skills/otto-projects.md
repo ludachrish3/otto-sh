@@ -133,11 +133,11 @@ project is inactive for the loaded lab and offers `-l <a matching lab>` or
 `-I <project>`. Fix the pattern or pick a matching lab.
 
 <!-- skill:fact user-settings -->
-<!-- skill:derived docs/configuration/settings.md#user-level-settings sha=99ab36724859 -->
+<!-- skill:derived docs/configuration/settings.md#user-level-settings sha=13bfe4e7f0fc -->
 What belongs to the person or the machine, not the project, goes in the user-level
-`~/.otto/settings.toml` (`[inventory]`, `[creds]`, `[cache]`, and `[[lab.sources]]`
-entries, each with a unique `name`). A project uses such a lab source with an entry
-holding only `key = "<name>"`:
+`~/.otto/settings.toml` (`[inventory]`, `[creds]`, `[cache]`, the top-level
+`concurrency` key, and `[[lab.sources]]` entries, each with a unique `name`). A
+project uses such a lab source with an entry holding only `key = "<name>"`:
 
 ```toml
 [[lab.sources]]

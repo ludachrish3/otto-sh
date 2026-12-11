@@ -3444,7 +3444,7 @@ class TestRecursiveTransfer:
 
         # `_transfer_for(None)` answers the CACHED `_file_transfer` built at
         # init, so the per-level puts are observed on that object directly.
-        async def put_files(*, src_files, dest_dir, show_progress, mode, concurrent=True):
+        async def put_files(*, src_files, dest_dir, show_progress, mode, concurrency=True):
             files = src_files
             puts.append((list(files), dest_dir))
             return Result(
@@ -3519,7 +3519,7 @@ class TestRecursiveTransfer:
         monkeypatch.setattr(host, "_walk_remote", fake_walk)
         gets: list[tuple[list[Path], Path]] = []
 
-        async def get_files(*, src_files, dest_dir, show_progress, concurrent=True):
+        async def get_files(*, src_files, dest_dir, show_progress, concurrency=True):
             files = src_files
             gets.append((list(files), dest_dir))
             return Result(
@@ -3562,7 +3562,7 @@ class TestRecursiveTransfer:
 
         monkeypatch.setattr(host, "_mkdir_all", fake_mkdir_all)
 
-        async def put_files(*, src_files, dest_dir, show_progress, mode, concurrent=True):
+        async def put_files(*, src_files, dest_dir, show_progress, mode, concurrency=True):
             files = src_files
             return Result(
                 status=Status.Success,
@@ -3577,7 +3577,7 @@ class TestRecursiveTransfer:
 
 
 class TestConcurrentPassThrough:
-    """``concurrent`` reaches the transfer backend, which is the only place it means anything."""
+    """``concurrency`` reaches the transfer backend, which is the only place it means anything."""
 
     @pytest.mark.asyncio
     async def test_put_passes_concurrent_to_the_backend(
@@ -3587,9 +3587,9 @@ class TestConcurrentPassThrough:
         src.write_text("a")
         seen: dict[str, object] = {}
 
-        async def put_files(*, src_files, dest_dir, show_progress, mode, concurrent):
+        async def put_files(*, src_files, dest_dir, show_progress, mode, concurrency):
             files = src_files
-            seen["concurrent"] = concurrent
+            seen["concurrency"] = concurrency
             return Result(
                 status=Status.Success,
                 value={f: Result(status=Status.Success, value=dest_dir / f.name) for f in files},
@@ -3597,9 +3597,9 @@ class TestConcurrentPassThrough:
 
         monkeypatch.setattr(host._file_transfer, "put_files", put_files)
 
-        await host.put([src], Path("/opt"), concurrent=False)
+        await host.put([src], Path("/opt"), concurrency=False)
 
-        assert seen["concurrent"] is False
+        assert seen["concurrency"] is False
 
     @pytest.mark.asyncio
     async def test_get_passes_concurrent_to_the_backend(
@@ -3607,9 +3607,9 @@ class TestConcurrentPassThrough:
     ):
         seen: dict[str, object] = {}
 
-        async def get_files(*, src_files, dest_dir, show_progress, concurrent):
+        async def get_files(*, src_files, dest_dir, show_progress, concurrency):
             files = src_files
-            seen["concurrent"] = concurrent
+            seen["concurrency"] = concurrency
             return Result(
                 status=Status.Success,
                 value={f: Result(status=Status.Success, value=dest_dir / f.name) for f in files},
@@ -3617,9 +3617,9 @@ class TestConcurrentPassThrough:
 
         monkeypatch.setattr(host._file_transfer, "get_files", get_files)
 
-        await host.get([Path("/remote/a.txt")], tmp_path, concurrent=False)
+        await host.get([Path("/remote/a.txt")], tmp_path, concurrency=False)
 
-        assert seen["concurrent"] is False
+        assert seen["concurrency"] is False
 
 
 @pytest.mark.asyncio

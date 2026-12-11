@@ -583,7 +583,7 @@ async def put(
     user: str,
     mode: "int | str | None",
     show_progress: bool,
-    concurrent: bool,
+    concurrency: bool,
 ) -> Result:
     """Upload *files* as the login, then land them in *dest_dir* as *user*, elevated.
 
@@ -604,7 +604,7 @@ async def put(
     try:
         await _make_root_dir(host, how, root_dir, inbox_owner=login_uid)
         staged = await host.put(
-            sending, root_dir / _INBOX, show_progress=show_progress, concurrent=concurrent
+            sending, root_dir / _INBOX, show_progress=show_progress, concurrency=concurrency
         )
         entries = staged.value if isinstance(staged.value, dict) else {}
         for f in sending:
@@ -785,7 +785,7 @@ async def get(
     user: str,
     who: Account,
     show_progress: bool,
-    concurrent: bool,
+    concurrency: bool,
 ) -> Result:
     """Copy *files* (absolute) as *user* into root's directory, hand them to the login, fetch them.
 
@@ -846,7 +846,7 @@ async def get(
                 staged = []
         if staged:
             fetched = await host.get(
-                staged, dest_dir, show_progress=show_progress, concurrent=concurrent
+                staged, dest_dir, show_progress=show_progress, concurrency=concurrency
             )
             by_copy = fetched.value if isinstance(fetched.value, dict) else {}
             fallback = Result(status=fetched.status, msg=fetched.msg)

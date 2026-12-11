@@ -265,12 +265,15 @@ def resolve_concurrency_limit(configured: int | None, *, derived: int, option: s
     Refused at construction, by name, when *configured* is below one -- a zero
     would otherwise park every transfer on that host forever with nothing to
     point at.
+
+    The run's concurrency setting is not read here: a backend is built with
+    its host, for commands that transfer nothing too. Each call's own
+    ``concurrency`` decides how much of the limit it may use
+    (:meth:`BaseFileTransfer.in_flight_limit`).
     """
-    if configured is None:
-        return derived
-    if configured < 1:
+    if configured is not None and configured < 1:
         raise ValueError(f"{option} must be at least 1, got {configured}")
-    return configured
+    return derived if configured is None else configured
 
 
 DEFAULT_SESSION_TRANSFER_LIMIT = derive_concurrency_limit(1, sharing_objects=2)
@@ -340,7 +343,7 @@ class BaseFileTransfer(ABC):
     the ``"tftp"`` kind), and any
     future ones) implement two abstract methods —
     ``run_put`` and ``run_get`` — both of which receive a
-    :data:`TransferProgressFactory` and a keyword-only ``concurrent``,
+    :data:`TransferProgressFactory` and a keyword-only ``concurrency``,
     and are responsible for invoking the factory
     at least once per source file, terminating with
     ``bytes_done == bytes_total`` to mark completion.
@@ -410,17 +413,27 @@ class BaseFileTransfer(ABC):
         """How many files this backend may have in flight at once (``>= 1``).
 
         The base answers one: a backend with no fan-out story (shell, console,
-        ftp, the local copy) inherits it, and ``concurrent=True`` is then a
+        ftp, the local copy) inherits it, and ``concurrency=True`` is then a
         documented no-op. scp, sftp and nc override it from their options.
         """
         return 1
+
+    def in_flight_limit(self, *, concurrency: bool) -> int:
+        """How many of one call's files may be in flight: one when the call is not concurrent.
+
+        :attr:`concurrency_limit` when it is. *concurrency* is the call's own
+        answer, settled once where the call came in (``put``/``get``,
+        :meth:`put_files`/:meth:`get_files`); the run's setting is not read
+        again here, so the two cannot disagree.
+        """
+        return self.concurrency_limit if concurrency else 1
 
     async def dispatch_per_file(
         self,
         src_files: list[Path],
         *,
         transfer_one: Callable[[Path], Coroutine[Any, Any, Result]],
-        concurrent: bool,
+        concurrency: bool,
     ) -> dict[Path, Result]:
         """Run *transfer_one* per source, keyed by source exactly as passed.
 
@@ -431,8 +444,11 @@ class BaseFileTransfer(ABC):
         The instance semaphore (sized from :attr:`concurrency_limit`) is
         acquired around EVERY file in BOTH modes, so overlapping calls on one
         object -- the levels of a tree, a caller's own ``gather`` of one-file
-        puts -- share one budget. ``concurrent=True`` gathers the files;
-        ``concurrent=False`` awaits them in order. Every file is attempted: an
+        puts -- share one budget. A file of a call that is not concurrent
+        also holds the object's one turn, so such calls never overlap each
+        other (:meth:`in_flight_limit`). The files go through
+        ``otto.fan_out.fan_out``: ``concurrency=True`` runs them together,
+        ``concurrency=False`` awaits them in order. Every file is attempted: an
         ``Exception`` from *transfer_one* folds into THAT file's ``Error``
         entry and its siblings run.
 
@@ -440,7 +456,7 @@ class BaseFileTransfer(ABC):
         same per-file wrapper, which catches ``Exception`` only, so a
         ``CancelledError`` -- the caller's, or one a per-file coroutine raises
         itself -- comes straight out of this call and no Result is fabricated
-        for it. That is why the gather runs WITHOUT ``return_exceptions``:
+        for it. That is why the fan-out runs WITHOUT ``return_exceptions``:
         with it, a cancelled child would come back as a value to be written
         into the mapping as an ``Error`` with an empty diagnostic. In the
         concurrent arm, a raise cancels and drains the siblings before
@@ -455,9 +471,18 @@ class BaseFileTransfer(ABC):
         separate ``asyncio.run`` calls.
         """
         semaphore = self._semaphore.get()
+        turn = self._one_at_a_time.get()
 
         async def _bounded(src: Path) -> Result:
-            async with semaphore:
+            if concurrency:
+                async with semaphore:
+                    return await transfer_one(src)
+            # One at a time across the whole object, not only inside this call:
+            # the files of every call that is not concurrent take turns, so a
+            # caller's own overlapping transfers in a run without concurrency
+            # do too. The turn is taken before the permit, always in that
+            # order, and a concurrent call takes only the permit.
+            async with turn, semaphore:
                 return await transfer_one(src)
 
         async def _attempted(src: Path) -> Result:
@@ -466,25 +491,9 @@ class BaseFileTransfer(ABC):
             except Exception as exc:  # noqa: BLE001 — any per-file failure is that file's entry
                 return Result(status=Status.Error, msg=f"{src}: {exc}")
 
-        if not concurrent:
-            per_file: dict[Path, Result] = {}
-            for src in src_files:
-                per_file[src] = await _attempted(src)
-            return per_file
-        tasks = [asyncio.ensure_future(_attempted(src)) for src in src_files]
-        try:
-            gathered = await asyncio.gather(*tasks)
-        except BaseException:
-            # A raise (a caller cancellation, or a per-file coroutine's own
-            # CancelledError) must not leave the other files' tasks running
-            # detached, each still holding a semaphore permit — cancel every
-            # task, then drain (`return_exceptions=True`) so each one's own
-            # CancelledError is collected here rather than surfacing later as
-            # an unretrieved task exception.
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            raise
+        from ...fan_out import fan_out  # at the call: only a run that fans out loads it
+
+        gathered = await fan_out((_attempted(src) for src in src_files), concurrency=concurrency)
         return dict(zip(src_files, gathered, strict=True))
 
     @classmethod
@@ -515,6 +524,9 @@ class BaseFileTransfer(ABC):
         self._semaphore: PerLoop[asyncio.Semaphore] = PerLoop(
             lambda: asyncio.Semaphore(self.concurrency_limit)
         )
+        # Held around each file of a call that is not concurrent (see
+        # dispatch_per_file): what makes "one at a time" hold across calls.
+        self._one_at_a_time: PerLoop[asyncio.Lock] = PerLoop(asyncio.Lock)
 
     async def put_files(
         self,
@@ -523,7 +535,7 @@ class BaseFileTransfer(ABC):
         dest_dir: Path,
         show_progress: bool = True,
         mode: int | str | None = None,
-        concurrent: bool = True,
+        concurrency: "bool | None" = None,
     ) -> Result:
         """Upload *src_files* to *dest_dir*, validating filenames and driving progress display.
 
@@ -539,16 +551,21 @@ class BaseFileTransfer(ABC):
         (``"755"``, ``"0755"``, ``"0o755"``). ``None`` leaves whatever
         permissions the backend's own defaults produce.
 
-        *concurrent* decides how many files may be in flight at once: up to
+        *concurrency* decides how many files may be in flight at once: up to
         :attr:`concurrency_limit` when ``True``, exactly one when ``False``.
-        Every file is attempted in both modes.
+        ``None`` (the default) follows the run's ``concurrency`` setting
+        (``--concurrency/--no-concurrency``). Every file is attempted in
+        both modes. The backend's ``run_put``/``run_get`` always receive the
+        resolved ``bool``.
 
         Returns the aggregate :class:`~otto.result.Result` whose ``value`` maps
         each source path (exactly as passed) to its per-file
         :class:`~otto.result.Result`.
         """
+        from ...fan_out import resolve_concurrency  # at the call: only a run that fans out loads it
         from .progress import _acquire_shared_progress, make_rich_progress_factory
 
+        concurrency = resolve_concurrency(concurrency)
         mode_check = parse_file_mode(value=mode)
         if not mode_check.is_ok:
             return aggregate_transfer(
@@ -585,7 +602,7 @@ class BaseFileTransfer(ABC):
             )
         if not show_progress:
             per_file = await self.run_put(
-                src_files, dest_dir, progress_factory=None, concurrent=concurrent
+                src_files, dest_dir, progress_factory=None, concurrency=concurrency
             )
         else:
             async with _acquire_shared_progress() as progress:
@@ -595,7 +612,7 @@ class BaseFileTransfer(ABC):
                     progress_factory=make_rich_progress_factory(
                         progress=progress, host_name=self._name
                     ),
-                    concurrent=concurrent,
+                    concurrency=concurrency,
                 )
         return aggregate_transfer(per_file=await self._finish_put(per_file, resolved_mode))
 
@@ -605,23 +622,28 @@ class BaseFileTransfer(ABC):
         src_files: list[Path],
         dest_dir: Path,
         show_progress: bool = True,
-        concurrent: bool = True,
+        concurrency: "bool | None" = None,
     ) -> Result:
         """Download *src_files* into *dest_dir*, validating filenames and driving progress display.
 
         Same validation and shared-progress contract as :meth:`put_files`,
         but delegates to the concrete backend's ``run_get`` implementation.
 
-        *concurrent* decides how many files may be in flight at once: up to
+        *concurrency* decides how many files may be in flight at once: up to
         :attr:`concurrency_limit` when ``True``, exactly one when ``False``.
-        Every file is attempted in both modes.
+        ``None`` (the default) follows the run's ``concurrency`` setting
+        (``--concurrency/--no-concurrency``). Every file is attempted in
+        both modes. The backend's ``run_put``/``run_get`` always receive the
+        resolved ``bool``.
 
         Returns the aggregate :class:`~otto.result.Result` whose ``value`` maps
         each source path (exactly as passed) to its per-file
         :class:`~otto.result.Result`.
         """
+        from ...fan_out import resolve_concurrency  # at the call: only a run that fans out loads it
         from .progress import _acquire_shared_progress, make_rich_progress_factory
 
+        concurrency = resolve_concurrency(concurrency)
         name_check = validate_filename_lengths(
             files=src_files,
             limit=self._max_filename_len,
@@ -636,7 +658,7 @@ class BaseFileTransfer(ABC):
         if not show_progress:
             return aggregate_transfer(
                 per_file=await self.run_get(
-                    src_files, dest_dir, progress_factory=None, concurrent=concurrent
+                    src_files, dest_dir, progress_factory=None, concurrency=concurrency
                 )
             )
         async with _acquire_shared_progress() as progress:
@@ -647,7 +669,7 @@ class BaseFileTransfer(ABC):
                     progress_factory=make_rich_progress_factory(
                         progress=progress, host_name=self._name
                     ),
-                    concurrent=concurrent,
+                    concurrency=concurrency,
                 )
             )
 
@@ -710,7 +732,7 @@ class BaseFileTransfer(ABC):
         dest_dir: Path,
         *,
         progress_factory: "TransferProgressFactory | None",
-        concurrent: bool,
+        concurrency: bool,
     ) -> dict[Path, Result]:
         """Move *src_files* into *dest_dir*: this backend's half of a put.
 
@@ -723,7 +745,7 @@ class BaseFileTransfer(ABC):
         on success or a per-file ``msg`` on failure -- every file is attempted
         whatever its siblings do; hand the per-file coroutine to
         :meth:`~otto.host.transfer.BaseFileTransfer.dispatch_per_file`, which
-        honours *concurrent* and the instance's
+        honours *concurrency* and the instance's
         :attr:`~otto.host.transfer.BaseFileTransfer.concurrency_limit`.
 
         For each src file the implementation must call
@@ -741,7 +763,7 @@ class BaseFileTransfer(ABC):
         dest_dir: Path,
         *,
         progress_factory: "TransferProgressFactory | None",
-        concurrent: bool,
+        concurrency: bool,
     ) -> dict[Path, Result]:
         """Move *src_files* from the host into *dest_dir*: this backend's half of a get.
 

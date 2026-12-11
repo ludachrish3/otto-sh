@@ -111,7 +111,7 @@ class TestBaseFileTransferIsAbstract:
     """``BaseFileTransfer`` makes progress reporting a structural requirement
     of every transfer backend: ``run_put`` and ``run_get`` are both
     ``@abstractmethod`` and receive a ``TransferProgressFactory`` and a
-    keyword-only ``concurrent``. A new
+    keyword-only ``concurrency``. A new
     backend cannot be instantiated without implementing both — the type
     system, not a runtime test, is the first line of defense."""
 
@@ -124,7 +124,7 @@ class TestBaseFileTransferIsAbstract:
 
     def test_missing_run_get_raises_type_error(self):
         class OnlyPut(BaseFileTransfer):
-            async def run_put(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+            async def run_put(self, src_files, dest_dir, progress_factory, *, concurrency=True):
                 return Status.Success, ""
 
         with pytest.raises(TypeError, match="run_get"):
@@ -132,7 +132,7 @@ class TestBaseFileTransferIsAbstract:
 
     def test_missing_run_put_raises_type_error(self):
         class OnlyGet(BaseFileTransfer):
-            async def run_get(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+            async def run_get(self, src_files, dest_dir, progress_factory, *, concurrency=True):
                 return Status.Success, ""
 
         with pytest.raises(TypeError, match="run_put"):
@@ -140,10 +140,10 @@ class TestBaseFileTransferIsAbstract:
 
     def test_both_hooks_present_instantiates(self):
         class Concrete(BaseFileTransfer):
-            async def run_put(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+            async def run_put(self, src_files, dest_dir, progress_factory, *, concurrency=True):
                 return Status.Success, ""
 
-            async def run_get(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+            async def run_get(self, src_files, dest_dir, progress_factory, *, concurrency=True):
                 return Status.Success, ""
 
         # No exception — both abstract methods supplied.
@@ -159,13 +159,13 @@ class TestBaseFileTransferProgressWiring:
         captured: dict[str, object] = {}
 
         class Spy(BaseFileTransfer):
-            async def run_put(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+            async def run_put(self, src_files, dest_dir, progress_factory, *, concurrency=True):
                 captured["put_factory"] = progress_factory
                 return {
                     s: Result(status=Status.Success, value=dest_dir / s.name) for s in src_files
                 }
 
-            async def run_get(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+            async def run_get(self, src_files, dest_dir, progress_factory, *, concurrency=True):
                 captured["get_factory"] = progress_factory
                 return {
                     s: Result(status=Status.Success, value=dest_dir / s.name) for s in src_files

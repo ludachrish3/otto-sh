@@ -183,7 +183,7 @@ async def test_do_for_all_hosts_serial_captures_exceptions():
             raise RuntimeError("boom")
         return "ok"
 
-    results = await ctx.do_for_all_hosts(flaky, concurrent=False)
+    results = await ctx.do_for_all_hosts(flaky, concurrency=False)
     assert isinstance(results[ids[0]], RuntimeError)
     assert results[ids[1]] == "ok"
 

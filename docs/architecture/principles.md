@@ -123,6 +123,28 @@ uses `exec`/`gather` with per-host error isolation. Strategy objects
 session or host *holds*, keeping them unit-testable without live hardware.
 ({doc}`subsystems/hosts`)
 
+## Fan-out goes through one helper
+
+A *fan-out* is a set of independent awaits otto could run in any order: one
+call per host, one transfer per file, one dial per port. Every one of them
+awaits through `otto.fan_out.fan_out`, the only reader of the run's
+`concurrency` setting ({doc}`../cli/concurrency`): on, the branches run under
+`asyncio.gather`; off, each is awaited before the next starts. No site reads
+the setting or picks between the two itself, so the switch reaches every
+fan-out or none. A per-call `concurrency=` is `bool | None`: `None` follows
+the run, an explicit value wins.
+
+Tasks that run *alongside* their caller are not fan-out and stay concurrent:
+a session's reader, a monitor loop, a tick's sleep, a progress display, a
+join of tasks already cancelled. So does cleanup, which closes a run's hosts
+together under the one teardown deadline. Each such `asyncio.gather` is named,
+with its reason, in `tests/unit/test_fan_out_sites.py`, which fails on a new
+one that is neither named there nor moved onto the helper.
+
+Time limits are per branch (a command's timeout, a dial's timeout) and are
+never scaled by the mode. A limit over a whole fan-out is sized for its
+branches run one after another.
+
 ## Speak existing conventions
 
 Where an established tool has trained users, otto follows: exit codes are

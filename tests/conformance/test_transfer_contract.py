@@ -386,11 +386,11 @@ async def test_put_get_batch_lands_every_file_in_both_modes(
     batch past the cap on every cell rather than on the ones whose cap happens
     to be small. A bounded fan-out must then QUEUE at least three files rather
     than refuse them, and a cap-of-one backend (shell, console, ftp, the local
-    copy, where ``concurrent=True`` is a documented no-op) is still driven on
+    copy, where ``concurrency=True`` is a documented no-op) is still driven on
     more than one file, which is the case a one-file roundtrip never reaches.
 
     BOTH MODES, ONE CONTRACT, because they are two promises rather than two
-    implementations of one. ``concurrent=False`` is what a caller reaches for
+    implementations of one. ``concurrency=False`` is what a caller reaches for
     when the far side must see one file at a time, and a backend that fanned
     out anyway -- or that dropped the tail of the batch when told not to --
     would be watched by nothing if only the parallel arm ran.
@@ -421,8 +421,8 @@ async def test_put_get_batch_lands_every_file_in_both_modes(
             ),
         )
         count = backend.concurrency_limit + 3
-        for concurrent in (True, False):
-            tag = "par" if concurrent else "seq"
+        for concurrency in (True, False):
+            tag = "par" if concurrency else "seq"
             source_dir = tmp_path / f"source-{tag}"
             retrieved_dir = tmp_path / f"retrieved-{tag}"
             source_dir.mkdir()
@@ -434,19 +434,19 @@ async def test_put_get_batch_lands_every_file_in_both_modes(
                 sources.append(src)
             landed = [remote_scratch / s.name for s in sources]
             try:
-                put = await host.put(sources, remote_scratch, concurrent=concurrent)
+                put = await host.put(sources, remote_scratch, concurrency=concurrency)
                 assert put.is_ok, (
-                    f"{cell}: put(concurrent={concurrent}) of {count} files reported "
+                    f"{cell}: put(concurrency={concurrency}) of {count} files reported "
                     f"{put.status!r} -- {put.msg!r}"
                 )
                 assert set(put.value) == set(sources), (
-                    f"{cell}: put(concurrent={concurrent}) keyed {sorted(put.value)} rather "
+                    f"{cell}: put(concurrency={concurrency}) keyed {sorted(put.value)} rather "
                     f"than the {count} sources it was handed, so a caller cannot tell which "
                     f"file of the batch a failure belongs to"
                 )
-                got = await host.get(landed, retrieved_dir, concurrent=concurrent)
+                got = await host.get(landed, retrieved_dir, concurrency=concurrency)
                 assert got.is_ok, (
-                    f"{cell}: get(concurrent={concurrent}) of {count} files reported "
+                    f"{cell}: get(concurrency={concurrency}) of {count} files reported "
                     f"{got.status!r} -- {got.msg!r}"
                 )
             finally:
@@ -992,7 +992,7 @@ async def test_control_the_batch_that_comes_back_is_the_batch_that_was_sent(
         limit = backend.concurrency_limit
         original = backend.dispatch_per_file
 
-        async def _counting_dispatch(src_files, transfer_one, *, concurrent):
+        async def _counting_dispatch(src_files, transfer_one, *, concurrency):
             """The backend's own dispatcher, with a counter around each file."""
 
             async def _probe(src):
@@ -1009,7 +1009,7 @@ async def test_control_the_batch_that_comes_back_is_the_batch_that_was_sent(
                 finally:
                     in_flight -= 1
 
-            return await original(src_files, transfer_one=_probe, concurrent=concurrent)
+            return await original(src_files, transfer_one=_probe, concurrency=concurrency)
 
         backend.dispatch_per_file = _counting_dispatch
         count = limit + 3
@@ -1024,9 +1024,9 @@ async def test_control_the_batch_that_comes_back_is_the_batch_that_was_sent(
             sources.append(src)
         landed = [remote_scratch / s.name for s in sources]
         try:
-            put = await host.put(sources, remote_scratch, concurrent=True)
+            put = await host.put(sources, remote_scratch, concurrency=True)
             assert put.is_ok, f"{cell}: put reported {put.status!r} -- {put.msg!r}"
-            got = await host.get(landed, retrieved_dir, concurrent=True)
+            got = await host.get(landed, retrieved_dir, concurrency=True)
             assert got.is_ok, f"{cell}: get reported {got.status!r} -- {got.msg!r}"
         finally:
             # The instance attribute goes first and the cleanup follows, both
@@ -1047,7 +1047,7 @@ async def test_control_the_batch_that_comes_back_is_the_batch_that_was_sent(
     if limit > 1:
         assert peak > 1, (
             f"{cell}: a cap of {limit} never had two files in flight, so the batch moved one "
-            f"file at a time and the contract's `concurrent=True` arm is watching a "
+            f"file at a time and the contract's `concurrency=True` arm is watching a "
             f"sequential transfer"
         )
     for i, src in enumerate(sources):

@@ -154,8 +154,10 @@ async def check_routers_only():
     ...
 ```
 
-Pass `concurrent=False` to execute serially instead — useful when hosts
-share a resource you don't want hammered in parallel.
+Pass `concurrency=False` to execute serially instead — useful when hosts
+share a resource you don't want hammered in parallel. Left out, the walk
+follows the run's own setting: at once, unless the run was started with
+`--no-concurrency` ({doc}`../cli/concurrency`).
 
 ### `do_for_all_hosts` — any async callable
 
@@ -207,6 +209,8 @@ The helpers cover the overwhelming majority of cases.  Drop down to
 `asyncio.gather` directly only when you need something they don't
 express — e.g. dispatching *different* commands to different hosts, or
 coordinating cross-host synchronization inside the same task graph.
+Your own `asyncio.gather` always runs its awaits at once: `--no-concurrency`
+reaches otto's helpers and `Results.gather`, not a gather you write.
 
 ```python
 import asyncio
