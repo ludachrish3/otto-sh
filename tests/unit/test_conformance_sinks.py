@@ -207,3 +207,24 @@ def test_the_drain_gets_the_captures_own_allowance(tmp_path, monkeypatch):
         pass
     assert seen == [_sinks._DRAIN_SECONDS]
     assert _sinks._DRAIN_SECONDS > management.DRAIN_TIMEOUT_SECONDS
+
+
+def test_every_marker_in_a_place_is_reported(tmp_path):
+    other = "0123456789ab"
+    with watched_sinks(tmp_path) as watch:
+        log.info("first __OTTO_%s_BEGIN__ then %s", other, MARKER)
+    found = [(f.place, f.marker) for f in watch.findings({ID, other})]
+    assert found[:2] == [("console", f"__OTTO_{other}_"), ("console", f"__OTTO_{ID}_")]
+
+
+def test_the_relay_pid_token_is_found_in_every_sink(tmp_path):
+    from otto.host._pty_relay import PID_MARK
+
+    with watched_sinks(tmp_path) as watch:
+        log.info("%s4242", PID_MARK)
+    assert [line.split(":", 1)[0] for line in watch.leaks(())] == [
+        "console",
+        "console.log",
+        "verbose.log",
+        "record otto.test_conformance_sinks INFO",
+    ]

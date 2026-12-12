@@ -45,12 +45,16 @@ pluggable BACKEND INTERFACES conform. This tree is about HOST CONTRACTS.
 
 import enum
 import functools
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
+from otto.host.command_frame import SessionMarkers, build_command_frame
+from otto.host.shell_liveness import SESSION_ID_LEN
 from otto.testing import EXACT_OUTPUT_CASES, OutputCase
 from tests._fixtures import witness_shell
+from tests._fixtures.labdata import register_custom_hosts
 from tests._fixtures.shell_transcripts import (
     ZEPHYR_EXTRA_COMMANDS,
     recordings,
@@ -64,6 +68,40 @@ from tests._fixtures.shell_transcripts import (
 #: ``tests/integration/host/test_embedded_host_integration.py``'s
 #: ``TestMultilineOutputClean`` checks against these very guests.
 OTTO_SENTINEL_PREFIX = "__OTTO_"
+
+#: The id the product builds a frame from only to measure its length
+#: (``otto.host.session``); no command is ever framed with it, and the framing
+#: check never counts it (``tests/conformance/_framing.py``).
+SIZING_ID = "0" * SESSION_ID_LEN
+
+#: A command word no frame holds, rendered by :func:`frame_read_back`.
+_PROBE_COMMAND = "otto_conformance_status_probe"
+
+
+def frame_read_back(frame_type: str) -> "str | None":
+    """The status read-back the frame registered as *frame_type* types after a command, or None.
+
+    Asked of the frame itself: it renders a command, and the one line that is
+    neither the command nor a marker is the read-back. A frame that renders
+    more than one such line is refused, since this suite would not know
+    which one carries the status.
+    """
+    register_custom_hosts()
+    frame = build_command_frame(type_name=frame_type)
+    markers = SessionMarkers.for_session(session_id=SIZING_ID)
+    rendered = re.split(r"[\r\n]", frame.frame(_PROBE_COMMAND, m=markers))
+    others = [
+        line
+        for line in rendered
+        if line and line != _PROBE_COMMAND and not line.startswith(OTTO_SENTINEL_PREFIX)
+    ]
+    if len(others) > 1:
+        raise ValueError(
+            f"the {frame_type!r} frame types {others!r} around a command; the conformance "
+            f"suite reads at most one status read-back"
+        )
+    return others[0] if others else None
+
 
 # The two POSIX tokens. Neither is a substring of any prompt, sentinel or shell
 # builtin, so a leak of any of those breaks the exact-equality assertions the
@@ -468,6 +506,14 @@ class Vocabulary:
     compared byte for byte without trusting how the output is read back. ``None`` where the
     userland has no such command (the Zephyr shell)."""
 
+    status_read_back: str | None
+    """The command the shell's frame types after each command to read its status back, whose
+    answer otto cuts from the value (``retval`` in :class:`~otto.host.command_frame.ZephyrFrame`),
+    or ``None`` where the frame reads none: a POSIX frame carries the status on its END marker,
+    and the Zephyr 2.7 frame has each command report its own. Read off the frame the guest was
+    recorded with (:func:`frame_read_back`), never written here, so only a cell whose frame
+    emits the read-back has its value checked for a leaked one."""
+
 
 _PROMPT_TEXT = "otto-cf-answer? "
 """The prompt :attr:`Vocabulary.prompting_command` prints: a token no shell prints by itself."""
@@ -564,6 +610,7 @@ POSIX = Vocabulary(
     # `md5sum` because otto's own transfer check already relies on it on every
     # userland the bed has, BusyBox included (`checksum: md5sum`).
     typed_checksum_template="printf '%s' {arg} | md5sum",
+    status_read_back=None,
 )
 
 #: The Zephyr RTOS shell. Every spelling below is MEASURED on real guests
@@ -656,6 +703,8 @@ _ZEPHYR_BASE = Vocabulary(
     # No firmware command reads its argument back as data: an unknown command is
     # quoted back by the line editor, which also takes a TAB as completion.
     typed_checksum_template=None,
+    # Set per guest by `_zephyr_shell`, from the frame its recording was made with.
+    status_read_back=None,
 )
 
 
@@ -738,6 +787,7 @@ def _zephyr_shell(recording: "dict[str, Any]") -> Vocabulary:
     silent = recording["element"] in _ZEPHYR_SILENT_GUESTS
     return replace(
         _ZEPHYR_BASE,
+        status_read_back=frame_read_back(recording["frame"]),
         output_cases=[*cases, *_zephyr_recorded_cases(recording)],
         output_shapes=("no output", "one line", "many lines")
         if silent

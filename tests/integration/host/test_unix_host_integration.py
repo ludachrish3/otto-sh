@@ -21,7 +21,6 @@ import re
 import time
 import uuid
 from pathlib import Path
-from types import MappingProxyType
 
 import pytest
 
@@ -33,6 +32,7 @@ from otto.host.host import Host, exec_own
 from otto.host.login_proxy import Cred, LoginProxyError
 from otto.host.unix_host import UnixHost
 from otto.utils import Status
+from tests._fixtures.app_shells import InteractiveSh
 from tests._fixtures.labdata import element_for
 from tests.conftest import BUSYBOX_BACKENDS, BUSYBOX_GUEST_NES, host_data, make_host
 from tests.integration.host._transfer_retry import transfer_with_retry
@@ -443,15 +443,10 @@ class _ArgvRepl(PyRepl):
     args = ("-u", "-i", "-c", "import sys")
 
 
-class _ArgvSh(AppShell):
+class _ArgvSh(InteractiveSh):
     """An interactive ``sh`` reading its arguments as ``$@``, for a host with no python."""
 
-    launch = "sh"
     args = ("-i", "-s", "--")
-    # The environment binds to `sh`, so its prompt is set the way any variable is.
-    # ENV=/dev/null: an interactive sh reads $ENV's file, which could reset PS1.
-    env = MappingProxyType({"PS1": "app> ", "ENV": "/dev/null"})
-    prompt = re.compile(r"app> \Z")
 
 
 _UNQUOTED = ["a b", "it's", "$HOME"]

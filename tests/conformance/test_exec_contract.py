@@ -29,14 +29,14 @@ import pytest
 from otto.utils import Status
 from tests.conformance._entry import issue, opened
 from tests.conformance._framing import (
+    assert_clean_output,
     assert_lookalike_is_output,
     assert_single_line_answer,
-    clean,
     clean_each,
-    framing_leak,
     ids_since,
     mint_mark,
     polluted,
+    refusal_of,
 )
 from tests.conformance._resolved import ResolvedCell
 
@@ -141,8 +141,7 @@ async def test_exec_frames_output_without_prompt_noise(resolved_cell: ResolvedCe
         f"{cell}: `{words.multiline_command}` is a multi-line command, so a single "
         f"line back means the framing collapsed or truncated it -- {framed.output!r}"
     )
-    leak = framing_leak(body, words.multiline_command)
-    assert leak is None, f"{cell}: {leak} -- {framed.output!r}"
+    assert_clean_output(body, str(cell), words.multiline_command, read_back=words.status_read_back)
 
 
 @pytest.mark.entries("run")
@@ -313,7 +312,8 @@ async def test_control_the_framing_check_sees_planted_pollution(
     ``issue``, which judges every value, and exact where the vocabulary pins
     it. The second half splices a BEGIN line built from an id this call
     minted into the same reply after parsing (``polluted``) and requires
-    ``clean`` to refuse it.
+    ``clean``'s judgment to refuse it (``refusal_of``, which keeps nothing for
+    the item: the splice is the control's own doing).
 
     The third half controls the other universal assertion. The contract also
     requires more than one line back, and that too is satisfied by any
@@ -338,8 +338,11 @@ async def test_control_the_framing_check_sees_planted_pollution(
         f"{cell}: opening the host and issuing two commands minted no marker id, so "
         f"the framing check had no id to judge frame text by"
     )
-    with pytest.raises(AssertionError, match="frame marker"):
-        clean(polluted(planted, minted), resolved_cell, words.sentinel_plant_command)
+    refused = refusal_of(polluted(planted, minted), resolved_cell, words.sentinel_plant_command)
+    assert refused is not None, f"{cell}: a value with a minted BEGIN line spliced in was accepted"
+    assert "frame marker" in refused, (
+        f"{cell}: the splice was refused, not for its marker: {refused}"
+    )
 
     assert single.is_ok, (
         f"{cell}: `{words.single_line_command}` failed outright -- "

@@ -37,14 +37,17 @@ from otto.host.command_frame import FRAME_CLASSES, SessionMarkers
 from otto.host.element import Element
 from otto.host.embedded_filesystem import build_filesystem
 from otto.host.embedded_host import EmbeddedHost
-from otto.host.errors import terminal_refusal
+from otto.host.errors import PasswordRefusedError, terminal_refusal
 from otto.host.host import BaseHost
+from otto.host.identity import ROOT_LOGIN
 from otto.host.options import UNESCAPED_IAC, ConsoleOptions
 from otto.host.remote_host import RemoteHost
 from otto.host.session import _SESSION_ID_LEN
+from otto.host.unix_host import UnixHost
 from otto.result import CommandResult, Result, Results, Status
 from otto.testing import EXACT_OUTPUT_CASES, OutputCase
 from tests._fixtures._console_lock import GATE_NAME, RESOURCE_NAME, console_access
+from tests._fixtures.app_shells import RunAnsweredShell
 from tests._fixtures.bed_locks import BED_LOCK_ROOT_ENV
 from tests._fixtures.labdata import (
     element_of,
@@ -66,13 +69,15 @@ from tests._fixtures.run_state import cleared_run_state
 from tests._fixtures.shell_transcripts import recordings, zephyr_recorded_output
 from tests._fixtures.support_matrix import discover_contracts
 from tests._fixtures.witness_shell import RUNNING, STOPPED, FakeWitnesses
-from tests.conformance import _bed, _console_safety, _lab_context, _output_cases
+from tests.conformance import _bed, _console_safety, _lab_context, _options, _output_cases
 from tests.conformance import _vocabulary as _vocabulary_module
 from tests.conformance import conftest as _conformance_conftest
 from tests.conformance import test_cancel_contract as _cancel_contract
 from tests.conformance import test_dry_run_contract as _dry_run_contract
 from tests.conformance import test_exec_contract as _exec_contract
+from tests.conformance import test_frame_app_shell_contract as _frame_app_shell_contract
 from tests.conformance import test_frame_contract as _frame_contract
+from tests.conformance import test_frame_identity_contract as _frame_identity_contract
 from tests.conformance import test_frame_session_contract as _frame_session_contract
 from tests.conformance import test_options_contract as _options_contract
 from tests.conformance import test_output_contract as _output_contract
@@ -2338,6 +2343,7 @@ MEASURED_ANSWERS: dict[str, str] = {
     POSIX.multiline_command: "otto-conformance-frame-1\notto-conformance-frame-2",
 }
 
+
 #: The contracts this guard drives, by the short name the case table uses.
 #: Named rather than walked for the same reason `VOCABULARIES` is: a contract
 #: that stopped being driven here would be a silent hole.
@@ -2348,6 +2354,20 @@ MEASURED_ANSWERS: dict[str, str] = {
 #: because it lets the honest-host guard below assert the one thing a stub would
 #: hide: that the framing contract's observable really does DIFFER between the
 #: two vocabularies. A contract that takes no note ignores its argument.
+async def _app_shell_contract(cell: ResolvedCell, notes: "list[str]") -> None:
+    """The application-shell contract on a scripted cell, its shell answering through ``run``.
+
+    The scripted host has no shell to launch, so the contract's shell is
+    :class:`~tests._fixtures.app_shells.RunAnsweredShell`: what this proves is
+    how the contract judges a reply, which is where every lie below shows.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_frame_app_shell_contract, "shell_on", RunAnsweredShell)
+        await _frame_app_shell_contract.test_an_application_shell_keeps_the_frame_hidden(
+            cell, notes.append
+        )
+
+
 CONTRACTS = {
     "exit code": lambda cell, _notes: _exec_contract.test_exec_reports_the_documented_exit_code(
         cell
@@ -2373,6 +2393,13 @@ CONTRACTS = {
     "frame session": lambda cell, notes: (
         _frame_session_contract.test_a_named_session_keeps_the_frame_hidden(cell, notes.append)
     ),
+    # The scripted host keeps its files in memory, under any path it is handed.
+    "frame identity": lambda cell, notes: (
+        _frame_identity_contract.test_each_way_in_keeps_the_frame_hidden(
+            cell, _SCRIPTED_SCRATCH, notes.append
+        )
+    ),
+    "frame app shell": _app_shell_contract,
 }
 
 #: Each driven contract's function, so its entries are read off its own marker
@@ -2386,6 +2413,8 @@ CONTRACT_FUNCTIONS = {
     "terminal": _terminal_contract.test_a_command_sees_the_terminal_mode_it_asked_for,
     "frame output": _frame_contract.test_output_of_every_shape_keeps_the_frame_hidden,
     "frame session": _frame_session_contract.test_a_named_session_keeps_the_frame_hidden,
+    "frame identity": _frame_identity_contract.test_each_way_in_keeps_the_frame_hidden,
+    "frame app shell": _frame_app_shell_contract.test_an_application_shell_keeps_the_frame_hidden,
 }
 
 
@@ -2415,15 +2444,32 @@ LIES: dict[str, set[str]] = {
     "collapses_failure_codes": {"exit code", "sequence"},
     # The `Status.Success` hardcoder the module docstring names.
     "always_reports_success": {"exit code", "sequence"},
-    "leaks_a_frame_sentinel": {"framing", "sequence", "exit code", "frame output", "frame session"},
+    "leaks_a_frame_sentinel": {
+        "framing",
+        "sequence",
+        "exit code",
+        "frame output",
+        "frame session",
+        "frame identity",
+        "frame app shell",
+    },
     "echoes_the_command_line": {
         "framing",
         "sequence",
         "exit code",
         "frame output",
         "frame session",
+        "frame identity",
+        "frame app shell",
     },
-    "swallows_all_output": {"framing", "sequence", "frame output", "frame session"},
+    "swallows_all_output": {
+        "framing",
+        "sequence",
+        "frame output",
+        "frame session",
+        "frame identity",
+        "frame app shell",
+    },
     # A shell prompt where the command's answer should be. This is the case
     # the SHAPE assertion exists for: on a vocabulary that chose its output an
     # equality catches it, and on one that could not, only the pattern does.
@@ -2434,7 +2480,15 @@ LIES: dict[str, set[str]] = {
     # The budget is reported, but the command otto started is left running.
     "leaves_the_command_running": {"timeout"},
     # Every command answered with a value one character off its case's.
-    "garbles_the_output": {"output", "frame output", "frame session"},
+    "garbles_the_output": {
+        "output",
+        "frame output",
+        "frame session",
+        "frame identity",
+        "frame app shell",
+    },
+    # A call naming a user answered as the login: user=, as_user() and the proxy road.
+    "ignores_the_user_named": {"frame identity"},
     # Only what otto's own `run_own`/`exec_own` send is answered one character off.
     "garbles_its_own_commands": {"frame output"},
     # Every explicit `terminal=` refused, also where the host can give the mode.
@@ -2443,9 +2497,16 @@ LIES: dict[str, set[str]] = {
 
 
 def _contracts_for(words: Vocabulary) -> "list[str]":
-    """The contracts whose applicable domain *words* is inside."""
+    """The contracts whose applicable domain *words* is inside.
+
+    The identity contract's domain is a cell with another user, which a
+    scripted cell has exactly where its vocabulary can name the user.
+    """
     return [
-        name for name in CONTRACTS if name != "timeout" or words.long_running_command is not None
+        name
+        for name in CONTRACTS
+        if (name != "timeout" or words.long_running_command is not None)
+        and (name != "frame identity" or words.whoami_command is not None)
     ]
 
 
@@ -2501,13 +2562,22 @@ class _ScriptedHost:
         # Shared by every host one cell opens: the witness observer reads the
         # process the host under test started through a second host.
         self._witnesses = witnesses or fake_witnesses(words)
+        # The user an `as_user()` block names, while inside it.
+        self._scope_user: "str | None" = None
+        # The files the confinement road places: path -> (content, mode).
+        self._files: "dict[str, tuple[str, int]]" = {}
 
-    async def run(self, command, timeout=None, terminal=None, _own=False) -> Results:
+    #: What the identity contract reads to pick its roads: a unix host's, which honours both.
+    capabilities = UnixHost.capabilities
+
+    async def run(
+        self, command, timeout=None, terminal=None, _own=False, user=None, sudo=False
+    ) -> Results:
         commands = [command] if isinstance(command, str) else list(command)
         self._check_terminal(terminal)
         self.terminals.append(terminal)
         entries = [
-            self._own_answer(self._answer(one, timeout, terminal=terminal, default=True), _own)
+            self._own_answer(self._answer_as(one, timeout, terminal, user, sudo), _own)
             for one in commands
         ]
         if self._lie == "stops_after_the_failure":
@@ -2516,15 +2586,87 @@ class _ScriptedHost:
 
     @contextlib.asynccontextmanager
     async def open_session(self, name: str):
-        """A named session whose commands this host answers as its own ``run`` does."""
-        yield SimpleNamespace(run=self.run)
+        """A named session whose commands this host answers as its own ``run`` does.
 
-    async def exec(self, command, timeout=None, terminal=None, _own=False) -> CommandResult:
+        ``switch_user`` makes every later command of the session run as that user.
+        """
+        switched: "list[str]" = []
+
+        async def run(command, **kwargs):
+            return await self.run(command, user=switched[-1] if switched else None, **kwargs)
+
+        async def switch_user(*, user: str) -> None:
+            switched.append(user)
+
+        yield SimpleNamespace(run=run, switch_user=switch_user)
+
+    @contextlib.asynccontextmanager
+    async def as_user(self, *, user: str):
+        """Every command inside the block runs as *user*."""
+        self._scope_user = user
+        try:
+            yield self
+        finally:
+            self._scope_user = None
+
+    def _answer_as(
+        self, command, timeout, terminal, user: "str | None", sudo: bool
+    ) -> CommandResult:
+        """*command*'s answer as the user the call, scope or sudo names."""
+        if self._lie == "ignores_the_user_named":
+            user = None
+        reader = ROOT_LOGIN if sudo else (user or self._scope_user or _SCRIPTED_LOGIN)
+        if command == self._words.whoami_command:
+            return self._lied(command, reader)
+        if (answer := self._file_answer(command, reader)) is not None:
+            return answer
+        return self._answer(command, timeout, terminal=terminal, default=True)
+
+    def _lied(self, command: str, value: str, retcode: int = 0) -> CommandResult:
+        """*value* as this host's lie, if it tells one about output, leaves it."""
+        if self._lie == "leaks_a_frame_sentinel":
+            value = f"{self._markers.begin}\n{value}"
+        elif self._lie == "echoes_the_command_line":
+            value = f"{command}\n{value}"
+        elif self._lie == "swallows_all_output":
+            value = ""
+        elif self._lie == "garbles_the_output":
+            value += "x"
+        status = Status.Success if retcode == 0 else Status.Failed
+        return CommandResult(status=status, output=value, command=command, retcode=retcode)
+
+    def _file_answer(self, command: str, reader: str) -> "CommandResult | None":
+        """The confinement commands' answers, over files kept in memory; ``None`` for others.
+
+        A mode-600 file is the login's alone: anyone else is refused it
+        unless the host reads with the login's rights (``reads_as_the_login``).
+        """
+        if placed := re.fullmatch(r"\(umask 077; printf '%s\\n' (\S+) > (\S+)\)", command):
+            self._files[placed[2]] = (placed[1], 0o600)
+            return self._lied(command, "")
+        if chmod := re.fullmatch(r"chmod 644 (\S+)", command):
+            token, _ = self._files[chmod[1]]
+            self._files[chmod[1]] = (token, 0o644)
+            return self._lied(command, "")
+        if removed := re.fullmatch(r"rm -f (\S+)", command):
+            self._files.pop(removed[1], None)
+            return self._lied(command, "")
+        if read := re.fullmatch(r"cat (\S+)", command):
+            if read[1] not in self._files:
+                return self._lied(command, f"cat: {read[1]}: No such file or directory", 1)
+            token, mode = self._files[read[1]]
+            as_login = reader == _SCRIPTED_LOGIN or self._lie == "reads_as_the_login"
+            if mode == 0o600 and not as_login:
+                return self._lied(command, f"cat: {read[1]}: Permission denied", 1)
+            return self._lied(command, token)
+        return None
+
+    async def exec(
+        self, command, timeout=None, terminal=None, _own=False, user=None, sudo=False
+    ) -> CommandResult:
         self._check_terminal(terminal)
         self.terminals.append(terminal)
-        result = self._own_answer(
-            self._answer(command, timeout, terminal=terminal, default=True), _own
-        )
+        result = self._own_answer(self._answer_as(command, timeout, terminal, user, sudo), _own)
         if self._lie == "exec_strips":
             # ast-grep-ignore: no-stripped-command-value -- the lie this host tells
             return dataclasses.replace(result, output=result.output.strip())
@@ -2627,9 +2769,8 @@ class _ScriptedHost:
         words = self._words
         case = self._case_for(command)
         if case is not None and command != words.multiline_command:
-            value = case.value + "x" if self._lie == "garbles_the_output" else case.value
-            status = Status.Success if case.retcode == 0 else Status.Failed
-            return CommandResult(status=status, output=value, command=command, retcode=case.retcode)
+            # The frame lies and the garbling reach a case's value as any other output.
+            return self._lied(command, case.value, case.retcode)
         retcode = {
             words.succeeding_command: 0,
             words.failing_command: words.failing_code,
@@ -2684,6 +2825,18 @@ class _ScriptedHost:
         return value
 
 
+#: The user a scripted session logs in as, and the second user a scripted cell
+#: declares where its vocabulary can name a user.
+_SCRIPTED_LOGIN, _SCRIPTED_OTHER_USER = "scripted", "scripted-other"
+
+#: The user a scripted cell declares as reached through a proxy, where its
+#: vocabulary can name a user; not ``mysql``, whose client the scripted host has not.
+_SCRIPTED_PROXY_USER = ProxyUser(login="scripted-proxy", proxy="su", via=_SCRIPTED_LOGIN)
+
+#: The remote directory a scripted cell's confinement road is handed.
+_SCRIPTED_SCRATCH = Path("/scripted-scratch")
+
+
 def _scripted_cell(
     words: Vocabulary, lie: "str | None", entry: str = RUN, *, hooked: bool = False
 ) -> ResolvedCell:
@@ -2712,6 +2865,8 @@ def _scripted_cell(
         entry=entry,
         family="unix",
         open_shell_host=shell_opener,
+        switch_user=_SCRIPTED_OTHER_USER if words.whoami_command is not None else None,
+        proxy_users=(_SCRIPTED_PROXY_USER,) if words.whoami_command is not None else (),
     )
     if not hooked:
         return plain
@@ -2840,6 +2995,142 @@ async def test_a_frame_in_a_value_is_refused_by_the_frame_check_itself(name, voc
         await CONTRACTS[name](
             _scripted_cell(VOCABULARIES[vocab_name], "leaks_a_frame_sentinel"), []
         )
+
+
+# --------------------------------------------------------------------------
+# The identity contract's roads: which are asked, read off the cell's facts
+# --------------------------------------------------------------------------
+
+_PROMPT = "otto-sudo-AbCdEfGh12345678:"
+
+
+def _identity_cell(**facts) -> ResolvedCell:
+    """The scripted POSIX cell on the ``run`` entry, with *facts* replaced."""
+    return dataclasses.replace(_scripted_cell(POSIX, None), **facts)
+
+
+_LEG = {"leg": "proxied", "login": "test", "proxied_login": True}
+
+
+@pytest.mark.parametrize(
+    ("facts", "sudo_owes", "handle", "confined"),
+    [
+        ({}, _options.Answer("root", sudo_prompted=False), True, ["scripted-proxy"]),
+        (
+            {**_LEG, "password_sudo": True, "login_sudo": SudoFact(True, True, True)},
+            _options.Answer("root", sudo_prompted=True),
+            True,
+            ["scripted-proxy"],
+        ),
+        (
+            {**_LEG, "login_sudo": SudoFact(True, False, True)},
+            _options.Denied("test"),
+            True,
+            ["scripted-proxy"],
+        ),
+        (
+            {**_LEG, "entry": EXEC, "login_sudo": SudoFact(True, False, True)},
+            _options.Denied("test", raises=PasswordRefusedError),
+            False,
+            [],
+        ),
+        (
+            {
+                **_LEG,
+                "entry": EXEC,
+                "password_sudo": True,
+                "login_sudo": SudoFact(True, True, keeps_timestamp=True),
+            },
+            _options.Answer("root", sudo_prompted=False),
+            False,
+            [],
+        ),
+        (
+            {
+                **_LEG,
+                "entry": EXEC,
+                "password_sudo": True,
+                "login_sudo": SudoFact(True, True, keeps_timestamp=False),
+            },
+            _options.Answer("root", sudo_prompted=True),
+            False,
+            [],
+        ),
+        (
+            {**_LEG, "login_stand_in": True, "login_sudo": SudoFact(False, True, True)},
+            _options.Answer("root", sudo_prompted=False),
+            True,
+            [],
+        ),
+        ({"entry": EXEC}, _options.Answer("root", sudo_prompted=False), False, []),
+        (
+            {"cell": Cell("scripted", "console", "transfer")},
+            _options.Answer("root", sudo_prompted=False),
+            False,
+            ["scripted-proxy"],
+        ),
+    ],
+    ids=[
+        "base run",
+        "leg asked",
+        "leg denied",
+        "leg denied on exec",
+        "leg asked on exec, timestamp kept",
+        "leg asked on exec, every time",
+        "stand-in leg",
+        "exec item",
+        "console",
+    ],
+)
+def test_the_identity_roads_follow_the_cell_s_facts(facts, sudo_owes, handle, confined) -> None:
+    """What sudo owes, whether the handle is switched and who is confined, per fact."""
+    resolved = _identity_cell(**facts)
+    host = _ScriptedHost(POSIX, None)
+    roads = {road.name: road for road in _options.identity_roads(resolved, host)}
+    assert roads["sudo"].expected == sudo_owes
+    assert set(roads) == {"user", "as_user", "user=scripted-proxy", "sudo"}
+    assert _frame_identity_contract.switches_a_handle(resolved, host) is handle
+    assert _frame_identity_contract.confined_users(resolved) == confined
+
+
+@pytest.mark.parametrize(
+    ("expected", "value", "retcode", "refused"),
+    [
+        (_options.Answer("root", sudo_prompted=True), f"{_PROMPT}\nroot", 0, False),
+        (_options.Answer("root", sudo_prompted=True), "root", 0, True),
+        (_options.Answer("root", sudo_prompted=True), f"{_PROMPT}\nroot\nx", 0, True),
+        (_options.Answer("root", sudo_prompted=False), "root", 0, False),
+        (_options.Answer("root", sudo_prompted=False), f"{_PROMPT}\nroot", 0, True),
+        (_options.Answer("root"), "otto-sudo-x: root", 0, False),
+        (
+            _options.Denied("test"),
+            f"{_PROMPT}\ntest is not in the sudoers file.",
+            1,
+            False,
+        ),
+        (_options.Denied("test"), "test is not in the sudoers file.", 1, True),
+        (
+            _options.Denied("test"),
+            f"{_PROMPT}\ntest is not in the sudoers file.",
+            0,
+            True,
+        ),
+    ],
+)
+def test_a_sudo_value_is_compared_whole(expected, value, retcode, refused) -> None:
+    """The one judgment of a sudo value: the prompt line only where sudo asks, then the word."""
+    assert (_options.value_mismatch(expected, value, retcode) is not None) is refused
+
+
+@pytest.mark.asyncio
+async def test_a_host_that_reads_as_the_login_fails_the_confinement_road() -> None:
+    """A proxy user's read made with the login's rights is caught, on the ``run`` item.
+
+    Not a row of :data:`LIES`: confinement is asked on the ``run`` item alone
+    (``confined_users``), so an ``exec`` item cannot catch it, by design.
+    """
+    with pytest.raises(AssertionError, match="mode-600"):
+        await CONTRACTS["frame identity"](_scripted_cell(POSIX, "reads_as_the_login", RUN), [])
 
 
 @pytest.mark.parametrize("vocab_name", sorted(VOCABULARIES))
@@ -3145,17 +3436,28 @@ def test_the_lie_matrix_drops_a_case_only_where_the_contract_does_not_apply() ->
     assert dropped == {
         (zephyr, lie)
         for zephyr in ZEPHYR_SHELLS
-        for lie in ("never_times_out", "wedges_the_session", "leaves_the_command_running")
+        for lie in (
+            "never_times_out",
+            "wedges_the_session",
+            "leaves_the_command_running",
+            "ignores_the_user_named",
+        )
     }, (
         f"the set of unmeasured (vocabulary, lie) pairs moved to {sorted(dropped)}; "
         f"every drop must be a contract outside that vocabulary's domain, not a "
         f"lie that quietly stopped being caught"
     )
     for vocab_name, lie in dropped:
+        words = VOCABULARIES[vocab_name]
+        if LIES[lie] == {"frame identity"}:
+            # The identity contract asks a cell with another user, which a
+            # vocabulary that cannot name the user has none of.
+            assert words.whoami_command is None, f"{vocab_name}/{lie}"
+            continue
         assert LIES[lie] == {"timeout"}, (
             f"{vocab_name}/{lie} is unmeasured, but it is not a timeout-only lie"
         )
-        assert VOCABULARIES[vocab_name].long_running_command is None
+        assert words.long_running_command is None
 
 
 def test_every_vocabulary_in_the_module_is_guarded() -> None:
@@ -3515,9 +3817,10 @@ def test_the_options_contract_has_a_second_user_on_every_hermetic_cell_and_reads
     Every hermetic cell names the stand-in's user, reached by ``su`` (no
     credential entry, no login of its own), marked as a stand-in and allowed
     sudo, so ``user=``, ``as_user()`` and sudo-as-them run on every one;
-    a bed cell names the second user its lab entry reads,
-    whose own login it is, and who may not run sudo (the measured constant).
-    The options contract declares no domain: every drawn cell runs it.
+    a bed cell names the second user its lab entry reads, whose own login it
+    is, and who may sudo exactly where ``BED_SUDO`` says so; where they may,
+    the sudo+user arm is named as left out (``BED_SUDO_USER_OMISSION``), never
+    run. The options contract declares no domain: every drawn cell runs it.
     """
     assert not hasattr(_options_contract, "applicable_cell")
     for resolved in hermetic_space():
@@ -3537,9 +3840,19 @@ def test_the_options_contract_has_a_second_user_on_every_hermetic_cell_and_reads
             resolved.switch_user_direct,
             resolved.switch_user_stand_in,
             resolved.switch_user_may_sudo,
+            resolved.sudo_user_omission,
         )
-        expected = (resolved.switch_user is not None, False, False)
+        other = resolved.switch_user
+        may_sudo = other is not None and _bed.BED_SUDO[(resolved.cell.element, other)].may_sudo
+        expected = (
+            other is not None,
+            False,
+            may_sudo,
+            _bed.BED_SUDO_USER_OMISSION if may_sudo else None,
+        )
         assert facts == expected, f"{cell_label(resolved)}: {facts}"
+    may = {resolved.cell.element for resolved in space if resolved.switch_user_may_sudo}
+    assert may == {"test1", "test3"}, may
 
 
 # What each bed cell's login, proxied-login, second-user and password-sudo
@@ -4146,7 +4459,7 @@ _FRAME_OUTPUT_CONTRACT = (
 
 #: Each bed element's proxied-leg facts: ``(password_sudo, switch_user,
 #: switch_user_may_sudo, login_sudo)``, from the Vagrantfile's `sudo_policy`
-#: (`LEG_SUDO`): test1 asks and keeps sudo's timestamp, test3 asks every time,
+#: (`BED_SUDO`): test1 asks and keeps sudo's timestamp, test3 asks every time,
 #: test2 and test4 ask and then refuse.
 _BED_LEG_FACTS = {
     "test1": (True, "vagrant", True, SudoFact(True, True, keeps_timestamp=True)),
@@ -4215,10 +4528,10 @@ def _bed_legs() -> "list[tuple[ResolvedCell, ResolvedCell]]":
 
 
 def test_the_bed_proxied_legs_are_the_unix_guests_over_ssh_and_telnet() -> None:
-    """Which bed cells have a leg: the unix guests with a `LEG_SUDO` row, never a console.
+    """Which bed cells have a leg: the unix guests with a `BED_SUDO` row, never a console.
 
     test2's console has the same second user and no leg (`_bed.py`'s
-    `LEG_SUDO` comment says why); no BusyBox or Zephyr guest has a second user.
+    `BED_SUDO` comment says why); no BusyBox or Zephyr guest has a second user.
     """
     with_leg = {(base.cell.element, base.cell.term) for base, _leg in _bed_legs()}
     assert with_leg == {(element, term) for element in _BED_LEG_FACTS for term in ("ssh", "telnet")}
@@ -4230,7 +4543,7 @@ def test_the_bed_proxied_legs_are_the_unix_guests_over_ssh_and_telnet() -> None:
 def test_the_bed_proxied_legs_read_their_facts_off_the_transformed_entry() -> None:
     """Login ``test`` through ``vagrant``: proxied, second user ``vagrant``, mysql still reachable.
 
-    The sudo facts are `LEG_SUDO`'s, per element, the login's own carried on
+    The sudo facts are `BED_SUDO`'s, per element, the login's own carried on
     the leg; the leg names its login, which its second user never is; the leg
     is never hooked and has no hooked opener.
     """
@@ -4262,13 +4575,13 @@ def test_the_bed_proxied_legs_read_their_facts_off_the_transformed_entry() -> No
 
 
 def test_a_bed_element_without_a_sudo_row_for_the_leg_gets_no_leg() -> None:
-    """With no `LEG_SUDO` row, `proxied_cell` gives no leg rather than a guessed fact."""
+    """With no `BED_SUDO` row, `proxied_cell` gives no leg rather than a guessed fact."""
     from tests.conformance._entry import proxied_cell
 
     base = next(b for b in bed_space() if b.cell.element == "test1" and b.cell.term == "ssh")
     entry = host_data("test1", BED_TECH)
     assert proxied_cell(base, entry, login="test", open_host_for=_never_called, sudo={}) is None
-    only_login = {("test1", "test"): _bed.LEG_SUDO[("test1", "test")]}
+    only_login = {("test1", "test"): _bed.BED_SUDO[("test1", "test")]}
     assert (
         proxied_cell(base, entry, login="test", open_host_for=_never_called, sudo=only_login)
         is None
@@ -4286,7 +4599,7 @@ def test_a_leg_whose_login_is_scoped_to_another_term_is_refused() -> None:
         for cred in entry["creds"]
     ]
     with pytest.raises(ValueError, match="'test' over ssh"):
-        proxied_cell(base, entry, login="test", open_host_for=_never_called, sudo=_bed.LEG_SUDO)
+        proxied_cell(base, entry, login="test", open_host_for=_never_called, sudo=_bed.BED_SUDO)
 
 
 def test_the_leg_opens_with_the_venue_s_opener_given_the_proxied_transform() -> None:
@@ -4306,7 +4619,7 @@ def test_the_leg_opens_with_the_venue_s_opener_given_the_proxied_transform() -> 
         return sentinel
 
     entry = host_data("test1", BED_TECH)
-    leg = proxied_cell(base, entry, login="test", open_host_for=open_host_for, sudo=_bed.LEG_SUDO)
+    leg = proxied_cell(base, entry, login="test", open_host_for=open_host_for, sudo=_bed.BED_SUDO)
     assert leg is not None
     assert leg.open_host is sentinel
     assert leg.open_host is not base.open_host
