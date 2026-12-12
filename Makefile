@@ -1507,8 +1507,17 @@ conformance: ## Run the host-contract conformance suite (`conformance`-marked; e
 # slowest was within about two minutes of the old cap. The step is 150 s over
 # 1500 s for each started 150 s the slowest run is past 1350 s;
 # tests/unit/test_declared_harness_bounds.py holds the floor.
+#
+# RAISED FROM 1650s TO 2250s on 2026-12-11, by that same step, with the frame
+# contracts and the proxied-login leg folded in (2228 items). The whole lane
+# took 1788 s on a quiet machine, 1980 s beside another session's emulated
+# kernel build and 2083 s beside two other sessions' work, which is how a
+# gate usually runs it; the slowest is the one the step is taken from. The four frame contracts are about 460 of
+# the lane's 6900 worker-seconds, some two minutes of its wall time: the rest
+# of the growth since the last raise came with the contracts that landed in
+# between.
 CONFORMANCE_CELLS ?= all
-CONFORMANCE_BED_TIMEOUT := 1650s
+CONFORMANCE_BED_TIMEOUT := 2250s
 MATRIX_CANDIDATE := reports/.support-matrix-candidate.json
 # A VERIFY LANE: it folds the run into $(MATRIX_CANDIDATE), judges that against
 # the committed matrix (a downgrade fails the lane) and leaves schemas/ alone;
