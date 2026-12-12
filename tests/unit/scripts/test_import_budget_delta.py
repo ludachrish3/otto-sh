@@ -1648,6 +1648,28 @@ def test_instrument_id_is_the_harness_and_uv_env_blobs_and_the_fixtures_tree(tmp
     )
 
 
+def test_base_key_tracks_committed_inputs_only(tmp_path: Path, monkeypatch, capsys):
+    repo, base, tip = _repo(tmp_path)
+    monkeypatch.chdir(repo.root)
+    monkeypatch.setattr(delta, "interpreter_version", lambda *_: PY)
+
+    def key():
+        assert main(["base-cache-key", "--base", "v1.0.0", "--minor", "3.10"]) == 0
+        return capsys.readouterr().out.strip()
+
+    original = key()
+    tree = delta.measured_tree(repo.root, base)
+    assert original == f"{tree}-{PY}-{instrument_id(repo.root, tip)}"
+    repo.write("tests/_fixtures/__pycache__/generated.pyc", "bytecode")
+    assert key() == original
+    repo.write("tests/_fixtures/__pycache__/generated.pyc", "different bytecode")
+    assert key() == original
+    (repo.root / "tests/_fixtures/__pycache__/generated.pyc").unlink()
+    repo.write("tests/_fixtures/generated_project.py", "# changed fixture\n")
+    repo.commit("fixture change")
+    assert key() != original
+
+
 def _holders_empty(root: Path) -> bool:
     """True when the stable holder directory under *root* keeps no `<side>-<minor>` holder."""
     return not list((root / "otto-budget-delta").iterdir())

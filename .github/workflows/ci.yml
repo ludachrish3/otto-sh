@@ -411,6 +411,7 @@ jobs:
 
       - uses: ./.github/actions/hostless-setup
         with:
+          compilers: "false"
           python: "3.10"
 
       - name: Regenerate the host record under Python 3.10 and compare it with the committed one
@@ -1063,12 +1064,17 @@ jobs:
 
       - uses: ./.github/actions/hostless-setup
         with:
+          compilers: "false"
           python: ${{ matrix.python }}
 
       # ImageVersion is in the runner's process environment, not the `env` context.
-      - name: The runner image version, for the cache key
-        id: img
-        run: echo "v=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Identify the base records before measurement
+        id: records
+        env:
+          TAG: ${{ needs.budget-scope.outputs.tag }}
+        run: |
+          provenance="$(uv run python scripts/import_budget_delta.py base-cache-key --base "$TAG" --minor "${{ matrix.python }}")"
+          echo "key=budget-base-$TAG-$provenance-$RUNNER_OS-$RUNNER_ARCH-$ImageVersion" >> "$GITHUB_OUTPUT"
 
       # Restore and save are split so the base's records are kept even when the
       # leg stops on growth (actions/cache saves only on success); one key.
@@ -1076,17 +1082,17 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: reports/budget/${{ needs.budget-scope.outputs.tag }}
-          key: budget-base-${{ needs.budget-scope.outputs.tag }}-${{ matrix.python }}-${{ hashFiles('scripts/import_budget.py', 'scripts/uv_env.py', 'tests/_fixtures/**') }}-${{ runner.os }}-${{ steps.img.outputs.v }}
+          key: ${{ steps.records.outputs.key }}
 
       - name: Measure the merge-base and the head under Python ${{ matrix.python }}
         run: uv run python scripts/import_budget_delta.py measure --minors "${{ matrix.python }}" --base-rev "${{ needs.budget-scope.outputs.base }}"
 
       - name: Keep the base's records for the next run, whatever this one concluded
-        if: always()
+        if: always() && steps.records.outputs.key != ''
         uses: actions/cache/save@v6
         with:
           path: reports/budget/${{ needs.budget-scope.outputs.tag }}
-          key: budget-base-${{ needs.budget-scope.outputs.tag }}-${{ matrix.python }}-${{ hashFiles('scripts/import_budget.py', 'scripts/uv_env.py', 'tests/_fixtures/**') }}-${{ runner.os }}-${{ steps.img.outputs.v }}
+          key: ${{ steps.records.outputs.key }}
 
       - name: Keep the records (the other environment's numbers for a local run)
         if: always()

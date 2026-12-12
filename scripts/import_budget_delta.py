@@ -1587,6 +1587,24 @@ def measure(s: Settings, runner: Runner) -> int:
     return conclude(s.base, approvals, results)
 
 
+def _base_cache_key(base: str, minor: str) -> int:
+    """Print the provenance of the base records the CI leg can reuse."""
+    repo = Path.cwd()
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            version = interpreter_version(minor, _run, Path(scratch))
+        if not version:
+            print(f"cannot identify the interpreter for {minor}")
+            return 2
+        # Use the same git objects as measure. Generated files (including
+        # bytecode under tests/_fixtures) must never enter the key.
+        print(f"{measured_tree(repo, base)}-{version}-{instrument_id(repo, 'HEAD')}")
+    except (MeasureError, OSError) as e:
+        print(str(e))
+        return 2
+    return 0
+
+
 def _add_minors(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--minors",
@@ -1622,6 +1640,9 @@ def main(argv: "list[str] | None" = None) -> int:
     b = sub.add_parser("base-tag", help="print the nearest release tag reachable from a revision")
     b.add_argument("--repo", type=Path, default=Path.cwd(), help="the repository (default: cwd)")
     b.add_argument("--rev", required=True, metavar="SHA", help="the revision to resolve from")
+    k = sub.add_parser("base-cache-key", help="print the base record provenance for CI")
+    k.add_argument("--base", required=True)
+    k.add_argument("--minor", required=True)
     t = sub.add_parser("tables", help="print the per-surface tables and totals of one pair")
     t.add_argument("base", type=Path)
     t.add_argument("tip", type=Path)
@@ -1670,6 +1691,8 @@ def main(argv: "list[str] | None" = None) -> int:
         help=f"the committed approvals file (default: {APPROVALS_PATH} under --repo)",
     )
     args = ap.parse_args(argv)
+    if args.verb == "base-cache-key":
+        return _base_cache_key(args.base, args.minor)
     if args.verb == "measure":
         repo = args.repo.resolve()
         out = args.out if args.out.is_absolute() else repo / args.out

@@ -3144,6 +3144,15 @@ use the `explicit_inner_plugins` fixture. It disables pytest plugin autoload
 only for the duration of each test. Otto still loads its runtime plugins
 with `-p`. Keep tests of third-party plugin discovery outside these modules.
 
+CI restores the import budget's base records from one key computed before
+measurement. It covers the release tag, its measured tree (including
+`uv.lock`), the full Python version, the tip's committed instrument, and the
+runner OS, architecture and image version. Both restore and save use that
+key so bytecode written under `tests/_fixtures/` cannot change it mid-job.
+The delta still validates the records before reuse. To force a cold CI run,
+delete the corresponding `budget-base-` entry from the Actions caches.
+The budget and host-record jobs omit the kernel coverage reader compilers.
+
 Every `make` test target writes JUnit XML under `reports/junit/<target>/`, so
 after a gate run the timings are already on disk. `scripts/junit_durations.py`
 reads them:

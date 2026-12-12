@@ -2,6 +2,9 @@ name: hostless setup
 description: The toolchain every hostless nox leg needs - uv, one Python, the BusyBox artifact cache, strace and the kmodcov compilers.
 
 inputs:
+  compilers:
+    description: Install the toolchains for the kmodcov reader tests.
+    default: "true"
   python:
     description: The Python version the leg's nox session runs under.
     required: true
@@ -122,4 +125,5 @@ runs:
     # gcov; the runner image may lack gcc-11, clang or llvm-cov.
     - name: Install gcc-11, clang and llvm-cov (the kmodcov reader tests)
       shell: bash
+      if: inputs.compilers == 'true'
       run: command -v gcc-11 && command -v clang && command -v llvm-cov || scripts/ci_apt_install.sh gcc-11 clang llvm

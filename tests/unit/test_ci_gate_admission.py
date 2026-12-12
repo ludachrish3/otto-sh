@@ -11,7 +11,6 @@ import pytest
 import yaml
 
 from scripts import local_gate_status, source_mtimes
-from scripts.import_budget_delta import INSTRUMENT_PATHS
 from tests._fixtures.gha_matrix import expand_names as _expand
 from tests._fixtures.gha_matrix import matrix_rows, render
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -435,6 +434,17 @@ def test_the_legs_that_collect_a_whole_tree_restore_the_bytecode_cache():
     assert scopes["tests"] == "tests_hostless_unit"
 
 
+def test_only_record_jobs_omit_the_reader_toolchains():
+    assert ACTION["inputs"]["compilers"]["default"] == "true"
+    [install] = [s for s in ACTION["runs"]["steps"] if "gcc-11" in s.get("run", "")]
+    assert install["if"] == "inputs.compilers == 'true'"
+    for job_id, job in CI["jobs"].items():
+        for step in job["steps"]:
+            if step.get("uses") == "./.github/actions/hostless-setup":
+                expected = "false" if job_id in {"host-record", "import-budget-delta"} else "true"
+                assert step["with"].get("compilers", "true") == expected, job_id
+
+
 def test_report_failure_needs_every_job():
     others = set(CI["jobs"]) - {"report-failure"}
     assert set(CI["jobs"]["report-failure"]["needs"]) == others
@@ -486,18 +496,12 @@ def test_the_budget_legs_run_only_when_the_scope_job_says_so_and_never_fail_fast
     steps = job["steps"]
     assert steps[0]["with"]["ref"] == "${{ needs.budget-scope.outputs.head }}"
     setup = next(s for s in steps if s.get("uses") == "./.github/actions/hostless-setup")
-    assert setup["with"] == {"python": "${{ matrix.python }}"}
-    image = next(s for s in steps if s.get("id") == "img")
-    assert image["run"] == 'echo "v=$ImageVersion" >> "$GITHUB_OUTPUT"'
-    # restore + save (always) with one key: a growth stop fails the job, and a
-    # plain actions/cache saves only on success, so every re-run re-measured the base.
-    key = (
-        "budget-base-${{ needs.budget-scope.outputs.tag }}-${{ matrix.python }}"
-        "-${{ hashFiles('scripts/import_budget.py', 'scripts/uv_env.py', 'tests/_fixtures/**') }}"
-        "-${{ runner.os }}-${{ steps.img.outputs.v }}"
-    )
-    for instrument in INSTRUMENT_PATHS:  # a change to any instrument file invalidates the cache
-        assert f"'{instrument}" in key, instrument
+    assert setup["with"] == {"python": "${{ matrix.python }}", "compilers": "false"}
+    records = next(s for s in steps if s.get("id") == "records")
+    assert records["env"]["TAG"] == "${{ needs.budget-scope.outputs.tag }}"
+    assert 'base-cache-key --base "$TAG" --minor "${{ matrix.python }}"' in records["run"]
+    assert "budget-base-$TAG-$provenance-$RUNNER_OS-$RUNNER_ARCH-$ImageVersion" in records["run"]
+    key = "${{ steps.records.outputs.key }}"
     path = "reports/budget/${{ needs.budget-scope.outputs.tag }}"
     caches = [s for s in steps if s.get("uses", "").startswith("actions/cache")]
     assert [s["uses"].split("@")[0] for s in caches] == [
@@ -506,10 +510,10 @@ def test_the_budget_legs_run_only_when_the_scope_job_says_so_and_never_fail_fast
     ]
     restore, save = caches
     measure = next(s for s in steps if "import_budget_delta.py measure" in s.get("run", ""))
-    assert steps.index(image) < steps.index(restore) < steps.index(measure) < steps.index(save)
+    assert steps.index(records) < steps.index(restore) < steps.index(measure) < steps.index(save)
     assert restore["with"] == {"path": path, "key": key}
     assert save["with"] == {"path": path, "key": key}
-    assert save["if"] == "always()"
+    assert save["if"] == "always() && steps.records.outputs.key != ''"
     assert measure["run"] == (
         'uv run python scripts/import_budget_delta.py measure --minors "${{ matrix.python }}"'
         ' --base-rev "${{ needs.budget-scope.outputs.base }}"'
