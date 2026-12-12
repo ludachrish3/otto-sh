@@ -22,7 +22,7 @@ from otto.host.unix_host import UnixHost
 from otto.labs.sources import PendingLabSource
 from otto.models.lab import HOISTED_HOST_KEYS
 from otto.registry import FrozenMap
-from tests._fixtures.paths import ensure_custom_hosts_on_path
+from tests._fixtures.paths import BED_LAB_DIR, ensure_custom_hosts_on_path
 
 _CHECKED_IN_LAB_DATA = Path(__file__).resolve().parent / "lab_data"
 """The checked-in lab-data trees: where :func:`_document_text` caches by path."""
@@ -43,24 +43,22 @@ def lab_data_dir() -> Path:
     return _LAB_DATA_DIR
 
 
-def register_zephyr_inline_frame() -> None:
-    """Register the frame ``tech1``'s ``zephyr27_fat`` declares (``zephyr-inline``).
+def register_custom_hosts() -> None:
+    """Register what ``tech1``'s hosts name from the shared ``custom_hosts`` package.
 
-    ``command_frame: "zephyr-inline"`` lives in the shared ``custom_hosts``
-    package, which a real project pulls in through ``settings.toml``'s ``init``.
-    A suite that loads the ``embedded`` fixture lab directly (no project) never
-    imports it, so the lab would fail to build. Registered explicitly rather than
-    by importing ``custom_hosts`` for its side effect: the root conftest's
-    registry isolation can leave that package in ``sys.modules`` with its entry
-    already unregistered, and a second import would then be a no-op.
+    ``zephyr27_fat``'s ``command_frame: "zephyr-inline"`` and the unix guests'
+    ``mysql`` cred's ``proxy: "sudo-su-shell"`` live there, and a real project
+    pulls the package in through ``settings.toml``'s ``init``. A suite that
+    loads the fixture lab directly (no project) never imports it, so the lab
+    would fail to build. Registered by calling ``custom_hosts.register`` rather
+    than by importing the package for its side effect: the root conftest's
+    registry isolation can leave the package in ``sys.modules`` with its
+    entries already unregistered, and a second import would then be a no-op.
     """
-    from otto.host.command_frame import FRAME_CLASSES, register_command_frame
-
     ensure_custom_hosts_on_path()
-    from custom_hosts.zephyr_inline import ZephyrInlineRetcodeFrame
+    import custom_hosts
 
-    if ZephyrInlineRetcodeFrame.type_name not in FRAME_CLASSES:
-        register_command_frame(ZephyrInlineRetcodeFrame.type_name, ZephyrInlineRetcodeFrame)
+    custom_hosts.register()
 
 
 def dangling_ends(lab) -> list[str]:
@@ -159,10 +157,14 @@ def tech1_lab_source() -> str:
     over the cell's directory (which holds ``lab.jsonnet``), by absolute path.
     One spelling, so no project names the cell as JSON, built by the one
     ``[[lab.sources]]`` builder (:func:`tests._fixtures.settings_toml.jsonnet_source`).
+
+    A project that reads it also loads the shared ``custom_hosts`` package,
+    which registers the frame and the login proxy the cell's hosts name:
+    ``make_project(..., custom_hosts=True)``.
     """
     from tests._fixtures.settings_toml import jsonnet_source
 
-    return jsonnet_source(paths=[str(_LAB_DATA_DIR / "tech1")])
+    return jsonnet_source(paths=[str(BED_LAB_DIR)])
 
 
 def load_tech_lab(labnames: "str | list[str]", tech: str = "tech1", **kwargs: Any) -> Any:
@@ -221,6 +223,37 @@ def host_data(ne: str, tech: str = "tech1") -> dict[str, Any]:
     ``with_labs=True``.
     """
     return entry_of(_flat_record(ne, tech))
+
+
+def host_data_as(ne: str, login: "str | None" = None, tech: str = "tech1") -> dict[str, Any]:
+    """:func:`host_data` with *login*'s cred moved to the front of ``creds``.
+
+    A protocol logs in as the first cred that applies to it
+    (``RemoteHost.creds``), so this is how a test lands a host's session on
+    one of the users its lab entry declares. ``None`` keeps the lab's order.
+    A *login* the entry does not hold raises, rather than quietly logging in
+    as someone else.
+    """
+    entry = host_data(ne, tech)
+    if login is None:
+        return entry
+    creds = list(entry.get("creds", []))
+    chosen = [c for c in creds if c.get("login") == login]
+    if not chosen:
+        raise ValueError(f"host {ne!r} has no login {login!r} in its lab entry")
+    return {**entry, "creds": chosen + [c for c in creds if c.get("login") != login]}
+
+
+def ssh_host_data_as(ne: str, login: "str | None" = None, tech: str = "tech1") -> dict[str, Any]:
+    """:func:`host_data_as`, pinned to ``ssh`` and ``scp``.
+
+    For the proxy-user tests (the app-shell and login-proxy e2e, their
+    stability twins): their host used to be an inline entry with no menus,
+    which every guest built as ssh and scp, while test2's own entry leads
+    with telnet and nc. The pin keeps them on the transport they were
+    written for, on every guest.
+    """
+    return {**host_data_as(ne, login, tech), "term": "ssh", "transfer": "scp"}
 
 
 def lab_json_v2(

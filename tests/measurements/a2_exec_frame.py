@@ -173,10 +173,22 @@ def secrets_for(login: str, password: SecretStr) -> "list[SecretStr]":
     return [WRONG_PASSWORD] if password.get_secret_value() == login else [password, WRONG_PASSWORD]
 
 
+def direct_logins(element: str) -> "list[dict]":
+    """*element*'s lab creds a session can log in as itself, in the lab's order.
+
+    A cred that names a ``proxy`` (the unix guests' ``mysql``) has no login of
+    its own: it is reached from its ``via`` account, so opening a cell "as"
+    it would dial its ``via`` and measure that account's policy under its name.
+    """
+    from tests._fixtures.labdata import host_data
+    from tests.conformance._bed import BED_TECH
+
+    return [cred for cred in host_data(element, BED_TECH)["creds"] if "proxy" not in cred]
+
+
 async def measure_bed(out_dir: Path) -> None:
     """Steps 2-4 on the lab. Reached only from :func:`main` with both guard flags."""
-    from tests._fixtures.labdata import host_data
-    from tests.conformance._bed import BED_TECH, bed_topology
+    from tests.conformance._bed import bed_topology
 
     topology = bed_topology()
 
@@ -201,7 +213,7 @@ async def measure_bed(out_dir: Path) -> None:
             unread[element] = "not measured: the bed topology has no cell for this guest"
             continue
         for term in (t for t in SUDO_TERMS if t in offered):
-            for cred in host_data(element, BED_TECH)["creds"]:
+            for cred in direct_logins(element):
                 login, password = cred["login"], SecretStr(cred["password"])
                 name = f"{element}:{term}:{login}"
                 if f"{element}:{login}" in unread:

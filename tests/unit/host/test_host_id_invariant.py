@@ -13,7 +13,7 @@ from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
 from scripts._lab_document import load_cell_lab, read_cell_document
 from tests._fixtures.gs_example import import_gs_example
-from tests._fixtures.labdata import lab_data_path, register_zephyr_inline_frame
+from tests._fixtures.labdata import lab_data_path, register_custom_hosts
 from tests._fixtures.paths import CHECKOUT_ROOT, ensure_custom_hosts_on_path
 
 ensure_custom_hosts_on_path()
@@ -45,9 +45,9 @@ _LINKED_LABS = [
 
 
 @pytest.fixture(autouse=True)
-def _zephyr_inline_frame() -> None:
-    """Register the frame ``tech1``'s zephyr hosts declare."""
-    register_zephyr_inline_frame()
+def _custom_hosts_registered() -> None:
+    """tech1 names a frame and a proxy from ``custom_hosts``; see :func:`register_custom_hosts`."""
+    register_custom_hosts()
 
 
 def _composed_ids(path: Path) -> list[str]:

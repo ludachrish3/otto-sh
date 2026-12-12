@@ -1550,8 +1550,9 @@ path = "/tmp/otto-bed-lease/tech1.reservations.json"
 ```
 
 (`libs` and `init` load the test suite's `custom_hosts` package, which
-registers the frame the cell's embedded hosts name; without it the embedded
-lab does not load.) `otto --lab unix+busybox+embedded reservation check` reports every bed
+registers the frame the cell's embedded hosts name and the `sudo-su-shell`
+login proxy its unix hosts' `mysql` user names; without it none of the
+embedded, unix and busybox labs loads.) `otto --lab unix+busybox+embedded reservation check` reports every bed
 resource `held: yes` to the holder and refuses anyone else, naming the holder.
 otto only reads the file; the lease script (`scripts/bed_lease.py`) is the
 scheduler.
@@ -2686,7 +2687,12 @@ one place:
    declaring `exec` is also checked on the hooked-ssh cell kind: an `ssh`
    cell whose host declares a session-setup hook, so its `exec` takes a
    session with a terminal where the plain cell's takes one without
-   (`tests/conformance/_entry.py`).
+   (`tests/conformance/_entry.py`). A contract that also carries
+   `@pytest.mark.legs("proxied")` is checked on the proxied leg of each
+   unix cell over `ssh` or `telnet` that has a second account: the same
+   host, whose session logs in as one account and becomes the other by
+   `su`, so every call goes through otto's login proxy. Its cells are
+   labelled `<kind>+proxied[...]`.
 4. Its positive control (`@pytest.mark.positive_control("<surface id>")`),
    proving the contract can go red on the cell.
 5. Regenerated pages.

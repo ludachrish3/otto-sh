@@ -1587,8 +1587,15 @@ from tests._fixtures.labdata import (  # noqa: F401
     lab_json_v2,
     make_console_host,
     make_host,
+    register_custom_hosts,
     write_lab_json,
 )
+
+# The fixture lab names a frame and a login proxy that the shared
+# ``custom_hosts`` package registers, as a project's ``init`` would. Registered
+# here, at import, so they are part of the registries' baseline that each
+# test's isolation restores, and any test may build the lab's hosts.
+register_custom_hosts()
 
 # ---------------------------------------------------------------------------
 # Parameterized host fixtures (driven by @pytest.mark.parametrize + indirect)

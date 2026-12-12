@@ -14,17 +14,17 @@ import json
 from typing import Any
 
 from otto.host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
-from tests._fixtures.labdata import register_zephyr_inline_frame
+from tests._fixtures.labdata import register_custom_hosts
 from tests._fixtures.paths import CHECKOUT_ROOT, ensure_custom_hosts_on_path
 from tests._fixtures.portable import portable
 
 
 def register_fixture_host_extensions() -> None:
-    """What the fixture labs' init modules register: ``tech1``'s frame, the example's proxy."""
+    """What the fixture labs' init modules register: ``tech1``'s frame and proxy, the example's."""
     from tests._fixtures.gs_example import import_gs_example
 
     ensure_custom_hosts_on_path()
-    register_zephyr_inline_frame()
+    register_custom_hosts()
     import_gs_example()
 
 

@@ -557,6 +557,7 @@
           "ip": "10.10.200.11",
           "lab_info": "busybox",
           "logins": [
+            "mysql",
             "test",
             "vagrant"
           ],
@@ -1300,6 +1301,7 @@
           "ip": "10.10.200.11",
           "lab_info": "unix",
           "logins": [
+            "mysql",
             "test",
             "vagrant"
           ],
@@ -1342,6 +1344,7 @@
           "ip": "10.10.200.12",
           "lab_info": "unix",
           "logins": [
+            "mysql",
             "test",
             "vagrant"
           ],
@@ -1386,6 +1389,7 @@
           "ip": "10.10.200.13",
           "lab_info": "unix",
           "logins": [
+            "mysql",
             "test",
             "vagrant"
           ],

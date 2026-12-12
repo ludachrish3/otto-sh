@@ -498,6 +498,7 @@ def cli_project_root(
         sut,
         name="project1",
         known_hosts=tmp_path / "known_hosts",
+        custom_hosts=True,
         extra=(
             f"[[lab.sources]]\n"
             f'backend = "json"\n'

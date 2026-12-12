@@ -31,6 +31,7 @@ from tests.conformance._controls import (
     mark_users,
 )
 from tests.conformance._entry import RUN, Selection, selection_of, with_entry
+from tests.conformance._sample import cell_label
 
 pytest_plugins = ["pytester"]
 
@@ -644,12 +645,18 @@ def test_legs_without_entries_is_refused(monkeypatch):
         selection_of("any::test")
 
 
-def test_a_leg_no_cell_has_adds_nothing(monkeypatch):
+def test_a_leg_adds_a_cell_only_where_the_cell_has_one(monkeypatch):
+    """Asked for, the proxied leg adds one cell per cell that has it and none elsewhere."""
     space = hermetic_space()
     monkeypatch.setattr(_entry, "entries_declared", lambda contract: [RUN])
     plain = _entry.space_for("any::test", space)
     monkeypatch.setattr(_entry, "legs_declared", lambda contract: ["proxied"])
-    assert _entry.space_for("any::test", space) == plain
+    with_legs = _entry.space_for("any::test", space)
+    assert [cell for cell in with_legs if not cell.leg] == plain
+    assert [cell_label(cell) for cell in with_legs if cell.leg] == [
+        cell_label(_entry.proxied_leg(cell)) for cell in plain if cell.proxied is not None
+    ]
+    assert any(cell.proxied is None for cell in plain), "every hermetic cell has a leg"
 
 
 def test_a_leg_is_inserted_after_the_entry_it_derives_from(monkeypatch):

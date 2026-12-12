@@ -14,6 +14,7 @@ import pytest
 from otto.host.console import strip_ansi
 from tests._fixtures.labdata import tech1_lab_source
 from tests._fixtures.literal_text import rejoin_column
+from tests._fixtures.paths import CUSTOM_HOSTS_DIR
 from tests._fixtures.project_scaffold import make_project
 from tests._fixtures.pty_streams import run_on_ptys
 from tests.e2e._otto_subprocess import otto_subprocess_env, run_otto
@@ -24,8 +25,8 @@ LONG_ARTIFACT = "build/" + "/".join(["segment" + "x" * 23] * 8)[:244]
 """250 ASCII path characters with no spaces: wider than any width it is rendered at."""
 
 _SETTINGS = f"""\
-libs = ["pylib"]
-init = ["widthprobe_instructions"]
+libs = ["pylib", "{CUSTOM_HOSTS_DIR}"]
+init = ["widthprobe_instructions", "custom_hosts"]
 
 [project]
 lab_patterns = [".*"]
