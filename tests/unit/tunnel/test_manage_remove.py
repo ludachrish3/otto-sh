@@ -5,8 +5,6 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
-
 from otto.host import daemon
 from otto.result import CommandResult
 from otto.tunnel.discovery import DISCOVERY_PS_COMMAND
@@ -18,24 +16,6 @@ from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
 
 _LO = 49152
-
-
-@dataclass
-class SettleClock:
-    now: float = 0.0
-
-
-@pytest.fixture
-def settle_clock(monkeypatch) -> SettleClock:
-    """Run the post-kill settle (``otto.host.daemon``'s seams) on a virtual clock."""
-    fake = SettleClock()
-
-    async def no_wait(seconds: float) -> None:
-        fake.now += seconds
-
-    monkeypatch.setattr(daemon, "sleep", no_wait)
-    monkeypatch.setattr(daemon, "clock", lambda: fake.now)
-    return fake
 
 
 @dataclass
@@ -266,25 +246,65 @@ class TestRemoveTunnel:
         assert report.survivors == []
         assert report.unreachable == ["b"]
 
-    def test_kill_failure_marks_unreachable(self) -> None:
+    def test_a_kill_that_exits_non_zero_is_re_scanned_not_unreachable(self, settle_clock) -> None:
+        """A host that answered the kill with a non-zero exit is re-scanned (#1645).
+
+        ``kill p1 p2`` exits non-zero as soon as one pid had already exited, yet
+        it still kills the rest. The host answered, so it is never "unreachable";
+        the verify re-scan decides, and here it finds the host clean.
+        """
         tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
         carrier_fwd, carrier_rev = _LO, _LO + 1
-        text_a, _pids_a = _full_ps(tunnel, "a", carrier_fwd, carrier_rev, 100)
+        text_a, pids_a = _full_ps(tunnel, "a", carrier_fwd, carrier_rev, 100)
         text_b, pids_b = _full_ps(tunnel, "b", carrier_fwd, carrier_rev, 200)
-        a = FakeHost("a", ps_texts=[text_a, text_a], kill_ok=False)
+        a = FakeHost("a", ps_texts=[text_a, ""], kill_ok=False, kill_output="No such process")
         b = FakeHost("b", ps_texts=[text_b, ""])
         lab = _lab(a=a, b=b)
 
         report = asyncio.run(remove_tunnel(lab, tunnel_id=tunnel.id))
 
         assert report.removed_ids == [tunnel.id]
-        assert "a" not in report.killed
+        assert report.killed == {"a": sorted(pids_a), "b": sorted(pids_b)}
+        assert report.unreachable == []
+        assert report.survivors == []
+        assert [c for c in a.commands if c == DISCOVERY_PS_COMMAND] == [DISCOVERY_PS_COMMAND] * 2
+
+    def test_a_kill_that_exits_non_zero_leaves_its_survivors_to_the_re_scan(
+        self, settle_clock
+    ) -> None:
+        """Answered, non-zero, and the processes are still there: survivors, not unreachable."""
+        tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
+        carrier_fwd, carrier_rev = _LO, _LO + 1
+        text_a, pids_a = _full_ps(tunnel, "a", carrier_fwd, carrier_rev, 100)
+        text_b, _pids_b = _full_ps(tunnel, "b", carrier_fwd, carrier_rev, 200)
+        a = FakeHost("a", ps_texts=[text_a], kill_ok=False)
+        b = FakeHost("b", ps_texts=[text_b, ""])
+        lab = _lab(a=a, b=b)
+
+        report = asyncio.run(remove_tunnel(lab, tunnel_id=tunnel.id))
+
+        assert report.unreachable == []
+        assert report.survivors == sorted(("a", pid) for pid in pids_a)
+
+    def test_a_kill_that_raises_marks_unreachable(self) -> None:
+        """No answer at all: unreachable, and never re-scanned as if it were clean."""
+        tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
+        carrier_fwd, carrier_rev = _LO, _LO + 1
+        text_a, _pids_a = _full_ps(tunnel, "a", carrier_fwd, carrier_rev, 100)
+        text_b, pids_b = _full_ps(tunnel, "b", carrier_fwd, carrier_rev, 200)
+        a = FakeHost("a", ps_texts=[text_a, text_a], kill_raises=True)
+        b = FakeHost("b", ps_texts=[text_b, ""])
+        lab = _lab(a=a, b=b)
+
+        report = asyncio.run(remove_tunnel(lab, tunnel_id=tunnel.id))
+
+        assert report.removed_ids == [tunnel.id]
         assert report.killed == {"b": sorted(pids_b)}
         assert report.unreachable == ["a"]
         assert report.survivors == []
-        assert any(cmd.startswith("kill ") for cmd in a.commands)
+        assert [c for c in a.commands if c == DISCOVERY_PS_COMMAND] == [DISCOVERY_PS_COMMAND]
 
-    def test_a_failed_kills_output_is_relayed_verbatim(self) -> None:
+    def test_a_failed_kills_output_is_relayed_verbatim(self, settle_clock) -> None:
         """The device's kill error reaches every sink as the device printed it (#697).
 
         The record does not opt in to Rich markup, so the console and both
@@ -297,7 +317,7 @@ class TestRemoveTunnel:
         text_a, _pids_a = _full_ps(tunnel, "a", carrier_fwd, carrier_rev, 100)
         text_b, _pids_b = _full_ps(tunnel, "b", carrier_fwd, carrier_rev, 200)
         output = "kill: [red](42)[/red] - No such process [/x]"
-        a = FakeHost("a", ps_texts=[text_a, text_a], kill_ok=False, kill_output=output)
+        a = FakeHost("a", ps_texts=[text_a, ""], kill_ok=False, kill_output=output)
         b = FakeHost("b", ps_texts=[text_b, ""])
 
         captured: list[logging.LogRecord] = []
@@ -514,3 +534,19 @@ def test_a_failed_adds_rollback_names_a_process_that_survives_its_kill(
 
     assert settle_clock.now == daemon.KILL_SETTLE_S
     assert all(f"pid {pid} on b" in caplog.text for pid in pids_b), caplog.text
+
+
+def test_a_failed_adds_rollback_re_scans_a_kill_that_exits_non_zero(settle_clock, caplog) -> None:
+    """The rollback makes remove's decision on remove's input (#1645): a non-zero
+    kill is an answer, so the host is re-scanned and a survivor is named."""
+    from otto.tunnel.manage import _kill_tunnel_on
+
+    tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
+    text_a, pids_a = _full_ps(tunnel, "a", _LO, _LO + 1, 100)
+    a = FakeHost("a", ps_texts=[text_a], kill_ok=False, kill_output="No such process")
+
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(_kill_tunnel_on([a], tunnel.id))  # no raise
+
+    assert len([c for c in a.commands if c == DISCOVERY_PS_COMMAND]) > 1
+    assert all(f"pid {pid} on a" in caplog.text for pid in pids_a), caplog.text

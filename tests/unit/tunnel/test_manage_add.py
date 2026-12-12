@@ -107,6 +107,8 @@ class FakeHost:
     """Raise instead of answering the discovery scan (host unreachable)."""
     kill_fail: bool = False
     """Raise instead of acking a rollback ``kill`` command."""
+    kill_exit_non_zero: bool = False
+    """Answer the ``kill`` with a non-zero exit (one pid had already exited)."""
     ps_texts: list = field(default_factory=lambda: [""])
     commands: list = field(default_factory=list)
     calls: list | None = None
@@ -152,7 +154,11 @@ class FakeHost:
         elif cmd.startswith("kill "):
             if self.kill_fail:
                 raise ConnectionError("kill failed")
-            result = CommandResult(status=Status.Success, output="", command=cmd)
+            if self.kill_exit_non_zero:
+                output = "kill: (101) - No such process"
+                result = CommandResult(status=Status.Failed, output=output, command=cmd, retcode=1)
+            else:
+                result = CommandResult(status=Status.Success, output="", command=cmd)
         else:
             # Anything else is a launch command.
             idx = self._launch_calls
@@ -322,6 +328,36 @@ class TestExistOk:
         assert added.created is True
         assert any(cmd.startswith("kill ") for cmd in a.commands)
         assert len(_launches(calls)) == 4
+
+    def test_ensure_rebuilds_when_the_clearing_kill_exits_non_zero(self) -> None:
+        """One pid of a degraded tunnel had already exited, so ``kill`` exits 1 (#1645).
+
+        The host answered and the re-scan finds it clean: the tunnel is rebuilt,
+        never refused as if the hop had not answered.
+        """
+        lab, calls, tunnel = _pair()
+        a, b = lab.hosts["a"], lab.hosts["b"]
+        new = _up(tunnel, fwd=_LO)
+        a.ps_texts = [_up(tunnel)[0], _up(tunnel)[0], "", "", new[0]]
+        a.kill_exit_non_zero = True
+        b.ps_texts = ["", "", "", new[1]]
+        added = asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, ensure=True))
+        assert added.created is True
+        assert len(_launches(calls)) == 4
+
+    def test_ensure_names_survivors_of_a_non_zero_kill_as_a_command_error(
+        self, settle_clock
+    ) -> None:
+        """Answered, non-zero, processes still there: ``HostCommandError``, not unreachable."""
+        lab, calls, tunnel = _pair()
+        a = lab.hosts["a"]
+        a.ps_texts = [_up(tunnel)[0]]
+        a.kill_exit_non_zero = True
+        with pytest.raises(
+            HostCommandError, match=r"could not clear degraded tunnel.*pid \d+ on a"
+        ):
+            asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, ensure=True))
+        assert _launches(calls) == []
 
     def test_a_match_with_a_silent_hop_is_refused_even_with_ensure(self) -> None:
         lab, calls, tunnel = _pair()
