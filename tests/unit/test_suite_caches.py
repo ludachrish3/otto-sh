@@ -29,6 +29,7 @@ def test_a_named_cache_is_off_and_the_others_stay_on():
 
 def test_all_switches_every_cache_off():
     assert sc.switched_off({sc.OFF_VARIABLE: sc.ALL}) == list(sc.CACHES)
+    assert list(sc.CACHES) == ["bytecode", "verb-menu"]
 
 
 def test_a_name_that_is_no_cache_is_an_error_not_a_cache_left_on():
@@ -128,3 +129,27 @@ def test_the_command_clears_by_name_and_fails_on_an_unknown_one(tmp_path):
 
 def test_every_entry_is_filed_under_its_own_name():
     assert all(name == cache.name for name, cache in sc.CACHES.items())
+
+
+def test_a_cache_kept_in_memory_says_so_and_clears_to_nothing(tmp_path):
+    environ = {"XDG_CACHE_HOME": str(tmp_path), sc.OFF_VARIABLE: "verb-menu"}
+    lines = sc.status_lines(environ)
+    start = lines.index("verb-menu: off")
+    assert "  kept in memory only: nothing on disk to clear" in lines[start:]
+    assert lines[0] == "bytecode: on"
+    assert sc.clear(["verb-menu"], environ) == []
+
+
+def test_the_verb_menu_asks_the_registry_unless_a_test_pins_it(monkeypatch):
+    """Off in the environment: the block patches nothing, so discovery is the product's own."""
+    from otto.cli import expose
+    from tests._fixtures.verb_menu import stable_verb_menu
+
+    discover = expose.collect_exposed_methods
+    monkeypatch.setenv(sc.OFF_VARIABLE, "verb-menu")
+    with stable_verb_menu():
+        assert expose.collect_exposed_methods is discover
+    monkeypatch.delenv(sc.OFF_VARIABLE)
+    with stable_verb_menu():
+        assert expose.collect_exposed_methods is not discover
+    assert expose.collect_exposed_methods is discover

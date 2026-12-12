@@ -81,7 +81,18 @@ BYTECODE = SuiteCache(
     locations=lambda environ: [bytecode_prefix(environ)],
 )
 
-CACHES: "dict[str, SuiteCache]" = {cache.name: cache for cache in [BYTECODE]}
+VERB_MENU = SuiteCache(
+    name="verb-menu",
+    holds=(
+        "the host verb menu and each class's exposed methods, for one completion-cache "
+        "write or corpus comparison of the shim tests (tests/_fixtures/verb_menu.py); "
+        "checked against live discovery when the block ends"
+    ),
+    when_off="discovers the verbs on every request, as the product does",
+    locations=lambda environ: [],
+)
+
+CACHES: "dict[str, SuiteCache]" = {cache.name: cache for cache in [BYTECODE, VERB_MENU]}
 """Every cache of the suite, by name."""
 
 
@@ -159,9 +170,12 @@ def status_lines(environ: "Mapping[str, str] | None" = None) -> "list[str]":
         lines.append(f"{cache.name}: {'off' if cache.name in off else 'on'}")
         lines.append(f"  holds: {cache.holds}")
         lines.append(f"  when off: {cache.when_off}")
-        for path in cache.locations(environ):
+        paths = cache.locations(environ)
+        for path in paths:
             files, size = _size(path)
             lines.append(f"  {path}: {files} files, {size / 1e6:.1f} MB")
+        if not paths:
+            lines.append("  kept in memory only: nothing on disk to clear")
     return lines
 
 

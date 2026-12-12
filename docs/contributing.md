@@ -3133,7 +3133,9 @@ make import-snapshot ONLY=help_project_warm   # rewrite only these surfaces' ent
 The shim differential and validator fixtures bootstrap their own projects.
 Within one completion-cache write or corpus comparison, `stable_verb_menu`
 reuses the host verb menu and each class's exposed methods. On exit it
-checks the ordered entries against live discovery and discards both.
+checks the ordered entries against live discovery and discards both. It is
+the suite's `verb-menu` cache (`OTTO_TEST_CACHE_OFF=verb-menu` runs without
+it).
 Keep class and registry edits outside that block. A temporary edit undone
 inside it could escape the closing check.
 
