@@ -29,8 +29,9 @@ first. Candidates come from :func:`Path.iterdir` with an explicit
 ``is_symlink()`` guard -- a symlinked workspace name is never followed, so a
 prune can't be tricked into deleting cache files somewhere else on disk. The
 one thing a pass reaches outside a workspace is named, not matched: the
-records directly in the home's :data:`LAB_NAMES_DIRNAME`, which only the
-home-wide :func:`prune` removes, under the same no-follow rule.
+records directly in the home's :data:`HOME_RECORD_DIRNAMES` (last known lab
+names and inventory snapshots), which only the home-wide :func:`prune`
+removes, under the same no-follow rule.
 
 The third leg is that every filesystem call that can fail for reasons outside
 this module's control -- another process's permissions, a directory sitting
@@ -102,6 +103,21 @@ prune`` and ``otto cache clear --all``) removes them; bare
 reason as :data:`CACHE_FILE_NAMES`; pinned equal to
 :data:`otto.config.home.LAB_NAMES_CACHE_DIRNAME` by
 `test_lab_names_dirname_matches_the_home_constant`."""
+
+SNAPSHOT_DIRNAME = "inventory-cache"
+"""The home-level directory of inventory snapshots (``otto.inventory.cache.SnapshotCache``).
+
+Each snapshot and its meta sidecar are rebuildable by one fetch, keyed by the
+inventory's configuration rather than by workspace, so they go by the same
+home-wide rule as :data:`LAB_NAMES_DIRNAME`'s records. A snapshot still in
+use is rewritten on every fetch past its TTL, so its mtime stays young; one
+for an inventory no longer declared, or whose configuration changed (a new
+slug, a new file), is never rewritten again and ages past the cutoff. Pinned
+equal to :data:`otto.config.home.SNAPSHOT_CACHE_DIRNAME` by
+`test_snapshot_dirname_matches_the_home_constant`."""
+
+HOME_RECORD_DIRNAMES = [LAB_NAMES_DIRNAME, SNAPSHOT_DIRNAME]
+"""Every home-level directory whose files :func:`prune` removes, by age or (``age_blind``) all."""
 
 MARKER_FILENAMES = {"names": "completion_cache.names.ok", "tests": "completion_cache.tests.ok"}
 """The two markers beside the cache, each an mtime and nothing else.
@@ -467,13 +483,17 @@ def prune(
     arbitrary, so an error early in the walk must never silently skip every
     workspace after it.
 
-    The records under *home*'s :data:`LAB_NAMES_DIRNAME` go by the same rule
-    as a cache file: each one older than the cutoff (any one, ``age_blind``)
-    is removed (:func:`_prune_lab_names`).
+    The records under each of *home*'s :data:`HOME_RECORD_DIRNAMES` (last
+    known lab names, inventory snapshots) go by the same rule as a cache
+    file: each one older than the cutoff (any one, ``age_blind``) is removed
+    (:func:`_prune_home_records`).
     """
     cutoff = time.time() - max_age_days * 86400
     report = MaintenanceReport()
-    _prune_lab_names(home, cutoff=cutoff, dry_run=dry_run, age_blind=age_blind, report=report)
+    for dirname in HOME_RECORD_DIRNAMES:
+        _prune_home_records(
+            home / dirname, cutoff=cutoff, dry_run=dry_run, age_blind=age_blind, report=report
+        )
     for ws in _candidates(home):
         touched = False
         young_here = False
@@ -539,20 +559,20 @@ def prune(
     return report
 
 
-def _prune_lab_names(
-    home: Path, *, cutoff: float, dry_run: bool, age_blind: bool, report: MaintenanceReport
+def _prune_home_records(
+    directory: Path, *, cutoff: float, dry_run: bool, age_blind: bool, report: MaintenanceReport
 ) -> None:
-    """Remove the last-known-lab-name records under *home* older than *cutoff* into *report*.
+    """Remove the records directly in home-level *directory* older than *cutoff* into *report*.
 
-    Only what sits directly in a real :data:`LAB_NAMES_DIRNAME` directory and
-    is not a directory itself is a candidate (a record, or a temporary an
-    interrupted write left); a symlink is unlinked, never followed, and a
-    symlinked directory is not entered. A record's age is its file's mtime:
-    when its names were first recorded, so a record pruned while still right
-    is written again by its source's next complete read. The directory itself
-    stays. A record that cannot be removed is left as it is and not reported.
+    *directory* is one of :data:`HOME_RECORD_DIRNAMES` under the home. Only
+    what sits directly in it, when it is a real directory, and is not a
+    directory itself is a candidate (a record, or a temporary an interrupted
+    write left); a symlink is unlinked, never followed, and a symlinked
+    directory is not entered. A record's age is its file's mtime: when it was
+    last written, so a record pruned while still right is written again by
+    its owner's next complete read or fetch. The directory itself stays. A
+    record that cannot be removed is left as it is and not reported.
     """
-    directory = home / LAB_NAMES_DIRNAME
     if not _is_real_dir(directory):
         return
     try:
