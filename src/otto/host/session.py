@@ -2281,7 +2281,7 @@ class ShellSession(ABC, _ReadHookGuard):
                 _expect,
                 lambda m: self._handshake_payload(m, save=save, work=lines),
                 lambda m: ready_pattern(m, line_ending=measures),
-                lambda: self._markers,
+                self._markers,
                 settle=0.0,
                 probe_timeout=self._init_probe_interval,
                 deadline=deadline,
@@ -4429,7 +4429,7 @@ class ShellSession(ABC, _ReadHookGuard):
                 _expect,
                 self._frame.recover,
                 self._frame.recover_pattern,
-                lambda: self._markers,
+                self._markers,
                 settle=0.0,  # the caller's post-interrupt sleep already settled
                 probe_timeout=_RECOVERY_PROBE_TIMEOUT,
                 deadline=deadline,
