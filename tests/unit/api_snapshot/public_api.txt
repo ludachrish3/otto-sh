@@ -5066,6 +5066,7 @@ member	otto.link:RepairAllReport.out_of_scope	field
 member	otto.link:RepairAllReport.planned	field
 member	otto.link:RepairAllReport.repaired	field
 member	otto.link:RepairAllReport.skipped	field
+member	otto.link:RepairAllReport.unplaced	field
 abstract	otto.link:RepairAllReport	@final @manifest:subclass=false
 name	otto.link:RepairReport	class
 mro	otto.link:RepairReport	-
