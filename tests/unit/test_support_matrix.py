@@ -34,16 +34,18 @@ import re
 import shlex
 import subprocess
 import sys
+import uuid
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from jsonschema import Draft202012Validator
 
-from otto.host.command_frame import BashFrame
+from otto.host.command_frame import BashFrame, SessionMarkers
 from otto.host.host import BaseHost, ShellCommand, output_log_prefix
 from otto.host.limitation import Limitation
-from otto.host.session import ShellSession
+from otto.host.session import _SESSION_ID_LEN, ShellSession
 from otto.host.transfer import (
     TRANSFER_BACKENDS,
     ProgressGranularity,
@@ -115,12 +117,14 @@ from tests._fixtures.support_matrix import (
     positive_control_errors,
 )
 from tests._fixtures.witness_shell import RUNNING, STARTED_TOKEN, STOPPED, without_ignoring
-from tests.conformance import _entry
+from tests.conformance import _entry, _output_cases
 from tests.conformance import conftest as conformance_conftest
 from tests.conformance import test_cancel_contract as _cancel_contract
 from tests.conformance import test_concurrency_contract as _concurrency_contract
 from tests.conformance import test_dry_run_contract as _dry_run_contract
 from tests.conformance import test_exec_contract as _exec_contract
+from tests.conformance import test_frame_contract as _frame_contract
+from tests.conformance import test_frame_session_contract as _frame_session_contract
 from tests.conformance import test_input_contract as _input_contract
 from tests.conformance import test_log_contract as _log_contract
 from tests.conformance import test_options_contract as _options_contract
@@ -2593,6 +2597,11 @@ class _FakeHost:
 
     name = "fake"
 
+    @contextlib.asynccontextmanager
+    async def open_session(self, name: str):
+        """A named session whose commands this host answers as its own ``run`` does."""
+        yield SimpleNamespace(run=self.run)
+
     #: What the options contract reads to pick its arms: a unix host's, which honours all three.
     capabilities = UnixHost.capabilities
 
@@ -2709,6 +2718,9 @@ class _FakeHost:
             raise
 
     def _answer(self, command: str, timeout, state: "dict[str, str]") -> CommandResult:
+        # A real session frames the command with markers it minted; the framing
+        # control needs an id of this host's to splice its scaffolding from.
+        SessionMarkers.for_session(session_id=uuid.uuid4().hex[:_SESSION_ID_LEN])
         if "always-times-out" in self._twists:
             return CommandResult(
                 status=Status.Error,
@@ -3205,6 +3217,12 @@ CONTROLS = {
     "exec-exit-code": _exec_contract.test_control_the_exit_code_channel_reports_more_than_one_code,
     "exec-framing": _exec_contract.test_control_the_framing_check_sees_planted_pollution,
     "exec-output-exact": _output_contract.test_the_output_comparison_sees_one_added_space,
+    "frame-output": (
+        _frame_contract.test_control_a_frame_in_output_is_refused_and_seen_in_every_sink
+    ),
+    "frame-session": (
+        _frame_session_contract.test_control_a_frame_in_a_named_session_is_refused_and_seen_in_every_sink
+    ),
     "exec-failure-in-sequence": (
         _exec_contract.test_control_a_succeeding_sequence_is_not_reported_as_failed
     ),
@@ -3263,6 +3281,22 @@ HOST_CASES = [
         "sentinel never arrives",
         "exec-framing",
         ("output-never-carries-a-sentinel",),
+        True,
+        False,
+    ),
+    ("a printed minted marker is refused", "frame-output", (), True, True),
+    (
+        "the output plant never prints the marker",
+        "frame-output",
+        ("every-printf-answers-one-value",),
+        True,
+        False,
+    ),
+    ("a session's printed minted marker is refused", "frame-session", (), True, True),
+    (
+        "the session plant never prints the marker",
+        "frame-session",
+        ("every-printf-answers-one-value",),
         True,
         False,
     ),
@@ -3448,9 +3482,9 @@ def test_every_output_arm_holds_a_case_with_a_blank_line_for_the_log_control():
         console_options = type("O", (), {"exact_output": UNESCAPED_IAC})()
 
     selections = {
-        "posix": _output_contract.arm_cases(POSIX, object()),
-        "posix-unescaped-iac": _output_contract.arm_cases(POSIX, _UnescapingConsole()),
-        **{el: _output_contract.arm_cases(ZEPHYR_SHELLS[el], object()) for el in ZEPHYR_SHELLS},
+        "posix": _output_cases.arm_cases(POSIX, object()),
+        "posix-unescaped-iac": _output_cases.arm_cases(POSIX, _UnescapingConsole()),
+        **{el: _output_cases.arm_cases(ZEPHYR_SHELLS[el], object()) for el in ZEPHYR_SHELLS},
     }
     assert len(selections) > 2
     assert selections["posix-unescaped-iac"].arm is OutputArm.UNESCAPED_IAC
@@ -3513,6 +3547,29 @@ async def test_a_control_passes_when_its_observable_moves_and_fails_when_it_cann
             continue
         with pytest.raises(AssertionError):
             await control(**kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("surface", "module"),
+    [("frame-output", _frame_contract), ("frame-session", _frame_session_contract)],
+)
+async def test_a_frame_control_whose_value_check_accepts_a_splice_fails(
+    surface, module, monkeypatch
+):
+    """Each frame control's spliced-marker half is what fails when ``clean`` stops refusing.
+
+    ``clean`` is replaced in the frame helpers alone, so the control's other
+    halves (its exact one-line answer and its printed marker, judged through
+    ``issue``) still pass; only the splice can turn it red.
+    """
+    from tests.conformance import _frame_stimuli
+
+    monkeypatch.setattr(_frame_stimuli, "clean", lambda result, resolved, command: result)
+    control = CONTROLS[surface]
+    for entry in entries_declared(positive_control_for(surface)):
+        with pytest.raises(AssertionError, match="spliced in was accepted"):
+            await control(resolved_cell=_fake_cell(_FakeHost(), entry))
 
 
 @pytest.mark.asyncio
@@ -6707,6 +6764,7 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "transfer-concurrent",
         "transfer-missing-dir",
         "timeout",
+        "frame-session",
     }
     assert set(with_rules) == narrowing, (
         f"the set of narrowing surfaces moved: {sorted(with_rules)}. That is not a "
@@ -7149,14 +7207,14 @@ def test_a_cell_nothing_has_watched_yet_still_describes_the_promise(committed):
 
 
 def test_a_surface_with_one_observable_still_promises_it(committed):
-    """The accept-control for all of the above: seventeen of the twenty-two surfaces are unbranched.
+    """The accept-control for all of the above: nineteen of the twenty-four surfaces are unbranched.
 
     Without it, a `promise_of` that answered "no promise" for everything would satisfy
     every refusal above and publish a page that promises nothing at all.
     """
     page = _page(committed)
     unbranched = [surface.id for surface in SURFACES if not VOICE[surface.id].branches]
-    assert len(unbranched) == 17, f"the tree's branching surfaces have changed: {unbranched}"
+    assert len(unbranched) == 19, f"the tree's branching surfaces have changed: {unbranched}"
     for surface_id in unbranched:
         cell = committed["cells"][surface_id]["gnu"]
         assert promise_of(surface_id, cell).capability == VOICE[surface_id].capability

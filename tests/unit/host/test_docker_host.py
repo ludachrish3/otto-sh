@@ -3195,7 +3195,7 @@ async def test_a_cancelled_delegated_exec_keeps_its_lines_on_the_container(tmp_p
     """Lines read before a cancel are the container's; the parent keeps only the wrapper."""
     from otto.host.unix_host import UnixHost
     from otto.logger.mode import LogMode
-    from tests.conformance._log import _watching_records
+    from tests.conformance._log import watching_records
 
     # The second line never comes: the command is still running when it is cancelled.
     parent, dial = ssh_parent_over_shells(
@@ -3210,7 +3210,7 @@ async def test_a_cancelled_delegated_exec_keeps_its_lines_on_the_container(tmp_p
             first_line.set()
 
     wired = patch.object(DockerContainerHost, "_docker_exec", AsyncMock(return_value="wire-cx"))
-    with wired, all_records() as records, _watching_records(line_seen, level=logging.DEBUG):
+    with wired, all_records() as records, watching_records(line_seen, level=logging.DEBUG):
         call = asyncio.create_task(container.exec("echo cancelled"))
         try:
             await asyncio.wait_for(first_line.wait(), timeout=10)

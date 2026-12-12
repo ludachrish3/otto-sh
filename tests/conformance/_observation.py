@@ -237,6 +237,19 @@ XFAILED = "xfailed"
 XPASSED = "xpassed"
 NOT_RUN = "not-run"
 
+FRAME_LEAKED = "leaked"
+"""A teardown report's ``frame_verdict``: frame text reached a sink and none was expected."""
+FRAME_MISSING = "missing"
+"""A teardown report's ``frame_verdict``: a leak was expected and none was found."""
+FRAME_EXPECTED = "expected"
+"""A teardown report's ``frame_verdict``: the expected leak was found."""
+
+
+def _frame_verdict(report: "pytest.TestReport | None") -> "str | None":
+    """The frame verdict ``tests/conformance/conftest.py`` left on *report*, or None."""
+    return None if report is None else getattr(report, "frame_verdict", None)
+
+
 _EVIDENTIAL = frozenset({PASSED, FAILED, XFAILED})
 """The outcomes that say something about the CONTRACT.
 
@@ -251,15 +264,26 @@ def is_evidential(outcome: str) -> bool:
     return outcome in _EVIDENTIAL
 
 
-def outcome_of(reports: "dict[str, pytest.TestReport]") -> str:
-    """One word for what happened to an item, from its per-phase reports.
+def decided(reports: "dict[str, pytest.TestReport]") -> "tuple[str, str | None]":
+    """What happened to an item, and the phase that decided it, from its per-phase reports.
+
+    The one decider :func:`outcome_of` and :func:`failure_summary` both read,
+    so a record's summary always speaks of the phase its outcome came from.
+    The phase is None where no phase decided (a pass, an item never run).
 
     Ordered so that the run-level outcomes cannot be mistaken for contract
     ones. A failure in setup or teardown is :data:`ERROR`, not
     :data:`FAILED` -- the contract never got to speak. A skip is
     :data:`SKIPPED` and never a pass, whatever phase raised it. A strict
-    xfail that fired is :data:`XFAILED`, which is an ASSERTION about a known
+    xfail that fired is :data:`XFAILED`, which is an assertion about a known
     product defect and so is real evidence, distinct from a skip.
+
+    The frame verdict is delivered on the teardown report
+    (``tests/conformance/conftest.py``) and is about the contract, not the
+    run: frame text that reached a person, or an expected leak that did not
+    happen, is :data:`FAILED`; the expected leak found is :data:`XFAILED`. A
+    setup error still decides first, so a leak during a setup error is filed
+    as :data:`ERROR`: the contract never ran, and the run is red either way.
     """
     for phase in ("setup", "call", "teardown"):
         report = reports.get(phase)
@@ -268,25 +292,34 @@ def outcome_of(reports: "dict[str, pytest.TestReport]") -> str:
             # under strict into a call-phase failure. Named as what it is, so
             # a collator never files it as a pass.
             if phase == "call" and hasattr(report, "wasxfail"):
-                return XPASSED
-            return FAILED if phase == "call" else ERROR
+                return XPASSED, phase
+            if phase == "teardown" and _frame_verdict(report) is not None:
+                return FAILED, phase
+            return (FAILED if phase == "call" else ERROR), phase
     setup = reports.get("setup")
     if setup is not None and setup.skipped:
-        return SKIPPED
+        return SKIPPED, "setup"
     call = reports.get("call")
     if call is None:
-        return NOT_RUN
+        return NOT_RUN, None
     if call.skipped:
-        return XFAILED if hasattr(call, "wasxfail") else SKIPPED
-    return PASSED
+        return (XFAILED if hasattr(call, "wasxfail") else SKIPPED), "call"
+    if _frame_verdict(reports.get("teardown")) == FRAME_EXPECTED:
+        return XFAILED, "teardown"
+    return PASSED, None
+
+
+def outcome_of(reports: "dict[str, pytest.TestReport]") -> str:
+    """One word for what happened to an item: :func:`decided`'s outcome."""
+    return decided(reports)[0]
 
 
 def failure_summary(reports: "dict[str, pytest.TestReport]") -> "str | None":
-    """One line saying how the failing phase failed, or None if none did.
+    """One line saying how the deciding phase (:func:`decided`) failed, or None if none did.
 
-    A STRICT XFAIL IS HANDLED FIRST and separately: it is real evidence about
-    the contract (an assertion about a known product defect) but it produces no
-    longrepr, so the loop below would answer None and a ``measured-broken``
+    A strict xfail that fired, on the body or as an expected frame leak, is
+    real evidence about the contract but carries no failure text of its own,
+    so its declared reason is the summary; otherwise a ``measured-broken``
     cell would carry no summary at all.
 
     Prefers the LAST ``E``-marked line of the longrepr -- pytest marks the
@@ -297,27 +330,27 @@ def failure_summary(reports: "dict[str, pytest.TestReport]") -> "str | None":
     the preference the summary was the locator alone, which names the file
     that raised and not what it said.
     """
-    call = reports.get("call")
-    if call is not None and getattr(call, "wasxfail", None) is not None and call.skipped:
-        # A STRICT XFAIL THAT FIRED, and it has no failure text of its own --
-        # pytest records the DECLARATION instead. MEASURED on the first real
-        # bed collation: without this the matrix published
+    outcome, phase = decided(reports)
+    if phase is None or outcome in (SKIPPED, PASSED, NOT_RUN):
+        return None
+    report = reports[phase]
+    if outcome == XFAILED:
+        # pytest records the declaration instead of failure text. MEASURED on
+        # the first real bed collation: without this the matrix published
         # `measured-broken ... "bed-busybox[bb1161:telnet:nc]: xfailed"`, which
-        # names the cell and not the defect, while the reason otto's `nc`
-        # listener never binds was sitting in `wasxfail` unread. A
-        # `measured-broken` cell whose summary is the word "xfailed" tells a
-        # reader nothing they could not see from the status.
-        return f"call: expected failure -- {call.wasxfail}"[:RECORD_SUMMARY_LIMIT]
-    for phase in ("setup", "call", "teardown"):
-        report = reports.get(phase)
-        if report is None or not report.failed:
-            continue
-        lines = [line.strip() for line in report.longreprtext.splitlines() if line.strip()]
-        if not lines:
-            return f"{phase}: failed with no representation"
-        marked = [line for line in lines if line.startswith("E ")]
-        return f"{phase}: {(marked or lines)[-1]}"[:RECORD_SUMMARY_LIMIT]
-    return None
+        # names the cell and not the defect.
+        what = "frame leak: " if phase == "teardown" else ""
+        return f"{phase}: expected failure -- {what}{report.wasxfail}"[:RECORD_SUMMARY_LIMIT]  # type: ignore[attr-defined]
+    lines = [line.strip() for line in report.longreprtext.splitlines() if line.strip()]
+    if not lines:
+        return f"{phase}: failed with no representation"
+    marked = [line for line in lines if line.startswith("E ")]
+    return f"{phase}: {(marked or lines)[-1]}"[:RECORD_SUMMARY_LIMIT]
+
+
+def phase_reports(item: pytest.Item) -> "dict[str, pytest.TestReport]":
+    """The phase reports :func:`record_phase` has kept for *item* so far, by phase."""
+    return item.stash.get(_PHASE_REPORTS, {})
 
 
 def today() -> str:

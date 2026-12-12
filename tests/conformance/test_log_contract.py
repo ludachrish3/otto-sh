@@ -10,7 +10,7 @@ reads the stamp to decide where it shows), and nothing at all under
 command or its output.
 
 This contract issues every output case the output contract issues
-(:func:`~tests.conformance.test_output_contract.arm_cases`, so the two
+(:func:`~tests.conformance._output_cases.arm_cases`, so the two
 contracts never choose differently) through the cell's entry under each log
 mode, and compares the host's output records
 (:func:`~tests.conformance._log.logged_lines`) with the lines of the
@@ -33,9 +33,9 @@ from otto.logger.relay import log_lines
 from otto.testing import OutputCase
 from tests.conformance._entry import issue, opened
 from tests.conformance._log import OutputRecord, logged_output, records_containing
+from tests.conformance._output_cases import arm_cases
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
-from tests.conformance.test_output_contract import arm_cases
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 

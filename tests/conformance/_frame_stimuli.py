@@ -1,0 +1,109 @@
+"""The stimuli the frame contracts and their controls share, built once.
+
+A lookalike marker otto never minted, a real marker minted in the item, and
+the refusal of a minted marker spliced into a value: the output contract
+(``test_frame_contract.py``) and the named-session contract
+(``test_frame_session_contract.py``) ask each of these the same way, so each
+is spelled here once.
+
+Every assertion here carries its own message, because pytest does not
+rewrite assertions in this module.
+"""
+
+import uuid
+from collections.abc import Awaitable
+
+from otto.host.command_frame import SessionMarkers
+from otto.host.host import BaseHost
+from otto.host.session import _SESSION_ID_LEN
+from otto.result import CommandResult
+from otto.testing import OutputCase
+from tests.conformance._framing import clean, ids_since, polluted
+from tests.conformance._output_cases import arm_cases, first_of_each_shape, planted_case
+from tests.conformance._resolved import ResolvedCell
+from tests.conformance._sample import cell_label
+from tests.conformance._vocabulary import OTTO_SENTINEL_PREFIX, Vocabulary
+
+#: The id the lookalike is built from: twelve hex digits, the shape of a real
+#: session id, that no session mints (:func:`assert_never_minted` checks it
+#: against the item's own ids).
+NEVER_MINTED_ID = "c0ffee15dead"
+
+
+def lookalike_case(words: Vocabulary) -> OutputCase:
+    """A command printing ``__OTTO_<id>_BEGIN__`` for an id otto never minted, and its exact value.
+
+    The vocabulary's plant (:func:`~tests.conformance._output_cases.planted_case`):
+    a ``printf`` on a POSIX shell, and on a Zephyr shell an unknown command
+    the shell quotes back as ``<command>: command not found`` with ``-8``,
+    which is the shape of the Zephyr frame's own marker lines.
+    """
+    return planted_case(words, f"{OTTO_SENTINEL_PREFIX}{NEVER_MINTED_ID}_BEGIN__")
+
+
+def assert_never_minted(resolved: ResolvedCell, mark: int) -> None:
+    """The lookalike's id is none of those minted since *mark*, so it is truly a lookalike."""
+    assert NEVER_MINTED_ID not in ids_since(mark), (
+        f"{cell_label(resolved)}: a session minted {NEVER_MINTED_ID}, the id the lookalike "
+        f"was built from, so the lookalike was a real marker"
+    )
+
+
+def fresh_session_id() -> str:
+    """A random id of a real session id's length."""
+    return uuid.uuid4().hex[:_SESSION_ID_LEN]
+
+
+def minted_marker_case(words: Vocabulary) -> OutputCase:
+    """The plant of a BEGIN marker minted now, in this item: real frame text a command prints.
+
+    Minted through :meth:`SessionMarkers.for_session`, which the capture
+    records, so the frame check counts it as otto's.
+    """
+    markers = SessionMarkers.for_session(session_id=fresh_session_id())
+    return planted_case(words, markers.begin)
+
+
+def assert_a_spliced_marker_is_refused(
+    result: CommandResult, command: str, resolved: ResolvedCell, minted: "frozenset[str]"
+) -> None:
+    """*result*, with a BEGIN line of a *minted* id spliced in, is refused by ``clean``."""
+    label = cell_label(resolved)
+    assert minted, (
+        f"{label}: the calls minted no marker id, so the framing check had no id to "
+        f"judge frame text by"
+    )
+    try:
+        clean(polluted(result, minted), resolved, command)
+    except AssertionError as refused:
+        assert_names_the_marker(refused, label, "the spliced value")
+        return
+    raise AssertionError(f"{label}: a value with a minted BEGIN line spliced in was accepted")
+
+
+def assert_names_the_marker(refused: AssertionError, label: str, what: str) -> None:
+    """*refused* is the frame check's refusal of a marker, not some other failure."""
+    assert "frame marker" in str(refused), (
+        f"{label}: {what} was refused, but not for a frame marker: {refused}"
+    )
+
+
+async def assert_refused(call: "Awaitable[object]", label: str, what: str) -> None:
+    """Awaiting *call* raises the frame check's refusal of a marker; *what* names it."""
+    try:
+        await call
+    except AssertionError as refused:
+        assert_names_the_marker(refused, label, what)
+        return
+    raise AssertionError(f"{label}: {what} was not refused, so the frame check missed a marker")
+
+
+def shape_cases(resolved: ResolvedCell, host: BaseHost) -> "dict[str, OutputCase]":
+    """The first output case of each shape *host*'s arm holds, once they are the stated ones."""
+    words = resolved.vocabulary
+    by_shape = first_of_each_shape(arm_cases(words, host).cases)
+    assert tuple(by_shape) == words.output_shapes, (
+        f"{cell_label(resolved)}: the output cases hold the shapes {tuple(by_shape)}, but the "
+        f"vocabulary states {words.output_shapes}"
+    )
+    return by_shape

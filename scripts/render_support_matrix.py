@@ -277,7 +277,7 @@ class Voice:
     branches: "tuple[Branch, ...]" = ()
     """The observables this surface can offer, when it offers more than one.
 
-    Empty for a surface with a single observable, which is seventeen of the twenty-two today.
+    Empty for a surface with a single observable, which is nineteen of the twenty-four today.
     Non-empty means :attr:`capability` is never used for a MEASURED cell: the cell's
     own stored ``observable`` decides which arm ran, and an observable matching no arm
     -- or more than one -- publishes NO promise and fails the docs build.
@@ -345,6 +345,32 @@ VOICE: "dict[str, Voice]" = {
             ),
         ),
         narrowed="the contract declares such a device outside its own domain",
+    ),
+    "frame-output": Voice(
+        short="frame hidden",
+        capability=(
+            "read a command's output -- none, one line or many, or a line that only looks "
+            "like one of otto's markers -- with none of the markers otto frames each "
+            "command with in it, on the console or in `console.log` and `verbose.log`"
+        ),
+        narrowed="the contract declares such a device outside its own domain",
+    ),
+    "frame-session": Voice(
+        short="session frame hidden",
+        capability=(
+            "open a named session with `open_session` and read its commands' output with "
+            "none of otto's markers in it, on the console or in `console.log` and "
+            "`verbose.log`"
+        ),
+        narrowed=(
+            "the contract declares a host whose console serves one client "
+            "(`opens_a_single_client_console`) outside its own domain for now"
+        ),
+        reader_narrowed=(
+            "a named session there would be a second connection to a console that serves "
+            "one client; the contract does not dial it, because a refused connection can "
+            "leave a Zephyr board refusing every connection until it is restarted"
+        ),
     ),
     "exec-failure-in-sequence": Voice(
         short="failure in a sequence",

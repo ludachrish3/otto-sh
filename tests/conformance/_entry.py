@@ -35,6 +35,12 @@ the entry, not the transfer, is what varies a command, so the space is first
 PROJECTED to one cell per ``(element, term)`` (:func:`project`) and then
 crossed with the entries the contract declares and the cell admits
 (:func:`space_for`). An unmarked contract keeps the full, entry-less space.
+
+A contract may also ask for legs, ``@pytest.mark.legs("proxied")``: a leg is a
+further way of reaching a cell that derives from one of its entries (as the
+hooked leg derives from ``exec``), so a contract with legs and no entries is
+refused (:func:`selection_of`). The entries and legs a contract declares are
+one :class:`Selection`, which is what the draw is keyed by.
 """
 
 import ast
@@ -52,6 +58,7 @@ from otto.result import CommandResult
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.session_setup_hooks import temporary_session_setup
 from tests.conformance._controls import mark_string_arguments, walk_test_functions
+from tests.conformance._framing import clean, clean_labelled
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
@@ -62,6 +69,14 @@ ENTRIES_MARK = "entries"
 """``@pytest.mark.entries("run", "exec")`` on a command contract."""
 
 ALL_ENTRIES: list[str] = [RUN, EXEC]
+
+LEGS_MARK = "legs"
+"""``@pytest.mark.legs("proxied")`` on a command contract."""
+
+PROXIED = "proxied"
+"""The leg a cell's proxied login takes, where the cell has a second user to proxy through."""
+
+ALL_LEGS: list[str] = [PROXIED]
 
 UNIX, EMBEDDED, LOCAL_FAMILY = "unix", "embedded", "local"
 """The values :attr:`ResolvedCell.family` takes."""
@@ -84,39 +99,95 @@ def on_console(resolved: ResolvedCell) -> bool:
     return resolved.cell.term == _CONSOLE
 
 
-def entries_declared(contract: str) -> "list[str]":
-    """The entries *contract*'s ``@pytest.mark.entries(...)`` names; ``[]`` if unmarked.
+def _contract_node(contract: str) -> "ast.FunctionDef | ast.AsyncFunctionDef | None":
+    """The function *contract* names, parsed off source; ``None`` when this checkout lacks it.
 
     *contract* is a nodeid (``path::name``, an optional ``[param]`` ignored),
-    relative to the checkout. A nodeid whose file is not in this checkout
-    (a fabricated contract in a unit test) carries no marker and answers
-    ``[]``. A marker naming an entry this module does not know RAISES: a
-    misspelt entry would otherwise silently drop that leg of the contract.
+    relative to the checkout. A nodeid whose file is not in this checkout (a
+    fabricated contract in a unit test) answers ``None``, so it carries no
+    marker.
     """
     base = contract.split("[", 1)[0]
     path = CHECKOUT_ROOT / base.split("::", 1)[0]
     if not path.is_file():
-        return []
-    for nodeid, node in walk_test_functions(path):
-        if nodeid == base:
-            return entries_of_node(node)
+        return None
+    return next((node for nodeid, node in walk_test_functions(path) if nodeid == base), None)
+
+
+def _marked_names(
+    node: "ast.FunctionDef | ast.AsyncFunctionDef", mark: str, known: "list[str]"
+) -> "list[str]":
+    """The arguments of *node*'s ``@pytest.mark.<mark>(...)``, in order; ``[]`` if unmarked.
+
+    A marker naming nothing, or a name not in *known*, raises: a misspelt
+    name would otherwise silently drop that part of the contract.
+    """
+    for decorator in node.decorator_list:
+        names = mark_string_arguments(decorator, mark)
+        if names is None:
+            continue
+        unknown = [name for name in names if name not in known]
+        if not names or unknown:
+            raise ValueError(
+                f"{node.name}: @pytest.mark.{mark} must name string literals among "
+                f"{known}; unreadable or unknown: {unknown or names}"
+            )
+        return names
     return []
+
+
+def entries_declared(contract: str) -> "list[str]":
+    """The entries *contract*'s ``@pytest.mark.entries(...)`` names; ``[]`` if unmarked.
+
+    A marker naming an entry this module does not know raises
+    (:func:`_marked_names`).
+    """
+    node = _contract_node(contract)
+    return [] if node is None else entries_of_node(node)
 
 
 def entries_of_node(node: "ast.FunctionDef | ast.AsyncFunctionDef") -> "list[str]":
     """The arguments of *node*'s ``@pytest.mark.entries(...)`` decorator, in order."""
-    for decorator in node.decorator_list:
-        names = mark_string_arguments(decorator, ENTRIES_MARK)
-        if names is None:
-            continue
-        unknown = [name for name in names if name not in ALL_ENTRIES]
-        if not names or unknown:
-            raise ValueError(
-                f"{node.name}: @pytest.mark.{ENTRIES_MARK} must name string literals among "
-                f"{ALL_ENTRIES}; unreadable or unknown: {unknown or names}"
-            )
-        return names
-    return []
+    return _marked_names(node, ENTRIES_MARK, ALL_ENTRIES)
+
+
+def legs_declared(contract: str) -> "list[str]":
+    """The legs *contract*'s ``@pytest.mark.legs(...)`` names; ``[]`` if unmarked.
+
+    Read and refused as :func:`entries_declared` reads entries.
+    """
+    node = _contract_node(contract)
+    return [] if node is None else _marked_names(node, LEGS_MARK, ALL_LEGS)
+
+
+@dataclasses.dataclass(frozen=True)
+class Selection:
+    """What a contract selects of a cell: the entries it issues through and the legs it asks for.
+
+    Hashable, so the draw is memoised per selection: two contracts with the
+    same selection draw the same cells, and two with different ones never
+    share a draw.
+    """
+
+    entries: "tuple[str, ...]"
+    legs: "tuple[str, ...]"
+
+
+def selection_of(contract: str) -> Selection:
+    """*contract*'s :class:`Selection`, read off its markers.
+
+    Raises:
+        ValueError: *contract* asks for legs and declares no entries; a leg
+            derives from an entry, so there would be nothing to derive it from.
+    """
+    selection = Selection(tuple(entries_declared(contract)), tuple(legs_declared(contract)))
+    if selection.legs and not selection.entries:
+        raise ValueError(
+            f"{contract}: @pytest.mark.{LEGS_MARK}{selection.legs} without "
+            f"@pytest.mark.{ENTRIES_MARK}: a leg derives from an entry, so declare the "
+            f"entries it derives from"
+        )
+    return selection
 
 
 #: Why :func:`entries_of` withholds each entry it withholds from some cells, in a
@@ -202,26 +273,43 @@ def hooked_leg(resolved: ResolvedCell) -> "ResolvedCell | None":
     return dataclasses.replace(resolved, entry=EXEC, hooked=True)
 
 
+def leg_of(resolved: ResolvedCell, leg: str) -> "ResolvedCell | None":
+    """*resolved*'s *leg*, derived from its entry, or ``None`` where it has none.
+
+    No cell has a :data:`PROXIED` leg yet, so a contract asking for one adds
+    nothing to any cell's space.
+    """
+    if leg not in ALL_LEGS:
+        raise ValueError(f"unknown leg {leg!r}; known: {ALL_LEGS}")
+    return None
+
+
 def space_for(contract: str, space: "list[ResolvedCell]") -> "list[ResolvedCell]":
     """The cells *contract* is parametrised over, before the draw.
 
     Unmarked: *space* itself, entry-less. Marked: :func:`project` of *space*,
     each crossed with the declared entries the cell admits, entry-major
-    within a cell, its :func:`hooked_leg` right after its ``exec`` leg, so
-    the order is a pure function of *space*.
+    within a cell, its :func:`hooked_leg` right after its ``exec`` leg and each
+    declared leg (:func:`leg_of`) right after the entry it derives from, so
+    the order is a pure function of *space* and the :class:`Selection`.
     """
-    declared = entries_declared(contract)
-    if not declared:
+    selection = selection_of(contract)
+    if not selection.entries:
         return list(space)
     crossed: "list[ResolvedCell]" = []
     for resolved in project(space):
-        for entry in declared:
+        for entry in selection.entries:
             if entry not in entries_of(resolved):
                 continue
-            crossed.append(with_entry(resolved, entry))
+            reached = with_entry(resolved, entry)
+            crossed.append(reached)
             leg = hooked_leg(resolved) if entry == EXEC else None
             if leg is not None:
                 crossed.append(leg)
+            for name in selection.legs:
+                derived = leg_of(reached, name)
+                if derived is not None:
+                    crossed.append(derived)
     return crossed
 
 
@@ -242,17 +330,21 @@ async def issue(
     cmd: "str | ShellCommand",
     **kwargs: Any,
 ) -> CommandResult:
-    """Issue *cmd* through *resolved*'s entry."""
+    """Issue *cmd* through *resolved*'s entry; the value carries none of the session's frame.
+
+    The value is judged here, by :func:`~tests.conformance._framing.clean`,
+    because a frame that reaches only the value is seen by no log sink.
+    """
     if resolved.entry == EXEC:
         result = await host.exec(cmd, **kwargs)
     else:
         result = (await host.run(cmd, **kwargs)).only
-    return result
+    return clean(result, resolved, cmd if isinstance(cmd, str) else cmd.cmd)
 
 
 async def _mark(session: Any, _ctx: Any) -> None:
     """Run :data:`HOOK_MARK` on the session being set up, through the handle the hook gets."""
-    await session.run(HOOK_MARK)
+    clean_labelled((await session.run(HOOK_MARK)).only, MARKING_SETUP_HOOK, HOOK_MARK)
 
 
 @contextlib.contextmanager

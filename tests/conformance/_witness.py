@@ -36,6 +36,7 @@ from otto.utils import WaitTimeoutError, wait_for_async
 from tests._fixtures import witness_shell
 from tests.conformance._cells import RUNNER_LOCAL_KINDS
 from tests.conformance._entry import on_console, opened
+from tests.conformance._framing import clean_labelled
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import Vocabulary
@@ -94,7 +95,9 @@ def _answer(value: str) -> str:
 
 async def _run_template(runner: BaseHost, template: str, path: str) -> str:
     """Run a ``{path}`` witness *template* through *runner*'s ``run``; its answer."""
-    return _answer((await runner.run(template.format(path=path))).only.output)
+    command = template.format(path=path)
+    answered = clean_labelled((await runner.run(command)).only, "the witness observer", command)
+    return _answer(answered.output)
 
 
 @contextlib.asynccontextmanager
