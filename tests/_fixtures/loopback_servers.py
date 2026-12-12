@@ -133,7 +133,7 @@ async def refusing_ssh_server(offered: Offered) -> AsyncIterator[int]:
         yield port
 
 
-class _StreamServer:
+class StreamServer:
     """An ``asyncio`` stream server whose connections are all closed before the loop ends.
 
     pytest-asyncio closes the loop when the test returns; a transport whose
@@ -192,7 +192,7 @@ async def refusing_telnet_login(offered: Offered) -> AsyncIterator[int]:
         while await reader.read(4096):
             pass
 
-    server = _StreamServer()
+    server = StreamServer()
     try:
         yield await server.start(handle)
     finally:
@@ -389,7 +389,7 @@ async def telnet_device(
 ) -> AsyncIterator[tuple[int, TelnetDevice]]:
     """A :class:`TelnetDevice` on loopback: yields its port and the device."""
     device = TelnetDevice(scripts, one_client=one_client)
-    server = _StreamServer()
+    server = StreamServer()
     try:
         yield await server.start(device.handle), device
     finally:
@@ -409,7 +409,7 @@ async def telnet_writer_after_eof() -> AsyncIterator[Any]:
     async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         await reader.read()
 
-    server = _StreamServer()
+    server = StreamServer()
     try:
         port = await server.start(silent)
         _reader, writer = await telnetlib3.open_connection(
