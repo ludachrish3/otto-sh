@@ -96,6 +96,7 @@ from tests.conformance._entry import (
     proxied_on,
     switch_user_on,
 )
+from tests.conformance._framing import clean_labelled
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._venue import BED, current_venue
 from tests.conformance._vocabulary import POSIX
@@ -515,11 +516,13 @@ def _busybox_opener(
                 capture_output=True,
                 timeout=_INSTALL_TIMEOUT_S,
             )
+            stand_in_label = f"BusyBox {release.version} stand-in"
             async with LocalHost(creds=_stand_in_creds(process_user() or "")) as host:
                 # The stand-in elevation ahead of the applets: BusyBox's own
                 # `su` and `id` would otherwise shadow it, and the hermetic
                 # venue drives no real user switch (module docstring).
-                await host.run(f'export PATH="{stand_in.bin_dir}:{applets}:$PATH"')
+                export = f'export PATH="{stand_in.bin_dir}:{applets}:$PATH"'
+                clean_labelled((await host.run(export)).only, stand_in_label, export)
                 # Confirm the prepend took, rather than assuming it. The
                 # session is a real shell and `export` is a real command; if
                 # it did not take, every later assertion would measure the
@@ -532,7 +535,8 @@ def _busybox_opener(
                 # stringifies to `['...']`, which contains the path and so
                 # passes a naive `in` check while failing `startswith`. This
                 # guard caught exactly that bug in its own first run.
-                probe = (await host.run("command -v md5sum")).only
+                which = "command -v md5sum"
+                probe = clean_labelled((await host.run(which)).only, stand_in_label, which)
                 where = probe.output
                 if not probe.is_ok or not where.startswith(f"{applets}/"):
                     raise RuntimeError(

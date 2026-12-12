@@ -22,7 +22,7 @@ from otto.host.session import resolve_exec_log
 from otto.host.unix_host import UnixHost
 from otto.logger.mode import ExecLogContext, LogMode
 from otto.utils import wait_for_async
-from tests.conformance._log import _watching_records, output_record, records_containing
+from tests.conformance._log import output_record, records_containing, watching_records
 from tests.unit.host._exec_log import (
     SU_LOGIN,
     all_records,
@@ -80,7 +80,7 @@ async def test_wrapper_line_once_on_the_parent_at_debug(mode: LogMode, expected:
     parent = LocalHost()
     wrapped = "printf 'a\\n'"
     records: list[logging.LogRecord] = []
-    with _watching_records(records.append, level=logging.DEBUG):
+    with watching_records(records.append, level=logging.DEBUG):
         await parent._exec_delegated(wrapped, exec_log=_ctx(mode, []), expects=None, timeout=10.0)
     wrappers = [
         r
@@ -231,7 +231,7 @@ async def test_an_ssh_exec_logs_as_the_context_says_live(
     try:
         # The session is opened first, so the records below are the call's alone.
         await parent.exec("true", user=user, log=LogMode.NEVER, terminal=False)
-        with all_records() as records, _watching_records(line_seen, level=logging.DEBUG):
+        with all_records() as records, watching_records(line_seen, level=logging.DEBUG):
             call = asyncio.create_task(
                 parent._exec_one(
                     "wire-ssh",

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 from otto.host.element import Element
 from otto.host.login_proxy import Cred
 from otto.logger.mode import LogMode
-from tests.conformance._log import _watching_records
+from tests.conformance._log import watching_records
 
 SU_LOGIN = [Cred(login="admin", password="secret"), Cred(login="root", password="secret")]
 """A login and root's credential: what ``unix_host_over_scripted`` needs for ``su``."""
@@ -20,7 +20,7 @@ SU_LOGIN = [Cred(login="admin", password="secret"), Cred(login="root", password=
 def all_records() -> "Iterator[list[logging.LogRecord]]":
     """Every otto record, DEBUG and up, written while the block runs."""
     records: list[logging.LogRecord] = []
-    with _watching_records(records.append, level=logging.DEBUG):
+    with watching_records(records.append, level=logging.DEBUG):
         yield records
 
 

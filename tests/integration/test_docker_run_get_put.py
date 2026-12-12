@@ -26,7 +26,7 @@ from otto.logger.relay import log_lines
 from otto.utils import Status
 from tests._fixtures.paths import TESTS_ROOT
 from tests._fixtures.scope_boundary import held_for_scope
-from tests.conformance._log import _watching_records, logged_lines, output_record
+from tests.conformance._log import logged_lines, output_record, watching_records
 from tests.conformance._started import output_seen
 
 PROJECT1_DIR = TESTS_ROOT / "project1"
@@ -299,7 +299,7 @@ async def test_exec_logs_its_lines_on_the_container_while_it_runs(stack, expects
         output_seen(stack, first) as on_ctr,
         output_seen(parent, first) as on_parent,
         logged_lines(stack) as lines,
-        _watching_records(on_record, level=logging.DEBUG),
+        watching_records(on_record, level=logging.DEBUG),
     ):
         running = asyncio.ensure_future(stack.exec(cmd, expects=expects, timeout=120))
         witnesses = {

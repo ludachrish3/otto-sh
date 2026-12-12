@@ -18,6 +18,16 @@
       "contract": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output"
     },
     {
+      "id": "frame-output",
+      "title": "frame: output of every shape keeps otto's command frame hidden",
+      "contract": "tests/conformance/test_frame_contract.py::test_output_of_every_shape_keeps_the_frame_hidden"
+    },
+    {
+      "id": "frame-session",
+      "title": "frame: a named session keeps otto's command frame hidden",
+      "contract": "tests/conformance/test_frame_session_contract.py::test_a_named_session_keeps_the_frame_hidden"
+    },
+    {
       "id": "exec-failure-in-sequence",
       "title": "exec: a failing command is not reported as success",
       "contract": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success"
@@ -2110,6 +2120,64 @@
         "not_observable": [],
         "observable": "`value` and retcode of the stock commands whose output this firmware fixes (6: `kernel version`, `otto_not_a_command`, `help`, `devmem`, `kernel log_level otto_nope 1`, `llext call_fn otto_nope otto_nope`), compared for equality (on zephyr44_llext) | `value` and retcode of the stock commands whose output this firmware fixes (8: `kernel version`, `otto_not_a_command`, `help`, `devmem`, `fs cat /nonexistent /nonexistent2`, `log enable inf otto_nope1 otto_nope2`, `dynamic show`, `kernel log_level otto_nope 1`), compared for equality (on zephyr44_lfs)",
         "positive_control": "tests/conformance/test_output_contract.py::test_the_output_comparison_sees_one_added_space[bed-zephyr[zephyr44_lfs:telnet:console:exec]]"
+      }
+    },
+    "frame-output": {
+      "busybox-1.16.1": {
+        "status": "untested"
+      },
+      "busybox-1.21.1": {
+        "status": "untested"
+      },
+      "busybox-1.28.1": {
+        "status": "untested"
+      },
+      "busybox-1.31.0": {
+        "status": "untested"
+      },
+      "busybox-1.35.0": {
+        "status": "untested"
+      },
+      "gnu": {
+        "status": "untested"
+      },
+      "zephyr-2.7": {
+        "status": "untested"
+      },
+      "zephyr-3.7": {
+        "status": "untested"
+      },
+      "zephyr-4.4": {
+        "status": "untested"
+      }
+    },
+    "frame-session": {
+      "busybox-1.16.1": {
+        "status": "untested"
+      },
+      "busybox-1.21.1": {
+        "status": "untested"
+      },
+      "busybox-1.28.1": {
+        "status": "untested"
+      },
+      "busybox-1.31.0": {
+        "status": "untested"
+      },
+      "busybox-1.35.0": {
+        "status": "untested"
+      },
+      "gnu": {
+        "status": "untested"
+      },
+      "zephyr-2.7": {
+        "status": "untested"
+      },
+      "zephyr-3.7": {
+        "status": "untested"
+      },
+      "zephyr-4.4": {
+        "status": "untested"
       }
     },
     "exec-failure-in-sequence": {

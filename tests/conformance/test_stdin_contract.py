@@ -23,6 +23,7 @@ from collections.abc import Callable
 import pytest
 
 from tests.conformance._entry import EXEC, issue, opened
+from tests.conformance._framing import clean
 from tests.conformance._resolved import ResolvedCell
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
@@ -68,12 +69,16 @@ async def test_an_exec_without_expects_reads_end_of_file(
         if resolved_cell.password_sudo and resolved_cell.entry == EXEC:
             # Arm: after otto's own password prompt. The prompt otto answered is
             # the terminal's output, ahead of the command's.
-            elevated = await host.exec(cmd, timeout=_STDIN_BUDGET_S, sudo=True)
+            elevated = clean(
+                await host.exec(cmd, timeout=_STDIN_BUDGET_S, sudo=True), resolved_cell, cmd
+            )
             assert (elevated.timed_out, elevated.output.endswith("otto-cf-eof")) == (False, True)
             # A sudo exec needs a terminal for the prompt: read the session's own.
             read = resolved_cell.vocabulary.terminal_read_command
             if read is not None:
-                tty = await host.exec(read, timeout=_STDIN_BUDGET_S, sudo=True)
+                tty = clean(
+                    await host.exec(read, timeout=_STDIN_BUDGET_S, sudo=True), resolved_cell, read
+                )
                 assert not tty.output.endswith("unread"), (
                     f"{resolved_cell.cell}: a sudo exec read no terminal -- {tty.output!r}"
                 )
@@ -93,6 +98,10 @@ async def test_control_input_given_to_the_command_is_read(resolved_cell: Resolve
         assert given.output == "x\notto-cf-eof"  # fails a cat that never reads
         if resolved_cell.password_sudo and resolved_cell.entry == EXEC:
             # The elevated arm, on the same cells as the contract's.
-            elevated = await host.exec(piped_cmd, timeout=_STDIN_BUDGET_S, sudo=True)
+            elevated = clean(
+                await host.exec(piped_cmd, timeout=_STDIN_BUDGET_S, sudo=True),
+                resolved_cell,
+                piped_cmd,
+            )
             # Fails an elevation that swallows the command's input.
             assert elevated.output.endswith("x\notto-cf-eof")

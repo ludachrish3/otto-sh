@@ -31,7 +31,7 @@ import pytest
 from otto.host.embedded_host import EmbeddedHost
 from otto.host.factory import create_host_from_dict
 from otto.utils import Status
-from tests.conformance._framing import framing_leak
+from tests.conformance._framing import framing_leak, watch_mints
 from tests.conftest import (
     _ZEPHYR_BACKEND_NE as _BACKEND_NE,
 )
@@ -58,6 +58,10 @@ _ALL_ZEPHYR = pytest.mark.parametrize(
 
 
 pytestmark = pytest.mark.timeout(30)
+
+# The framing check counts a marker only when otto minted its id, so the
+# mints are watched for the sessions this module opens.
+watch_mints()
 
 
 # ---------------------------------------------------------------------------

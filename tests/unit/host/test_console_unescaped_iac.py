@@ -8,7 +8,7 @@ behind QEMU's captured greeting and reads them through
 reader, the path every console takes). That is what
 :data:`otto.host.options.UNESCAPED_IAC` declares, and what the output
 contract's declared arm expects
-(:func:`tests.conformance.test_output_contract.carried_unescaped`).
+(:func:`tests.conformance._output_cases.carried_unescaped`).
 
 Two evidence classes, kept apart:
 
@@ -26,7 +26,7 @@ import pytest
 from otto.host.option_specs import ConsoleOptionsSpec
 from otto.host.options import UNESCAPED_IAC, ConsoleOptions
 from otto.host.telnet import open_telnet_connection
-from tests.conformance.test_output_contract import carried_unescaped
+from tests.conformance._output_cases import carried_unescaped
 
 #: QEMU's greeting, as captured: WILL ECHO, WILL SGA, WILL BINARY, DO BINARY.
 QEMU_GREETING = bytes.fromhex("fffb01fffb03fffb00fffd00")

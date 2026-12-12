@@ -32,6 +32,7 @@ from typing import NamedTuple
 import pytest
 
 from tests.conformance._entry import UNIX, has_terminal, issue, on_console, opened
+from tests.conformance._framing import clean, clean_each
 from tests.conformance._resolved import ResolvedCell
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
@@ -155,8 +156,8 @@ async def test_an_exec_starts_from_its_own_state_and_leaves_none(
     terminal = _terminal_words(resolved_cell) if _terminal_arm(resolved_cell) else None
     async with opened(resolved_cell) as host:
         baseline = _fields((await issue(host, resolved_cell, read)).output)
-        await host.run(run_set)
-        run_read = _fields((await host.run(read)).only.output)
+        clean_each(await host.run(run_set), resolved_cell, [run_set])
+        run_read = _fields(clean((await host.run(read)).only, resolved_cell, read).output)
         after_run = _fields((await issue(host, resolved_cell, read)).output)  # run -> exec
         await issue(host, resolved_cell, exec_set)
         # Read before the `exit` too: a shell the `exit` ended is replaced by a
@@ -164,7 +165,8 @@ async def test_an_exec_starts_from_its_own_state_and_leaves_none(
         after_set = _fields((await issue(host, resolved_cell, read)).output)  # exec -> exec
         await issue(host, resolved_cell, leave)
         after_exec = _fields((await issue(host, resolved_cell, read)).output)  # exec -> exec
-        run_after = _fields((await host.run(read)).only.output)  # exec -> run
+        run_after = _fields(clean((await host.run(read)).only, resolved_cell, read).output)
+        # exec -> run
         terminal_reads: "list[str]" = []
         if terminal is not None:
             terminal_reads.append((await issue(host, resolved_cell, terminal.read)).output)

@@ -50,12 +50,12 @@ from otto.host.transfer import BaseFileTransfer
 from otto.result import Result, Status
 from tests._fixtures.profiles import Cell
 from tests.conformance._controls import assert_bed_left_clean, remove_landed
+from tests.conformance._framing import clean
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._roundtrip import MODE as _MODE
 from tests.conformance._roundtrip import PAYLOAD as _PAYLOAD
 from tests.conformance._roundtrip import assert_mode_landed, assert_roundtrip
 from tests.conformance._transfer import transfer_backend_of
-from tests.conformance._vocabulary import Vocabulary
 from tests.conftest import remote_name
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
@@ -601,7 +601,7 @@ async def assert_missing_dir_answer_is_true(
 
 
 def _host_reads(
-    host: BaseHost, words: Vocabulary, readback_dir: Path
+    host: BaseHost, resolved: ResolvedCell, readback_dir: Path
 ) -> "tuple[Callable[[Path], Awaitable[bool]], Callable[[Path], Awaitable[bool]]]":
     """The missing-directory instrument's two reads of *host*: holds_payload, regular_file_at.
 
@@ -620,7 +620,8 @@ def _host_reads(
         return got.is_ok and back.is_file() and back.read_bytes() == _PAYLOAD
 
     async def regular_file_at(path: Path) -> bool:
-        return (await host.run(words.regular_file_at_template.format(path=path))).only.is_ok
+        command = resolved.vocabulary.regular_file_at_template.format(path=path)
+        return clean((await host.run(command)).only, resolved, command).is_ok
 
     return holds_payload, regular_file_at
 
@@ -688,7 +689,7 @@ async def test_put_and_get_into_a_missing_directory_tell_the_truth(
     local_missing_dir = tmp_path / "absent"
 
     async with resolved_cell.open_host() as host:
-        holds_payload, regular_file_at = _host_reads(host, words, tmp_path / "readback")
+        holds_payload, regular_file_at = _host_reads(host, resolved_cell, tmp_path / "readback")
         await _clear_missing_dir(host, missing_dir, name)
         try:
             put = await host.put(source, missing_dir)
@@ -790,7 +791,7 @@ async def test_control_the_roundtrip_comparison_rejects_a_corrupted_byte(
             assert got.is_ok, f"{cell}: get reported {got.status!r} -- {got.msg!r}"
         finally:
             removed = await remove_landed(host, words, landed)
-    assert_bed_left_clean(removed, landed, cell)
+    assert_bed_left_clean(removed, landed, cell, words)
 
     retrieved = retrieved_dir / source.name
     assert retrieved.exists(), f"{cell}: get reported success but wrote no file at {retrieved}"
@@ -880,7 +881,7 @@ async def test_control_the_tree_that_comes_back_is_the_tree_that_was_sent(
                 )
             finally:
                 removed = await remove_landed(host, words, landed)
-            assert_bed_left_clean(removed, landed, cell)
+            assert_bed_left_clean(removed, landed, cell, words)
             return
 
         try:
@@ -1037,7 +1038,7 @@ async def test_control_the_batch_that_comes_back_is_the_batch_that_was_sent(
             del backend.dispatch_per_file
             removed = [await remove_landed(host, words, path) for path in landed]
     for result, path in zip(removed, landed, strict=True):
-        assert_bed_left_clean(result, path, cell)
+        assert_bed_left_clean(result, path, cell, words)
 
     assert 1 <= peak <= limit, (
         f"{cell}: {peak} of {count} files were in flight at once against a cap of {limit} -- "
@@ -1125,7 +1126,7 @@ async def test_control_the_landed_mode_follows_the_mode_that_was_asked_for(
                 )
             finally:
                 removed = await remove_landed(host, words, landed)
-            assert_bed_left_clean(removed, landed, cell)
+            assert_bed_left_clean(removed, landed, cell, words)
             return
 
         try:
@@ -1133,10 +1134,11 @@ async def test_control_the_landed_mode_follows_the_mode_that_was_asked_for(
             assert put.is_ok, (
                 f"{cell}: put(mode=0o{_CONTROL_MODE:o}) reported {put.status!r} -- {put.msg!r}"
             )
-            observed = (await host.run(f"stat -c %a {landed}")).only
+            stat = f"stat -c %a {landed}"
+            observed = clean((await host.run(stat)).only, resolved_cell, stat)
         finally:
             removed = await remove_landed(host, words, landed)
-    assert_bed_left_clean(removed, landed, cell)
+    assert_bed_left_clean(removed, landed, cell, words)
 
     assert observed.is_ok, (
         f"{cell}: could not read the landed file's mode back -- "
@@ -1208,7 +1210,7 @@ async def test_control_a_file_landed_as_the_directory_is_refused(
     )
 
     async with resolved_cell.open_host() as host:
-        holds_payload, regular_file_at = _host_reads(host, words, tmp_path / "readback")
+        holds_payload, regular_file_at = _host_reads(host, resolved_cell, tmp_path / "readback")
 
         async def judge(result: Result) -> None:
             await assert_missing_dir_answer_is_true(
@@ -1238,7 +1240,7 @@ async def test_control_a_file_landed_as_the_directory_is_refused(
             }
         finally:
             removed = await remove_landed(host, words, missing_dir)
-        assert_bed_left_clean(removed, missing_dir, cell)
+        assert_bed_left_clean(removed, missing_dir, cell, words)
         await judge(refusal)
         claim_with_nothing_there_refused = await is_refused(buggy)
 

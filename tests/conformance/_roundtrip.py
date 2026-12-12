@@ -11,6 +11,7 @@ from pathlib import Path
 
 from otto.host.host import BaseHost
 from otto.result import Result
+from tests.conformance._framing import clean_labelled
 
 # Every tripwire a text-only payload misses, in one file:
 #   \r\n      a backend that normalises line endings drops the \r
@@ -92,7 +93,8 @@ async def assert_mode_landed(host: BaseHost, put: Result, landed: Path, *, label
         label: What the failure messages name, the cell or its id.
     """
     assert put.is_ok, f"{label}: put(mode=0o{MODE:o}) reported {put.status!r} -- {put.msg!r}"
-    observed = (await host.run(f"stat -c %a {landed}")).only
+    stat = f"stat -c %a {landed}"
+    observed = clean_labelled((await host.run(stat)).only, label, stat)
     assert observed.is_ok, (
         f"{label}: could not read the landed file's mode back -- "
         f"`stat -c %a` gave {observed.status!r} {observed.output!r}"
