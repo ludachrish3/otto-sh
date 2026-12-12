@@ -179,8 +179,25 @@ def listed_products(stdout: str) -> dict[str, list[str]]:
     return products
 
 
-def running_kernel_kdir() -> Path:
-    return Path("/lib/modules") / os.uname().release / "build"
+def target_kernel_kdir() -> Path:
+    """The kernel tree the kernel-module artifacts build against: ``KDIR`` when set, else the
+    running kernel's headers.
+
+    The same rule as ``tests/project5/kmod/build.sh``. The module is loaded into the lab's
+    guests, not the machine that builds it: the dev VM boots the guests' kernel, so its running
+    kernel is the right default, while a dev box whose own kernel differs points ``KDIR`` at the
+    guests' headers (``/lib/modules/<guest release>/build``).
+    """
+    kdir = os.environ.get("KDIR")
+    return Path(kdir) if kdir else Path("/lib/modules") / os.uname().release / "build"
+
+
+def target_kernel_release() -> str:
+    """The release of :func:`target_kernel_kdir`, as ``kmod/build.sh`` reads it: the tree's
+    ``include/config/kernel.release`` under ``KDIR``, else the running kernel's."""
+    if os.environ.get("KDIR"):
+        return (target_kernel_kdir() / "include" / "config" / "kernel.release").read_text().strip()
+    return os.uname().release
 
 
 def kernel_config(kdir: Path) -> str:
@@ -216,7 +233,7 @@ def toolchain(name: str, kdir: Path | None = None) -> Toolchain:
     """
     if name == "default":
         return DEFAULT_TOOLCHAIN
-    kdir = kdir or running_kernel_kdir()
+    kdir = kdir or target_kernel_kdir()
     config = kernel_config(kdir)
     if name == "clang":
         _require("clang", "install clang and lld, or drop clang from OTTO_KMODCOV_TOOLCHAINS")
@@ -232,7 +249,7 @@ def toolchain(name: str, kdir: Path | None = None) -> Toolchain:
             name,
             env,
             compiler_version=compiler_version_string("clang"),
-            kernel_release=os.uname().release,
+            kernel_release=target_kernel_release(),
         )
     _require(name, f"install it (apt install {name}) or drop it from OTTO_KMODCOV_TOOLCHAINS")
     gcov = name.replace("gcc", "gcov", 1)
@@ -254,7 +271,7 @@ def toolchain(name: str, kdir: Path | None = None) -> Toolchain:
         name,
         env,
         compiler_version=compiler_version_string(name),
-        kernel_release=os.uname().release,
+        kernel_release=target_kernel_release(),
     )
 
 
@@ -312,7 +329,7 @@ def build_foreign_demo(tc: Toolchain, root: Path) -> Path:
     env["KMAKEFLAGS"] = f"{tc.env.get('KMAKEFLAGS', '')} KBUILD_MODPOST_WARN=1".strip()
     try:
         subprocess.run(
-            ["make", "-C", str(demo), f"KDIR={running_kernel_kdir()}", f"KMODCOV={BUILD / 'lib'}"],
+            ["make", "-C", str(demo), f"KDIR={target_kernel_kdir()}", f"KMODCOV={BUILD / 'lib'}"],
             env=env,
             check=True,
             capture_output=True,

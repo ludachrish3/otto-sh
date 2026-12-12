@@ -40,6 +40,7 @@ from tests.e2e.cov._project5_build import (
     _line_of,
     _record,
     ensure_kmod_artifacts,
+    target_kernel_release,
 )
 
 RELOAD_CYCLES = 10
@@ -53,13 +54,13 @@ def built_modules(tmp_path_factory):
     """Build the kernel-module artifact set when stale."""
     ensure_kmod_artifacts(tmp_path_factory)
     demo_ko = DEMO_SRC / f"{DEMO}.ko"
-    release = subprocess.run(
-        ["uname", "-r"], check=True, capture_output=True, text=True
-    ).stdout.strip()
+    release = target_kernel_release()
     vermagic = subprocess.run(
         ["modinfo", "-F", "vermagic", str(demo_ko)], check=True, capture_output=True, text=True
     ).stdout
-    assert vermagic.startswith(release + " "), f"demo built for {vermagic!r}, dev VM runs {release}"
+    assert vermagic.startswith(release + " "), (
+        f"demo built for {vermagic!r}, the guests' kernel is {release}"
+    )
     # Interface 2's structural proof: the control files are sysfs, so the
     # built library imports no debugfs symbol. No bed lacks debugfs, which is
     # why the proof is the import table rather than a run without it.
