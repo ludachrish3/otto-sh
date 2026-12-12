@@ -440,7 +440,9 @@ async def _sweep(lab: Any, resolved: list[ResolvedHop]) -> dict[str, list[str]]:
     removal unverified: an unrelated lab host that is down would otherwise
     pin the leftover, and re-try it, on every run for as long as it stays down.
     """
-    scanned = await on_every_host(tagged.scan(r.host) for r in resolved)
+    scanned = await on_every_host(
+        (tagged.scan(r.host) for r in resolved), lanes=[r.hop.host for r in resolved]
+    )
     scans = {r.hop.host: scan for r, scan in zip(resolved, scanned, strict=True)}
     found = _aged_by_run({host: scanned.echoes for host, scanned in scans.items()})
     every = [e for echoes in found.values() for e in echoes]
@@ -456,7 +458,9 @@ async def _sweep(lab: Any, resolved: list[ResolvedHop]) -> dict[str, list[str]]:
             _sweep_line(r.hop.host, e, tunnels, survived=survived, killed=e in old) for e in echoes
         ]
 
-    lines = await on_every_host(sweep_hop(r) for r in resolved)
+    lines = await on_every_host(
+        (sweep_hop(r) for r in resolved), lanes=[r.hop.host for r in resolved]
+    )
     return {r.hop.host: said for r, said in zip(resolved, lines, strict=True)}
 
 
@@ -607,7 +611,8 @@ async def _teardown(run: _Run, tunnel_id: str, state: _ColumnState) -> _Teardown
             )
     keep = tunnel_id if leaked else None
     cleanups = await on_every_host(
-        tagged.clean_hop(r, run.token, keep_tunnel=keep) for r in run.echo_hops
+        (tagged.clean_hop(r, run.token, keep_tunnel=keep) for r in run.echo_hops),
+        lanes=[r.hop.host for r in run.echo_hops],
     )
     for r, cleaned in zip(run.echo_hops, cleanups, strict=True):
         problems += cleaned.problems
@@ -786,7 +791,8 @@ async def check_tunnel(
     # the dest is refused inside it), so they are all fingerprinted at once.
     # Only these reads overlap: the probes that send traffic stay one at a time.
     probes = on_every_host(
-        probe_fingerprint(r.host, tools=TUNNEL_TOOLS, versions=TUNNEL_VERSIONS) for r in resolved
+        (probe_fingerprint(r.host, tools=TUNNEL_TOOLS, versions=TUNNEL_VERSIONS) for r in resolved),
+        lanes=[r.hop.host for r in resolved],
     )
     if dest is None or dest_hop is None:
         fingerprints, the_dest = await probes, None

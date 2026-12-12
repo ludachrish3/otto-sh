@@ -10,14 +10,16 @@ from rich.console import Console
 from otto.logger import management
 from otto.logger.formatters import format_log_time
 from otto.session import LoggingLevelsConflictError, install_logging, merge_logging_levels
+from otto.session.logs import synchronous_log_wanted
 
 
 class _LevelsProject:
     """A project double carrying only what ``merge_logging_levels`` and ``install_logging`` read."""
 
-    def __init__(self, name: str, levels: dict[str, str]) -> None:
+    def __init__(self, name: str, levels: dict[str, str], *, synchronous_log: bool = True) -> None:
         self.name = name
         self.logging_levels = levels
+        self.synchronous_log = synchronous_log
 
 
 class TestLoggingLevelsMerge:
@@ -79,6 +81,30 @@ class TestLoggingLevelsMerge:
         assert "beta" not in message, (
             "the message credited a project that merely agreed with the established value"
         )
+
+
+def test_synchronous_log_is_wanted_unless_a_project_turns_it_off():
+    on = _LevelsProject("alpha", {})
+    off = _LevelsProject("beta", {}, synchronous_log=False)
+
+    assert synchronous_log_wanted(projects=[]) is True
+    assert synchronous_log_wanted(projects=[on]) is True
+    assert synchronous_log_wanted(projects=[on, off]) is False
+    assert synchronous_log_wanted(projects=[off, on]) is False
+
+
+def test_install_logging_hands_a_projects_synchronous_log_to_the_sinks(monkeypatch):
+    management.reset()
+    try:
+        projects = [_LevelsProject("alpha", {}, synchronous_log=False)]
+        monkeypatch.setattr("otto.declared.get_projects", lambda: projects)
+
+        install_logging()
+
+        assert management._state.synchronous_log is False
+    finally:
+        management.reset()
+    assert management._state.synchronous_log is True
 
 
 @pytest.fixture

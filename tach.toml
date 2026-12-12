@@ -1159,8 +1159,8 @@ layer = "foundation"
 # reads the run's concurrency setting (otto.invocation's policy) and gathers
 # through otto.cancel_safe. A leaf below otto.host, so every layer's fan-out
 # (transfers, waves, checks, tunnels, the collector's tick, Results.gather)
-# shares it.
-depends_on = ["otto.cancel_safe", "otto.invocation"]
+# shares it. It also sets the lane a named branch runs in, a variable otto.logger owns and reads.
+depends_on = ["otto.cancel_safe", "otto.invocation", "otto.logger"]
 
 [[modules]]
 path = "otto.result"

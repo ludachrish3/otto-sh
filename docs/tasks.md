@@ -145,6 +145,7 @@ line links to the one place that answers it.
 - set my lab sources and other settings once for all my projects — [User-level settings](configuration/settings.md#user-level-settings)
 - move all of otto's files (home, cache, run output) somewhere else — {doc}`cli/workspace-home`
 - send each run's logs and artifacts somewhere else — {doc}`cli/output-directories`
+- read a run's log one host at a time — {ref}`Reading one host at a time <synchronous-log>`, and for a run that crashed: {ref}`otto log sort <log-sort>`
 - try a different otto release in this environment, once — {ref}`Installing a different otto <installing-a-different-otto>`
 - see every environment variable otto reads — {doc}`cli/environment-variables`
 - clear otto's cache — [clear](cli/cache/index.md#clear)

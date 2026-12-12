@@ -31,7 +31,7 @@ These four rules break every job first. Check them before anything else.
 <!-- skill:end-derived -->
 
 <!-- skill:fact preamble-lab-patterns -->
-<!-- skill:derived docs/configuration/settings.md#field-reference sha=963f57cda392 -->
+<!-- skill:derived docs/configuration/settings.md#field-reference sha=5025754f3fe8 -->
 4. **A lab comes from a `[[lab.sources]]` entry** in `.otto/settings.toml`. If the
    file has a `[project]` table, its `lab_patterns` (regexes, whole-name match) must
    match the lab's name, or the project sits that lab out: its instructions and

@@ -54,10 +54,14 @@ from ..console import CONSOLE, print_literal
 from .formatters import (
     CONSOLE_TRACEBACK_MAX_FRAMES,
     EXC_ID_ATTR,
+    LANE_ATTR,
+    LANE_LOG_FORMAT,
+    MAIN_LANE,
     TRACE_ATTR,
     RichFormatter,
     _SuppressedPackages,
     capture_exception,
+    current_lane,
     display_text,
     format_log_time,
 )
@@ -100,6 +104,13 @@ class _LogConfig:
     # Their levels are fixed at construction, so a repeated install that keeps
     # the fan-out has to re-level them itself (see _set_sink_levels).
     sinks_log_level: str | None = None
+    # Whether sinks_dir's verbose.log still has to be regrouped into
+    # synchronous.log: set when the file is opened, cleared by the one write
+    # (see _write_synchronous_log), so the exit paths that overlap write once.
+    synchronous_pending: bool = False
+    # Whether a run writes synchronous.log at all: the projects' [logging]
+    # synchronous_log, handed to install(). reset() puts the default back.
+    synchronous_log: bool = True
     listener: QueueListener | None = None
     atexit_registered: bool = False
     console_handler: RichHandler | None = None
@@ -333,6 +344,7 @@ def install(
     output_dir: "Path | None" = None,
     show_time: bool = False,
     overrides: "Mapping[str, str] | None" = None,
+    synchronous_log: "bool | None" = None,
 ) -> None:
     """Route the process's logging through otto's sinks — the embedder entry.
 
@@ -362,9 +374,17 @@ def install(
     install with no *overrides* keeps the first call's, and one that omits a
     logger the first call named does NOT retract that entry — to retract it,
     name the logger with the level you want, or ``reset()`` and install afresh.
+
+    *synchronous_log* says whether the run's ``verbose.log`` is regrouped into
+    ``synchronous.log`` when the log files close: ``False`` turns that off,
+    ``True`` turns it on, and ``None`` (the default) keeps what an earlier call
+    set, which is on until one says otherwise. It is read when the files close,
+    so a call made after the sinks are up still decides it.
     """
     install_console(log_level, show_time=show_time)
     _state.log_level = log_level
+    if synchronous_log is not None:
+        _state.synchronous_log = synchronous_log
     apply_library_levels(overrides)
     if output_dir is not None:
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -455,6 +475,10 @@ def shutdown_listener(*, join_timeout: float | None = None) -> None:
             return
         if join_timeout is None:
             listener.stop()
+            # Everything queued is in verbose.log now. The bounded stop below
+            # never does this: it may give up on a listener that is still
+            # writing, and it must not wait on a slow disk.
+            _write_synchronous_log()
             return
         queue_mutex = getattr(listener.queue, "mutex", None)
         if queue_mutex is not None:
@@ -874,6 +898,29 @@ def _after_listener_stop() -> None:
         _restore_streams()
 
 
+def _write_synchronous_log() -> None:
+    """Regroup the current run's ``verbose.log`` into ``synchronous.log``, once.
+
+    Called where the run's log files are finished: the listener has stopped,
+    so every queued record is in ``verbose.log``. A failure is swallowed, as
+    nothing can log it by then and an exit must not fail on a log file;
+    ``otto log sort <run>`` rebuilds the file from the same ``verbose.log``.
+    A run told not to write it (``install(synchronous_log=False)``, from a
+    project's ``[logging] synchronous_log``) stops here.
+    """
+    run = _state.sinks_dir
+    if not _state.synchronous_pending or run is None:
+        return
+    _state.synchronous_pending = False
+    if not _state.synchronous_log:
+        return
+    # Imported here: only a run that closes its log files needs it.
+    from .synchronous import write_synchronous_log
+
+    with contextlib.suppress(OSError):
+        write_synchronous_log(run)
+
+
 def _print_output_dir() -> None:
     """atexit-safe: print the final output dir, unless reset() cleared it."""
     if _state.last_output_dir is not None:
@@ -923,6 +970,7 @@ def reset() -> None:
     for fh in (_state.console_log_handler, _state.verbose_handler):
         if fh is not None and not any(fh is done for done in closed):
             fh.close()
+    _write_synchronous_log()
     # After the stop above, so the text the proxies queued has been written.
     if _state.proxy_streams:
         _restore_streams()
@@ -935,6 +983,8 @@ def reset() -> None:
     _state.last_output_dir = None
     _state.sinks_dir = None
     _state.sinks_log_level = None
+    _state.synchronous_pending = False
+    _state.synchronous_log = True
     _state.listener = None
     _state.atexit_registered = False
     _state.console_handler = None
@@ -1022,11 +1072,21 @@ class _LogFileHandler(FileHandler):
         super().handleError(record)
 
 
-def _make_file_handler(path: Path, level: "int | str", rich: bool) -> FileHandler:
-    """Build a log-file handler at *level* with a (optionally rich) ``RichFormatter``."""
+def _make_file_handler(
+    path: Path, level: "int | str", rich: bool, *, lanes: bool = False
+) -> FileHandler:
+    """Build a log-file handler at *level* with a (optionally rich) ``RichFormatter``.
+
+    With *lanes* each line carries its record's lane (``verbose.log``); a
+    record that reached the file without one is written in the main lane.
+    """
     fh = _LogFileHandler(path, mode="x")
     fh.setLevel(level)
-    fmt = RichFormatter()
+    fmt = (
+        RichFormatter(fmt=LANE_LOG_FORMAT, defaults={LANE_ATTR: MAIN_LANE})
+        if lanes
+        else RichFormatter()
+    )
     fmt.rich = rich
     fh.setFormatter(fmt)
     return fh
@@ -1037,6 +1097,30 @@ COMMAND_FAILURE_ATTR = "_otto_command_failure"
 
 The listener hands a record carrying it to the log files alone, past their
 levels; see ``_SinkListener``."""
+
+
+def stamp_lane(record: LogRecord) -> None:
+    """Record the running lane on *record*, unless it already carries one.
+
+    Call it on the thread and in the task that logged the record: the lane
+    is read from that context (``otto.logger.formatters.current_lane``).
+    """
+    if not hasattr(record, LANE_ATTR):
+        setattr(record, LANE_ATTR, current_lane())
+
+
+class LaneFilter(Filter):
+    """Stamp each record with the lane it was logged in; never drops a record.
+
+    It sits on the queue handler, which runs on the thread that logged the
+    record. The listener's thread runs in no fan-out branch, so a sink there
+    could no longer tell which branch logged it.
+    """
+
+    @override
+    def filter(self, record: LogRecord) -> bool:
+        stamp_lane(record)
+        return True
 
 
 class _InProcessQueueHandler(QueueHandler):
@@ -1332,6 +1416,7 @@ def install_sinks(output_dir: Path, *, proxy_streams: bool) -> None:
             for stale in (_state.console_log_handler, _state.verbose_handler):
                 if stale is not None:
                     stale.close()
+            _write_synchronous_log()
         _state.listener = None
     # Remove only the handlers we own (marked): the console handler — which is
     # fanned into the listener below, so leaving it on root too would
@@ -1355,8 +1440,12 @@ def install_sinks(output_dir: Path, *, proxy_streams: bool) -> None:
             output_dir / "console.log", log_level, _state.rich_log_file
         )
         verbose_log = _make_file_handler(
-            output_dir / "verbose.log", verbose_floor(log_level), _state.rich_log_file
+            output_dir / layout.VERBOSE_LOG,
+            verbose_floor(log_level),
+            _state.rich_log_file,
+            lanes=True,
         )
+        _state.synchronous_pending = True
         # console.log holds the console's log records, so it inherits the console
         # handler's suppress filters (e.g. _HostFilter). attach_console_suppress_filter
         # may run before this dir exists (the CLI attaches in its callback, builds the
@@ -1373,7 +1462,11 @@ def install_sinks(output_dir: Path, *, proxy_streams: bool) -> None:
     _state.listener = _SinkListener(
         log_queue, *console_handlers, console_log, verbose_log, respect_handler_level=True
     )
-    root.addHandler(_mark(_InProcessQueueHandler(log_queue)))
+    queue_handler = _InProcessQueueHandler(log_queue)
+    # Here, on the thread that logged the record: the listener's thread cannot
+    # see which fan-out branch was running.
+    queue_handler.addFilter(LaneFilter())
+    root.addHandler(_mark(queue_handler))
     _state.listener.start()
     if proxy_streams:
         _install_stream_proxies()
@@ -1382,7 +1475,7 @@ def install_sinks(output_dir: Path, *, proxy_streams: bool) -> None:
 
 def verbose_log_path() -> Path | None:
     """Return this invocation's ``verbose.log``, or ``None`` before the output dir exists."""
-    return _state.sinks_dir / "verbose.log" if _state.sinks_dir is not None else None
+    return _state.sinks_dir / layout.VERBOSE_LOG if _state.sinks_dir is not None else None
 
 
 def record_command_failure(exc: BaseException, message: str) -> None:
@@ -1420,6 +1513,7 @@ def record_command_failure(exc: BaseException, message: str) -> None:
         exc_info=(type(exc), exc, exc.__traceback__),
     )
     setattr(record, COMMAND_FAILURE_ATTR, True)
+    stamp_lane(record)
     capture_exception(record)
     listener.queue.put_nowait(record)
 

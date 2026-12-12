@@ -63,6 +63,13 @@ paths = ["lab_data"]
 #kind = "shell"
 #artifact = "tools/probe.sh"
 
+# --- [logging] — the run's log files ------------------------------------------
+# At the end of a command otto writes synchronous.log beside verbose.log: the
+# same lines grouped by host. false leaves verbose.log only (`otto log sort
+# <run>` still builds the grouped file for one run).
+#[logging]
+#synchronous_log = false
+
 # --- [logging.levels] — the per-library noise floor --------------------------
 # Nothing needs registering: otto configures the root logger, so every logger
 # in the process is already captured. This table only says what ENTERS otto's

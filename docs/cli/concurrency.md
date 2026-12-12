@@ -4,7 +4,9 @@
 
 Make a run do one thing at a time with `--no-concurrency`, so its log reads
 top to bottom and a failure is easy to place. To limit how many files one
-transfer moves at once, see {ref}`concurrent-transfers`.
+transfer moves at once, see {ref}`concurrent-transfers`. To read a run that
+has already finished one host at a time, without running it again, open its
+`synchronous.log` ({ref}`synchronous-log`).
 
 By default otto works on several hosts, files and ports at once wherever the
 steps are independent. `--no-concurrency` takes those steps one after

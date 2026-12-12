@@ -41,6 +41,12 @@ DEBUG_DIR = "debug"
 COMMAND_FILE = "command"
 """The file in a CLI run's directory that holds the command line which made the run."""
 
+VERBOSE_LOG = "verbose.log"
+"""The time-ordered log file in a run directory, every line tagged with its lane."""
+
+SYNCHRONOUS_LOG = "synchronous.log"
+"""The lane-ordered copy of :data:`VERBOSE_LOG`, beside it (``otto.logger.synchronous``)."""
+
 RESERVED_PRODUCT_NAMES: frozenset[str] = frozenset({DEBUG_DIR})
 """Names a product may not take — each names a sibling directory in the tree."""
 

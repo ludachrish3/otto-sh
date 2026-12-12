@@ -650,7 +650,8 @@ async def _record_observed(
     if is_dry_run():
         return
     await fan_out(
-        _record_host(host_id, images=images, containers=containers) for host_id in host_ids
+        (_record_host(host_id, images=images, containers=containers) for host_id in host_ids),
+        lanes=host_ids,
     )
 
 

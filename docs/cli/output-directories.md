@@ -64,6 +64,7 @@ and they share one shape below `<kind>/<host_id>/`:
   .otto-run                            the marker: otto made this run directory
   command                              how the run was started (below)
   console.log, verbose.log             the run's two log files (below)
+  synchronous.log                      verbose.log grouped by host (below)
   logs/<host_id>/<product>/product/    each product's own get_logs output
   logs/<host_id>/<product>/debug/      that product's debug_log_globs haul
   logs/<host_id>/debug/                the host's own debug_log_globs haul
@@ -103,7 +104,7 @@ names a run directory and stages coverage into its `cov/`.
 ### The command file and the log files
 
 Besides its `.otto-run` marker, every run directory the `otto` command
-creates holds three files of its own, beside the artifacts its command
+creates holds four files of its own, beside the artifacts its command
 writes:
 
 - `command`: how the run was started, on one line you can paste back into a
@@ -120,7 +121,11 @@ writes:
   or is interrupted still has it.
 - `console.log`: the log records the console showed, at `--log-level`.
 - `verbose.log`: every log record at INFO and above (DEBUG too with
-  `--log-level DEBUG`), including the ones the console hid.
+  `--log-level DEBUG`), including the ones the console hid. Each line names
+  its *lane* in brackets before the message: the host otto was working on
+  when it logged the line, or `main`.
+- `synchronous.log`: the lines of `verbose.log`, grouped by lane instead of
+  by time. See [Reading one host at a time](#reading-one-host-at-a-time).
 
 When a command fails, both log files keep its traceback, with every frame's
 local variables, whatever `--log-level` is: a crash's full traceback, the
@@ -128,3 +133,74 @@ one the console printed, and the frames of a failure the console showed as
 a single `error:` line. The local variables of the libraries that handle
 passwords (asyncssh, telnetlib3, aioftp and a few others) are left out, in
 the files as on the console.
+
+(synchronous-log)=
+### Reading one host at a time
+
+otto works on several hosts at once, so `verbose.log`, which is in time
+order, has one host's lines between another's:
+
+```text
+2026-12-10 15:00:00,120 [INFO ] [main] installing on 2 hosts
+2026-12-10 15:00:00,340 [INFO ] [test1] copying app.tar
+2026-12-10 15:00:00,341 [INFO ] [test2] copying app.tar
+2026-12-10 15:00:01,902 [INFO ] [test2] unpacked
+2026-12-10 15:00:02,115 [INFO ] [test1] unpacked
+```
+
+The name in the second pair of brackets is the line's *lane*. A lane is one
+branch of work otto runs beside others: for work done once per host, the
+host's id. Work a branch itself splits up gets a nested lane, written
+`test1/app`. A line logged outside any branch is in the lane `main`.
+
+`synchronous.log` holds the same lines, sorted so that each lane's lines are
+together. Nothing is added or left out, and within a lane the lines stay in
+time order:
+
+```text
+TITLE: otto --lab unix run install
+Run: run/20261210_150000_100_install
+Started: 2026-12-10 15:00:00,120
+Lanes: main, test1, test2
+
+==== LANE: main ====
+2026-12-10 15:00:00,120 [INFO ] installing on 2 hosts
+
+==== LANE: test1 ====
+2026-12-10 15:00:00,340 [INFO ] copying app.tar
+2026-12-10 15:00:02,115 [INFO ] unpacked
+
+==== LANE: test2 ====
+2026-12-10 15:00:00,341 [INFO ] copying app.tar
+2026-12-10 15:00:01,902 [INFO ] unpacked
+```
+
+The title gives the command line from the run's `command` file, the run's
+directory under the xdir, the time of its first log line, and its lanes in
+the order of their sections. `main` comes first, then each lane in the order
+it first logged, with a nested lane directly after the lane it belongs to. A
+section's lines drop the lane tag, since the heading states it.
+
+The file is written when the run closes its log files, at the end of the
+command. A run that crashed or was killed has no `synchronous.log`, but its
+`verbose.log` is complete up to that moment; `otto log sort <run>` builds the
+file from it ({ref}`log-sort`). The file roughly doubles the disk space the
+run's verbose log takes.
+
+To stop otto writing the file, set `synchronous_log = false` in the
+`[logging]` table of the project's `settings.toml`
+({ref}`logging-synchronous-log`). `verbose.log` stays as it is, and
+`otto log sort <run>` still builds the grouped file for a run you want it
+for.
+
+Use `synchronous.log` to read what happened on one host. Use `verbose.log`
+to see what order things happened in across hosts. To make the run itself
+work on one host at a time, so that even the console is in host order, see
+{doc}`concurrency`.
+
+Which work gets a lane: everything otto does once per host through its own
+fan-out, which covers installs and their checks, log and coverage hauls,
+`do_for_all_hosts` and `run_on_all_hosts`, and the tunnel, link and probe
+checks. Per-file transfers on one host share that host's lane. Tasks your
+own code starts with `asyncio.gather` stay in the lane they were started
+from.

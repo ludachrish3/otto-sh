@@ -557,7 +557,11 @@ async def _teardown_splits(
     for hosts in phases:
         from ..fan_out import fan_out  # at the call: only a run that fans out loads it
 
-        probed = await fan_out((_stopped(host) for host in hosts), return_exceptions=True)
+        probed = await fan_out(
+            (_stopped(host) for host in hosts),
+            return_exceptions=True,
+            lanes=[host.id for host in hosts],
+        )
         aside: dict[str, Result | BaseException] = {}
         for host, stopped in zip(hosts, probed, strict=True):
             if isinstance(stopped, BaseException):

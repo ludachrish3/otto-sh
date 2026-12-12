@@ -157,6 +157,7 @@ class CompiledSettings:
     declared_dependencies: list["ParsedDependency"]
     host_preferences: dict[str, dict[str, Any]]
     logging_levels: dict[str, str]
+    synchronous_log: bool
     os_profiles: dict[str, "OsProfileSpec"]
     docker_settings: DockerSettings
     monitor_settings: MonitorSettings
@@ -213,6 +214,7 @@ def compile_settings(data: dict[str, Any], root: Path) -> CompiledSettings:
             for sel, entries in model.host_preferences.items()
         },
         logging_levels=dict(model.logging.levels),
+        synchronous_log=model.logging.synchronous_log,
         os_profiles=dict(model.os_profiles),
         docker_settings=model.docker.to_runtime(),
         monitor_settings=model.monitor.to_runtime(),
@@ -409,6 +411,11 @@ class Project:
     :data:`otto.logger.management.DEFAULT_LIBRARY_LEVELS`. There is no capture
     list — otto configures the root logger, so every logger is captured; this
     only quiets or un-quiets. Merged across projects by ``otto.cli.invoke``."""
+
+    synchronous_log: bool = field(default=True, init=False)
+    """This project's ``[logging] synchronous_log`` key: ``False`` asks for a run
+    without ``synchronous.log``. Combined across projects by
+    ``otto.session.logs.synchronous_log_wanted``."""
 
     settings: dict[str, Any] = field(default_factory=dict[str, Any])
     """Project settings dict as parsed from the `settings.toml` file"""
@@ -628,6 +635,7 @@ class Project:
         self.declared_dependencies = compiled.declared_dependencies
         self.host_preferences = compiled.host_preferences
         self.logging_levels = compiled.logging_levels
+        self.synchronous_log = compiled.synchronous_log
         self.os_profiles = compiled.os_profiles
         self.docker_settings = compiled.docker_settings
         self.monitor_settings = compiled.monitor_settings

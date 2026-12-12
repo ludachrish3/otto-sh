@@ -2,20 +2,79 @@
   "base": "v0.23.0",
   "entries": [
     {
+      "surface": "dispatch_local_warm",
+      "buckets": {
+        "otto:logger": 4,
+        "workspace": 3
+      },
+      "why": "A run that has log files regroups verbose.log into synchronous.log when it closes them (#1897), so it loads otto/logger/synchronous.py at that point (otto:logger), reads verbose.log and the command file, and writes the new file in the run directory (workspace). A command with no output directory pays nothing, and [logging] synchronous_log = false skips both."
+    },
+    {
+      "surface": "dispatch_project_warm",
+      "buckets": {
+        "otto:logger": 4,
+        "workspace": 3
+      },
+      "why": "A run that has log files regroups verbose.log into synchronous.log when it closes them (#1897), so it loads otto/logger/synchronous.py at that point (otto:logger), reads verbose.log and the command file, and writes the new file in the run directory (workspace). A command with no output directory pays nothing, and [logging] synchronous_log = false skips both."
+    },
+    {
+      "surface": "help_project",
+      "buckets": {
+        "otto:cli": 4
+      },
+      "why": "The new `otto log` command (#1897) is one more module under otto/cli, which a project's --help loads to list it, as it loads every command (otto:cli)."
+    },
+    {
+      "surface": "host_local_exec",
+      "buckets": {
+        "otto:logger": 4,
+        "workspace": 3
+      },
+      "why": "A run that has log files regroups verbose.log into synchronous.log when it closes them (#1897), so it loads otto/logger/synchronous.py at that point (otto:logger), reads verbose.log and the command file, and writes the new file in the run directory (workspace). A command with no output directory pays nothing, and [logging] synchronous_log = false skips both."
+    },
+    {
       "surface": "host_local_get",
       "buckets": {
         "otto:*": 1,
-        "otto:fan_out": 2
+        "otto:fan_out": 2,
+        "otto:logger": 4,
+        "workspace": 3
       },
-      "why": "otto.fan_out is a new module (#1896): the one place that decides whether a fan-out runs at once or one branch at a time. A put or a get is a fan-out over its files, so it loads the module where it dispatches them (the module's source lookup and its bytecode file). No other surface loads it: every caller imports it inside the function that fans out, and tests/unit/test_fan_out.py refuses a module-level import."
+      "why": "otto.fan_out is a new module (#1896): the one place that decides whether a fan-out runs at once or one branch at a time. A put or a get is a fan-out over its files, so it loads the module where it dispatches them (the module's source lookup and its bytecode file). No other surface loads it: every caller imports it inside the function that fans out, and tests/unit/test_fan_out.py refuses a module-level import. Further growth: a run that has log files regroups verbose.log into synchronous.log when it closes them (#1897), so it loads otto/logger/synchronous.py at that point (otto:logger), reads verbose.log and the command file, and writes the new file in the run directory (workspace). A command with no output directory pays nothing, and [logging] synchronous_log = false skips both."
     },
     {
       "surface": "host_local_put",
       "buckets": {
         "otto:*": 1,
-        "otto:fan_out": 2
+        "otto:fan_out": 2,
+        "otto:logger": 4,
+        "workspace": 3
       },
-      "why": "otto.fan_out is a new module (#1896): the one place that decides whether a fan-out runs at once or one branch at a time. A put or a get is a fan-out over its files, so it loads the module where it dispatches them (the module's source lookup and its bytecode file). No other surface loads it: every caller imports it inside the function that fans out, and tests/unit/test_fan_out.py refuses a module-level import."
+      "why": "otto.fan_out is a new module (#1896): the one place that decides whether a fan-out runs at once or one branch at a time. A put or a get is a fan-out over its files, so it loads the module where it dispatches them (the module's source lookup and its bytecode file). No other surface loads it: every caller imports it inside the function that fans out, and tests/unit/test_fan_out.py refuses a module-level import. Further growth: a run that has log files regroups verbose.log into synchronous.log when it closes them (#1897), so it loads otto/logger/synchronous.py at that point (otto:logger), reads verbose.log and the command file, and writes the new file in the run directory (workspace). A command with no output directory pays nothing, and [logging] synchronous_log = false skips both."
+    },
+    {
+      "surface": "host_ssh_exec",
+      "buckets": {
+        "otto:logger": 4,
+        "workspace": 3
+      },
+      "why": "A run that has log files regroups verbose.log into synchronous.log when it closes them (#1897), so it loads otto/logger/synchronous.py at that point (otto:logger), reads verbose.log and the command file, and writes the new file in the run directory (workspace). A command with no output directory pays nothing, and [logging] synchronous_log = false skips both."
+    },
+    {
+      "surface": "host_ssh_login",
+      "buckets": {
+        "otto:logger": 4,
+        "workspace": 3
+      },
+      "why": "A run that has log files regroups verbose.log into synchronous.log when it closes them (#1897), so it loads otto/logger/synchronous.py at that point (otto:logger), reads verbose.log and the command file, and writes the new file in the run directory (workspace). A command with no output directory pays nothing, and [logging] synchronous_log = false skips both."
+    },
+    {
+      "surface": "test_project",
+      "buckets": {
+        "otto:logger": 4,
+        "workspace": 3
+      },
+      "why": "A run that has log files regroups verbose.log into synchronous.log when it closes them (#1897), so it loads otto/logger/synchronous.py at that point (otto:logger), reads verbose.log and the command file, and writes the new file in the run directory (workspace). A command with no output directory pays nothing, and [logging] synchronous_log = false skips both."
     }
   ]
 }

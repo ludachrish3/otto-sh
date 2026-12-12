@@ -148,6 +148,7 @@ member	otto.config:Project.read_settings	method	sync	-
 member	otto.config:Project.reservation_settings	property:g--
 member	otto.config:Project.root	field
 member	otto.config:Project.settings	field
+member	otto.config:Project.synchronous_log	field
 member	otto.config:Project.tests	field
 member	otto.config:Project.version	field
 abstract	otto.config:Project	@final @manifest:subclass=false
@@ -5165,7 +5166,7 @@ enum	otto.logger:LogMode	NORMAL	S:"normal"
 enum	otto.logger:LogMode	QUIET	S:"quiet"
 enum	otto.logger:LogMode	NEVER	S:"never"
 name	otto.logger:install	function
-call	otto.logger:install	sync	KO:log_level:S:"INFO" KO:output_dir:N KO:show_time:B:false KO:overrides:N
+call	otto.logger:install	sync	KO:log_level:S:"INFO" KO:output_dir:N KO:show_time:B:false KO:overrides:N KO:synchronous_log:N
 name	otto.logger:levels	module
 name	otto.logger:management	module
 name	otto.logger:reset	function

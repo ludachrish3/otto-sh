@@ -148,6 +148,14 @@ def test_logging_levels_parse_and_default_empty(tmp_path):
     assert bare.logging_levels == {}
 
 
+def test_synchronous_log_parses_defaults_on_and_takes_only_a_boolean(tmp_path):
+    off = _project_with_settings(tmp_path / "off", "[logging]\nsynchronous_log = false\n")
+    assert off.synchronous_log is False
+    assert _project_with_settings(tmp_path / "bare", "").synchronous_log is True
+    with pytest.raises(ValueError, match="synchronous_log"):
+        _project_with_settings(tmp_path / "bad", '[logging]\nsynchronous_log = "no"\n')
+
+
 def test_removed_capture_key_is_a_hard_cutover_error(tmp_path):
     """Spec §4.3: the removed key is REJECTED, and the message points at its successor.
 

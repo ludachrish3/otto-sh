@@ -429,3 +429,90 @@ def test_no_otto_module_imports_fan_out_at_module_level():
         )
     ]
     assert eager == []
+
+
+# ── lanes: the one place a log lane is set ───────────────────────────────────
+
+
+async def _lane_seen() -> str:
+    from otto.logger.formatters import current_lane
+
+    await asyncio.sleep(0)
+    return current_lane()
+
+
+@MODES
+@pytest.mark.asyncio
+async def test_a_named_branch_runs_in_its_lane_and_the_caller_keeps_its_own(
+    concurrency: bool,
+) -> None:
+    from otto.logger.formatters import MAIN_LANE, current_lane
+
+    seen = await fan_out(
+        [_lane_seen(), _lane_seen()], lanes=["test1", "test2"], concurrency=concurrency
+    )
+
+    assert seen == ["test1", "test2"]
+    assert current_lane() == MAIN_LANE
+
+
+@MODES
+@pytest.mark.asyncio
+async def test_a_fan_out_inside_a_branch_nests_its_lanes(concurrency: bool) -> None:
+    async def host() -> list[str]:
+        return await fan_out(
+            [_lane_seen(), _lane_seen()], lanes=["a", "b"], concurrency=concurrency
+        )
+
+    seen = await fan_out([host(), host()], lanes=["test1", "test2"], concurrency=concurrency)
+
+    assert seen == [["test1/a", "test1/b"], ["test2/a", "test2/b"]]
+
+
+@MODES
+@pytest.mark.asyncio
+async def test_an_unnamed_fan_out_stays_in_the_callers_lane(concurrency: bool) -> None:
+    async def host() -> list[str]:
+        return await fan_out([_lane_seen(), _lane_seen()], concurrency=concurrency)
+
+    assert await fan_out([host()], lanes=["test1"], concurrency=concurrency) == [["test1", "test1"]]
+
+
+@MODES
+@pytest.mark.asyncio
+async def test_a_failed_branch_leaves_the_callers_lane_as_it_was(concurrency: bool) -> None:
+    from otto.logger.formatters import MAIN_LANE, current_lane
+
+    async def boom() -> str:
+        raise RuntimeError("no")
+
+    with pytest.raises(RuntimeError):
+        await fan_out([boom()], lanes=["test1"], concurrency=concurrency)
+
+    assert current_lane() == MAIN_LANE
+
+
+@MODES
+@pytest.mark.asyncio
+async def test_a_task_started_in_a_branch_inherits_its_lane(concurrency: bool) -> None:
+    async def host() -> str:
+        return await asyncio.ensure_future(_lane_seen())
+
+    assert await fan_out([host()], lanes=["test1"], concurrency=concurrency) == ["test1"]
+
+
+@pytest.mark.asyncio
+async def test_lanes_that_do_not_name_each_branch_are_refused_and_nothing_starts() -> None:
+    flight = _Flight()
+
+    with pytest.raises(ValueError, match="1 lanes for 2 branches"):
+        await fan_out([flight.branch("a"), flight.branch("b")], lanes=["only"])
+
+    assert flight.started == []
+
+
+@pytest.mark.asyncio
+async def test_recancel_branches_take_lanes_too() -> None:
+    seen = await fan_out([_lane_seen(), _lane_seen()], lanes=["x", "y"], recancel=True)
+
+    assert seen == ["x", "y"]
