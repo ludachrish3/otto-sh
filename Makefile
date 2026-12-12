@@ -9,7 +9,7 @@
 # on -j.
 .NOTPARALLEL:
 
-.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-stamp-start coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
+.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-stamp-start coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers test-cache-status test-cache-clear browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
 
 # git-cliff's conventional-commit census decides the bump by default (see
 # scripts/release_bump.py); BUMP= only RAISES it, never lowers it. Override
@@ -1096,6 +1096,17 @@ unit_outliers = uv run python scripts/junit_durations.py --outliers --threshold 
 unit-outliers: ## (Quality) Report the unit tree's slow tests (>= UNIT_OUTLIERS_THRESHOLD s, default 1) from the last coverage-python JUnit XMLs, grouped by file, with the time distribution. A report, never a gate: it exits 0.
 	@$(SAY) "unit outliers from $(UNIT_OUTLIERS_XML) (a report, never a gate)"
 	@-$(call unit_outliers,)
+
+# The test suite's caches, one entry each in tests/_fixtures/suite_caches.py.
+# A run goes without one under OTTO_TEST_CACHE_OFF=<name>[,<name>] (or `all`).
+SUITE_CACHES = uv run python -m tests._fixtures.suite_caches
+
+test-cache-status: ## (Dev) List the test suite's caches: each one's state (on, or off under OTTO_TEST_CACHE_OFF), what it holds, its location and size.
+	@$(SUITE_CACHES) status
+
+test-cache-clear: ## (Dev) Remove one test-suite cache's state: `make test-cache-clear CACHE=bytecode` (a name `make test-cache-status` lists, several separated by spaces, or `all`). The next run rebuilds it.
+	@test -n "$(CACHE)" || { echo "name the cache: make test-cache-clear CACHE=<name> (make test-cache-status lists them)" >&2; exit 2; }
+	@$(SUITE_CACHES) clear $(CACHE)
 
 # `make coverage` is STAMPED. scripts/coverage_stamp.py records, under the
 # clone's common git dir, that every leg passed on the committed tree

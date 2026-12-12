@@ -1,0 +1,130 @@
+"""The suite's cache registry: each cache is switched off and cleared by its name.
+
+:mod:`tests._fixtures.suite_caches` is the one place that reads
+``OTTO_TEST_CACHE_OFF`` and the one place that knows where a cache's state
+lives. These tests drive it with explicit environments, never the session's.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests._fixtures import suite_caches as sc
+from tests._fixtures.paths import CHECKOUT_ROOT
+
+
+def test_every_cache_is_on_when_the_variable_is_absent():
+    assert sc.switched_off({}) == []
+    assert all(sc.enabled(name, {}) for name in sc.CACHES)
+
+
+def test_a_named_cache_is_off_and_the_others_stay_on():
+    environ = {sc.OFF_VARIABLE: " bytecode ,"}
+    assert sc.switched_off(environ) == ["bytecode"]
+    assert not sc.enabled("bytecode", environ)
+    assert all(sc.enabled(name, environ) for name in sc.CACHES if name != "bytecode")
+
+
+def test_all_switches_every_cache_off():
+    assert sc.switched_off({sc.OFF_VARIABLE: sc.ALL}) == list(sc.CACHES)
+
+
+def test_a_name_that_is_no_cache_is_an_error_not_a_cache_left_on():
+    """A typo must stop the run: silently ignored, the cache it meant stays on."""
+    with pytest.raises(sc.UnknownCacheError, match="bytecod "):
+        sc.switched_off({sc.OFF_VARIABLE: "bytecod"})
+    with pytest.raises(sc.UnknownCacheError):
+        sc.enabled("no-such-cache", {})
+
+
+def test_the_kept_bytecode_prefix_serves_a_session_with_the_cache_on(tmp_path):
+    prefix, private = sc.session_bytecode_prefix({"XDG_CACHE_HOME": str(tmp_path)})
+    assert (prefix, private) == (str(tmp_path / "otto" / "pytest-pycache"), False)
+
+
+def test_with_bytecode_off_the_session_gets_a_new_directory_of_its_own(tmp_path):
+    environ = {"XDG_CACHE_HOME": str(tmp_path), sc.OFF_VARIABLE: "bytecode"}
+    prefix, private = sc.session_bytecode_prefix(environ)
+    try:
+        assert private
+        assert Path(prefix).is_dir()
+        assert not list(Path(prefix).iterdir())
+        assert tmp_path not in Path(prefix).parents, "the kept cache must not be touched"
+    finally:
+        Path(prefix).rmdir()
+
+
+def test_an_inherited_prefix_wins_in_either_state_and_is_never_this_sessions_to_remove():
+    """A worker inherits its controller's prefix: it must use it and must not remove it."""
+    for off in ("", "bytecode"):
+        environ = {"PYTHONPYCACHEPREFIX": "/chosen", sc.OFF_VARIABLE: off}
+        assert sc.session_bytecode_prefix(environ) == ("/chosen", False)
+
+
+def test_clear_removes_exactly_the_named_caches_locations(tmp_path):
+    environ = {"XDG_CACHE_HOME": str(tmp_path)}
+    kept = tmp_path / "otto" / "busybox" / "artifact"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("not a test cache")
+    pyc = sc.bytecode_prefix(environ) / "a" / "b.pyc"
+    pyc.parent.mkdir(parents=True)
+    pyc.write_bytes(b"x" * 10)
+
+    assert sc.clear(["bytecode"], environ) == [sc.bytecode_prefix(environ)]
+
+    assert not sc.bytecode_prefix(environ).exists()
+    assert kept.read_text() == "not a test cache"
+    assert sc.clear(["bytecode"], environ) == [], "clearing an absent cache removes nothing"
+
+
+def test_clear_refuses_a_name_that_is_no_cache(tmp_path):
+    with pytest.raises(sc.UnknownCacheError):
+        sc.clear(["everything"], {"XDG_CACHE_HOME": str(tmp_path)})
+
+
+def test_status_names_each_cache_its_state_and_its_size(tmp_path):
+    environ = {"XDG_CACHE_HOME": str(tmp_path), sc.OFF_VARIABLE: "bytecode"}
+    pyc = sc.bytecode_prefix(environ) / "m.pyc"
+    pyc.parent.mkdir(parents=True)
+    pyc.write_bytes(b"x" * 2_000_000)
+
+    lines = sc.status_lines(environ)
+
+    assert lines[0] == "bytecode: off"
+    assert f"  {sc.bytecode_prefix(environ)}: 1 files, 2.0 MB" in lines
+    assert sc.status_lines({"XDG_CACHE_HOME": str(tmp_path)})[0] == "bytecode: on"
+
+
+def _command(tmp_path: Path, *words: str, off: str = "") -> "subprocess.CompletedProcess[str]":
+    return subprocess.run(
+        [sys.executable, "-m", "tests._fixtures.suite_caches", *words],
+        cwd=CHECKOUT_ROOT,
+        env={"XDG_CACHE_HOME": str(tmp_path), sc.OFF_VARIABLE: off, "PATH": ""},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_command_clears_by_name_and_fails_on_an_unknown_one(tmp_path):
+    """The make targets' command, end to end, against a private cache directory."""
+    prefix = sc.bytecode_prefix({"XDG_CACHE_HOME": str(tmp_path)})
+    prefix.mkdir(parents=True)
+
+    cleared = _command(tmp_path, "clear", "bytecode")
+    assert (cleared.returncode, cleared.stdout) == (0, f"removed {prefix}\n"), cleared.stderr
+    assert not prefix.exists()
+
+    unknown = _command(tmp_path, "clear", "bytecod")
+    assert unknown.returncode == 2
+    assert "names no test cache: bytecod" in unknown.stderr
+
+    status = _command(tmp_path, "status", off="all")
+    assert status.returncode == 0, status.stderr
+    assert status.stdout.startswith("bytecode: off\n")
+
+
+def test_every_entry_is_filed_under_its_own_name():
+    assert all(name == cache.name for name, cache in sc.CACHES.items())

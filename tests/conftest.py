@@ -116,9 +116,9 @@ def pytest_collection_modifyitems(config, items) -> None:  # type: ignore[no-unt
 
 import os
 import sys
-import tempfile
 from pathlib import Path
 
+from tests._fixtures import suite_caches
 
 # ---------------------------------------------------------------------------
 # Bytecode hermeticity: NO test process writes __pycache__ into src/otto.
@@ -165,22 +165,17 @@ from pathlib import Path
 #
 # Pinned by pytest_sessionfinish below.
 # ---------------------------------------------------------------------------
+# The cache is the suite's ``bytecode`` cache (tests/_fixtures/suite_caches.py):
+# switched off, the session compiles into a private directory instead, which
+# the process that made it removes in pytest_unconfigure. suite_caches (imported
+# at the top) imports only the standard library, like paths.py below.
+
 def _resolve_pycache_prefix() -> str:
     """Where this session's bytecode cache goes: an inherited value, else a cache dir."""
-    inherited = os.environ.get("PYTHONPYCACHEPREFIX")
-    if inherited:
-        return inherited
-    try:
-        base = Path(os.environ.get("XDG_CACHE_HOME") or "~/.cache").expanduser()
-    except RuntimeError:
-        # No $HOME and no pwd entry for this uid (scratch container, pruned
-        # passwd file). This runs at conftest IMPORT, so an escaping exception
-        # aborts the whole session rather than failing a test.
-        base = Path(tempfile.gettempdir())
-    return str(base / "otto" / "pytest-pycache")
+    return suite_caches.session_bytecode_prefix()[0]
 
 
-_PYCACHE_PREFIX = _resolve_pycache_prefix()
+_PYCACHE_PREFIX, _PYCACHE_PREFIX_IS_PRIVATE = suite_caches.session_bytecode_prefix()
 os.environ["PYTHONPYCACHEPREFIX"] = _PYCACHE_PREFIX
 sys.pycache_prefix = _PYCACHE_PREFIX
 
@@ -486,6 +481,12 @@ def pytest_unconfigure(config):  # type: ignore[no-untyped-def]
     invocation._FORGET_OBSERVER = None  # test support seam
     if hasattr(faulthandler, "unregister"):
         faulthandler.unregister(signal.SIGINT)
+    if _PYCACHE_PREFIX_IS_PRIVATE:
+        # The ``bytecode`` cache is off: this process made the directory (its
+        # workers inherited it), so it removes it once they are gone.
+        import shutil
+
+        shutil.rmtree(_PYCACHE_PREFIX, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------

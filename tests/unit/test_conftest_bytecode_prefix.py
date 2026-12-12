@@ -32,6 +32,7 @@ import tests.conftest as root_conftest
 def test_the_bytecode_prefix_survives_an_unresolvable_home(monkeypatch):
     """With no HOME and no pwd entry, the prefix lands under the temp dir."""
     monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
+    monkeypatch.delenv("OTTO_TEST_CACHE_OFF", raising=False)
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     monkeypatch.delenv("HOME", raising=False)
 

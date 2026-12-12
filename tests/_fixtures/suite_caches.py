@@ -1,0 +1,208 @@
+"""The test suite's caches: one named entry each, switched off and cleared by name.
+
+Every mechanism that lets one test run reuse what an earlier one computed is
+an entry of :data:`CACHES`. The entry says what the cache holds, where all of
+its state lives and what a run does without it, so that each one can be
+
+* **switched off for a run**: ``OTTO_TEST_CACHE_OFF=bytecode,<name>`` (or
+  ``all``) in the environment. :func:`enabled` is the one reader of that
+  variable; a site that serves from a cache asks it, by name, and nothing else
+  reads the variable. A name that is not an entry is an error, not a cache
+  silently left on;
+* **cleared**: ``make test-cache-clear CACHE=<name>`` (or ``CACHE=all``)
+  removes exactly the entry's :attr:`SuiteCache.locations`;
+* **inspected**: ``make test-cache-status`` prints each entry's state, size
+  and location.
+
+A cache is added by adding its entry here and asking :func:`enabled` at the
+site that serves from it, never by a switch of its own.
+
+Imports only the standard library: ``tests/conftest.py`` imports this module
+above its colour block, before anything from otto, typer, click or rich may be
+imported (the same constraint as :mod:`tests._fixtures.paths`).
+"""
+
+import argparse
+import os
+import shutil
+import sys
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+OFF_VARIABLE = "OTTO_TEST_CACHE_OFF"
+"""The environment variable naming the caches a run goes without, comma-separated."""
+
+ALL = "all"
+"""The word that stands for every entry, in :data:`OFF_VARIABLE` and on the command line."""
+
+
+@dataclass(frozen=True)
+class SuiteCache:
+    """One cache of the test suite."""
+
+    name: str
+    """What the cache is called in :data:`OFF_VARIABLE` and on the command line."""
+
+    holds: str
+    """What it stores, and what a run saves by it."""
+
+    when_off: str
+    """What a run does in its place."""
+
+    locations: "Callable[[Mapping[str, str]], list[Path]]"
+    """Every path that holds the cache's state under an environment: clearing removes these."""
+
+
+def user_cache_base(environ: "Mapping[str, str]") -> Path:
+    """The user's cache directory: ``$XDG_CACHE_HOME``, else ``~/.cache``, else the temp dir."""
+    try:
+        return Path(environ.get("XDG_CACHE_HOME") or "~/.cache").expanduser()
+    except RuntimeError:
+        # No $HOME and no pwd entry for this uid (scratch container, pruned
+        # passwd file). The bytecode prefix is resolved at conftest IMPORT, so
+        # an escaping exception would abort the session, not fail a test.
+        return Path(tempfile.gettempdir())
+
+
+def bytecode_prefix(environ: "Mapping[str, str]") -> Path:
+    """Where the suite's bytecode is kept between runs."""
+    return user_cache_base(environ) / "otto" / "pytest-pycache"
+
+
+BYTECODE = SuiteCache(
+    name="bytecode",
+    holds=(
+        "compiled test and product modules and pytest's rewritten test modules, "
+        "kept between runs (collection is about four times faster warm)"
+    ),
+    when_off="compiles into a private directory that is removed when the run ends",
+    locations=lambda environ: [bytecode_prefix(environ)],
+)
+
+CACHES: "dict[str, SuiteCache]" = {cache.name: cache for cache in [BYTECODE]}
+"""Every cache of the suite, by name."""
+
+
+class UnknownCacheError(ValueError):
+    """A name that is not an entry of :data:`CACHES`."""
+
+    def __init__(self, names: "Sequence[str]", where: str) -> None:
+        known = ", ".join([*CACHES, ALL])
+        super().__init__(f"{where} names no test cache: {', '.join(names)} (known: {known})")
+
+
+def _resolved(names: "Sequence[str]", where: str) -> "list[str]":
+    """*names* as entry names, ``all`` expanded; an unknown one raises."""
+    if ALL in names:
+        return list(CACHES)
+    unknown = [name for name in names if name not in CACHES]
+    if unknown:
+        raise UnknownCacheError(unknown, where)
+    return list(dict.fromkeys(names))
+
+
+def switched_off(environ: "Mapping[str, str] | None" = None) -> "list[str]":
+    """The caches *environ* switches off, in the order it names them."""
+    environ = os.environ if environ is None else environ
+    names = [word.strip() for word in environ.get(OFF_VARIABLE, "").split(",") if word.strip()]
+    return _resolved(names, OFF_VARIABLE)
+
+
+def enabled(name: str, environ: "Mapping[str, str] | None" = None) -> bool:
+    """Whether the cache called *name* serves this run."""
+    if name not in CACHES:
+        raise UnknownCacheError([name], "enabled()")
+    return name not in switched_off(environ)
+
+
+def session_bytecode_prefix(
+    environ: "Mapping[str, str] | None" = None,
+) -> "tuple[str, bool]":
+    """The ``PYTHONPYCACHEPREFIX`` for this session, and whether it is this session's to remove.
+
+    A prefix already in the environment wins in either state: it is a caller's
+    redirect, or the one this session's controller exported to its workers and
+    children. Otherwise the kept cache, or with ``bytecode`` switched off a
+    new private directory, which the process that made it removes when the
+    session ends.
+    """
+    environ = os.environ if environ is None else environ
+    inherited = environ.get("PYTHONPYCACHEPREFIX")
+    if inherited:
+        return inherited, False
+    if enabled(BYTECODE.name, environ):
+        return str(bytecode_prefix(environ)), False
+    return tempfile.mkdtemp(prefix="otto-pytest-pycache-off-"), True
+
+
+def _size(path: Path) -> "tuple[int, int]":
+    """The files under *path* and their bytes; ``(0, 0)`` when it is absent."""
+    files = size = 0
+    for dirpath, _, names in os.walk(path):
+        for name in names:
+            try:
+                size += (Path(dirpath) / name).lstat().st_size
+            except OSError:
+                continue
+            files += 1
+    return files, size
+
+
+def status_lines(environ: "Mapping[str, str] | None" = None) -> "list[str]":
+    """One block per cache: its state, what it holds, and each location with its size."""
+    environ = os.environ if environ is None else environ
+    off = switched_off(environ)
+    lines = []
+    for cache in CACHES.values():
+        lines.append(f"{cache.name}: {'off' if cache.name in off else 'on'}")
+        lines.append(f"  holds: {cache.holds}")
+        lines.append(f"  when off: {cache.when_off}")
+        for path in cache.locations(environ):
+            files, size = _size(path)
+            lines.append(f"  {path}: {files} files, {size / 1e6:.1f} MB")
+    return lines
+
+
+def clear(names: "Sequence[str]", environ: "Mapping[str, str] | None" = None) -> "list[Path]":
+    """Remove the state of each cache in *names* (``all`` for every one); the paths removed."""
+    environ = os.environ if environ is None else environ
+    removed = []
+    for name in _resolved(names, "clear"):
+        for path in CACHES[name].locations(environ):
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+            elif path.is_dir():
+                shutil.rmtree(path)
+            else:
+                continue
+            removed.append(path)
+    return removed
+
+
+def main(argv: "Sequence[str] | None" = None) -> int:
+    """``status``, or ``clear NAME...``: the commands behind the two make targets."""
+    parser = argparse.ArgumentParser(prog="python -m tests._fixtures.suite_caches")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status", help="each cache's state, size and location")
+    clearing = commands.add_parser("clear", help="remove the named caches' state")
+    clearing.add_argument("names", nargs="+", metavar="NAME", help=f"a cache, or {ALL!r}")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "status":
+            print("\n".join(status_lines()))  # noqa: T201 — a command's output
+            return 0
+        removed = clear(args.names)
+    except UnknownCacheError as error:
+        print(error, file=sys.stderr)  # noqa: T201 — a command's output
+        return 2
+    for path in removed:
+        print(f"removed {path}")  # noqa: T201 — a command's output
+    if not removed:
+        print("nothing to remove")  # noqa: T201 — a command's output
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

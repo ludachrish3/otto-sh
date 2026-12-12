@@ -255,6 +255,23 @@ package directory's mtime and moves another process's file-operation counts
 (#321/#343/#360/#361). That cache also lives outside the checkout, which is why
 `make clean` does not empty it.
 
+Every cache the test suite keeps is one named entry in
+`tests/_fixtures/suite_caches.py`, so each can be handled on its own:
+
+- `make test-cache-status` lists them: whether each is on, what it holds,
+  where its state lives and how large it is.
+- `OTTO_TEST_CACHE_OFF=<name>[,<name>]` (or `all`) runs without the named
+  caches, for example `OTTO_TEST_CACHE_OFF=bytecode uv run pytest tests/unit`.
+  A name that is not a cache stops the run, so a typo cannot leave a cache on.
+- `make test-cache-clear CACHE=<name>` (or `CACHE=all`) removes that cache's
+  state; the next run rebuilds it.
+
+The bytecode cache above is the entry `bytecode`. Switched off, a run compiles
+into a private directory and removes it when it ends, so it still writes
+nothing under `src/otto`. A new cache gets an entry there and asks
+`suite_caches.enabled("<name>")` where it serves; it does not get a switch of
+its own.
+
 ### Node (the monitor dashboard's web lane)
 
 The monitor dashboard's frontend (`web/`) is a separate React + Vite +
