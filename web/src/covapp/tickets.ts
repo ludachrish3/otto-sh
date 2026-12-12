@@ -27,7 +27,7 @@
 
 import type { TierStatRow } from "./chrome/StatsCard";
 import type { FocusScope } from "./contexts";
-import { lineHasMemberHit } from "./format";
+import { cardCount, lineHasMemberHit, rowCounts } from "./format";
 import type { DirNode, FileChunk, FileNode, IndexPayload, Stats, TicketChunk } from "./types";
 
 /** Per-file scoping overrides for `lines.per_tier`/`asserted_per_tier`/
@@ -270,47 +270,27 @@ export function ticketTreeRow(
   scope?: FocusScope,
   hideAsserted = false,
 ): TierStatRow[] {
+  // The figures are `rowCounts`'s, the same ones the directory tree shows for
+  // this node: `node.stats` is the ticket-scoped bag (`scopeTreeToTicket`).
+  const counts = rowCounts(index, node.stats, { scope, ticketActive: true, hideAsserted });
   const summary: TierStatRow = {
     key: "ticket",
     label: scope ? `${ticketId} · ${scope.label}` : ticketId,
-    // `dotColor` is simply absent: a tree-level ticket row never carries a
-    // tier dot. It was previously spelled `dotColor: undefined`, which under
-    // `exactOptionalPropertyTypes` is a different thing from omitting it.
-    //
-    // `hideAsserted` (default `false` — byte-identical when
-    // omitted): subtracts `asserted_only` (lines with no real, non-override
-    // evidence at all) the same way `tierRows`'s "all tiers" row does — the
-    // scoped `node.stats.lines` already carries the ticket's own subset of
-    // that field (`scopeFileStats`/`aggregateDirStats` above), so no
-    // separate ticket-scoped asserted math is needed here.
-    line: scope
-      ? null
-      : [
-          node.stats.lines.hit - (hideAsserted ? node.stats.lines.asserted_only : 0),
-          node.stats.lines.total,
-        ],
-    branch: null,
+    // No `dotColor`: a tree-level ticket row never carries a tier dot (and
+    // under `exactOptionalPropertyTypes` omitting it differs from `undefined`).
+    line: cardCount(counts.line),
+    branch: cardCount(counts.branch),
     decision: null,
   };
-  // Composed with a run/product scope there is still nothing honest to say
-  // per tier (see this function's doc comment), so the single declining row
-  // remains the whole answer.
+  // Composed with a run/product scope there is nothing honest to say per
+  // tier (see this function's doc comment): the declining row is the answer.
   if (scope) return [summary];
-
   const tiers: TierStatRow[] = index.tier_order.map((tier) => ({
     key: tier,
     label: index.tier_labels[tier] ?? tier,
     dotColor: index.tier_colors[tier],
-    // Numerator scoped to the ticket AND the tier (and, under
-    // `hideAsserted`, minus that tier's own `asserted_per_tier` count);
-    // denominator is the ticket's own line total, the same one the summary
-    // row divides by.
-    line: [
-      (node.stats.lines.per_tier[tier] ?? 0) -
-        (hideAsserted ? (node.stats.lines.asserted_per_tier[tier] ?? 0) : 0),
-      node.stats.lines.total,
-    ],
-    branch: null,
+    line: cardCount(counts.tiers[tier]?.line ?? "na"),
+    branch: cardCount(counts.tiers[tier]?.branch ?? "na"),
     decision: null,
   }));
   return [...tiers, summary];

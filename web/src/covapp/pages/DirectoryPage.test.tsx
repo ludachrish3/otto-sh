@@ -575,15 +575,29 @@ describe("DirectoryPage", () => {
       expect(cells[2].textContent).toContain("66.7%"); // 2/3, not 75.0% (15/20)
     });
 
-    it("Branch % and per-tier columns read 'no data' (no per-ticket breakdown exists), not a stale whole-file number", async () => {
-      vi.spyOn(dataModule, "loadTicketChunk").mockResolvedValue(makeTicketChunk());
+    it("Branch % reads 'no data' (not tracked per ticket); per-tier columns read the ticket's own per-tier lines, never the whole file's", async () => {
+      vi.spyOn(dataModule, "loadTicketChunk").mockResolvedValue(
+        makeTicketChunk({
+          files: [
+            {
+              path: "src/main.c",
+              owned: 3,
+              covered: 2,
+              missing: [[3, 3]],
+              per_tier: { system: 1, unit: 2 },
+              asserted: {},
+              asserted_only: 0,
+            },
+          ],
+        }),
+      );
       renderPinned(buildTicketIndex());
 
       const mainRow = await screen.findByTestId("tree-row-file:src/main.c");
       const cells = mainRow.children;
       expect(cells[3].textContent).toBe("—"); // branch
-      expect(cells[4].textContent).toBe("—"); // tier:system
-      expect(cells[5].textContent).toBe("—"); // tier:unit
+      expect(cells[4].textContent).toContain("33.3%"); // tier:system, 1 of the ticket's 3 lines (whole file: 50.0%)
+      expect(cells[5].textContent).toContain("66.7%"); // tier:unit, 2 of 3 (whole file: 60.0%)
     });
 
     it("shows a hidden-count banner naming how many files were hidden and that a ticket is pinned — never silent", async () => {

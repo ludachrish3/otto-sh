@@ -60,6 +60,85 @@ export function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
+/** A count a row or card shows: `[hit, total]`, or `"na"` where the active
+ * filter has no honest number for it (drawn as "—"). */
+export type Count = [hit: number, total: number] | "na";
+
+/** The filter a tree node's figures answer under. `ticketActive`: the
+ * node's `stats` are already the TICKET-SCOPED ones (`scopeTreeToTicket`). */
+export interface RowFilter {
+  scope: FocusScope | undefined;
+  ticketActive: boolean;
+  hideAsserted: boolean;
+}
+
+/** What one tree node shows under `filter`: its Lines, Branch and each
+ * tier's line and branch counts. The ONE decision behind the directory tree's
+ * cells, its column sort and the stats card's rows (`tierRows`,
+ * `focusedTreeRow`, `ticketTreeRow`), so a directory's row in its parent's
+ * tree and the card on its own page can never disagree, and a column can
+ * never sort by a number other than the one it shows.
+ *
+ * - Scope (a context and/or a product) AND a ticket: everything declines.
+ *   `scopeTreeLines` is a whole-file numerator with no ticket cross-tab, so
+ *   dividing it by the ticket-scoped total would print an out-of-range
+ *   percentage (a real fixture read "333.3%"). FilePage's `ticketFileRow`
+ *   recomputes this compose exactly from per-line data instead.
+ * - Scope alone: line = `scopeTreeLines` over the node's total. The scope's
+ *   own tier mirrors it and every other tier reads 0 of total (a context
+ *   belongs to one tier); a tier-spanning scope (a bare product, `tier: ""`)
+ *   declines every tier. Branches decline (not tracked per run). The scoped
+ *   numerator is per-run evidence, never override-sourced, so hide-asserted
+ *   leaves it alone.
+ * - Otherwise (a ticket alone, or nothing): line = `hit` and each tier
+ *   `per_tier`, minus `asserted_only`/`asserted_per_tier` when
+ *   `hideAsserted`. Under a ticket these are the ticket-scoped subsets the
+ *   ticket chunk carries, and branches decline (not tracked per ticket). */
+export interface RowCounts {
+  line: Count;
+  branch: Count;
+  tiers: Record<string, { line: Count; branch: Count }>;
+}
+
+export function rowCounts(index: IndexPayload, stats: Stats, filter: RowFilter): RowCounts {
+  const total = stats.lines.total;
+  const tiers: RowCounts["tiers"] = {};
+  if (filter.scope !== undefined) {
+    if (filter.ticketActive) {
+      for (const tier of index.tier_order) tiers[tier] = { line: "na", branch: "na" };
+      return { line: "na", branch: "na", tiers };
+    }
+    const own = filter.scope.tier;
+    const line: Count = [scopeTreeLines(stats, filter.scope), total];
+    for (const tier of index.tier_order) {
+      tiers[tier] = { line: own === "" ? "na" : tier === own ? line : [0, total], branch: "na" };
+    }
+    return { line, branch: "na", tiers };
+  }
+  const lines = stats.lines;
+  const branches = stats.branches;
+  for (const tier of index.tier_order) {
+    tiers[tier] = {
+      line: [
+        (lines.per_tier[tier] ?? 0) -
+          (filter.hideAsserted ? (lines.asserted_per_tier[tier] ?? 0) : 0),
+        total,
+      ],
+      branch: filter.ticketActive ? "na" : [branches.per_tier[tier] ?? 0, branches.total],
+    };
+  }
+  return {
+    line: [lines.hit - (filter.hideAsserted ? lines.asserted_only : 0), total],
+    branch: filter.ticketActive ? "na" : [branches.hit, branches.total],
+    tiers,
+  };
+}
+
+/** A `Count` as a StatsCard cell value (`null` draws "—"). */
+export function cardCount(count: Count): [number, number] | null {
+  return count === "na" ? null : count;
+}
+
 /** Every tier row's decision cell is `null` ("no data"): `Stats` (types.ts)
  * carries no per-tier decision bucket, and nothing in covapp derives one.
  * Decision coverage (paired branch blocks) would be a file-view concept, but
@@ -80,23 +159,20 @@ export function encodePath(path: string): string {
  * never change — hiding asserted coverage narrows what counts as PROVEN,
  * never what's coverable. */
 export function tierRows(index: IndexPayload, stats: Stats, hideAsserted = false): TierStatRow[] {
+  const counts = rowCounts(index, stats, { scope: undefined, ticketActive: false, hideAsserted });
   const rows: TierStatRow[] = index.tier_order.map((tier) => ({
     key: tier,
     label: index.tier_labels[tier] ?? tier,
     dotColor: index.tier_colors[tier],
-    line: [
-      (stats.lines.per_tier[tier] ?? 0) -
-        (hideAsserted ? (stats.lines.asserted_per_tier[tier] ?? 0) : 0),
-      stats.lines.total,
-    ],
-    branch: [stats.branches.per_tier[tier] ?? 0, stats.branches.total],
+    line: cardCount(counts.tiers[tier]?.line ?? "na"),
+    branch: cardCount(counts.tiers[tier]?.branch ?? "na"),
     decision: null,
   }));
   rows.push({
     key: "all",
     label: "All tiers",
-    line: [stats.lines.hit - (hideAsserted ? stats.lines.asserted_only : 0), stats.lines.total],
-    branch: [stats.branches.hit, stats.branches.total],
+    line: cardCount(counts.line),
+    branch: cardCount(counts.branch),
     decision: null,
   });
   return rows;
@@ -119,13 +195,14 @@ export function focusedTreeRow(
   stats: Stats,
   scope: FocusScope,
 ): TierStatRow[] {
+  const counts = rowCounts(index, stats, { scope, ticketActive: false, hideAsserted: false });
   return [
     {
       key: "ctx",
       label: scope.label,
       dotColor: scope.tier ? index.tier_colors[scope.tier] : undefined,
-      line: [scopeTreeLines(stats, scope), stats.lines.total],
-      branch: null,
+      line: cardCount(counts.line),
+      branch: cardCount(counts.branch),
       decision: null,
     },
   ];
