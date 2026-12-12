@@ -697,14 +697,41 @@ async def _background_sleep(s: PtySession) -> int:
 
 
 _UNTIL_THE_SHELL_SEES_IT_STOPPED = (
-    'until jobs -l >"$HOME/.jobs" 2>&1 && grep -qiE "stopped|suspended" "$HOME/.jobs"; do :; done'
+    'until jobs -l >"$HOME/.jobs" 2>&1; seen=; while IFS= read -r line; do '
+    'case $line in *[Ss]topped*|*[Ss]uspended*) seen=1;; esac; done <"$HOME/.jobs"; '
+    '[ -n "$seen" ]; do :; done'
 )
 """Wait until the shell's own job table holds the stop, which ``kill`` returns before.
 
 ``jobs`` runs in the shell itself, so it reaps the stop. Without it, a shell
 that has not reaped the stop by the time the exit runs takes the job for a
 running one and exits: a dash work shell did once here, and dash was seen
-reaping a stop one command late."""
+reaping a stop one command late.
+
+The wait runs builtins only, so the shell starts no process while the stop
+can still arrive. ksh93u+m (1.0.8) loses a stop it reaps while it starts a
+process: it files the new process under the stopped job, ``jobs`` then shows
+that job running, and ``exit`` ends the shell (#1723). A wait that ran
+``grep`` hit that window whenever the job stopped after the wait began, as it
+does under load (measured: 18 runs in 100 with the stop sent mid-wait; none
+with this wait)."""
+
+
+async def _stop_while_the_shell_waits(s: PtySession, pid: int) -> None:
+    """Stop job *pid* during the shell's wait for the stop; return once the shell sees it.
+
+    The wait is :data:`_UNTIL_THE_SHELL_SEES_IT_STOPPED`. The stop is sent
+    from here once the shell has started the line, so it always lands while
+    the wait runs: the window a wait that starts a process leaves open
+    (ksh93u+m), entered every run rather than only under load. The line is
+    typed raw, as :func:`person_state` types its own.
+    """
+    await s.write_transport(
+        data=f'echo LOOP""ING; {_UNTIL_THE_SHELL_SEES_IT_STOPPED}; echo SE""EN\n'
+    )
+    await result_within(s.read_transport_until(pattern=re.compile(r"LOOPING")), 5)
+    os.kill(pid, signal.SIGSTOP)
+    await result_within(s.read_transport_until(pattern=re.compile(r"SEEN")), 5)
 
 
 def _kill(pid: "int | None") -> None:
@@ -723,8 +750,7 @@ async def test_a_stopped_job_keeps_the_work_shell_and_kills_nothing(name, startu
         async with work_shell_session(name, startup=startup, keep_shell=True, kept=kept) as s:
             work = await _value(s, "echo $$")
             pid = await _background_sleep(s)
-            # By pid: zsh numbers the job [2], and its %1 names the work shell's own group.
-            await _value(s, f"kill -STOP {pid}; {_UNTIL_THE_SHELL_SEES_IT_STOPPED}")
+            await _stop_while_the_shell_waits(s, pid)
             await _close(s)
         after = await person_state(s)
         assert str(after.shell.pid) == work
