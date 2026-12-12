@@ -93,7 +93,11 @@ from noxfile import (
 )
 from scripts import gate_scope as gs
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
-from tests._fixtures.make_recipes import is_commented_recipe, makefile_live_recipe
+from tests._fixtures.make_recipes import (
+    is_commented_recipe,
+    makefile_live_recipe,
+    makefile_live_recipes,
+)
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_tier_marker_invariants import (
     _expand_makefile_variables,
@@ -2700,8 +2704,17 @@ def test_every_bed_target_takes_the_lease_first_and_releases_it_last(target: str
 
 def _bed_targets_in_the_makefile() -> "list[str]":
     """Every target whose recipe takes the lease, found in the Makefile, not named by hand."""
-    names = re.findall(r"^([A-Za-z0-9_.-]+)\s*:", _MAKEFILE_TEXT, flags=re.MULTILINE)
-    return sorted({n for n in names if any("call bed_acquire" in x for x in _bed_lines(n))})
+    return sorted(
+        name
+        for name, lines in makefile_live_recipes(_MAKEFILE_TEXT).items()
+        if any("call bed_acquire" in line for line in lines)
+    )
+
+
+def test_live_recipes_follow_the_supplied_makefile() -> None:
+    text = "one:\n\tfirst\ntwo:\n\t@# ignored\n\t$(SAY) banner\none:\n\tlast\n"
+    assert makefile_live_recipes(text) == {"one": ["\tfirst", "\tlast"], "two": []}
+    assert makefile_live_recipe(text.replace("first", "changed"), "one") == ["\tchanged", "\tlast"]
 
 
 def _logical_steps(target: str) -> "list[str]":

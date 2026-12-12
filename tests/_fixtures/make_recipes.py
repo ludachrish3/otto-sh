@@ -33,14 +33,19 @@ def makefile_live_recipe(text: str, target: str) -> "list[str]":
     name, which is the annotated-removal trap every scanner over the Makefile
     is built against.
     """
-    lines: "list[str]" = []
-    in_target = False
+    return makefile_live_recipes(text).get(target, [])
+
+
+def makefile_live_recipes(text: str) -> "dict[str, list[str]]":
+    """Read all targets in one pass, appending repeated rules in file order."""
+    recipes: "dict[str, list[str]]" = {}
+    lines: "list[str] | None" = None
     for line in text.splitlines():
         if line.startswith("\t"):
-            if in_target and not is_commented_recipe(line) and not is_say_recipe(line):
+            if lines is not None and not is_commented_recipe(line) and not is_say_recipe(line):
                 lines.append(line)
             continue
         matched = re.match(r"^([A-Za-z0-9_.-]+)\s*:", line)
         if matched:
-            in_target = matched.group(1) == target
-    return lines
+            lines = recipes.setdefault(matched.group(1), [])
+    return recipes
