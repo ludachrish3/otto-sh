@@ -187,7 +187,7 @@ env = { EDGE_ADDR = "${otto:host.edge.ip}", PARENT_ADDR = "${otto:parent.ip}" }
 - `${otto:host.edge.ip}` reads the `ip` the lab entry of the host `edge`
   gives ({ref}`host-ip-field`). `edge` is the **host id**: the id `otto host`
   and every other command use, `test1` or `test1-bb-0`
-  ({ref}`host-identity`). `otto host --list-hosts` prints them.
+  ({ref}`host-identity`). `otto lab show --depth 1` prints them.
 - `${otto:parent.ip}` reads the `ip` of the **parent**, the host the stack is
   deployed on ({ref}`Which host <docker-which-host>`). `parent` reads exactly
   what `host.<parent id>` reads; use it because a settings file cannot know
@@ -322,7 +322,7 @@ reference. Checked in this order:
 | `malformed otto fact ref` | A `${otto:` with no closing `}`, an empty path, or an empty part (`host.edge..ip`) | Correct the spelling |
 | `role facts are gone` | A `${otto:role...}` reference | Use `${otto:parent.<path>}`: a use-case deploys on one parent |
 | `not a fact reference; the forms are ...` | The reference is none of the forms (`hosts.edge.ip`, `files.core`, a bare `host`) | Write one of the forms above |
-| `no host 'x' in this deployment; host ids: ...` (or `no element`) | No reachable host or element has that id: a typo, a host out of every participating project's scope, `local` or a container | Pick an id from the list; check `otto host --list-hosts` and the project's scope |
+| `no host 'x' in this deployment; host ids: ...` (or `no element`) | No reachable host or element has that id: a typo, a host out of every participating project's scope, `local` or a container | Pick an id from the list; check `otto lab show --depth 1` and the project's scope |
 | `'addr' is now 'ip'` | The earlier spelling, `host.<id>.addr` or `parent.addr` | Write the reference the message gives, ending in `.ip` |
 | `credentials and secrets cannot be referenced` | The path is one of those above, or passes through a `password` or `passphrase` key: a host's lab credentials are never passed to a container | Put the secret in the environment of the machine running otto and name it in the use-case's `pass_env` ({ref}`docker-env-channels`) |
 | `has no 'x' there (keys: ...)`, `is not an item of the list there (length n)`, `is null` | The path does not exist in the lab data; at the top of a host, the message adds that only fields the lab entry sets can be referenced | Check the spelling against the lab file and the keys listed; set the field in the lab entry |

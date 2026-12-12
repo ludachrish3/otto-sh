@@ -113,21 +113,21 @@ def test_subcommand_help_no_crash_no_dir(argv: list[str], tmp_path: Path) -> Non
     assert r.returncode == 0, f"{joined} failed:\n{r.stdout}\n{r.stderr}"
     assert "RuntimeError" not in (r.stdout + r.stderr), f"{joined} crashed:\n{r.stdout}\n{r.stderr}"
     assert "Usage" in r.stdout, f"{joined} did not print help:\n{r.stdout}"
-    # A help path must never spam the lab-context probe's "Missing option" error
+    # A help path must never spam the lab-context probe's "no lab selected" error
     # to stderr (regression: HostGroup's class-scoping probe printed it once per
     # exposed verb during `otto host --help` formatting).
-    assert "Missing option" not in r.stderr, f"{joined} leaked lab-probe error:\n{r.stderr}"
+    assert "no lab selected" not in r.stderr, f"{joined} leaked lab-probe error:\n{r.stderr}"
     assert_no_output_dir(tmp_path)
 
 
 def test_host_help_is_stderr_clean_and_lab_free(tmp_path: Path) -> None:
     # Regression: `otto host --help` (no --lab, no host id) must render clean help
-    # without probing the lab — no "Missing option '--lab'" spam on stderr, one
+    # without probing the lab — no "no lab selected" spam on stderr, one
     # line per exposed verb or otherwise.
     r = run_otto(["host", "--help"], xdir=tmp_path, roots=PROJECT_E2E)
     assert r.returncode == 0, r.stderr
     assert "Usage" in r.stdout
-    assert "Missing option" not in r.stderr, f"host --help leaked lab-probe error:\n{r.stderr}"
+    assert "no lab selected" not in r.stderr, f"host --help leaked lab-probe error:\n{r.stderr}"
     assert_no_output_dir(tmp_path)
 
 

@@ -474,10 +474,11 @@ def test_named_reservation_check_reads_unscoped_lab(monkeypatch):
         seen.append((lab, [h.id for h in hosts]))
 
     gate = SimpleNamespace(check_hosts=_check_hosts)
+    meta, command = _gated_verb_meta(gate)
     binding = set_context(OttoContext(lab=narrow))
     try:
         host_module._check_named_host_reservations(
-            SimpleNamespace(meta={"otto_reservation": gate}), [whole.hosts["jump1"]]
+            SimpleNamespace(meta=meta, command=command), [whole.hosts["jump1"]]
         )
     finally:
         reset_context(binding)
@@ -541,11 +542,25 @@ def _slot_fleet(tmp_path, *, scoped=True):
     return lab
 
 
+def _gated_verb_meta(gate):
+    """``ctx.meta`` and ``ctx.command`` of an ``otto host`` verb the preamble gates.
+
+    The named-host check asks the preamble's own question
+    (:func:`~otto.cli.invoke.leaf_is_gated`) of the invoked spec and callback.
+    """
+    from otto.cli.registry import CLI_COMMANDS
+
+    meta = {"otto_reservation": gate, "_otto_command_spec": CLI_COMMANDS.get("host")}
+    return meta, SimpleNamespace(name="exec", callback=None)
+
+
 def _host_ctx(gate, host_id, hop=""):
+    meta, command = _gated_verb_meta(gate)
     return SimpleNamespace(
         obj=None,
+        command=command,
         meta={
-            "otto_reservation": gate,
+            **meta,
             "_otto_host_request": {
                 "host_id": host_id,
                 "hop": hop,
@@ -791,7 +806,7 @@ class TestHostExec:
         def two(a: str, b: str) -> None:  # pragma: no cover - never reached
             pass
 
-        cmd = _synthesize_command("two", "two", "", two)
+        cmd = _synthesize_command("two", "two", "", two, gate=True)
         with pytest.raises(UsageError) as exc:
             cmd.main(["x", "y", "z"], standalone_mode=False)
         assert "unexpected extra argument" in exc.value.message
@@ -1768,7 +1783,7 @@ def test_host_no_lab_error_unchanged(monkeypatch, tmp_path):
     result = CliRunner().invoke(app, ["host", "a-dut", "exec", "true"])
 
     assert result.exit_code == 2, result.output
-    assert "Missing option '--lab' / '-l' (env var: 'OTTO_LAB')" in result.output
+    assert "no lab selected: give one with -l/--lab, OTTO_LAB" in result.output
 
 
 _HELP_PATHS = (["host", "nope", "--help"], ["host", "nope", "exec", "--help"])

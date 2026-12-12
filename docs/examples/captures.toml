@@ -1757,7 +1757,7 @@ redact = [["\\d{8}_\\d{6}_\\d{3}", "<run>"]]
 id = "skills-list-hosts"
 labless = true
 project = "agent-skills"
-argv = ["{otto}", "--lab", "bench", "--list-hosts"]
+argv = ["{otto}", "lab", "show", "bench", "--depth", "1"]
 
 [[capture]]
 id = "skills-list-tests"
@@ -1812,7 +1812,7 @@ id = "skills-mistake-no-project"
 labless = true
 project = "agent-skills"
 expect_exit = 1
-argv = ["env", "-u", "OTTOPATH", "{otto}", "--list-labs"]
+argv = ["env", "-u", "OTTOPATH", "{otto}", "lab", "list"]
 
 # Mistake: a lab file in the pre-v2 shape, hosts in a top-level array.
 [[capture]]
@@ -1835,7 +1835,7 @@ id = "skills-mistake-old-hosts-array"
 labless = true
 project = "agent-skills"
 expect_exit = 1
-argv = ["env", "OTTOPATH={tmp}/skills-old-hosts", "{otto}", "--lab", "bench", "--list-hosts"]
+argv = ["env", "OTTOPATH={tmp}/skills-old-hosts", "{otto}", "lab", "show", "bench", "--depth", "1"]
 
 # Mistake: an instruction written as a plain `def`.
 [[capture]]
@@ -1905,7 +1905,7 @@ argv = ["cp", "{tmp}/skills-hop/lab_more/lab.json", "{tmp}/skills-hop/lab_data/l
 id = "skills-hop-lab"
 labless = true
 project = "agent-skills"
-argv = ["env", "OTTOPATH={tmp}/skills-hop", "{otto}", "--lab", "bench", "--show-lab"]
+argv = ["env", "OTTOPATH={tmp}/skills-hop", "{otto}", "lab", "show", "bench"]
 
 # `otto skill install` and its --check (docs/setup/ai-agents.md), in a directory
 # of their own under {tmp} holding only an empty .otto/ (so the install has no
@@ -2000,7 +2000,7 @@ id = "skills-mistake-unknown-key"
 labless = true
 project = "agent-skills"
 expect_exit = 1
-argv = ["env", "OTTOPATH={tmp}/skills-unknown-key", "{otto}", "--list-labs"]
+argv = ["env", "OTTOPATH={tmp}/skills-unknown-key", "{otto}", "lab", "list"]
 
 # A probe that cannot connect (otto-labs): a host on 127.0.0.1 whose every
 # port is 9, which nothing serves, so each dial is refused at once.

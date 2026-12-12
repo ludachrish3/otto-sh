@@ -224,7 +224,7 @@ per-build-type instrumenting subpages (GCC, clang, embedded).
 
    ```bash
    export OTTOPATH=/path/to/my_project
-   otto --lab my_lab --list-hosts          # verify hosts are visible
+   otto lab show my_lab --depth 1          # verify hosts are visible
    ```
 
 2. **Run an instruction:**

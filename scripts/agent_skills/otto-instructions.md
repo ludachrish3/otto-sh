@@ -11,7 +11,7 @@ description: "Write or fix an otto instruction: an async function registered wit
 
 The example project is `acme`: `OTTOPATH` lists it, its lab is `bench`, and the
 built-in `local` host serves every step, so nothing remote is needed. In the user's
-project, swap in its own names: `otto --list-labs` shows its labs and
+project, swap in its own names: `otto lab list` shows its labs and
 `otto run --list-instructions` its instructions.
 
 ### 1. Put it in an init module

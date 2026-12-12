@@ -33,5 +33,5 @@ CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES
 ```
 
 `ps` reports what is running. To see every container id the lab *declares*,
-up or not, use the top-level `--list-hosts`. Any other docker command runs
+up or not, use `otto lab show --depth 1`. Any other docker command runs
 through the passthrough: `otto host test3 exec "docker ps --format '{{.ID}}'"`.

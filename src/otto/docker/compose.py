@@ -449,7 +449,7 @@ async def compose_up(
     answers whether THIS call is the one that must roll the stack back on a
     later failure, never whether ``up`` itself runs. Returns a dict mapping
     each declared service to its :class:`~otto.host.docker_host.DockerContainerHost`, with the hosts
-    also registered in ``lab.hosts`` so ``--list-hosts`` and
+    also registered in ``lab.hosts`` so ``otto lab show`` and
     ``otto host <id>`` see them.
 
     Args:

@@ -500,7 +500,7 @@ otto's sanctioned way to leave a note inline — at the top level, inside the
 - Machine-readable schema (for editor validation or codegen):
   `otto schema export`
 - Confirm otto sees your hosts once you've edited this file:
-  `otto --lab example_lab --list-hosts`
+  `otto lab show example_lab --depth 1`
 - Then probe each Unix host, BusyBox included, and paste the pin it prints
   into its entry: `"""
     + EXAMPLE_PROBE_COMMAND

@@ -566,9 +566,9 @@ def test_check_without_lab_exits_with_usage_error(capsys):
     ):
         check(ctx)
     assert exc.value.exit_code == 2
-    assert (
-        capsys.readouterr().err
-        == "Error: Missing option '--lab' / '-l' (env var: 'OTTO_LAB'). See otto --list-labs.\n"
+    assert capsys.readouterr().err == (
+        "Error: no lab selected: give one with -l/--lab, OTTO_LAB, "
+        "or as the command's LAB argument. See otto lab list.\n"
     )
 
 

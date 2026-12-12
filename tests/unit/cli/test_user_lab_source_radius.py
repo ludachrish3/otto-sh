@@ -2,7 +2,7 @@
 
 Each refusal of a ``key = "<name>"`` reference fails at prepare, never at
 settings load: ``otto --help``, a TAB and a lab-free command work;
-``--list-labs`` shows the error on that project's panel and exits 0; every lab
+``otto lab list`` shows the error on that project's panel and exits 0; every lab
 load of a selection holding the project fails; and ``otto init``'s doctor
 reports it under the lab area, not as a settings failure. Project ``q`` beside
 ``p`` declares a valid source of its own throughout.
@@ -100,7 +100,7 @@ def test_lab_free_command_works(world):
 
 
 def test_tab_completion_works(world):
-    assert "--list-labs" in typer_tab(world.env, "otto --list-l")
+    assert "list" in typer_tab(world.env, "otto lab l")
 
 
 def test_lab_tab_offers_the_healthy_projects_labs(world):
@@ -109,7 +109,7 @@ def test_lab_tab_offers_the_healthy_projects_labs(world):
 
 
 def test_list_labs_shows_the_error_on_that_panel_and_exits_zero(world):
-    result = run_otto(world.env, "--list-labs")
+    result = run_otto(world.env, "lab", "list")
     assert result.returncode == 0, result.stderr
     p_panel, q_panel = _panels(result.stdout)
     assert p_panel.startswith("p 1.0.0")

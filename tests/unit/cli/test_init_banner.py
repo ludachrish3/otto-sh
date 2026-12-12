@@ -173,7 +173,7 @@ def test_a_full_project_tries_the_example_lab_tests_and_instruction(tmp_path: Pa
     root = tmp_path.resolve()
     _scaffold_all(root)
     assert _try_it(_render(root, str(root))) == [
-        "otto --lab example_lab --list-hosts",
+        "otto lab show example_lab --depth 1",
         "otto test --list-tests",
         "otto --lab example_lab test TestExample",
         "otto --lab example_lab test test_example_function",

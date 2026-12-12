@@ -1,6 +1,6 @@
 ---
 name: otto-labs
-description: "Describe hosts and labs for otto: a lab.json or lab.jsonnet file, its labs table, elements and host entries (ip, os_type, creds, hop), the [[lab.sources]] entry that reads them, and checking a host with --list-hosts, --show-lab and `otto host <id> probe`. Use when the user adds a device, a lab or a jump host, or otto says a lab is not declared or a host id is unknown. Not for the rest of .otto/settings.toml or OTTOPATH (otto-projects), instructions (otto-instructions) or tests (otto-tests)."
+description: "Describe hosts and labs for otto: a lab.json or lab.jsonnet file, its labs table, elements and host entries (ip, os_type, creds, hop), the [[lab.sources]] entry that reads them, and checking a host with `otto lab show` and `otto host <id> probe`. Use when the user adds a device, a lab or a jump host, or otto says a lab is not declared or a host id is unknown. Not for the rest of .otto/settings.toml or OTTOPATH (otto-projects), instructions (otto-instructions) or tests (otto-tests)."
 ---
 
 # Describing hosts and labs
@@ -10,8 +10,8 @@ description: "Describe hosts and labs for otto: a lab.json or lab.jsonnet file, 
 ## The common path, step by step
 
 The example project is `acme`; its lab `bench` holds one device, `devbox`, beside
-the built-in `local` host. In the user's project, `otto --list-labs` shows its labs
-and `otto --lab <lab> --list-hosts` its hosts; read its lab files before editing.
+the built-in `local` host. In the user's project, `otto lab list` shows its labs
+and `otto lab show <lab> --depth 1` its hosts; read its lab files before editing.
 
 ### 1. Where the lab data comes from
 
@@ -32,7 +32,7 @@ the same name.
 <!-- skill:fact labs-table -->
 <!-- skill:fact element-host-id -->
 <!-- skill:fact probe-pin -->
-<!-- skill:derived docs/configuration/lab-config.md#a-minimal-lab sha=b2bb20b92a14 -->
+<!-- skill:derived docs/configuration/lab-config.md#a-minimal-lab sha=50cb52241937 -->
 A lab exists only once the top-level `labs` table names it: here `"bench": {}`. An
 **element** (one piece of equipment: a box, a chassis, a VM) joins labs through its
 own `labs` list, regexes matched against the whole lab name (`"bench"` joins
@@ -40,13 +40,13 @@ own `labs` list, regexes matched against the whole lab name (`"bench"` joins
 those labs. Hosts are listed only inside an element's `hosts`. A host entry has no
 `id` field: its id is the element's name, here `devbox`.
 
-`otto --lab bench --list-hosts` lists `devbox` beside `local`, and
-`otto --lab bench --show-lab` shows each host's address and transports. Then, for a
+`otto lab show bench --depth 1` lists `devbox` beside `local`, and
+`otto lab show bench` shows each host's address and transports. Then, for a
 Unix host, probe it and paste the pin it prints into its entry (step 5):
 `otto --lab bench host devbox probe`.
 <!-- skill:end-derived -->
 
-<!-- skill:derived docs/configuration/lab/host-identity.md#host-identity sha=bbfc744958a2 -->
+<!-- skill:derived docs/configuration/lab/host-identity.md#host-identity sha=3d7d2e28174f -->
 An element with several hosts sets a `board` (and optionally a `slot`) on each, and
 the id joins them: element `test1`, board `bb`, slot `0` is `test1-bb-0`. Names are
 slugged: lower case, every run of other characters one `-`.
@@ -60,7 +60,7 @@ loads the lab refuses it:
 
 Fix: one element per device under `elements`, its `labs` on the element.
 
-**Mistake: a lab no `labs` table declares.** `otto --lab nope --list-hosts` says
+**Mistake: a lab no `labs` table declares.** `otto lab show nope` says
 `Lab 'nope' is not declared by any configured source`. Add it to `labs`, and make
 the element's `labs` list match it.
 
@@ -87,7 +87,7 @@ its own `hop`), and a hop needs no entry in the lab's `links`. A board behind
 
 <!-- skill:file docs/examples/agent-skills/lab_more/lab.json lines=27-38 -->
 
-`otto --lab bench --show-lab` then shows the route, without connecting to anything:
+`otto lab show bench` then shows the route, without connecting to anything:
 
 <!-- skill:capture skills-hop-lab lines=11-13 -->
 
@@ -96,13 +96,14 @@ its own `hop`), and a hop needs no entry in the lab's `links`. A board behind
 <!-- skill:fact list-hosts -->
 <!-- skill:capture skills-list-hosts -->
 
-`otto --list-labs` lists, per project, the labs it applies to (needs no `--lab`).
-`otto --lab bench --show-lab` prints each host's address and transports.
+`otto lab list` lists, per project, the labs it applies to (needs no lab).
+`otto lab show bench` prints each host's address and transports; `--graph` draws
+each host under the host otto reaches it through.
 
 <!-- skill:fact lab-patterns-inactive -->
-<!-- skill:derived docs/configuration/lab/project-scope.md#project-scope-active sha=9d4b03a25b88 -->
+<!-- skill:derived docs/configuration/lab/project-scope.md#project-scope-active sha=0a2b147ab70c -->
 **Mistake: a lab the project's `lab_patterns` do not match.** The project takes no
-part in that lab: it is *inactive*. `otto --list-labs` leaves the lab out, the
+part in that lab: it is *inactive*. `otto lab list` leaves the lab out, the
 project's tests are not collected, and its instructions are refused with a line
 naming the patterns and offering `-l <a matching lab>` or `-I <project>`. Rename the
 lab to match, or widen `lab_patterns` in `[project]` (regexes, whole-name match).
@@ -140,7 +141,7 @@ Fix `ip`, `ssh_options.port`, `creds` or `hop`, and probe again.
 <!-- skill:end-derived -->
 
 <!-- skill:fact jsonnet -->
-<!-- skill:derived docs/configuration/lab/templating.md#lab-templating sha=b4a3c2770762 -->
+<!-- skill:derived docs/configuration/lab/templating.md#lab-templating sha=73bcffeb331f -->
 When many labs share one shape, a `[[lab.sources]]` entry with
 `backend = "jsonnet"` renders Jsonnet files into lab documents read like `lab.json`;
 `otto lab render` prints what it renders. Hand-written `lab.json` is the default.
@@ -148,12 +149,12 @@ When many labs share one shape, a `[[lab.sources]]` entry with
 
 ## Done when
 
-- [ ] `otto --list-labs` lists the lab under the project.
-- [ ] `otto --lab <lab> --list-hosts` lists the host's id.
+- [ ] `otto lab list` lists the lab under the project.
+- [ ] `otto lab show <lab> --depth 1` lists the host's id.
 - [ ] `otto --lab <lab> host <id> probe` connects (its term protocol's row, `ssh`
       by default, reads `supported`), and its pin is pasted into the host's entry
       in the lab file.
-- [ ] `otto --lab <lab> --show-lab` shows the address you meant.
+- [ ] `otto lab show <lab>` shows the address you meant.
 
 ## Where to look in the source
 

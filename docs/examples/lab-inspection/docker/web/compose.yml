@@ -1,0 +1,5 @@
+# The service whose container `otto lab show` draws under `builder`.
+services:
+  web:
+    image: lab-inspection-web:latest
+    pull_policy: never

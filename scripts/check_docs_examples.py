@@ -6,7 +6,7 @@ directory and run through ``otto --list-products`` and ``otto --lab <lab> -n run
 install`` with that copy as its only project. The lab is the one a reader of the
 example uses: the project's first ``[project] lab_patterns`` entry when it is a
 literal lab name (an example that works in several labs lists the one its
-reader starts in first), or else the only lab ``otto --list-labs`` reports. A project with a
+reader starts in first), or else the only lab ``otto lab list`` reports. A project with a
 ``CMakeLists.txt`` is also configured, built and has its tests run by
 ``ctest``. A project that declares ``[[docker.use_cases]]`` (as otto reads
 them: :func:`otto.config.scope.declared_use_case_names`) then has each
@@ -130,10 +130,10 @@ def _lab(project: Project, otto: str, env: "dict[str, str]") -> str:
     patterns = project.settings.get("project", {}).get("lab_patterns", [])
     if patterns and LITERAL_LAB.fullmatch(patterns[0]):
         return patterns[0]
-    listed = _execute([otto, "--list-labs"], project.root, env)
+    listed = _execute([otto, "lab", "list"], project.root, env)
     reason = _reason(listed)
     if reason is not None:
-        raise _ExampleError(f"`otto --list-labs` failed ({reason})")
+        raise _ExampleError(f"`otto lab list` failed ({reason})")
     labs = LISTED_LAB.findall(listed.stdout) if not isinstance(listed, str) else []
     if len(labs) != 1:
         raise _ExampleError(NO_LAB)

@@ -12,7 +12,8 @@ def test_no_labs_is_the_plain_missing_option_line(capsys):
         report_lab_context_error(LabBuildError("x", field="labs", kind="no_labs"))
     assert exc.value.exit_code == 2
     assert capsys.readouterr().err == (
-        "Error: Missing option '--lab' / '-l' (env var: 'OTTO_LAB'). See otto --list-labs.\n"
+        "Error: no lab selected: give one with -l/--lab, OTTO_LAB, "
+        "or as the command's LAB argument. See otto lab list.\n"
     )
 
 
@@ -88,7 +89,7 @@ def test_the_context_manager_renders_a_refusal_raised_inside(capsys):
     with pytest.raises(typer.Exit) as exc, lab_context_refusals():
         raise LabBuildError("x", field="labs", kind="no_labs")
     assert exc.value.exit_code == 2
-    assert "Missing option '--lab'" in capsys.readouterr().err
+    assert "no lab selected" in capsys.readouterr().err
 
 
 def test_the_context_manager_lets_anything_else_through():

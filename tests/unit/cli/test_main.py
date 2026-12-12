@@ -2,10 +2,10 @@
 Unit tests for the main CLI entry-point argument parsing.
 
 Tests cover:
-  - Eager options that exit before the main callback (--version, --list-labs)
+  - Eager options that exit before the main callback (--version), and ``otto lab list``
   - Global options forwarded to init_cli_logging (--show-time, --log-level, --log-days, --xdir)
-  - Lab-loading arguments (--lab, --show-lab, --list-hosts)
-  - Validation of numeric constraints (--log-days min=0, --lab-depth min=0)
+  - Lab-loading arguments (--lab, and ``otto lab show``)
+  - Validation of numeric constraints (--log-days min=0, ``lab show --depth`` min=0)
   - --field / --debug toggle
 """
 
@@ -110,7 +110,7 @@ def main_mocks(tmp_path):
     bs._reset()
     # The lab / session work is lazy (Task 7) and lives in otto.cli.invoke, which
     # imports get_projects / load_lab from otto.config at call time — patch the
-    # source so both the root-callback (--show-lab) and preamble paths see mocks.
+    # source so both the `otto lab show` load and preamble paths see mocks.
     # One project: a lab is built only for a workspace that has one (a lab
     # command with none refuses with the no-project message, #677). It
     # declares no lab sources, so the patched `load_lab` is what answers.
@@ -137,11 +137,14 @@ def _invoke(extra_args: list[str]):
 
     ``--lab test_lab`` is pre-filled, and the ``_main_probe`` leaf is appended so
     that ensure_cli_session / ensure_lab_context run (they are lazy since Task 7
-    and no longer live in the root callback). Root action flags like ``--show-lab``
-    / ``--list-hosts`` still short-circuit in the root callback before the probe
-    dispatches, so those tests observe only the lab load, as before.
+    and no longer live in the root callback).
     """
     return runner.invoke(app, ["--lab", "test_lab", *extra_args, "_main_probe"])
+
+
+def _lab_show(root_args: "list[str]", *show_args: str):
+    """Invoke ``otto --lab test_lab <root_args> lab show <show_args>``: the lab, drawn."""
+    return runner.invoke(app, ["--lab", "test_lab", *root_args, "lab", "show", *show_args])
 
 
 def _entry_invoke(monkeypatch: pytest.MonkeyPatch, argv: "list[str]") -> Result:
@@ -206,13 +209,13 @@ class TestEagerOptions:
 
     def test_list_labs_with_no_project_exits_1_naming_ottopath(self):
         # get_projects() returns [] in test env: no project, so no labs to list (#677).
-        result = runner.invoke(app, ["--list-labs"])
+        result = runner.invoke(app, ["lab", "list"])
         assert result.exit_code == 1
         assert "no otto project found" in result.output
         assert "OTTOPATH" in result.output
 
     def test_list_labs_reads_projects_where_they_are_defined(self):
-        # `--list-labs` must look `get_projects` up at call time. A module-level
+        # `otto lab list` must look `get_projects` up at call time. A module-level
         # `from ..bootstrap import get_projects` in otto.cli.main would bind the real
         # function at import, so this patch — at the defining module, where
         # every other caller sees it — would silently run the real bootstrap.
@@ -225,7 +228,7 @@ class TestEagerOptions:
 
         project = fake_project(get_lab_panel=sentinel_panel)
         with patch("otto.declared.get_projects", return_value=[project]):
-            result = runner.invoke(app, ["--list-labs"])
+            result = runner.invoke(app, ["lab", "list"])
         assert result.exit_code == 0, result.output
         assert "sentinel-lab-from-patch" in result.output
 
@@ -254,15 +257,15 @@ class TestArgumentValidation:
 
     def test_lab_needing_path_without_lab_reports_missing_option(self):
         """A non-lab-free invocation without --lab errors with the clear message."""
-        result = runner.invoke(app, ["--show-lab"], env={"OTTO_LAB": ""})
+        result = runner.invoke(app, ["lab", "show"], env={"OTTO_LAB": ""})
         assert result.exit_code != 0
         # click 8.2+ (Typer 0.26) routes usage errors to stderr, not stdout.
-        assert "Missing option '--lab'" in result.stderr
+        assert "no lab selected" in result.stderr
 
-    def test_list_hosts_without_lab_points_at_list_labs(self):
-        result = runner.invoke(app, ["--list-hosts"], env={"OTTO_LAB": ""})
+    def test_lab_show_depth_1_without_lab_points_at_otto_lab_list(self):
+        result = runner.invoke(app, ["lab", "show", "--depth", "1"], env={"OTTO_LAB": ""})
         assert result.exit_code == 2
-        assert "otto --list-labs" in result.stderr
+        assert "otto lab list" in result.stderr
 
     def test_negative_log_days_rejected(self, main_mocks):
         result = _invoke(["--log-days", "-1"])
@@ -350,7 +353,7 @@ class TestLabFreeFlags:
     touch no host resources, so forcing --lab would be a pointless barrier.
 
     Boundary: actual command execution (``otto test NAME``) and
-    ``otto --list-hosts`` still require --lab because they operate on real
+    ``otto lab show`` still require a lab because they operate on real
     lab state.
     """
 
@@ -409,9 +412,9 @@ class TestLabFreeFlags:
         assert result.exit_code == 2, result.output
         assert "--lab" in result.stderr or "--lab" in result.output
 
-    def test_list_hosts_still_requires_lab(self):
-        """``otto --list-hosts`` queries lab state; must still exit 2 without --lab."""
-        result = runner.invoke(app, ["--list-hosts"], env={"OTTO_LAB": ""})
+    def test_lab_show_still_requires_lab(self):
+        """``otto lab show`` queries lab state; must still exit 2 without a lab."""
+        result = runner.invoke(app, ["lab", "show", "--depth", "1"], env={"OTTO_LAB": ""})
         assert result.exit_code == 2
         assert "--lab" in result.stderr or "--lab" in result.output
 
@@ -498,9 +501,10 @@ class TestLoggerArguments:
         )
         assert {c.kwargs["show_time"] for c in rich.call_args_list} == {True}
 
-    def test_lab_depth_flag_present(self):
-        result = runner.invoke(app, ["--help"])
-        assert "--lab-depth" in result.output
+    def test_lab_show_depth_flag_present(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("COLUMNS", "300")
+        result = runner.invoke(app, ["lab", "show", "--help"])
+        assert "--depth" in result.output
 
     def test_rich_log_file_default_is_false(self, real_main_mocks):
         _invoke([])
@@ -748,7 +752,7 @@ class TestLabLoading:
 
         parse_lab_selection returns None for a falsy value, and the preamble's
         ``if not opts.labs:`` check (otto/cli/invoke.py) raises the same exit-2
-        "Missing option '--lab'" usage error for None. This test pins the
+        "no lab selected" usage error for None. This test pins the
         callback's None contract for the empty-string-env-var input; the
         contract itself (None, never []) is pinned directly by
         test_parse_lab_selection_passes_none_through.
@@ -772,13 +776,13 @@ class TestLabLoading:
         assert lab.hosts["host1"].ip == "10.0.0.1"
         assert lab.hosts["host2"].ip == "10.0.0.2"
 
-    def test_show_lab_exits_zero(self, real_main_mocks):
-        result = _invoke(["--show-lab"])
+    def test_lab_show_exits_zero(self, real_main_mocks):
+        result = _lab_show([])
         assert result.exit_code == 0
 
-    def test_show_lab_draws_the_lab_tree_not_a_repr(self, real_main_mocks, monkeypatch):
+    def test_lab_show_draws_the_lab_tree_not_a_repr(self, real_main_mocks, monkeypatch):
         monkeypatch.setenv("COLUMNS", "80")
-        result = _invoke(["--show-lab"])
+        result = _lab_show([])
         assert result.exit_code == 0, result.output
         assert "lab test_lab" in result.output
         for host_id in ("host1", "host2", "local"):
@@ -786,19 +790,19 @@ class TestLabLoading:
         assert "address: 10.0.0.1" in result.output
         assert "Lab(" not in result.output
 
-    def test_show_lab_lab_depth_reaches_the_tree(self, real_main_mocks):
-        """--lab-depth N reaches the renderer as its depth; 0 is the default (all)."""
+    def test_lab_show_depth_reaches_the_tree(self, real_main_mocks):
+        """--depth N reaches the renderer as its depth; 0 is the default (all)."""
         with patch("otto.cli.show_lab.render_lab") as spy:
-            assert _invoke(["--show-lab", "--lab-depth", "1"]).exit_code == 0
-            assert _invoke(["--show-lab"]).exit_code == 0
+            assert _lab_show([], "--depth", "1").exit_code == 0
+            assert _lab_show([]).exit_code == 0
         assert [c.kwargs["depth"] for c in spy.call_args_list] == [1, 0]
 
-    def test_list_hosts_exits_zero(self, real_main_mocks):
-        result = _invoke(["--list-hosts"])
+    def test_lab_show_depth_1_exits_zero(self, real_main_mocks):
+        result = _lab_show([], "--depth", "1")
         assert result.exit_code == 0
 
-    def test_list_hosts_output_contains_host_ids(self, real_main_mocks):
-        result = _invoke(["--list-hosts"])
+    def test_lab_show_depth_1_output_contains_host_ids(self, real_main_mocks):
+        result = _lab_show([], "--depth", "1")
         assert "host1" in result.output
         assert "host2" in result.output
 
@@ -988,7 +992,7 @@ class TestInvocationResets:
         assert [ctx.policy.teardown_deadline for ctx in contexts_at_close] == [7.5]
 
     def test_the_inline_lab_load_resets_too(self, real_main_mocks, contexts_at_close):
-        """The root callback's inline lab load (``--show-lab``) registers one reset.
+        """``otto lab show``'s lab load registers one reset.
 
         ``real_main_mocks`` serves ``test_lab`` as ``TestLabLoading`` uses it;
         ``_invoke`` already selects it. ``--field`` moves the variant off its
@@ -997,7 +1001,7 @@ class TestInvocationResets:
         from otto import context
 
         baseline = (context.variant(), context.try_get_context())
-        result = _invoke(["--field", "--show-lab"])
+        result = _lab_show(["--field"])
         assert result.exit_code == 0, result.output
         assert (context.variant(), context.try_get_context()) == baseline
         assert len(contexts_at_close) == 1
@@ -1147,13 +1151,12 @@ class TestProjectSwitchWiring:
         assert result.exit_code == 2
         assert "no project 'ghost'" in result.output
 
-    def test_show_lab_validates_the_names_too(self, main_mocks):
-        """``--show-lab`` short-circuits in the root callback and gets the same check.
+    def test_lab_show_validates_the_names_too(self, main_mocks):
+        """``otto lab show`` loads the lab itself and gets the same check.
 
-        It never reaches ``command_preamble``, so the branch carries its own
-        call; without it a typo'd name would surface as a confusing lab dump.
+        Without it a typo'd name would surface as a confusing lab dump.
         """
-        result = runner.invoke(app, ["--lab", "test_lab", "-E", "ghost", "--show-lab"])
+        result = _lab_show(["-E", "ghost"])
 
         assert result.exit_code == 2
         assert "no project 'ghost'" in result.output
@@ -1189,11 +1192,11 @@ class TestProjectSwitchWiring:
 
         assert result.exit_code == 0, result.output
 
-    def test_show_lab_demotes_an_excluded_projects_error_as_well(self, main_mocks, monkeypatch):
-        """The ``--show-lab`` branch passes *ctx* to the gate too, not just to the validator."""
+    def test_lab_show_demotes_an_excluded_projects_error_as_well(self, main_mocks, monkeypatch):
+        """``otto lab show`` passes *ctx* to the gate too, not just to the validator."""
         self._world_with_one_broken_project(monkeypatch)
 
-        result = runner.invoke(app, ["--lab", "test_lab", "-E", "proj-a", "--show-lab"])
+        result = _lab_show(["-E", "proj-a"])
 
         assert result.exit_code == 0, result.output
 

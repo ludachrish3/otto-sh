@@ -81,15 +81,18 @@ from .identity import ROOT_LOGIN
 from .inventory_ref import InventoryRef
 from .lab_info import LabInfo
 from .log_haul import haul_globs
-from .options import RebootOptions, _validate_timeout
+from .options import DEPTH_OPT, RebootOptions, _validate_timeout
 from .toolchain import Toolchain, toolchain_removal_command
 
 if TYPE_CHECKING:
+    from rich.panel import Panel
+
     from ..invocation import HostRegistration
     from .capability_grid import HostCapabilities, RunOption
     from .command_frame import ExecInput
     from .dev_tool import DevTool
     from .element import Element
+    from .errors import ReachFailure
     from .power import PowerController
     from .product import Product
     from .session import HostSession, SessionManager
@@ -1049,6 +1052,51 @@ CONCURRENT_HELP = (
 )
 
 
+@dataclass
+class HostOverview:
+    """One host, as the lab inspection verbs name it."""
+
+    id: str
+    """The host's id, the name every command addresses it by."""
+
+    kind: str
+    """The host's class name (``UnixHost``, ``ZephyrHost``, ``LocalHost``, ...)."""
+
+    address: str
+    """The management ip, with ``(via <hop>)`` when a hop is crossed first; a
+    container's parent host; :data:`~otto.host.overview.LOCAL_ADDRESS` for the
+    machine otto runs on."""
+
+    transports: list[str] = field(default_factory=list)
+    """The terminal, then the file-transfer protocol (``["ssh", "scp"]``); empty
+    for a host that has neither as a setting."""
+
+    products: list[str] = field(default_factory=list)
+    """Names of the products attached to the host, in attachment order."""
+
+    reach: list[str] | None = None
+    """The host ids from otto outward to this host, ending with it (empty for the
+    built-in ``local`` host, where otto runs); filled only by the lab overview,
+    which drops ids outside the lab and leaves ``None`` when the path failed."""
+
+    reach_failure: "ReachFailure | None" = None
+    """Why the host cannot be reached, when it cannot; filled by the lab overview."""
+
+    via_outside: bool = False
+    """True when the host is reached through a hop outside the lab."""
+
+    depth: int = field(default=0, compare=False, repr=False)
+    """How many levels ``__rich__`` opens (0 = all); presentation, not identity."""
+
+    def __rich__(self) -> "Panel":
+        from rich import box
+        from rich.panel import Panel
+
+        from .overview import draw_host_block  # a drawing only: off the startup graph
+
+        return Panel(draw_host_block(self, self.depth), box=box.ROUNDED, expand=False)
+
+
 class Host(Protocol):
     """Structural protocol defining the public interface every otto host must satisfy.
 
@@ -1592,6 +1640,10 @@ class Host(Protocol):
 
     async def close(self) -> None:
         """Close the host's persistent session and release any held resources."""
+        ...
+
+    async def describe(self, *, depth: int = 0) -> HostOverview:
+        """Return this host's id, kind, address, transports and products, contacting nothing."""
         ...
 
     async def stage(self, *, owner: str | None = None) -> Result:
@@ -4454,6 +4506,32 @@ class BaseHost(ABC):
             if not await product.is_installed(cast("Host", self)):
                 return False
         return True
+
+    @cli_exposed(
+        output_dir=False,
+        gate=False,
+        dry_run_preview=True,
+        help_="Show this host's id, kind, address, transports and products; contacts no host.",
+    )
+    async def describe(self, *, depth: Annotated[int, DEPTH_OPT] = 0) -> HostOverview:
+        """Return this host's details as a :class:`HostOverview`.
+
+        Contacts no host: the record is read off the built host by
+        :func:`~otto.host.overview.host_overview`, the same builder
+        ``otto lab show`` draws each host from, so the two never disagree.
+        *depth* is a drawing setting only (how many levels the record's Rich
+        panel opens, 0 = all); the record's fields are always complete.
+
+        Not an override point: a class that wants different details changes
+        what ``host_overview`` reads (its ``ip``, ``hop``, ``term``,
+        ``transfer`` and ``products``), so ``describe`` and ``otto lab show``
+        stay one view. Because it contacts nothing, ``otto host <id>
+        describe`` takes no reservation check, prints the description under
+        ``--dry-run``, and refuses ``--probe``.
+        """
+        from .overview import host_overview  # a description only: off the startup graph
+
+        return replace(host_overview(cast("Host", self)), depth=depth)
 
     @cli_exposed(
         output_dir=False,

@@ -373,7 +373,7 @@ def test_e2e_multi_project_down_no_traceback(docker_host, tmp_path):
 
 
 def test_e2e_list_hosts_includes_declared_container(tmp_path):
-    """Containers must appear in `--list-hosts` *before* any `up` so the user
+    """Containers must appear in `otto lab show` *before* any `up` so the user
     can tab-complete and prepare commands.
 
     Placeholder registration walks USE-CASES now (spec §9), and mints their ids
@@ -382,9 +382,8 @@ def test_e2e_list_hosts_includes_declared_container(tmp_path):
     docker-capable hosts", and BOTH of project1's use-cases contribute, which is
     what proves the walk is per-fragment.
     """
-    result = _run_otto("--list-hosts", "host", xdir=tmp_path)
-    # The flag prints the host list and exits non-zero in some paths;
-    # accept either rc as long as the declared container ids appear.
+    result = _run_otto("lab", "show", "--depth", "1", xdir=tmp_path)
+    # Accept either rc as long as the declared container ids appear.
     output = result.stdout + result.stderr
     declared = [
         f"{_DEFAULT_PARENT}.{_PROJECT1_USE_CASE}.api",

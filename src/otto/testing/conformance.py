@@ -522,7 +522,7 @@ def _expect_lab_statuses_conform(
         c.expect(
             isinstance(reason, str) and bool(reason.strip()),
             msg=f"SupportsLabStatus: lab {s.name!r} is unavailable but states no reason "
-            f"({s.unavailable!r}) — `otto --list-labs` would show nothing to act on",
+            f"({s.unavailable!r}) — `otto lab list` would show nothing to act on",
         )
     return valid
 

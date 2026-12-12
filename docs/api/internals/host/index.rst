@@ -38,6 +38,7 @@ host internals
    provenance
    daemon
    address
+   overview
    shell_quote
    value_reader
    cov_sweep

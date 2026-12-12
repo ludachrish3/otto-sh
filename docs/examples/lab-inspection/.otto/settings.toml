@@ -1,0 +1,41 @@
+# The example lab the `otto lab show`, `otto lab show --graph` and
+# `otto host <id> describe` pages capture their output from
+# (scripts/capture_docs_termynal.py). Every one of those commands contacts no
+# host, so the addresses in lab_data/lab.json are documentation addresses
+# (RFC 5737) that answer nothing.
+
+name = "lab-inspection"
+version = "0.1.0"
+
+[[lab.sources]]
+backend = "json"
+paths = ["lab_data"]
+
+[project]
+lab_patterns = ["tour"]
+
+# One declared product, attached to `dut`, so its details carry a
+# `products:` line. Nothing is staged: these commands contact no host.
+[[products]]
+name = "agent"
+kind = "shell"
+artifact = "build/agent"
+stage_dir = "/tmp/lab-inspection"
+match = { id = "dut" }
+
+# One compose use-case: its container is a lab host under the lab's only
+# docker-capable host, `builder`, as soon as the lab loads.
+[docker]
+[[docker.images]]
+name = "lab-inspection-web"
+dockerfile = "docker/web/Dockerfile"
+context = "docker/web"
+
+[[docker.composes]]
+name = "web"
+path = "docker/web/compose.yml"
+services = ["web"]
+
+[[docker.use_cases]]
+name = "staging"
+composes = ["web"]

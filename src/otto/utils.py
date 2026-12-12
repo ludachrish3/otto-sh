@@ -999,6 +999,7 @@ def cli_exposed(
     success: str | None = None,
     output_dir: bool = True,
     dry_run_preview: bool = False,
+    gate: bool | None = None,
 ) -> Callable[[_CliVerb], _CliVerb]: ...
 
 
@@ -1010,6 +1011,7 @@ def cli_exposed(
     success: str | None = None,
     output_dir: bool = True,
     dry_run_preview: bool = False,
+    gate: bool | None = None,
 ) -> _CliVerb | Callable[[_CliVerb], _CliVerb]:
     """Mark a host coroutine method for auto-exposure as an ``otto host`` subcommand.
 
@@ -1028,6 +1030,11 @@ def cli_exposed(
     opted-in verb runs its body so its own ``is_dry_run()`` branch can render a
     configuration-only preview. Default ``False``, so a verb author who never
     thought about dry runs still cannot contact a device under one.
+    ``gate=False`` marks a verb that contacts no host (``describe``), so
+    ``otto host`` runs it without the reservation check and refuses
+    ``--probe`` with it. ``None`` (the default) inherits: an override that
+    does not say keeps the value of the verb it overrides, and a verb that
+    nothing above says anything about is gated.
 
     Usable bare (``@cli_exposed``) or called (``@cli_exposed(name=..., ...)``).
     """
@@ -1039,6 +1046,8 @@ def cli_exposed(
         f.__cli_success__ = success  # ty: ignore[missing-attribute]
         f.__cli_output_dir__ = output_dir  # ty: ignore[missing-attribute]
         f.__cli_dry_run_preview__ = dry_run_preview  # ty: ignore[missing-attribute]
+        # The name `otto.cli.invoke.GATE_ATTR` reads; this layer cannot import it.
+        f.__cli_gate__ = gate  # ty: ignore[missing-attribute]
         return f
 
     return deco(fn) if fn is not None else deco

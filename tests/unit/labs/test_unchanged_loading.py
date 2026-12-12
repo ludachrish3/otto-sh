@@ -1,4 +1,4 @@
-"""Today's configured loading, ``--list-labs``, the doctor and the NetBox snapshot, pinned.
+"""Today's configured loading, ``otto lab list``, the doctor and the NetBox snapshot, pinned.
 
 Lab templating (#1176) adds named inventories and qualified references. A
 project that uses neither must load, list and doctor exactly as it did
@@ -9,7 +9,7 @@ artifacts, generated ONCE with the code that predates the change:
 * ``tests/_fixtures/unchanged_loading.json``: every lab of five configured
   setups, built through :func:`otto.session.lab.build_lab`, projected host by
   host;
-* ``tests/_fixtures/unchanged_list_labs.txt``: ``otto --list-labs`` for those
+* ``tests/_fixtures/unchanged_list_labs.txt``: ``otto lab list`` for those
   setups and for the edge cases its panels handle today;
 * ``tests/_fixtures/unchanged_doctor.json``: :func:`otto.init.doctor.check_project`
   for three two-project workspaces;
@@ -74,7 +74,7 @@ The bed's golden (:data:`tests._fixtures.paths.TECH1_GOLDEN`): an edit to the
 bed updates it, and with it this setup's captured outputs."""
 
 _COLUMNS = "160"
-"""The console width ``--list-labs`` renders at, so its bytes do not depend on a terminal."""
+"""The console width ``otto lab list`` renders at, so its bytes do not depend on a terminal."""
 
 _FETCHED_AT = datetime(2026, 11, 19, tzinfo=timezone.utc)
 """The clock the snapshot generator runs under, so its meta is byte-stable across runs."""
@@ -328,12 +328,12 @@ def loading(workdir: Path) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- #
-# --list-labs.
+# otto lab list.
 # --------------------------------------------------------------------------- #
 
 
 def _listing_cases(workdir: Path) -> "dict[str, _Setup]":
-    """Every ``--list-labs`` case, by name: the configured setups and today's edge cases."""
+    """Every ``otto lab list`` case, by name: the configured setups and today's edge cases."""
     from otto.labs.sources import PendingLabSource
     from otto.models.settings import OsProfileSpec
     from tests._fixtures.labdata import write_lab_json
@@ -391,7 +391,7 @@ def _listing_cases(workdir: Path) -> "dict[str, _Setup]":
 
 
 def listing(workdir: Path) -> str:
-    """``otto --list-labs`` for every listing case, each under a ``== <case> ==`` header."""
+    """``otto lab list`` for every listing case, each under a ``== <case> ==`` header."""
     from typer.testing import CliRunner
 
     from otto.cli.main import app
@@ -407,7 +407,7 @@ def listing(workdir: Path) -> str:
                 # width an earlier test's console settled on.
                 mock.patch("rich._console", None),
             ):
-                result = CliRunner().invoke(app, ["--list-labs"])
+                result = CliRunner().invoke(app, ["lab", "list"])
             chunks.append(f"== {name} (exit {result.exit_code}) ==\n{result.output}")
     return "".join(chunks)
 

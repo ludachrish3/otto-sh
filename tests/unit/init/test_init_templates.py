@@ -183,7 +183,7 @@ def test_both_lab_readmes_end_by_probing_each_unix_host_after_listing_them() -> 
     """The README's last next step, after listing the hosts, is probing each Unix host."""
     for readme in (LAB_README_TEMPLATE, INLINE_LAB_README_TEMPLATE):
         steps = readme.split("## Where to go next", 1)[1]
-        listed = steps.index(f"`otto --lab {EXAMPLE_LAB_NAME} --list-hosts`")
+        listed = steps.index(f"`otto lab show {EXAMPLE_LAB_NAME} --depth 1`")
         probed = steps.index(f"`{EXAMPLE_PROBE_COMMAND}`")
         assert listed < probed
         assert "BusyBox included" in steps[listed:]

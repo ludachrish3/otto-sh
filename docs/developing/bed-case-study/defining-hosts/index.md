@@ -133,9 +133,9 @@ every element in order: the ones the case study's pages show by name, like
 ```
 
 To see the hosts the template made, with their addresses, show the lab:
-`otto --lab unix --show-lab`
+`otto lab show unix`
 ([Inspecting what a lab holds](../../../cli/selecting-a-lab.md#inspecting-what-a-lab-holds)).
-`otto --lab unix --list-hosts` lists their ids.
+`otto lab show unix --depth 1` lists their ids.
 
 To see the document the template renders, run
 `otto lab render lab_data/lab.jsonnet`; the bed's passwords print redacted

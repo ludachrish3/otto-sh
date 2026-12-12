@@ -1,5 +1,7 @@
-$ otto --lab bench --list-hosts
+$ otto lab show bench --depth 1
 INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
-
-• devbox
-• local
+╭──────────────────────╮
+│ lab bench            │
+│ ├── devbox  UnixHost │
+│ └── local  LocalHost │
+╰──────────────────────╯

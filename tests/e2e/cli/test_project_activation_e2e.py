@@ -1,7 +1,7 @@
 """Activation switches end-to-end: refusal, demotion, usage errors (hostless).
 
 Every test drives the real ``otto`` subprocess. None touches a host: the
-sample instructions only log, ``--show-lab`` only prints, and the one walk
+sample instructions only log, ``otto lab show`` only prints, and the one walk
 test excludes EVERY project so the walk has nobody to dial (the with/without
 discriminator for the walks lives in the orchestrator unit bed, which fakes
 the actions seam).
@@ -132,7 +132,7 @@ class TestBootstrapDemotion:
             tmp_path, "brokenproj", lab_patterns=["never_loaded"], init_body=self._BROKEN
         )
         result = _run(
-            ["--show-lab"],
+            ["lab", "show"],
             roots=f"{PROJECT1}{os.pathsep}{project}",
             lab="unix",
             xdir=tmp_path / "x",
@@ -143,7 +143,7 @@ class TestBootstrapDemotion:
     def test_active_broken_project_stays_fatal(self, tmp_path):
         project = _write_project(tmp_path, "brokenproj", init_body=self._BROKEN)
         result = _run(
-            ["--show-lab"],
+            ["lab", "show"],
             roots=f"{PROJECT1}{os.pathsep}{project}",
             lab="unix",
             xdir=tmp_path / "x",
@@ -179,18 +179,23 @@ class TestWalkWithEverythingExcluded:
         assert "toolchain removal skipped: no host is in play" in blob
         assert "project 'project1' switched off for this run" in blob
 
-    def test_list_hosts_warns_and_lists_only_the_runner(self, tmp_path):
-        """``--list-hosts`` warns with the refusal on stderr and lists the runner alone."""
-        result = _run(["-E", "project1,project2", "--list-hosts"], lab="unix_alt", xdir=tmp_path)
+    def test_lab_show_warns_and_lists_only_the_runner(self, tmp_path):
+        """``otto lab show`` warns with the refusal on stderr and lists the runner alone."""
+        import re
+
+        result = _run(
+            ["-E", "project1,project2", "lab", "show", "--depth", "1"],
+            lab="unix_alt",
+            xdir=tmp_path,
+        )
         assert result.returncode == 0, result.stdout + result.stderr
         assert result.stderr.startswith("warning: no host is in play")
-        listed = [line for line in result.stdout.splitlines() if line.startswith("\u2022")]
-        assert listed == ["\u2022 local"]
+        assert re.findall(r"── (\S+)  ", result.stdout) == ["local"]
 
 
 class TestListLabsScope:
     def test_e2e_list_labs_omits_unmatched_lab(self, tmp_path):
-        """``--list-labs`` lists the lab a project's ``lab_patterns`` admit and no other."""
+        """``otto lab list`` lists the lab a project's ``lab_patterns`` admit and no other."""
         import json
 
         from tests._fixtures.labdata import lab_json_v2
@@ -211,7 +216,7 @@ class TestListLabsScope:
             ),
             files={"labdata/lab.json": json.dumps(document)},
         )
-        result = _run(["--list-labs"], roots=str(project), xdir=tmp_path / "x")
+        result = _run(["lab", "list"], roots=str(project), xdir=tmp_path / "x")
         assert result.returncode == 0, result.stderr
         assert "scoped_lab" in result.stdout
         assert "unmatched_lab" not in result.stdout

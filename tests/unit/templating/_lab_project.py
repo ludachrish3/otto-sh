@@ -104,6 +104,6 @@ def lab_facts(sut: Project, name: str) -> dict[str, Any]:
 
 
 def listed_labs(sut: Project) -> list[str]:
-    """Every lab *sut* lists, through the inventory view, as ``--list-labs`` lists them."""
+    """Every lab *sut* lists, through the inventory view, as ``otto lab list`` lists them."""
     op = operation([sut])
     return [status.name for status in op.repository.lab_status_report(view=op.view).labs]

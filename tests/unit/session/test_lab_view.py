@@ -1,7 +1,7 @@
-"""One view and one status report through ``--lab`` and ``--list-labs`` (lab templating, #1176).
+"""One view and one status report through ``--lab`` and ``otto lab list`` (lab templating, #1176).
 
 Dispatch builds one inventory view and one status report over every project's
-sources, so ``--lab`` and ``--list-labs`` agree about which labs can be
+sources, so ``--lab`` and ``otto lab list`` agree about which labs can be
 loaded. Listing builds each source in its own project's profiles and defers
 the view, so a configuration that never names a broken inventory lists as
 before; when the shared listing cannot be built, each project's panel falls
@@ -130,7 +130,7 @@ def _flat(output: str) -> str:
 
 
 def _panel(project: Any, projects: list[Any]) -> str:
-    """The text of *project*'s panel as ``--list-labs`` over *projects* renders it."""
+    """The text of *project*'s panel as ``otto lab list`` over *projects* renders it."""
     from otto.inventory.config import deferred_inventory_view
     from otto.labs.sources import listing_sources
 
@@ -151,7 +151,7 @@ def _render(panel: Any) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# One report, the later declaration deciding, for --lab and --list-labs alike.
+# One report, the later declaration deciding, for --lab and otto lab list alike.
 # --------------------------------------------------------------------------- #
 
 
@@ -168,8 +168,8 @@ def test_the_only_host_in_a_and_the_declaration_in_b(tmp_path, sources, order):
     a, b = _project("a", tmp_path / "a"), _project("b", tmp_path / "b")
     projects = [a, b] if order == "a-first" else [b, a]
 
-    dispatched = _invoke(tmp_path, projects, ["--lab", "bench", "--show-lab"])
-    listed = _flat(_invoke(tmp_path, projects, ["--list-labs"]).output)
+    dispatched = _invoke(tmp_path, projects, ["--lab", "bench", "lab", "show"])
+    listed = _flat(_invoke(tmp_path, projects, ["lab", "list"]).output)
     rows = [_panel(p, projects) for p in (a, b)]
 
     if order == "a-first":  # B declares last: bench is available, with A's host
@@ -197,7 +197,7 @@ def test_lab_a_plus_bench_names_bench_and_evaluates_status_once(tmp_path, source
     )
     projects = [_project("a", tmp_path / "a"), _project("b", tmp_path / "b")]
 
-    result = _invoke(tmp_path, projects, ["--lab", "a+bench", "--show-lab"])
+    result = _invoke(tmp_path, projects, ["--lab", "a+bench", "lab", "show"])
 
     assert result.exit_code == 1, result.output
     flat = _flat(result.output)
@@ -216,8 +216,8 @@ def test_a_load_only_failure_lists_the_lab_and_fails_the_load(tmp_path, sources)
     )
     projects = [_project("a", tmp_path / "a")]
 
-    listed = _invoke(tmp_path, projects, ["--list-labs"])
-    dispatched = _invoke(tmp_path, projects, ["--lab", "bench", "--show-lab"])
+    listed = _invoke(tmp_path, projects, ["lab", "list"])
+    dispatched = _invoke(tmp_path, projects, ["--lab", "bench", "lab", "show"])
 
     assert listed.exit_code == 0, listed.output
     assert "• bench" in _flat(listed.output)
@@ -234,7 +234,7 @@ def test_a_load_only_failure_lists_the_lab_and_fails_the_load(tmp_path, sources)
 
 
 def _golden(case: str) -> str:
-    """The ``--list-labs`` chunk Task 0 recorded for *case*, header included."""
+    """The ``otto lab list`` chunk Task 0 recorded for *case*, header included."""
     text = LISTING_GOLDEN.read_text()
     start = text.index(f"== {case} (")
     end = text.find("\n== ", start + 1)
@@ -242,7 +242,7 @@ def _golden(case: str) -> str:
 
 
 def _listed(case: str, setup: _Setup, workdir: Path) -> str:
-    """``otto --list-labs`` over *setup*, under the header Task 0's golden uses for *case*."""
+    """``otto lab list`` over *setup*, under the header Task 0's golden uses for *case*."""
     from otto.cli.main import app
 
     register_fixture_host_extensions()
@@ -252,7 +252,7 @@ def _listed(case: str, setup: _Setup, workdir: Path) -> str:
         mock.patch("otto.declared.get_projects", return_value=setup.projects),
         mock.patch("rich._console", None),
     ):
-        result = CliRunner().invoke(app, ["--list-labs"])
+        result = CliRunner().invoke(app, ["lab", "list"])
     return f"== {case} (exit {result.exit_code}) ==\n{result.output}"
 
 
@@ -300,7 +300,7 @@ def test_a_bad_source_factory_falls_back_to_per_project_panels(tmp_path, sources
     projects = [_project("a", tmp_path / "a"), _project("b", tmp_path / "b")]
 
     a, b = projects
-    result = _invoke(tmp_path, projects, ["--list-labs"])
+    result = _invoke(tmp_path, projects, ["lab", "list"])
 
     assert result.exit_code == 0, result.output
     assert "• alpha" in _flat(result.output)
@@ -324,7 +324,7 @@ def test_a_bad_unscoped_status_call_falls_back(tmp_path, sources):
     )
     projects = [_project("a", tmp_path / "a"), _project("b", tmp_path / "b")]
 
-    result = _invoke(tmp_path, projects, ["--list-labs"])
+    result = _invoke(tmp_path, projects, ["lab", "list"])
 
     assert result.exit_code == 0, result.output
     flat = _flat(result.output)

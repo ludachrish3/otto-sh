@@ -8,12 +8,12 @@ what you have and whether it is ready:
 ```bash
 export OTTOPATH=~/src/acme            # the project's root directory
 export OTTO_XDIR=~/otto-runs          # where run output goes
-otto --list-labs
-otto --lab my_lab --list-hosts
+otto lab list
+otto lab show my_lab --depth 1
 otto --lab my_lab run status
 ```
 
-`OTTOPATH` and `OTTO_XDIR` are described in [Environment variables](../cli/environment-variables.md). The two list commands are in
+`OTTOPATH` and `OTTO_XDIR` are described in [Environment variables](../cli/environment-variables.md). The two `otto lab` commands are in
 [Inspecting what a lab holds](../cli/selecting-a-lab.md#inspecting-what-a-lab-holds),
 and `run status` is in [Reading status](../cli/run/defaults.md#reading-status).
 The sections below take each step in turn.
@@ -44,14 +44,14 @@ Global options go **before** the subcommand: `otto --lab my_lab test …`, not
 ## What's in it
 
 ```bash
-otto --list-labs                         # the labs the project can use
-otto --lab my_lab --list-hosts           # the hosts in one lab
+otto lab list                            # the labs the project can use
+otto lab show my_lab --depth 1           # the hosts in one lab
 otto --lab my_lab --list-products        # what the project installs, and where
 ```
 
-`--list-hosts` needs `--lab`. Every lab also holds `local`, the machine otto
+`otto lab show` needs a lab. Every lab also holds `local`, the machine otto
 runs on. The product table shows each product's kind, its hosts, and the
-directory it is staged to; neither list command contacts a host. See
+directory it is staged to; none of these commands contacts a host. See
 [Inspecting what a lab holds](../cli/selecting-a-lab.md#inspecting-what-a-lab-holds)
 and {ref}`list-products-flag`.
 

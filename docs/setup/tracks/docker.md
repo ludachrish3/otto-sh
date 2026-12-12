@@ -78,7 +78,7 @@ The project is a git repository because coverage records the commit a run
 measured. Each command's output then goes under `~/otto-runs/`
 ({ref}`invocation-output-directory`). Check that otto reaches your host, as
 in {ref}`the shared setup's first success <shared-setup-first-success>`.
-`--list-hosts` already lists `docker-host.quickstart.tools`: a declared
+`otto lab show --depth 1` already lists `docker-host.quickstart.tools`: a declared
 container host exists as an id before its stack is up ([Container
 hosts](../../cli/docker/index.md#container-hosts)), and using it before `up`
 fails.

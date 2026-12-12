@@ -2,7 +2,7 @@
 
 Otto discovers projects through ``OTTOPATH`` only; the current directory is
 never searched. With nothing discovered, ``--list-products`` printed a
-header-only table and ``--list-labs`` nothing, both exiting 0, and a lab
+header-only table and ``otto lab list`` nothing, both exiting 0, and a lab
 command blamed "no project declares a [[lab.sources]] entry". Each now says
 no project was found, names ``OTTOPATH`` as it stands, and exits 1.
 """
@@ -77,10 +77,12 @@ def test_the_export_line_quotes_a_cwd_with_a_space(tmp_path: Path, monkeypatch) 
     assert no_project_found_message().endswith(f"export OTTOPATH='{root}'")
 
 
-@pytest.mark.parametrize("flag", ["--list-labs", "--list-products", "--list-tools"])
-def test_a_listing_with_no_project_says_why_and_exits_1(nowhere: Path, flag: str) -> None:
+@pytest.mark.parametrize(
+    "argv", [["lab", "list"], ["--list-products"], ["--list-tools"]], ids=" ".join
+)
+def test_a_listing_with_no_project_says_why_and_exits_1(nowhere: Path, argv: "list[str]") -> None:
     with patch("otto.declared.get_projects", return_value=[]):
-        result = runner.invoke(app, [flag])
+        result = runner.invoke(app, argv)
     assert result.exit_code == 1, result.output
     assert "no otto project found: OTTOPATH is unset" in result.output
 

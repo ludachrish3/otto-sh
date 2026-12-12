@@ -32,7 +32,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 from typing_extensions import final, override
 
@@ -49,13 +49,14 @@ from .connections import (
     parse_session_ends,
 )
 from .construction import LabEntry, RuntimeOnly
-from .errors import ConsoleError
+from .errors import ConsoleError, HopCycleError, ReachFailure, UnknownHopError
 from .host import PROBE_TIMEOUT_S, BaseHost, _ProbeAnswer, is_dry_run, run_own
 from .options import ConsoleOptions, SshOptions, TelnetOptions
 
 if TYPE_CHECKING:
     from asyncssh import SSHClientConnection
 
+    from ..invocation import HostResolver
     from ..labs.loader import Lab
     from .command_frame import CommandFrame
     from .connections import ConnectionManager
@@ -77,14 +78,37 @@ class _NoLabError(RuntimeError):
     """A host with no lab back-reference and no active context looked up another host."""
 
 
-def _check_hop_cycle(hop_id: str, visited: set[str]) -> None:
-    """Add *hop_id* to the hops *visited* so far, or raise ``ValueError`` when it is there already.
+def resolved_lab(host: object) -> "HostResolver | None":
+    """Return the lab *host* looks its peers up in, or ``None`` when it has none.
 
-    The one cycle check for a hop chain: the tunnel and the list of dials both walk with it.
+    Its own lab back-reference (``_lab``, wired by ``Lab.add_host`` on a
+    remote host), else the installed peer-host resolver (the installed
+    context's lab, read live). The one fallback for every peer lookup: a hop,
+    a console server, a container's parent and a power controller.
+    """
+    lab = getattr(host, "_lab", None)
+    if lab is not None:
+        return lab
+    from ..invocation import installed_resolver
+
+    return installed_resolver()
+
+
+def _check_hop_cycle(hop_id: str, visited: dict[str, None]) -> None:
+    """Add *hop_id* to the hops *visited* so far, or raise when it is there already.
+
+    The one cycle check for a hop chain: the tunnel and the list of dials both
+    walk with it. *visited* is an ordered set (keys, in walk order), so the
+    :class:`~otto.host.errors.HopCycleError` it raises names the loop's
+    members in the order the walk met them, from the repeated id on.
     """
     if hop_id in visited:
-        raise ValueError(f"Circular hop detected: {hop_id!r} already in chain {visited}")
-    visited.add(hop_id)
+        walked = list(visited)
+        failure = ReachFailure("hop_cycle", tuple(walked[walked.index(hop_id) :]))
+        raise HopCycleError(
+            f"Circular hop detected: {hop_id!r} already in chain {set(visited)}", failure=failure
+        )
+    visited[hop_id] = None
 
 
 _SLUG_RUN = re.compile(r"[^a-z0-9]+")
@@ -746,14 +770,14 @@ class RemoteHost(BaseHost):
     def _lab_host(self, host_id: str, *, role: str) -> "RemoteHost":
         """Resolve *host_id* to a lab host, naming *role* (``hop``, ``console server``) on failure.
 
-        Resolved from this host's own lab back-reference, else the installed
-        peer-host resolver (the installed context's lab, read live) -- the
-        lookup the tunnel factory performs for a hop and the console term
-        performs for its console server.
+        Resolved from :func:`resolved_lab` -- the lookup the tunnel factory
+        performs for a hop and the console term performs for its console
+        server. Only a remote host can be one: otto dials into a hop and a
+        console server, so a host of any other kind (the ``local`` runner, a
+        container) is refused here, with a structured failure, rather than
+        failing later on an attribute it lacks.
         """
-        from ..invocation import installed_resolver
-
-        lab = self._lab if self._lab is not None else installed_resolver()
+        lab = resolved_lab(self)
         if lab is None:
             raise _NoLabError(
                 f"Host {self.name!r} cannot resolve {role} {host_id!r}: the host has no lab "
@@ -761,10 +785,18 @@ class RemoteHost(BaseHost):
                 f"(Lab.add_host) or run within `otto.open_context(...)`."
             )
         if host_id not in lab.hosts:
-            raise KeyError(
-                f"{role} {host_id!r} not in lab {lab.name!r}; available: {sorted(lab.hosts)}"
+            raise UnknownHopError(
+                f"{role} {host_id!r} not in lab {lab.name!r}; available: {sorted(lab.hosts)}",
+                failure=ReachFailure("unknown_hop", (host_id,)),
             )
-        return cast("RemoteHost", lab.hosts[host_id])
+        found = lab.hosts[host_id]
+        if not isinstance(found, RemoteHost):
+            raise UnknownHopError(
+                f"{role} {host_id!r} is a {type(found).__name__}, not a remote host otto can "
+                f"dial through; name a remote host of lab {lab.name!r}",
+                failure=ReachFailure("hop_not_remote", (host_id,)),
+            )
+        return found
 
     def hop_host(self) -> "RemoteHost | None":
         """Return the hop's host object, or ``None`` when this host has no hop.
@@ -830,9 +862,9 @@ class RemoteHost(BaseHost):
         outer = _SshHopTransport(_placeholder)
 
         async def _create_tunnel(
-            _visited: set[str] | None = None,
+            _visited: dict[str, None] | None = None,
         ) -> "SSHClientConnection":
-            visited = _visited or set()
+            visited = {} if _visited is None else _visited
             _check_hop_cycle(hop_id, visited)
 
             hop_host = self._lab_host(hop_id, role="hop")
@@ -897,8 +929,8 @@ class RemoteHost(BaseHost):
         The host's own ``hop`` is never consulted here.
 
         Raises :class:`~otto.host.errors.ConsoleError` when the server is
-        this host itself, and ``KeyError`` (naming this host) when the server
-        is not in the lab.
+        this host itself, and :class:`~otto.host.errors.UnknownHopError` (a
+        ``KeyError``, naming this host) when the server is not in the lab.
         """
         route = self.console_route()
         server = self._lab_host(route.server_id, role="console server")
@@ -916,20 +948,21 @@ class RemoteHost(BaseHost):
         the lab.
 
         Raises :class:`~otto.host.errors.ConsoleError` when the server is
-        this host itself, and ``KeyError`` (naming this host) when the server
-        is not in the lab.
+        this host itself, and :class:`~otto.host.errors.UnknownHopError` (a
+        ``KeyError``, naming this host) when the server is not in the lab.
         """
         opts = self.console_options
         if opts.server == self.id:
             raise ConsoleError(
                 f"{self.name}: console {opts.server}:{opts.port} (dial={opts.dial}) names "
                 f"this host {self.id!r} as its own console server; set "
-                f"console_options.server to the lab host that runs the telnet server"
+                f"console_options.server to the lab host that runs the telnet server",
+                failure=ReachFailure("console_self", (self.id,)),
             )
         try:
             server = self._lab_host(opts.server, role="console server")
-        except KeyError as exc:
-            raise KeyError(f"{self.name}: {exc.args[0]}") from None
+        except UnknownHopError as exc:
+            raise UnknownHopError(f"{self.name}: {exc.args[0]}", failure=exc.failure) from None
         dial: Literal["ssh", "direct"] = "ssh" if opts.dial == "ssh" else "direct"
         return ConsoleRoute(server_id=server.id, dial=dial, port=opts.port)
 
@@ -970,7 +1003,12 @@ class RemoteHost(BaseHost):
         gets only its own dial, from its ``hop`` when one is named, and a
         console host gets none.
 
-        Raises ``ValueError`` when the hops form a cycle.
+        Raises :class:`~otto.host.errors.HopCycleError` (a ``ValueError``)
+        when the hops form a cycle, and :class:`~otto.host.errors.UnknownHopError`
+        (a ``KeyError``) when a hop or console server is not in the lab, or is
+        no remote host (``hop: local``). Each
+        carries the ``ReachFailure`` that
+        ``otto.host.overview.reach_path`` returns.
         """
         try:
             if self.term == "console":
@@ -1016,7 +1054,7 @@ class RemoteHost(BaseHost):
         (:meth:`_build_hop_transport`).
         """
         chain: list[RemoteHost] = []
-        visited: set[str] = set()
+        visited: dict[str, None] = {}
         hop_id = self.hop
         while hop_id is not None:
             _check_hop_cycle(hop_id, visited)

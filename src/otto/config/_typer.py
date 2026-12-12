@@ -99,6 +99,7 @@ __all__ = [
     "Context",
     "NoSuchOption",
     "Parameter",
+    "ParameterSource",
     "QuietCompletionGroup",
     "ShellComplete",
     "Shells",

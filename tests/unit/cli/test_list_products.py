@@ -299,8 +299,8 @@ def test_the_lab_view_with_an_unknown_lab_reports_like_the_other_lab_flags(listi
 # ── Contrast and help ─────────────────────────────────────────────────────────
 
 
-def test_list_hosts_still_needs_a_lab_while_list_products_does_not(listing_world):
-    assert _invoke("--list-hosts").exit_code == 2
+def test_lab_show_still_needs_a_lab_while_list_products_does_not(listing_world):
+    assert _invoke("lab", "show", "--depth", "1").exit_code == 2
     assert _invoke("--list-products").exit_code == 0
 
 
@@ -356,12 +356,14 @@ def test_the_listing_exits_before_any_subcommand_runs(listing_world):
     assert "agent" in result.output
 
 
-def test_a_listing_flag_combines_with_the_other_lab_flags(listing_world):
+def test_a_listing_flag_answers_before_lab_show_runs(listing_world):
+    """The root lab flags it combined with are gone: ``lab show`` after it never runs."""
     _declare_two(listing_world)
-    result = _invoke("--lab", "test_lab", "--list-products", "--list-hosts")
+    result = _invoke("--lab", "test_lab", "--list-products", "lab", "show", "--depth", "1")
     assert result.exit_code == 0, result.output
     assert "agent" in result.output
-    assert "• host1" in result.output
+    assert "╭─" not in result.output.split("products in lab test_lab", 1)[0]
+    assert "UnixHost" not in result.output  # no lab tree was drawn
 
 
 def test_the_lab_name_in_the_title_is_not_read_as_markup(listing_world):

@@ -39,11 +39,11 @@ import enum
 from collections.abc import Awaitable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from typing_extensions import override
 
-from ..errors import OttoError
+from ..errors import OttoError, _UnquotedKeyError
 from ..logger.mode import LogMode
 from ..result import CommandResult, HostCommandError
 from .identity import is_root
@@ -54,6 +54,39 @@ if TYPE_CHECKING:
     # would be a cycle. `UnsupportedOnUserlandError.for_gap` reads four
     # attributes off the record and never constructs one.
     from .userland import Gap
+
+
+ReachFailureKind = Literal[
+    "hop_cycle", "unknown_hop", "hop_not_remote", "unknown_parent", "console_self"
+]
+"""Why a host's path from otto cannot be resolved.
+
+``hop_cycle``: its hops loop. ``unknown_hop``: a hop or console server is no
+host of the lab. ``hop_not_remote``: a hop or console server is a lab host
+otto cannot dial through, one that is no remote host (``hop: local``).
+``unknown_parent``: a container's parent is no host of the lab.
+``console_self``: a console host names itself as its console server.
+"""
+
+
+@dataclass(frozen=True)
+class ReachFailure:
+    """Why a host cannot be reached: a kind and the host ids it names.
+
+    The one record of a broken path. The dial walk raises it inside its
+    exceptions (:class:`~otto.host.errors.HopCycleError`,
+    :class:`~otto.host.errors.UnknownHopError`,
+    :class:`~otto.host.errors.ConsoleError`) and :func:`~otto.host.overview.reach_path` returns
+    it, so a drawing and a real dial say the same thing without parsing text.
+    """
+
+    kind: ReachFailureKind
+    ids: tuple[str, ...] = ()
+    """The host ids involved, in the order the walk met them.
+
+    A cycle names its members from the repeated id on; an unknown hop, console
+    server or parent names the missing id; ``console_self`` names the console
+    host that is its own server."""
 
 
 class HostUnreachableError(OttoError, RuntimeError):
@@ -316,7 +349,51 @@ class ConsoleError(OttoError, ConnectionError):
     refused login — because each has a different fix. A ``ConnectionError``
     so callers that treat "the session never came up" as unreachable keep
     doing so.
+
+    Also raised, before anything is dialled, when a host names itself as its
+    own console server; that raise carries :attr:`failure`.
     """
+
+    failure: ReachFailure | None
+    """The broken path, when the console route is invalid (``console_self``);
+    ``None`` for a console line that failed at login."""
+
+    def __init__(self, *args: object, failure: ReachFailure | None = None) -> None:
+        super().__init__(*args)
+        self.failure = failure
+
+
+class HopCycleError(OttoError, ValueError):
+    """A host's hops loop back on themselves, so no path from otto reaches it.
+
+    Raised by the one cycle check both the tunnel and
+    :meth:`~otto.host.remote_host.RemoteHost.session_dials` walk with. A
+    ``ValueError``, as the check always raised.
+    """
+
+    failure: ReachFailure
+    """Kind ``hop_cycle``, naming the loop's members in the order the walk met them."""
+
+    def __init__(self, message: str, *, failure: ReachFailure) -> None:
+        super().__init__(message)
+        self.failure = failure
+
+
+class UnknownHopError(_UnquotedKeyError):
+    """A host's hop or console server is no remote host of its lab.
+
+    A ``KeyError``, as the lookup always raised, whose ``str()`` is its
+    message unquoted; the message lists the lab's hosts, so a drawing of a
+    scoped lab reads :attr:`failure` instead.
+    """
+
+    failure: ReachFailure
+    """Kind ``unknown_hop``, naming the id that was not found, or
+    ``hop_not_remote``, naming a lab host of a kind otto cannot dial through."""
+
+    def __init__(self, message: str, *, failure: ReachFailure) -> None:
+        super().__init__(message)
+        self.failure = failure
 
 
 class ConsoleLoggedInError(ConsoleError):

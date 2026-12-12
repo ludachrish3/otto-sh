@@ -225,7 +225,7 @@ lab's hosts and watches them:
 
 ```bash
 export OTTOPATH=/path/to/my_project
-otto --lab my_lab --list-hosts
+otto lab show my_lab --depth 1
 otto -l my_lab run deploy --debug
 otto -l my_lab test TestDevice --firmware 2.1
 otto -l my_lab monitor --live

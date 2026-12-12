@@ -59,7 +59,7 @@ apart, so `router-lab.east` in `names` is never read as a prefix.
 ```
 
 Every entry file is evaluated with one top-level argument, `otto`. Each one
-renders once per otto operation (one run, one `--list-labs`, one doctor pass),
+renders once per otto operation (one run, one `otto lab list`, one doctor pass),
 and listing, loading, host summaries and the doctor share that one rendering.
 
 (what-a-template-reads)=
@@ -261,7 +261,7 @@ otto asks it for no lab outside it ({ref}`source-failure-scope`).
 When a source failed because an input inventory could not answer, its reason
 names that inventory as `[[inventories]]` declares it, ahead of the backend's
 own message: `inventory 'physical': netbox inventory http://…: ConnectionError …`.
-Dispatch (`Lab '…' is unavailable: …`) and `--list-labs` give the same reason.
+Dispatch (`Lab '…' is unavailable: …`) and `otto lab list` give the same reason.
 
 otto holds a scoped source to its scope on what it renders:
 
@@ -281,7 +281,7 @@ by rendering it, so a source that fails cannot say which labs it would have
 declared. A scoped source therefore records the lab names of its last
 complete read, under `lab-names/` in otto's home
 ([otto cache](../../cli/cache/index.md)). Only a scoped source records them,
-and only when they change. They are diagnostic: `--list-labs` shows them,
+and only when they change. They are diagnostic: `otto lab list` shows them,
 unavailable with the source's reason, only while the source is failing, and
 they never let a lab load. `otto cache clear --all` and `otto cache prune`
 remove them; the source writes them again on its next complete read.

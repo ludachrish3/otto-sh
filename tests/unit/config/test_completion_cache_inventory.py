@@ -320,7 +320,7 @@ def test_a_host_referencing_another_projects_inventory_completes(tmp_path, monke
 
     Project ``inv`` declares ``[inventory]`` and carries no hosts; project ``sut``
     references a key and declares nothing. Dispatch resolves the process
-    inventory over both, so ``otto -l L --list-hosts`` listed ``dut`` — while
+    inventory over both, so ``otto lab show L`` listed ``dut`` — while
     the enumeration resolved each project against ITS OWN declaration, else the
     user file, so ``dut`` completed nowhere and the cache was written that
     way (observed 2026-09-03). Red against the per-project resolution.

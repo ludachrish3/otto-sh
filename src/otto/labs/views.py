@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 LISTING_ERRORS = (ValueError, LabRepositoryError, InventoryError)
 """What listing labs may fail with: a bad source, a source's own error, an inventory's.
 
-``otto --list-labs`` catches these to fall back to each project's own panel,
+``otto lab list`` catches these to fall back to each project's own panel,
 and a project's panel catches them to show the reason in place of its labs
 (:meth:`~otto.config.project.Project.get_lab_panel`). A ``ValueError`` covers
 :class:`~otto.labs.LabSourceConstructionError` and settings errors."""

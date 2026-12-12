@@ -40,6 +40,9 @@ from ..version import get_version
 from .completers import completion_source
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    import rich.table
     from rich.panel import Panel
 
     from ..config.cache_sections import CliCollectors
@@ -120,41 +123,37 @@ def version_callback(version: bool) -> None:
         raise typer.Exit
 
 
-def list_labs_callback(value: bool) -> None:
-    """Print all available lab names (one panel per project) and exit when the flag is set."""
-    if value:
-        from rich import print as rprint
-        from rich.panel import Panel
-        from rich.table import Table
+def lab_listing_table() -> "rich.table.Table":
+    """Return the labs each project applies to: one panel per project, side by side.
 
-        # The composition root: importing it installs the initiator that composes
-        # the projects this reads (spec 2026-10-11 placement-and-phases §3.12).
-        from .. import bootstrap
+    The listing ``otto lab list`` prints. Fails
+    (exit 1) when no project is discovered.
+    """
+    from rich.table import Table
 
-        del bootstrap
-        from ..declared import get_projects
-        from .invoke import fail_without_projects
+    # The composition root: importing it installs the initiator that composes
+    # the projects this reads (spec 2026-10-11 placement-and-phases §3.12).
+    from .. import bootstrap
 
-        projects = get_projects()
-        fail_without_projects(projects)
-        panels: list[Panel] = _lab_panels(projects)
+    del bootstrap
+    from ..declared import get_projects
+    from .invoke import fail_without_projects
 
-        table = Table(
-            show_header=False, show_footer=False, box=None, expand=True, padding=(0, 1, 1, 1)
-        )
-        for _ in panels:
-            table.add_column(ratio=1)
-        table.add_row(*panels)
-        rprint(table)
-
-        raise typer.Exit
+    projects = get_projects()
+    fail_without_projects(projects)
+    panels = _lab_panels(projects)
+    table = Table(show_header=False, show_footer=False, box=None, expand=True, padding=(0, 1, 1, 1))
+    for _ in panels:
+        table.add_column(ratio=1)
+    table.add_row(*panels)
+    return table
 
 
 def _lab_panels(projects: "list[Project]") -> "list[Panel]":
     """Each project's lab panel, formatted from the one listing and filtered by its scope.
 
-    The listing (:func:`~otto.labs.sources.lab_listing`) is ``otto
-    --list-labs``' and the ``otto init`` doctor's alike. Its report is the
+    The listing (:func:`~otto.labs.sources.lab_listing`) is ``otto lab
+    list``'s and the ``otto init`` doctor's alike. Its report is the
     one dispatch decides availability with, over a deferred inventory view
     (nothing is built unless a source uses it), with each source built in
     its own project's profiles. When the sources cannot be built or a status
@@ -232,16 +231,16 @@ def _username_completer(ctx: "typer.Context", incomplete: str) -> list[str]:  # 
 
 
 @completion_source(kind="payload", key="offered_labs", sort=True, sep="+")
-def _lab_completer(ctx: "typer.Context", incomplete: str) -> list[str]:
+def lab_completer(ctx: "typer.Context", incomplete: str) -> list[str]:
     """Completion source for ``--lab``: the declared labs some project applies to.
 
     The labs some project's ``lab_patterns`` match, or every lab while a
     project declares none (it takes part under any lab)
-    (:func:`~otto.config.completion_cache.collect_offered_lab_names`);
+    (``otto.config.completion_cache.collect_offered_lab_names``);
     ``-E`` plays no part. Once an ``-I`` name is on the line, every lab the
     sources declare is offered instead
     (:func:`~otto.pre_lab_scope.lab_universe_offered`;
-    :func:`~otto.config.completion_cache.collect_lab_names`): an included
+    ``otto.config.completion_cache.collect_lab_names``): an included
     project takes part under any lab. Prefers the completion-cache
     snapshot's list (``offered_labs``, or ``labs`` for every lab) when it is
     a list of names; else falls back to the
@@ -293,7 +292,7 @@ def parse_lab_selection(value: list[str] | None) -> list[str] | None:
     The grammar itself lives in :func:`otto.labs.loader.split_lab_names` — this is
     only the CLI adapter, translating its ``ValueError`` into a Typer usage error.
     The import is function-local to match this module's existing convention for
-    narrowly-used helpers (see ``_lab_completer`` above and ``reservation.py``).
+    narrowly-used helpers (see ``lab_completer`` above and ``reservation.py``).
     """
     if not value:
         return None
@@ -397,6 +396,39 @@ def _stub_help(name: str, help_text: "str | None") -> str:
     return help_text or f"(run `otto {name} -h` for details)"
 
 
+REMOVED_FLAGS: dict[str, str] = {
+    "--list-labs": "otto lab list",
+    "--show-lab": "otto lab show",
+    "--lab-depth": "otto lab show --depth N",
+    "--list-hosts": "otto lab show --depth 1",
+}
+"""The lab flags ``otto lab list`` and ``otto lab show`` replaced, each with its replacement.
+
+Read around the root's parse, and around its dispatch, which runs ``otto
+host``'s parse (where ``--list-hosts`` also lived), to point a removed
+spelling at what replaces it. Not an alias: the flag
+is still an unknown option, exit 2 (:func:`pointing_removed_flags`)."""
+
+
+@contextlib.contextmanager
+def pointing_removed_flags() -> "Generator[None]":
+    """Point an unknown option raised inside at its replacement when it is a removed flag.
+
+    For a spelling in :data:`REMOVED_FLAGS` the error's message gains
+    ``<flag> was removed; use <replacement>`` and drops click's "Possible
+    options" guess, which names an unrelated flag. The error is re-raised
+    either way, and any other unknown option is left as click raised it.
+    """
+    try:
+        yield
+    except NoSuchOption as error:
+        replacement = REMOVED_FLAGS.get(error.option_name)
+        if replacement is not None:
+            error.message = f"{error.message}. {error.option_name} was removed; use {replacement}"
+            error.possibilities = None
+        raise
+
+
 PENDING_SUBCMD_ARGS_KEY = "_pending_subcmd_args"
 """The ``ctx.meta`` key the root group's dispatch protocol reads; the
 completion tree serialiser sets it to resolve each child real."""
@@ -446,7 +478,8 @@ class _OttoGroup(QuietCompletionGroup):
         # The raw words first: root help prints from inside the parse (the
         # eager --help, or no_args_is_help before it starts) and reads them.
         ctx.meta[ROOT_ARGS_KEY] = list(args)
-        result = super().parse_args(ctx, args)
+        with pointing_removed_flags():
+            result = super().parse_args(ctx, args)
         # Save the pending subcommand tokens (subcommand name + its args) so
         # the main() callback can inspect them even after invoke() clears them.
         ctx.meta[PENDING_SUBCMD_ARGS_KEY] = pending_subcommand_args(ctx)
@@ -457,7 +490,9 @@ class _OttoGroup(QuietCompletionGroup):
         # One root invoke wraps every subcommand's parse, so a root option typed
         # after the subcommand is hinted here rather than in each command class.
         try:
-            with self._dispatch_mark(ctx):
+            # A subcommand's parse runs inside: ``otto host --list-hosts`` was
+            # a flag of ``otto host``, and is pointed at here.
+            with self._dispatch_mark(ctx), pointing_removed_flags():
                 return super().invoke(ctx)
         except NoSuchOption as e:
             # An unknown lab is the error to fix first: reported in place of
@@ -539,7 +574,7 @@ class _OttoGroup(QuietCompletionGroup):
         (``otto.cli.invoke.SELECTION_PARAMS``) are then processed: the same
         callbacks and the same ``OTTO_LAB``, and only those given (a word or
         the variable). No other root option is converted or called back, so
-        ``--version``, ``--list-labs`` and a bad ``--log-level`` keep their own
+        ``--version``, ``--list-products`` and a bad ``--log-level`` keep their own
         behaviour, and plain ``otto --help`` converts nothing. A malformed
         value, or a word the grammar refuses, selects nothing: help is never
         refused for it.
@@ -790,7 +825,7 @@ def main(  # noqa: PLR0913 — CLI command params
             "-l",
             envvar=LAB_ENV_VAR,
             callback=parse_lab_selection,
-            autocompletion=_lab_completer,
+            autocompletion=lab_completer,
             metavar="LAB[+LAB...]",
             help="Name of lab(s) to reserve and use; combine labs with '+'.",
         ),
@@ -871,35 +906,6 @@ def main(  # noqa: PLR0913 — CLI command params
             "-t",
             help="Show per-line timestamps on the live console (log files are always timestamped).",
         ),
-    ] = False,
-    lab_depth: Annotated[
-        int,
-        typer.Option(
-            "--lab-depth",
-            min=0,
-            help=(
-                "How many levels of the --show-lab tree open below the lab name: 1 = host ids "
-                "and kinds, 2 = also each host's address, transports and products, and each "
-                "link (0 = all)."
-            ),
-        ),
-    ] = 0,
-    list_labs: Annotated[  # noqa: ARG001 — required by Typer eager callback option signature
-        bool,
-        typer.Option(
-            "--list-labs",
-            callback=list_labs_callback,
-            is_eager=True,
-            help="List the labs each project applies to.",
-        ),
-    ] = False,
-    show_lab: Annotated[
-        bool,
-        typer.Option("--show-lab", help="Show specified lab details."),
-    ] = False,
-    list_hosts: Annotated[
-        bool,
-        typer.Option("--list-hosts", help="Show all valid host IDs."),
     ] = False,
     list_products: Annotated[
         bool,
@@ -986,9 +992,8 @@ def main(  # noqa: PLR0913 — CLI command params
     reservation gate) runs lazily in the leaf-invoke
     :func:`~otto.cli.invoke.command_preamble`, so ``--help`` / discovery paths
     are structurally incapable of touching host state. The only exceptions are
-    ``--show-lab`` / ``--list-hosts``, which inspect live lab state and so load
-    it inline here before printing and exiting, and ``--list-products`` /
-    ``--list-tools``, which do the same only when ``--lab`` is given.
+    ``--list-products`` / ``--list-tools``, which load the lab inline here
+    before printing and exiting when ``--lab`` is given.
     It installs the run's policy (``--field``/``--debug`` and ``--dry-run``,
     with the teardown deadline from ``OTTO_TEARDOWN_DEADLINE``) and registers
     its reset on the root context's ``call_on_close``, so the policy never
@@ -998,11 +1003,10 @@ def main(  # noqa: PLR0913 — CLI command params
         return
 
     from .invoke import (
+        ROOT_OPTIONS_KEY,
         RootOptions,
-        ensure_inline_lab,
         selection_from_params,
         settle_for_root_listing,
-        warn_empty_scope,
     )
 
     if probe and not dry_run:
@@ -1048,7 +1052,7 @@ def main(  # noqa: PLR0913 — CLI command params
     # The selection goes through its one reader, so the record and every
     # reader of the root's parsed parameters agree.
     selection = selection_from_params(ctx.params)
-    ctx.meta["_otto_root_options"] = RootOptions(
+    ctx.meta[ROOT_OPTIONS_KEY] = RootOptions(
         labs=list(selection.labs) or None,
         xdir=xdir,
         log_days=log_days,
@@ -1073,40 +1077,17 @@ def main(  # noqa: PLR0913 — CLI command params
 
     management.install_console(log_level, show_time=show_time)
 
-    if list_products or list_tools or show_lab or list_hosts:
-        # A root listing never runs the command after it: nothing marks.
-        settle_for_root_listing(ctx)
-
     if list_products or list_tools:
-        # Read-only listings that contact no host. Without --lab they describe
-        # what the projects declare, so they do not demand one (unlike --list-hosts).
+        # Read-only listings that contact no host, and never run the command
+        # after them: nothing marks. Without --lab they describe what the
+        # projects declare, so they do not demand one.
+        settle_for_root_listing(ctx)
         from .listing import show_listing
 
         if list_products:
             show_listing(ctx, "products")
         if list_tools:
             show_listing(ctx, "dev_tools")
-        if not (show_lab or list_hosts):
-            raise typer.Exit
-
-    if show_lab or list_hosts:
-        # These root flags inspect live lab state: gates, session and lab load
-        # exactly as dispatch orders them (`ensure_inline_lab` — shared with
-        # `otto host --list-hosts`, which used to load nothing and traceback),
-        # then print and exit.
-        ensure_inline_lab(ctx)
-        # An empty scope is not refused here: the listing shows only the
-        # runner, and the warning says why.
-        warn_empty_scope()
-        if show_lab:
-            from ..run_context import get_context
-            from .show_lab import render_lab
-
-            render_lab(get_context().lab, depth=lab_depth)
-        else:
-            from .callbacks import list_hosts_callback
-
-            list_hosts_callback(True)
         raise typer.Exit
 
 

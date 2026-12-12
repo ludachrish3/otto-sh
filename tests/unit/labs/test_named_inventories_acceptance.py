@@ -4,7 +4,7 @@ Each test writes real settings to disk with
 :func:`~tests._fixtures.project_scaffold.make_project`, registers what a
 third-party ``init`` module would register, and drives the entry points a
 user reaches: :func:`otto.session.build_lab` (what ``--lab`` builds),
-``otto --list-labs`` and ``otto inventory`` through the root CLI app, the
+``otto lab list`` and ``otto inventory`` through the root CLI app, the
 completion enumeration, the doctor's :func:`~otto.init.doctor.check_project`
 and the conformance helpers. A red here is a defect in the task that produced
 the behaviour, never a reason to soften the assertion.
@@ -233,7 +233,7 @@ def test_unchanged_third_party_lab_and_inventory_backends(tmp_path, home, monkey
     project = _project(tmp_path / "sut", settings)
     projects = [project]
 
-    listed = _cli(projects, ["--list-labs"], monkeypatch=monkeypatch)
+    listed = _cli(projects, ["lab", "list"], monkeypatch=monkeypatch)
     assert listed.exit_code == 0, listed.output
     assert "• bench" in listed.output
     assert "• core" in listed.output

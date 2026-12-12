@@ -6,6 +6,7 @@ and ``b-dut`` (``project_b``), and no project targets ``a-jump``. Every case
 here is refused before any connection, or is a dry run, so none dials a host.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -79,10 +80,9 @@ def test_e2e_host_help_out_of_scope_refused(tmp_path: Path, argv: list[str]) -> 
     assert "Usage" not in blob
 
 
-@pytest.mark.parametrize("argv", [["--list-hosts"], ["host", "--list-hosts"]], ids=["root", "host"])
-def test_e2e_list_hosts_omits_out_of_scope_host(tmp_path: Path, argv: list[str]) -> None:
-    """``--list-hosts`` lists what the run may target; ``a-jump`` is in the lab, no project's."""
-    r = _otto(tmp_path, argv)
+def test_e2e_lab_show_omits_out_of_scope_host(tmp_path: Path) -> None:
+    """``otto lab show`` lists what the run may target; ``a-jump`` is in the lab, no project's."""
+    r = _otto(tmp_path, ["lab", "show", "--depth", "1"])
     assert r.returncode == 0, _flat(r)
-    listed = [line for line in r.stdout.splitlines() if line.startswith("\u2022")]
-    assert listed == ["\u2022 a-dut", "\u2022 b-dut", "\u2022 local"], r.stdout
+    listed = re.findall(r"── (\S+)  ", r.stdout)
+    assert listed == ["a-dut", "b-dut", "local"], r.stdout

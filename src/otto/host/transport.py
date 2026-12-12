@@ -200,10 +200,10 @@ class _SshHopTransport:
         # for why a lock cannot do this job.
         self._generation = 0
 
-    async def get_tunnel(self, _visited: set[str] | None = None) -> "SSHClientConnection":
+    async def get_tunnel(self, _visited: dict[str, None] | None = None) -> "SSHClientConnection":
         """Return the hop SSH connection, creating it via the factory if needed.
 
-        ``_visited`` threads the cycle-detection set used by
+        ``_visited`` threads the cycle-detection ordered set (hop ids, in walk order) used by
         ``RemoteHost._build_hop_transport``'s factory through the
         parent chain.  External callers don't need to pass it.
         """

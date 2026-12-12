@@ -916,7 +916,7 @@ def test_class_for_never_builds_a_host_during_completion(monkeypatch):
 def test_class_for_skips_lab_probe_without_host_id(monkeypatch):
     """With no host id (e.g. ``otto host --help``), ``_class_for`` returns None and
     never probes the lab: probing with no id can only return None anyway, and doing
-    it on a help path used to spam the "Missing option '--lab'" error once per verb.
+    it on a help path used to spam the "no lab selected" error once per verb.
     """
     from otto.cli import expose as expose_mod
 
@@ -1405,8 +1405,8 @@ def test_synthesized_verb_carries_its_scope_opt_out():
     @cli_exposed
     async def ordinary(self) -> None: ...
 
-    out = _synthesize_command("opted-out", "opted_out", "", opted_out)
-    plain = _synthesize_command("ordinary", "ordinary", "", ordinary)
+    out = _synthesize_command("opted-out", "opted_out", "", opted_out, gate=True)
+    plain = _synthesize_command("ordinary", "ordinary", "", ordinary, gate=True)
 
     assert leaf_is_scoped(None, out.callback) is False
     assert leaf_is_scoped(None, plain.callback) is True

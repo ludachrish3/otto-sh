@@ -111,7 +111,7 @@ def build_lab_and_view(
     (:func:`~otto.inventory.config.require_eager`), so a broken declaration
     refuses with the same error either way. The load decides every component's
     availability once, in one status report over every source, the same
-    report ``otto --list-labs`` shows. That much is the load step
+    report ``otto lab list`` shows. That much is the load step
     (``otto.session.lab.load_lab_and_view``), called here. Last, the declared
     docker services of each project that takes part under *selection* (see
     :func:`build_lab`) become placeholder hosts, under the default docker

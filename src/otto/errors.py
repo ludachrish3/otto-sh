@@ -10,7 +10,7 @@ the same ``try`` — the first lexical match wins.
 DEFINES, not raises, and the difference is not small: otto also raises plain
 stdlib exceptions at hundreds of sites — an argument otto validates and rejects is
 usually a bare ``ValueError``, not a named class. ``except OttoError``
-therefore means "one of otto's 156 NAMED failures", not "anything otto
+therefore means "one of otto's 158 NAMED failures", not "anything otto
 raised".
 
 There is no one clause that catches everything, and it is worth being exact
@@ -24,7 +24,7 @@ rather than offering a comforting near-miss:
   :class:`~otto.lifecycle.SyncPhaseInterrupt`, a ``KeyboardInterrupt`` on
   purpose (see below).
 * ``except (ValueError, RuntimeError)`` covers most of those raise sites,
-  and 89 of the 156 named classes. Of the other 67, forty-four are rooted at
+  and 90 of the 158 named classes. Of the other 68, forty-four are rooted at
   plain ``Exception`` (the bootstrap, project-activation,
   project-instruction, lab-repository, term-backend, transfer-backend,
   inventory, creds, templating, reservation, power-controller, field, monitor,
@@ -40,14 +40,15 @@ rather than offering a comforting near-miss:
   ``NcPortSharedError``, ``ReadGateClosed``,
   ``RetryAttemptTimeoutError``, ``SessionSetupError``, ``UvNotFoundError``,
   ``WaitTimeoutError``), and
-  four sit under ``LookupError``
+  five sit under ``LookupError``
   (``OptionsNotAvailableError``, for a read of option values that is not an
   options class or comes before the command read its flags,
   ``UnknownSessionError``, for a monitor write naming a session its
   source does not hold, ``HostOutOfScopeError``, a ``KeyError`` for a
-  host lookup outside the run's scope, and ``UnknownHostError``, a ``KeyError``
-  for a host id no host has) — 89 + 44 + 19 + 4 = 156, so the split accounts
-  for every named class.
+  host lookup outside the run's scope, ``UnknownHostError``, a ``KeyError``
+  for a host id no host has, and ``UnknownHopError``, a ``KeyError`` for a hop
+  or console server that is no host of the lab) — 90 + 44 + 19 + 5 = 158,
+  so the split accounts for every named class.
 
 The class counts are measured, not maintained by arithmetic, and gated
 (``tests/unit/test_error_base.py``). A *raise site* is a ``raise`` of a name
@@ -259,8 +260,9 @@ class _UnquotedKeyError(OttoError, KeyError):
     ``KeyError.__str__`` renders its argument as a repr, so a lookup error's
     sentence would print wrapped in quotes at every boundary that shows an
     ``OttoError``. This base is the one place that is undone; the host lookup
-    errors (``HostOutOfScopeError`` and ``UnknownHostError``) derive from it,
-    and stay ``KeyError`` to an existing ``except KeyError``.
+    errors (``HostOutOfScopeError``, ``UnknownHostError`` and
+    ``UnknownHopError``) derive from it, and stay ``KeyError`` to an existing
+    ``except KeyError``.
     """
 
     @override

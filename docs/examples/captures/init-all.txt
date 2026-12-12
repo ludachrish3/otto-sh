@@ -64,7 +64,7 @@ creds:     json:/tmp/otto-gs/acme/lab_data/creds.json
 │                                                                              │
 │  3. Try it:                                                                  │
 │                                                                              │
-│          otto --lab example_lab --list-hosts                                 │
+│          otto lab show example_lab --depth 1                                 │
 │          otto test --list-tests                                              │
 │          otto --lab example_lab test TestExample                             │
 │          otto --lab example_lab test test_example_function                   │

@@ -1,4 +1,4 @@
-"""``--list-labs`` panels list only the labs their project's ``lab_patterns`` admit."""
+"""``otto lab list`` panels list only the labs their project's ``lab_patterns`` admit."""
 
 import io
 import re

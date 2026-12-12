@@ -72,7 +72,7 @@ def declares_lab(root: Path, name: str, *, view: "InventoryView | None" = None) 
     A ``jsonnet`` source's labs are known only from a render, which needs an
     operation's inventory view: with *view*, the active catalog *root* is a
     member of (:func:`~otto.init.doctor.catalog_membership`), the source
-    declares *name* when ``otto --list-labs``' listing
+    declares *name* when ``otto lab list``'s listing
     (:func:`~otto.labs.sources.lab_listing`) shows it available and declared
     by one of *root*'s jsonnet sources. Without one, or outside the
     catalog's projects, a jsonnet entry declares nothing, as any file the
@@ -145,7 +145,7 @@ def try_it_commands(
     lab = declares_lab(root, EXAMPLE_LAB_NAME, view=view)
     commands: list[str] = []
     if lab:
-        commands.append(f"otto --lab {EXAMPLE_LAB_NAME} --list-hosts")
+        commands.append(f"otto lab show {EXAMPLE_LAB_NAME} --depth 1")
     if "tests" in areas:
         commands.append("otto test --list-tests")
         if lab and template_tests_present(root):

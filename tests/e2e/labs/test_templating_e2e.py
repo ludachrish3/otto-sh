@@ -25,7 +25,7 @@ record's ``board``, and a host's id carries its board: the DUT's host is
 Run 1 lists, renders and explains the lab and dispatches to its DUT. Run 2
 stops NetBox and deletes the home's snapshot cache, so the backend's plain
 ``InventoryError`` has no snapshot to fall back on: the scoped lab fails
-naming its source and the NetBox inventory, ``--list-labs`` still lists it,
+naming its source and the NetBox inventory, ``otto lab list`` still lists it,
 unavailable, from the source's last-good names, and ``bench`` still loads
 and dispatches. The typed-transient ``max_stale`` policy is not restated
 here: phase 1's fake-backend tests in
@@ -157,7 +157,7 @@ def _assert_dispatched(result: subprocess.CompletedProcess[str], machine_hostnam
 @pytest.mark.hostless
 def test_templated_lab_lists_renders_explains_and_fails_scoped(project: _TemplatedProject) -> None:
     """Run 1 lists, renders and explains the templated lab; run 2 fails it and spares bench."""
-    listed = project.otto("--list-labs")
+    listed = project.otto("lab", "list")
     assert listed.returncode == 0, _output(listed)
     assert re.search(rf"• {re.escape(_LAB)}\s", listed.stdout), _output(listed)
     assert re.search(r"• bench\b(?! — unavailable)", listed.stdout), _output(listed)
@@ -195,17 +195,17 @@ def test_templated_lab_lists_renders_explains_and_fails_scoped(project: _Templat
 
     project.take_netbox_down()
 
-    _assert_fails_naming_netbox(project.otto("-l", _LAB, "--list-hosts"), project)
+    _assert_fails_naming_netbox(project.otto("lab", "show", _LAB, "--depth", "1"), project)
 
-    listed = project.otto("--list-labs")
+    listed = project.otto("lab", "list")
     assert listed.returncode == 0, _output(listed)
     assert re.search(rf"• {re.escape(_LAB)} — unavailable: ", listed.stdout), _output(listed)
     assert "inventory 'physical': " in " ".join(listed.stdout.split()), _output(listed)
     assert re.search(r"• bench\b(?! — unavailable)", listed.stdout), _output(listed)
 
-    bench = project.otto("-l", "bench", "--list-hosts")
+    bench = project.otto("lab", "show", "bench", "--depth", "1")
     assert bench.returncode == 0, _output(bench)
-    assert re.search(r"• test2\s", bench.stdout), _output(bench)
+    assert re.search(r"── test2  ", bench.stdout), _output(bench)
 
 
 @pytest.mark.integration

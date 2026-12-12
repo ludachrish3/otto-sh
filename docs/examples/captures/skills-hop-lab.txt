@@ -1,4 +1,4 @@
-$ env OTTOPATH=/tmp/otto-gs/skills-hop otto --lab bench --show-lab
+$ env OTTOPATH=/tmp/otto-gs/skills-hop otto lab show bench
 INFO     fleet of interest: 3 of 4 lab hosts (1 project(s), 0 excluded)
 ╭───────────────────────────────────────────╮
 │ lab bench                                 │

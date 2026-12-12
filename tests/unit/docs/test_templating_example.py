@@ -77,7 +77,7 @@ def _shown(name: str) -> str:
 
 
 def test_the_simple_example_lists_one_lab_per_number(benches: Path) -> None:
-    code, output = _otto(benches, "--list-labs")
+    code, output = _otto(benches, "lab", "list")
     assert code == 0, output
     assert output == _shown("simple/list-labs.txt")
 
@@ -101,7 +101,7 @@ def test_the_simple_example_derives_names_addresses_and_ports_from_the_number(
 
 
 def test_a_simple_bench_lab_shows_its_hosts_as_the_page_shows(benches: Path) -> None:
-    code, output = _otto(benches, "-l", "bench2", "--show-lab")
+    code, output = _otto(benches, "lab", "show", "bench2")
     assert code == 0, output
     assert output == _shown("simple/show-lab.txt")
 
@@ -111,19 +111,19 @@ def test_one_more_number_adds_a_bench_lab_as_the_page_says(benches: Path) -> Non
     text = lab.read_text(encoding="utf-8")
     assert "local benches = [1, 2, 3];" in text
     lab.write_text(text.replace("[1, 2, 3]", "[1, 2, 3, 4]"), encoding="utf-8")
-    code, output = _otto(benches, "-l", "bench4", "--list-hosts")
+    code, output = _otto(benches, "lab", "show", "bench4", "--depth", "1")
     assert code == 0, output
-    assert output.split() == ["•", "bench4-dut", "•", "bench4-tgen", "•", "local"]
+    assert re.findall(r"── (\S+)  ", output) == ["bench4-dut", "bench4-tgen", "local"]
 
 
 def test_the_layout_lists_one_lab_per_site_and_west_is_unavailable(routers: Path) -> None:
-    code, output = _otto(routers, "--list-labs")
+    code, output = _otto(routers, "lab", "list")
     assert code == 0, output
     assert output == _shown("list-labs.txt")
 
 
 def test_the_east_lab_holds_the_dut_and_the_traffic_generator(routers: Path) -> None:
-    code, output = _otto(routers, "-l", "router-lab.east", "--list-hosts")
+    code, output = _otto(routers, "lab", "show", "router-lab.east", "--depth", "1")
     assert code == 0, output
     assert output == _shown("list-hosts.txt")
 
@@ -155,7 +155,10 @@ def test_the_west_lab_refuses_to_load_naming_its_reason(
     routers: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     output = _refused(
-        routers, "-l", "router-lab.west", "--list-hosts", monkeypatch=monkeypatch, capsys=capsys
+        routers,
+        *("lab", "show", "router-lab.west", "--depth", "1"),
+        monkeypatch=monkeypatch,
+        capsys=capsys,
     )
     assert output == _shown("west.txt")
 
@@ -185,7 +188,10 @@ def test_a_generated_element_replacing_other_machines_fails_as_the_page_shows(
 ) -> None:
     _with_bench_source(routers)
     output = _refused(
-        routers, "-l", "router-lab.east", "--list-hosts", monkeypatch=monkeypatch, capsys=capsys
+        routers,
+        *("lab", "show", "router-lab.east", "--depth", "1"),
+        monkeypatch=monkeypatch,
+        capsys=capsys,
     )
     assert output == _shown("override.txt")
 
@@ -196,7 +202,7 @@ def test_declaring_the_override_lets_the_generated_element_replace_it(
     """It replaces ``bench``'s element, with the override warning the page promises."""
     _with_bench_source(routers, overrides=["east-dut0"])
     with caplog.at_level(logging.WARNING, logger="otto.labs.composite"):
-        code, output = _otto(routers, "-l", "router-lab.east", "--show-lab")
+        code, output = _otto(routers, "lab", "show", "router-lab.east")
     assert code == 0, output
     assert "address: 10.1.0.1" in output
     assert "10.1.0.9" not in output

@@ -327,14 +327,14 @@ guide.
 
 The doctor's own checks never render a template. For a `jsonnet` source
 ({doc}`../configuration/lab/templating-reference`), it asks the functions
-`otto --list-labs` and `--lab` call instead, so it reports what those commands
+`otto lab list` and `--lab` call instead, so it reports what those commands
 would:
 
 - **Inside an active project** (one `OTTOPATH` names), it lists the labs as
-  `--list-labs` does, then loads each lab one of this project's `jsonnet`
+  `otto lab list` does, then loads each lab one of this project's `jsonnet`
   sources declares, as `--lab` would. Each finding is a *problem*, one of:
   - `host source unavailable: <reason>` when the listing itself fails, as
-    `--list-labs` shows it ({ref}`listing-labs`);
+    `otto lab list` shows it ({ref}`listing-labs`);
   - `source <label> unavailable: <reason>` for one of this project's scoped
     sources that failed (once, however many of its labs that leaves
     unavailable);
@@ -345,11 +345,11 @@ would:
 
   A lab the rendered document itself declares unavailable
   (`router-lab.west — unavailable: tgen: expected 1, found 0 (none)` in
-  `--list-labs`) is not a problem, just as a hand-written `lab.json` lab
+  `otto lab list`) is not a problem, just as a hand-written `lab.json` lab
   declared unavailable is not one.
 - **Otherwise**, nothing is rendered. Each entry file gets one *warning*,
   `<entry>: not rendered: <why>`, which says to run `otto init` from inside an
-  active project or to see `otto --list-labs`. A warning never changes the exit
+  active project or to see `otto lab list`. A warning never changes the exit
   code.
 
 Two more findings are warnings, never problems:
@@ -442,7 +442,7 @@ one-time team decisions around it,
 The last thing `otto init` prints is a "Next steps" panel: the
 `export OTTOPATH=...` line (omitted when the project is already listed
 there), the tab-completion commands, and the commands to try first. Only
-commands the project can run are listed: `otto --lab example_lab --list-hosts`
+commands the project can run are listed: `otto lab show example_lab --depth 1`
 when the lab files declare `example_lab`, `otto test --list-tests` when there
 are tests, the example test and instruction runs when both the lab and those
 exist, `otto cov kmodcov check <dir>` when the kmodcov library is vendored, and

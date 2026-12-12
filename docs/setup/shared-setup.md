@@ -123,14 +123,14 @@ referenced form.
 ## First success
 
 ```bash
-otto --list-labs
-otto --lab example_lab --list-hosts
+otto lab list
+otto lab show example_lab --depth 1
 otto --lab example_lab host dut exec 'uname -r'
 otto --lab example_lab host dut probe
 ```
 
-`--list-labs` shows `example_lab`. `--list-hosts` needs `--lab`; it shows `dut`
-and `local`, the built-in host for the machine otto runs on. `exec` prints
+`otto lab list` shows `example_lab`. `otto lab show example_lab --depth 1`
+shows `dut` and `local`, the built-in host for the machine otto runs on. `exec` prints
 the host's kernel version:
 
 ```text

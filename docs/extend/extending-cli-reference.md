@@ -361,6 +361,15 @@ whole report opts in with {class}`~otto.result.CliReport`: give its class
 an `__otto_cli_report__()` method returning `str(self)`, and the CLI prints
 exactly that text, as plain text, never Rich's dump of its fields or its
 markup. Defining `__str__` alone does not opt in.
+A value that draws itself implements Rich's `__rich__()` method, returning a
+Rich renderable (a `Panel`, a `Tree`, a `Table`): the CLI prints what that
+method returns, and a script that called the method gets the value itself,
+with its typed fields. `otto host <id> describe` works this way. It returns a
+`HostOverview` record whose `__rich__()` draws the host's details as a panel
+({ref}`host-describe`), because structured details read better as a panel
+than as text, and the record stays typed for a script. Give a value
+`__otto_cli_report__()` when its text is the whole report, and `__rich__()`
+when it is data that a panel or tree shows best.
 Returning `None` renders nothing — a side-effect-only command stays silent
 unless it prints its own output. The same rules apply to registered
 commands and instructions.

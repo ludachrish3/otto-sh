@@ -19,16 +19,17 @@ The options every `otto` command takes, and where on the command line they go.
 | `--probe` | | `False` | With `--dry-run`: open a connection to each host the command names and report reachability. A connection only — never a command |
 | `--holder USERNAME` | | current user | Check reservations as USERNAME instead of the current user |
 | `--skip-reservation-check, -R` | | `False` | Bypass the reservation check entirely (emergency use only) |
-| `--list-labs` | | | List the labs each project applies to and exit |
-| `--list-hosts` | | | List the host IDs this run may target in the loaded lab and exit — see {ref}`project-scope` |
 | `--list-products` | | | List the products the projects declare; with `--lab`, which hosts each lands on — see {ref}`list-products-flag` |
 | `--list-tools` | | | List the dev tools the projects declare; with `--lab`, which hosts each lands on — see {ref}`list-products-flag` |
-| `--show-lab` | | | Print the lab as a tree (each targetable host's id, kind, address, transports and products, then the links among them) and exit |
-| `--lab-depth` | | `0` | How many levels of the `--show-lab` tree open: `1` = host ids and kinds, `2` = also their details and the links (`0` = all) |
 | `--version` | | | Show version and exit |
 | `--install-completion` | | | Install shell completion and exit |
 | `--show-completion` | | | Print shell completion script and exit |
 | `-h, --help` | | | Show help and exit |
+
+To list the labs, or see what a lab holds, use `otto lab list` and `otto lab
+show` ({doc}`lab/index`). The old flags map to them as follows: `--list-labs`
+is `otto lab list`; `--show-lab` and `--lab-depth N` are `otto lab show
+[--depth N]`; `--list-hosts` is `otto lab show --depth 1`.
 
 ```{important}
 **Option placement matters.**  Global options (including `--lab`/`-l`) must

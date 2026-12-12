@@ -330,7 +330,7 @@ class InventoryView:
     def render_memo(self) -> "RenderMemo":
         """Return the operation's render memo, in which each Jsonnet render runs once per key.
 
-        A view stands for one operation (a run, a ``--list-labs``, a doctor
+        A view stands for one operation (a run, an ``otto lab list``, a doctor
         pass, one completion rebuild), so every caller of the builders in
         :mod:`otto.inventory.config` builds one view per operation, and a
         long-lived process builds one per lab load. A copy
