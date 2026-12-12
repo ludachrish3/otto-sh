@@ -78,6 +78,9 @@ class Scope:
     # the sorted changed test modules in the bed half (`in_bed_half`): each sends the tip
     # to the bed half of the coverage selection
     bed_modules: "list[str]"
+    # the sorted changed src files the API reference renders (`api_rendered`): a docstring
+    # there is a docs change, so each sends both columns to `make docs` (`api_reach`)
+    api_docs: "list[str]"
 
 
 Reader = Callable[[str, str], "str | None"]
@@ -156,6 +159,16 @@ CAPTURE_INPUTS = (
 what otto prints on the bed, so the tip runs their drift check. The runner imports the
 examples checker's copy rule, so that script is an input too."""
 CAPTURES_LANE = "make docs-captures-check"
+API_PAGES = "docs/api/"
+"""The API reference's pages: every autodoc directive in the docs is under this tree (a test
+pins it), so :func:`api_rendered` reads only these pages."""
+_AUTODOC = re.compile(
+    r"^[ \t]*(?:\.\.[ \t]+|```\{)"
+    r"auto(?:module|class|function|data|exception|method|attribute|decorator|property)"
+    r"(?:::|\})[ \t]*([A-Za-z_][\w.]*)",
+    re.MULTILINE,
+)
+"""An autodoc directive (reST, or MyST's fenced form) and the dotted target it renders."""
 WEB_EXCLUDED = ("web/src/api/*.gen.ts",)
 MAX_SRC_PACKAGES = 2
 """More packages than this in one commit is `escalate`."""
@@ -711,6 +724,10 @@ range changes a path, whatever its classes (a docs-only diff included), because 
 every tracked file. They run first, cheapest first, and the commit column emits them too."""
 STATIC_GOALS = ["check-python", "collect-check"]
 """Tree-pure, hostless, stamped: the tip runs them for any Python-touching diff."""
+DOCS_GOALS = ["docs"]
+"""Tree-pure, hostless, stamped: the tip runs the docs build when the diff changes a src file
+the API reference renders (:func:`api_reach`), after the static goals and before any bed goal.
+A ``docs``-class diff's build stays the pull request's CI (#1928)."""
 BED_GOALS = [
     "coverage-bed",
     "conformance-bed",
@@ -729,7 +746,6 @@ COMMIT_ONLY_GOALS = [
     "quick-guards",
     "check-ts",
     "test-ts",
-    "docs",
     "lint-arch",
     "ruff",
     "ty",
@@ -748,7 +764,7 @@ RANGE_TARGETS = ["check-breaking"]
 """The emitted targets that run a history check, whose RANGE defaults to origin/main..HEAD."""
 LIVE_GOALS = RANGE_TARGETS
 """History-dependent goals: run by the push itself over the pushed range, never stamped."""
-STAMPED_GOALS = ALWAYS_GOALS + STATIC_GOALS + BED_GOALS
+STAMPED_GOALS = ALWAYS_GOALS + STATIC_GOALS + DOCS_GOALS + BED_GOALS
 """Every goal a tip can emit that the runner stamps by tree."""
 SUSPENDED_LANES: "dict[str, str]" = {}
 """Lane keys the owner has suspended, each with its reason — the ONE place that decides.
@@ -1452,6 +1468,55 @@ def bed_reach(scope: Scope) -> bool:
     )
 
 
+def _module_file(dotted: str, paths: "set[str]") -> "str | None":
+    """Return the src file defining *dotted* (a module, or an object in one), or None.
+
+    The longest dotted prefix that is a module or a package `__init__` in *paths* wins, so
+    `otto.host.docker_host.DockerHost` is `src/otto/host/docker_host.py`.
+    """
+    parts = dotted.split(".")
+    for end in range(len(parts), 0, -1):
+        stem = "src/" + "/".join(parts[:end])
+        for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
+            if candidate in paths:
+                return candidate
+    return None
+
+
+def api_rendered(read: Reader, rev: str, paths: "set[str]") -> "frozenset[str]":
+    """Return the src files whose docstrings the API reference renders at *rev*.
+
+    Every autodoc directive on a page under :data:`API_PAGES` names a module, or an object
+    in one; :func:`_module_file` maps it to its file among *paths*. Sphinx builds those
+    docstrings under ``-W`` (an unresolved role, a docstring parsed as a type), so a change
+    to one of these files is a docs change: :func:`api_reach` sends it to `make docs`.
+    """
+    pages = tuple(
+        sorted(p for p in paths if p.startswith(API_PAGES) and p.endswith((".rst", ".md")))
+    )
+    rendered = (_module_file(t, paths) for t in _autodoc_targets(read, rev, pages))
+    return frozenset(path for path in rendered if path is not None)
+
+
+@functools.lru_cache(maxsize=4)
+def _autodoc_targets(read: Reader, rev: str, pages: "tuple[str, ...]") -> "tuple[str, ...]":
+    """Return every autodoc target on *pages* at *rev*, read once per reader and revision.
+
+    The report classifies the commit and the tip at one revision with one reader; reading
+    the reference's pages (one `git show` each) is the cost, so the second column reuses it.
+    """
+    return tuple(t for page in pages for t in _AUTODOC.findall(read(rev, page) or ""))
+
+
+def api_reach(scope: Scope) -> bool:
+    """Report whether the diff changes a src file the API reference renders (`make docs`).
+
+    The one decision both columns read: the commit column adds `make docs` for it beside the
+    ``docs`` class, and the tip stamps `make docs` for it (:data:`DOCS_GOALS`).
+    """
+    return bool(scope.api_docs)
+
+
 def classify(
     changes: "list[Change]",
     read: Reader,
@@ -1549,6 +1614,8 @@ def classify(
         classes.discard(TESTS_LEAF)  # structural runs every leaf line and more
     if full_gate(classes, full_commit):
         quick.clear()
+    src = [c.path for c in changes if _is_src(c.path)]
+    rendered = api_rendered(read, head_rev, head_paths | set(src)) if src else frozenset()
     return Scope(
         sorted(classes),
         _outermost(quick),
@@ -1562,6 +1629,7 @@ def classify(
         sorted(unknown),
         full_commit,
         sorted(p for p, source in test_sources.items() if in_bed_half(p, source)),
+        sorted(p for p in src if p in rendered),
     )
 
 
@@ -1617,7 +1685,7 @@ def _commit_lines(scope: Scope) -> "list[str]":
             out.append("make lint-arch")
         if scope.guard_files or classes & {TESTS_STRUCTURAL, SRC_LEAF, SCRIPTS}:
             out.append("make quick-guards")
-    if DOCS in classes:
+    if DOCS in classes or api_reach(scope):
         out.append("make docs")
     if WEB in classes:
         # One goal per line, so `_dedupe` drops `make check-ts` beside a full gate.
@@ -1630,6 +1698,8 @@ def _tip_lines(scope: Scope) -> "list[str]":
     out: "list[str]" = [f"make {goal}" for goal in ALWAYS_GOALS] if scope.changed_paths else []
     if static_reach(scope):
         out += [f"make {goal}" for goal in STATIC_GOALS]
+    if api_reach(scope):
+        out += [f"make {goal}" for goal in DOCS_GOALS]
     if bed_reach(scope):
         out += TEST_SUITE_LANES
     out += scope.bed_lanes
@@ -1642,14 +1712,16 @@ def commands(scope: Scope, *, tip: bool, base: str, tip_rev: str = "HEAD") -> "l
 
     The tip: `make check-vocabulary` (:data:`ALWAYS_GOALS`) for any range that changes a
     path, then `make check-python` and `make collect-check` when :func:`static_reach` holds,
-    `make coverage-bed` when :func:`bed_reach` holds, the diff's bed lanes, and the special
-    rows' tip lines whose every goal is a bed goal. Nothing else runs locally at the tip:
-    the hostless matrix, docs and TypeScript are the pull request's CI.
+    `make docs` when :func:`api_reach` holds, `make coverage-bed` when :func:`bed_reach`
+    holds, the diff's bed lanes, and the special rows' tip lines whose every goal is a bed
+    goal. Nothing else runs locally at the tip: the hostless matrix, the docs build of any
+    other diff and TypeScript are the pull request's CI.
 
     Per commit (a working check, never a landing gate) — every range that changes a path
-    first runs :data:`ALWAYS_GOALS`; none: check-breaking only (+ the always goals); docs:
-    `make docs`; web: check-ts + test-ts; tests-leaf: quick over the surviving roots +
-    ruff + lint-arch (a family module runs quick-guards instead); tests-structural: the
+    first runs :data:`ALWAYS_GOALS`; none: check-breaking only (+ the always goals); docs,
+    or a src file the API reference renders (:func:`api_reach`): `make docs`; web: check-ts
+    + test-ts; tests-leaf: quick over the surviving roots + ruff + lint-arch (a family
+    module runs quick-guards instead); tests-structural: the
     same + quick-guards; src-leaf: quick (trees + riders) + ty + ruff + lint-arch +
     quick-guards; scripts: quick-guards + ty + ruff; workflow: quick over the surviving
     non-family readers, quick-guards for the family ones; escalate / full, or a `full_at_commit`

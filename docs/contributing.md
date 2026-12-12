@@ -575,12 +575,14 @@ each hostless lane also has [the changed-test repeat](#the-changed-test-repeat).
 local tip adds what CI cannot run, and the cheap static lanes beside it**:
 `make check-breaking` over the landing range; `make check-vocabulary` (the
 vocabulary guard, seconds long) for every diff; `make check-python` and `make
-collect-check` for any diff that touches Python; and the bed lanes the diff
+collect-check` for any diff that touches Python; `make docs` for a diff that
+changes a `src/otto/` file the API reference renders ([the docs
+lane](#the-tip-docs-lane) below); and the bed lanes the diff
 reaches, `make coverage-bed` (the bed half of `make coverage`'s selection) and
 the diff's own bed lanes ([the class table](#gate-class-table) below has every
-column). The hostless matrix, `make docs` and `make check-ts` are not local
-tip lanes: CI runs them before anything lands, and `make nox-hostless` stays
-for running the matrix by hand. A tip that reaches no bed lane costs about
+column). The hostless matrix, `make check-ts` and the docs build of every other
+diff are not local tip lanes: CI runs them before anything lands, and `make
+nox-hostless` stays for running the matrix by hand. A tip that reaches no bed lane costs about
 60 s, most of it `make check-python` (36 s on the dev VM with a warm cache,
 about 70 s cold).
 
@@ -813,10 +815,10 @@ check-vocabulary` first among its stamped lanes, at the tip and per commit (see
 | `web` | `web/src/` (not generated `*.gen.ts`) | `make check-ts`, `make test-ts` | `make check-breaking` |
 | `tests-leaf` | a test module whose tests and marks are unchanged (an added test is a leaf change unless it carries a mark), and the two measured matrices, over their reader modules | `make quick` over its package, ruff, `make lint-arch`; a module whose every test carries `interpreter_agnostic` runs `make quick-guards` instead of `make quick` | `make check-breaking`, `make check-python`, `make collect-check`, and `make coverage-bed` when a changed module is in the bed half (`BED_REACH`) |
 | `tests-structural` | a test module that removes or renames a test, adds a marked one, or changes a mark (its arguments too) | the leaf lines plus `make quick-guards` | as `tests-leaf` |
-| `src-leaf` | one or two `src/otto/` packages | `make quick` over the package's unit and bed trees plus the tree-wide guards, ty, ruff, `make lint-arch`, `make quick-guards` | `make check-breaking` and the static lanes, `make coverage-bed`, the package's bed lane |
+| `src-leaf` | one or two `src/otto/` packages | `make quick` over the package's unit and bed trees plus the tree-wide guards, ty, ruff, `make lint-arch`, `make quick-guards`, and `make docs` for a file the API reference renders | `make check-breaking` and the static lanes, `make docs` for a file the API reference renders, `make coverage-bed`, the package's bed lane |
 | `scripts` | `scripts/` | `make quick-guards`, ty, ruff | `make check-breaking` and the static lanes, and `make coverage-bed` when a changed script is one the bed half runs on (`BED_SCRIPTS`) |
 | `workflow` | every `.github/workflows/` file except `ci.yml`, each a row in `WORKFLOW_ROWS` (a new workflow needs one) | `make quick` over the test modules that read the workflows, `make quick-guards` for those in the `interpreter_agnostic` family | `make check-breaking` |
-| `escalate` | a conftest, `tests/_fixtures/`, the registry, a package `__init__`, a build file (`Makefile`, `noxfile.py`, `pyproject.toml`, CI's `ci.yml`, which decides what a pull request runs), three or more packages | the full gate, the bed lanes, plus `make quick-guards` (a build file or a `workflow` path in the diff) | `make check-breaking` and the static lanes, `make coverage-bed` and the bed lanes |
+| `escalate` | a conftest, `tests/_fixtures/`, the registry, a package `__init__`, a build file (`Makefile`, `noxfile.py`, `pyproject.toml`, CI's `ci.yml`, which decides what a pull request runs), three or more packages | the full gate, the bed lanes, plus `make quick-guards` (a build file or a `workflow` path in the diff) | `make check-breaking` and the static lanes, `make docs` for a `src/otto/` file the API reference renders, `make coverage-bed` and the bed lanes |
 | `full` | any path with no row | the full gate | as `escalate` |
 
 (the-always-lane)=
@@ -839,6 +841,24 @@ pull request's range. Every other tip lane is a function of the tree and is
 stamped. A tip whose diff touches `src/` or a docs capture input (the
 example captures and the two capture scripts) also runs `make
 docs-captures-check`, a bed lane.
+
+(the-tip-docs-lane)=
+
+The docs lane is `make docs`, for a diff that changes a `src/otto/` file the
+API reference renders, whatever the file's class (`api_reach()` in
+`scripts/gate_scope.py`). Sphinx's autodoc builds those docstrings under `-W`:
+a role into a module with no API page, or a module constant's docstring read
+as a type, fails the build although the diff touched no page. The oracle reads
+the reference itself to decide: every autodoc directive (`automodule`,
+`autoclass`, `autofunction` and the rest) on a page under `docs/api/` names a
+module or an object in one, and the file that defines it is rendered
+(`api_rendered()`; a test keeps every directive under `docs/api/`). One
+decision serves both columns: the commit column adds `make docs` beside the
+`docs` class's, and the tip runs it after the static lanes and before any bed
+lane, stamped and hostless; it costs about six minutes on the dev box, against
+a re-gate when CI's `docs` job finds the failure instead. A file no page renders, such as a module with no
+API page, adds no docs lane, and neither does a `docs`-class diff at the tip:
+the pull request's CI builds those.
 
 **`BED_REACH`** (`bed_reach()` in `scripts/gate_scope.py`) decides whether
 the tip runs `make coverage-bed`. It holds
@@ -1087,7 +1107,8 @@ the first. A lock on `otto-gate-stamps/.lock` keeps two runs from
 interleaving their writes, and the pre-push check holds it shared while it
 reads, so it judges one state of the store and never sees a write half done.
 The always lane (`make check-vocabulary`), the static lanes (`make
-check-python`, `make collect-check`) and the bed lanes are stamped. It skips the one **live** lane, `make check-breaking`: it depends
+check-python`, `make collect-check`), the docs lane (`make docs`) and the bed
+lanes are stamped. It skips the one **live** lane, `make check-breaking`: it depends
 on the pushed range and the push runs it (`.githooks/pre-push`), so a stamp
 for it would certify the wrong thing. `make coverage-bed` is the suite lane of
 every `BED_REACH` tip, a pass/fail lane that leaves no coverage stamp; `make
