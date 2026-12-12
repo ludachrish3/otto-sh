@@ -32,6 +32,24 @@ Each named session maintains its own working directory, environment
 variables, and shell state — independent of the default session and all
 other named sessions.
 
+### The session's host
+
+A session knows the host it was opened on:
+{attr}`~otto.host.session.HostSession.host` is that host itself, so code
+handed only a session can reach the host's own methods or close it.
+
+```{doctest}
+>>> async def session_host():
+...     async with host.open_session("worker") as s:
+...         return s.host is host
+>>> run(session_host())
+True
+```
+
+A dry run's session answers it too, and so does the session a session-setup
+hook is handed. A session keeps its host alive for as long as the session is
+held.
+
 (session-terminal)=
 
 ### Does the application see a terminal?

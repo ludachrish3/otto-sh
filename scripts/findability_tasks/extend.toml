@@ -38,6 +38,12 @@ answers = ["extend/sessions"]
 source = "a task for #1539: async with host.open_session(...)"
 
 [[task]]
+id = "session-to-its-host"
+ask = "A helper in my test library is handed only a shell session object, not the device. How does it get back to the device the session is on, to call the device's own methods?"
+answers = ["extend/sessions"]
+source = "a task for #1941: HostSession.host"
+
+[[task]]
 id = "session-already-open"
 ask = "My second test fails because the extra shell session it opens on the device is \"already open\". The first test opened one with the same name. What is wrong, and how do I fix it?"
 answers = ["extend/sessions"]
