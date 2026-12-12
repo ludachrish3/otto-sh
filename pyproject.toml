@@ -411,7 +411,12 @@ log_cli_date_format = "%Y-%m-%d %H:%M:%S.%f"
 # and coverage's reporting step copies all of it into memory once per report call, which
 # ran the release's coverage lane out of memory (#1422). Pinned by
 # tests/unit/test_coverage_floors.py.
-addopts = "-p no:tach --cov=otto --cov-report term-missing -n auto --dist loadgroup"
+# `--max-worker-restart=0`: a run that loses an xdist worker ends there, red, with the test
+# the worker died in failed by name. xdist's default starts a replacement, and under
+# `--dist loadgroup` its scheduler then hands live workers units that already finished: they
+# are sent no test, never report again, and the run hangs at 99 % (or dies of an INTERNALERROR
+# that names no test). Pinned by tests/unit/test_lost_worker_ends_the_run.py.
+addopts = "-p no:tach --cov=otto --cov-report term-missing -n auto --dist loadgroup --max-worker-restart=0"
 doctest_optionflags = ["NORMALIZE_WHITESPACE", "ELLIPSIS"]
 asyncio_default_fixture_loop_scope = "function"
 asyncio_mode = "strict"

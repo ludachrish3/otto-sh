@@ -1415,6 +1415,18 @@ that `make coverage` run as overridden, so the run is not stamped, and
 `make gate-tip` refuses it outright. The caps are separate from pytest-timeout's
 per-test limit (`timeout` in `pyproject.toml`).
 
+A run that loses a worker process ends there, and it is red. When a worker
+dies (a segmentation fault, a kill from outside, an `os._exit` in a test),
+pytest fails the test that worker was in, with `worker 'gw3' crashed while
+running '<test>'`, runs nothing more, and exits non-zero. `addopts` carries
+`--max-worker-restart=0` for this. Without it pytest starts a replacement
+worker, and under `--dist loadgroup` the run then stops making progress at
+99 % until a lane cap or a person ends it
+(`tests/unit/test_lost_worker_ends_the_run.py`). A dead worker is never a
+reason to run the lane again: the named test is where to start looking, and
+`PYTHONFAULTHANDLER=1` with `ulimit -c unlimited` in the shell that runs the
+lane keeps the worker's last Python frames and its core file.
+
 (slower-machines)=
 
 ### On a slower machine
