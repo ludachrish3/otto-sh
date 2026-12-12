@@ -13,6 +13,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python

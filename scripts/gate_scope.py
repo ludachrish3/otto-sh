@@ -414,6 +414,7 @@ WORKFLOW_READERS = [
     "tests/unit/test_ci_color_env.py",
     "tests/unit/test_ci_gate_admission.py",
     "tests/unit/test_ci_playwright_container.py",
+    "tests/unit/test_ci_uv_version.py",
     "tests/unit/test_ci_web_gate.py",
     "tests/unit/test_declared_harness_bounds.py",
     "tests/unit/test_dependency_floor_lanes.py",
