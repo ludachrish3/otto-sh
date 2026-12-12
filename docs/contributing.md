@@ -255,8 +255,10 @@ package directory's mtime and moves another process's file-operation counts
 (#321/#343/#360/#361). That cache also lives outside the checkout, which is why
 `make clean` does not empty it.
 
-Every cache the test suite keeps is one named entry in
-`tests/_fixtures/suite_caches.py`, so each can be handled on its own:
+Every cache that lets a test run reuse what an earlier one computed is one
+named entry in `tests/_fixtures/suite_caches.py`, so each can be handled on
+its own (the BusyBox artifact cache holds downloaded, hash-verified inputs and
+keeps its own `OTTO_BUSYBOX_CACHE`):
 
 - `make test-cache-status` lists them: whether each is on, what it holds,
   where its state lives and how large it is. With `PYTHONPYCACHEPREFIX`
@@ -265,6 +267,8 @@ Every cache the test suite keeps is one named entry in
 - `OTTO_TEST_CACHE_OFF=<name>[,<name>]` (or `all`) runs without the named
   caches, for example `OTTO_TEST_CACHE_OFF=bytecode uv run pytest tests/unit`.
   A name that is not a cache stops the run, so a typo cannot leave a cache on.
+  A `PYTHONPYCACHEPREFIX` you set yourself still decides where bytecode goes,
+  with `bytecode` switched off as well: point it at an empty directory.
   The variable is a declared harness opt-in (`tests/_ambient_env.py`), so it
   reaches every xdist worker and every test.
 - `make test-cache-clear CACHE=<name>` (or `CACHE=all`) removes that cache's

@@ -190,11 +190,18 @@ _SWITCH_PROBE = "_TEST_SUITE_CACHE_SWITCH_PROBE"
 def test_probe_the_switch_reaches_this_process(copy):
     """Runs only inside the pin's inner session, on its xdist workers."""
     assert not sc.enabled("verb-menu")
-    assert sc.enabled("bytecode")
+    assert not sc.enabled("bytecode")
+    # What the session's conftest did with the switch, not what the registry would answer.
+    assert sys.pycache_prefix == os.environ["PYTHONPYCACHEPREFIX"]
+    assert Path(sys.pycache_prefix) != sc.bytecode_prefix(os.environ)
+    (Path(os.environ[_SWITCH_PROBE]) / f"{copy}-{os.getpid()}").write_text(sys.pycache_prefix)
 
 
-def test_the_switch_reaches_every_test_process_of_a_session():
+def test_the_switch_reaches_every_test_process_of_a_session(tmp_path):
     """End to end: the variable set in the shell is read as set inside tests, on xdist workers.
+
+    And the session's conftest acts on it: with ``bytecode`` off every process
+    compiles into one private directory, which is gone when the session ends.
 
     The root conftest strips undeclared ``OTTO_*`` variables at import, in the
     controller, before its workers start; while the switch was undeclared a
@@ -213,7 +220,11 @@ def test_the_switch_reaches_every_test_process_of_a_session():
             "-p",
             "no:cacheprovider",
         ],
-        env={**os.environ, _SWITCH_PROBE: "1", sc.OFF_VARIABLE: "verb-menu"},
+        env={
+            **{name: value for name, value in os.environ.items() if name != "PYTHONPYCACHEPREFIX"},
+            _SWITCH_PROBE: str(tmp_path),
+            sc.OFF_VARIABLE: "verb-menu,bytecode",
+        },
         cwd=str(CHECKOUT_ROOT),
         capture_output=True,
         text=True,
@@ -222,3 +233,20 @@ def test_the_switch_reaches_every_test_process_of_a_session():
     )
     assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
     assert "4 passed" in done.stdout, f"the probe did not run:\n{done.stdout}"
+    used = {Path(record.read_text()) for record in tmp_path.iterdir()}
+    assert len(used) == 1, f"the session's processes did not share one directory: {used}"
+    [private] = used
+    assert private.name.startswith("otto-pytest-pycache-off-")
+    assert not private.exists(), "the private directory outlived its session"
+
+
+def test_a_misspelt_switch_stops_a_run_whose_prefix_is_inherited():
+    """The inherited prefix decides the directory; it must not skip the check of the names."""
+    with pytest.raises(sc.UnknownCacheError):
+        sc.session_bytecode_prefix({"PYTHONPYCACHEPREFIX": "/chosen", sc.OFF_VARIABLE: "bytecod"})
+
+
+def test_a_name_that_is_no_cache_is_refused_beside_all():
+    with pytest.raises(sc.UnknownCacheError):
+        sc.switched_off({sc.OFF_VARIABLE: "all,bytecod"})
+    assert sc.switched_off({sc.OFF_VARIABLE: "all,bytecode"}) == list(sc.CACHES)

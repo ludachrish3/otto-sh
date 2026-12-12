@@ -14,6 +14,10 @@ its state lives and what a run does without it, so that each one can be
 * **inspected**: ``make test-cache-status`` prints each entry's state, size
   and location.
 
+The BusyBox artifact cache (``tests/_fixtures/busybox.py``) is not an entry:
+it holds downloaded, hash-verified inputs, not something a run computed, and
+keeps its own ``OTTO_BUSYBOX_CACHE``.
+
 A cache is added by adding its entry here and asking :func:`enabled` at the
 site that serves from it, never by a switch of its own.
 
@@ -124,11 +128,11 @@ class UnknownCacheError(ValueError):
 
 def _resolved(names: "Sequence[str]", where: str) -> "list[str]":
     """*names* as entry names, ``all`` expanded; an unknown one raises."""
-    if ALL in names:
-        return list(CACHES)
-    unknown = [name for name in names if name not in CACHES]
+    unknown = [name for name in names if name not in CACHES and name != ALL]
     if unknown:
         raise UnknownCacheError(unknown, where)
+    if ALL in names:
+        return list(CACHES)
     return list(dict.fromkeys(names))
 
 
@@ -159,15 +163,18 @@ def session_bytecode_prefix(
 
     A prefix already in the environment wins in either state: it is a caller's
     redirect, or the one this session's controller exported to its workers and
-    children. Otherwise the kept cache, or with ``bytecode`` switched off a
+    children (the two cannot be told apart, so a caller who sets one chooses
+    the directory, switch or no switch). Otherwise the kept cache, or with
+    ``bytecode`` switched off a
     new private directory, which the process that made it removes when the
     session ends.
     """
     environ = os.environ if environ is None else environ
+    off = switched_off(environ)  # first: a misspelt name stops the run in either case
     inherited = environ.get("PYTHONPYCACHEPREFIX")
     if inherited:
         return inherited, False
-    if enabled(BYTECODE.name, environ):
+    if BYTECODE.name not in off:
         return str(bytecode_prefix(environ)), False
     return tempfile.mkdtemp(prefix="otto-pytest-pycache-off-"), True
 

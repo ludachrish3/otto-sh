@@ -51,7 +51,7 @@ ROLES = (
     "root-credential-refused",
 )
 """What a kind of user is to the recipes, read from its facts (``_facts.kind_facts``) and
-the world, never from its name (:func:`role_of`)."""
+the world, never from its name (:meth:`ScenarioRoles.role_of`)."""
 
 VERBS = ("run", "exec")
 
