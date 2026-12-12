@@ -64,6 +64,7 @@ import pytest
 from _pytest.outcomes import Exit, Failed, Skipped, XFailed
 
 from otto.errors import OttoError
+from otto.suite._alarm import attempt_handler, expired_as_failure
 
 _logger = logging.getLogger(__name__)
 
@@ -139,8 +140,9 @@ def _attempt_alarm(item: pytest.Item) -> Generator[None, None, None]:
         yield
         return
 
-    def _on_alarm(signum: int, frame: object) -> None:  # noqa: ARG001 — signal handler signature
-        raise _AttemptTimeout(f"retried attempt exceeded the {timeout}s timeout")
+    _on_alarm = attempt_handler(
+        item, lambda: _AttemptTimeout(f"retried attempt exceeded the {timeout}s timeout")
+    )
 
     outer_remaining, outer_interval = signal.getitimer(signal.ITIMER_REAL)
     signal.setitimer(signal.ITIMER_REAL, 0)
@@ -207,7 +209,7 @@ def retry_hookwrapper(item: pytest.Item) -> Generator[None, Any, None]:
         for attempt in range(1, n):
             extra_attempts = attempt
             try:
-                with _attempt_alarm(item):
+                with _attempt_alarm(item), expired_as_failure(item):
                     item.runtest()
             except _AttemptTimeout as alarm:
                 timeout_exc = RetryAttemptTimeoutError(str(alarm))
