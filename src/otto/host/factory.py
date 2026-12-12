@@ -13,6 +13,7 @@ from .capability import (
     preference_selectors,
     select_option_defaults,
     select_preferences,
+    selector_label,
 )
 from .construction import (
     HostContext,
@@ -290,13 +291,17 @@ def reject_unresolved_reference(host_data: dict[str, Any]) -> None:
 
 
 def _check_preferences_shape(preferences: "dict[str, Any]") -> None:
-    """Refuse a preferences table whose values are not selector-keyed tables."""
+    """Refuse a preferences table whose values are not selector-keyed tables.
+
+    The selector is named as written (:func:`~otto.host.capability.selector_label`),
+    never as the key a repeat of it is merged under.
+    """
     for selector, entries in preferences.items():
         if not isinstance(entries, dict):
             raise ValueError(  # noqa: TRY004 — a configuration error, as every factory refusal
-                f"preferences[{selector!r}] must be a table of capability lists and option "
-                f"tables keyed by a host-id selector, e.g. {{'.*': {{'term': ['ssh']}}}}; got "
-                f"{type(entries).__name__}"
+                f"preferences[{selector_label(selector)!r}] must be a table of capability "
+                "lists and option tables keyed by a host-id selector, e.g. "
+                f"{{'.*': {{'term': ['ssh']}}}}; got {type(entries).__name__}"
             )
 
 

@@ -14,7 +14,7 @@ Unix hosts manage kernel modules with three verbs:
 |--------|----------|
 | `await host.lsmod()` | List loaded module names (`Result` whose `value` is `list[str]`). |
 | `await host.load(file, name=None, params="", delete=False)` | Stage the `.ko` on the host and `insmod` it with *params* (`key=value` tokens) appended verbatim. The `.ko` stays where it was copied; `delete=True` removes it after the `insmod`. `name` defaults to the file stem. |
-| `await host.unload(name)` | `rmmod` the module. Idempotent: unloading a module that is not resident succeeds. |
+| `await host.unload(name)` | `rmmod` the module. Idempotent: unloading a module that is not resident succeeds. Residency is read from `/proc/modules`: when that read fails, `unload` is an error and runs no `rmmod`. |
 
 `load` and `unload` elevate automatically — the `insmod`/`rmmod` runs under
 `sudo` unless the session is already root (see [`current_user`](privilege.md#inspecting-the-effective-user-current_user)).

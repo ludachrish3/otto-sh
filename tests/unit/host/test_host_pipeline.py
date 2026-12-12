@@ -54,6 +54,17 @@ def test_flat_preferences_are_refused_with_the_table_shape():
         )
 
 
+def test_a_malformed_repeated_selector_is_named_as_written():
+    """A later project's repeat of a selector is keyed apart internally; the refusal says '.*'."""
+    from otto.host.capability import merge_preference_tables
+
+    merged = merge_preference_tables([{".*": {"term": ["ssh"]}}, {".*": {"term": ["ssh"]}}])
+    [repeat] = [key for key in merged if key != ".*"]
+    merged[repeat] = ["telnet"]  # type: ignore[assignment]  # the malformed later block
+    with pytest.raises(ValueError, match=r"^preferences\['\.\*'\] must be a table"):
+        create_host_from_dict(dict(_UNIX), preferences=merged, element=Element(name="e"))
+
+
 def test_check_in_failure_surfaces_on_all_three_routes():
     class Picky(UnixHostSpec):
         def check_in(self, ctx):
