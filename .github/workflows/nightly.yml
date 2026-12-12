@@ -92,6 +92,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python ${{ matrix.python-version }}
@@ -138,6 +139,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python ${{ matrix.python-version }}
@@ -241,6 +243,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python 3.10
@@ -293,6 +296,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python 3.10
@@ -332,6 +336,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version-file: uv.lock
       - id: lock
         run: uv run --no-project --with tomli python scripts/playwright_version.py uv.lock
 
@@ -369,6 +375,7 @@ jobs:
           node-version-file: .nvmrc
       - uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
       - run: uv python install 3.10
       # The image ships git and the browsers (PLAYWRIGHT_BROWSERS_PATH) but
@@ -433,6 +440,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python 3.10
@@ -470,6 +478,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python 3.10
@@ -535,6 +544,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python 3.10
@@ -649,6 +659,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python 3.10
@@ -750,6 +761,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python ${{ env.CANARY_PYTHON }}
@@ -907,6 +919,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python 3.10
@@ -964,6 +977,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python 3.10
@@ -1021,6 +1035,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python 3.10
@@ -1054,6 +1069,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python ${{ matrix.python }}

@@ -52,6 +52,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       - name: Set up Python
@@ -106,6 +107,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@v10.4.2
         with:
+          version-file: uv.lock
           enable-cache: true
 
       # graphviz `dot` renders the architecture-docs diagrams; ubuntu-latest
