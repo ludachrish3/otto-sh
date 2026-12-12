@@ -110,7 +110,7 @@ lab to match, or widen `lab_patterns` in `[project]` (regexes, whole-name match)
 
 ### 5. Probe and pin
 
-<!-- skill:derived docs/configuration/lab/probing-hosts.md#the-step sha=1b63ad149eca -->
+<!-- skill:derived docs/configuration/lab/probing-hosts.md#the-step sha=79843c906ca0 -->
 Once the host answers, `otto --lab bench host devbox probe` prints each capability
 it measured, then a pin to paste: JSON members such as `"command_frame": "bash"` and
 `"userland_options": {...}`. Paste them into that host's entry in the lab file, then
@@ -120,15 +120,12 @@ the probe did not settle, and never fill a value in by hand. `local`, embedded a
 container hosts need no pin.
 <!-- skill:end-derived -->
 
-**Mistake: reading a probe that could not connect as a result.** `probe` exits 0
-either way. It connected when its term protocol's row (`ssh` by default) in the
-protocols table reads `supported`, detail `login '<user>': session opened` (the
-table may wrap it over two lines), and the values read `probed`. If it could not,
-every value reads `assumed`, it says `Nothing settled, so there is nothing to pin`,
-and that row says why:
+**A probe that could not connect fails.** When otto opens no session on the host,
+`probe` prints no report: one error line names the host, the term and port it
+tried, and why, and the exit status is non-zero:
 
 <!-- skill:fact probe-failure -->
-<!-- skill:capture skills-probe-unreachable lines=37-40 -->
+<!-- skill:capture skills-probe-unreachable lines=3-3 -->
 
 Fix `ip`, `ssh_options.port`, `creds` or `hop`, and probe again.
 

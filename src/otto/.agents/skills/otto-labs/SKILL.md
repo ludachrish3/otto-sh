@@ -228,16 +228,12 @@ needs the host's userland probes it again. A partial pin is normal: leave out wh
 the probe did not settle, and never fill a value in by hand. `local`, embedded and
 container hosts need no pin.
 
-**Mistake: reading a probe that could not connect as a result.** `probe` exits 0
-either way. It connected when its term protocol's row (`ssh` by default) in the
-protocols table reads `supported`, detail `login '<user>': session opened` (the
-table may wrap it over two lines), and the values read `probed`. If it could not,
-every value reads `assumed`, it says `Nothing settled, so there is nothing to pin`,
-and that row says why:
+**A probe that could not connect fails.** When otto opens no session on the host,
+`probe` prints no report: one error line names the host, the term and port it
+tried, and why, and the exit status is non-zero:
 
 ```text
-│ protocol │ kind     │ port │ state      │ tier    │ vantage     │ detail                         │
-│ ssh      │ term     │ 9    │ closed     │ login   │ controller  │ connection refused             │
+devbox: probe opened no session: ssh on port 9: connection refused
 ```
 
 Fix `ip`, `ssh_options.port`, `creds` or `hop`, and probe again.

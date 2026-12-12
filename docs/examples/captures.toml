@@ -2003,7 +2003,8 @@ expect_exit = 1
 argv = ["env", "OTTOPATH={tmp}/skills-unknown-key", "{otto}", "--list-labs"]
 
 # A probe that cannot connect (otto-labs): a host on 127.0.0.1 whose every
-# port is 9, which nothing serves, so each dial is refused at once.
+# port is 9, which nothing serves, so each dial is refused at once. It opens
+# no session, so it fails (#1742).
 [[capture]]
 id = "skills-probe-unreachable-copy"
 labless = true
@@ -2023,4 +2024,5 @@ argv = ["{python}", "-c", "import sys; open(sys.argv[1], 'w').write(sys.argv[2])
 id = "skills-probe-unreachable"
 labless = true
 project = "agent-skills"
+expect_exit = 2
 argv = ["env", "OTTOPATH={tmp}/skills-probe", "{otto}", "--lab", "bench", "host", "devbox", "probe"]

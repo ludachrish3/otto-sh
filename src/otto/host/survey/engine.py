@@ -193,6 +193,12 @@ class Survey:
 
     ``None`` where no shell session opened. A section of its own, never a
     verdict: it is not a protocol."""
+    own_session_failure: "str | None" = None
+    """Why the host's own session did not open: its term, port and the login row's detail.
+
+    ``None`` where it opened, and on a family with no session of its own to
+    open. ``otto host <id> probe`` fails on it (#1742): with no session,
+    nothing it printed was measured."""
 
 
 class _Deadline:
@@ -207,6 +213,15 @@ class _Deadline:
     @property
     def spent(self) -> bool:
         return self.remaining() <= 0.0
+
+
+def _own_session_failure(rows: "list[ProtocolVerdict]", term: str) -> str:
+    """Word the own *term*'s login row as the reason its session did not open."""
+    row = next((v for v in rows if v.protocol == term and v.tier == "login"), None)
+    if row is None:
+        return f"{term}: no session opened"
+    where = f"{row.protocol} on port {row.port}" if row.port else row.protocol
+    return f"{where}: {row.detail}"
 
 
 def _verdict(c: Candidate, state: State, tier: Tier, vantage: str, detail: str) -> ProtocolVerdict:
@@ -862,6 +877,7 @@ class _UnixSurvey:
         else:
             # Spec 7 step 2: no own session, no inventory -- it would run over
             # the session that just failed to open.
+            self.survey.own_session_failure = _own_session_failure(self.rows, self.host.term)
             self.no_session_rows()
         await self.snmp_tier()
         await self.extra_dials()
@@ -1624,6 +1640,8 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
         rows.append(_verdict(telnet_c, "timeout", "login", vantage, _BUDGET_SPENT))
     else:
         rows.append(_verdict(telnet_c, outcome.state, "login", vantage, outcome.detail))
+    if outcome is None or outcome.state != "supported":
+        survey.own_session_failure = _own_session_failure(rows, telnet_c.protocol)
     for c in cands:
         if c.protocol == "console":
             state = outcome.state if outcome is not None else "timeout"
