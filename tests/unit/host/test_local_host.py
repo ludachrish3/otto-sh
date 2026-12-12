@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pytest
 from pydantic import SecretStr
 
+from otto.host import login_proxy
 from otto.host.host import (
     SuppressCommandOutput,
     _HostFilter,
@@ -312,6 +313,22 @@ def stand_in_elevation(fake_sudo_on_path, monkeypatch):
     return Path(fake_sudo_on_path["FAKE_SUDO_DIR"])
 
 
+@pytest.fixture
+def unprompted_switch(stand_in_elevation, monkeypatch):
+    """The stand-in elevation, for a test whose only elevation is ``su - USER``.
+
+    The stand-in ``su - USER`` asks nothing, and a switch that asks nothing
+    costs the whole watch for its prompt (``login_proxy._PROMPT_WATCH``, five
+    seconds, by design): these tests sat it out once per switch, 35 s between
+    three of them (#1988). The watch is cut to nothing here because no prompt
+    can come, so nothing can be typed into one. A test that answers a prompt
+    takes ``stand_in_elevation`` and the shipped watch; the watch itself is
+    ``tests/unit/host/test_login_proxy.py``'s to prove.
+    """
+    monkeypatch.setattr(login_proxy, "_PROMPT_WATCH", 0.0)
+    return stand_in_elevation
+
+
 def _password_reads(state: Path) -> int:
     reads = state / "reads"
     return len(reads.read_text().splitlines()) if reads.exists() else 0
@@ -361,7 +378,7 @@ async def test_exec_sudo_without_a_credential_fails_as_sudo_fails_within_the_tim
 
 
 @pytest.mark.asyncio
-async def test_run_and_exec_with_user_run_as_that_user(stand_in_elevation):
+async def test_run_and_exec_with_user_run_as_that_user(unprompted_switch):
     host = LocalHost()
     try:
         ran = (await host.run("id -un", timeout=10, user=_OTHER)).only
@@ -374,7 +391,7 @@ async def test_run_and_exec_with_user_run_as_that_user(stand_in_elevation):
 
 
 @pytest.mark.asyncio
-async def test_exec_inside_as_user_runs_as_the_switched_user(stand_in_elevation):
+async def test_exec_inside_as_user_runs_as_the_switched_user(unprompted_switch):
     host = LocalHost()
     try:
         async with host.as_user(user=_OTHER):
@@ -1077,7 +1094,7 @@ async def test_overlapping_global_suppressions_leave_command_output_on():
 
 @pytest.mark.asyncio
 async def test_a_login_name_in_the_environment_never_stands_for_the_shells_user(
-    stand_in_elevation, monkeypatch
+    unprompted_switch, monkeypatch
 ):
     """``LOGNAME``/``USER`` name the second user: ``exec(user=)`` and ``as_user()`` still switch."""
     monkeypatch.setenv("LOGNAME", _OTHER)

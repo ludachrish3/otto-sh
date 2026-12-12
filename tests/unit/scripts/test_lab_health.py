@@ -37,6 +37,7 @@ from scripts.lab_health import (
     _load_hosts,
     _print_report,
 )
+from tests._fixtures._static_server import serving_thread
 from tests._fixtures.loopback_servers import closed_port
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -863,7 +864,7 @@ class _Console(socketserver.BaseRequestHandler):
 def _serve(reply: bytes, close_at_once: bool = False):
     handler = type("H", (_Console,), {"reply": reply, "close_at_once": close_at_once})
     srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    serving_thread(srv).start()
     return srv
 
 
@@ -941,7 +942,7 @@ def test_console_probe_reset_ends_a_shell():
                 )
 
     srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _Shell)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    serving_thread(srv).start()
     try:
         assert _probe(srv.server_address[1], "reset").splitlines()[-1] == "RESET-OK"
     finally:
@@ -1436,7 +1437,7 @@ def test_a_console_that_hangs_up_on_the_nudge_is_busy_not_silent():
                 return
 
     srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _HangUpOnEnter)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    serving_thread(srv).start()
     try:
         assert _probe(srv.server_address[1]) == "BUSY"
     finally:
