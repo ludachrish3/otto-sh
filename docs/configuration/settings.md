@@ -331,10 +331,12 @@ fails validation, naming the file and pointing here.
 
 One file sits outside every project root: `~/.otto/settings.toml`, otto's
 **user-level** settings.  It holds what is true of the person and the machine
-rather than of a project — today that is `[inventory]`, `[creds]`,
-`[[inventories]]`, `[[lab.sources]]` and `[cache]`:
+rather than of a project — today that is `concurrency`, `[inventory]`,
+`[creds]`, `[[inventories]]`, `[[lab.sources]]` and `[cache]`:
 
 ```toml
+concurrency = false   # default true; false takes independent steps one at a time
+
 [inventory]
 backend = "json"
 path = "~/lab/inventory.json"
@@ -374,6 +376,12 @@ here and when in a project is on {ref}`choosing-where-a-lab-source-lives`.
 same rules, except one: the user file's `[creds]` beside named entries is
 not refused: it stays the creds store for `default`, as today.  See
 {ref}`named-inventories`.
+
+`concurrency` is a top-level key, written above the first table. `false`
+makes every run of yours on this machine take its independent steps one at a
+time, as `otto --no-concurrency` does; `OTTO_CONCURRENCY` and the flag both
+win over it. What that covers is on
+[Running without concurrency](../cli/concurrency.md).
 
 `[cache]` takes one key, `enabled`, and is otto's own rather than a
 backend's. What turning it off covers and how to flip it is on

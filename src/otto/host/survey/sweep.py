@@ -69,6 +69,17 @@ def parse_scan_ports(text: str | None) -> list[int]:
     return list(seen)
 
 
+def sweep_time_bound(port_count: int, *, dial_timeout: float) -> float:
+    """Return the longest a sweep of *port_count* ports can take, in seconds.
+
+    A dial waits up to *dial_timeout* for the connect and then up to
+    *dial_timeout* for the banner. The bound is for the dials run one after
+    another, which is how a run with concurrency off takes them; with dials
+    in flight together the sweep only finishes sooner.
+    """
+    return 2 * dial_timeout * port_count
+
+
 def sweep_port_set(
     declared: list[int], defaults: list[int], alternates: list[int], extra: list[int]
 ) -> list[int]:
@@ -86,7 +97,10 @@ async def sweep_ports(
     *,
     concurrency: int,
 ) -> list[SweepRow]:
-    """Dial every port with at most *concurrency* in flight; rows in *ports* order."""
+    """Dial every port with at most *concurrency* in flight; rows in *ports* order.
+
+    One port at a time when the run has concurrency off (``otto.fan_out``).
+    """
     if concurrency < 1:
         msg = "concurrency must be at least 1"
         raise ValueError(msg)
@@ -100,4 +114,6 @@ async def sweep_ports(
                 outcome = DialOutcome(state="not-checkable", detail=f"{type(exc).__name__}: {exc}")
         return SweepRow(port=port, outcome=outcome)
 
-    return list(await asyncio.gather(*(one(p) for p in ports)))
+    from ...fan_out import fan_out  # at the call: only a run that fans out loads it
+
+    return await fan_out(one(p) for p in ports)

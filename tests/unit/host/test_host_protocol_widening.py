@@ -67,6 +67,6 @@ def test_concurrent_is_the_trailing_keyword_on_the_protocol_and_every_family(ver
 
     for cls in (Host, BaseHost, UnixHost, LocalHost, DockerContainerHost, EmbeddedHost):
         names = _keyword_names(getattr(cls, verb))
-        assert names[-1] == "concurrent", f"{cls.__name__}.{verb}: {names}"
+        assert names[-1] == "concurrency", f"{cls.__name__}.{verb}: {names}"
         assert names[-2] == "recursive", f"{cls.__name__}.{verb}: {names}"
         assert names[:-1] == _keyword_names(getattr(Host, verb))[:-1], cls.__name__

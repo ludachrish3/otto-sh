@@ -64,7 +64,7 @@ networked hosts.
 like the working directory and environment variables are preserved between
 calls).  `exec` runs each call independently of the persistent shell and
 of other concurrent `exec` calls, making it safe to fan out via
-`asyncio.gather()`.
+`otto.gather()`.
 
 (overview-local-host)=
 Every lab automatically contains a built-in `local` host — a

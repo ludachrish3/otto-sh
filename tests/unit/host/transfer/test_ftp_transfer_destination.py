@@ -289,7 +289,7 @@ async def test_a_get_into_a_missing_directory_sends_no_retr_and_does_not_desync(
     client = _FsFtpClient()
 
     result = await _backend(client).run_get(
-        files, dest_dir, progress_factory=factory, concurrent=False
+        files, dest_dir, progress_factory=factory, concurrency=False
     )
 
     for f in files:
@@ -337,7 +337,7 @@ async def test_a_refused_get_names_the_source_path_once(
     factory, _ = _progress(show_progress)
 
     result = await _backend(_FsFtpClient()).run_get(
-        [tree, absent], dest_dir, progress_factory=factory, concurrent=False
+        [tree, absent], dest_dir, progress_factory=factory, concurrency=False
     )
 
     for src in (tree, absent):
@@ -393,7 +393,7 @@ async def test_a_refused_upload_is_its_own_error_and_the_next_file_still_lands(
 
     client = _FsFtpClient(refuse_upload_of="a.bin")
     result = await _backend(client).run_put(
-        [first, second], dest_dir, progress_factory=factory, concurrent=False
+        [first, second], dest_dir, progress_factory=factory, concurrency=False
     )
 
     assert result[first].status is Status.Error
@@ -410,7 +410,7 @@ def test_ftp_transfer_is_one_file_at_a_time() -> None:
     down is that a future override fails HERE, beside the promise. The
     families table in ``docs/api/host/transfer.rst`` and both
     ``Host.put``/``Host.get`` docstrings name this backend as one that runs
-    one file at a time whatever ``concurrent`` says, and nothing else checks
+    one file at a time whatever ``concurrency`` says, and nothing else checks
     that claim against the class.
     """
     assert _backend(_FsFtpClient()).concurrency_limit == 1
@@ -431,7 +431,7 @@ async def test_a_put_of_a_missing_source_never_reaches_the_server(
     client = _FsFtpClient()
 
     result = await _backend(client).run_put(
-        [missing, good], dest_dir, progress_factory=factory, concurrent=False
+        [missing, good], dest_dir, progress_factory=factory, concurrency=False
     )
 
     assert result[missing].status is Status.Error, result[missing].msg
@@ -459,7 +459,7 @@ async def test_a_get_onto_an_existing_directory_sends_no_retr_and_does_not_desyn
     client = _FsFtpClient()
 
     result = await _backend(client).run_get(
-        files, dest_dir, progress_factory=factory, concurrent=False
+        files, dest_dir, progress_factory=factory, concurrency=False
     )
 
     assert result[files[0]].status is Status.Error, result[files[0]].msg

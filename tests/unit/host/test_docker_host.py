@@ -2341,9 +2341,9 @@ async def test_put_forwards_concurrent_to_the_staging_leg(tmp_path):
     f = tmp_path / "payload.bin"
     f.write_bytes(b"data")
 
-    await h.put([f], Path("/dest"), concurrent=False)
+    await h.put([f], Path("/dest"), concurrency=False)
 
-    assert parent.put.await_args.kwargs["concurrent"] is False
+    assert parent.put.await_args.kwargs["concurrency"] is False
 
 
 @pytest.mark.asyncio
@@ -2505,9 +2505,9 @@ async def test_get_forwards_concurrent_to_the_staging_leg(tmp_path):
     parent = _mock_parent()
     h = _make_container(parent=parent)
 
-    await h.get([Path("/remote/one.bin")], tmp_path, concurrent=False)
+    await h.get([Path("/remote/one.bin")], tmp_path, concurrency=False)
 
-    assert parent.get.await_args.kwargs["concurrent"] is False
+    assert parent.get.await_args.kwargs["concurrency"] is False
 
 
 # ---------------------------------------------------------------------------

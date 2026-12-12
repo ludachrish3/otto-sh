@@ -103,7 +103,7 @@ streams.
 {meth}`~otto.host.host.Host.exec` also runs on a shell session. On most
 hosts it is not `run`'s: each call borrows a session of its own (below), so
 it is independent of the persistent session *and* of other concurrent
-`exec` calls, which is what makes `asyncio.gather()` fan-out safe. A
+`exec` calls, which is what makes an `otto.gather()` fan-out safe. A
 console and an embedded host have one session for both. Which session each
 family's `exec` takes, and whether it has a terminal, is {ref}`exec-session`. On ssh the pooled shell is the user's
 login shell, so the login profile has been read; on the local host it is

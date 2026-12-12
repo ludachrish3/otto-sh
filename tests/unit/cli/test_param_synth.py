@@ -387,7 +387,7 @@ def test_opt_short_on_bool_keeps_the_auto_generated_negative():
 
 
 def test_a_default_true_bool_option_renders_with_its_off_switch():
-    """``--concurrent/--no-concurrent``: the off switch is the whole point of a default-True flag.
+    """``--fan-out/--no-fan-out``: the off switch is the whole point of a default-True flag.
 
     A default-``False`` flag is turned ON by naming it; a default-``True``
     one can only be turned OFF through the negative, so a synthesizer that
@@ -395,14 +395,51 @@ def test_a_default_true_bool_option_renders_with_its_off_switch():
     with no way to say no at all.
     """
 
-    async def verb(self, *, concurrent: Annotated[bool, Opt(help="Fan out.")] = True):
-        return concurrent
+    async def verb(self, *, fan_out: Annotated[bool, Opt(help="Fan out.")] = True):
+        return fan_out
 
     binding = build_cli_binding(verb)
-    param = next(p for p in binding.params if p.name == "concurrent")
+    param = next(p for p in binding.params if p.name == "fan_out")
     click_param = _built_param(param)
-    assert "--concurrent" in click_param.opts
-    assert "--no-concurrent" in click_param.secondary_opts
+    assert "--fan-out" in click_param.opts
+    assert "--no-fan-out" in click_param.secondary_opts
+
+
+def test_an_optional_bool_option_with_a_named_pair_parses_to_true_false_or_none():
+    """``put``/``get``'s ``concurrency``: a named on/off pair whose absence is ``None``.
+
+    ``None`` is what lets the transfer follow the run's own
+    ``--concurrency/--no-concurrency``; a default of ``True`` here would
+    override it on every transfer.
+    """
+    from typer.testing import CliRunner
+
+    async def verb(
+        self,
+        *,
+        concurrency: Annotated[
+            bool | None, Opt(name="--concurrency/--no-concurrency", help="Fan out.")
+        ] = None,
+    ):
+        return concurrency
+
+    binding = build_cli_binding(verb)
+    param = next(p for p in binding.params if p.name == "concurrency")
+    click_param = _built_param(param)
+    assert click_param.opts == ["--concurrency"]
+    assert click_param.secondary_opts == ["--no-concurrency"]
+
+    seen: list[object] = []
+    app = typer.Typer()
+
+    def command(**kwargs: object) -> None:
+        seen.append(kwargs["concurrency"])
+
+    command.__signature__ = inspect.Signature([param])  # ty: ignore[unresolved-attribute]
+    app.command()(command)
+    for args in ([], ["--concurrency"], ["--no-concurrency"]):
+        assert CliRunner().invoke(app, args).exit_code == 0
+    assert seen == [None, True, False]
 
 
 def test_opt_short_with_explicit_name_keeps_both():

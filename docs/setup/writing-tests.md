@@ -210,6 +210,24 @@ each failure, see the
 {doc}`selecting-hosts` covers narrowing and grouping the {term}`fleet`.
 {doc}`host-scopes` covers how widely one connection is shared.
 
+To check the hosts at once, await the calls through `otto.gather` rather
+than `asyncio.gather`:
+
+```python
+import otto
+from otto.lab import all_hosts
+
+
+async def test_routers_answer_at_once() -> None:
+    routers = list(all_hosts(filter=lambda h: h.id.startswith("router")))
+    answers = await otto.gather(*(host.exec("echo ok") for host in routers))
+    assert [answer.output for answer in answers] == ["ok"] * len(routers)
+```
+
+It takes and returns what `asyncio.gather` does, and it follows the run: under
+`otto --no-concurrency test ...` the hosts are taken one after another, which
+makes a failing test's log read top to bottom ({doc}`../cli/concurrency`).
+
 ## Setup and teardown as fixtures
 
 Setup and teardown are pytest fixtures ({external+pytest:doc}`how-to/fixtures`):

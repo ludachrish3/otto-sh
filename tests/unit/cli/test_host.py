@@ -195,23 +195,29 @@ class TestHostHelp:
         assert "get" in result.output
 
     @pytest.mark.parametrize("verb", ["put", "get"])
-    def test_the_real_transfer_verbs_offer_the_concurrency_flag(self, verb: str):
-        """``otto host <id> put|get --help`` shows ``--concurrent/--no-concurrent``.
+    def test_the_real_transfer_verbs_take_no_concurrency_flag(self, verb: str):
+        """``otto host <id> put|get --help`` offers no concurrency flag of its own.
 
-        The synthesis mechanism is pinned in ``test_param_synth``; this is the
-        claim a reader of the docs actually checks -- that the flag reaches the
-        REAL verb, on both halves of the transfer pair, with its off switch
-        beside it.
+        The run-wide ``otto --concurrency/--no-concurrency`` is the only
+        switch on the command line; a second one on the verb was a second
+        place deciding the same thing.
         """
         with patch("otto.fleet.get_host", return_value=_make_host()):
             result = runner.invoke(host_app, ["router1", verb, "--help"])
 
         assert result.exit_code == 0, result.output
-        # Rich wraps the options table, so compare on collapsed whitespace
-        # rather than the rendered column positions.
         flat = " ".join(result.output.split())
-        assert "--concurrent --no-concurrent" in flat
-        assert "[default: concurrent]" in flat
+        assert "--concurrency" not in flat
+        assert "--no-concurrency" not in flat
+        assert "--concurrent" not in flat
+
+    @pytest.mark.parametrize("verb", ["put", "get"])
+    def test_the_real_transfer_verbs_refuse_a_concurrency_flag(self, verb: str):
+        with patch("otto.fleet.get_host", return_value=_make_host()):
+            result = runner.invoke(host_app, ["router1", verb, "--no-concurrency", "a", "/tmp"])
+
+        assert result.exit_code != 0
+        assert "No such option" in result.output
 
     def test_host_id_only_no_subcommand_shows_help(self):
         """otto host router1 (no verb) should show help."""

@@ -16,7 +16,7 @@ These four rules break every job first. Check them before anything else.
    Fix: `export OTTOPATH=/abs/path/to/project` (the directory holding `.otto/`).
 
 <!-- skill:fact preamble-global-options -->
-<!-- skill:derived docs/cli/global-options.md#global-options sha=c256e67f463f -->
+<!-- skill:derived docs/cli/global-options.md#global-options sha=8875a04bf43d -->
 2. **Global options go before the verb**: `otto --lab bench -n run acme-disk`, never
    `otto run acme-disk --lab bench`. `--lab`/`-l` (or `OTTO_LAB`), `-n` (dry run) and
    `--log-level` belong to `otto` itself; the verb's own flags come after its name.

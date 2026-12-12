@@ -174,7 +174,10 @@ variables carry over to the next `run`, and a list of commands runs in order.
 Gathered `run` calls on one host take turns on that shell, each getting its own
 result, so they do not run at the same time. `await host.exec(cmd)` takes a session
 of its own with no shell state carried over, so independent commands can run at the
-same time through `asyncio.gather(host.exec("a"), host.exec("b"))`.
+same time through `otto.gather(host.exec("a"), host.exec("b"))`. Write `otto.gather`,
+not `asyncio.gather`: it takes the same arguments and follows the run, so
+`otto --no-concurrency` runs the calls one after another. `Results.gather(...)` does
+the same and returns one `Results` for the lot.
 
 `host.run(...)` returns `Results`, one entry per command: `.only` is the single
 entry (an error if more than one command ran), so `(await host.run("uname -r")).only.output`

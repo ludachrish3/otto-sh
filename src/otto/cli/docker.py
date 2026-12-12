@@ -644,14 +644,13 @@ async def _record_observed(
     Any failure is one DEBUG line: a hint that could not be refreshed never
     changes a verb's output or exit.
     """
-    import asyncio
-
+    from ..fan_out import fan_out
     from ..host.host import is_dry_run
 
     if is_dry_run():
         return
-    await asyncio.gather(
-        *(_record_host(host_id, images=images, containers=containers) for host_id in host_ids)
+    await fan_out(
+        _record_host(host_id, images=images, containers=containers) for host_id in host_ids
     )
 
 

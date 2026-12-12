@@ -3,7 +3,7 @@
 *How-to guide.*
 
 Run commands with `asyncio`: in sequence with `run`, concurrently with `exec`
-and `asyncio.gather`, or across the lab with `run_on_all_hosts` and
+and `otto.gather`, or across the lab with `run_on_all_hosts` and
 `do_for_all_hosts`. To run several stateful command streams on one host at
 once, see {doc}`sessions`.
 
@@ -52,7 +52,7 @@ aggregate status plus individual per-command results:
 ['first', 'second']
 ```
 
-## Running commands concurrently with asyncio.gather
+## Running commands concurrently with otto.gather
 
 Use {meth}`~otto.host.host.Host.exec` to run commands at the same time.
 Each `exec` call runs on a pooled session no other call holds
@@ -62,11 +62,11 @@ Each `exec` call runs on a pooled session no other call holds
 after the other ({ref}`session-one-call-at-a-time`):
 
 ```{doctest}
->>> import asyncio
+>>> import otto
 >>> from otto.host import LocalHost
 >>> host = LocalHost()
 >>> async def concurrent_exec():
-...     results = await asyncio.gather(
+...     results = await otto.gather(
 ...         host.exec("echo one"),
 ...         host.exec("echo two"),
 ...         host.exec("echo three"),
@@ -76,6 +76,30 @@ after the other ({ref}`session-one-call-at-a-time`):
 ['one', 'two', 'three']
 ```
 
+{func}`otto.gather <otto.fan_out.gather>` takes what `asyncio.gather` takes
+and returns the results in the order of its arguments, as a list. Use it in
+place of `asyncio.gather`, because it follows the run's concurrency setting:
+under `otto --no-concurrency` the calls run one after another, in the order
+written, so the log reads top to bottom ({doc}`../cli/concurrency`).
+`concurrency=True` or `concurrency=False` decides for one call, whatever the
+run's setting:
+
+```{doctest}
+>>> async def one_at_a_time():
+...     results = await otto.gather(
+...         host.exec("echo one"), host.exec("echo two"), concurrency=False
+...     )
+...     return [r.output for r in results]
+>>> run(one_at_a_time())
+['one', 'two']
+```
+
+Pass the calls themselves, not tasks. A task made with `asyncio.create_task`
+is already running when `otto.gather` gets it, so it cannot be held back
+until its turn. `return_exceptions=True` works as it does for
+`asyncio.gather`.
+
+(results-gather)=
 ### One aggregate from concurrent commands: `Results.gather`
 
 {meth}`Results.gather <otto.result.Results.gather>` runs the same way and hands
@@ -84,7 +108,8 @@ like a `run` of several: one status, `first_failure`, and a `msg` naming what
 failed. Each await may give a `CommandResult` (`exec`) or a `Results` (`run`,
 whose commands are taken in place), and the entries keep the order of the
 arguments. If one await raises, the others are cancelled and finish before the
-exception reaches you, so nothing is left running:
+exception reaches you, so nothing is left running. It takes the same
+`concurrency=` as `otto.gather`:
 
 ```{doctest}
 >>> from otto import Results
@@ -96,6 +121,25 @@ exception reaches you, so nothing is left running:
 >>> res.msg
 '1 of 3 commands failed: `false` exit 1'
 ```
+
+It also takes any other host verb's result, such as a `put`'s or a `get`'s,
+so a transfer and the command that follows it can share one outcome. Such an
+entry is a plain {class}`~otto.result.Result`: it has a status, a `msg` and a
+`value`, and no command or output. Check what an entry is before reading its
+`output`:
+
+```python
+from otto import CommandResult, Results
+
+res = await Results.gather(host.put([image], "/tmp"), other.exec("df /tmp"))
+res.raise_for_status()  # raises for whichever failed first
+for entry in res:
+    if isinstance(entry, CommandResult):
+        print(entry.output)
+```
+
+`res.output` and `res.parsed` keep one slot per entry: `""` and `None` stand
+in for an entry that is not a command's.
 
 ### When to use run vs exec
 
@@ -109,7 +153,7 @@ exception reaches you, so nothing is left running:
 
 A common real-world pattern is running the same command on every host in the
 lab concurrently.  Otto ships two helpers for this so you don't have to
-hand-roll `asyncio.gather` every time:
+write the gather yourself every time:
 
 - {func}`~otto.fleet.run_on_all_hosts` — the simplest
   case: run one or more shell commands on every matching host.
@@ -154,8 +198,10 @@ async def check_routers_only():
     ...
 ```
 
-Pass `concurrent=False` to execute serially instead — useful when hosts
-share a resource you don't want hammered in parallel.
+Pass `concurrency=False` to execute serially instead — useful when hosts
+share a resource you don't want hammered in parallel. Left out, the walk
+follows the run's own setting: at once, unless the run was started with
+`--no-concurrency` ({doc}`../cli/concurrency`).
 
 ### `do_for_all_hosts` — any async callable
 
@@ -201,15 +247,15 @@ async def install_and_verify(host: UnixHost, package: str) -> str:
 results = await do_for_all_hosts(install_and_verify, "nginx")
 ```
 
-### When to fall back to raw `asyncio.gather`
+### When the helpers don't fit: `otto.gather`
 
-The helpers cover the overwhelming majority of cases.  Drop down to
-`asyncio.gather` directly only when you need something they don't
-express — e.g. dispatching *different* commands to different hosts, or
-coordinating cross-host synchronization inside the same task graph.
+The helpers cover the overwhelming majority of cases.  Write the gather
+yourself only when you need something they don't express, such as
+dispatching *different* commands to different hosts. Use `otto.gather` for
+it, so the run's `--no-concurrency` still applies:
 
 ```python
-import asyncio
+import otto
 from otto.lab import all_hosts
 
 
@@ -217,11 +263,15 @@ async def mixed_workload():
     hosts = list(all_hosts())
     # Each host runs a different command
     cmds = {"switch-a": "show vlan", "switch-b": "show mac"}
-    results = await asyncio.gather(
+    results = await otto.gather(
         *(h.exec(cmds[h.id]) for h in hosts if h.id in cmds),
         return_exceptions=True,
     )
 ```
+
+A plain `asyncio.gather` always runs its awaits at once, whatever the run's
+setting. Keep it for work that must run beside something else, such as a
+command next to a timer ({ref}`periodic-tasks`).
 
 ## Handling CommandResult results
 

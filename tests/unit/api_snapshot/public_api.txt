@@ -216,7 +216,7 @@ member	otto.context:OttoContext.collecting_coverage	property:gs-
 member	otto.context:OttoContext.cov	property:g--
 member	otto.context:OttoContext.cov_decision	field
 member	otto.context:OttoContext.coverage_collection_preserved	method	sync	-
-member	otto.context:OttoContext.do_for_all_hosts	method	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true KO:_scope_owner:N VK:kwargs:-
+member	otto.context:OttoContext.do_for_all_hosts	method	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrency:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true KO:_scope_owner:N VK:kwargs:-
 member	otto.context:OttoContext.dry_run	property:g--
 member	otto.context:OttoContext.empty_scope_refusal	method	sync	-
 member	otto.context:OttoContext.exclude_projects	field
@@ -231,7 +231,7 @@ member	otto.context:OttoContext.output_dir	property:g--
 member	otto.context:OttoContext.policy	field
 member	otto.context:OttoContext.projects	property:g--
 member	otto.context:OttoContext.require_targets	method	sync	-
-member	otto.context:OttoContext.run_on_all_hosts	method	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:_scope_owner:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
+member	otto.context:OttoContext.run_on_all_hosts	method	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrency:N KO:timeout:F:0x1.e000000000000p+4 KO:_scope_owner:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
 member	otto.context:OttoContext.scoped	property:g--
 member	otto.context:OttoContext.sweep_loop	method	coroutine	PK:loop:- KO:label:- KO:deadline:N
 member	otto.context:OttoContext.targetable_ids	method	sync	-
@@ -251,12 +251,15 @@ member	otto.context:ProjectContextView.run_on_all_hosts	method	coroutine	VP:args
 abstract	otto.context:ProjectContextView	@final @manifest:subclass=false
 name	otto.context:RunPolicy	class
 mro	otto.context:RunPolicy	-
-call	otto.context:RunPolicy	sync	KO:dry_run:B:false KO:log_command_output:B:true KO:output_dir:N KO:variant:S:"debug" KO:teardown_deadline:F:0x1.4000000000000p+3
+call	otto.context:RunPolicy	sync	KO:dry_run:B:false KO:log_command_output:B:true KO:output_dir:N KO:variant:S:"debug" KO:teardown_deadline:F:0x1.4000000000000p+3 KO:concurrency:B:true KO:concurrency_pending:N
 member	otto.context:RunPolicy.__eq__	method	sync	PK:other:-
+member	otto.context:RunPolicy.concurrency	field
+member	otto.context:RunPolicy.concurrency_pending	field
 member	otto.context:RunPolicy.coverage	field
 member	otto.context:RunPolicy.dry_run	field
 member	otto.context:RunPolicy.log_command_output	field
 member	otto.context:RunPolicy.output_dir	field
+member	otto.context:RunPolicy.settled_concurrency	method	sync	-
 member	otto.context:RunPolicy.teardown_deadline	field
 member	otto.context:RunPolicy.variant	field
 abstract	otto.context:RunPolicy	@final @manifest:subclass=false
@@ -271,7 +274,7 @@ name	otto.context:Variant	alias
 name	otto.context:get_context	function
 call	otto.context:get_context	sync	-
 name	otto.context:open_context	function
-call	otto.context:open_context	asyncgen	KO:lab:- KO:include_projects:N KO:exclude_projects:N KO:variant:N KO:dry_run:B:false KO:log_command_output:B:true KO:holder:N KO:skip_reservation_check:B:false
+call	otto.context:open_context	asyncgen	KO:lab:- KO:include_projects:N KO:exclude_projects:N KO:variant:N KO:dry_run:B:false KO:log_command_output:B:true KO:concurrency:N KO:holder:N KO:skip_reservation_check:B:false
 name	otto.context:reset_context	function
 call	otto.context:reset_context	sync	PK:token:-
 name	otto.context:reset_variant	function
@@ -1550,13 +1553,14 @@ member	otto.host.transfer:BaseFileTransfer.apply_mode	method	coroutine	PK:dest_p
 member	otto.host.transfer:BaseFileTransfer.authenticates	attribute
 member	otto.host.transfer:BaseFileTransfer.concurrency_limit	property:g--
 member	otto.host.transfer:BaseFileTransfer.create	classmethod	sync	PK:ctx:-
-member	otto.host.transfer:BaseFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrent:-
+member	otto.host.transfer:BaseFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrency:-
 member	otto.host.transfer:BaseFileTransfer.effective_progress_granularity	method	sync	-
-member	otto.host.transfer:BaseFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrent:B:true
+member	otto.host.transfer:BaseFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrency:N
 member	otto.host.transfer:BaseFileTransfer.host_families	attribute
-member	otto.host.transfer:BaseFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrent:B:true
-member	otto.host.transfer:BaseFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:-
-member	otto.host.transfer:BaseFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:-
+member	otto.host.transfer:BaseFileTransfer.in_flight_limit	method	sync	KO:concurrency:-
+member	otto.host.transfer:BaseFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrency:N
+member	otto.host.transfer:BaseFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:-
+member	otto.host.transfer:BaseFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:-
 member	otto.host.transfer:BaseFileTransfer.supports_mode	attribute
 abstract	otto.host.transfer:BaseFileTransfer	run_get run_put
 name	otto.host.transfer:ConsoleFileTransfer	class
@@ -1566,14 +1570,15 @@ member	otto.host.transfer:ConsoleFileTransfer.apply_mode	method	coroutine	PK:des
 member	otto.host.transfer:ConsoleFileTransfer.authenticates	attribute
 member	otto.host.transfer:ConsoleFileTransfer.concurrency_limit	property:g--
 member	otto.host.transfer:ConsoleFileTransfer.create	classmethod	sync	PK:ctx:-
-member	otto.host.transfer:ConsoleFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrent:-
+member	otto.host.transfer:ConsoleFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrency:-
 member	otto.host.transfer:ConsoleFileTransfer.effective_progress_granularity	method	sync	-
-member	otto.host.transfer:ConsoleFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrent:B:true
+member	otto.host.transfer:ConsoleFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrency:N
 member	otto.host.transfer:ConsoleFileTransfer.host_families	attribute
+member	otto.host.transfer:ConsoleFileTransfer.in_flight_limit	method	sync	KO:concurrency:-
 member	otto.host.transfer:ConsoleFileTransfer.progress_granularity	attribute
-member	otto.host.transfer:ConsoleFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrent:B:true
-member	otto.host.transfer:ConsoleFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:B:true
-member	otto.host.transfer:ConsoleFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:B:true
+member	otto.host.transfer:ConsoleFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrency:N
+member	otto.host.transfer:ConsoleFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:B:true
+member	otto.host.transfer:ConsoleFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:B:true
 member	otto.host.transfer:ConsoleFileTransfer.supports_mode	attribute
 abstract	otto.host.transfer:ConsoleFileTransfer	@final @manifest:subclass=false
 name	otto.host.transfer:EmbeddedFileTransfer	class
@@ -1583,13 +1588,14 @@ member	otto.host.transfer:EmbeddedFileTransfer.apply_mode	method	coroutine	PK:de
 member	otto.host.transfer:EmbeddedFileTransfer.authenticates	attribute
 member	otto.host.transfer:EmbeddedFileTransfer.concurrency_limit	property:g--
 member	otto.host.transfer:EmbeddedFileTransfer.create	classmethod	sync	PK:ctx:-
-member	otto.host.transfer:EmbeddedFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrent:-
+member	otto.host.transfer:EmbeddedFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrency:-
 member	otto.host.transfer:EmbeddedFileTransfer.effective_progress_granularity	method	sync	-
-member	otto.host.transfer:EmbeddedFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrent:B:true
+member	otto.host.transfer:EmbeddedFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrency:N
 member	otto.host.transfer:EmbeddedFileTransfer.host_families	attribute
-member	otto.host.transfer:EmbeddedFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrent:B:true
-member	otto.host.transfer:EmbeddedFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:-
-member	otto.host.transfer:EmbeddedFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:-
+member	otto.host.transfer:EmbeddedFileTransfer.in_flight_limit	method	sync	KO:concurrency:-
+member	otto.host.transfer:EmbeddedFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrency:N
+member	otto.host.transfer:EmbeddedFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:-
+member	otto.host.transfer:EmbeddedFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:-
 member	otto.host.transfer:EmbeddedFileTransfer.supports_mode	attribute
 abstract	otto.host.transfer:EmbeddedFileTransfer	@manifest:subclass=false
 name	otto.host.transfer:MAX_FILE_MODE	value
@@ -1600,15 +1606,16 @@ member	otto.host.transfer:NcFileTransfer.apply_mode	method	coroutine	PK:dest_pat
 member	otto.host.transfer:NcFileTransfer.authenticates	attribute
 member	otto.host.transfer:NcFileTransfer.concurrency_limit	property:g--
 member	otto.host.transfer:NcFileTransfer.create	classmethod	sync	PK:ctx:-
-member	otto.host.transfer:NcFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrent:-
+member	otto.host.transfer:NcFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrency:-
 member	otto.host.transfer:NcFileTransfer.effective_progress_granularity	method	sync	-
-member	otto.host.transfer:NcFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrent:B:true
+member	otto.host.transfer:NcFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrency:N
 member	otto.host.transfer:NcFileTransfer.host_families	attribute
+member	otto.host.transfer:NcFileTransfer.in_flight_limit	method	sync	KO:concurrency:-
 member	otto.host.transfer:NcFileTransfer.prepare	method	coroutine	-
 member	otto.host.transfer:NcFileTransfer.progress_granularity	attribute
-member	otto.host.transfer:NcFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrent:B:true
-member	otto.host.transfer:NcFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:B:true
-member	otto.host.transfer:NcFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:B:true
+member	otto.host.transfer:NcFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrency:N
+member	otto.host.transfer:NcFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:B:true
+member	otto.host.transfer:NcFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:B:true
 member	otto.host.transfer:NcFileTransfer.supports_mode	attribute
 abstract	otto.host.transfer:NcFileTransfer	@final @manifest:subclass=false
 name	otto.host.transfer:NcListenerCheck	alias
@@ -1629,15 +1636,16 @@ member	otto.host.transfer:ScpFileTransfer.apply_mode	method	coroutine	PK:dest_pa
 member	otto.host.transfer:ScpFileTransfer.authenticates	attribute
 member	otto.host.transfer:ScpFileTransfer.concurrency_limit	property:g--
 member	otto.host.transfer:ScpFileTransfer.create	classmethod	sync	PK:ctx:-
-member	otto.host.transfer:ScpFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrent:-
+member	otto.host.transfer:ScpFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrency:-
 member	otto.host.transfer:ScpFileTransfer.effective_progress_granularity	method	sync	-
-member	otto.host.transfer:ScpFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrent:B:true
+member	otto.host.transfer:ScpFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrency:N
 member	otto.host.transfer:ScpFileTransfer.host_families	attribute
+member	otto.host.transfer:ScpFileTransfer.in_flight_limit	method	sync	KO:concurrency:-
 member	otto.host.transfer:ScpFileTransfer.prepare	method	coroutine	-
 member	otto.host.transfer:ScpFileTransfer.progress_granularity	attribute
-member	otto.host.transfer:ScpFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrent:B:true
-member	otto.host.transfer:ScpFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:B:true
-member	otto.host.transfer:ScpFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:B:true
+member	otto.host.transfer:ScpFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrency:N
+member	otto.host.transfer:ScpFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:B:true
+member	otto.host.transfer:ScpFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:B:true
 member	otto.host.transfer:ScpFileTransfer.supports_mode	attribute
 abstract	otto.host.transfer:ScpFileTransfer	@final @manifest:subclass=false
 name	otto.host.transfer:SftpFileTransfer	class
@@ -1647,15 +1655,16 @@ member	otto.host.transfer:SftpFileTransfer.apply_mode	method	coroutine	PK:dest_p
 member	otto.host.transfer:SftpFileTransfer.authenticates	attribute
 member	otto.host.transfer:SftpFileTransfer.concurrency_limit	property:g--
 member	otto.host.transfer:SftpFileTransfer.create	classmethod	sync	PK:ctx:-
-member	otto.host.transfer:SftpFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrent:-
+member	otto.host.transfer:SftpFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrency:-
 member	otto.host.transfer:SftpFileTransfer.effective_progress_granularity	method	sync	-
-member	otto.host.transfer:SftpFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrent:B:true
+member	otto.host.transfer:SftpFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrency:N
 member	otto.host.transfer:SftpFileTransfer.host_families	attribute
+member	otto.host.transfer:SftpFileTransfer.in_flight_limit	method	sync	KO:concurrency:-
 member	otto.host.transfer:SftpFileTransfer.prepare	method	coroutine	-
 member	otto.host.transfer:SftpFileTransfer.progress_granularity	attribute
-member	otto.host.transfer:SftpFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrent:B:true
-member	otto.host.transfer:SftpFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:B:true
-member	otto.host.transfer:SftpFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:B:true
+member	otto.host.transfer:SftpFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrency:N
+member	otto.host.transfer:SftpFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:B:true
+member	otto.host.transfer:SftpFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:B:true
 member	otto.host.transfer:SftpFileTransfer.supports_mode	attribute
 abstract	otto.host.transfer:SftpFileTransfer	@final @manifest:subclass=false
 name	otto.host.transfer:ShellFileTransfer	class
@@ -1665,15 +1674,16 @@ member	otto.host.transfer:ShellFileTransfer.apply_mode	method	coroutine	PK:dest_
 member	otto.host.transfer:ShellFileTransfer.authenticates	attribute
 member	otto.host.transfer:ShellFileTransfer.concurrency_limit	property:g--
 member	otto.host.transfer:ShellFileTransfer.create	classmethod	sync	PK:ctx:-
-member	otto.host.transfer:ShellFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrent:-
+member	otto.host.transfer:ShellFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrency:-
 member	otto.host.transfer:ShellFileTransfer.effective_progress_granularity	method	sync	-
-member	otto.host.transfer:ShellFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrent:B:true
+member	otto.host.transfer:ShellFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrency:N
 member	otto.host.transfer:ShellFileTransfer.host_families	attribute
+member	otto.host.transfer:ShellFileTransfer.in_flight_limit	method	sync	KO:concurrency:-
 member	otto.host.transfer:ShellFileTransfer.prepare	method	coroutine	-
 member	otto.host.transfer:ShellFileTransfer.progress_granularity	attribute
-member	otto.host.transfer:ShellFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrent:B:true
-member	otto.host.transfer:ShellFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:B:true
-member	otto.host.transfer:ShellFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:B:true
+member	otto.host.transfer:ShellFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrency:N
+member	otto.host.transfer:ShellFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:B:true
+member	otto.host.transfer:ShellFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:B:true
 member	otto.host.transfer:ShellFileTransfer.supports_mode	attribute
 abstract	otto.host.transfer:ShellFileTransfer	@final @manifest:subclass=false
 name	otto.host.transfer:TRANSFER_BACKENDS	value
@@ -1722,14 +1732,15 @@ member	otto.host.transfer:UnixFileTransfer.apply_mode	method	coroutine	PK:dest_p
 member	otto.host.transfer:UnixFileTransfer.authenticates	attribute
 member	otto.host.transfer:UnixFileTransfer.concurrency_limit	property:g--
 member	otto.host.transfer:UnixFileTransfer.create	classmethod	sync	PK:ctx:-
-member	otto.host.transfer:UnixFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrent:-
+member	otto.host.transfer:UnixFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrency:-
 member	otto.host.transfer:UnixFileTransfer.effective_progress_granularity	method	sync	-
-member	otto.host.transfer:UnixFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrent:B:true
+member	otto.host.transfer:UnixFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrency:N
 member	otto.host.transfer:UnixFileTransfer.host_families	attribute
+member	otto.host.transfer:UnixFileTransfer.in_flight_limit	method	sync	KO:concurrency:-
 member	otto.host.transfer:UnixFileTransfer.prepare	method	coroutine	-
-member	otto.host.transfer:UnixFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrent:B:true
-member	otto.host.transfer:UnixFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:-
-member	otto.host.transfer:UnixFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:-
+member	otto.host.transfer:UnixFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrency:N
+member	otto.host.transfer:UnixFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:-
+member	otto.host.transfer:UnixFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:-
 member	otto.host.transfer:UnixFileTransfer.supports_mode	attribute
 abstract	otto.host.transfer:UnixFileTransfer	@manifest:subclass=false
 name	otto.host.transfer:aggregate_transfer	function
@@ -1806,7 +1817,7 @@ member	otto.host:BaseHost.dev_tools	field
 member	otto.host:BaseHost.element	field
 member	otto.host:BaseHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:BaseHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
-member	otto.host:BaseHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:BaseHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:BaseHost.get_debug_logs	method	coroutine	KO:dest:N
 member	otto.host:BaseHost.get_logs	method	coroutine	KO:product:B:true KO:debug:B:true KO:require_product_logs:B:false KO:dest:N KO:owner:N
 member	otto.host:BaseHost.get_product_logs	method	coroutine	KO:dest:N KO:owner:N
@@ -1834,7 +1845,7 @@ member	otto.host:BaseHost.power	method	coroutine	PK:state:N
 member	otto.host:BaseHost.power_control	field
 member	otto.host:BaseHost.probe_bound	method	sync	KO:timeout:F:0x1.4000000000000p+3
 member	otto.host:BaseHost.products	field
-member	otto.host:BaseHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:BaseHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:BaseHost.reboot	method	coroutine	KO:hard:B:false KO:wait:B:false KO:timeout:N KO:down_timeout:N KO:poll_interval:N
 member	otto.host:BaseHost.reboot_options	field
 member	otto.host:BaseHost.rebuild_connections	method	sync	-
@@ -2100,7 +2111,7 @@ member	otto.host:DockerContainerHost.element	field
 member	otto.host:DockerContainerHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N
 member	otto.host:DockerContainerHost.exists	method	coroutine	PK:path:-
 member	otto.host:DockerContainerHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
-member	otto.host:DockerContainerHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:DockerContainerHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:DockerContainerHost.get_debug_logs	method	coroutine	KO:dest:N
 member	otto.host:DockerContainerHost.get_logs	method	coroutine	KO:product:B:true KO:debug:B:true KO:require_product_logs:B:false KO:dest:N KO:owner:N
 member	otto.host:DockerContainerHost.get_product_logs	method	coroutine	KO:dest:N KO:owner:N
@@ -2140,7 +2151,7 @@ member	otto.host:DockerContainerHost.probe	method	coroutine	KO:user:N KO:scan_po
 member	otto.host:DockerContainerHost.probe_bound	method	sync	KO:timeout:F:0x1.4000000000000p+3
 member	otto.host:DockerContainerHost.products	field
 member	otto.host:DockerContainerHost.project	field
-member	otto.host:DockerContainerHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:DockerContainerHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:DockerContainerHost.read_file	method	coroutine	PK:path:-
 member	otto.host:DockerContainerHost.reboot	method	coroutine	KO:hard:B:false KO:wait:B:false KO:timeout:N KO:down_timeout:N KO:poll_interval:N
 member	otto.host:DockerContainerHost.reboot_options	field
@@ -2238,13 +2249,14 @@ member	otto.host:EmbeddedFileTransfer.apply_mode	method	coroutine	PK:dest_paths:
 member	otto.host:EmbeddedFileTransfer.authenticates	attribute
 member	otto.host:EmbeddedFileTransfer.concurrency_limit	property:g--
 member	otto.host:EmbeddedFileTransfer.create	classmethod	sync	PK:ctx:-
-member	otto.host:EmbeddedFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrent:-
+member	otto.host:EmbeddedFileTransfer.dispatch_per_file	method	coroutine	PK:src_files:- KO:transfer_one:- KO:concurrency:-
 member	otto.host:EmbeddedFileTransfer.effective_progress_granularity	method	sync	-
-member	otto.host:EmbeddedFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrent:B:true
+member	otto.host:EmbeddedFileTransfer.get_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:concurrency:N
 member	otto.host:EmbeddedFileTransfer.host_families	attribute
-member	otto.host:EmbeddedFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrent:B:true
-member	otto.host:EmbeddedFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:-
-member	otto.host:EmbeddedFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrent:-
+member	otto.host:EmbeddedFileTransfer.in_flight_limit	method	sync	KO:concurrency:-
+member	otto.host:EmbeddedFileTransfer.put_files	method	coroutine	KO:src_files:- KO:dest_dir:- KO:show_progress:B:true KO:mode:N KO:concurrency:N
+member	otto.host:EmbeddedFileTransfer.run_get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:-
+member	otto.host:EmbeddedFileTransfer.run_put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:progress_factory:- KO:concurrency:-
 member	otto.host:EmbeddedFileTransfer.supports_mode	attribute
 abstract	otto.host:EmbeddedFileTransfer	@manifest:subclass=false
 name	otto.host:EmbeddedHost	class
@@ -2278,7 +2290,7 @@ member	otto.host:EmbeddedHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:tim
 member	otto.host:EmbeddedHost.exists	method	coroutine	PK:path:-
 member	otto.host:EmbeddedHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto.host:EmbeddedHost.filesystem	field
-member	otto.host:EmbeddedHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:EmbeddedHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:EmbeddedHost.get_debug_logs	method	coroutine	KO:dest:N
 member	otto.host:EmbeddedHost.get_logs	method	coroutine	KO:product:B:true KO:debug:B:true KO:require_product_logs:B:false KO:dest:N KO:owner:N
 member	otto.host:EmbeddedHost.get_product_logs	method	coroutine	KO:dest:N KO:owner:N
@@ -2325,7 +2337,7 @@ member	otto.host:EmbeddedHost.power_control	field
 member	otto.host:EmbeddedHost.probe	method	coroutine	KO:user:N KO:scan_ports:N
 member	otto.host:EmbeddedHost.probe_bound	method	sync	KO:timeout:F:0x1.4000000000000p+3
 member	otto.host:EmbeddedHost.products	field
-member	otto.host:EmbeddedHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:EmbeddedHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:EmbeddedHost.rack	field
 member	otto.host:EmbeddedHost.read_file	method	coroutine	PK:path:-
 member	otto.host:EmbeddedHost.reboot	method	coroutine	KO:hard:B:false KO:wait:B:false KO:timeout:N KO:down_timeout:N KO:poll_interval:N
@@ -2530,7 +2542,7 @@ member	otto.host:Host.dev_tools	field
 member	otto.host:Host.element	property:g--
 member	otto.host:Host.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N
 member	otto.host:Host.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
-member	otto.host:Host.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:Host.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:Host.get_debug_logs	method	coroutine	KO:dest:N
 member	otto.host:Host.get_logs	method	coroutine	KO:product:B:true KO:debug:B:true KO:require_product_logs:B:false KO:dest:N KO:owner:N
 member	otto.host:Host.get_product_logs	method	coroutine	KO:dest:N KO:owner:N
@@ -2555,7 +2567,7 @@ member	otto.host:Host.open_session	method	sync	PK:name:- KO:user:N KO:terminal:N
 member	otto.host:Host.power	method	coroutine	PK:state:N
 member	otto.host:Host.power_control	field
 member	otto.host:Host.products	field
-member	otto.host:Host.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:Host.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:Host.reboot	method	coroutine	KO:hard:B:false KO:wait:B:false KO:timeout:N KO:down_timeout:N KO:poll_interval:N
 member	otto.host:Host.remove_coverage_dirs	method	coroutine	KO:owner:N
 member	otto.host:Host.remove_staged_files	method	coroutine	KO:owner:N
@@ -2884,7 +2896,7 @@ member	otto.host:LocalHost.element	field
 member	otto.host:LocalHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:LocalHost.exists	method	coroutine	PK:path:-
 member	otto.host:LocalHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
-member	otto.host:LocalHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:LocalHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:LocalHost.get_debug_logs	method	coroutine	KO:dest:N
 member	otto.host:LocalHost.get_logs	method	coroutine	KO:product:B:true KO:debug:B:true KO:require_product_logs:B:false KO:dest:N KO:owner:N
 member	otto.host:LocalHost.get_product_logs	method	coroutine	KO:dest:N KO:owner:N
@@ -2917,7 +2929,7 @@ member	otto.host:LocalHost.power_control	field
 member	otto.host:LocalHost.probe	method	coroutine	KO:user:N KO:scan_ports:N
 member	otto.host:LocalHost.probe_bound	method	sync	KO:timeout:F:0x1.4000000000000p+3
 member	otto.host:LocalHost.products	field
-member	otto.host:LocalHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:LocalHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:LocalHost.read_file	method	coroutine	PK:path:-
 member	otto.host:LocalHost.reboot	method	coroutine	KO:hard:B:false KO:wait:B:false KO:timeout:N KO:down_timeout:N KO:poll_interval:N
 member	otto.host:LocalHost.reboot_options	field
@@ -3225,7 +3237,7 @@ member	otto.host:RemoteHost.dial_port	method	sync	PK:term:N
 member	otto.host:RemoteHost.element	field
 member	otto.host:RemoteHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:RemoteHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
-member	otto.host:RemoteHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:RemoteHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:RemoteHost.get_debug_logs	method	coroutine	KO:dest:N
 member	otto.host:RemoteHost.get_logs	method	coroutine	KO:product:B:true KO:debug:B:true KO:require_product_logs:B:false KO:dest:N KO:owner:N
 member	otto.host:RemoteHost.get_product_logs	method	coroutine	KO:dest:N KO:owner:N
@@ -3266,7 +3278,7 @@ member	otto.host:RemoteHost.power	method	coroutine	PK:state:N
 member	otto.host:RemoteHost.power_control	field
 member	otto.host:RemoteHost.probe_bound	method	sync	KO:timeout:F:0x1.4000000000000p+3
 member	otto.host:RemoteHost.products	field
-member	otto.host:RemoteHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:RemoteHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:RemoteHost.rack	field
 member	otto.host:RemoteHost.reboot	method	coroutine	KO:hard:B:false KO:wait:B:false KO:timeout:N KO:down_timeout:N KO:poll_interval:N
 member	otto.host:RemoteHost.reboot_options	field
@@ -3325,7 +3337,7 @@ member	otto.host:Results.__len__	method	sync	-
 member	otto.host:Results.collect	classmethod	sync	KO:items:- KO:msg:S:""
 member	otto.host:Results.exit_code	property:g--
 member	otto.host:Results.first_failure	property:g--
-member	otto.host:Results.gather	classmethod	coroutine	VP:awaitables:-
+member	otto.host:Results.gather	classmethod	coroutine	VP:awaitables:- KO:concurrency:N
 member	otto.host:Results.is_ok	property:g--
 member	otto.host:Results.msg	field
 member	otto.host:Results.only	property:g--
@@ -3650,7 +3662,7 @@ member	otto.host:UnixHost.exists	method	coroutine	PK:path:-
 member	otto.host:UnixHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto.host:UnixHost.forget_key	method	coroutine	-
 member	otto.host:UnixHost.ftp_options	field
-member	otto.host:UnixHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:UnixHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:UnixHost.get_debug_logs	method	coroutine	KO:dest:N
 member	otto.host:UnixHost.get_logs	method	coroutine	KO:product:B:true KO:debug:B:true KO:require_product_logs:B:false KO:dest:N KO:owner:N
 member	otto.host:UnixHost.get_product_logs	method	coroutine	KO:dest:N KO:owner:N
@@ -3703,7 +3715,7 @@ member	otto.host:UnixHost.power_control	field
 member	otto.host:UnixHost.probe	method	coroutine	KO:user:N KO:scan_ports:N
 member	otto.host:UnixHost.probe_bound	method	sync	KO:timeout:F:0x1.4000000000000p+3
 member	otto.host:UnixHost.products	field
-member	otto.host:UnixHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:UnixHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:UnixHost.rack	field
 member	otto.host:UnixHost.read_file	method	coroutine	PK:path:-
 member	otto.host:UnixHost.reboot	method	coroutine	KO:hard:B:false KO:wait:B:false KO:timeout:N KO:down_timeout:N KO:poll_interval:N
@@ -3983,7 +3995,7 @@ member	otto.host:ZephyrHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeo
 member	otto.host:ZephyrHost.exists	method	coroutine	PK:path:-
 member	otto.host:ZephyrHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto.host:ZephyrHost.filesystem	field
-member	otto.host:ZephyrHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:ZephyrHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:ZephyrHost.get_debug_logs	method	coroutine	KO:dest:N
 member	otto.host:ZephyrHost.get_logs	method	coroutine	KO:product:B:true KO:debug:B:true KO:require_product_logs:B:false KO:dest:N KO:owner:N
 member	otto.host:ZephyrHost.get_product_logs	method	coroutine	KO:dest:N KO:owner:N
@@ -4030,7 +4042,7 @@ member	otto.host:ZephyrHost.power_control	field
 member	otto.host:ZephyrHost.probe	method	coroutine	KO:user:N KO:scan_ports:N
 member	otto.host:ZephyrHost.probe_bound	method	sync	KO:timeout:F:0x1.4000000000000p+3
 member	otto.host:ZephyrHost.products	field
-member	otto.host:ZephyrHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
+member	otto.host:ZephyrHost.put	method	coroutine	PK:src_files:- PK:dest_dir:- KO:mode:N KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrency:N
 member	otto.host:ZephyrHost.rack	field
 member	otto.host:ZephyrHost.read_file	method	coroutine	PK:path:-
 member	otto.host:ZephyrHost.reboot	method	coroutine	KO:hard:B:false KO:wait:B:false KO:timeout:N KO:down_timeout:N KO:poll_interval:N
@@ -4572,7 +4584,7 @@ call	otto.lab:all_hosts	sync	KO:pattern:N KO:filter:N KO:include_containers:B:fa
 name	otto.lab:all_remote_hosts	function
 call	otto.lab:all_remote_hosts	sync	KO:pattern:N KO:filter:N KO:allow_empty:B:true VK:overrides:-
 name	otto.lab:do_for_all_hosts	function
-call	otto.lab:do_for_all_hosts	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
+call	otto.lab:do_for_all_hosts	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrency:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
 name	otto.lab:fleet_of_interest	function
 call	otto.lab:fleet_of_interest	sync	PK:lab:- KO:projects:- KO:owner:N KO:exclude_projects:N KO:include_containers:B:false KO:include_local:B:false
 name	otto.lab:get_host	function
@@ -4582,7 +4594,7 @@ call	otto.lab:get_lab	sync	-
 name	otto.lab:load_lab	function
 call	otto.lab:load_lab	sync	PK:labnames:- KO:search_paths:N KO:preferences:N KO:repository:N KO:inventory:N KO:view:N
 name	otto.lab:run_on_all_hosts	function
-call	otto.lab:run_on_all_hosts	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
+call	otto.lab:run_on_all_hosts	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrency:N KO:timeout:F:0x1.e000000000000p+4 KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
 name	otto.labs:CompositeLabRepository	class
 mro	otto.labs:CompositeLabRepository	-
 call	otto.labs:CompositeLabRepository	sync	@manifest:construct=false
@@ -5419,6 +5431,7 @@ name	otto.models:OttoEnvSettings	model
 mro	otto.models:OttoEnvSettings	-
 input	otto.models:OttoEnvSettings	@manifest:construct=false	-	-	-
 member	otto.models:OttoEnvSettings.compose_suffix	field
+member	otto.models:OttoEnvSettings.concurrency	field
 member	otto.models:OttoEnvSettings.field_products	field
 member	otto.models:OttoEnvSettings.lab	field
 member	otto.models:OttoEnvSettings.log_days	field
@@ -6510,7 +6523,7 @@ member	otto.result:Results.__len__	method	sync	-
 member	otto.result:Results.collect	classmethod	sync	KO:items:- KO:msg:S:""
 member	otto.result:Results.exit_code	property:g--
 member	otto.result:Results.first_failure	property:g--
-member	otto.result:Results.gather	classmethod	coroutine	VP:awaitables:-
+member	otto.result:Results.gather	classmethod	coroutine	VP:awaitables:- KO:concurrency:N
 member	otto.result:Results.is_ok	property:g--
 member	otto.result:Results.msg	field
 member	otto.result:Results.only	property:g--
@@ -7065,7 +7078,7 @@ member	otto:OttoContext.collecting_coverage	property:gs-
 member	otto:OttoContext.cov	property:g--
 member	otto:OttoContext.cov_decision	field
 member	otto:OttoContext.coverage_collection_preserved	method	sync	-
-member	otto:OttoContext.do_for_all_hosts	method	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true KO:_scope_owner:N VK:kwargs:-
+member	otto:OttoContext.do_for_all_hosts	method	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrency:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true KO:_scope_owner:N VK:kwargs:-
 member	otto:OttoContext.dry_run	property:g--
 member	otto:OttoContext.empty_scope_refusal	method	sync	-
 member	otto:OttoContext.exclude_projects	field
@@ -7080,7 +7093,7 @@ member	otto:OttoContext.output_dir	property:g--
 member	otto:OttoContext.policy	field
 member	otto:OttoContext.projects	property:g--
 member	otto:OttoContext.require_targets	method	sync	-
-member	otto:OttoContext.run_on_all_hosts	method	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:_scope_owner:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
+member	otto:OttoContext.run_on_all_hosts	method	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrency:N KO:timeout:F:0x1.e000000000000p+4 KO:_scope_owner:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
 member	otto:OttoContext.scoped	property:g--
 member	otto:OttoContext.sweep_loop	method	coroutine	PK:loop:- KO:label:- KO:deadline:N
 member	otto:OttoContext.targetable_ids	method	sync	-
@@ -7130,7 +7143,7 @@ member	otto:Results.__len__	method	sync	-
 member	otto:Results.collect	classmethod	sync	KO:items:- KO:msg:S:""
 member	otto:Results.exit_code	property:g--
 member	otto:Results.first_failure	property:g--
-member	otto:Results.gather	classmethod	coroutine	VP:awaitables:-
+member	otto:Results.gather	classmethod	coroutine	VP:awaitables:- KO:concurrency:N
 member	otto:Results.is_ok	property:g--
 member	otto:Results.msg	field
 member	otto:Results.only	property:g--
@@ -7209,6 +7222,8 @@ name	otto:app	callable
 call	otto:app	sync	VP:args:- VK:kwargs:-
 name	otto:cli_command	function
 call	otto:cli_command	sync	KO:options:N KO:name:N KO:help:N KO:lab_free:B:false KO:output_dir:B:true KO:gate:B:true KO:scoped:B:true KO:dry_run_preview:B:false KO:accepts_options:N
+name	otto:gather	function
+call	otto:gather	coroutine	VP:aws:- KO:return_exceptions:B:false KO:concurrency:N
 name	otto:get_context	function
 call	otto:get_context	sync	-
 name	otto:get_host	function
@@ -7220,7 +7235,7 @@ call	otto:get_options	sync	PK:cls:-
 name	otto:load_lab	function
 call	otto:load_lab	sync	PK:labnames:- KO:search_paths:N KO:preferences:N KO:repository:N KO:inventory:N KO:view:N
 name	otto:open_context	function
-call	otto:open_context	asyncgen	KO:lab:- KO:include_projects:N KO:exclude_projects:N KO:variant:N KO:dry_run:B:false KO:log_command_output:B:true KO:holder:N KO:skip_reservation_check:B:false
+call	otto:open_context	asyncgen	KO:lab:- KO:include_projects:N KO:exclude_projects:N KO:variant:N KO:dry_run:B:false KO:log_command_output:B:true KO:concurrency:N KO:holder:N KO:skip_reservation_check:B:false
 name	otto:options	function
 call	otto:options	sync	PO:cls:N KO:verbs:N KO:overwrite:B:false VK:dataclass_kwargs:-
 name	otto:register_cli_command	function
@@ -7234,7 +7249,7 @@ call	otto:register_project_actions	sync	PK:cls:- KO:overwrite:B:false
 name	otto:register_session_setup	function
 call	otto:register_session_setup	sync	PK:name:- PK:fn:- KO:overwrite:B:false
 name	otto:run_on_all_hosts	function
-call	otto:run_on_all_hosts	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
+call	otto:run_on_all_hosts	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrency:N KO:timeout:F:0x1.e000000000000p+4 KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
 name	otto:run_tests	function
 call	otto:run_tests	sync	KO:names:N KO:all_tests:B:false KO:run_options:O KO:options:N KO:output_dir:N
 name	otto:try_get_context	function

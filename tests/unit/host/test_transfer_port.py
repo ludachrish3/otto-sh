@@ -508,7 +508,7 @@ class TestWarmupForTransfer:
         """On SSH the exec pool doesn't exist, so no `true` calls are needed."""
         mock_exec = AsyncMock(return_value=_ok("ss ss\n"))
         ft = make_ft(exec_cmd=mock_exec)  # defaults to ssh
-        await ft._warmup_for_transfer(file_count=3)
+        await ft._warmup_for_transfer(file_count=3, concurrency=True)
         # Just the one compound probe — no `true` pre-warming on ssh.
         assert mock_exec.call_count == 1
         assert "command -v" in mock_exec.call_args[0][0]
@@ -552,7 +552,7 @@ class TestWarmupForTransfer:
             userland=None,
         )
 
-        await ft._warmup_for_transfer(file_count=2)
+        await ft._warmup_for_transfer(file_count=2, concurrency=True)
 
         # 1 probe + 2 `true` calls, all via the exec pool = 3 invocations.
         total = len(order) // 2  # each cmd has a start + end event
@@ -563,6 +563,39 @@ class TestWarmupForTransfer:
         first_end = next(i for i, e in enumerate(order) if e.startswith("end:"))
         starts_before_first_end = sum(1 for e in order[:first_end] if e.startswith("start:"))
         assert starts_before_first_end >= 2, f"warmup didn't overlap; order={order}"
+
+    @pytest.mark.parametrize(
+        ("run", "call", "most"),
+        [(True, True, 5), (True, False, 1), (False, True, 5), (False, False, 1)],
+        ids=["run-on-call-on", "run-on-call-off", "run-off-call-on", "run-off-call-off"],
+    )
+    @pytest.mark.asyncio
+    async def test_the_warm_up_runs_as_the_call_says_not_as_the_run_does(
+        self, run: bool, call: bool, most: int
+    ):
+        """Warm-ups run in order all land on one session: the others stay cold."""
+        from otto.invocation import RunPolicy, install_policy, reset_binding
+
+        in_flight = peak = 0
+
+        async def mock_exec(cmd, **kw):
+            nonlocal in_flight, peak
+            in_flight += 1
+            peak = max(peak, in_flight)
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            in_flight -= 1
+            return _ok("ss ss\n") if "command -v" in cmd else _ok()
+
+        ft = make_ft(exec_cmd=AsyncMock(side_effect=mock_exec), term="telnet")
+        binding = install_policy(RunPolicy(concurrency=run))
+        try:
+            sessions = ft._warmup_sessions(4, concurrency=call)
+            await ft._warmup_for_transfer(sessions, concurrency=call)
+        finally:
+            reset_binding(binding)
+        # The strategy probe and the sessions asked for, together or one by one.
+        assert peak == most
 
     @pytest.mark.asyncio
     async def test_telnet_warmup_swallows_warmup_failures(self):
@@ -597,7 +630,7 @@ class TestWarmupForTransfer:
 
         # Should not raise — prepare succeeded, pool warmup failures are
         # best-effort.
-        await ft._warmup_for_transfer(file_count=2)
+        await ft._warmup_for_transfer(file_count=2, concurrency=True)
         assert ft._resolved_port_strategy == "ss"
 
 

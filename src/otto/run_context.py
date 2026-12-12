@@ -570,7 +570,12 @@ class OttoContext:
 
         if policy is None:
             ambient = current_policy()
-            policy = RunPolicy(variant=ambient.variant, teardown_deadline=ambient.teardown_deadline)
+            policy = RunPolicy(
+                variant=ambient.variant,
+                teardown_deadline=ambient.teardown_deadline,
+                concurrency=ambient.concurrency,
+                concurrency_pending=ambient.concurrency_pending,
+            )
         self.lab = lab  # the setter: a view is unwrapped, the lab-dependent state starts empty
         self.policy = policy
         self.cov_decision = cov_decision
@@ -1637,7 +1642,7 @@ class OttoContext:
         *args: Any,
         pattern: "re.Pattern[str] | None" = None,
         filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
-        concurrent: bool = True,
+        concurrency: "bool | None" = None,
         include_containers: bool = False,
         include_local: bool = False,
         allow_empty: bool = True,
@@ -1646,10 +1651,12 @@ class OttoContext:
     ) -> "dict[str, T | BaseException]":
         """Call *method* on every matching host and return a ``{host_id: result}`` mapping.
 
-        When *concurrent* is ``True`` (default), all calls are gathered in
-        parallel via ``asyncio.gather``; exceptions from individual hosts are
-        captured as values rather than propagated. When ``False``, hosts are
-        called sequentially and exceptions are likewise captured. Fleet
+        The calls go through ``otto.fan_out.fan_out``: at once when
+        *concurrency* is ``True``, one host after another when ``False``, and
+        as the run's ``concurrency`` setting says when ``None`` (the default;
+        ``--concurrency/--no-concurrency``). An exception from a host's call
+        is captured as that host's value rather than propagated; one after
+        another, a cancellation propagates instead. Fleet
         membership follows :meth:`all_hosts` in full — the ambient project
         universe, ``pattern`` as a fullmatch within it, the ``local`` and
         container exclusions unless asked for, ``filter`` last, and
@@ -1686,19 +1693,20 @@ class OttoContext:
                 **overrides,
             )
         )
-        if concurrent:
-            results = await asyncio.gather(
-                *(method(h, *args, **kwargs) for h in hosts),
-                return_exceptions=True,
-            )
-            return dict(zip([h.id for h in hosts], results, strict=True))
-        out: dict[str, T | BaseException] = {}
-        for h in hosts:
-            try:
-                out[h.id] = await method(h, *args, **kwargs)
-            except BaseException as exc:  # noqa: PERF203,BLE001 — collect-results, intentionally catches all
-                out[h.id] = exc
-        return out
+        from .fan_out import fan_out
+
+        async def on(host: "Host") -> Any:
+            # Built inside the branch: a raise while the call is made (a bad
+            # keyword, a method that refuses this host) is that host's value,
+            # as a raise while it runs is, and the other hosts still run.
+            return await method(host, *args, **kwargs)
+
+        results = await fan_out(
+            (on(h) for h in hosts),
+            return_exceptions=True,
+            concurrency=concurrency,
+        )
+        return dict(zip([h.id for h in hosts], results, strict=True))
 
     async def run_on_all_hosts(
         self,
@@ -1706,7 +1714,7 @@ class OttoContext:
         *,
         pattern: "re.Pattern[str] | None" = None,
         filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
-        concurrent: bool = True,
+        concurrency: "bool | None" = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
         _scope_owner: "str | None" = None,
         include_containers: bool = False,
@@ -1736,7 +1744,7 @@ class OttoContext:
             _run_list,
             pattern=pattern,
             filter=filter,
-            concurrent=concurrent,
+            concurrency=concurrency,
             _scope_owner=_scope_owner,
             include_containers=include_containers,
             include_local=include_local,
@@ -2087,8 +2095,9 @@ def prepared_policy(
     """Build the policy a run prepares before its lab: flags given, variant given or inherited.
 
     Shared by :func:`open_context` and the library ``run_tests``. The
-    teardown deadline is the default 10 seconds, never an inherited one; the
-    caller fills it from discovery with :func:`fill_teardown_deadline`.
+    teardown deadline is the default 10 seconds and ``concurrency`` is on,
+    never inherited ones; the caller fills both from the environment with
+    :func:`otto.config.project.fill_discovered`.
     Raises ``ValueError`` for an unknown *variant*, before anything is
     installed.
     """
@@ -2102,22 +2111,6 @@ def prepared_policy(
     )
 
 
-def fill_teardown_deadline(policy: "RunPolicy") -> None:
-    """Set *policy*'s teardown deadline to the one discovery parsed (``OTTO_TEARDOWN_DEADLINE``).
-
-    When discovery fails, *policy*'s deadline is left as it is: a policy from
-    :func:`prepared_policy` keeps the default 10 s. It never reads another
-    policy's deadline. ``open_context`` calls it once its policy is
-    installed, and the library ``run_tests`` before it installs its sentinel
-    context.
-    """
-    from .config.project import discovered_teardown_deadline  # function-scope: discovery's owner
-
-    discovered = discovered_teardown_deadline()
-    if discovered is not None:
-        policy.teardown_deadline = discovered
-
-
 @asynccontextmanager
 async def open_context(
     *,
@@ -2127,6 +2120,7 @@ async def open_context(
     variant: Variant | None = None,
     dry_run: bool = False,
     log_command_output: bool = True,
+    concurrency: "bool | None" = None,
     holder: "str | None" = None,
     skip_reservation_check: bool = False,
 ) -> "AsyncGenerator[OttoContext, None]":
@@ -2192,6 +2186,13 @@ async def open_context(
     ``-R``: no backend is built and a warning says the check was skipped.
     ``dry_run`` is gated too, as the CLI gates before its dry-run seam.
 
+    *concurrency* mirrors ``--concurrency/--no-concurrency``: ``False`` runs
+    every fan-out in the body one branch at a time, ``True`` at once. ``None``
+    (the default) follows ``OTTO_CONCURRENCY``, else the user settings'
+    ``concurrency`` key, else on. It is the run's
+    :attr:`~otto.context.RunPolicy.concurrency`; an outer context's choice is
+    not inherited.
+
     Raises:
         ValueError: a malformed lab string, such as ``""`` or ``"a++b"`` (an
             empty ``+``-segment), or a *variant* other than ``"debug"`` or
@@ -2241,7 +2242,10 @@ async def open_context(
         )
 
         result = compose()  # the composition root's, through its initiator; idempotent
-        fill_teardown_deadline(policy)  # after discovery; bounds the closing sweep on exit
+        from .config.project import fill_discovered
+
+        # After discovery: the deadline bounds the closing sweep on exit.
+        fill_discovered(policy, concurrency=concurrency)
         selection = select_projects_with_refused(
             result.projects,
             include_projects or [],

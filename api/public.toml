@@ -4239,6 +4239,10 @@ subclass = false
 positional = ["args"]
 why = "a Typer instance: app(*args, **kwargs) forwards to Typer's own __call__"
 
+[symbols."otto:gather"]
+positional = ["aws"]
+why = "variadic like asyncio.gather, whose shape it has: the awaits to run, in the order of their results"
+
 [symbols."otto:get_host"]
 positional = ["host_id"]
 

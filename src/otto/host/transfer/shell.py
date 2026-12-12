@@ -278,7 +278,7 @@ Neither ``run_put`` nor ``run_get`` has any concurrency of its own: this
 backend answers
 :attr:`~otto.host.transfer.BaseFileTransfer.concurrency_limit` 1 and the
 base dispatcher wraps every file in that one permit, so exactly one file is
-in flight whatever ``concurrent`` says, and each temp is renamed or
+in flight whatever ``concurrency`` says, and each temp is renamed or
 unlinked away before the next file starts -- so a single transfer can never
 race itself; it takes two independent transfers aimed at one directory to
 get two live temps at all. That limit is the load-bearing premise of this
@@ -322,7 +322,7 @@ this backend answers
 :attr:`~otto.host.transfer.BaseFileTransfer.concurrency_limit` 1 and the
 base dispatcher wraps every file in that one permit, so exactly one file is
 in flight when the cancellation lands -- in either mode, since
-``concurrent=True`` buys nothing against a limit of one. Pinned by
+``concurrency=True`` buys nothing against a limit of one. Pinned by
 ``test_shell_transfer_is_one_file_at_a_time``.
 """
 
@@ -1269,7 +1269,7 @@ class ShellFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: "TransferProgressFactory | None",
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         """One-at-a-time shell PUT: pick a codec or refuse, then chunk-and-mv one file at a time.
 
@@ -1303,7 +1303,7 @@ class ShellFileTransfer(UnixFileTransfer):
         One file at a time -- this backend has no concurrency story of its
         own (every chunk is one more exec round trip on the same control
         path), so :attr:`~otto.host.transfer.BaseFileTransfer.concurrency_limit`
-        stays one and ``concurrent=True`` is a no-op here -- but every file
+        stays one and ``concurrency=True`` is a no-op here -- but every file
         is attempted: a failure is that file's entry and the next file still
         moves.
         """
@@ -1327,7 +1327,7 @@ class ShellFileTransfer(UnixFileTransfer):
             )
 
         return await self.dispatch_per_file(
-            src_files, transfer_one=_put_file, concurrent=concurrent
+            src_files, transfer_one=_put_file, concurrency=concurrency
         )
 
     @override
@@ -1337,7 +1337,7 @@ class ShellFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: "TransferProgressFactory | None",
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         """One-at-a-time shell GET: size it, pick a codec, then decode one file at a time.
 
@@ -1372,7 +1372,7 @@ class ShellFileTransfer(UnixFileTransfer):
         ``_get_one``).
 
         One file at a time, like :meth:`run_put`: this backend has no
-        concurrency story of its own, so ``concurrent=True`` is a no-op
+        concurrency story of its own, so ``concurrency=True`` is a no-op
         here -- but every file is attempted, and a failure is that file's
         entry rather than the batch's.
         """
@@ -1396,7 +1396,7 @@ class ShellFileTransfer(UnixFileTransfer):
             )
 
         return await self.dispatch_per_file(
-            src_files, transfer_one=_get_file, concurrent=concurrent
+            src_files, transfer_one=_get_file, concurrency=concurrency
         )
 
     def _select_codec(self, direction: str, applet: str) -> ShellCodec:

@@ -1,7 +1,7 @@
 """The one dispatcher every backend hands its per-file coroutine to.
 
 Bounded by the instance's ``concurrency_limit`` in BOTH modes, in order when
-``concurrent=False``, and every file attempted whatever its siblings do.
+``concurrency=False``, and every file attempted whatever its siblings do.
 """
 
 import asyncio
@@ -84,14 +84,14 @@ class _Probe(BaseFileTransfer):
         finally:
             self.in_flight -= 1
 
-    async def run_put(self, src_files, dest_dir, progress_factory, *, concurrent):
+    async def run_put(self, src_files, dest_dir, progress_factory, *, concurrency):
         return await self.dispatch_per_file(
-            src_files, transfer_one=self._one, concurrent=concurrent
+            src_files, transfer_one=self._one, concurrency=concurrency
         )
 
-    async def run_get(self, src_files, dest_dir, progress_factory, *, concurrent):
+    async def run_get(self, src_files, dest_dir, progress_factory, *, concurrency):
         return await self.dispatch_per_file(
-            src_files, transfer_one=self._one, concurrent=concurrent
+            src_files, transfer_one=self._one, concurrency=concurrency
         )
 
 
@@ -102,7 +102,7 @@ def _files(n: int) -> list[Path]:
 @pytest.mark.asyncio
 async def test_concurrent_runs_exactly_the_limit_at_once():
     probe = _Probe(limit=3)
-    per_file = await probe.dispatch_per_file(_files(9), transfer_one=probe._one, concurrent=True)
+    per_file = await probe.dispatch_per_file(_files(9), transfer_one=probe._one, concurrency=True)
     assert probe.peak == 3, f"peak {probe.peak}: the bound must be USED, not merely respected"
     assert all(r.is_ok for r in per_file.values())
     assert list(per_file) == _files(9), "keyed by the sources exactly as passed, in order"
@@ -111,7 +111,7 @@ async def test_concurrent_runs_exactly_the_limit_at_once():
 @pytest.mark.asyncio
 async def test_sequential_runs_one_at_a_time_in_order():
     probe = _Probe(limit=3)
-    await probe.dispatch_per_file(_files(6), transfer_one=probe._one, concurrent=False)
+    await probe.dispatch_per_file(_files(6), transfer_one=probe._one, concurrency=False)
     assert probe.peak == 1
     assert probe.order == [f.name for f in _files(6)]
 
@@ -119,7 +119,7 @@ async def test_sequential_runs_one_at_a_time_in_order():
 @pytest.mark.asyncio
 async def test_a_limit_of_one_is_sequential_even_when_concurrent():
     probe = _Probe(limit=1)
-    await probe.dispatch_per_file(_files(5), transfer_one=probe._one, concurrent=True)
+    await probe.dispatch_per_file(_files(5), transfer_one=probe._one, concurrency=True)
     assert probe.peak == 1
     assert probe.order == [f.name for f in _files(5)]
 
@@ -136,10 +136,10 @@ def test_one_object_survives_a_second_event_loop():
     """
     probe = _Probe(limit=2)
     first = asyncio.run(
-        probe.dispatch_per_file(_files(5), transfer_one=probe._one, concurrent=True)
+        probe.dispatch_per_file(_files(5), transfer_one=probe._one, concurrency=True)
     )
     second = asyncio.run(
-        probe.dispatch_per_file(_files(5), transfer_one=probe._one, concurrent=True)
+        probe.dispatch_per_file(_files(5), transfer_one=probe._one, concurrency=True)
     )
 
     assert all(r.is_ok for r in first.values())
@@ -149,11 +149,11 @@ def test_one_object_survives_a_second_event_loop():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("concurrent", [True, False])
-async def test_every_file_is_attempted_after_a_failure(concurrent: bool):
+@pytest.mark.parametrize("concurrency", [True, False])
+async def test_every_file_is_attempted_after_a_failure(concurrency: bool):
     probe = _Probe(limit=2, fail={"f01"})
     per_file = await probe.dispatch_per_file(
-        _files(4), transfer_one=probe._one, concurrent=concurrent
+        _files(4), transfer_one=probe._one, concurrency=concurrency
     )
     assert probe.order
     assert sorted(probe.order) == sorted(f.name for f in _files(4))
@@ -163,11 +163,11 @@ async def test_every_file_is_attempted_after_a_failure(concurrent: bool):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("concurrent", [True, False])
-async def test_an_exception_folds_into_that_files_entry_only(concurrent: bool):
+@pytest.mark.parametrize("concurrency", [True, False])
+async def test_an_exception_folds_into_that_files_entry_only(concurrency: bool):
     probe = _Probe(limit=2, raise_for={"f02"})
     per_file = await probe.dispatch_per_file(
-        _files(4), transfer_one=probe._one, concurrent=concurrent
+        _files(4), transfer_one=probe._one, concurrency=concurrency
     )
     entry = per_file[Path("/src/f02")]
     assert entry.status is Status.Error
@@ -176,23 +176,29 @@ async def test_an_exception_folds_into_that_files_entry_only(concurrent: bool):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("concurrent", [True, False])
-async def test_overlapping_calls_share_one_instance_budget(concurrent: bool):
+@pytest.mark.parametrize(("concurrency", "peak"), [(True, 2), (False, 1)])
+async def test_overlapping_calls_share_one_instance_budget(concurrency: bool, peak: int):
+    """Concurrent calls share the object's permits; calls that are not take turns.
+
+    ``concurrency=False`` is a call's resolved value, which is also what a
+    run without concurrency gives every call that says nothing. One file at
+    a time then holds across calls on the object, not only inside one call.
+    """
     probe = _Probe(limit=2)
     await asyncio.gather(
         *(
-            probe.dispatch_per_file([f], transfer_one=probe._one, concurrent=concurrent)
+            probe.dispatch_per_file([f], transfer_one=probe._one, concurrency=concurrency)
             for f in _files(8)
         )
     )
-    assert probe.peak == 2, "eight one-file calls must still share the object's two permits"
+    assert probe.peak == peak
 
 
 @pytest.mark.asyncio
 async def test_cancellation_propagates_and_fabricates_nothing():
     probe = _Probe(limit=2)
     task = asyncio.ensure_future(
-        probe.dispatch_per_file(_files(6), transfer_one=probe._one, concurrent=True)
+        probe.dispatch_per_file(_files(6), transfer_one=probe._one, concurrency=True)
     )
     await asyncio.sleep(0)
     task.cancel()
@@ -205,17 +211,17 @@ async def test_put_files_and_get_files_thread_concurrent_to_run_methods():
     seen: list[bool] = []
 
     class Spy(_Probe):
-        async def run_put(self, src_files, dest_dir, progress_factory, *, concurrent):
-            seen.append(concurrent)
+        async def run_put(self, src_files, dest_dir, progress_factory, *, concurrency):
+            seen.append(concurrency)
             return {s: Result(status=Status.Success, value=dest_dir / s.name) for s in src_files}
 
-        async def run_get(self, src_files, dest_dir, progress_factory, *, concurrent):
-            seen.append(concurrent)
+        async def run_get(self, src_files, dest_dir, progress_factory, *, concurrency):
+            seen.append(concurrency)
             return {s: Result(status=Status.Success, value=dest_dir / s.name) for s in src_files}
 
     spy = Spy(limit=1)
     await spy.put_files(
-        src_files=[Path("/a")], dest_dir=Path("/d"), show_progress=False, concurrent=False
+        src_files=[Path("/a")], dest_dir=Path("/d"), show_progress=False, concurrency=False
     )
     await spy.get_files(src_files=[Path("/a")], dest_dir=Path("/d"), show_progress=False)
     assert seen == [
@@ -225,8 +231,8 @@ async def test_put_files_and_get_files_thread_concurrent_to_run_methods():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("concurrent", [True, False])
-async def test_a_cancelled_file_is_never_fabricated_into_an_entry(concurrent: bool):
+@pytest.mark.parametrize("concurrency", [True, False])
+async def test_a_cancelled_file_is_never_fabricated_into_an_entry(concurrency: bool):
     """The failure mode a gathering ``return_exceptions=True`` hides.
 
     A cancelled child comes back from such a gather as a VALUE, and writing it
@@ -235,7 +241,7 @@ async def test_a_cancelled_file_is_never_fabricated_into_an_entry(concurrent: bo
     """
     probe = _Probe(limit=2, cancel_for={"f02"})
     with pytest.raises(asyncio.CancelledError):
-        await probe.dispatch_per_file(_files(4), transfer_one=probe._one, concurrent=concurrent)
+        await probe.dispatch_per_file(_files(4), transfer_one=probe._one, concurrency=concurrency)
 
 
 @pytest.mark.asyncio
@@ -252,7 +258,7 @@ async def test_a_raise_cancels_and_drains_the_sibling_tasks():
     probe = _Probe(limit=4, cancel_for={"f02"})
 
     with pytest.raises(asyncio.CancelledError):
-        await probe.dispatch_per_file(_files(4), transfer_one=probe._one, concurrent=True)
+        await probe.dispatch_per_file(_files(4), transfer_one=probe._one, concurrency=True)
 
     assert sorted(probe.cancelled) == ["f00", "f01", "f03"]
 
@@ -264,10 +270,10 @@ def test_the_base_limit_is_one():
         host_families = frozenset({"unix"})
         progress_granularity = ProgressGranularity(put=1, get=1)
 
-        async def run_put(self, src_files, dest_dir, progress_factory, *, concurrent):
+        async def run_put(self, src_files, dest_dir, progress_factory, *, concurrency):
             return {}
 
-        async def run_get(self, src_files, dest_dir, progress_factory, *, concurrent):
+        async def run_get(self, src_files, dest_dir, progress_factory, *, concurrency):
             return {}
 
     assert Minimal(name="minimal").concurrency_limit == 1

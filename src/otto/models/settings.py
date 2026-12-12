@@ -1572,6 +1572,12 @@ class UserSettingsModel(OttoModel):
     inventories: list[NamedInventorySpec] = Field(default_factory=list)
     """``[[inventories]]`` — the user's named inventories (#1176)."""
     cache: CacheSettingsSpec | None = None
+    concurrency: StrictBool | None = None
+    """``concurrency`` — whether a fan-out runs its branches at once (default on).
+
+    ``false`` makes every run on this machine await its fan-outs one branch
+    at a time, as ``otto --no-concurrency`` does. ``OTTO_CONCURRENCY`` and
+    the flag both win over it."""
     lab: Any = None
     """``[lab]`` — the user's named lab sources, kept raw.
 
@@ -1597,7 +1603,7 @@ class UserSettingsModel(OttoModel):
 class OttoEnvSettings(BaseSettings):
     """Typed view of the ``OTTO_*`` and ``OTTOPATH`` environment; the one source of otto's env vars.
 
-    The six CLI-option vars are read by Typer's ``envvar=`` at parse time; this model
+    The seven CLI-option vars are read by Typer's ``envvar=`` at parse time; this model
     documents the whole surface and is the reader for the non-CLI reads:
     ottopath (read from OTTOPATH), compose_suffix, and the completion-cache xdir.
     ``OTTO_HOME`` is the exception: :func:`otto.home_root.otto_home` is its one
@@ -1625,6 +1631,11 @@ class OttoEnvSettings(BaseSettings):
     teardown_deadline: float = 10.0
     """Seconds an interrupted command's graceful cleanup may run before it is
     abandoned (second Ctrl+C / SIGTERM abandons it sooner). OTTO_TEARDOWN_DEADLINE."""
+    concurrency: bool | None = None
+    """Whether a fan-out runs its branches at once; ``None`` when unset. OTTO_CONCURRENCY.
+
+    Backs ``--concurrency/--no-concurrency``: the flag wins, and the user
+    settings' ``concurrency`` key is read when this is unset."""
     field_products: str | None = None
     compose_suffix: str | None = None
 

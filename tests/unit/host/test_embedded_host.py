@@ -458,16 +458,16 @@ class TestDefaultDestDir:
         src.write_bytes(b"x")
         seen: dict[str, object] = {}
 
-        async def put_files(*, src_files, dest_dir, show_progress, mode, concurrent):
+        async def put_files(*, src_files, dest_dir, show_progress, mode, concurrency):
             files = src_files
-            seen["put"] = concurrent
+            seen["put"] = concurrency
             return Result(
                 status=Status.Success, value={f: Result(status=Status.Success) for f in files}
             )
 
-        async def get_files(*, src_files, dest_dir, show_progress, concurrent):
+        async def get_files(*, src_files, dest_dir, show_progress, concurrency):
             files = src_files
-            seen["get"] = concurrent
+            seen["get"] = concurrency
             return Result(
                 status=Status.Success, value={f: Result(status=Status.Success) for f in files}
             )
@@ -475,8 +475,8 @@ class TestDefaultDestDir:
         monkeypatch.setattr(host._file_transfer, "put_files", put_files)
         monkeypatch.setattr(host._file_transfer, "get_files", get_files)
 
-        await host.put([src], Path("/RAM:"), concurrent=False)
-        await host.get([Path("/RAM:/a.bin")], tmp_path, concurrent=False)
+        await host.put([src], Path("/RAM:"), concurrency=False)
+        await host.get([Path("/RAM:/a.bin")], tmp_path, concurrency=False)
 
         assert seen == {"put": False, "get": False}
 

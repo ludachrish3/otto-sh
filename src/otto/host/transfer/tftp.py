@@ -31,7 +31,7 @@ class _TftpFileTransfer(EmbeddedFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         raise NotImplementedError(
             "TFTP transfer for embedded hosts is not yet implemented"
@@ -44,7 +44,7 @@ class _TftpFileTransfer(EmbeddedFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         raise NotImplementedError(
             "TFTP transfer for embedded hosts is not yet implemented"

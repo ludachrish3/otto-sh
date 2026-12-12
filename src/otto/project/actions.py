@@ -37,7 +37,6 @@ orchestrator's to perform once (spec section 5):
   ``opts.toolchain`` is read by the orchestrator, not at this layer.
 """
 
-import asyncio
 import dataclasses
 import functools
 import logging
@@ -556,7 +555,9 @@ async def _teardown_splits(
     """
     passed: list[dict[str, Result | BaseException]] = []
     for hosts in phases:
-        probed = await asyncio.gather(*(_stopped(host) for host in hosts), return_exceptions=True)
+        from ..fan_out import fan_out  # at the call: only a run that fans out loads it
+
+        probed = await fan_out((_stopped(host) for host in hosts), return_exceptions=True)
         aside: dict[str, Result | BaseException] = {}
         for host, stopped in zip(hosts, probed, strict=True):
             if isinstance(stopped, BaseException):
@@ -574,13 +575,17 @@ async def _with_whole(
 ) -> "dict[str, Result | BaseException]":
     """Run the wave runner's hosts (*layered*) and the whole-verb hosts (*whole*) concurrently.
 
+    One after the other when the run has concurrency off (``otto.fan_out``).
+
     Both finish before either's outcome is read; ``None`` is a side with no
     host. A raise from the runner itself (not a host's step, which it
     captures) is re-raised once both are done.
     """
     steps = [step for step in (layered, whole) if step is not None]
     merged: dict[str, Result | BaseException] = {}
-    for outcome in await asyncio.gather(*steps, return_exceptions=True):
+    from ..fan_out import fan_out  # at the call: only a run that fans out loads it
+
+    for outcome in await fan_out(steps, return_exceptions=True):
         if isinstance(outcome, BaseException):
             raise outcome
         merged.update(outcome)

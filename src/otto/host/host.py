@@ -92,6 +92,7 @@ if TYPE_CHECKING:
     from .element import Element
     from .power import PowerController
     from .product import Product
+    from .recursive_transfer import RemoteListing
     from .session import HostSession, SessionManager
 
 # The one home of the expect-pattern alias: (regex_pattern, response). It
@@ -1040,15 +1041,6 @@ def _keyed_log_state(product_dirs: "list[Path]") -> "set[tuple[str, tuple[str, i
     return {(d.parent.name, entry) for d in product_dirs for entry in _log_tree_state(d)}
 
 
-#: Help text for the ``concurrent`` option every family's ``put``/``get``
-#: declares. Defined once here, beside the protocol that declares the
-#: parameter, so the four families cannot drift into four wordings of one flag.
-CONCURRENT_HELP = (
-    "Move several files at once, up to the transfer protocol's "
-    "max_concurrent_transfers; --no-concurrent moves one file at a time."
-)
-
-
 class Host(Protocol):
     """Structural protocol defining the public interface every otto host must satisfy.
 
@@ -1404,7 +1396,7 @@ class Host(Protocol):
         user: str | None = None,
         show_progress: bool = True,
         recursive: bool = False,
-        concurrent: bool = True,
+        concurrency: bool | None = None,
     ) -> Result:
         """Download one or more files from the host to a local directory.
 
@@ -1444,9 +1436,12 @@ class Host(Protocol):
         it first. Semantics, the nested per-file ``Result`` and the symlink rule
         are documented once, in :ref:`recursive-transfers`.
 
-        ``concurrent`` decides only how many files may be in flight at once:
+        ``concurrency`` decides only how many files may be in flight at once:
         up to the transfer protocol's ``max_concurrent_transfers`` when
-        ``True`` (the default), exactly one when ``False``. Families whose
+        ``True``, exactly one when ``False``. ``None`` (the default) follows
+        the run's ``concurrency`` setting, which is on unless
+        ``--no-concurrency`` (or its variable or settings key) turned it
+        off. Families whose
         transfer carries one file at a time (shell, console, ftp, tftp, the
         local copy) accept ``True`` and run one at a time. Documented once, in
         :ref:`concurrent-transfers`.
@@ -1462,7 +1457,7 @@ class Host(Protocol):
         user: str | None = None,
         show_progress: bool = True,
         recursive: bool = False,
-        concurrent: bool = True,
+        concurrency: bool | None = None,
     ) -> Result:
         """Upload one or more local files to a directory on the host.
 
@@ -1515,9 +1510,12 @@ class Host(Protocol):
         it first. Semantics, the nested per-file ``Result`` and the symlink rule
         are documented once, in :ref:`recursive-transfers`.
 
-        ``concurrent`` decides only how many files may be in flight at once:
+        ``concurrency`` decides only how many files may be in flight at once:
         up to the transfer protocol's ``max_concurrent_transfers`` when
-        ``True`` (the default), exactly one when ``False``. Families whose
+        ``True``, exactly one when ``False``. ``None`` (the default) follows
+        the run's ``concurrency`` setting, which is on unless
+        ``--no-concurrency`` (or its variable or settings key) turned it
+        off. Families whose
         transfer carries one file at a time (shell, console, ftp, tftp, the
         local copy) accept ``True`` and run one at a time. Documented once, in
         :ref:`concurrent-transfers`.
@@ -3916,13 +3914,24 @@ class BaseHost(ABC):
         *,
         user: str | None,
         show_progress: bool,
-        concurrent: bool,
+        concurrency: bool,
+        walk: "Callable[[Path], Awaitable[RemoteListing]] | None" = None,
     ) -> Result:
-        """Walk the trees for a family's ``get(recursive=True)``; see :ref:`recursive-transfers`."""
+        """Walk the trees for a family's ``get(recursive=True)``; see :ref:`recursive-transfers`.
+
+        *walk* lists a directory in place of the host's own listing (a
+        family that reads as another user lists on that user's connection).
+        """
         from .recursive_transfer import get_tree
 
         return await get_tree(
-            self, src_files, dest_dir, user=user, show_progress=show_progress, concurrent=concurrent
+            self,
+            src_files,
+            dest_dir,
+            user=user,
+            show_progress=show_progress,
+            concurrency=concurrency,
+            walk=walk,
         )
 
     async def _put_tree(
@@ -3933,7 +3942,7 @@ class BaseHost(ABC):
         mode: int | str | None,
         user: str | None,
         show_progress: bool,
-        concurrent: bool,
+        concurrency: bool,
     ) -> Result:
         """Walk the trees for a family's ``put(recursive=True)``; see :ref:`recursive-transfers`."""
         from .recursive_transfer import put_tree
@@ -3945,7 +3954,7 @@ class BaseHost(ABC):
             mode=mode,
             user=user,
             show_progress=show_progress,
-            concurrent=concurrent,
+            concurrency=concurrency,
         )
 
     @abstractmethod
@@ -3957,7 +3966,7 @@ class BaseHost(ABC):
         user: str | None = None,
         show_progress: bool = True,
         recursive: bool = False,
-        concurrent: bool = True,
+        concurrency: bool | None = None,
     ) -> Result:
         """Download files from the host to a local directory. Subclasses must override."""
         raise NotImplementedError from None
@@ -3972,7 +3981,7 @@ class BaseHost(ABC):
         user: str | None = None,
         show_progress: bool = True,
         recursive: bool = False,
-        concurrent: bool = True,
+        concurrency: bool | None = None,
     ) -> Result:
         """Upload local files to a directory on the host. Subclasses must override."""
         raise NotImplementedError from None
