@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .base import ReservationBackendBase as ReservationBackendBase
+    from .capability import UnsupportedCapabilityError as UnsupportedCapabilityError
+    from .capability import require_capability as require_capability
     from .check import MissingReservationError as MissingReservationError
     from .check import ReservationBackendError as ReservationBackendError
     from .check import ReservationConstructionError as ReservationConstructionError
@@ -39,6 +41,7 @@ if TYPE_CHECKING:
     from .null_backend import is_null_backend as is_null_backend
     from .protocol import Reservation as Reservation
     from .protocol import ReservationBackend as ReservationBackend
+    from .protocol import SupportsRelease as SupportsRelease
     from .protocol import SupportsResourceHolders as SupportsResourceHolders
     from .protocol import SupportsUsernameCompletion as SupportsUsernameCompletion
     from .registry import RESERVATION_BACKENDS as RESERVATION_BACKENDS
@@ -52,6 +55,8 @@ if TYPE_CHECKING:
 # name -> the module that defines it, imported on first access by __getattr__.
 _LAZY_ATTRS: dict[str, str] = {
     "ReservationBackendBase": "otto.reservations.base",
+    "UnsupportedCapabilityError": "otto.reservations.capability",
+    "require_capability": "otto.reservations.capability",
     "MissingReservationError": "otto.reservations.check",
     "ReservationBackendError": "otto.reservations.check",
     "ReservationConstructionError": "otto.reservations.check",
@@ -78,6 +83,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "is_null_backend": "otto.reservations.null_backend",
     "Reservation": "otto.reservations.protocol",
     "ReservationBackend": "otto.reservations.protocol",
+    "SupportsRelease": "otto.reservations.protocol",
     "SupportsResourceHolders": "otto.reservations.protocol",
     "SupportsUsernameCompletion": "otto.reservations.protocol",
     "RESERVATION_BACKENDS": "otto.reservations.registry",
@@ -125,8 +131,10 @@ __all__ = [
     "ResolvedIdentity",
     "ResourceLevel",
     "ResourceOrigin",
+    "SupportsRelease",
     "SupportsResourceHolders",
     "SupportsUsernameCompletion",
+    "UnsupportedCapabilityError",
     "active_reservations",
     "announce_expiring",
     "announce_run_outlasts",
@@ -137,6 +145,7 @@ __all__ = [
     "gate_from_settings",
     "is_null_backend",
     "register_reservation_backend",
+    "require_capability",
     "required_resource_origins",
     "required_resources",
     "reset_expiry_warnings",

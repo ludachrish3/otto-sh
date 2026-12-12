@@ -1,4 +1,4 @@
-"""``otto reservation`` — read-only helpers over the configured reservation backend.
+"""``otto reservation`` — helpers over the configured reservation backend.
 
 Subcommands:
 
@@ -8,12 +8,17 @@ Subcommands:
   human-readable report. Useful as a pre-flight before a long ``otto test``.
   Loads the lab (which defines the required resources) lazily; never contacts
   a host.
+- ``otto reservation release`` — give back the invoking identity's bookings
+  (``--all``, ``--resource ID``, or the selected lab's requirement) through the
+  backend's optional ``SupportsRelease`` capability.
 
-The group is registered ``lab_free`` — ``check`` is the one subcommand that
-needs lab *data*, and it pulls the lab in itself via ``ensure_lab_context``.
+The group is registered ``lab_free`` — ``check`` and the lab form of
+``release`` are the subcommands that need lab *data*, and they pull the lab in
+themselves via ``ensure_lab_context``.
 """
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich import print as rprint
@@ -28,10 +33,13 @@ from ..reservations.check import (
 from ..reservations.factory import build_reservation_gate
 from .invoke import fail, reservation_unavailable_text
 
+if TYPE_CHECKING:
+    from ..reservations.protocol import Reservation
+
 reservation_app = typer.Typer(
     name="reservation",
     no_args_is_help=True,
-    help="Inspect and verify lab reservations.",
+    help="Inspect, verify and release lab reservations.",
     context_settings={
         "help_option_names": ["-h", "--help"],
     },
@@ -40,7 +48,7 @@ reservation_app = typer.Typer(
 
 @reservation_app.callback()
 def reservation_callback(ctx: typer.Context) -> None:
-    """Inspect and verify lab reservations.
+    """Inspect, verify and release lab reservations.
 
     Reservation queries are informational and touch no remote host, so this
     command creates no per-invocation output directory.
@@ -203,3 +211,95 @@ def check(ctx: typer.Context) -> None:
         fail(MissingReservationError.from_report(report))
 
     rprint("[green]OK — all required resources are reserved.[/green]")
+
+
+@reservation_app.command()
+def release(
+    ctx: typer.Context,
+    release_all: bool = typer.Option(
+        False, "--all", help="Release every reservation you hold, in any lab."
+    ),
+    resource: list[str] | None = typer.Option(  # noqa: B008 — typer's option declaration
+        None,
+        "--resource",
+        "-r",
+        help="Release this resource identifier (repeatable).",
+    ),
+) -> None:
+    """Release reservations you hold, through the configured backend.
+
+    Name what to release in one of three ways: `--all` for everything you hold;
+    `--resource ID` (repeatable) for exact identifiers; or neither, with a lab
+    selected (`otto --lab LAB reservation release`), for the resources that lab
+    requires over the hosts in play — the rows `check` lists.
+
+    Only your own bookings are touched: the identity is the one `whoami` shows.
+    A backend that cannot release says so and changes nothing.
+    """
+    from ..reservations.capability import UnsupportedCapabilityError
+    from .invoke import maybe_root_options
+
+    if release_all and resource:
+        fail("--all and --resource name different things to release; give one of them.")
+
+    wanted: set[str] | None
+    if release_all:
+        wanted = None
+    elif resource:
+        wanted = set(resource)
+    else:
+        opts = maybe_root_options(ctx)
+        if opts is None or not opts.labs:
+            fail(
+                "Name what to release: --all, --resource ID, or a lab "
+                "(otto --lab LAB reservation release)."
+            )
+        wanted = _lab_requirement(ctx)
+        if not wanted:
+            rprint("(this lab requires no reservation for the hosts in play; nothing to release)")
+            return
+
+    res = _reservation_gate(ctx)
+    if res is None or res.identity is None:
+        fail("Reservation backend or identity not configured.")
+
+    try:
+        released = res.release_reservations(resources=wanted)
+    except UnsupportedCapabilityError as e:
+        fail(e)
+    except ReservationBackendError as e:
+        rprint(reservation_unavailable_text(e, skip_hint=False))
+        raise typer.Exit(1) from e
+
+    _print_released(res.identity.username, released, wanted)
+
+
+def _lab_requirement(ctx: typer.Context) -> set[str]:
+    """Return the identifiers the selected lab requires over the hosts in play — `check`'s rows."""
+    if "otto_reservation" not in ctx.meta:
+        from .invoke import ensure_lab_context, lab_context_refusals
+
+        with lab_context_refusals():
+            ensure_lab_context(ctx)
+
+    from ..fleet import get_hosts_in_play
+    from ..reservations.check import required_resources, requirement_lab
+    from ..run_context import get_context
+
+    return required_resources(lab=requirement_lab(get_context()), host_ids=get_hosts_in_play())
+
+
+def _print_released(username: str, released: "list[Reservation]", wanted: set[str] | None) -> None:
+    """Report what was released for *username*, and what was asked for but not held."""
+    from ..console import print_literal
+
+    for resource in sorted({r.resource for r in released}):
+        print_literal(f"released {resource} (held by {username})")
+    unheld = sorted((wanted or set()) - {r.resource for r in released})
+    for resource in unheld:
+        print_literal(f"not held by {username}: {resource}")
+    if not released:
+        print_literal(f"Nothing released: {username} held none of it.")
+    else:
+        count = len({r.resource for r in released})
+        print_literal(Text(f"Released {count} reservation(s) for {username}.", style="green"))

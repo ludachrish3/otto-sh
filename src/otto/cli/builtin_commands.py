@@ -156,11 +156,12 @@ def register_builtin_commands() -> None:
     register_cli_command(
         "reservation",
         "otto.cli.reservation:reservation_app",
-        help="Inspect and verify lab reservations.",
+        help="Inspect, verify and release lab reservations.",
         # Reservation queries need the backend + identity (project settings), not
         # the lab, and never a live host: `whoami` runs with no lab at all;
-        # `check` loads the lab itself — lazily, loudly — because the lab
-        # defines the required-resource list.
+        # `check` (and `release` without --all/--resource) loads the lab itself
+        # — lazily, loudly — because the lab defines the required-resource list.
+        # `release` changes the scheduler, never a host, so it is ungated too.
         lab_free=True,
         output_dir=False,
         gate=False,

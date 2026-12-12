@@ -61,6 +61,17 @@ A user may appear in multiple records — the effective set is the union, so
 if your booking source has multiple entries for the same person, you don't
 need to merge them before writing the file.
 
+## Releasing from the file
+
+`otto reservation release` ({doc}`release`) edits this file for you. It
+removes the released identifiers from the invoking user's active records,
+drops a record left with no resources, and leaves every other record —
+other users' and past-dated ones — exactly as written. The file is replaced
+in one step (a temporary file renamed over it), so a reader never sees half
+a file; it is not locked, so two people releasing at the same instant can
+lose one edit. On a checked-in file the change is an ordinary diff to
+commit.
+
 ## Choosing a location
 
 Two common layouts work well:

@@ -18,7 +18,8 @@ Optional capabilities stay structural. A backend signals one by implementing
 the method: add ``list_usernames`` for
 :class:`~otto.reservations.protocol.SupportsUsernameCompletion`, add
 ``holders`` for
-:class:`~otto.reservations.protocol.SupportsResourceHolders`. Otto detects
+:class:`~otto.reservations.protocol.SupportsResourceHolders`, add
+``release`` for :class:`~otto.reservations.protocol.SupportsRelease`. Otto detects
 each with ``isinstance`` against the capability Protocol, so there is no flag
 to set and nothing on this base to override. Naming the Protocol as an extra
 base (``class Mine(ReservationBackendBase, SupportsResourceHolders)``) is
