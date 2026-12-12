@@ -279,8 +279,10 @@ the restore: a source whose content is what the cache's manifest recorded
 gets its recorded time back, and a changed or new one gets the next time of a
 counter kept in the manifest, so it is compiled afresh. No two files and no
 two contents of one file ever get the same time, and the counter runs in
-2001, so a file written during the job (the clock's time) never carries a
-recorded one. Bytecode restored without a manifest it can stand under is
+2001 and skips an hour before each sync's new times, so neither a file
+written during the job (the clock's time) nor a recorded time a test nudges
+by a second ever lands on one the counter gives that file. The manifest is
+written before any time is set, so an interrupted sync hands no time out twice. Bytecode restored without a manifest it can stand under is
 deleted. The step reads no `.pyc`; the freshness check stays Python's and
 pytest's own. The cache is keyed by leg, exact interpreter build, lockfile and
 ISO week: `main` saves one per leg per week (a cache per landing would fill

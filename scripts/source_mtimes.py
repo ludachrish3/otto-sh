@@ -35,6 +35,13 @@ ever served to a source whose time is *t*, and:
   2001, and stays at least :data:`CLOCK_MARGIN_NS` behind the clock. A file
   written during the job, by an editor, a test or a generator, carries the
   clock's time and so never one the manifest records.
+* *No sum reaches them either.* Each sync that hands out new times first
+  skips :data:`SYNC_GAP_NS`, so a recorded time moved by a test (a second
+  added to make a file look newer, then taken off again) lands on a time the
+  counter never gives to that file.
+* *The record comes first.* The manifest is written before any file's time
+  is set, so a sync that dies part-way leaves files with the clock's time
+  and a counter that has already moved on; no time is handed out twice.
 * *Bytecode stands only under its manifest.* A manifest that is missing,
   unreadable, of another :data:`VERSION` or too close to the clock is not
   trusted: every ``.pyc`` in the cache directory is deleted and the counter
@@ -74,6 +81,9 @@ EPOCH_NS = 1_000_000_000 * _SECOND_NS
 
 CLOCK_MARGIN_NS = 24 * 60 * 60 * _SECOND_NS
 """How far behind the clock the counter must stay for its manifest to be trusted."""
+
+SYNC_GAP_NS = 60 * 60 * _SECOND_NS
+"""What the counter skips before a sync's first new time, out of reach of a small sum."""
 
 
 def tracked_sources(root: Path) -> "list[str]":
@@ -123,18 +133,19 @@ def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, in
     trusted = _read(manifest)
     # Every tracked source may need a new time: the counter must be able to
     # hand them all out and still be a clear margin behind the clock.
-    if trusted is not None and trusted[1] + len(names) * _SECOND_NS > now_ns - CLOCK_MARGIN_NS:
+    room_ns = SYNC_GAP_NS + len(names) * _SECOND_NS
+    if trusted is not None and trusted[1] + room_ns > now_ns - CLOCK_MARGIN_NS:
         trusted = None
     if trusted is None:
         _drop_bytecode(cache)
         trusted = {}, EPOCH_NS
     recorded, high_water = trusted
+    next_ns = high_water + SYNC_GAP_NS
     files: "dict[str, list]" = {}
     restored = renewed = 0
     for name in names:
-        path = root / name
         try:
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            digest = hashlib.sha256((root / name).read_bytes()).hexdigest()
         except OSError:
             continue  # tracked but absent from the work tree
         known = recorded.get(name)
@@ -149,17 +160,21 @@ def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, in
             restored += 1
         else:
             # Whole seconds: a .pyc records the source's time in seconds.
-            high_water += _SECOND_NS
-            mtime_ns = high_water
+            next_ns += _SECOND_NS
+            mtime_ns = next_ns
             renewed += 1
-        os.utime(path, ns=(mtime_ns, mtime_ns))
         files[name] = [digest, mtime_ns]
+    if renewed:
+        high_water = next_ns
+    # The record first, the times after: see "The record comes first" above.
     cache.mkdir(parents=True, exist_ok=True)
     scratch = manifest.with_name(manifest.name + ".tmp")
     scratch.write_text(
         json.dumps({"version": VERSION, HIGH_WATER: high_water, "files": files}, sort_keys=True)
     )
     scratch.replace(manifest)
+    for name, (_, mtime_ns) in files.items():
+        os.utime(root / name, ns=(mtime_ns, mtime_ns))
     return restored, renewed
 
 

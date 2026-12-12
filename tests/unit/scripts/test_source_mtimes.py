@@ -25,6 +25,9 @@ from tests._fixtures.gitrepo import git_env
 _T0 = 1_700_000_000 * 10**9
 """A fixed clock reading for the first sync."""
 
+_FIRST = sm.EPOCH_NS + sm.SYNC_GAP_NS
+"""Where a first sync's times start: the counter's start and the gap every sync skips."""
+
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
@@ -56,11 +59,11 @@ def test_the_first_sync_gives_every_tracked_source_its_own_time_and_leaves_the_r
 
     assert sm.sync(repo, cache, now_ns=_T0) == (0, 2)
 
-    assert _times(repo) == {"b.py": sm.EPOCH_NS + 10**9, "pkg/a.py": sm.EPOCH_NS + 2 * 10**9}
+    assert _times(repo) == {"b.py": _FIRST + 10**9, "pkg/a.py": _FIRST + 2 * 10**9}
     assert (repo / "c.py").stat().st_mtime_ns == untracked_before
     manifest = json.loads((cache / sm.MANIFEST_NAME).read_text())
     assert sorted(manifest["files"]) == ["b.py", "pkg/a.py"]
-    assert manifest[sm.HIGH_WATER] == sm.EPOCH_NS + 2 * 10**9
+    assert manifest[sm.HIGH_WATER] == _FIRST + 2 * 10**9
 
 
 def test_an_unchanged_source_gets_its_recorded_time_back_after_a_fresh_checkout(repo, tmp_path):
@@ -143,7 +146,7 @@ def test_a_manifest_that_cannot_be_trusted_takes_its_bytecode_with_it(repo, tmp_
     assert kept.exists(), "only .pyc files are the cache's to delete"
     manifest = json.loads((cache / sm.MANIFEST_NAME).read_text())
     assert manifest["version"] == sm.VERSION
-    assert manifest[sm.HIGH_WATER] == sm.EPOCH_NS + 2 * 10**9
+    assert manifest[sm.HIGH_WATER] == _FIRST + 2 * 10**9
 
 
 def test_a_trusted_manifest_keeps_its_bytecode(repo, tmp_path):
@@ -169,6 +172,48 @@ def test_a_record_of_the_wrong_shape_counts_as_changed(repo, tmp_path, time):
     manifest.write_text(json.dumps(data))
 
     assert sm.sync(repo, cache, now_ns=_T0) == (1, 1)
+
+
+def test_a_recorded_time_moved_by_a_small_sum_is_never_handed_to_that_file(repo, tmp_path):
+    """A test adds a second to the last file renewed, compiles, and takes it off again.
+
+    The moved time must not be the next one the counter gives the file: the
+    bytecode compiled under it would then stand for the file's next content.
+    """
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache, now_ns=_T0)
+    module = repo / "pkg" / "a.py"
+    moved = {module.stat().st_mtime_ns + shift * 10**9 for shift in range(-120, 121)}
+
+    module.write_text("VALUE = 2\n")
+    sm.sync(repo, cache, now_ns=_T0)
+
+    assert module.stat().st_mtime_ns not in moved
+
+
+def test_a_sync_that_dies_part_way_never_hands_its_times_out_again(repo, tmp_path, monkeypatch):
+    """The manifest is on disk before any time is set, so the counter has moved on."""
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache, now_ns=_T0)
+    module = repo / "pkg" / "a.py"
+    module.write_text("VALUE = 2\n")
+    given = []
+
+    def dying_utime(path, ns):
+        given.append(ns[0])
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sm.os, "utime", dying_utime)
+        with pytest.raises(KeyboardInterrupt):
+            sm.sync(repo, cache, now_ns=_T0)
+    lost = json.loads((cache / sm.MANIFEST_NAME).read_text())["files"]["pkg/a.py"][1]
+
+    module.write_text("VALUE = 3\n")
+    sm.sync(repo, cache, now_ns=_T0)
+
+    assert given, "the sync died before it set a time"
+    assert module.stat().st_mtime_ns > lost
 
 
 def _import_value(repo: Path, prefix: Path) -> str:
@@ -254,6 +299,38 @@ def test_python_tells_apart_two_sources_copied_to_one_path_with_their_times(repo
         values.append(_import_value(scratch, cache))
 
     assert values == ["1", "2"]
+
+
+def test_pytest_never_passes_an_edited_test_on_restored_rewritten_bytecode(repo, tmp_path):
+    """pytest's own cache of rewritten test modules: same size, same time on disk, now red."""
+    cache = tmp_path / "cache"
+    test = repo / "test_case.py"
+    test.write_text("def test_it():\n    assert 1 == 1\n")
+    subprocess.run(["git", "add", "test_case.py"], cwd=repo, env=git_env(tmp_path), check=True)
+
+    def outcome() -> int:
+        return subprocess.run(
+            [
+                *[sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],
+                *["-p", "no:randomly", "-o", "addopts=", "--rootdir", str(repo), str(test)],
+            ],
+            cwd=repo,
+            env={"PYTHONPYCACHEPREFIX": str(cache), "PATH": os.environ.get("PATH", "")},
+            capture_output=True,
+            check=False,
+        ).returncode
+
+    sm.sync(repo, cache, now_ns=_T0)
+    assert outcome() == 0
+    assert list(cache.rglob("test_case.*-pytest-*.pyc")), "pytest kept no rewritten module"
+    recorded = test.stat().st_mtime_ns
+
+    test.write_text("def test_it():\n    assert 1 == 2\n")
+    os.utime(test, ns=(recorded, recorded))
+    assert outcome() == 0, "control: unsynced, pytest runs the stale rewritten module"
+
+    sm.sync(repo, cache, now_ns=_T0)
+    assert outcome() == 1
 
 
 def test_the_command_syncs_the_named_cache(repo, tmp_path, capsys):

@@ -112,6 +112,13 @@ def test_status_says_where_an_inherited_prefix_sends_the_bytecode(tmp_path):
     assert "clearing leaves it alone" in said[0]
     assert sc.clear(["all"], environ) == []
     assert chosen.is_dir()
+
+    # The suite's own directory named as the prefix is no redirect: clear removes it.
+    own = sc.bytecode_prefix(environ)
+    own.mkdir(parents=True)
+    environ["PYTHONPYCACHEPREFIX"] = str(own)
+    assert not [line for line in sc.status_lines(environ) if "sends" in line]
+    assert sc.clear(["bytecode"], environ) == [own]
     assert not [
         line for line in sc.status_lines({"XDG_CACHE_HOME": str(tmp_path)}) if "sends" in line
     ]

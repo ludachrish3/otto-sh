@@ -80,6 +80,14 @@ def bytecode_prefix(environ: "Mapping[str, str]") -> Path:
     return user_cache_base(environ) / "otto" / "pytest-pycache"
 
 
+def _bytecode_redirect(environ: "Mapping[str, str]") -> "str | None":
+    """An inherited ``PYTHONPYCACHEPREFIX``, unless it names the suite's own directory."""
+    inherited = environ.get("PYTHONPYCACHEPREFIX")
+    if not inherited or Path(inherited) == bytecode_prefix(environ):
+        return None
+    return inherited
+
+
 BYTECODE = SuiteCache(
     name="bytecode",
     holds=(
@@ -88,7 +96,7 @@ BYTECODE = SuiteCache(
     ),
     when_off="compiles into a private directory that is removed when the run ends",
     locations=lambda environ: [bytecode_prefix(environ)],
-    redirect=lambda environ: environ.get("PYTHONPYCACHEPREFIX") or None,
+    redirect=_bytecode_redirect,
 )
 
 VERB_MENU = SuiteCache(
@@ -156,7 +164,7 @@ def session_bytecode_prefix(
     session ends.
     """
     environ = os.environ if environ is None else environ
-    inherited = BYTECODE.redirect(environ)
+    inherited = environ.get("PYTHONPYCACHEPREFIX")
     if inherited:
         return inherited, False
     if enabled(BYTECODE.name, environ):
