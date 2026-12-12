@@ -437,13 +437,19 @@ def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_o
     )
 
 
-def test_the_legs_that_collect_a_whole_tree_restore_the_bytecode_cache():
+def test_every_leg_restores_the_bytecode_cache_of_its_session():
+    """A repeat job restores its lane's cache: same session, same interpreter, same key."""
     scopes = {
         job_id: CI["jobs"][job_id]["steps"][1]["with"].get("bytecode-scope") for job_id in LEG_JOBS
     }
-    assert scopes["tests-primary"] == "${{ matrix.session }}"
-    assert scopes["tests-canary"] == "${{ matrix.session }}"
-    assert scopes["tests"] == "tests_hostless_unit"
+    assert scopes == {
+        "tests-primary": "${{ matrix.session }}",
+        "repeat-primary": "${{ matrix.session }}",
+        "tests-canary": "${{ matrix.session }}",
+        "repeat-canary": "${{ matrix.session }}",
+        "tests": "tests_hostless_unit",
+        "repeat-interior": "tests_hostless_unit",
+    }
 
 
 def test_only_record_jobs_omit_the_reader_toolchains():

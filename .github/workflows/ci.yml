@@ -207,6 +207,7 @@ jobs:
       - uses: ./.github/actions/hostless-setup
         with:
           python: "3.10"
+          bytecode-scope: ${{ matrix.session }}
 
       - name: Repeat the test files this pull request adds or changes
         run: uv run nox -s ${{ matrix.repeat }}-3.10
@@ -257,6 +258,7 @@ jobs:
       - uses: ./.github/actions/hostless-setup
         with:
           python: "3.15"
+          bytecode-scope: ${{ matrix.session }}
 
       - name: Repeat the test files this pull request adds or changes
         run: uv run nox -s ${{ matrix.repeat }}-3.15
@@ -305,6 +307,7 @@ jobs:
       - uses: ./.github/actions/hostless-setup
         with:
           python: ${{ matrix.python }}
+          bytecode-scope: tests_hostless_unit
 
       - name: Repeat the test files this pull request adds or changes
         run: uv run nox -s tests_changed_repeat_unit-${{ matrix.python }}
