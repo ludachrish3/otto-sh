@@ -20,6 +20,7 @@ from otto.host.element import Element
 from otto.host.host import DEFAULT_COMMAND_TIMEOUT
 from otto.host.login_proxy import Cred
 from otto.host.unix_host import UnixHost
+from otto.logger.mode import LogMode
 from otto.result import CommandResult, Result
 from otto.utils import Arg, Opt, Status, cli_exposed
 from tests._fixtures.dispatch import DispatchRunner
@@ -648,11 +649,9 @@ def test_exec_cli_binding_markers():
     assert any(isinstance(m, typer.models.OptionInfo) for m in sudo_meta), "sudo must be an Option"
 
     # expects and log are excluded
-    from otto.logger.mode import LogMode
-
     assert "expects" in binding.excluded, "expects must be excluded"
     assert "log" in binding.excluded, "log must be excluded"
-    assert binding.excluded["log"] is LogMode.NORMAL  # default value preserved
+    assert binding.excluded["log"] is LogMode.DEFAULT  # default value preserved: unset, inherit
     assert binding.excluded["expects"] is None  # default value preserved
 
 

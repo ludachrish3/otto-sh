@@ -173,8 +173,10 @@ def _expect_open_session_user(
     there). So an override without it conforms on any other host, and one on
     such a host must take it.
     """
+    # `log` is the caller's own choice of the session's mode: production never
+    # passes it, so an override written before it existed still conforms.
     _check_signature(
-        c, "Host.open_session", Host.open_session, actual, optional=frozenset({"user"})
+        c, "Host.open_session", Host.open_session, actual, optional=frozenset({"user", "log"})
     )
     if capabilities is None or capabilities.session_identity is not SessionIdentity.bound_at_open:
         return

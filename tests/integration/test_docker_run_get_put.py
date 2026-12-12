@@ -18,6 +18,7 @@ from otto.config.project import Project
 from otto.docker import build_images, compose_down, compose_up
 from otto.host.element import Element
 from otto.host.errors import UnsupportedOptionError
+from otto.host.host import run_default_log_mode
 from otto.host.login_proxy import Cred
 from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
@@ -341,9 +342,10 @@ async def test_exec_logs_its_lines_on_the_container_while_it_runs(stack, expects
 
     assert removed.is_ok, removed
     assert result.is_ok, (seen_on, result)
-    # The fixture's parent and container are built at their default mode and
-    # nothing here suppresses either, so the chain stands at NORMAL.
-    expected_mode = LogMode.NORMAL
+    # The fixture's parent and container set no mode and nothing here suppresses
+    # either, so the chain stands at the run's default (QUIET unless the run
+    # shows commands), decided in one place.
+    expected_mode = run_default_log_mode()
     assert container_cmds == [(cmd, expected_mode)]
     assert container_output_modes, "no output record reached the container"
     assert set(container_output_modes) == {expected_mode}, container_output_modes

@@ -595,7 +595,7 @@ async def test_run_command_with_global_suppression(caplog):
                 assert get_logging_command_output_enabled() is False
                 for log in caplog.records:
                     assert _HostFilter().filter(log) is False
-                assert host.log is LogMode.NORMAL
+                assert host.log is LogMode.DEFAULT  # the host's own mode is never written
             assert get_logging_command_output_enabled() is True
     finally:
         await host.close()
@@ -625,9 +625,11 @@ async def test_run_command_with_local_suppression():
         # at the emit seam (``_effective_log``), so the records it emits carry
         # ``log_mode=LogMode.QUIET`` and _HostFilter drops them — the filter no
         # longer reads ``host.log`` directly.
-        assert get_logging_command_output_enabled() is True
-        host._log_command("echo hello world", host._effective_log(LogMode.NORMAL))
-        host._log_output("hello world", host._effective_log(LogMode.NORMAL))
+        # In a run that shows commands, so the QUIET is the host's own doing.
+        with active_context(log_command_output=True):
+            assert get_logging_command_output_enabled() is True
+            host._log_command("echo hello world", host._effective_log(LogMode.DEFAULT))
+            host._log_output("hello world", host._effective_log(LogMode.DEFAULT))
         cmd_records = [r for r in captured if getattr(r, "host", None) is host]
         assert cmd_records
         for record in cmd_records:
@@ -771,12 +773,14 @@ async def test_concurrent_per_host_suppression_does_not_conflict_globally():
             assert _HostFilter().filter(make_record(host)) is False
 
     try:
-        await asyncio.gather(
-            run_with_suppression(host_a),
-            run_with_suppression(host_b),
-        )
-        # Global flag untouched throughout.
-        assert get_logging_command_output_enabled() is True
+        # In a run that shows commands, so the global flag starts on.
+        with active_context(log_command_output=True):
+            await asyncio.gather(
+                run_with_suppression(host_a),
+                run_with_suppression(host_b),
+            )
+            # Global flag untouched throughout.
+            assert get_logging_command_output_enabled() is True
         # Both hosts restored to their prior values.
         assert host_a.log is LogMode.NORMAL
         assert host_b.log is LogMode.NORMAL

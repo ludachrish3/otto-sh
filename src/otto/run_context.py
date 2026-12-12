@@ -642,7 +642,7 @@ class OttoContext:
     def log_command_output(self) -> bool:
         """The policy's setting for logging each command and its output, read live.
 
-        Read-only. Set it on the policy (``ctx.policy.log_command_output = False``).
+        Read-only. Set it on the policy (``ctx.policy.log_command_output = True``).
         It is the policy's value only: a :class:`otto.host.host.SuppressCommandOutput`
         block does not change it. Whether output is logged right now, in this task,
         is :func:`otto.host.host.get_logging_command_output_enabled`.
@@ -2081,7 +2081,7 @@ def prepared_policy(
     *,
     variant: "Variant | None" = None,
     dry_run: bool = False,
-    log_command_output: bool = True,
+    log_command_output: bool | None = None,
     output_dir: "Path | None" = None,
 ) -> RunPolicy:
     """Build the policy a run prepares before its lab: flags given, variant given or inherited.
@@ -2090,16 +2090,19 @@ def prepared_policy(
     teardown deadline is the default 10 seconds, never an inherited one; the
     caller fills it from discovery with :func:`fill_teardown_deadline`.
     Raises ``ValueError`` for an unknown *variant*, before anything is
-    installed.
+    installed. *log_command_output* left ``None`` keeps the policy's own
+    default (:attr:`~otto.context.RunPolicy.log_command_output`).
     """
     from .invocation import RunPolicy, check_variant, current_policy
 
-    return RunPolicy(
+    policy = RunPolicy(
         dry_run=dry_run,
-        log_command_output=log_command_output,
         output_dir=output_dir,
         variant=current_policy().variant if variant is None else check_variant(variant),
     )
+    if log_command_output is not None:
+        policy.log_command_output = log_command_output
+    return policy
 
 
 def fill_teardown_deadline(policy: "RunPolicy") -> None:
@@ -2126,7 +2129,7 @@ async def open_context(
     exclude_projects: "list[str] | None" = None,
     variant: Variant | None = None,
     dry_run: bool = False,
-    log_command_output: bool = True,
+    log_command_output: bool | None = None,
     holder: "str | None" = None,
     skip_reservation_check: bool = False,
 ) -> "AsyncGenerator[OttoContext, None]":

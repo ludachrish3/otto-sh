@@ -2,17 +2,7 @@ $ otto --lab example_lab test --no-cov --no-random --kmod-rounds 2 TestOptionKin
 INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
 ======================================= test session starts ========================================
 INFO     === test_the_module_counts_every_round ===
-INFO     @dut   | <&3 3<&- SUDO_PROMPT='otto-sudo-<nonce>:' sudo -S "${SHELL:-/bin/sh}" -c
-         'exec </dev/null; sh -c '"'"'printf %s '"'"'"'"'"'"'"'"'one two'"'"'"'"'"'"'"'"' >
-         /sys/module/qs_wordcount/parameters/line'"'"''
-INFO     @dut   | cat /sys/module/qs_wordcount/parameters/words
-INFO     @dut > | 2
 INFO     round 1: the module counted 'one two'
-INFO     @dut   | <&3 3<&- SUDO_PROMPT='otto-sudo-<nonce>:' sudo -S "${SHELL:-/bin/sh}" -c
-         'exec </dev/null; sh -c '"'"'printf %s '"'"'"'"'"'"'"'"'one two'"'"'"'"'"'"'"'"' >
-         /sys/module/qs_wordcount/parameters/line'"'"''
-INFO     @dut   | cat /sys/module/qs_wordcount/parameters/words
-INFO     @dut > | 2
 INFO     round 2: the module counted 'one two'
 
 ------------- generated xml file: /tmp/otto-gs/xdir/test/<run>/junit.xml -------------
