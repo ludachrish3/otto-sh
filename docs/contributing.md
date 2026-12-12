@@ -263,6 +263,8 @@ Every cache the test suite keeps is one named entry in
 - `OTTO_TEST_CACHE_OFF=<name>[,<name>]` (or `all`) runs without the named
   caches, for example `OTTO_TEST_CACHE_OFF=bytecode uv run pytest tests/unit`.
   A name that is not a cache stops the run, so a typo cannot leave a cache on.
+  The variable is a declared harness opt-in (`tests/_ambient_env.py`), so it
+  reaches every xdist worker and every test.
 - `make test-cache-clear CACHE=<name>` (or `CACHE=all`) removes that cache's
   state; the next run rebuilds it.
 
@@ -3131,8 +3133,10 @@ make import-snapshot ONLY=help_project_warm   # rewrite only these surfaces' ent
 ### Where the test suite's time goes
 
 The shim differential and validator fixtures bootstrap their own projects.
-Within one completion-cache write or corpus comparison, `stable_verb_menu`
-reuses the host verb menu and each class's exposed methods. On exit it
+Within one completion-cache write, `stable_verb_menu`
+reuses the host verb menu and each class's exposed methods. The comparison of
+the shim with Typer never runs inside it: a memo there freezes Typer's side at
+its first answer and hides a discovery that depends on the completion line. On exit it
 checks the ordered entries against live discovery and discards both. It is
 the suite's `verb-menu` cache (`OTTO_TEST_CACHE_OFF=verb-menu` runs without
 it).

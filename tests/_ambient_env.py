@@ -48,6 +48,13 @@ from typing import overload
 # name -> what it drives, and who sets it. Keep the reader's location in the
 # note: the next person to touch the strip needs to know what breaks.
 AMBIENT_OPT_INS: "dict[str, str]" = {
+    "OTTO_TEST_CACHE_OFF": (
+        "the test-suite caches a run goes without, by name or `all` "
+        "(tests/_fixtures/suite_caches.py, the one reader); set by hand. "
+        "Stripped, the root conftest still honours it for the bytecode cache "
+        "(read at import, before the strip) but every in-test reader and every "
+        "xdist worker sees no variable, so the caches it names stay on"
+    ),
     "OTTO_DETECT_ASYNCIO_LEAKS": (
         "arms the asyncio leak detector (tests/conftest.py); set by the "
         "stability/repeat Makefile targets"

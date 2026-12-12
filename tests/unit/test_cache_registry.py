@@ -5,6 +5,7 @@
 lives. These tests drive it with explicit environments, never the session's.
 """
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -153,3 +154,46 @@ def test_the_verb_menu_asks_the_registry_unless_a_test_pins_it(monkeypatch):
     with stable_verb_menu():
         assert expose.collect_exposed_methods is not discover
     assert expose.collect_exposed_methods is discover
+
+
+_SWITCH_PROBE = "_TEST_SUITE_CACHE_SWITCH_PROBE"
+"""Set for the pin's inner session. Not ``OTTO_``-prefixed: the conftest would strip it."""
+
+
+@pytest.mark.skipif(_SWITCH_PROBE not in os.environ, reason="probe for the subprocess pin below")
+@pytest.mark.parametrize("copy", range(4))
+def test_probe_the_switch_reaches_this_process(copy):
+    """Runs only inside the pin's inner session, on its xdist workers."""
+    assert not sc.enabled("verb-menu")
+    assert sc.enabled("bytecode")
+
+
+def test_the_switch_reaches_every_test_process_of_a_session():
+    """End to end: the variable set in the shell is read as set inside tests, on xdist workers.
+
+    The root conftest strips undeclared ``OTTO_*`` variables at import, in the
+    controller, before its workers start; while the switch was undeclared a
+    session honoured it for the bytecode cache alone and every in-test reader
+    saw every cache on.
+    """
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            f"{Path(__file__)}::test_probe_the_switch_reaches_this_process",
+            "-n2",
+            "-q",
+            "--no-cov",
+            "-p",
+            "no:cacheprovider",
+        ],
+        env={**os.environ, _SWITCH_PROBE: "1", sc.OFF_VARIABLE: "verb-menu"},
+        cwd=str(CHECKOUT_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+    assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
+    assert "4 passed" in done.stdout, f"the probe did not run:\n{done.stdout}"

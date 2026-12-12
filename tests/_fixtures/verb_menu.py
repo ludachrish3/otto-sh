@@ -1,4 +1,4 @@
-"""Reuse host verb discovery within one shim fixture write or corpus comparison."""
+"""Reuse host verb discovery within one shim fixture write, never across a comparison."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager

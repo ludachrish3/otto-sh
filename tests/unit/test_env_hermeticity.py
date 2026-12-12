@@ -33,6 +33,9 @@ AMBIENT_OPT_INS = ambient_opt_ins()
 # A distinct value per variable, so a probe assertion can't pass on a
 # coincidental collision with some reader's default.
 _PROBE_VALUES = {name: f"probe-{i}" for i, name in enumerate(sorted(AMBIENT_OPT_INS))}
+# The cache switch is read at conftest import and refuses a name that is no
+# cache (tests/_fixtures/suite_caches.py), so its probe is a real name.
+_PROBE_VALUES["OTTO_TEST_CACHE_OFF"] = "verb-menu"
 
 # Deliberately NOT OTTO_-prefixed: the guard under test would strip it.
 PROBE_FLAG = "_TEST_OTTO_HERMETICITY_PROBE"

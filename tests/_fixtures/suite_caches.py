@@ -17,7 +17,8 @@ its state lives and what a run does without it, so that each one can be
 A cache is added by adding its entry here and asking :func:`enabled` at the
 site that serves from it, never by a switch of its own.
 
-Imports only the standard library: ``tests/conftest.py`` imports this module
+Imports only the standard library and :mod:`tests._ambient_env` (itself
+standard library only): ``tests/conftest.py`` imports this module
 above its colour block, before anything from otto, typer, click or rich may be
 imported (the same constraint as :mod:`tests._fixtures.paths`).
 """
@@ -30,6 +31,8 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+from tests._ambient_env import ambient
 
 OFF_VARIABLE = "OTTO_TEST_CACHE_OFF"
 """The environment variable naming the caches a run goes without, comma-separated."""
@@ -85,7 +88,7 @@ VERB_MENU = SuiteCache(
     name="verb-menu",
     holds=(
         "the host verb menu and each class's exposed methods, for one completion-cache "
-        "write or corpus comparison of the shim tests (tests/_fixtures/verb_menu.py); "
+        "write of the shim tests (tests/_fixtures/verb_menu.py); "
         "checked against live discovery when the block ends"
     ),
     when_off="discovers the verbs on every request, as the product does",
@@ -115,9 +118,15 @@ def _resolved(names: "Sequence[str]", where: str) -> "list[str]":
 
 
 def switched_off(environ: "Mapping[str, str] | None" = None) -> "list[str]":
-    """The caches *environ* switches off, in the order it names them."""
-    environ = os.environ if environ is None else environ
-    names = [word.strip() for word in environ.get(OFF_VARIABLE, "").split(",") if word.strip()]
+    """The caches *environ* switches off, in the order it names them.
+
+    With no *environ*, the session's: read through :func:`tests._ambient_env.ambient`,
+    because the root conftest strips every ``OTTO_*`` variable that module does not
+    declare, in the controller before its workers start. Undeclared, the switch
+    reached the conftest's import and nothing after it.
+    """
+    value = ambient(OFF_VARIABLE, "") if environ is None else environ.get(OFF_VARIABLE, "")
+    names = [word.strip() for word in value.split(",") if word.strip()]
     return _resolved(names, OFF_VARIABLE)
 
 

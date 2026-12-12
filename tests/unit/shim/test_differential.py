@@ -595,19 +595,21 @@ def _compare(cli, cases, monkeypatch, envs=ENVS) -> tuple[int, dict[str, int]]:
     answered = 0
     reasons: dict[str, int] = {}
     mismatches: list[str] = []
-    with stable_verb_menu():
-        for (words, cword), env in itertools.product(cases, envs):
-            got, reason = _shim(words, cword, env)
-            if got is None:
-                key = _reason_class(reason)
-                reasons[key] = reasons.get(key, 0) + 1
-                continue
-            expected = _typer(cli, words, cword, env, monkeypatch)
-            if got != expected:
-                mismatches.append(
-                    f"{words!r} cword={cword} env={env}\n  shim : {got!r}\n  typer: {expected!r}"
-                )
-            answered += 1
+    # No verb-menu memo here: the comparison is the test. Typer's side must
+    # discover per completion line as the product does, or a discovery that
+    # depends on the line is frozen at its first answer and compares equal.
+    for (words, cword), env in itertools.product(cases, envs):
+        got, reason = _shim(words, cword, env)
+        if got is None:
+            key = _reason_class(reason)
+            reasons[key] = reasons.get(key, 0) + 1
+            continue
+        expected = _typer(cli, words, cword, env, monkeypatch)
+        if got != expected:
+            mismatches.append(
+                f"{words!r} cword={cword} env={env}\n  shim : {got!r}\n  typer: {expected!r}"
+            )
+        answered += 1
     # A TAB that wrote to its cache can be what made later cases mismatch: say so first.
     memo.assert_unmutated()
     assert not mismatches, "\n".join(mismatches[:40]) + f"\n… {len(mismatches)} mismatches"
@@ -1858,3 +1860,32 @@ def test_dropped_cold_table_answers_without_handover(scoped_world, monkeypatch):
     got, reason = _shim("otto test ", 2, {})
     assert got is None
     assert reason.startswith("no test-names cache for ")
+
+
+def test_the_comparison_runs_on_live_discovery(monkeypatch):
+    """`_compare` must not hold the verb-menu memo: a memo there froze Typer's side.
+
+    A product change that made verb discovery depend on the completion line
+    produced 24 mismatches without the memo and none with it (review of #1988).
+    """
+    discover = expose.collect_exposed_methods
+    menu = expose.iter_exposed_verbs
+    seen = []
+
+    def shim(words, cword, env):
+        seen.append(expose.collect_exposed_methods is discover)
+        sc._load_cache.__self__.decodes += 1  # stand in for the shim's cache read
+        return ["x"], None
+
+    def typer(cli, words, cword, env, monkeypatch):
+        seen.append(expose.iter_exposed_verbs is menu)
+        return ["x"]
+
+    monkeypatch.setattr(sys.modules[__name__], "_shim", shim)
+    monkeypatch.setattr(sys.modules[__name__], "_typer", typer)
+    monkeypatch.setattr(_DecodeOnce, "assert_unmutated", lambda self: None)
+
+    answered, _ = _compare(None, [(["otto", ""], 1)], monkeypatch, envs=[{}])
+
+    assert answered == 1
+    assert seen == [True, True]
