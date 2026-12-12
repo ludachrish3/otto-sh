@@ -895,6 +895,11 @@ Vagrant.configure("2") do |config|
                 #   - v2_7-shell-retcode: 2.7's shell predates `retval`, so a
                 #     one-line patch prints `retCode = <n>` after every command
                 #     for otto's ZephyrInlineRetcodeFrame to parse.
+                #   - v2_7-shell-telnet-refuse-outside-accept: 2.7's telnet
+                #     backend released a refused second client inside the TCP
+                #     accept callback, freeing the connection tcp_in() still
+                #     used; the rx_q thread then faulted (otto issue 1850).
+                #     The refused client is now released from the work queue.
                 #   - v3_7-e1000-rx-ring: multi-descriptor RX ring for the
                 #     qemu_x86 e1000 driver.
                 #   - v{2_7,3_7}-fs-shell-mount-leak: backport of the upstream
