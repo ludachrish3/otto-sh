@@ -1734,19 +1734,25 @@ def test_the_hostless_catchall_collects_the_conformance_tree_and_deselects_it():
     )
 
 
+def _selection_of(line: str) -> str:
+    """The ``entries=...`` word of a per-selection draw line, with its ``legs=...`` word if any."""
+    words = line.split(" entries=", 1)[1].split()
+    legs = [word for word in words[1:2] if word.startswith("legs=")]
+    return " ".join([words[0], *legs])
+
+
 def _session_draws(output: str) -> "list[str]":
     """The session-start draw lines in *output*, after checking the per-entries ones.
 
     ``tests/conformance/conftest.py`` logs the session's draw once
     (``pytest_sessionstart``) and, beside it, one draw per distinct
-    ``@pytest.mark.entries(...)`` set (``_drawn_for``, ``venue=<v> entries=...``).
-    The per-entries draws are memoised, so each set must appear at most once;
-    the session draw is what says the tree was collected, and is returned.
+    selection (``_drawn_for``, ``venue=<v> entries=... [legs=...]``). The
+    per-selection draws are memoised, so each selection, its entries and its
+    legs together, must appear at most once; the session draw is what says
+    the tree was collected, and is returned.
     """
     venue = [line for line in output.splitlines() if "conformance: venue=" in line]
-    per_entries = [
-        line.split(" entries=", 1)[1].split()[0] for line in venue if " entries=" in line
-    ]
+    per_entries = [_selection_of(line) for line in venue if " entries=" in line]
     assert len(per_entries) == len(set(per_entries)), (
         f"an entries draw was logged twice, so its memo did not hold: {per_entries}"
     )

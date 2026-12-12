@@ -146,6 +146,22 @@ SURFACES: "tuple[Surface, ...]" = (
         ),
     ),
     Surface(
+        id="frame-output",
+        title="frame: output of every shape keeps otto's command frame hidden",
+        contract=(
+            "tests/conformance/test_frame_contract.py"
+            "::test_output_of_every_shape_keeps_the_frame_hidden"
+        ),
+    ),
+    Surface(
+        id="frame-session",
+        title="frame: a named session keeps otto's command frame hidden",
+        contract=(
+            "tests/conformance/test_frame_session_contract.py"
+            "::test_a_named_session_keeps_the_frame_hidden"
+        ),
+    ),
+    Surface(
         id="exec-failure-in-sequence",
         title="exec: a failing command is not reported as success",
         contract=(

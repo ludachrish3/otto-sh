@@ -14,8 +14,11 @@ trailing newline. A Zephyr shell has no ``printf`` and no ``echo``, so its
 cases are the stock commands whose output the firmware fixes: the same rule,
 weaker evidence. Which arm ran is what the cell's observable names.
 
-The comparison is :func:`mismatches`, shared by the contract and its control
-so the control proves the very comparison the contract makes.
+The selection and the comparison are
+:func:`~tests.conformance._output_cases.arm_cases` and
+:func:`~tests.conformance._output_cases.mismatches`, shared by the contract,
+its control and every other contract that issues output cases, so the control
+proves the very comparison the contract makes.
 """
 
 import dataclasses
@@ -23,118 +26,14 @@ from collections.abc import Callable
 
 import pytest
 
-from otto.host.limitation import Limitation
-from otto.host.options import UNESCAPED_IAC
-from otto.result import CommandResult
 from otto.testing import OutputCase
 from tests.conformance._entry import issue, opened
+from tests.conformance._output_cases import arm_cases, mismatches
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
-from tests.conformance._vocabulary import OutputArm, Vocabulary
+from tests.conformance._vocabulary import OutputArm
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
-
-
-def mismatches(got: "list[CommandResult]", cases: "list[OutputCase]") -> "list[str]":
-    """One line per case whose result's ``(output, retcode)`` is not the case's."""
-    if len(got) != len(cases):
-        return [f"{len(got)} results for {len(cases)} cases"]
-    return [
-        f"{case.id}: got ({result.output!r}, {result.retcode}), "
-        f"expected ({case.value!r}, {case.retcode})"
-        for result, case in zip(got, cases, strict=True)
-        if (result.output, result.retcode) != (case.value, case.retcode)
-    ]
-
-
-_IAC = 0xFF
-
-
-def carried_unescaped(writes: bytes) -> bytes:
-    """*writes* as a console whose server does not escape 0xFF delivers it.
-
-    What :data:`otto.host.options.UNESCAPED_IAC` declares, as replayed
-    through telnetlib3 5.0.1 and otto's reader
-    (``tests/unit/host/test_console_unescaped_iac.py`` pins this model
-    against those replays, case by case). A 0xFF is read as the start of a
-    telnet command and lost with that command's bytes:
-
-    - followed by 0xFF: one 0xFF arrives;
-    - followed by 0xFB-0xFE (WILL/WONT/DO/DONT): those two bytes and the
-      option byte after them are lost;
-    - followed by 0xF1-0xF9: those two bytes are lost;
-    - followed by any other byte except 0xFA (0xF0 included): only the 0xFF
-      is lost.
-
-    Raises:
-        ValueError: a 0xFF followed by 0xFA (subnegotiation: everything after
-            it is swallowed until a 0xFF 0xF0, so what arrives depends on the
-            rest of the stream, the prompt included), or a 0xFF as the last
-            byte (what follows it is not in *writes*).
-    """
-    out = bytearray()
-    i = 0
-    while i < len(writes):
-        byte = writes[i]
-        if byte != _IAC:
-            out.append(byte)
-            i += 1
-            continue
-        if i + 1 == len(writes):
-            raise ValueError("0xFF as the last byte: what arrives depends on the bytes after it")
-        verb = writes[i + 1]
-        if verb == _IAC:
-            out.append(_IAC)
-            i += 2
-        elif verb == 0xFA:
-            raise ValueError(
-                "0xFF then 0xFA: all output after it is swallowed until a 0xFF 0xF0 arrives"
-            )
-        elif 0xFB <= verb <= 0xFE:
-            i += 3
-        elif 0xF1 <= verb <= 0xF9:
-            i += 2
-        else:
-            i += 1
-    return bytes(out)
-
-
-def declared_exact_output(host: object) -> "Limitation | None":
-    """The output limitation *host*'s console declares, when its term is ``console``.
-
-    The one lookup is :attr:`ConsoleOptions.exact_output
-    <otto.host.options.ConsoleOptions.exact_output>`; a host on another term
-    reaches no console server, and a host with no console options has none.
-    """
-    if getattr(host, "term", None) != "console":
-        return None
-    options = getattr(host, "console_options", None)
-    return None if options is None else options.exact_output
-
-
-@dataclasses.dataclass(frozen=True)
-class ArmCases:
-    """The output arm one opened host runs, and the cases it expects there."""
-
-    arm: OutputArm
-    cases: "list[OutputCase]"
-
-
-def arm_cases(words: Vocabulary, host: object) -> ArmCases:
-    """The arm *host* runs and the cases it expects there.
-
-    A console declaring :data:`~otto.host.options.UNESCAPED_IAC` runs the
-    shipped table with each 0xFF row expected as that console carries it,
-    and every other row exactly as written. A declaration that touches none
-    of the cases (a Zephyr shell's) leaves the vocabulary's own arm.
-    """
-    cases = words.output_cases
-    if declared_exact_output(host) is not UNESCAPED_IAC or words.output_arm is not (
-        OutputArm.SHIPPED_TABLE
-    ):
-        return ArmCases(arm=words.output_arm, cases=cases)
-    carried = [dataclasses.replace(case, writes=carried_unescaped(case.writes)) for case in cases]
-    return ArmCases(arm=OutputArm.UNESCAPED_IAC, cases=carried)
 
 
 def control_case(cases: "list[OutputCase]") -> OutputCase:

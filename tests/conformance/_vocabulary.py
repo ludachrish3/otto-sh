@@ -230,20 +230,20 @@ class Vocabulary:
     sentinel_plant_command: str
     """A command whose OWN OUTPUT contains :data:`OTTO_SENTINEL_PREFIX`.
 
-    THE STIMULUS THE FRAMING SURFACE'S POSITIVE CONTROL NEEDS, and it is here
+    The stimulus the framing surface's positive control needs, and it is here
     rather than in the control because it is a spelling and spellings are what
-    this module holds. The framing contract asserts that no otto scaffolding
-    reaches a caller; a framing check that cannot SEE planted pollution proves
-    nothing about real pollution, so its control plants a sentinel lookalike
-    in the command's own output and requires
-    ``tests/conformance/_framing.py``'s ``framing_leak`` to report it.
+    this module holds. A command may print marker-shaped text of its own, and
+    that text is output: ``tests/conformance/_framing.py``'s ``framing_leak``
+    counts a marker only when it is built from an id otto minted. So the
+    control requires this lookalike to come back as output, exact where
+    :attr:`sentinel_plant_expected` pins it, while the same reply with a
+    minted marker spliced in is refused.
 
-    NOT otto's real per-session marker, and it could not be: those are built
+    Not otto's real per-session marker, and it could not be: those are built
     from a session id unique per connection
     (``otto.host.command_frame.SessionMarkers.for_session`` ->
     ``__OTTO_<id>_BEGIN__``), and both frames parse for the escaped id, so a
-    literal carrying the PREFIX alone can never be mistaken for a real frame
-    by otto while still being exactly what ``framing_leak`` looks for.
+    literal carrying the prefix alone is never mistaken for a frame by otto.
 
     THE ZEPHYR SPELLING IS AN UNKNOWN COMMAND, and that is the measurement
     that made this field possible at all: a Zephyr shell has no ``echo`` and
@@ -252,6 +252,13 @@ class Vocabulary:
     command by quoting it back (``<name>: command not found``). MEASURED
     2026-08-24 on all seven bed guests (2.7.6, 3.7.2 x4, 4.4.1 x2): identical
     output, retcode -8.
+    """
+
+    sentinel_plant_expected: str | None
+    """The exact output of :attr:`sentinel_plant_command`, or None where it is not pinned.
+
+    None on a Zephyr shell, whose error text for an unknown command is the
+    shell's wording, not a string the tester chose.
     """
 
     remove_file_template: str
@@ -354,6 +361,28 @@ class Vocabulary:
     distinct_answer_template: str
     """Prints ``{token}``; fills in per call so two answers cannot be confused. A Zephyr shell can
     only quote an unknown command back.
+    """
+
+    distinct_answer_value_template: str
+    """The exact value :attr:`distinct_answer_template` answers, with the same ``{token}``.
+
+    ``{token}`` on a POSIX shell, which prints it; ``{token}: command not
+    found`` on a Zephyr shell, which quotes the unknown command back in the
+    wording every release shares (the ``unknown command`` output case).
+    """
+
+    distinct_answer_code: int
+    """The exit code :attr:`distinct_answer_template` answers: 0, or a Zephyr shell's ``-8``."""
+
+    output_shapes: "tuple[str, ...]"
+    """The shapes (``no output``, ``one line``, ``many lines``) :attr:`output_cases` holds.
+
+    Stated rather than derived, so a case that left the table or a recording
+    that lost its only empty answer is a failure instead of a quieter
+    contract: ``tests/unit/test_conformance_bed.py`` pins it against the
+    cases, and the frame contract asserts it ran exactly these. Every Zephyr
+    guest lacks ``no output`` except ``zephyr27_fat``, whose ``devmem``
+    answers nothing (see :data:`_ZEPHYR_SILENT_GUESTS`).
     """
 
     prompting_command: str | None
@@ -471,6 +500,7 @@ POSIX = Vocabulary(
     # Exact equality already subsumes any shape assertion here.
     single_line_pattern=None,
     sentinel_plant_command=f"printf '%s\\n' {OTTO_SENTINEL_PREFIX}conformance_control__",
+    sentinel_plant_expected=f"{OTTO_SENTINEL_PREFIX}conformance_control__",
     remove_file_template="rm {path}",
     regular_file_at_template="test -f {path}",
     leave_mark_template="touch {path}",
@@ -495,6 +525,9 @@ POSIX = Vocabulary(
     terminal_baseline_answer="noecho icanon",
     exit_session_command="exit 7",
     distinct_answer_template="printf '%s\\n' {token}",
+    distinct_answer_value_template="{token}",
+    distinct_answer_code=0,
+    output_shapes=("no output", "one line", "many lines"),
     # One simple command (`sh -c`), so `sudo=True` elevates all of it: a
     # compound command under sudo is a separate, open difference.
     prompting_command=(
@@ -584,6 +617,7 @@ _ZEPHYR_BASE = Vocabulary(
     # the only way to make a Zephyr shell emit a chosen string: it has no
     # `echo` and no `printf`. Measured on all seven bed guests.
     sentinel_plant_command=f"{OTTO_SENTINEL_PREFIX}conformance_control__",
+    sentinel_plant_expected=None,
     remove_file_template="fs rm {path}",
     regular_file_at_template="fs read {path}",
     leave_mark_template=None,
@@ -598,6 +632,10 @@ _ZEPHYR_BASE = Vocabulary(
     terminal_baseline_answer=None,
     exit_session_command=None,
     distinct_answer_template="{token}",
+    distinct_answer_value_template="{token}: command not found",
+    distinct_answer_code=-8,
+    # Set per guest by `_zephyr_shell`, from `_ZEPHYR_SILENT_GUESTS`.
+    output_shapes=("one line", "many lines"),
     prompting_command=None,
     prompting_whoami_command=None,
     prompt_text=None,
@@ -688,10 +726,23 @@ def _zephyr_recordings() -> "dict[str, dict[str, Any]]":
     }
 
 
+#: The Zephyr guests one of whose recorded commands answers nothing: on
+#: ``zephyr27_fat`` (2.7) ``devmem`` prints nothing, where 3.7 and 4.4 print an
+#: error and its help. Every other guest's output cases have no empty value.
+_ZEPHYR_SILENT_GUESTS = frozenset({"zephyr27_fat"})
+
+
 def _zephyr_shell(recording: "dict[str, Any]") -> Vocabulary:
     """The vocabulary of the guest *recording* was made on."""
     cases = _zephyr_release_cases(_ZEPHYR_KERNEL_VERSIONS[recording["release"]])
-    return replace(_ZEPHYR_BASE, output_cases=[*cases, *_zephyr_recorded_cases(recording)])
+    silent = recording["element"] in _ZEPHYR_SILENT_GUESTS
+    return replace(
+        _ZEPHYR_BASE,
+        output_cases=[*cases, *_zephyr_recorded_cases(recording)],
+        output_shapes=("no output", "one line", "many lines")
+        if silent
+        else ("one line", "many lines"),
+    )
 
 
 @functools.cache

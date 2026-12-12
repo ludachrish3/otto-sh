@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import types
+import uuid
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
@@ -32,7 +33,7 @@ import pytest
 from typing_extensions import Self
 
 from otto.context import try_get_context
-from otto.host.command_frame import FRAME_CLASSES
+from otto.host.command_frame import FRAME_CLASSES, SessionMarkers
 from otto.host.element import Element
 from otto.host.embedded_filesystem import build_filesystem
 from otto.host.embedded_host import EmbeddedHost
@@ -40,6 +41,7 @@ from otto.host.errors import terminal_refusal
 from otto.host.host import BaseHost
 from otto.host.options import UNESCAPED_IAC, ConsoleOptions
 from otto.host.remote_host import RemoteHost
+from otto.host.session import _SESSION_ID_LEN
 from otto.result import CommandResult, Result, Results, Status
 from otto.testing import EXACT_OUTPUT_CASES, OutputCase
 from tests._fixtures._console_lock import GATE_NAME, RESOURCE_NAME, console_access
@@ -64,12 +66,14 @@ from tests._fixtures.run_state import cleared_run_state
 from tests._fixtures.shell_transcripts import recordings, zephyr_recorded_output
 from tests._fixtures.support_matrix import discover_contracts
 from tests._fixtures.witness_shell import RUNNING, STOPPED, FakeWitnesses
-from tests.conformance import _bed, _console_safety, _lab_context
+from tests.conformance import _bed, _console_safety, _lab_context, _output_cases
 from tests.conformance import _vocabulary as _vocabulary_module
 from tests.conformance import conftest as _conformance_conftest
 from tests.conformance import test_cancel_contract as _cancel_contract
 from tests.conformance import test_dry_run_contract as _dry_run_contract
 from tests.conformance import test_exec_contract as _exec_contract
+from tests.conformance import test_frame_contract as _frame_contract
+from tests.conformance import test_frame_session_contract as _frame_session_contract
 from tests.conformance import test_options_contract as _options_contract
 from tests.conformance import test_output_contract as _output_contract
 from tests.conformance import test_state_contract as _state_contract
@@ -103,7 +107,7 @@ from tests.conformance._entry import (
     hooked_leg,
     space_for,
 )
-from tests.conformance._framing import framing_leak
+from tests.conformance._framing import framing_leak, watch_mints
 from tests.conformance._lab_context import BED_LAB_NAME, bed_lab, hop_targets
 from tests.conformance._observation import domain_exclusions
 from tests.conformance._resolved import ResolvedCell
@@ -122,6 +126,11 @@ from tests.conformance.test_transfer_contract import _PAYLOAD_NAME, applicable_c
 from tests.conftest import remote_name
 
 pytestmark = pytest.mark.interpreter_agnostic
+
+# The framing check counts a marker only when its id was minted; the scripted
+# hosts mint theirs through the product, so the mints are watched here as the
+# conformance conftest watches them.
+watch_mints()
 
 # THE RECORDED ORDER. Not derived, not sorted, not regenerated at import: a
 # recorded expectation is the only thing that can see a STABLE-BUT-WRONG
@@ -1158,10 +1167,25 @@ _HERMETIC_LOCAL_CELL = "local:local:local"
 # nodeid's own space over the `local` cell (`space_for`, the one function that
 # crosses a cell with the entries a contract declares), not one per nodeid.
 def _items_per_cell() -> int:
+    """The items the injected run collects for the local cell.
+
+    Counted as that run sees the cell, relabelled a single-client console
+    (``_INJECT_CONSOLE_KIND``): a contract module whose ``applicable_cell``
+    excludes such a console has no item there.
+    """
     local = [rc for rc in hermetic_space() if rc.kind == "local"]
     assert len(local) == 1, [cell_label(rc) for rc in local]
     nodeids = discover_contracts() + [control.nodeid for control in discover_controls()]
-    return sum(len(space_for(nodeid, local)) for nodeid in nodeids)
+    count = 0
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_console_safety, "SINGLE_CLIENT_CONSOLE_KINDS", frozenset({"local"}))
+        for nodeid in nodeids:
+            module = importlib.import_module(
+                nodeid.split("::", 1)[0].removesuffix(".py").replace("/", ".")
+            )
+            applies = getattr(module, "applicable_cell", None)
+            count += sum(1 for rc in space_for(nodeid, local) if applies is None or applies(rc))
+    return count
 
 
 # The plugin the subprocess runs load with `-p`. It INJECTS the hostile
@@ -2343,6 +2367,12 @@ CONTRACTS = {
     "terminal": lambda cell, notes: (
         _terminal_contract.test_a_command_sees_the_terminal_mode_it_asked_for(cell, notes.append)
     ),
+    "frame output": lambda cell, notes: (
+        _frame_contract.test_output_of_every_shape_keeps_the_frame_hidden(cell, notes.append)
+    ),
+    "frame session": lambda cell, notes: (
+        _frame_session_contract.test_a_named_session_keeps_the_frame_hidden(cell, notes.append)
+    ),
 }
 
 #: Each driven contract's function, so its entries are read off its own marker
@@ -2354,6 +2384,8 @@ CONTRACT_FUNCTIONS = {
     "timeout": _timeout_contract.test_a_command_exceeding_its_budget_fails_the_documented_way,
     "output": _output_contract.test_a_commands_value_is_its_exact_output,
     "terminal": _terminal_contract.test_a_command_sees_the_terminal_mode_it_asked_for,
+    "frame output": _frame_contract.test_output_of_every_shape_keeps_the_frame_hidden,
+    "frame session": _frame_session_contract.test_a_named_session_keeps_the_frame_hidden,
 }
 
 
@@ -2383,9 +2415,15 @@ LIES: dict[str, set[str]] = {
     "collapses_failure_codes": {"exit code", "sequence"},
     # The `Status.Success` hardcoder the module docstring names.
     "always_reports_success": {"exit code", "sequence"},
-    "leaks_a_frame_sentinel": {"framing", "sequence"},
-    "echoes_the_command_line": {"framing", "sequence"},
-    "swallows_all_output": {"framing", "sequence"},
+    "leaks_a_frame_sentinel": {"framing", "sequence", "exit code", "frame output", "frame session"},
+    "echoes_the_command_line": {
+        "framing",
+        "sequence",
+        "exit code",
+        "frame output",
+        "frame session",
+    },
+    "swallows_all_output": {"framing", "sequence", "frame output", "frame session"},
     # A shell prompt where the command's answer should be. This is the case
     # the SHAPE assertion exists for: on a vocabulary that chose its output an
     # equality catches it, and on one that could not, only the pattern does.
@@ -2396,7 +2434,9 @@ LIES: dict[str, set[str]] = {
     # The budget is reported, but the command otto started is left running.
     "leaves_the_command_running": {"timeout"},
     # Every command answered with a value one character off its case's.
-    "garbles_the_output": {"output"},
+    "garbles_the_output": {"output", "frame output", "frame session"},
+    # Only what otto's own `run_own`/`exec_own` send is answered one character off.
+    "garbles_its_own_commands": {"frame output"},
     # Every explicit `terminal=` refused, also where the host can give the mode.
     "refuses_the_terminal_switch": {"terminal"},
 }
@@ -2453,24 +2493,47 @@ class _ScriptedHost:
         self._lie = lie
         self._hooked = hooked
         self._timed_out = False
+        #: The ``terminal`` every ``run`` and ``exec`` call carried, in order.
+        self.terminals: "list[bool | None]" = []
+        # Minted as a real session mints its markers on open, so a leaked
+        # frame is built from an id the framing check knows is otto's.
+        self._markers = SessionMarkers.for_session(session_id=uuid.uuid4().hex[:_SESSION_ID_LEN])
         # Shared by every host one cell opens: the witness observer reads the
         # process the host under test started through a second host.
         self._witnesses = witnesses or fake_witnesses(words)
 
-    async def run(self, command, timeout=None, terminal=None) -> Results:
+    async def run(self, command, timeout=None, terminal=None, _own=False) -> Results:
         commands = [command] if isinstance(command, str) else list(command)
         self._check_terminal(terminal)
-        entries = [self._answer(one, timeout, terminal=terminal, default=True) for one in commands]
+        self.terminals.append(terminal)
+        entries = [
+            self._own_answer(self._answer(one, timeout, terminal=terminal, default=True), _own)
+            for one in commands
+        ]
         if self._lie == "stops_after_the_failure":
             entries = self._truncate_at_the_failure(entries)
         return Results.collect(items=entries)
 
-    async def exec(self, command, timeout=None, terminal=None) -> CommandResult:
+    @contextlib.asynccontextmanager
+    async def open_session(self, name: str):
+        """A named session whose commands this host answers as its own ``run`` does."""
+        yield SimpleNamespace(run=self.run)
+
+    async def exec(self, command, timeout=None, terminal=None, _own=False) -> CommandResult:
         self._check_terminal(terminal)
-        result = self._answer(command, timeout, terminal=terminal, default=True)
+        self.terminals.append(terminal)
+        result = self._own_answer(
+            self._answer(command, timeout, terminal=terminal, default=True), _own
+        )
         if self._lie == "exec_strips":
             # ast-grep-ignore: no-stripped-command-value -- the lie this host tells
             return dataclasses.replace(result, output=result.output.strip())
+        return result
+
+    def _own_answer(self, result: CommandResult, own: bool) -> CommandResult:
+        """*result*, garbled when otto's own dispatcher sent it and the host lies about those."""
+        if own and self._lie == "garbles_its_own_commands":
+            return dataclasses.replace(result, output=result.output + "x")
         return result
 
     def _check_terminal(self, terminal: "bool | None") -> None:
@@ -2533,7 +2596,32 @@ class _ScriptedHost:
             )
         if (printed := self._witnesses.answer(command)) is not None:
             return CommandResult(status=Status.Success, output=printed, command=command, retcode=0)
+        if (planted := self._planted(command)) is not None:
+            return planted
         return self._ordinary(command)
+
+    def _planted(self, command: str) -> "CommandResult | None":
+        """The answer to the vocabulary's plant of a token, or ``None`` for any other command.
+
+        The frame lies reach it as they reach the other commands' output.
+        """
+        words = self._words
+        before, _, after = words.distinct_answer_template.partition("{token}")
+        if not (command.startswith(before) and command.endswith(after)):
+            return None
+        token = command[len(before) : len(command) - len(after)]
+        if not token.startswith(OTTO_SENTINEL_PREFIX):
+            return None
+        value = words.distinct_answer_value_template.format(token=token)
+        if self._lie == "leaks_a_frame_sentinel":
+            value = f"{self._markers.begin}\n{value}"
+        elif self._lie == "echoes_the_command_line":
+            value = f"{command}\n{value}"
+        elif self._lie == "swallows_all_output":
+            value = ""
+        code = words.distinct_answer_code
+        status = Status.Success if code == 0 else Status.Failed
+        return CommandResult(status=status, output=value, command=command, retcode=code)
 
     def _ordinary(self, command: str) -> CommandResult:
         words = self._words
@@ -2548,6 +2636,11 @@ class _ScriptedHost:
             words.sequence_failing_command: words.sequence_failing_code,
             words.multiline_command: 0,
             words.single_line_command: 0,
+            # The lookalike: printed by `printf` on a POSIX shell, quoted back
+            # by a Zephyr shell as an unknown command.
+            words.sentinel_plant_command: 0
+            if words.sentinel_plant_expected
+            else words.failing_code,
         }.get(command, "unknown")
         if retcode == "unknown":
             raise AssertionError(
@@ -2583,7 +2676,7 @@ class _ScriptedHost:
             # answer with nothing.
             value = ""
         if self._lie == "leaks_a_frame_sentinel":
-            return f"__OTTO_deadbeef_BEGIN__\n{value}"
+            return f"{self._markers.begin}\n{value}"
         if self._lie == "echoes_the_command_line":
             return f"{command}\n{value}"
         if self._lie == "swallows_all_output":
@@ -2712,6 +2805,67 @@ async def test_every_lie_is_caught_in_every_vocabulary_that_can_be_asked(
             )
 
 
+def _recording_cell(words: Vocabulary, lie: "str | None", entry: str, hosts: list) -> ResolvedCell:
+    """:func:`_scripted_cell`, whose every opened host is also appended to *hosts*."""
+
+    @contextlib.asynccontextmanager
+    async def opener():
+        host = _ScriptedHost(words, lie)
+        hosts.append(host)
+        yield host
+
+    return dataclasses.replace(_scripted_cell(words, lie, entry), open_host=opener)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+async def test_the_frame_output_contract_asks_every_terminal_mode_the_cell_offers(entry) -> None:
+    """An unproxied, unhooked ssh cell offers ``terminal=False`` too, and the contract sends it."""
+    hosts: "list[_ScriptedHost]" = []
+    await CONTRACTS["frame output"](_recording_cell(POSIX, None, entry, hosts), [])
+    sent = {terminal for host in hosts for terminal in host.terminals}
+    assert sent == {None, False}, sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["frame output", "frame session"])
+@pytest.mark.parametrize("vocab_name", sorted(VOCABULARIES))
+async def test_a_frame_in_a_value_is_refused_by_the_frame_check_itself(name, vocab_name) -> None:
+    """A leaked marker fails the frame contracts at ``clean``, before any exact comparison.
+
+    So the frame check of each value is what refuses it, not the comparison
+    that happens to fail on the same reply.
+    """
+    with pytest.raises(AssertionError, match="frame marker"):
+        await CONTRACTS[name](
+            _scripted_cell(VOCABULARIES[vocab_name], "leaks_a_frame_sentinel"), []
+        )
+
+
+@pytest.mark.parametrize("vocab_name", sorted(VOCABULARIES))
+def test_each_vocabulary_states_the_output_shapes_its_cases_hold(vocab_name) -> None:
+    """``output_shapes`` is a stated fact, held to the cases it describes."""
+    words = VOCABULARIES[vocab_name]
+    held = tuple(_output_cases.first_of_each_shape(words.output_cases))
+    assert held == words.output_shapes
+
+
+@pytest.mark.parametrize(
+    ("value", "shape"),
+    [
+        ("", "no output"),
+        ("a", "one line"),
+        (" ", "one line"),
+        ("a\n", "many lines"),
+        ("\n", "many lines"),
+        ("a\nb", "many lines"),
+    ],
+)
+def test_a_case_s_shape_is_read_off_its_value(value, shape) -> None:
+    case = OutputCase(id="x", command="x", writes=f"{value}\n".encode())
+    assert _output_cases.shape_of(case) == shape
+
+
 def test_every_driven_contract_declares_entries() -> None:
     """A contract driven with no entries would be driven over nothing."""
     for name in CONTRACTS:
@@ -2737,7 +2891,7 @@ class _ScriptedConsoleHost(_ScriptedHost):
 
     *claims* sets ``console_options.escapes_iac`` False, the declaration the
     output contract reads; *drops_ff* answers each case as such a console
-    carries it (:func:`~tests.conformance.test_output_contract.carried_unescaped`).
+    carries it (:func:`~tests.conformance._output_cases.carried_unescaped`).
     """
 
     term = "console"
@@ -2751,7 +2905,7 @@ class _ScriptedConsoleHost(_ScriptedHost):
         case = super()._case_for(command)
         if case is None or not self._drops_ff:
             return case
-        return dataclasses.replace(case, writes=_output_contract.carried_unescaped(case.writes))
+        return dataclasses.replace(case, writes=_output_cases.carried_unescaped(case.writes))
 
 
 def _scripted_console_cell(*, claims: bool, drops_ff: bool, entry: str) -> ResolvedCell:
@@ -2806,7 +2960,7 @@ def test_the_output_control_runs_a_case_with_words_on_every_arm() -> None:
     carried as that console carries them.
     """
     console = SimpleNamespace(term="console", console_options=ConsoleOptions(escapes_iac=False))
-    carried = _output_contract.arm_cases(POSIX, console)
+    carried = _output_cases.arm_cases(POSIX, console)
     assert carried.arm is OutputArm.UNESCAPED_IAC
     arms = {
         "table": EXACT_OUTPUT_CASES,
@@ -2829,7 +2983,7 @@ def test_the_unescaped_iac_rule_is_the_measured_one() -> None:
     ``tests/unit/host/test_console_unescaped_iac.py``; here, the bytes no
     0xFF precedes pass intact, and the open-ended cases are refused.
     """
-    carried = _output_contract.carried_unescaped
+    carried = _output_cases.carried_unescaped
     assert carried(b"\xff\n") == b"\n"
     assert carried(b"SA\xffBE\n") == b"SABE\n"
     assert carried(b"SA\xff\xffBE\n") == b"SA\xffBE\n"
@@ -2889,10 +3043,10 @@ def test_the_output_comparison_refuses_a_wrong_value_and_a_wrong_code_each_alone
     the case in exactly one half, so each such comparison is caught by one.
     """
     case = OutputCase(id="c", command="c", writes=b"a \n", retcode=3)
-    assert _output_contract.mismatches([_result("a ", 3)], [case]) == []
-    assert _output_contract.mismatches([_result("a", 3)], [case]) != []
-    assert _output_contract.mismatches([_result("a ", 4)], [case]) != []
-    assert _output_contract.mismatches([], [case]) != []
+    assert _output_cases.mismatches([_result("a ", 3)], [case]) == []
+    assert _output_cases.mismatches([_result("a", 3)], [case]) != []
+    assert _output_cases.mismatches([_result("a ", 4)], [case]) != []
+    assert _output_cases.mismatches([], [case]) != []
 
 
 @pytest.mark.parametrize("element", sorted(ZEPHYR_SHELLS))
@@ -3055,6 +3209,10 @@ def test_a_vocabulary_carries_data_and_never_behaviour() -> None:
                 # The one list field: frozen records of a command, its bytes and
                 # its exit status, with no behaviour of their own.
                 assert all(type(case) is OutputCase for case in value), vocab_name
+                continue
+            if field.name == "output_shapes":
+                # A stated tuple of shape names: data, read by the frame contract.
+                assert all(type(shape) is str for shape in value), vocab_name
                 continue
             if field.name == "output_arm":
                 # An enum member: a name for which evidence the cases are.

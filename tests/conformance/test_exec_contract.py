@@ -28,9 +28,17 @@ import pytest
 
 from otto.utils import Status
 from tests.conformance._entry import issue, opened
-from tests.conformance._framing import assert_single_line_answer, framing_leak
+from tests.conformance._framing import (
+    assert_lookalike_is_output,
+    assert_single_line_answer,
+    clean,
+    clean_each,
+    framing_leak,
+    ids_since,
+    mint_mark,
+    polluted,
+)
 from tests.conformance._resolved import ResolvedCell
-from tests.conformance._vocabulary import OTTO_SENTINEL_PREFIX
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -175,10 +183,13 @@ async def test_a_failing_command_is_not_reported_as_success(resolved_cell: Resol
     fail-fast would be a red rather than a silent narrowing.
     """
     words = resolved_cell.vocabulary
+    sequence = [
+        words.succeeding_command,
+        words.sequence_failing_command,
+        words.single_line_command,
+    ]
     async with opened(resolved_cell) as host:
-        results = await host.run(
-            [words.succeeding_command, words.sequence_failing_command, words.single_line_command]
-        )
+        results = clean_each(await host.run(sequence), resolved_cell, sequence)
     cell = resolved_cell.cell
     assert results.is_ok is False, (
         f"{cell}: a sequence containing `{words.sequence_failing_command}` reported is_ok=True"
@@ -287,55 +298,48 @@ async def test_control_the_exit_code_channel_reports_more_than_one_code(
 async def test_control_the_framing_check_sees_planted_pollution(
     resolved_cell: ResolvedCell,
 ) -> None:
-    """Plant otto's own sentinel prefix in the OUTPUT, and require the leak detector to fire.
+    """A lookalike marker is output; the call's real scaffolding spliced in is refused.
 
     The exemplar's shape (``tests/e2e/host/test_shell_history_e2e.py``'s
     ``test_opting_in_still_records``): create the condition the real assertion
-    looks for, prove the instrument DETECTS it. A framing check that cannot
-    see planted pollution proves nothing about real pollution -- and this
-    contract's universal half is exactly such a check, ``framing_leak``, whose
-    ``None`` on a clean reply is otherwise indistinguishable from a ``None``
-    it would return for anything.
+    looks for and prove the instrument detects it, and create the condition
+    it must not refuse and prove it does not. The framing check counts a
+    marker only when it is built from an id otto minted, so it has two ways
+    to be wrong: refusing a command's own ``__OTTO_`` text, or missing a real
+    marker.
 
-    THE PLANT IS A LOOKALIKE, NEVER A REAL FRAME. otto's markers carry a
-    per-session id (``SessionMarkers.for_session`` -> ``__OTTO_<id>_BEGIN__``)
-    and both frames parse for the escaped id, so a literal carrying the prefix
-    alone cannot be mistaken for a frame by otto while being exactly what
-    ``framing_leak`` scans for. Verified on the bed before this was written:
-    the reply came back whole, on every guest.
+    The first half plants a lookalike in the command's own output
+    (``Vocabulary.sentinel_plant_command``). It has to come back through
+    ``issue``, which judges every value, and exact where the vocabulary pins
+    it. The second half splices a BEGIN line built from an id this call
+    minted into the same reply after parsing (``polluted``) and requires
+    ``clean`` to refuse it.
 
-    THE SECOND HALF CONTROLS THE OTHER UNIVERSAL ASSERTION. The contract also
+    The third half controls the other universal assertion. The contract also
     requires more than one line back, and that too is satisfied by any
-    talkative backend; so the vocabulary's SINGLE-line command is run and
-    required to produce exactly one line -- the reply the contract's
+    talkative backend; so the vocabulary's single-line command is run and
+    required to produce exactly one line, the reply the contract's
     ``len(...) > 1`` must refuse.
 
     Read-only on the far side: one unknown command on a Zephyr shell, one
     ``printf`` on a POSIX one. Nothing to restore.
     """
     words = resolved_cell.vocabulary
+    mark = mint_mark()
     async with opened(resolved_cell) as host:
         planted = await issue(host, resolved_cell, words.sentinel_plant_command)
         single = await issue(host, resolved_cell, words.single_line_command)
+    minted = ids_since(mark)
 
     cell = resolved_cell.cell
-    body = planted.output
-    assert OTTO_SENTINEL_PREFIX in body, (
-        f"{cell}: `{words.sentinel_plant_command}` was supposed to put "
-        f"{OTTO_SENTINEL_PREFIX!r} into its own output and the reply was {planted.output!r} "
-        f"-- the plant did not land, so nothing about the leak detector is proved here"
+    assert_lookalike_is_output(planted, words, cell)
+
+    assert minted, (
+        f"{cell}: opening the host and issuing two commands minted no marker id, so "
+        f"the framing check had no id to judge frame text by"
     )
-    leak = framing_leak(body, words.sentinel_plant_command)
-    assert leak is not None, (
-        f"{cell}: framing_leak() reported NOTHING for output that carries "
-        f"{OTTO_SENTINEL_PREFIX!r} -- the contract's `leak is None` assertion cannot "
-        f"go red on this cell, so its green says nothing"
-    )
-    assert OTTO_SENTINEL_PREFIX in leak, (
-        f"{cell}: framing_leak() fired, but for {leak!r} rather than the planted "
-        f"sentinel -- a detector that answers for the wrong reason is not evidence "
-        f"that it would answer for the right one"
-    )
+    with pytest.raises(AssertionError, match="frame marker"):
+        clean(polluted(planted, minted), resolved_cell, words.sentinel_plant_command)
 
     assert single.is_ok, (
         f"{cell}: `{words.single_line_command}` failed outright -- "
@@ -369,10 +373,9 @@ async def test_control_a_succeeding_sequence_is_not_reported_as_failed(
     Nothing is written on the far side; nothing to restore.
     """
     words = resolved_cell.vocabulary
+    sequence = [words.succeeding_command, words.single_line_command, words.succeeding_command]
     async with opened(resolved_cell) as host:
-        results = await host.run(
-            [words.succeeding_command, words.single_line_command, words.succeeding_command]
-        )
+        results = clean_each(await host.run(sequence), resolved_cell, sequence)
     cell = resolved_cell.cell
     assert results.is_ok is True, (
         f"{cell}: a sequence of three commands that all exit 0 reported is_ok=False "
