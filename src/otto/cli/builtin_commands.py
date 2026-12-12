@@ -4,9 +4,10 @@ The direct analog of the backend registries' ``_register_builtin_*``
 functions: otto's sixteen subcommand groups travel the same public
 :func:`~otto.cli.registry.register_cli_command` path a third-party plugin
 uses, with lazy ``"module:attr"`` loaders so nothing imports until dispatch.
-Every one is scoped by omission except the five that act on no project's
-scope (``init``, ``env``, ``cache``, ``lab`` and ``skill``), which say
-``scoped=False``.
+Every one is scoped by omission except the four that act on no project's
+scope (``init``, ``env``, ``cache`` and ``skill``), which say
+``scoped=False``. ``lab`` is scoped too, but its ``render`` and ``explain``
+verbs opt out per leaf.
 
 :mod:`otto.cli.registry` calls :func:`register_builtin_commands` as it loads,
 so importing the registry lists every built-in. The dependency runs one way at
@@ -180,17 +181,20 @@ def register_builtin_commands() -> None:
     register_cli_command(
         "lab",
         "otto.cli.lab:lab_app",
-        help="Inspect what the lab sources make of their files.",
-        # Settings-only, like inventory: `render` names a file, never a lab,
-        # renders in memory and touches no host, so it needs no --lab, no
-        # reservation gate and no output directory. A verb that reads a lab
-        # takes it from the root -l option.
+        help="List, show and inspect labs.",
+        # Settings-only, like inventory: `list` and `render` need no lab, and
+        # no verb touches a host, so the group needs no --lab, no reservation
+        # gate and no output directory. A verb that reads a lab loads it
+        # itself: `show` from its positional LAB or root -l, `explain` from -l.
+        # Lab-free, so no verb accepts registered options, as a positional-LAB
+        # verb must not (`install_lab_selection`).
         lab_free=True,
         output_dir=False,
         gate=False,
-        # Unscoped: `render` and `explain` diagnose what every source makes
-        # of its files, whatever the active projects declare.
-        scoped=False,
+        # Scoped by omission, decided per verb: `render` and `explain` are
+        # unscoped (`SCOPED_ATTR = False` in otto.cli.lab) because they
+        # diagnose what every source makes of its files, whatever the active
+        # projects declare; every other `lab` verb is scoped.
     )
     register_cli_command(
         "schema",

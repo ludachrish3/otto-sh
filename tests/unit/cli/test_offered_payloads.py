@@ -444,43 +444,43 @@ def test_a_malformed_roots_variable_reads_as_absent(monkeypatch, raw, expected):
 
 
 def test_lab_completes_offered_labs_and_every_lab_under_an_include(warm):
-    from otto.cli.main import _lab_completer
+    from otto.cli.main import lab_completer
 
     warm(_names(labs=["alpha1", "beta1", "zeta1"], offered_labs=["alpha1", "beta1"]))
-    assert _lab_completer(_ctx(), "") == ["alpha1", "beta1"]
-    assert _lab_completer(_ctx(exclude=["a"]), "") == ["alpha1", "beta1"]
+    assert lab_completer(_ctx(), "") == ["alpha1", "beta1"]
+    assert lab_completer(_ctx(exclude=["a"]), "") == ["alpha1", "beta1"]
     # An -I name forces its project on under any lab: every lab is accepted, so offered.
     every = ["alpha1", "beta1", "zeta1"]
-    assert _lab_completer(_ctx(include=["a"]), "") == every
-    assert _lab_completer(_ctx(include=["a"], exclude=["b"]), "") == every
+    assert lab_completer(_ctx(include=["a"]), "") == every
+    assert lab_completer(_ctx(include=["a"], exclude=["b"]), "") == every
 
 
 def test_a_cold_lab_tab_under_an_include_asks_every_lab(monkeypatch):
-    from otto.cli.main import _lab_completer
+    from otto.cli.main import lab_completer
 
     monkeypatch.setattr("otto.registry.get_completion_names", lambda: None)
     monkeypatch.setattr(cc, "collect_offered_lab_names", lambda projects: ["alpha1"])
     monkeypatch.setattr(cc, "collect_lab_names", lambda projects: ["alpha1", "zeta1"])
-    assert _lab_completer(_ctx(), "") == ["alpha1"]
-    assert _lab_completer(_ctx(include=["a"]), "") == ["alpha1", "zeta1"]
+    assert lab_completer(_ctx(), "") == ["alpha1"]
+    assert lab_completer(_ctx(include=["a"]), "") == ["alpha1", "zeta1"]
 
 
 @pytest.mark.parametrize("bad", [["alpha1", 3], "alpha1", [None]])
 def test_malformed_labs_under_an_include_fall_back_to_the_live_answer(warm, monkeypatch, bad):
-    from otto.cli.main import _lab_completer
+    from otto.cli.main import lab_completer
 
     monkeypatch.setattr(cc, "collect_lab_names", lambda projects: ["live1"])
     warm(_names(labs=bad, offered_labs=["alpha1"]))
-    assert _lab_completer(_ctx(include=["a"]), "") == ["live1"]
+    assert lab_completer(_ctx(include=["a"]), "") == ["live1"]
 
 
 @pytest.mark.parametrize("bad", [["alpha1", 3], "alpha1", [None], [["alpha1"]]])
 def test_malformed_offered_labs_fall_back_to_the_live_answer(warm, monkeypatch, bad):
-    from otto.cli.main import _lab_completer
+    from otto.cli.main import lab_completer
 
     monkeypatch.setattr(cc, "collect_offered_lab_names", lambda projects: ["live1"])
     warm(_names(offered_labs=bad))
-    assert _lab_completer(_ctx(), "") == ["live1"]
+    assert lab_completer(_ctx(), "") == ["live1"]
 
 
 @pytest.mark.parametrize("key", ["labs", "offered_labs", "builtin_markers"])

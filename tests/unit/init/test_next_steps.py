@@ -25,7 +25,7 @@ def test_a_full_project_tries_the_example_lab_tests_and_instruction(tmp_path: Pa
         cwd=tmp_path,
         option_prefix="widget",
     ) == [
-        "otto --lab example_lab --list-hosts",
+        "otto lab show example_lab --depth 1",
         "otto test --list-tests",
         "otto --lab example_lab test TestExample",
         "otto --lab example_lab test test_example_function",
@@ -48,7 +48,7 @@ def test_inline_hosts_offers_the_same_commands_as_the_three_file_lab(
         cwd=tmp_path,
         option_prefix="widget",
     ) == [
-        "otto --lab example_lab --list-hosts",
+        "otto lab show example_lab --depth 1",
         "otto test --list-tests",
         "otto --lab example_lab test TestExample",
         "otto --lab example_lab test test_example_function",
@@ -290,7 +290,7 @@ def test_next_steps_see_a_templated_example_lab(tmp_path: Path, monkeypatch) -> 
     assert view is not None
     args = (sut.root, "third_party/otto_kmodcov", "third_party/embedded-gcov-patch")
     assert try_it_commands(*args, cwd=sut.root, view=view, option_prefix="widget") == [
-        f"otto --lab {EXAMPLE_LAB_NAME} --list-hosts"
+        f"otto lab show {EXAMPLE_LAB_NAME} --depth 1"
     ]
     assert probe_step_command(sut.root, view=view) == EXAMPLE_PROBE_COMMAND
     # Without the view, or outside the active projects, the entry declares nothing.

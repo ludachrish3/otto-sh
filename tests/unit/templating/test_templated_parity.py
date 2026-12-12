@@ -1,7 +1,7 @@
-"""The doctor, ``--list-labs`` and dispatch see a templated lab alike (spec section 6.4).
+"""The doctor, ``otto lab list`` and dispatch see a templated lab alike (spec section 6.4).
 
 The ``otto init`` doctor renders nothing itself: for a project that is one of
-the active catalog's projects it lists the labs with ``--list-labs``' own
+the active catalog's projects it lists the labs with ``otto lab list``'s own
 function (:func:`~otto.labs.sources.lab_listing`) and loads each with
 ``--lab``'s (:func:`~otto.session.build_lab`), both through the catalog, so
 one doctor pass is one operation over one view. Each test drives the doctor
@@ -43,7 +43,7 @@ def _dispatch_error(projects: "list[Project]", name: str) -> str:
 
 
 def _panel_text(projects: "list[Project]") -> list[str]:
-    """Each project's ``--list-labs`` panel, as plain text."""
+    """Each project's ``otto lab list`` panel, as plain text."""
     return [panel.renderable.plain for panel in _lab_panels(projects)]
 
 
@@ -421,7 +421,7 @@ def test_parity_profile_defined_type_and_board_slot(tmp_path, otto_home, monkeyp
 
 
 # --------------------------------------------------------------------------- #
-# --list-labs and dispatch agree on a templated lab.
+# otto lab list and dispatch agree on a templated lab.
 # --------------------------------------------------------------------------- #
 
 
@@ -547,7 +547,7 @@ def test_doctor_and_next_steps_read_one_templated_outcome(tmp_path, otto_home, m
     commands = try_it_commands(
         sut.root, "kmodcov", "egcov", cwd=sut.root, view=view, option_prefix="widget"
     )
-    assert commands == [f"otto --lab {EXAMPLE_LAB_NAME} --list-hosts"]
+    assert commands == [f"otto lab show {EXAMPLE_LAB_NAME} --depth 1"]
     [from_doctor, from_next_steps] = seen
     assert from_doctor.membership == from_next_steps.membership
     assert from_doctor.membership.project is sut

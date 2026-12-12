@@ -67,11 +67,15 @@ class TestBootstrapContainment:
         assert "Cannot run commands while a project fails to load" not in out
         assert "failed to load test_syntax_error.py" not in out
 
-    def test_broken_test_file_does_not_block_show_lab_or_list_hosts(self, tmp_path: Path) -> None:
-        for flag in ("--show-lab", "--list-hosts"):
-            r = run_otto([flag], xdir=tmp_path, roots=f"{PROJECT_E2E}{os.pathsep}{PROJECT_BROKEN}")
+    def test_broken_test_file_does_not_block_lab_show(self, tmp_path: Path) -> None:
+        for depth in ([], ["--depth", "1"]):
+            r = run_otto(
+                ["lab", "show", *depth],
+                xdir=tmp_path,
+                roots=f"{PROJECT_E2E}{os.pathsep}{PROJECT_BROKEN}",
+            )
             assert "Cannot run commands while a project fails to load" not in r.stdout + r.stderr, (
-                flag
+                depth
             )
 
     def test_broken_test_file_does_not_block_schema_export(self, tmp_path: Path) -> None:

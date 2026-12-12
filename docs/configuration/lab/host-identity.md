@@ -42,7 +42,7 @@ any declared {ref}`link <lab-links>` whose `endpoints[].host` names one.
 An `os_profile` can supply `board` or `slot` as a default, so a host record
 that names no `board` may still get one, and a different id than the record
 alone suggests.  When authoring a link endpoint, take the id from `otto host
-<TAB>` (or `otto --show-lab`) rather than composing it by eye: an endpoint
+<TAB>` (or `otto lab show`) rather than composing it by eye: an endpoint
 naming an id no host answers to fails the lab load.  The profile is resolved
 with every selected project's `[os_profiles]` tables, so a lab in one project may
 name a table another project declares; a custom lab backend receives them as

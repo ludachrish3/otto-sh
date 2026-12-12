@@ -26,9 +26,9 @@ declares the sources it reads lab data from, see {doc}`host-sources`.
 ```
 
 The `labs` table declares the lab `bench`; the element `devbox` joins it, and
-its one host takes the element's name as its id. `otto --lab bench
---list-hosts` lists `devbox`, beside the built-in `local` host every lab
-holds, and `otto --lab bench --show-lab` shows each host's address
+its one host takes the element's name as its id. `otto lab show bench
+--depth 1` lists `devbox`, beside the built-in `local` host every lab
+holds, and `otto lab show bench` shows each host's address
 ([Inspecting what a lab holds](../cli/selecting-a-lab.md#inspecting-what-a-lab-holds)).
 Everything else is optional and documented on the pages below.
 
@@ -81,7 +81,7 @@ local devbox(n) = {
 
 `devbox(n)` returns the minimal lab's element, named `devbox<n>` and
 addressed `10.0.0.(4+n)`. The document at the end declares the lab and calls
-the function for 1, 2 and 3, so `otto --lab bench --list-hosts` lists
+the function for 1, 2 and 3, so `otto lab show bench --depth 1` lists
 `devbox1`, `devbox2` and `devbox3`.
 
 The probe's pin still goes in each host's entry. Here every devbox's entry

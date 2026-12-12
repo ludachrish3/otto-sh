@@ -12,7 +12,12 @@ directory (the same scaffold a new user gets), and every capture runs against
 it — ``otto <command> --help`` for the per-command pages, and typer's
 completion protocol (``_OTTO_COMPLETE=complete_bash`` + ``COMP_WORDS``) for
 the tab-completion showcases, so the candidates come from otto's real
-registries and completion cache, not hand-written examples. Output is one
+registries and completion cache, not hand-written examples. The lab
+inspection captures (``otto lab list``, ``otto lab show``, ``otto host <id>
+describe``) run instead against a copy of the committed example project
+``docs/examples/lab-inspection``, whose lab has a host behind two hops, a
+console host and a container: none of those commands contacts a host, so
+they need no lab machines. Output is one
 HTML snippet per capture, included by the docs via ``{raw} html :file:``
 and animated client-side by the vendored ``docs/_static/termynal.js``.
 
@@ -26,6 +31,7 @@ import argparse
 import hashlib
 import html
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -48,10 +54,12 @@ STAMP = OUT_DIR / ".stamp"
 # (verb docstrings live on host classes, help strings on CLI modules, the
 # scaffold templates in otto/init/templates.py), so the stamp covers all of src/otto.
 # The render width and colour are the docs captures' shared table (DISPLAY_ENV).
+LAB_EXAMPLE = REPO_ROOT / "docs" / "examples" / "lab-inspection"
 _STAMP_INPUTS = [
     Path(__file__).resolve(),
     REPO_ROOT / "scripts" / "docs_display_env.py",
     REPO_ROOT / "src" / "otto",
+    LAB_EXAMPLE,
 ]
 
 # The sixteen first-party commands, in the order `otto --help` lists them:
@@ -73,13 +81,26 @@ COMPLETIONS = {
     "test-names": "otto test ",
 }
 
+# Lab inspection captures: snippet name -> the otto argv, run against the
+# example project LAB_EXAMPLE. `show` at depth 1 and 2 are shown side by side,
+# and `describe` at depth 1 and in full, so each pair holds the same lab.
+LAB_CAPTURES = {
+    "lab-list": ["lab", "list"],
+    "lab-show-depth-1": ["lab", "show", "tour", "--depth", "1"],
+    "lab-show-depth-2": ["lab", "show", "tour", "--depth", "2"],
+    "lab-show-graph": ["lab", "show", "tour", "--graph"],
+    "host-describe-depth-1": ["-l", "tour", "host", "dut", "describe", "--depth", "1"],
+    "host-describe": ["-l", "tour", "host", "dut", "describe"],
+}
+
 _PLACEHOLDER_LINE = "(placeholder — build once with Chromium/CLI available for real output)"
 
 
 def _artifact_names() -> list[str]:
     helps = ["help-otto.html"] + [f"help-{c}.html" for c in COMMANDS]
     completes = [f"complete-{name}.html" for name in COMPLETIONS]
-    return helps + completes
+    labs = [f"{name}.html" for name in LAB_CAPTURES]
+    return helps + completes + labs
 
 
 def _input_digest() -> str:
@@ -201,6 +222,15 @@ def _capture(demo: Path) -> None:
         )
 
 
+def _capture_lab(project: Path) -> None:
+    """Capture the lab inspection commands against *project*, a copy of LAB_EXAMPLE."""
+    for name, argv in LAB_CAPTURES.items():
+        out = _run_otto(argv, project)
+        (OUT_DIR / f"{name}.html").write_text(
+            _snippet(" ".join(["otto", *argv]), out.rstrip().strip("\n").splitlines())
+        )
+
+
 def main() -> None:
     """Resolve the mode, scaffold the demo project, and capture (or skip)."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -227,6 +257,9 @@ def main() -> None:
         demo.mkdir()
         _run_otto(["init", "--all", "--path", str(demo), "--name", "acme"], demo, no_project=True)
         _capture(demo)
+        lab_project = Path(tmp) / LAB_EXAMPLE.name
+        shutil.copytree(LAB_EXAMPLE, lab_project)
+        _capture_lab(lab_project)
     STAMP.write_text(digest + "\n")
     count = len(_artifact_names())
     print(

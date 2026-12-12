@@ -26,6 +26,7 @@ from typing_extensions import assert_never, override
 from ..config._typer import (
     OWN_PARAMS_ATTR,
     Parameter,
+    ParameterSource,
     UsageError,
     attached_position,
     built_spellings,
@@ -842,8 +843,8 @@ def lab_context_refusals() -> "Generator[None, None, None]":
     """Render a lab-context refusal the loud way: today's words, today's exit code.
 
     Wraps the loud callers' :func:`ensure_lab_context` (the preamble, the
-    inline ``--show-lab`` / ``--list-hosts`` branch, ``otto reservation
-    check``): a :class:`~otto.session.LabBuildError` or a
+    inline lab load of a listing (:func:`ensure_inline_lab`), ``otto
+    reservation check``): a :class:`~otto.session.LabBuildError` or a
     :class:`~otto.reservations.check.ReservationBackendError` raised inside goes
     through :func:`report_lab_context_error`; anything else propagates.
 
@@ -913,10 +914,7 @@ def report_lab_context_error(err: "LabBuildError | ReservationBackendError") -> 
             # Plain stderr, not rich: click's own usage-error stream. (A *real*
             # click.UsageError would escape Typer 0.26's vendored click fork
             # uncaught, hence the manual message.)
-            typer.echo(
-                "Error: Missing option '--lab' / '-l' (env var: 'OTTO_LAB'). See otto --list-labs.",
-                err=True,
-            )
+            typer.echo(NO_LAB_SELECTED, err=True)
             raise typer.Exit(code=2)
         if kind in ("unknown_lab", "unavailable_lab"):
             raise err
@@ -944,7 +942,7 @@ def report_lab_context_error(err: "LabBuildError | ReservationBackendError") -> 
 def fail_without_projects(projects: "Sequence[object]") -> None:
     """Exit 1, saying why, when discovery found no project at all.
 
-    For the root listings (``--list-labs``, ``--list-products``,
+    For the listings (``otto lab list``, ``--list-products``,
     ``--list-tools``), which would otherwise print an empty answer and exit 0.
     The words are :func:`~otto.config.project.no_project_found_message`'s, the
     same a lab build refuses with, printed the way the boundary frame prints
@@ -959,16 +957,13 @@ def fail_without_projects(projects: "Sequence[object]") -> None:
 
 
 def ensure_inline_lab(ctx: typer.Context) -> None:
-    """Load the lab for a flag that inspects it INLINE and exits (``--show-lab``, ``--list-hosts``).
+    """Load the lab for a listing that inspects it INLINE and exits (:func:`listing_participation`).
 
     The lab loads lazily in :func:`command_preamble`, which runs at the LEAF
-    verb — so a group-level flag that wants live lab state has to load it
-    itself, and it must do so the way dispatch does. The root callback grew
-    this sequence for its own two flags; ``otto host --list-hosts`` had kept
-    an eager Typer callback from before the lazy load existed, which called
-    ``get_lab()`` (``otto.fleet``) before any context could exist and tracebacked
-    ``No active OttoContext`` on the documented form ``otto --lab L host
-    --list-hosts`` (2026-09-03). One helper, both callers.
+    verb — so a listing that answers before any leaf runs (``--list-products``,
+    ``--list-tools``, ``otto test``'s listings) and wants live lab state has
+    to load it itself, and it must do so the way dispatch does. One helper,
+    every such listing.
 
     Same two gates in the same order as :func:`command_preamble` — a typo'd
     ``-I``/``-E`` name is a typo here too, and a half-registered world fails
@@ -989,9 +984,8 @@ def ensure_inline_lab(ctx: typer.Context) -> None:
 def warn_empty_scope() -> None:
     """Print the empty-scope refusal as a warning on stderr, when the run's scope is empty.
 
-    For the inline host listings (``--show-lab``, ``--list-hosts``), which show
-    the lab rather than act on it. Each calls it after :func:`ensure_inline_lab`:
-    it still lists what may be targeted, which under an empty scope is the
+    For ``otto lab show``, which shows the lab rather than acting on it, after
+    its lab load: it still lists what may be targeted, which under an empty scope is the
     built-in runner alone, and the warning says why.
     """
     from ..run_context import get_context
@@ -999,6 +993,16 @@ def warn_empty_scope() -> None:
     refusal = get_context().empty_scope_refusal()
     if refusal is not None:
         typer.echo(f"warning: {refusal}", err=True)
+
+
+NO_LAB_SELECTED = (
+    "Error: no lab selected: give one with -l/--lab, OTTO_LAB, "
+    "or as the command's LAB argument. See otto lab list."
+)
+"""The usage line (exit 2) for a command that needs a lab when none is selected.
+
+It names the three ways to select one: root ``-l``, ``OTTO_LAB``, and a lab
+verb's positional ``LAB`` (:func:`install_lab_selection`)."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1035,17 +1039,21 @@ class RootOptions:
     """``-E``: PEP-503-normalized names switched off (spec §2)."""
 
 
+ROOT_OPTIONS_KEY = "_otto_root_options"
+"""``click.Context.meta`` key: the root callback's :class:`RootOptions` record, on the root."""
+
+
 def root_options(ctx: typer.Context) -> RootOptions:
-    """Typed read of the root callback's stash — ``meta['_otto_root_options']``.
+    """Typed read of the root callback's stash — ``meta[ROOT_OPTIONS_KEY]``.
 
     ``ctx.meta`` is click's untyped per-invocation dict; this is the one seam
     that narrows the stash back to :class:`RootOptions`, so the readers don't
     each carry an unsound ``Any`` assignment. Absence stays a ``KeyError``:
     the strict readers run only after the root callback has stored the options.
     """
-    opts = ctx.meta["_otto_root_options"]
+    opts = ctx.meta[ROOT_OPTIONS_KEY]
     assert isinstance(opts, RootOptions), (  # noqa: S101 — internal invariant: the root callback stashed a RootOptions
-        f"meta['_otto_root_options'] holds {type(opts).__name__}, not RootOptions"
+        f"meta[{ROOT_OPTIONS_KEY!r}] holds {type(opts).__name__}, not RootOptions"
     )
     return opts
 
@@ -1056,7 +1064,7 @@ def maybe_root_options(ctx: "typer.Context | None") -> "RootOptions | None":
     Library callers and tests invoke some gates without a ctx (or with a ctx
     the root callback never saw); both simply mean "no root options".
     """
-    if ctx is None or ctx.meta.get("_otto_root_options") is None:
+    if ctx is None or ctx.meta.get(ROOT_OPTIONS_KEY) is None:
         return None
     return root_options(ctx)
 
@@ -1080,8 +1088,8 @@ def stash_command_spec(ctx: typer.Context, spec: "CommandSpec") -> None:
 def settle_for_root_listing(ctx: typer.Context) -> None:
     """Clear the dispatch's mark for a root listing, which never runs its command.
 
-    ``otto --list-hosts run x`` and ``--show-lab``, ``--list-products``,
-    ``--list-tools`` answer in the root callback and exit: the invocation
+    ``otto --list-products run x`` and ``--list-tools`` answer in the root
+    callback and exit: the invocation
     records nothing, so the root's mark is settled and the stashed command
     spec is dropped, and the lab they load reads defaults.
     """
@@ -1567,6 +1575,66 @@ def stash_help_selection(ctx: typer.Context, params: "Mapping[str, Any]") -> Non
     root.meta.pop(_KEPT_PROJECTS, None)
 
 
+def install_lab_selection(ctx: typer.Context, value: "str | None") -> "list[str] | None":
+    """Install a verb's positional ``LAB`` as the invocation's lab selection.
+
+    The callback of a lab verb's ``LAB`` argument (``otto lab show [LAB]``). It
+    runs while the leaf parses, before the invoke wrapper's preamble reads the
+    selection, and it is the one writer of a positional selection. ``None`` (no
+    ``LAB`` given) leaves root ``-l`` / ``OTTO_LAB`` in charge.
+
+    The value is split by root ``-l``'s own parser
+    (``otto.cli.main.parse_lab_selection``), so ``a + b`` and ``-l a -l b``
+    compare equal. A ``-l`` typed on the command line that names a different
+    selection is a usage error naming both; an ``OTTO_LAB`` default is
+    overridden without complaint. The selection is then written where every
+    reader looks: the root's parsed ``labs`` parameter
+    (:func:`scope_selection`) and, when the root callback recorded one, the
+    :class:`RootOptions` record (:func:`root_options`). A completion parse
+    records none, so only the parameter is written there. The invocation's
+    cached project offer is dropped, so it is decided again over the new
+    selection. Returns the split selection.
+
+    A leaf that takes a positional ``LAB`` must not accept registered options
+    (:func:`leaf_accepts_options`): their offer is computed over the selection
+    when click builds the leaf's parameters, before any argument is parsed and
+    so before this installs the positional, and would diverge from it. Such a
+    leaf fails loudly here, on every parse, given a ``LAB`` or not.
+
+    A command-line ``-l`` that names a different selection is a usage error
+    (click's ``UsageError``, exit 2).
+
+    Raises:
+        RuntimeError: the leaf accepts registered options.
+    """
+    spec = cast("CommandSpec | None", ctx.meta.get(_COMMAND_SPEC_KEY))
+    if spec is not None and offer_gate(ctx.command, ctx, spec).accepts:
+        msg = (
+            f"command {' '.join(command_path(ctx, spec))!r} takes a positional LAB and "
+            "accepts registered options: a positional LAB verb cannot accept registered "
+            "options, because the option offer is computed before the positional is "
+            "installed; register it with accepts_options=False"
+        )
+        raise RuntimeError(msg)
+    if value is None:
+        return None
+    from .main import parse_lab_selection
+
+    labs = parse_lab_selection([value])
+    root = ctx.find_root()
+    flag = root.params.get("labs")
+    if root.get_parameter_source("labs") is ParameterSource.COMMANDLINE and flag != labs:
+        given = "+".join(labs or ())
+        flagged = "+".join(flag or ())
+        raise UsageError(f"lab '{given}' conflicts with -l '{flagged}'; give one", ctx=ctx)
+    root.params["labs"] = labs
+    record = root.meta.get(ROOT_OPTIONS_KEY)
+    if isinstance(record, RootOptions):
+        root.meta[ROOT_OPTIONS_KEY] = dataclasses.replace(record, labs=labs)
+    root.meta.pop(_KEPT_PROJECTS, None)
+    return labs
+
+
 def scope_selection(ctx: typer.Context) -> "ScopeSelection":
     """Read the invocation's ``-l`` / ``-I`` / ``-E`` selection (``OTTO_LAB`` too).
 
@@ -1660,7 +1728,7 @@ def fail_loud_on_bootstrap_errors(selection: "ScopeSelection | None" = None) -> 
     The per-error ``warning:`` lines were already printed by ``entry()`` at
     startup; print ONLY the framed summary here (don't re-print each error
     in red) — the summary points back at those warnings. Used by the leaf
-    preamble AND the root ``--show-lab``/``--list-hosts`` branch, so anything
+    preamble AND the inline listing load (:func:`ensure_inline_lab`), so anything
     that inspects the registered world fails the same way.
 
     *selection* is the invocation's ``-l`` / ``-I`` / ``-E``, the one
@@ -2510,12 +2578,12 @@ def dry_run_requested(ctx: typer.Context) -> bool:
     (unit tests, an embedder) installs, and what the root callback builds from
     the flag anyway, so the two can only ever agree on the real dispatch path.
 
-    Read with ``getattr``, not attribute access: ``_otto_root_options`` is a
+    Read with ``getattr``, not attribute access: :data:`ROOT_OPTIONS_KEY` is a
     plain ``ctx.meta`` slot, and several preamble tests park a bare sentinel
     there. A seam that raised ``AttributeError`` on an unfamiliar stash would
     fail the invocation at the one line whose job is to answer a yes/no.
     """
-    flag = getattr(ctx.meta.get("_otto_root_options"), "dry_run", None)
+    flag = getattr(ctx.meta.get(ROOT_OPTIONS_KEY), "dry_run", None)
     if flag is not None:
         return bool(flag)
     from ..host.host import is_dry_run
@@ -2534,7 +2602,7 @@ def probe_requested(ctx: typer.Context) -> bool:
     exactly that. A sub-app driven without the root
     callback therefore never probes, which is the safe answer.
     """
-    return bool(getattr(ctx.meta.get("_otto_root_options"), "probe", False))
+    return bool(getattr(ctx.meta.get(ROOT_OPTIONS_KEY), "probe", False))
 
 
 def _leaf_declares_preview(ctx: typer.Context) -> bool:
@@ -2999,6 +3067,27 @@ class _ProbeStep:
     """The references the probe resolved, or ``None`` when no probe ran."""
 
 
+def refuse_probe_without_contact(ctx: typer.Context) -> None:
+    """Refuse ``--probe`` on a verb that names a host but promises to contact none.
+
+    The verb's own reservation marker says so: a leaf that lends dry-run
+    references (:data:`DRY_RUN_REFS_ATTR`, the ``otto host`` verbs) and is
+    stamped ``GATE_ATTR = False`` (``describe``). ``--probe`` would open the
+    connections that verb promises not to make, and skip the reservation
+    check while doing it. Keyed on the leaf's own marker, not on
+    :func:`leaf_is_gated`: a command registered ``gate=False`` may gate by
+    hand and contact hosts (``otto monitor --live``). Called by both probe
+    steps, the sync ``_sync_probe_step`` and :func:`finish_dry_run`.
+    """
+    callback = getattr(ctx.command, "callback", None)
+    if getattr(callback, DRY_RUN_REFS_ATTR, None) is None:
+        return
+    if getattr(callback, GATE_ATTR, True) is False:
+        raise UsageError(
+            f"{ctx.command.name} contacts no host; --probe has nothing to check", ctx=ctx
+        )
+
+
 def _sync_probe_step(ctx: typer.Context) -> _ProbeStep:
     """Run ``--probe`` for a caller with no running loop; a no-op without the flag.
 
@@ -3008,6 +3097,7 @@ def _sync_probe_step(ctx: typer.Context) -> _ProbeStep:
     """
     if not probe_requested(ctx):
         return _ProbeStep()
+    refuse_probe_without_contact(ctx)
     from .probe import print_probe_report, probe_contacted, run_probe
 
     # Resolution first, and its failure still wins: dialing a host set
@@ -3122,6 +3212,7 @@ async def finish_dry_run(
     contacted = False
     references: "list[LabReference] | None" = None
     if probe_requested(ctx):
+        refuse_probe_without_contact(ctx)
         from .probe import print_probe_report, probe_contacted, probe_references
 
         # Resolution first, and its failure still wins: dialing a host set

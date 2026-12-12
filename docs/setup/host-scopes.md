@@ -14,7 +14,7 @@ and reuse it pay that cost once.
 
 A test gets a host from `get_host(id)` (`from otto.lab import get_host`).
 The id is one of the hosts in the lab that `otto --lab <lab>` names;
-`otto --lab my_lab --list-hosts` lists them. `get_host()` returns a host
+`otto lab show my_lab --depth 1` lists them. `get_host()` returns a host
 without connecting to it. The connection opens on the host's first command,
 and it belongs to the event loop that ran that command. Only code running on
 that loop can use it afterwards. `get_host()`

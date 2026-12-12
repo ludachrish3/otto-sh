@@ -21,7 +21,7 @@ These four rules break every job first. Check them before anything else.
    Without it every command that needs the project stops:
 
 ```text
-$ env -u OTTOPATH otto --list-labs
+$ env -u OTTOPATH otto lab list
 error: no otto project found: OTTOPATH is unset and /tmp/otto-gs is not a project root (otto finds projects only through OTTOPATH, never the current directory); set OTTOPATH to your project root, the directory holding .otto/settings.toml
 ```
 
@@ -83,7 +83,7 @@ separator (`:` on Linux and macOS, `;` on Windows), like `PATH`. To work on a
 project, add its project root to `OTTOPATH`. A root listed twice, under any
 spelling, is loaded once. `OTTOPATH` is the only place otto looks: the current
 directory is never searched, even when it is a project root. A command that
-needs a project when none was found — `--list-labs`, `--list-products`,
+needs a project when none was found — `otto lab list`, `--list-products`,
 `--list-tools`, or anything given `--lab` — stops with exit 1 and one line
 saying so, naming `OTTOPATH` as it stands:
 
@@ -144,11 +144,11 @@ Paths in the file expand `~`, and a relative path resolves against the project r
 `libs = ["../shared/pylib"]` is `<project root>/../shared/pylib`.
 
 **Mistake: a key the file does not know** (`lib =` for `libs =`). The project does
-not load: commands that load the project warn, and `otto --list-labs` then finds no project:
+not load: commands that load the project warn, and then refuse to run:
 
 ```text
 warning: project root /tmp/otto-gs/skills-unknown-key: failed to load .otto/settings.toml: lib: Extra inputs are not permitted [type=extra_forbidden]
-error: no otto project found: none of the OTTOPATH roots loaded as a project (/tmp/otto-gs/skills-unknown-key); see the warnings above for why
+Cannot run commands while a project fails to load (see warnings above).
 ```
 
 Take key names and types from the schema, not from guessing: `otto init --schemas`,
@@ -217,7 +217,7 @@ to every lab. A project that declares `[[products]]` or `[[dev_tools]]` must hav
 a `[project]` table.
 
 **Mistake: the lab's name matches no `lab_patterns`.** The project sits that lab out:
-`otto --list-labs` does not list it, and `otto --lab <lab> run <name>` says the
+`otto lab list` does not list it, and `otto --lab <lab> run <name>` says the
 project is inactive for the loaded lab and offers `-l <a matching lab>` or
 `-I <project>`. Fix the pattern or pick a matching lab.
 

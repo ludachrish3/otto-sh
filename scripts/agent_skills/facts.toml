@@ -236,9 +236,9 @@ must_contain = "[[lab.sources]]"
 [[fact]]
 id = "list-hosts"
 skill = "otto-labs"
-text = "--list-labs, --lab L --list-hosts, --show-lab"
+text = "otto lab list, otto lab show L --depth 1, otto lab show L"
 source = "capture:skills-list-hosts"
-must_contain = "--list-hosts"
+must_contain = "otto lab show bench --depth 1"
 
 [[fact]]
 id = "hop"
@@ -450,7 +450,7 @@ last = "│ acme-hello "
 skill = "otto-projects"
 directive = "capture skills-mistake-unknown-key lines=2-3"
 first = "failed to load .otto/settings.toml: lib:"
-last = "error: no otto project found"
+last = "Cannot run commands while a project fails to load"
 
 [[excerpt]]
 skill = "otto-projects"
@@ -473,7 +473,7 @@ last = "│ acme-hello "
 [[excerpt]]
 skill = "otto-labs"
 directive = "capture skills-mistake-old-hosts-array lines=1-2"
-first = "--list-hosts"
+first = "otto lab show bench --depth 1"
 last = "top-level 'hosts' has moved"
 
 [[excerpt]]

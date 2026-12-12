@@ -21,7 +21,7 @@ These four rules break every job first. Check them before anything else.
    Without it every command that needs the project stops:
 
 ```text
-$ env -u OTTOPATH otto --list-labs
+$ env -u OTTOPATH otto lab list
 error: no otto project found: OTTOPATH is unset and /tmp/otto-gs is not a project root (otto finds projects only through OTTOPATH, never the current directory); set OTTOPATH to your project root, the directory holding .otto/settings.toml
 ```
 

@@ -39,7 +39,7 @@ def test_init_then_full_verification_flow(tmp_path: Path) -> None:
     assert r.returncode == 0, r.stdout + r.stderr
     assert "TestExample" in r.stdout, r.stdout + r.stderr
 
-    r = run_otto(["--lab", "example_lab", "--list-hosts"], xdir=xdir, roots=project)
+    r = run_otto(["lab", "show", "example_lab", "--depth", "1"], xdir=xdir, roots=project)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "example-device" in r.stdout, r.stdout + r.stderr
 
@@ -117,7 +117,7 @@ def test_init_then_full_verification_flow(tmp_path: Path) -> None:
     assert r.returncode == 0, r.stdout + r.stderr
 
     # The scaffolded lab.json carries $schema and still loads (tolerance is
-    # in the runtime loader, proven by --list-hosts above; sanity-check disk).
+    # in the runtime loader, proven by `otto lab show` above; sanity-check disk).
     assert (project / ".otto" / "schemas" / "lab.schema.json").is_file()
     assert (project / ".vscode" / "settings.json").is_file()
 

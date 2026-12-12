@@ -1697,7 +1697,7 @@ def test_kmodcov_check_runs_through_the_bridge_without_a_lab(tmp_path, monkeypat
     result = bridge.invoke(
         cov_app, ["kmodcov", "check", str(tmp_path)], spec_name="cov", lab_free=False
     )
-    assert "Missing option '--lab'" not in result.output
+    assert "no lab selected" not in result.output
     assert result.exit_code == 2  # absent: the marker let it run, and it answered
 
 
@@ -1712,7 +1712,7 @@ def test_cov_report_through_the_bridge_without_a_lab_is_refused(monkeypatch):
     monkeypatch.delenv("OTTO_LAB", raising=False)
     bridge = DispatchRunner()
     result = bridge.invoke(cov_app, ["report"], spec_name="cov", lab_free=False)
-    assert "Missing option '--lab'" in result.output
+    assert "no lab selected" in result.output
     assert result.exit_code == 2
 
 
@@ -1820,7 +1820,7 @@ class TestEmbeddedGcovFinish:
         result = DispatchRunner().invoke(
             cov_app, self._args(tmp_path, image_stamp=0x1), spec_name="cov", lab_free=False
         )
-        assert "Missing option '--lab'" not in result.output
+        assert "no lab selected" not in result.output
         assert result.exit_code == 1
         assert "u.c.gcno" in result.output
 
@@ -1893,7 +1893,7 @@ class TestCheckStamp:
         result = DispatchRunner().invoke(
             cov_app, self._args(tmp_path, image_stamp=0x1), spec_name="cov", lab_free=False
         )
-        assert "Missing option '--lab'" not in result.output
+        assert "no lab selected" not in result.output
         assert result.exit_code == 1
         assert "app.gcno" in result.output
 
@@ -1929,7 +1929,7 @@ def test_embedded_gcov_check_runs_through_the_bridge_without_a_lab(tmp_path, mon
     result = bridge.invoke(
         cov_app, ["embedded-gcov", "check", str(tmp_path)], spec_name="cov", lab_free=False
     )
-    assert "Missing option '--lab'" not in result.output
+    assert "no lab selected" not in result.output
     assert result.exit_code == 2
     assert "no embedded-gcov patch" in result.output
 

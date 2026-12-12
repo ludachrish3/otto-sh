@@ -1,7 +1,7 @@
 """One evaluation per operation: the render memo, and the operation's cancellation route.
 
 :class:`RenderMemo` holds each key's outcome for the memo's life, so an
-operation (a run, a ``--list-labs``, a doctor pass, one completion rebuild)
+operation (a run, an ``otto lab list``, a doctor pass, one completion rebuild)
 evaluates each entry file once, however many readers ask. There is no
 revalidation: an outcome, once settled, is pinned. What a reader derives
 from the renders (a source's validated read) is kept beside them

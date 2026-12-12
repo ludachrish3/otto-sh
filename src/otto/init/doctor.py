@@ -143,7 +143,7 @@ def check_project(root: Path, *, catalog: "InventoryView | None" = None) -> Doct
     here. When *root* is one of *catalog*'s projects
     (:func:`catalog_membership`), its jsonnet sources' labs are listed and
     loaded by dispatch's own functions through *catalog*
-    (:func:`~otto.labs.sources.lab_listing`, as ``otto --list-labs`` lists,
+    (:func:`~otto.labs.sources.lab_listing`, as ``otto lab list`` lists,
     and :func:`~otto.session.build_lab`, as ``otto --lab`` loads), each
     failure one lab problem in dispatch's words; otherwise each entry gets
     one warning saying why it was not rendered.
@@ -848,10 +848,10 @@ class TemplatedOutcome:
 def templated_outcome(
     view: "InventoryView | None", *, root: Path, sources: "list[SourceFiles]"
 ) -> TemplatedOutcome:
-    """Return how ``otto --list-labs`` lists *sources*, the jsonnet sources of *root*'s project.
+    """Return how ``otto lab list`` lists *sources*, the jsonnet sources of *root*'s project.
 
     When *root* is a member of *view* (:func:`catalog_membership`), the labs
-    are listed as ``otto --list-labs`` lists them
+    are listed as ``otto lab list`` lists them
     (:func:`~otto.labs.sources.lab_listing` over the catalog's projects,
     through *view*), the project's report read under the catalog's own
     spelling of its root (:meth:`~otto.labs.sources.LabListing.outcome`),
@@ -909,7 +909,7 @@ _STALE_OVERRIDE = (
 
 _NOT_RENDERED = (
     "{entry}: not rendered: {refusal}; run otto init from inside an active project, "
-    "or see otto --list-labs"
+    "or see otto lab list"
 )
 """The warning of a jsonnet entry the doctor cannot have dispatch render."""
 
@@ -943,7 +943,7 @@ def _templating_rows(
 
     The doctor renders nothing itself. When *root* is a member of *catalog*
     (:func:`catalog_membership`), the labs are listed as ``otto
-    --list-labs`` lists them (:func:`templated_outcome`), and each lab a
+    lab list`` lists them (:func:`templated_outcome`), and each lab a
     jsonnet source of *root* declares and the listing shows available is
     loaded as ``otto --lab`` loads it (:func:`~otto.session.build_lab`,
     through the same *catalog*, so the whole pass evaluates each entry

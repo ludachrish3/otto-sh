@@ -52,7 +52,7 @@ _CONFIG = (
 )
 _CORE = "orchestration core (§3.7: walk input, driving project, dependency closure, in-play)"
 _OPT_OUT = "opt-out command or recorded-file reader"
-_LIST_LABS = "--list-labs' per-project lab filter (§4.1)"
+_LIST_LABS = "otto lab list's per-project lab filter (§4.1)"
 _LAB_BUILD = "lab build and reservation configuration (bootstrap())"
 _COMPLETION = "completion collects every project, then filters by the selection"
 _HOP = "a hop and class discovery need only lab membership (§3.8, Q29)"
@@ -161,9 +161,6 @@ _READERS: dict[str, dict[str, str]] = {
     },
     "otto.fleet": {
         "whole_lab": _CORE,
-    },
-    "otto.host.power": {
-        "installed_resolver": _HOP,
     },
     "otto.host.remote_host": {
         "installed_resolver": _HOP,

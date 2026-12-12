@@ -445,7 +445,7 @@ class Project:
     ) -> "Panel":
         """Build a Rich panel listing the labs this project applies to.
 
-        With *report* (``otto --list-labs`` builds one over every project's
+        With *report* (``otto lab list`` builds one over every project's
         sources), the rows are the labs some source of this project declares
         that its ``[project] lab_patterns`` admit (every one when it declares
         none), as *report* decided them: ``• name`` for an available lab,

@@ -1,49 +1,38 @@
-"""What ``otto --show-lab`` shows: a loaded lab's hosts and links, as plain values.
+"""What ``otto lab show`` shows: a loaded lab's hosts and links, as plain values.
 
 A pure read of a built :class:`~otto.labs.loader.Lab`: nothing is contacted,
 probed or resolved. Each host is named by what a reader needs to recognise
 and reach it -- its id, its class, its address, its transports and the
 products ingest attached -- and each link by its id, its two endpoints and
-its protocol. Cells are strings (and lists of strings); the CLI owns
-presentation (:func:`otto.cli.show_lab.render_lab`).
+its protocol. Cells are strings (and lists of strings). The per-host record and its
+block drawer live in :mod:`otto.host.overview`; the CLI draws the
+whole lab (:func:`otto.cli.show_lab.render_lab`).
 """
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+
+from ..host.errors import ReachFailure
+from ..host.host import HostOverview
+from ..host.overview import LOCAL_ADDRESS, host_overview, reach_path
 
 if TYPE_CHECKING:
     from ..lab_view import LabView
     from ..link.model import LinkEndpoint
 
-LOCAL_ADDRESS = "this machine"
-"""The address cell of the built-in ``local`` host, which otto reaches without a network."""
-
-
-@dataclass
-class HostOverview:
-    """One host, as ``--show-lab`` names it."""
-
-    id: str
-    """The host's id, the name every command addresses it by."""
-
-    kind: str
-    """The host's class name (``UnixHost``, ``ZephyrHost``, ``LocalHost``, ...)."""
-
-    address: str
-    """The management ip, with ``(via <hop>)`` when a hop is crossed first; a
-    container's parent host; :data:`LOCAL_ADDRESS` for the machine otto runs on."""
-
-    transports: list[str] = field(default_factory=list)
-    """The terminal, then the file-transfer protocol (``["ssh", "scp"]``); empty
-    for a host that has neither as a setting."""
-
-    products: list[str] = field(default_factory=list)
-    """Names of the products attached to the host, in attachment order."""
+__all__ = [
+    "LOCAL_ADDRESS",
+    "HostOverview",
+    "LabOverview",
+    "LinkOverview",
+    "host_overview",
+    "lab_overview",
+]
 
 
 @dataclass
 class LinkOverview:
-    """One link, as ``--show-lab`` names it."""
+    """One link, as ``otto lab show`` names it."""
 
     id: str
     a: str
@@ -64,45 +53,35 @@ class LabOverview:
     links: list[LinkOverview] = field(default_factory=list)
 
 
-def _address(host: Any) -> str:
-    ip = getattr(host, "ip", None)
-    if isinstance(ip, str) and ip:
-        hop = getattr(host, "hop", None)
-        return f"{ip} (via {hop})" if hop else ip
-    parent = getattr(host, "parent", None)
-    if parent is not None:
-        container = getattr(host, "service", "") or getattr(host, "name", "")
-        where = f"on {getattr(parent, 'id', '?')}"
-        return f"container {container} {where}" if container else f"container {where}"
-    from ..host.local_host import LocalHost  # local: keeps the host graph off this import
-
-    return LOCAL_ADDRESS if isinstance(host, LocalHost) else ""
-
-
-def _transports(host: Any) -> list[str]:
-    return [
-        value
-        for value in (getattr(host, "term", None), getattr(host, "transfer", None))
-        if isinstance(value, str) and value
-    ]
-
-
 def _endpoint(end: "LinkEndpoint") -> str:
     return f"{end.host}:{end.interface}" if end.interface else end.host
 
 
+def _fill_reach(record: HostOverview, path: "list[str] | ReachFailure", lab: "LabView") -> None:
+    """Set *record*'s reach from *path*, naming no host outside *lab* (its scope applied).
+
+    A hop outside the lab is dropped from the path and noted by
+    ``via_outside``; a failure keeps only the ids the lab holds.
+    """
+    if isinstance(path, ReachFailure):
+        ids = tuple(host_id for host_id in path.ids if host_id in lab.hosts)
+        record.reach_failure = ReachFailure(path.kind, ids)
+        return
+    record.reach = [host_id for host_id in path if host_id in lab.hosts]
+    record.via_outside = len(record.reach) != len(path)
+
+
 def lab_overview(lab: "LabView") -> LabOverview:
-    """Return *lab*'s hosts and links as :class:`LabOverview` values, contacting nothing."""
-    hosts = [
-        HostOverview(
-            id=host_id,
-            kind=type(host).__name__,
-            address=_address(host),
-            transports=_transports(host),
-            products=[product.name for product in getattr(host, "products", [])],
-        )
-        for host_id, host in lab.hosts.items()
-    ]
+    """Return *lab*'s hosts and links as :class:`LabOverview` values, contacting nothing.
+
+    Each host's reach is filled with its scope applied: no id outside *lab*
+    appears in ``reach`` or ``reach_failure``.
+    """
+    hosts = []
+    for host in lab.hosts.values():
+        record = host_overview(host)
+        _fill_reach(record, reach_path(host), lab)
+        hosts.append(record)
     links = [
         LinkOverview(id=link.id, a=_endpoint(link.a), b=_endpoint(link.b), protocol=link.protocol)
         for link in lab.links

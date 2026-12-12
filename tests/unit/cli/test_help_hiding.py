@@ -243,9 +243,9 @@ def test_root_help_keeps_todays_behaviour_for_other_params(ran, otto_cli):
         assert (run.code, run.stdout) == (0, plain.stdout), (argv, run)
 
     # The eager options keep their order: the first one typed answers.
-    assert otto_cli(["--help", "--list-labs"]).stdout == plain.stdout
-    listed = otto_cli(["--list-labs"])
-    assert otto_cli(["--list-labs", "--help"]) == listed
+    assert otto_cli(["--help", "--version"]).stdout == plain.stdout
+    version = otto_cli(["--version"])
+    assert otto_cli(["--version", "--help"]) == version
 
     # Bare otto: Rich prints the help to stdout and exits 2; asked for, help exits 0.
     bare = otto_cli([])

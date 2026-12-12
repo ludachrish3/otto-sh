@@ -62,8 +62,8 @@ BusyBox build is one more `busybox(...)` call in the `elements` list of
 pin out, as in `busybox(5, '1.36.1')`, so otto probes every capability; then
 paste the pin the probe prints as its `pin=` argument. That guest's host id
 is `bb1361-qemu`, not `bb1361`: `otto -l busybox lab explain bb1361-qemu`.
-`otto -l busybox --list-hosts` and `otto -l busybox --show-lab` show the new
-host; `otto --list-labs` lists the labs only, not their hosts.
+`otto lab show busybox --depth 1` and `otto lab show busybox` show the new
+host; `otto lab list` lists the labs only, not their hosts.
 
 The pins also record per-version differences. 1.16.1 has no `base64`
 applet, so its `applet_base64` is `absent` and its `base64_flag` is `absent`

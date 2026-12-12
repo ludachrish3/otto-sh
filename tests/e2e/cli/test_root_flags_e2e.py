@@ -1,8 +1,9 @@
 """End-to-end tests for otto root action flags (lab-free).
 
-Verifies that ``--version``, ``--list-labs``, ``--list-hosts``, and the
-``otto cache`` group (successor to the removed ``--clear-autocomplete-cache``
-root flag, 0.10.0 breaking) work correctly as subprocess invocations. All
+Verifies that ``--version``, ``otto lab list``, ``otto lab show`` (successors
+to the removed ``--list-labs`` and ``--list-hosts``), and the ``otto cache``
+group (successor to the removed ``--clear-autocomplete-cache`` root flag,
+0.10.0 breaking) work correctly as subprocess invocations. All
 tests carry the ``hostless`` marker so they run without a live lab.
 """
 
@@ -24,9 +25,9 @@ def test_version(tmp_path: Path) -> None:
     assert_no_output_dir(tmp_path)  # root action flag — no subcommand, no run dir
 
 
-def test_list_labs(tmp_path: Path) -> None:
-    """--list-labs exits 0 and lists the concrete lab names from tech1 fixture data."""
-    r = run_otto(["--list-labs"], xdir=tmp_path, roots=PROJECT_E2E)
+def test_lab_list(tmp_path: Path) -> None:
+    """`otto lab list` exits 0 and lists the concrete lab names from tech1 fixture data."""
+    r = run_otto(["lab", "list"], xdir=tmp_path, roots=PROJECT_E2E)
     assert r.returncode == 0, r.stderr
     # project_e2e → tech1 fixture → two labs: embedded and unix
     assert "unix" in r.stdout
@@ -34,13 +35,13 @@ def test_list_labs(tmp_path: Path) -> None:
     assert_no_output_dir(tmp_path)  # informational listing — no run dir
 
 
-def test_list_hosts(tmp_path: Path) -> None:
-    """--list-hosts with --lab unix exits 0 and lists a concrete host id."""
-    r = run_otto(["--lab", "unix", "--list-hosts"], xdir=tmp_path, roots=PROJECT_E2E)
+def test_lab_show_depth_1(tmp_path: Path) -> None:
+    """`otto lab show unix --depth 1` exits 0 and lists a concrete host id."""
+    r = run_otto(["lab", "show", "unix", "--depth", "1"], xdir=tmp_path, roots=PROJECT_E2E)
     assert r.returncode == 0, r.stderr
     # tech1 lab.json: test1/test2/test3 all belong to lab "unix"
     assert "test1" in r.stdout
-    assert_no_output_dir(tmp_path)  # queries lab state but runs no subcommand — no run dir
+    assert_no_output_dir(tmp_path)  # queries lab state but touches no host — no run dir
 
 
 def test_cache_clear(tmp_path: Path) -> None:
@@ -95,32 +96,43 @@ def test_clear_autocomplete_cache_flag_no_longer_exists(tmp_path: Path) -> None:
     assert "no such option" in r.stderr.lower()
 
 
-def test_list_hosts_includes_builtin_local(tmp_path: Path) -> None:
-    """The built-in `local` host appears in --list-hosts for any lab (no custom project)."""
-    r = run_otto(["--lab", "unix", "--list-hosts"], xdir=tmp_path, roots=PROJECT_E2E)
+def test_lab_show_includes_builtin_local(tmp_path: Path) -> None:
+    """The built-in `local` host appears in `otto lab show` for any lab (no custom project)."""
+    r = run_otto(["lab", "show", "unix", "--depth", "1"], xdir=tmp_path, roots=PROJECT_E2E)
     assert r.returncode == 0, r.stderr
     assert "local" in r.stdout
     assert_no_output_dir(tmp_path)
 
 
-def test_host_subapp_list_hosts_matches_the_root_flag(tmp_path: Path) -> None:
-    """``otto --lab L host --list-hosts`` — the form the host page documents — lists the lab.
-
-    Until 2026-09-03 the subapp's option kept an eager Typer callback from
-    before the lazy lab load, which called ``get_lab()`` before any context
-    existed and tracebacked ``No active OttoContext``; the root flag had long
-    since moved to an inline load. Both forms now share ``ensure_inline_lab``.
-    """
-    r = run_otto(["--lab", "unix", "host", "--list-hosts"], xdir=tmp_path, roots=PROJECT_E2E)
+def test_lab_show_takes_the_lab_from_the_root_option_too(tmp_path: Path) -> None:
+    """``otto --lab L lab show --depth 1`` lists the lab, as the positional form does."""
+    r = run_otto(["--lab", "unix", "lab", "show", "--depth", "1"], xdir=tmp_path, roots=PROJECT_E2E)
     assert r.returncode == 0, r.stderr
     assert "test1" in r.stdout
     assert "Traceback" not in r.stderr
-    assert_no_output_dir(tmp_path)  # inspects lab state, runs no verb — no run dir
+    assert_no_output_dir(tmp_path)  # inspects lab state, touches no host — no run dir
 
 
-def test_host_subapp_list_hosts_without_a_lab_refuses_cleanly(tmp_path: Path) -> None:
-    """No ``--lab`` on the subapp form gets the root form's usage error, never a traceback."""
-    r = run_otto(["host", "--list-hosts"], xdir=tmp_path, roots=PROJECT_E2E)
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--list-labs"],
+        ["--show-lab"],
+        ["--lab-depth", "1"],
+        ["--list-hosts"],
+        ["host", "--list-hosts"],
+    ],
+)
+def test_the_removed_lab_flags_no_longer_exist(tmp_path: Path, argv: "list[str]") -> None:
+    """Each flag `otto lab list` and `otto lab show` replaced is an unknown option, no alias."""
+    r = run_otto(["--lab", "unix", *argv], xdir=tmp_path, roots=PROJECT_E2E)
+    assert r.returncode == 2
+    assert "no such option" in r.stderr.lower()
+
+
+def test_lab_show_without_a_lab_refuses_cleanly(tmp_path: Path) -> None:
+    """No lab on ``otto lab show`` gets the usage error, never a traceback."""
+    r = run_otto(["lab", "show"], xdir=tmp_path, roots=PROJECT_E2E)
     assert r.returncode != 0
     assert "Traceback" not in r.stderr
     assert "--lab" in r.stderr + r.stdout

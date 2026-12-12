@@ -72,5 +72,5 @@ def test_marker_survives_synthesis_to_the_resolved_callback() -> None:
     by_name = {cli: (attr, help_, fn) for cli, attr, help_, fn in iter_exposed_verbs()}
     for verb, expected in (("ls", False), ("exec", True)):
         attr, help_, fn = by_name[verb]
-        cmd = _synthesize_command(verb, attr, help_, fn)
+        cmd = _synthesize_command(verb, attr, help_, fn, gate=True)
         assert getattr(cmd.callback, "__cli_output_dir__", True) is expected, verb

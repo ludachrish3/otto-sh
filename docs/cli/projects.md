@@ -219,7 +219,7 @@ project {name} was not searched: it was switched off with -E {name}. Remove -E {
 
 `No tests matched the selection.` (exit **1**) is for a selection no table
 knows a name for, or an empty `-m` selection; it carries the same lines.
-`--list-labs` shows only the labs each project applies to, and the other
+`otto lab list` shows only the labs each project applies to, and the other
 listings follow the same rule. Without `--lab` there is no lab to decide, so
 the listings show every project the switches leave in and say so
 ({ref}`project-scope-active`).
@@ -230,7 +230,7 @@ If a project whose `init` module fails to import is inactive, the failure demote
 to one line and the run continues:
 
 ```console
-$ otto --lab bench --show-lab
+$ otto lab show bench
 warning: project root /work/radio-fw: failed to load radio_fw: ModuleNotFoundError("No module named 'does_not_exist_anywhere'")
 warning: project 'radio-fw' failed to load, but is inactive for this run (not applicable to lab(s) [bench]) — continuing without it
 ╭──────────────────────────╮
@@ -241,7 +241,7 @@ warning: project 'radio-fw' failed to load, but is inactive for this run (not ap
 Load a lab it *is* part of and the same breakage is fatal again:
 
 ```console
-$ otto --lab radio --show-lab
+$ otto lab show radio
 warning: project root /work/radio-fw: failed to load radio_fw: ModuleNotFoundError("No module named 'does_not_exist_anywhere'")
 Cannot run commands while a project fails to load (see warnings above).
 ```
@@ -261,7 +261,7 @@ project fatal. The refusal names the active projects that require the broken
 one:
 
 ```console
-$ otto --lab radio -E radio-fw --show-lab
+$ otto -E radio-fw lab show radio
 warning: project root /work/radio-fw: failed to load radio_fw: ModuleNotFoundError("No module named 'does_not_exist_anywhere'")
 error: project 'radio-fw' failed to load and is inactive for this run (--exclude-projects radio-fw), but active project 'radio-app' requires it — switch 'radio-app' off too with --exclude-projects, or fix 'radio-fw'
 Cannot run commands while a project fails to load (see warnings above).

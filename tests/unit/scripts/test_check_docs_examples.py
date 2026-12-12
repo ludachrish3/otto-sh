@@ -20,7 +20,7 @@ def _fake_otto(tmp_path: Path, fail_on: str = "") -> str:
         f"#!{sys.executable}\n"
         "import sys\n"
         f"fail_on = {fail_on!r}\n"
-        "if '--list-labs' in sys.argv: print('  \u2022 bench')\n"
+        "if sys.argv[1:] == ['lab', 'list']: print('  \u2022 bench')\n"
         "sys.exit(3 if fail_on and fail_on in ' '.join(sys.argv[1:]) else 0)\n"
     )
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
@@ -101,17 +101,17 @@ def test_the_otto_commands_run_with_the_example_as_its_only_project(tmp_path):
         f"#!{sys.executable}\n"
         "import os, sys\n"
         f"open({str(seen)!r}, 'a').write(os.environ.get('OTTOPATH', '') + '\\n')\n"
-        "if '--list-labs' in sys.argv: print('  \u2022 bench')\n"
+        "if sys.argv[1:] == ['lab', 'list']: print('  \u2022 bench')\n"
     )
     otto.chmod(0o755)
     cde.check(example, root, otto=str(otto))
     paths = seen.read_text().splitlines()
-    assert len(paths) == 3  # --list-labs, --list-products, -n run install
+    assert len(paths) == 3  # lab list, --list-products, -n run install
     assert all(Path(p).name == "a" and Path(p) != example for p in paths)
 
 
 def _recording_otto(tmp_path: Path, labs: "list[str]") -> "tuple[str, Path]":
-    """An `otto` stand-in that logs its argv and lists *labs* for --list-labs."""
+    """An `otto` stand-in that logs its argv and lists *labs* for `lab list`."""
     log = tmp_path / "argv"
     otto = tmp_path / "otto-rec"
     listing = "".join(f"  \u2022 {lab}\n" for lab in labs)
@@ -119,7 +119,7 @@ def _recording_otto(tmp_path: Path, labs: "list[str]") -> "tuple[str, Path]":
         f"#!{sys.executable}\n"
         "import sys\n"
         f"open({str(log)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
-        f"if '--list-labs' in sys.argv: sys.stdout.write({listing!r})\n"
+        f"if sys.argv[1:] == ['lab', 'list']: sys.stdout.write({listing!r})\n"
     )
     otto.chmod(0o755)
     return str(otto), log
@@ -141,7 +141,7 @@ def test_a_project_in_several_labs_previews_its_first_listed_lab(tmp_path):
     assert cde.check(example, root, otto=otto) == []
     lines = log.read_text().splitlines()
     assert "--lab bench -n run install" in lines
-    assert "--list-labs" not in lines
+    assert "lab list" not in lines
 
 
 def test_a_project_without_a_literal_lab_uses_the_only_lab_listed(tmp_path):
@@ -217,9 +217,9 @@ def test_unreadable_settings_fail_that_example_and_the_rest_are_still_checked(
 def test_a_failing_lab_listing_is_reported_as_that_command(tmp_path):
     root = tmp_path / "examples"
     example = make_project(root / "a")
-    failures = cde.check(example, root, otto=_fake_otto(tmp_path, fail_on="--list-labs"))
+    failures = cde.check(example, root, otto=_fake_otto(tmp_path, fail_on="lab list"))
     assert len(failures) == 1
-    assert "`otto --list-labs` failed (exit 3" in failures[0]
+    assert "`otto lab list` failed (exit 3" in failures[0]
 
 
 def test_a_missing_tool_fails_that_example_without_aborting(tmp_path, monkeypatch):

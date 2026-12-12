@@ -440,7 +440,7 @@ method of the same name. Anything that wants its dependency visible takes a
 injected.
 
 For a CLI invocation the lab load (`ensure_lab_context`, shared by the preamble and
-the inline `--show-lab`/`--list-hosts` paths) installs the context, and the root
+the lab-free verbs that load a lab, such as `otto lab show`) installs the context, and the root
 callback the run's policy (`--field`/`--debug`, `--dry-run` and the teardown
 deadline from `OTTO_TEARDOWN_DEADLINE`), which the context then carries; each
 registers its reset with Click's `call_on_close` on the invocation's root

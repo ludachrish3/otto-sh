@@ -208,7 +208,7 @@ def test_live_without_lab_reports_missing_option(tmp_path: Path) -> None:
     )
 
     assert result.exit_code != 0
-    assert "Missing option '--lab'" in result.stderr
+    assert "no lab selected" in result.stderr
 
 
 # ── 7. Review mode prints the server URL to the console ─────────────────────

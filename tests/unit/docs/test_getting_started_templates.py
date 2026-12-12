@@ -103,7 +103,7 @@ def test_the_twin_template_composes_the_labs_its_former_lab_json_composed(
     register_fixture_host_extensions()
     twin = Project(root=TWIN)
     projects = [twin]
-    labs = listed_labs(twin)  # through the inventory view, as --list-labs lists them
+    labs = listed_labs(twin)  # through the inventory view, as otto lab list lists them
     assert labs == sorted(former)
     for lab in labs:
         assert lab_projection(build_lab(projects, labs=[lab])) == former[lab], lab

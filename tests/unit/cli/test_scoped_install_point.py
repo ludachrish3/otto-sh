@@ -110,7 +110,7 @@ def _lab_free_opener_context(name: str, *, opens: str, opt_out: "str | None") ->
     """Dispatch a lab-free group's leaf that opens the lab itself; return the context it got.
 
     *opens* is how it opens it: ``"inline"`` (``ensure_inline_lab``, as
-    ``otto host --list-hosts`` does), ``"live"`` (``open_live_lab``, as
+    ``otto --lab L --list-products`` does), ``"live"`` (``open_live_lab``, as
     ``otto monitor --live`` does) or ``"context"`` (``ensure_lab_context``, as
     ``otto reservation check`` does). The preamble skips the lab for a
     lab-free leaf, so the only verdict this context can carry is the one the
@@ -193,11 +193,11 @@ def _lab_free(opens: str, opt_out: "str | None") -> _InstallPoint:
     return _InstallPoint(f"cli-lab-free-{opens}-{opt_out or 'scoped'}", drive)
 
 
-def _root_flag(request: pytest.FixtureRequest) -> _Answer:
-    """``otto --lab L --list-hosts``: the root flag loads the lab with no command resolved."""
+def _lab_show(request: pytest.FixtureRequest) -> _Answer:
+    """The shipped ``otto --lab L lab show --depth 1``: a scoped verb of a lab-free group."""
     request.getfixturevalue("real_main_mocks")
     installed = request.getfixturevalue("contexts_at_close")
-    result = runner.invoke(app, ["--lab", "test_lab", "--list-hosts"])
+    result = runner.invoke(app, ["--lab", "test_lab", "lab", "show", "--depth", "1"])
     assert result.exit_code == 0, result.output
     return _Answer(installed[-1], True)
 
@@ -285,7 +285,7 @@ _INSTALL_POINTS = [
         for opens in ("inline", "live", "context")
         for opt_out in _OPT_OUTS
     ),
-    _InstallPoint("cli-root-flag-default", _root_flag),
+    _InstallPoint("shipped-lab-show-default", _lab_show),
     _InstallPoint("shipped-monitor-live-default", _monitor_live),
     _InstallPoint("shipped-reservation-check-default", _reservation_check),
     _InstallPoint("library-open-context-default-only", _open_context),

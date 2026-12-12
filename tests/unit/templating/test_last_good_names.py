@@ -113,7 +113,7 @@ def test_names_from_an_earlier_process_show_as_unavailable(tmp_path, otto_home):
     write(_layouts(root) / "lab.jsonnet", BROKEN)
 
     result = run_otto(
-        ["--list-labs"],
+        ["lab", "list"],
         xdir=tmp_path / "xdir",
         roots=root,
         # The home this process recorded into, and a user home of the test's own,

@@ -93,6 +93,7 @@ from otto.host.errors import (
     ConsoleLoggedInError,
     ContainerNotRunningError,
     CoverageToolMissingError,
+    HopCycleError,
     HostDirectoryError,
     HostKeyChangedError,
     HostKeyNotCertifiedError,
@@ -108,6 +109,7 @@ from otto.host.errors import (
     SessionSetupError,
     StageCollisionError,
     StagingRefusedError,
+    UnknownHopError,
     UnsupportedOnUserlandError,
     UnsupportedOptionError,
     UntypableCommandError,
@@ -349,6 +351,9 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     # still catches a host outside the run's scope.
     (HostOutOfScopeError, KeyError),
     (UnknownHostError, KeyError),
+    # The hop walk's failures keep the roots their raises always had.
+    (HopCycleError, ValueError),
+    (UnknownHopError, KeyError),
     (ReservationBackendError, Exception),
     (ReservationConstructionError, ValueError),
     (MissingReservationError, Exception),

@@ -34,6 +34,8 @@ line links to the one place that answers it.
 - split a lab across several files — [Splitting a lab across files](configuration/lab/files-and-membership.md#splitting-a-lab-across-files)
 - use two labs in one run — {ref}`Combining labs with + <combining-labs>`
 - see what a lab holds — [Inspecting what a lab holds](cli/selecting-a-lab.md#inspecting-what-a-lab-holds)
+- see how otto reaches each host of a lab — {ref}`otto lab show --graph <lab-show-graph>`
+- see one host's address and transports — {ref}`Describing one host <host-describe>`
 - find out where a host's setting came from — {ref}`Where a host's values come from <precedence>`
 - connect over SSH, telnet or a serial console — {ref}`Connection options <connection-options>`
 - give many hosts the same connection settings — {ref}`Product host preferences <host-preferences>`

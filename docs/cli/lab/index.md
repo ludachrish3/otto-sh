@@ -2,9 +2,10 @@
 
 *Reference.*
 
-See what otto's lab sources make of their files: the rendered lab, and where
-each of a host's values came from. To change those files, see
-{doc}`../../configuration/lab-config`.
+See the labs your projects apply to, what one lab holds and how otto reaches
+each of its hosts, and what otto's lab sources make of their files: the
+rendered lab, and where each of a host's values came from. To change those
+files, see {doc}`../../configuration/lab-config`.
 
 No verb touches a host: every verb is read-only and creates no output
 directory.
@@ -12,6 +13,137 @@ directory.
 ```{raw} html
 :file: ../../_static/generated/termynal/help-lab.html
 ```
+
+A verb about a lab (`show`) takes the lab as its `LAB` argument, or from the
+global `-l`/`--lab` option or `OTTO_LAB` when you leave it out. A verb about a
+host (`explain`) takes the lab from `-l` only.
+
+The output on this page is captured from the example project
+`docs/examples/lab-inspection` each time these docs are built. Its lab,
+`tour`, holds:
+
+- `gateway`, which otto reaches directly;
+- `builder`, reached through `gateway`, which runs containers;
+- `dut`, reached through `builder`, so two hops from otto;
+- `board`, whose serial console is served on port 4001 of `builder`;
+- `builder.staging.web`, a container of the project's `staging` use-case on
+  `builder`.
+
+(lab-list)=
+
+## `otto lab list`
+
+```text
+otto lab list
+```
+
+`otto lab list` prints one panel per project, with the labs that project
+applies to. It needs no lab:
+
+```{raw} html
+:file: ../../_static/generated/termynal/lab-list.html
+```
+
+{ref}`listing-labs` says what each row of a panel means, including a lab that
+is unavailable and a source that failed. When an active project's
+`.otto/settings.toml` does not load, `otto lab list` lists no lab and exits 1:
+a warning names the project and the setting that is wrong, followed by
+`Cannot run commands while a project fails to load`. Fix the setting first.
+
+(lab-show)=
+
+## `otto lab show`
+
+```text
+otto lab show [LAB] [--depth N | --graph]
+```
+
+`otto lab show` draws a lab as a tree: each host's id and kind, its details
+below it, then the links among the hosts. It contacts no host, so it needs no
+reservation and works while the lab is down. Like `explain`, it still sets up
+the reservation backend, so when that backend cannot be reached it fails:
+pass `--skip-reservation-check` (`-R`) to skip it ({ref}`lab-explain`).
+Name the lab as `LAB`, or leave
+it out to use the global `-l`/`OTTO_LAB` lab. `a+b` shows two labs combined
+({ref}`combining-labs`). `LAB` replaces an `OTTO_LAB` lab. Naming a different
+lab with `-l` as well is a usage error (exit 2) that names both:
+`otto -l bench lab show tour` fails with `lab 'tour' conflicts with -l 'bench'; give one`.
+
+The tree holds only the hosts this run may target, with the built-in `local`
+host and the links among them. A lab host no active project targets is left
+out, along with every link that touches it ({ref}`project-scope`). When no
+host is in scope, a warning says why and the tree holds only `local`.
+
+`--depth N` says how many levels of the tree open:
+
+- `--depth 1`: each host's id and kind, and the number of links.
+- `--depth 2`: also each host's address, transports and products, and each
+  link.
+- `--depth 0`, the default: every level.
+
+Here is the same lab at depth 1, then at depth 2:
+
+```{raw} html
+:file: ../../_static/generated/termynal/lab-show-depth-1.html
+```
+
+```{raw} html
+:file: ../../_static/generated/termynal/lab-show-depth-2.html
+```
+
+A host's details are:
+
+- `address`: the address otto dials, and `(via <hop>)` when otto reaches the
+  host through another lab host ({doc}`../../configuration/lab/hops-and-embedded`).
+  For a container it names the container and the host it runs on. For `local`
+  it is `this machine`.
+- `transports`: the terminal and the file transfer otto uses for the host. A
+  console host's terminal is `console`.
+- `products`: the products attached to the host
+  ({doc}`../../configuration/declared-products-tools`), whether or not they
+  are installed. The line is left out when the host has none.
+
+A link reads `<name>  <host> <-> <host>  <protocol>`
+({doc}`../../configuration/lab/links`).
+
+To see the details of one host, use `otto host <id> describe`
+({ref}`host-describe`).
+
+(lab-show-graph)=
+
+### How otto reaches each host: `--graph`
+
+`--graph` draws the same hosts as a graph: each host under the host otto
+reaches it through, from `local`, the machine otto runs on:
+
+```{raw} html
+:file: ../../_static/generated/termynal/lab-show-graph.html
+```
+
+- A host with a `hop` sits under its hop, so `dut`, two hops away, sits under
+  `builder`, under `gateway`.
+- Each host ends exactly one branch: the route otto dials to reach it. When
+  two hosts reach the same hop by different routes, that hop shows on each
+  route, so a host can appear again as a step on another host's way.
+- A console host sits under the host that serves its console, as `board` sits
+  under `builder`. This holds whether otto logs in to the console server and
+  opens the port there (`"dial": "ssh"`) or dials the server's console port
+  directly (`"dial": "direct"`) ({ref}`console-term`).
+- A container sits under the host it runs on.
+
+`--graph` has no levels, so it takes no `--depth`: the two together are a
+usage error (exit 2). Like the tree, it holds only the hosts this run may
+target. When otto reaches a host through a hop that is not in the lab, or not
+in scope, the host sits under the last hop that is, with the note
+`(via hosts outside this lab)`: the graph never names a host outside the lab.
+The host's own `address` in the tree still names its hop. A host whose path cannot be
+worked out sits under `local` with the reason: its hops loop, a hop or
+console server is not a host of the lab, a hop or console server is not a
+remote host (such as `hop: local`), a container's parent is not a host of the
+lab, or a console host names itself as its console server.
+
+`--graph` reads the lab file. It does not check that a host answers; to
+check that, see {ref}`dry-run-probe`.
 
 ## `otto lab render`
 
@@ -80,6 +212,8 @@ redacted all the same.
 
 Every failure exits 1 and never shows the document. A Jsonnet error names the
 file and line where evaluation stopped.
+
+(lab-explain)=
 
 ## `otto lab explain`
 

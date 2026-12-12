@@ -166,11 +166,9 @@ class _CommandPowerController(PowerController):
             from .local_host import LocalHost
 
             return LocalHost()
-        lab = getattr(host, "_lab", None)
-        if lab is None:
-            from ..invocation import installed_resolver
+        from .remote_host import resolved_lab
 
-            lab = installed_resolver()
+        lab = resolved_lab(host)
         if lab is None or controller not in lab.hosts:
             raise ValueError(
                 f"power controller for {host.name!r}: controller host "

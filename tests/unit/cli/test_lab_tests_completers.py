@@ -19,10 +19,10 @@ def test_lab_completer_prefers_cache(monkeypatch):
         "otto.registry.get_completion_names",
         lambda: {"labs": ["tech1", "tech2", "prod", "other"], "offered_labs": ["tech1", "tech2"]},
     )
-    from otto.cli.main import _lab_completer
+    from otto.cli.main import lab_completer
 
-    assert _lab_completer(_root_ctx(), "tech") == ["tech1", "tech2"]
-    assert _lab_completer(_root_ctx(), "") == ["tech1", "tech2"]
+    assert lab_completer(_root_ctx(), "tech") == ["tech1", "tech2"]
+    assert lab_completer(_root_ctx(), "") == ["tech1", "tech2"]
 
 
 def test_lab_completer_falls_back_to_live(monkeypatch):
@@ -31,9 +31,9 @@ def test_lab_completer_falls_back_to_live(monkeypatch):
     monkeypatch.setattr("otto.registry.get_completion_names", lambda: None)
     monkeypatch.setattr("otto.declared.get_projects", list)
     monkeypatch.setattr(cc, "collect_offered_lab_names", lambda projects: ["alpha", "beta"])
-    from otto.cli.main import _lab_completer
+    from otto.cli.main import lab_completer
 
-    assert _lab_completer(_root_ctx(), "") == ["alpha", "beta"]
+    assert lab_completer(_root_ctx(), "") == ["alpha", "beta"]
 
 
 def _serve(monkeypatch, *, names=(), markers=()):
@@ -60,11 +60,11 @@ def test_lab_completer_continues_after_plus(monkeypatch):
     monkeypatch.setattr(
         "otto.registry.get_completion_names", lambda: {"offered_labs": ["tech1", "tech2"]}
     )
-    from otto.cli.main import _lab_completer
+    from otto.cli.main import lab_completer
 
     # First lab typed; completing the second must keep the prefix and not
     # re-offer the one already chosen.
-    assert _lab_completer(_root_ctx(), "tech1+tech") == ["tech1+tech2"]
+    assert lab_completer(_root_ctx(), "tech1+tech") == ["tech1+tech2"]
 
 
 def test_names_completer_completes_one_name_per_word(monkeypatch):

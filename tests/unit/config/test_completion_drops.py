@@ -89,7 +89,7 @@ def test_an_entry_whose_reference_cannot_resolve_is_dropped_by_place(tmp_path, m
     """The per-entry skip in the json backend names the file, element and index.
 
     The reproduced case: a lab entry references a key the inventory does not
-    have. ``otto --list-hosts`` fails loud on it; completion skipped it
+    have. ``otto lab show`` fails loud on it; completion skipped it
     silently, and nothing said which entry.
     """
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))

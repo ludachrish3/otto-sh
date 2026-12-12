@@ -1,4 +1,4 @@
-"""Templated projects the doctor, ``--list-labs`` and dispatch are compared on.
+"""Templated projects the doctor, ``otto lab list`` and dispatch are compared on.
 
 Each project is real (:func:`~tests.unit.templating._lab_project.project`): a
 ``physical`` json inventory beside a ``jsonnet`` source whose entry renders

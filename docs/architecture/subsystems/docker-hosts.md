@@ -265,12 +265,12 @@ lab. This walks each project's `[docker]` settings and registers
 **placeholder** `DockerContainerHost` instances in `lab.hosts` with
 `container_id = ""`. Two effects:
 
-1. `--list-hosts` and tab completion immediately show the declared
+1. `otto lab show` and tab completion immediately show the declared
    container ids, under the lab's default parent — without needing to bring
    the stack up first. A lab whose rule refuses (a tie at the top) registers
    none, and the walk stays silent; `register_stack_hosts` registers under the
    parent a stack actually came up on. These are
-   two synthesizers, not one: `--list-hosts` reads the placeholders this
+   two synthesizers, not one: `otto lab show` reads the placeholders this
    walk registered, while completion runs off the cached id list
    `config/completion_cache.collect_host_ids` builds without a lab. They must
    mint the same id SHAPE (use-case fragments → `<parent>.<usecase>.<service>`,
@@ -297,7 +297,7 @@ close before their parent, the same teardown discipline described in
 "Persistent shell sessions").
 
 This avoids writing back to `lab.json` at runtime — that file stays
-read-only — while still keeping `--list-hosts` and tab completion
+read-only — while still keeping `otto lab show` and tab completion
 populated immediately.
 
 ### One compose implementation

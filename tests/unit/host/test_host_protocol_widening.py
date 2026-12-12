@@ -10,7 +10,7 @@ import pytest
 
 from otto.host.host import BaseHost, Host
 
-WIDENED = ("as_user", "switch_user")
+WIDENED = ("as_user", "switch_user", "describe")
 
 
 @pytest.mark.parametrize("name", WIDENED)
@@ -70,3 +70,15 @@ def test_concurrent_is_the_trailing_keyword_on_the_protocol_and_every_family(ver
         assert names[-1] == "concurrent", f"{cls.__name__}.{verb}: {names}"
         assert names[-2] == "recursive", f"{cls.__name__}.{verb}: {names}"
         assert names[:-1] == _keyword_names(getattr(Host, verb))[:-1], cls.__name__
+
+
+def test_describe_is_on_every_family_and_says_it_contacts_nothing():
+    """Spec 2026-12-11 lab-inspection-verbs §18: ``describe`` joins the protocol contract."""
+    from otto.host.docker_host import DockerContainerHost
+    from otto.host.embedded_host import EmbeddedHost
+    from otto.host.local_host import LocalHost
+    from otto.host.unix_host import UnixHost
+
+    for cls in (UnixHost, LocalHost, DockerContainerHost, EmbeddedHost):
+        assert cls.describe is BaseHost.describe, cls.__name__
+    assert "contacting nothing" in (Host.describe.__doc__ or "")

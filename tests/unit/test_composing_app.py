@@ -3,10 +3,10 @@
 ``otto.app`` is the command tree under its public name (``otto.cli.app`` behind the
 root alias). A program that drives it, through ``typer.testing.CliRunner`` or by
 calling it, never passes through the console script's ``entry()``, which loads the
-composition root first. A root-level eager option such as ``--list-labs``, and a
-root option's completer, read the projects before the root command's body runs. Resolving
-``app`` stays root-free; those callbacks and completers import the root when they are
-called, so the read composes.
+composition root first. A command such as ``otto lab list``, and a root option's
+completer, read the projects; a completer does so before the root command's body runs.
+Resolving ``app`` stays root-free; those commands and completers import the root when
+they are called, so the read composes.
 
 Each case runs in a fresh interpreter, as in ``tests/unit/test_composing_entry_points.py``:
 in-process, a root conftest fixture or an earlier test may already have loaded the
@@ -28,7 +28,7 @@ import json
 import otto
 from typer.testing import CliRunner
 
-result = CliRunner().invoke(otto.app, ["--list-labs"])
+result = CliRunner().invoke(otto.app, ["lab", "list"])
 print(json.dumps([result.exit_code, repr(result.exception), result.output]))
 """
 

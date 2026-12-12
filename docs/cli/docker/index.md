@@ -8,7 +8,7 @@ lab's docker-capable hosts. To mark which hosts can run containers, see
 docker` are under `otto docker` in {doc}`../topics`.
 
 The containers it brings up become first-class lab hosts: they appear in
-`--list-hosts` and accept every `otto host` verb.
+`otto lab show` and accept every `otto host` verb.
 
 A use-case is one named deployment that several active projects contribute
 fragments to; `compose build`, `compose up`, `compose down`, `compose ps` and
@@ -151,7 +151,7 @@ otto docker compose logs  [USE_CASE [SERVICE]...] [--tail N] [--since WHEN]
 (docker-container-hosts)=
 ## Container hosts
 
-After `otto docker compose up`, the resulting containers appear in `--list-hosts`
+After `otto docker compose up`, the resulting containers appear in `otto lab show`
 under ids of the form `<parent>.<usecase>.<service>` (e.g.
 `test3.integration.api`), where `<parent>` is the lab id of the docker-capable
 host the stack runs on. Use them anywhere a host id is expected:
@@ -164,7 +164,7 @@ otto host test3.integration.api get /etc/os-release ./
 ```
 
 A declared container's id exists before any `otto docker compose up`: otto
-derives it when the lab loads, so `--list-hosts` and tab completion show it
+derives it when the lab loads, so `otto lab show` and tab completion show it
 at once. Every declared use-case gets ids under the default parent, unless
 the default-parent rule ({ref}`Which host <docker-which-host>`) refuses; a
 lab whose rule refuses has none of these until a stack is up. A use-case
@@ -276,7 +276,7 @@ A worked, self-contained artifact-collection example: a test knows the
 container writes its log to `/var/log/app/run.log` and wants that file
 fetched locally. {func}`~otto.docker.compose.get_container_host` returns
 the registered `DockerContainerHost` for a container-host id (the same id
-`otto --list-hosts` prints), raising `KeyError` if no container host by that
+`otto lab show --depth 1` prints), raising `KeyError` if no container host by that
 id is registered.
 
 ```python

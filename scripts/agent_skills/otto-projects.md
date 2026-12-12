@@ -54,7 +54,7 @@ Paths in the file expand `~`, and a relative path resolves against the project r
 <!-- skill:end-derived -->
 
 **Mistake: a key the file does not know** (`lib =` for `libs =`). The project does
-not load: commands that load the project warn, and `otto --list-labs` then finds no project:
+not load: commands that load the project warn, and then refuse to run:
 
 <!-- skill:fact unknown-key -->
 <!-- skill:capture skills-mistake-unknown-key lines=2-3 -->
@@ -128,7 +128,7 @@ a `[project]` table.
 <!-- skill:end-derived -->
 
 **Mistake: the lab's name matches no `lab_patterns`.** The project sits that lab out:
-`otto --list-labs` does not list it, and `otto --lab <lab> run <name>` says the
+`otto lab list` does not list it, and `otto --lab <lab> run <name>` says the
 project is inactive for the loaded lab and offers `-l <a matching lab>` or
 `-I <project>`. Fix the pattern or pick a matching lab.
 

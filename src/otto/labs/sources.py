@@ -8,7 +8,7 @@ its backend's config model) only once every project has registered:
 :func:`prepared_lab_sources` refuses while an init import is running.
 :func:`build_lab_sources` builds every project's prepared sources into the
 process's one host source, and :func:`listing_sources` the one
-``otto --list-labs`` lists, each source in its own project's profiles.
+``otto lab list`` lists, each source in its own project's profiles.
 
 Kept import-light: settings parsing reads this module, and the backends'
 modules are imported only when a source is prepared or built.
@@ -743,7 +743,7 @@ def build_lab_sources(
 
 
 def listing_sources(*, projects: "Sequence[Project]") -> "CompositeLabRepository":
-    """Construct the host source ``otto --list-labs`` lists, each source in its own profiles.
+    """Construct the host source ``otto lab list`` lists, each source in its own profiles.
 
     :func:`build_lab_sources`, except that each project's sources are built
     with :meth:`~otto.host.os_profile.ProfileContext.from_projects` of that
@@ -815,14 +815,14 @@ def project_lab_report(project: "Project", *, view: "InventoryView") -> "LabStat
 
 
 def lab_listing(*, projects: "Sequence[Project]", view: "InventoryView") -> LabListing:
-    """List every project's labs as ``otto --list-labs`` does: THE listing decision.
+    """List every project's labs as ``otto lab list`` does: THE listing decision.
 
     One status report over every project's sources (:func:`listing_sources`)
     through *view*. When it fails with
     ``otto.labs.views.LISTING_ERRORS`` (a source cannot be built, or an
     unscoped source's status call failed), each project is listed on its own
     instead (:func:`project_lab_outcome`, through the same *view*), and a
-    project whose own report fails keeps that error. ``otto --list-labs``
+    project whose own report fails keeps that error. ``otto lab list``
     formats the result, and the ``otto init`` doctor reads its project's rows
     from it, so the two never disagree.
     """

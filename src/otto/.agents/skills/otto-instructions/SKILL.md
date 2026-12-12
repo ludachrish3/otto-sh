@@ -21,7 +21,7 @@ These four rules break every job first. Check them before anything else.
    Without it every command that needs the project stops:
 
 ```text
-$ env -u OTTOPATH otto --list-labs
+$ env -u OTTOPATH otto lab list
 error: no otto project found: OTTOPATH is unset and /tmp/otto-gs is not a project root (otto finds projects only through OTTOPATH, never the current directory); set OTTOPATH to your project root, the directory holding .otto/settings.toml
 ```
 
@@ -69,7 +69,7 @@ every field (`settings`, `lab`, `unix-host`, ...) into `.otto/schemas/`.
 
 The example project is `acme`: `OTTOPATH` lists it, its lab is `bench`, and the
 built-in `local` host serves every step, so nothing remote is needed. In the user's
-project, swap in its own names: `otto --list-labs` shows its labs and
+project, swap in its own names: `otto lab list` shows its labs and
 `otto run --list-instructions` its instructions.
 
 ### 1. Put it in an init module

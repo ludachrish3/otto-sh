@@ -1,4 +1,4 @@
-$ env OTTOPATH=/tmp/otto-gs/skills-old-hosts otto --lab bench --list-hosts
+$ env OTTOPATH=/tmp/otto-gs/skills-old-hosts otto lab show bench --depth 1
 error: Lab file '/tmp/otto-gs/skills-old-hosts/lab_data/lab.json': top-level 'hosts' has moved:
 hosts are grouped under 'elements' (each with 'name', optional 'id', 'labs' membership patterns,
 optional 'metadata', and 'hosts'), and per-host 'labs' moved to the element (a host's 'resources'

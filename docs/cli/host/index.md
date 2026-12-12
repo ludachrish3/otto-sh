@@ -29,7 +29,7 @@ otto host <HOST_ID> reboot [--hard] [--wait] [--timeout SECS] [--down-timeout SE
 otto host <HOST_ID> install [--stage-only]
 otto host <HOST_ID> power [STATE]
 otto host <HOST_ID> ls [PATH] [--all]
-otto host --list-hosts
+otto host <HOST_ID> describe [--depth N]
 ```
 
 The target is **scoped** ({ref}`project-scope-hosts`): `otto host <id>` on a
@@ -93,6 +93,7 @@ when called from Python with no explicit `user=` of its own.
 | Subcommand | Description |
 | ---------- | ----------- |
 | `exec` | Execute one command on the host |
+| `describe` | Show the host's id, kind, address, transports and products, contacting no host ({ref}`host-describe`) |
 | `put` | Upload local files to the host |
 | `get` | Download files from the host |
 | `login` | Open an interactive shell session on the host |
@@ -133,15 +134,49 @@ when called from Python with no explicit `user=` of its own.
 
 ## Listing hosts
 
-Use `--list-hosts` to see which host IDs this run may target:
+To see which host IDs this run may target, show the lab at depth 1
+({ref}`lab-show`):
 
 ```bash
-otto --lab my_lab host --list-hosts
+otto lab show my_lab --depth 1
 ```
 
-It needs a lab (`--lab` or `OTTO_LAB`) and lists only the hosts in scope
-({ref}`project-scope-hosts`).  This is the same `--list-hosts` option available
-on the top-level `otto` command.
+It lists each host in scope ({ref}`project-scope-hosts`) with its kind, and the
+built-in `local` host.
+
+(host-describe)=
+
+## Describing one host
+
+```text
+otto host <HOST_ID> describe [--depth N]
+```
+
+`describe` shows one host's details: the block `otto lab show` draws for that
+host, on its own, in a panel. It contacts no host, so it needs no
+reservation, and `otto -n host <HOST_ID> describe` prints the same panel.
+`--depth` opens the same levels as `otto lab show --depth`: `1` is the id and
+kind, `2` adds the address, transports and products, and `0`, the default,
+opens every level. Here is the same host at depth 1 and in full, from the
+example lab on {doc}`../lab/index`:
+
+```{raw} html
+:file: ../../_static/generated/termynal/host-describe-depth-1.html
+```
+
+```{raw} html
+:file: ../../_static/generated/termynal/host-describe.html
+```
+
+`describe` does not say how otto reaches the host through the rest of the lab;
+`otto lab show --graph` draws that ({ref}`lab-show-graph`). Because it opens
+no connection, `--probe` with `describe` is a usage error (exit 2):
+`describe contacts no host; --probe has nothing to check`.
+
+In Python, `await host.describe()` returns a
+`HostOverview` record (`otto.host.host`), whose fields hold the same details.
+`rich.print()` of it draws the panel above.
+
 ## Tab completion
 
 Host ids tab-complete from the loaded lab, including the built-in `local`
@@ -173,11 +208,10 @@ synthesized from the same class-scoped mechanism as the verbs themselves.
 
 | Option | Description |
 | ------ | ----------- |
-| `HOST_ID` (argument) | Host ID to operate on (see `--list-hosts`) |
+| `HOST_ID` (argument) | Host ID to operate on (`otto lab show --depth 1` lists them) |
 | `--hop HOST_ID` | Route through an intermediate SSH hop host |
 | `--term TYPE` | Override the terminal protocol for this session |
 | `--transfer TYPE` | Override the file transfer protocol for this session |
-| `--list-hosts` | List all available host IDs and exit |
 
 A project can add flags to host commands. A host command offers the flags of
 every options class that covers it, after its own, and they come after the

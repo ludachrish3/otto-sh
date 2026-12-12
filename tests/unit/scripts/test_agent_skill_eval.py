@@ -392,7 +392,10 @@ _PROBE_ASSUMED = (
     "│ ssh │ term │ 61806 │ login-failed │ login │ controller │ login 'vagrant': key refused │\n"
 )
 _LISTED = {
-    ("--lab", "bench", "--list-hosts"): (0, "• local\n• rig\n"),
+    ("lab", "show", "bench", "--depth", "1"): (
+        0,
+        "│ lab bench           │\n│ ├── local  LocalHost │\n│ └── rig  UnixHost    │\n",
+    ),
     ("--lab", "bench", "host", "rig", "probe"): (0, _PROBE_MEASURED),
 }
 
@@ -418,7 +421,7 @@ def test_lab_fails_when_the_host_is_not_listed_or_the_probe_fails(monkeypatch, w
     _lab(workdir, {"ip": "127.0.0.1", "command_frame": "bash"})
     fake = _FakeOtto(
         {
-            ("--lab", "bench", "--list-hosts"): (0, "• local\n"),
+            ("lab", "show", "bench", "--depth", "1"): (0, "│ └── local  LocalHost │\n"),
             ("--lab", "bench", "host", "rig", "probe"): (1, "error: connection refused"),
         }
     )

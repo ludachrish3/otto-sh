@@ -10,7 +10,6 @@ import io
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -110,14 +109,14 @@ class TestGetLabPanel:
         assert "does-not-exist" in text
 
 
-class TestListLabsHelp:
-    def test_list_labs_help_text(self):
+class TestLabListHelp:
+    def test_lab_list_help_text(self):
         from otto.cli.main import app
 
-        result = runner.invoke(app, ["--help"])
+        result = runner.invoke(app, ["lab", "--help"])
         assert result.exit_code == 0
         # Help wraps at the runner's width, so compare single-spaced text.
-        assert "List the labs each project applies to." in _flat(result.output)
+        assert "List the labs each project applies to" in _flat(result.output)
 
 
 # ---------------------------------------------------------------------------
@@ -277,22 +276,24 @@ class TestListTests:
 
 
 # ---------------------------------------------------------------------------
-# --list-hosts reads the scoped lab (spec 4.6)
+# otto lab show --depth 1 reads the scoped lab (spec 4.6)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("argv", [["--list-hosts"], ["host", "--list-hosts"]], ids=["root", "host"])
-def test_list_hosts_targetable_only(monkeypatch, tmp_path: Path, argv: list[str]) -> None:
-    """Both spellings list the targetable hosts, not ``a-jump`` (in the lab, no project's)."""
+def test_lab_show_depth_1_targetable_only(monkeypatch, tmp_path: Path) -> None:
+    """``otto lab show --depth 1`` lists the targetable hosts, not ``a-jump`` (no project's)."""
+    import re
+
     from tests._fixtures.fleet import dispatch_root, scope_workspace
 
     ws = scope_workspace(tmp_path)
     assert "a-jump" in ws.lab.hosts
 
+    argv = ["lab", "show", "--depth", "1"]
     result = dispatch_root(monkeypatch, argv, lab=ws.lab, projects=[ws.inscope, ws.outscope])
 
     assert result.exit_code == 0, (result.output, repr(result.exception))
-    listed = [line for line in result.stdout.splitlines() if line.startswith("\u2022")]
+    listed = re.findall(r"── (\S+)  ", result.stdout)
     # inscope targets a-dut; local is always targetable; a-jump is in the lab
     # and no project's, and beta's hosts are not loaded.
-    assert listed == ["\u2022 a-dut", "\u2022 local"]
+    assert listed == ["a-dut", "local"]

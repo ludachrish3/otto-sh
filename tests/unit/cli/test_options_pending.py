@@ -475,7 +475,7 @@ def test_a_leaf_that_does_not_accept_builds_its_lab_reading_defaults(
 
 
 @pytest.mark.usefixtures("lab_plugins")
-@pytest.mark.parametrize("listing", ["--list-hosts", "--show-lab"])
+@pytest.mark.parametrize("listing", ["--list-products", "--list-tools"])
 @pytest.mark.parametrize("argv", [["flash", "erase"], ["cov", "get"]])
 def test_a_root_listing_builds_its_lab_reading_defaults(otto_cli, reading_lab, listing, argv):
     """A root listing never runs the command after it, so nothing marks: as in 0.20.0."""

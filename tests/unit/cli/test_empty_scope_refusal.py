@@ -679,16 +679,16 @@ def test_host_other_id_refuses_at_its_lookup(monkeypatch, tmp_path):
     assert "No host with ID" not in result.output
 
 
-# ── The root listings warn and list the runner ───────────────────────────────
+# ── otto lab show warns and lists the runner ─────────────────────────────────
 
 
 @pytest.mark.parametrize(
     "argv",
-    [["--list-hosts"], ["host", "--list-hosts"], ["--show-lab"]],
-    ids=["root-list-hosts", "host-list-hosts", "show-lab"],
+    [["lab", "show", "--depth", "1"], ["lab", "show"]],
+    ids=["lab-show-depth-1", "lab-show"],
 )
-def test_show_lab_and_list_hosts_warn_and_list_runner(monkeypatch, tmp_path, argv):
-    """Fail-first: the inline listings print the refusal as a warning and list only the runner."""
+def test_lab_show_warns_and_lists_runner(monkeypatch, tmp_path, argv):
+    """Fail-first: ``otto lab show`` prints the refusal as a warning and lists only the runner."""
     ws = _host_starved(tmp_path)
 
     result = _dispatch(monkeypatch, argv, lab=_alpha_lab(), projects=ws.projects)

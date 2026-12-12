@@ -32,8 +32,18 @@ from pydantic.dataclasses import dataclass as pydantic_dataclass
 from typing_extensions import final
 
 from ..models.base import as_secret
-from ..utils import unwrap_optional
+from ..utils import Opt, unwrap_optional
 from .limitation import Limitation
+
+DEPTH_OPT = Opt(
+    help=(
+        "How many levels open: 1 = id and kind; 2 = also address, transports "
+        "and products (for a lab, its links too); 0 = all."
+    ),
+    min=0,
+)
+"""The ``--depth`` option shared by the verbs that draw a host block."""
+
 
 __all__ = [
     "FtpOptions",

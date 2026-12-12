@@ -91,7 +91,7 @@ through `OTTOPATH`, never through the current directory
 
 ```bash
 export OTTOPATH=$PWD
-otto --list-labs
+otto lab list
 ```
 
 ```{literalinclude} ../../examples/templating/output/simple/list-labs.txt
@@ -112,7 +112,7 @@ otto lab render lab_data/lab.jsonnet
 One lab, as otto loads it:
 
 ```bash
-otto -l bench2 --show-lab
+otto lab show bench2
 ```
 
 ```{literalinclude} ../../examples/templating/output/simple/show-lab.txt
@@ -210,7 +210,7 @@ directory, and a long line may wrap at your terminal's width.
 ### List the labs
 
 ```bash
-otto --list-labs
+otto lab list
 ```
 
 ```{literalinclude} ../../examples/templating/output/list-labs.txt
@@ -224,7 +224,7 @@ layout gave, and the other lab still loads
 described in {ref}`listing-labs`.
 
 ```bash
-otto -l router-lab.east --list-hosts
+otto lab show router-lab.east --depth 1
 ```
 
 ```{literalinclude} ../../examples/templating/output/list-hosts.txt
@@ -234,7 +234,7 @@ otto -l router-lab.east --list-hosts
 Asking for west's hosts gives that reason as the error:
 
 ```bash
-otto -l router-lab.west --list-hosts
+otto lab show router-lab.west --depth 1
 ```
 
 ```{literalinclude} ../../examples/templating/output/west.txt
@@ -281,7 +281,7 @@ The `ip` and `site` come from the `physical` record, the password from
 value is on {doc}`../precedence`.
 
 Explain names the layer, never the value. To see values, show the lab:
-`otto -l router-lab.east --show-lab` prints each host's address, transports
+`otto lab show router-lab.east` prints each host's address, transports
 and products.
 
 (lab-templating-replace-on-purpose)=
@@ -312,7 +312,7 @@ The template's source is now the second, `routers/jsonnet#2`, and its
 `east-dut0` would replace `bench`'s, so loading the lab fails:
 
 ```bash
-otto -l router-lab.east --list-hosts
+otto lab show router-lab.east --depth 1
 ```
 
 ```{literalinclude} ../../examples/templating/output/override.txt

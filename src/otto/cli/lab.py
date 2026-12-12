@@ -1,14 +1,19 @@
-"""``otto lab`` — inspect what the lab sources make of their files.
+"""``otto lab`` — list, show and inspect labs.
 
+- ``list`` — the labs each project applies to.
+- ``show [LAB] [--depth N | --graph]`` — the lab drawn as a tree of its hosts
+  and links, or as the reach graph: each host under the host otto reaches it
+  through.
 - ``render ENTRY [--source NAME]`` — print the document a Jsonnet entry file
   renders to, as its ``jsonnet`` lab source renders it for a load.
 - ``explain HOST_ID`` — show which layer supplied each of a host's values, in
   the lab the root ``-l`` option names.
 
-A thin layer: every decision is :mod:`otto.labs.inspect`'s, and this module
-parses the arguments and formats the answer. ``render`` names a file, not a
-lab, so it needs no ``--lab``; the group is lab-free, and a verb that reads a
-lab takes it from the root ``-l`` option.
+A thin layer: every decision is the library's (:mod:`otto.labs.inspect`,
+:mod:`otto.labs.overview`), and this module parses the arguments and formats
+the answer. The group is lab-free: ``list`` and ``render`` need no lab. A verb
+about a lab takes it as its positional ``LAB`` (or from root ``-l``); a verb
+about a host takes the lab from root ``-l``.
 
 IMPORT DISCIPLINE: :mod:`otto.labs` and the inventory are imported INSIDE
 the verb that uses them, as :mod:`otto.cli.inventory` does: this module is
@@ -20,7 +25,10 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from .invoke import fail
+from ..config._typer import UsageError
+from ..host.options import DEPTH_OPT
+from .invoke import DRY_RUN_PREVIEW_ATTR, SCOPED_ATTR, fail, install_lab_selection
+from .main import lab_completer
 
 if TYPE_CHECKING:
     from ..labs.inspect import HostExplanation
@@ -28,7 +36,7 @@ if TYPE_CHECKING:
 lab_app = typer.Typer(
     name="lab",
     no_args_is_help=True,
-    help="Inspect what the lab sources make of their files.",
+    help="List, show and inspect labs.",
     context_settings={
         "help_option_names": ["-h", "--help"],
     },
@@ -37,13 +45,72 @@ lab_app = typer.Typer(
 
 @lab_app.callback()
 def lab_callback(ctx: typer.Context) -> None:
-    """Inspect what the lab sources make of their files.
+    """List, show and inspect labs.
 
-    Every verb is read-only and touches no host, so this command creates no
+    Verbs about a lab take it as their LAB argument, or from the root
+    `-l`/`--lab` option; verbs about a host take the lab from `-l`. Every verb
+    is read-only and touches no host, so this command creates no
     per-invocation output directory.
     """
     if ctx.resilient_parsing:
         return
+
+
+@lab_app.command("list")
+def list_labs() -> None:
+    """List the labs each project applies to, one panel per project."""
+    from rich import print as rprint
+
+    from .main import lab_listing_table
+
+    rprint(lab_listing_table())
+
+
+@lab_app.command("show")
+def show(
+    ctx: typer.Context,
+    lab: Annotated[
+        str | None,
+        typer.Argument(
+            metavar="LAB",
+            help="The lab to show; `a+b` combines labs. Defaults to the root `-l`/`OTTO_LAB` lab.",
+            callback=install_lab_selection,
+            autocompletion=lab_completer,
+        ),
+    ] = None,
+    depth: Annotated[
+        int | None,
+        typer.Option("--depth", min=DEPTH_OPT.min, help=DEPTH_OPT.help),
+    ] = None,
+    graph: Annotated[
+        bool,
+        typer.Option(
+            "--graph",
+            help="Draw each host under the host otto reaches it through, instead of the tree.",
+        ),
+    ] = False,
+) -> None:
+    """Show a lab: its hosts and links as a tree, or how otto reaches each host.
+
+    Only the hosts the active projects target are shown, with the built-in
+    `local` host. No host is contacted. `--graph` shows every host in scope,
+    each under the host otto reaches it through; it has no levels, so it takes
+    no `--depth`.
+    """
+    del lab  # installed as the run's selection by its callback
+    if graph and depth is not None:
+        raise UsageError("--graph has no levels; --depth does not apply", ctx=ctx)
+    from ..run_context import get_context
+    from .invoke import command_spec, ensure_lab_session, warn_empty_scope
+    from .show_lab import render_lab
+
+    # The lab slice the preamble skips for this lab-free group, as `explain`
+    # loads it. No reservation gate: this verb touches no host.
+    ensure_lab_session(ctx, command_spec(ctx))
+    # An empty scope is not refused: the tree shows only the runner, and the
+    # warning says why.
+    warn_empty_scope()
+    render_lab(get_context().lab, depth=depth or 0, graph=graph)
 
 
 @lab_app.command("render")
@@ -141,6 +208,17 @@ def explain(
     except LabRepositoryError as e:
         fail(str(e), soft_wrap=True)
     _print_explanation(explanation)
+
+
+# `render` and `explain` diagnose what every source makes of its files, so they
+# opt out of the scoped `lab` group, the way a cached stub does (`_mark_leaf`).
+setattr(render, SCOPED_ATTR, False)
+setattr(explain, SCOPED_ATTR, False)
+# `list` and `show` contact nothing, so their dry run is the thing itself:
+# under -n they print what they print, and `show` still refuses what it
+# refuses (no lab, an unknown lab, --graph with --depth).
+setattr(list_labs, DRY_RUN_PREVIEW_ATTR, True)
+setattr(show, DRY_RUN_PREVIEW_ATTR, True)
 
 
 def _print_explanation(explanation: "HostExplanation") -> None:

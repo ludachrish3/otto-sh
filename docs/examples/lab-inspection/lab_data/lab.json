@@ -1,0 +1,45 @@
+{
+  "labs": { "tour": {} },
+  "elements": [
+    {
+      "name": "gateway",
+      "labs": ["tour"],
+      "hosts": [
+        { "ip": "192.0.2.1", "os_type": "unix",
+          "creds": [{ "login": "admin", "password": "changeme" }] }
+      ]
+    },
+    {
+      "name": "builder",
+      "labs": ["tour"],
+      "hosts": [
+        { "ip": "198.51.100.5", "os_type": "unix", "hop": "gateway",
+          "docker_capable": true,
+          "creds": [{ "login": "admin", "password": "changeme" }] }
+      ]
+    },
+    {
+      "name": "dut",
+      "labs": ["tour"],
+      "hosts": [
+        { "ip": "198.51.100.20", "os_type": "unix", "hop": "builder",
+          "valid_terms": ["ssh"], "valid_transfers": ["scp", "sftp"],
+          "creds": [{ "login": "root", "password": "changeme" }] }
+      ]
+    },
+    {
+      "name": "board",
+      "labs": ["tour"],
+      "hosts": [
+        { "ip": "198.51.100.30", "os_type": "unix",
+          "valid_terms": ["console"],
+          "console_options": { "server": "builder", "port": 4001 },
+          "creds": [{ "login": "root", "password": "changeme" }] }
+      ]
+    }
+  ],
+  "links": [
+    { "name": "dut-board",
+      "endpoints": [{ "host": "dut" }, { "host": "board" }] }
+  ]
+}

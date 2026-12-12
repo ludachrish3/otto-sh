@@ -313,7 +313,13 @@ CACHE_FILENAME = "completion_cache.json"
 #      lab, not only the default parent and the hosts a scope targets: any
 #      of them can be a `--parent` or a `docker_compose` product's host. The
 #      shape is unchanged; a v36 entry would under-offer, so it is dropped.
-SCHEMA_VERSION = 37
+# v38: layout unchanged — the command tree's CONTENT. The root lost its
+#      four lab listing flags, and `otto host` its host listing flag, for
+#      `otto lab list` and `otto lab show [LAB]` (#1982). The digest keys on
+#      the projects' files, not otto's code, so a surviving v37 entry would
+#      offer the removed flags and no `lab show` for up to the full TTL: it is
+#      dropped.
+SCHEMA_VERSION = 38
 
 # A conftest holds no test of its own, but pytest loads it before collecting
 # anything under its directory, so the per-file tables watch every one.
@@ -1886,7 +1892,7 @@ def resolve_process_inventory(projects: "Sequence[Project]") -> InventoryResolut
     was enumerated against ``build_inventory([project])``: its OWN declaration,
     else the user file. A workspace whose ``[inventory]`` lives in one project
     and whose referencing hosts live in another therefore dispatched those
-    hosts (``--list-hosts`` showed them) while completion never offered them,
+    hosts (``otto lab show`` showed them) while completion never offered them,
     and cached that answer for a day. Spec §8 is one resolution per process,
     first hit across the active projects; this is the completion side of it.
 
@@ -2472,7 +2478,7 @@ def _declared_container_ids(project: "Project", parents: list[str]) -> list[str]
     # Synthesizing `<parent>.<project>.<service>` here regardless made
     # completion offer an id nothing registers whenever a use-case is not
     # named after its project — the exact id the user needs never completes,
-    # while `--list-hosts` shows it. (The sample projects name their
+    # while `otto lab show` shows it. (The sample projects name their
     # use-cases after themselves, which is why the divergence hid.)
     #
     # *parents* are every parent a run may place the lab's placeholders on

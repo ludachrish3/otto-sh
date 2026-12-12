@@ -1802,6 +1802,7 @@ member	otto.host:BaseHost.configured_login_user	method	sync	-
 member	otto.host:BaseHost.coverage_dirs_clean	method	coroutine	KO:owner:N
 member	otto.host:BaseHost.current_user	property:g--
 member	otto.host:BaseHost.debug_log_globs	field
+member	otto.host:BaseHost.describe	method	coroutine	KO:depth:I:0
 member	otto.host:BaseHost.dev_tools	field
 member	otto.host:BaseHost.element	field
 member	otto.host:BaseHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
@@ -2095,6 +2096,7 @@ member	otto.host:DockerContainerHost.coverage_dirs_clean	method	coroutine	KO:own
 member	otto.host:DockerContainerHost.cp	method	coroutine	PK:src:- PK:dst:- KO:recursive:B:false
 member	otto.host:DockerContainerHost.current_user	property:g--
 member	otto.host:DockerContainerHost.debug_log_globs	field
+member	otto.host:DockerContainerHost.describe	method	coroutine	KO:depth:I:0
 member	otto.host:DockerContainerHost.dev_tools	field
 member	otto.host:DockerContainerHost.element	field
 member	otto.host:DockerContainerHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N
@@ -2271,6 +2273,7 @@ member	otto.host:EmbeddedHost.creds	field
 member	otto.host:EmbeddedHost.current_user	property:g--
 member	otto.host:EmbeddedHost.debug_log_globs	field
 member	otto.host:EmbeddedHost.default_dest_dir	field
+member	otto.host:EmbeddedHost.describe	method	coroutine	KO:depth:I:0
 member	otto.host:EmbeddedHost.dev_tools	field
 member	otto.host:EmbeddedHost.dial_port	method	sync	PK:term:N
 member	otto.host:EmbeddedHost.element	field
@@ -2526,6 +2529,7 @@ member	otto.host:Host.close	method	coroutine	-
 member	otto.host:Host.coverage_dirs_clean	method	coroutine	KO:owner:N
 member	otto.host:Host.current_user	property:g--
 member	otto.host:Host.debug_log_globs	field
+member	otto.host:Host.describe	method	coroutine	KO:depth:I:0
 member	otto.host:Host.dev_tools	field
 member	otto.host:Host.element	property:g--
 member	otto.host:Host.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N
@@ -2578,7 +2582,7 @@ member	otto.host:Host.uninstall	method	coroutine	KO:get_product_logs:B:true KO:g
 member	otto.host:Host.uninstall_dev_tools	method	coroutine	KO:owner:N
 member	otto.host:Host.wait_until_down	method	coroutine	PK:timeout:- KO:interval:F:0x1.0000000000000p+1
 member	otto.host:Host.wait_until_up	method	coroutine	PK:timeout:- KO:interval:F:0x1.0000000000000p+1
-requires	otto.host:Host	__aenter__ __aexit__ as_user cleanup close coverage_dirs_clean current_user debug_log_globs dev_tools element exec expect get get_debug_logs get_logs get_product_logs has_bash id install install_dev_tools install_toolchain_tools install_tools inventory_ref is_clean is_installed is_reachable is_uninstalled lab_info log log_dest login logout name open_session power power_control products put reboot remove_coverage_dirs remove_staged_files remove_toolchain_tools resources run run_login run_logout send shadowed_dev_tools shadowed_products shutdown source_lab stage staged_files_absent switch_user toolchain toolchain_tools_absent uninstall uninstall_dev_tools wait_until_down wait_until_up
+requires	otto.host:Host	__aenter__ __aexit__ as_user cleanup close coverage_dirs_clean current_user debug_log_globs describe dev_tools element exec expect get get_debug_logs get_logs get_product_logs has_bash id install install_dev_tools install_toolchain_tools install_tools inventory_ref is_clean is_installed is_reachable is_uninstalled lab_info log log_dest login logout name open_session power power_control products put reboot remove_coverage_dirs remove_staged_files remove_toolchain_tools resources run run_login run_logout send shadowed_dev_tools shadowed_products shutdown source_lab stage staged_files_absent switch_user toolchain toolchain_tools_absent uninstall uninstall_dev_tools wait_until_down wait_until_up
 name	otto.host:HostBuild	class
 mro	otto.host:HostBuild	-
 call	otto.host:HostBuild	sync	@manifest:construct=false
@@ -2879,6 +2883,7 @@ member	otto.host:LocalHost.cp	method	coroutine	PK:src:- PK:dst:- KO:recursive:B:
 member	otto.host:LocalHost.creds	field
 member	otto.host:LocalHost.current_user	property:g--
 member	otto.host:LocalHost.debug_log_globs	field
+member	otto.host:LocalHost.describe	method	coroutine	KO:depth:I:0
 member	otto.host:LocalHost.dev_tools	field
 member	otto.host:LocalHost.element	field
 member	otto.host:LocalHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
@@ -3220,6 +3225,7 @@ member	otto.host:RemoteHost.creds	field
 member	otto.host:RemoteHost.current_user	property:g--
 member	otto.host:RemoteHost.debug_log_globs	field
 member	otto.host:RemoteHost.default_dest_dir	field
+member	otto.host:RemoteHost.describe	method	coroutine	KO:depth:I:0
 member	otto.host:RemoteHost.dev_tools	field
 member	otto.host:RemoteHost.dial_port	method	sync	PK:term:N
 member	otto.host:RemoteHost.element	field
@@ -3640,6 +3646,7 @@ member	otto.host:UnixHost.current_user	property:g--
 member	otto.host:UnixHost.debug_log_globs	field
 member	otto.host:UnixHost.default_cred	property:g--
 member	otto.host:UnixHost.default_dest_dir	field
+member	otto.host:UnixHost.describe	method	coroutine	KO:depth:I:0
 member	otto.host:UnixHost.dev_tools	field
 member	otto.host:UnixHost.dial_port	method	sync	PK:term:N
 member	otto.host:UnixHost.docker_capable	field
@@ -3976,6 +3983,7 @@ member	otto.host:ZephyrHost.creds	field
 member	otto.host:ZephyrHost.current_user	property:g--
 member	otto.host:ZephyrHost.debug_log_globs	field
 member	otto.host:ZephyrHost.default_dest_dir	field
+member	otto.host:ZephyrHost.describe	method	coroutine	KO:depth:I:0
 member	otto.host:ZephyrHost.dev_tools	field
 member	otto.host:ZephyrHost.dial_port	method	sync	PK:term:N
 member	otto.host:ZephyrHost.element	field
@@ -6999,7 +7007,7 @@ enum	otto.utils:Status	Unstable	I:3
 enum	otto.utils:Status	Skipped	I:4
 enum	otto.utils:Status	NotRun	I:5
 name	otto.utils:cli_exposed	function
-call	otto.utils:cli_exposed	sync	PK:fn:N KO:name:N KO:help_:N KO:success:N KO:output_dir:B:true KO:dry_run_preview:B:false
+call	otto.utils:cli_exposed	sync	PK:fn:N KO:name:N KO:help_:N KO:success:N KO:output_dir:B:true KO:dry_run_preview:B:false KO:gate:N
 name	otto:AppShell	class
 mro	otto:AppShell	-
 call	otto:AppShell	sync	PK:target:- KO:args:N KO:env:N KO:user:N KO:timeout:N

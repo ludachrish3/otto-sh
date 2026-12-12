@@ -59,7 +59,7 @@ def test_list_hosts_unions_sources_and_surfaces_the_override(tmp_path: Path) -> 
     xdir = tmp_path / "xdir"
     xdir.mkdir()
 
-    result = run_otto(["--list-hosts"], xdir=xdir, roots=project, lab="site")
+    result = run_otto(["lab", "show", "--depth", "1"], xdir=xdir, roots=project, lab="site")
     combined = result.stdout + result.stderr
 
     assert result.returncode == 0, combined
@@ -84,9 +84,9 @@ def test_show_lab_renders_the_winning_record_not_the_shadowed_one(tmp_path: Path
     both host ids are still listed either way. Only a rendered field can tell
     the two directions apart.
 
-    ``--show-lab`` is the cheapest CLI surface that shows one:
-    ``--list-hosts`` prints host ids and nothing else. Its default
-    ``--lab-depth 3`` already reaches ``ip=`` on each host, so no extra flag
+    ``otto lab show`` is the cheapest CLI surface that shows one:
+    ``--depth 1`` prints host ids and kinds and nothing else. Its default
+    depth (all) already reaches each host's address, so no extra flag
     is needed. The losing ip must be ABSENT, not merely out-ranked — an
     override replaces the record wholesale rather than blending fields.
     """
@@ -98,7 +98,7 @@ def test_show_lab_renders_the_winning_record_not_the_shadowed_one(tmp_path: Path
     xdir = tmp_path / "xdir"
     xdir.mkdir()
 
-    result = run_otto(["--show-lab"], xdir=xdir, roots=project, lab="site")
+    result = run_otto(["lab", "show"], xdir=xdir, roots=project, lab="site")
     combined = result.stdout + result.stderr
 
     assert result.returncode == 0, combined
@@ -126,7 +126,7 @@ def test_list_hosts_without_a_collision_says_nothing_about_overrides(tmp_path: P
     xdir = tmp_path / "xdir"
     xdir.mkdir()
 
-    result = run_otto(["--list-hosts"], xdir=xdir, roots=project, lab="site")
+    result = run_otto(["lab", "show", "--depth", "1"], xdir=xdir, roots=project, lab="site")
     combined = result.stdout + result.stderr
 
     assert result.returncode == 0, combined

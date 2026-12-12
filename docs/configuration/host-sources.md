@@ -110,7 +110,7 @@ sources, with one of these reasons:
   user file. Each names the key and the file.
 
 A refused reference fails the way a source whose options do not parse fails:
-`otto --help`, TAB and lab-free commands still work, `otto --list-labs` shows
+`otto --help`, TAB and lab-free commands still work, `otto lab list` shows
 the error on that project's panel, and every lab load that selects the project
 fails. It never allows a partial lab load.
 
@@ -458,7 +458,7 @@ one through `lab_scope()` ({doc}`../extend/lab-source-backends`).
   inside the scope fails, whether or not any source declares it, because the
   failed source might have contributed an element to it. A name inside the
   scope that nobody declares is therefore *unavailable*, not unknown. When
-  the failed source can still list its lab names, `--list-labs` shows each of
+  the failed source can still list its lab names, `otto lab list` shows each of
   them, unavailable with the source's reason. Another source declaring the
   lab available does not clear the failure, in either source order:
 
@@ -736,7 +736,7 @@ registry machinery behind this and every other seam otto can be extended at.
   the same host id. The message names both elements — the composite adds the
   source each came from, the loader adds each side's board, slot and ip; give the elements distinct names, or set `board`/`slot`. The composite
   source and `Lab.add_host` raise the same message shape, and the inventory
-  summary (completion, `--list-hosts`) records a drop when two elements at
+  summary (completion) records a drop when two elements at
   different ips compose one id, folding them when the ip is the same (one
   machine). The rule itself: {ref}`host-identity`.
 
@@ -766,7 +766,7 @@ registry machinery behind this and every other seam otto can be extended at.
 : No source's `labs` table (or backend `list_labs`) declares that name. A lab
   exists only once it is declared — elements matching it by pattern are not
   enough, and the message says so explicitly when that is the case. Add the
-  `labs` entry, or check `--lab` / `OTTO_LAB` against `otto --list-labs`. Labs
+  `labs` entry, or check `--lab` / `OTTO_LAB` against `otto lab list`. Labs
   are combined with `+`, not `,` — `--lab a,b` asks for one lab literally
   named `a,b`.
 
@@ -779,7 +779,7 @@ registry machinery behind this and every other seam otto can be extended at.
 : A source declares the name but none could actually build it — the message
   lists every source label consulted. On a custom backend this means
   `list_labs()` and `load_lab()` disagree; check the name against
-  `otto --list-labs`.
+  `otto lab list`.
 
 `error: no otto project found: ...`
 : No project was found at all, so nothing could declare a source: `OTTOPATH`
@@ -802,7 +802,7 @@ registry machinery behind this and every other seam otto can be extended at.
   that need its hosts fail loud. [Declaring sources](#declaring-sources) above
   has the full shape.
 
-A host `otto --list-hosts` shows does not complete on TAB
+A host `otto lab show` shows does not complete on TAB
 : Completion never warns, so an entry it could not build is dropped silently.
   [`otto cache info`](../cli/cache/index.md#info) ends with a block for the
   current workspace: the cache entry's standing, the inventory as completion

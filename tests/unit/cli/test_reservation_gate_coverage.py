@@ -9,10 +9,13 @@ explicit table below, each with its reason: a new leaf fails
 
 The walk sees every leaf of a group whose leaves are static, so the table names
 EXACT leaf paths and a new leaf in any such group is unclassified until it is
-added. Two things the walk cannot see, stated rather than hidden: the groups
-whose leaves are built at run time (``host``, ``run``, ``test``) appear as ONE
-entry each and are gated at the group level, so a leaf added under them is not
-enumerated; and a new OFFLINE leaf added under a gated group passes silently as
+added. The ``host`` verbs are built at run time from the host classes, so they
+are walked separately, through the one builder ``otto host`` dispatches
+through, against their own table (:data:`UNGATED_HOST_VERBS`). Two things the
+walks cannot see, stated rather than hidden: the other groups whose leaves are
+built at run time (``run``, ``test``) appear as ONE entry each and are gated at
+the group level, so a leaf added under them is not enumerated; and a new OFFLINE
+leaf added under a gated group passes silently as
 gated, which is the safe direction (an unneeded reservation check, never a
 skipped one) and is fixed by marking it ``__cli_gate__ = False`` when someone
 notices.
@@ -32,7 +35,8 @@ from tests._fixtures.preamble_ctx import FakeLeafCtx
 
 # EXACT leaf paths, each with its reason. No entry names a group: every group
 # here has static leaves, so a new leaf under it must be classified by hand. (The
-# run-time-built groups `host`, `run` and `test` are gated, so they need no entry.)
+# run-time-built groups `run` and `test` are gated, so they need no entry; the
+# `host` verbs have their own table below.)
 UNGATED: dict[tuple[str, ...], str] = {
     ("init",): "scaffolds a project; no lab, no host",
     ("env", "create"): "builds the workspace environment; no lab, no host",
@@ -54,6 +58,8 @@ UNGATED: dict[tuple[str, ...], str] = {
     ("skill", "install"): "copies otto's bundled agent skills into a project; no lab, no host",
     ("lab", "render"): "renders a lab source file in memory; no lab, no host",
     ("lab", "explain"): "reads the -l lab's configuration and its layers; contacts no host",
+    ("lab", "list"): "lists the labs the lab sources declare; no lab, no host",
+    ("lab", "show"): "draws the loaded lab's hosts and links; contacts no host",
     ("monitor",): (
         "review reads a local file; the live branch runs the shared live-lab opening itself"
     ),
@@ -65,6 +71,12 @@ UNGATED: dict[tuple[str, ...], str] = {
     ("cov", "embedded-gcov", "export"): "offline (lab-free): exports local data",
     ("cov", "embedded-gcov", "check"): "offline (lab-free): checks local data",
     ("cov", "embedded-gcov", "finish"): "offline (lab-free): finishes local data",
+}
+
+
+# The `otto host` verbs that skip the gate, by CLI name, each with its reason.
+UNGATED_HOST_VERBS: dict[str, str] = {
+    "describe": "reads the built host's configuration; contacts no host",
 }
 
 
@@ -144,3 +156,23 @@ def test_an_offline_verb_is_not_asked(preamble_gate, path):
     res = _refusing()
     invoke.command_preamble(FakeLeafCtx(spec, res, cmd.callback))  # ty: ignore[invalid-argument-type]
     res.evaluate.assert_not_called()
+
+
+def test_the_ungated_host_verbs_are_exactly_their_table():
+    """Every host class's verbs, built as ``otto host`` builds them, asked as the preamble asks.
+
+    The ``host`` group appears in the static walk as one gated entry; its
+    verbs are judged here, per verb, by the same :func:`leaf_is_gated`.
+    """
+    from otto.cli.expose import collect_exposed_methods, verb_command
+    from otto.host.os_profile import HOST_CLASSES
+    from otto.registry import resolved
+
+    spec = CLI_COMMANDS.get("host")
+    ungated: set[str] = set()
+    for _name, entry in HOST_CLASSES.items():  # noqa: PERF102 — Registry has no .values()
+        cls = resolved(entry.cls)
+        for cli_name, attr_name in collect_exposed_methods(cls).items():
+            if not invoke.leaf_is_gated(spec, verb_command(cls, cli_name, attr_name).callback):
+                ungated.add(cli_name)
+    assert ungated == set(UNGATED_HOST_VERBS)

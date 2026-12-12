@@ -1,6 +1,6 @@
 ---
 name: otto-labs
-description: "Describe hosts and labs for otto: a lab.json or lab.jsonnet file, its labs table, elements and host entries (ip, os_type, creds, hop), the [[lab.sources]] entry that reads them, and checking a host with --list-hosts, --show-lab and `otto host <id> probe`. Use when the user adds a device, a lab or a jump host, or otto says a lab is not declared or a host id is unknown. Not for the rest of .otto/settings.toml or OTTOPATH (otto-projects), instructions (otto-instructions) or tests (otto-tests)."
+description: "Describe hosts and labs for otto: a lab.json or lab.jsonnet file, its labs table, elements and host entries (ip, os_type, creds, hop), the [[lab.sources]] entry that reads them, and checking a host with `otto lab show` and `otto host <id> probe`. Use when the user adds a device, a lab or a jump host, or otto says a lab is not declared or a host id is unknown. Not for the rest of .otto/settings.toml or OTTOPATH (otto-projects), instructions (otto-instructions) or tests (otto-tests)."
 metadata:
   generator: otto
   otto_version: "0.23.0"
@@ -21,7 +21,7 @@ These four rules break every job first. Check them before anything else.
    Without it every command that needs the project stops:
 
 ```text
-$ env -u OTTOPATH otto --list-labs
+$ env -u OTTOPATH otto lab list
 error: no otto project found: OTTOPATH is unset and /tmp/otto-gs is not a project root (otto finds projects only through OTTOPATH, never the current directory); set OTTOPATH to your project root, the directory holding .otto/settings.toml
 ```
 
@@ -68,8 +68,8 @@ every field (`settings`, `lab`, `unix-host`, ...) into `.otto/schemas/`.
 ## The common path, step by step
 
 The example project is `acme`; its lab `bench` holds one device, `devbox`, beside
-the built-in `local` host. In the user's project, `otto --list-labs` shows its labs
-and `otto --lab <lab> --list-hosts` its hosts; read its lab files before editing.
+the built-in `local` host. In the user's project, `otto lab list` shows its labs
+and `otto lab show <lab> --depth 1` its hosts; read its lab files before editing.
 
 ### 1. Where the lab data comes from
 
@@ -122,8 +122,8 @@ own `labs` list, regexes matched against the whole lab name (`"bench"` joins
 those labs. Hosts are listed only inside an element's `hosts`. A host entry has no
 `id` field: its id is the element's name, here `devbox`.
 
-`otto --lab bench --list-hosts` lists `devbox` beside `local`, and
-`otto --lab bench --show-lab` shows each host's address and transports. Then, for a
+`otto lab show bench --depth 1` lists `devbox` beside `local`, and
+`otto lab show bench` shows each host's address and transports. Then, for a
 Unix host, probe it and paste the pin it prints into its entry (step 5):
 `otto --lab bench host devbox probe`.
 
@@ -135,13 +135,13 @@ slugged: lower case, every run of other characters one `-`.
 loads the lab refuses it:
 
 ```text
-$ env OTTOPATH=/tmp/otto-gs/skills-old-hosts otto --lab bench --list-hosts
+$ env OTTOPATH=/tmp/otto-gs/skills-old-hosts otto lab show bench --depth 1
 error: Lab file '/tmp/otto-gs/skills-old-hosts/lab_data/lab.json': top-level 'hosts' has moved:
 ```
 
 Fix: one element per device under `elements`, its `labs` on the element.
 
-**Mistake: a lab no `labs` table declares.** `otto --lab nope --list-hosts` says
+**Mistake: a lab no `labs` table declares.** `otto lab show nope` says
 `Lab 'nope' is not declared by any configured source`. Add it to `labs`, and make
 the element's `labs` list match it.
 
@@ -191,7 +191,7 @@ its own `hop`), and a hop needs no entry in the lab's `links`. A board behind
         }
 ```
 
-`otto --lab bench --show-lab` then shows the route, without connecting to anything:
+`otto lab show bench` then shows the route, without connecting to anything:
 
 ```text
 │ ├── board1  UnixHost                      │
@@ -202,18 +202,19 @@ its own `hop`), and a hop needs no entry in the lab's `links`. A board behind
 ### 4. Check what the lab holds
 
 ```text
-$ otto --lab bench --list-hosts
+$ otto lab show bench --depth 1
 INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
-
-• devbox
-• local
+│ lab bench            │
+│ ├── devbox  UnixHost │
+│ └── local  LocalHost │
 ```
 
-`otto --list-labs` lists, per project, the labs it applies to (needs no `--lab`).
-`otto --lab bench --show-lab` prints each host's address and transports.
+`otto lab list` lists, per project, the labs it applies to (needs no lab).
+`otto lab show bench` prints each host's address and transports; `--graph` draws
+each host under the host otto reaches it through.
 
 **Mistake: a lab the project's `lab_patterns` do not match.** The project takes no
-part in that lab: it is *inactive*. `otto --list-labs` leaves the lab out, the
+part in that lab: it is *inactive*. `otto lab list` leaves the lab out, the
 project's tests are not collected, and its instructions are refused with a line
 naming the patterns and offering `-l <a matching lab>` or `-I <project>`. Rename the
 lab to match, or widen `lab_patterns` in `[project]` (regexes, whole-name match).
@@ -252,12 +253,12 @@ When many labs share one shape, a `[[lab.sources]]` entry with
 
 ## Done when
 
-- [ ] `otto --list-labs` lists the lab under the project.
-- [ ] `otto --lab <lab> --list-hosts` lists the host's id.
+- [ ] `otto lab list` lists the lab under the project.
+- [ ] `otto lab show <lab> --depth 1` lists the host's id.
 - [ ] `otto --lab <lab> host <id> probe` connects (its term protocol's row, `ssh`
       by default, reads `supported`), and its pin is pasted into the host's entry
       in the lab file.
-- [ ] `otto --lab <lab> --show-lab` shows the address you meant.
+- [ ] `otto lab show <lab>` shows the address you meant.
 
 ## Where to look in the source
 

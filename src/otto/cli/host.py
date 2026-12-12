@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Annotated, NoReturn
 import typer
 from rich import print as rprint
 
-from .callbacks import list_hosts_callback
 from .completers import completion_source
 from .expose import HostGroup
 from .invoke import fail, print_error
@@ -145,7 +144,7 @@ def main(
     host_id: Annotated[
         str,
         typer.Argument(
-            help="Host ID to operate on: a host in this run's scope (see --list-hosts).",
+            help="Host ID to operate on: a host in this run's scope (see otto lab show --depth 1).",
             autocompletion=_host_id_completer,
         ),
     ] = "",
@@ -172,10 +171,6 @@ def main(
             help="Override the file transfer protocol for this session.",
         ),
     ] = None,
-    list_hosts: Annotated[
-        bool,
-        typer.Option("--list-hosts", help="Show all valid host IDs."),
-    ] = False,
 ) -> None:
     """Record the host request; the resolved host is built lazily by the leaf verb.
 
@@ -189,19 +184,6 @@ def main(
     """
     if ctx.resilient_parsing:
         return
-
-    if list_hosts:
-        # The same inline load the root flag uses: the lab is otherwise built
-        # lazily at the leaf verb, so the eager Typer callback this option
-        # carried until 2026-09-03 (the shape from before the lazy load) ran
-        # before any context existed and tracebacked on the documented
-        # `otto --lab L host --list-hosts`.
-        from .invoke import ensure_inline_lab, warn_empty_scope
-
-        ensure_inline_lab(ctx)
-        warn_empty_scope()
-        list_hosts_callback(True)
-        raise typer.Exit
 
     if not host_id or ctx.invoked_subcommand is None:
         rprint(ctx.get_help())
@@ -222,10 +204,16 @@ def _check_named_host_reservations(ctx: typer.Context, named: "list[RemoteHost]"
     verb that opts out of scoping may be any lab host, so either may be
     outside the fleet the preamble's gate covered.
     The rules are :meth:`otto.reservations.ReservationGate.check_hosts`'s.
+    A verb the preamble does not gate (``describe``, which contacts no host)
+    is not checked here either: both ask :func:`~otto.cli.invoke.leaf_is_gated`.
     Local imports: ``otto host`` is a budgeted import surface.
     """
     gate = ctx.meta.get("otto_reservation")
     if gate is None:
+        return
+    from .invoke import command_spec, leaf_is_gated
+
+    if not leaf_is_gated(command_spec(ctx), ctx.command.callback):
         return
     from ..reservations.check import MissingReservationError, requirement_lab
     from ..run_context import get_context

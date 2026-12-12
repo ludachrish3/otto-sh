@@ -531,9 +531,10 @@ def _host_entries(workdir: Path, element: str) -> list[dict]:
 def _check_lab(task: EvalTask, workdir: Path, _transcript: Sequence[dict]) -> list[str]:
     host, lab = task.params["host"], task.params["lab"]
     reasons = []
-    ok, out = _otto_ok(workdir, ["--lab", lab, "--list-hosts"])
-    if not ok or not re.search(rf"^\W*{re.escape(host)}\s*$", out, re.MULTILINE):
-        reasons.append(f"{host} not listed by --list-hosts: {_tail(out)}")
+    ok, out = _otto_ok(workdir, ["lab", "show", lab, "--depth", "1"])
+    # A depth-1 tree draws one branch per host: `├── <id>  <class>`.
+    if not ok or not re.search(rf"── {re.escape(host)}  \S", out):
+        reasons.append(f"{host} not listed by otto lab show --depth 1: {_tail(out)}")
     ok, out = _otto_ok(workdir, ["--lab", lab, "host", host, "probe"])
     if not ok or not _CONNECTED.search(out):
         # `probe` exits 0 when it cannot connect too: every value is then "assumed".

@@ -1854,7 +1854,7 @@ def test_an_inventory_only_project_reports_its_broken_declaration_once(tmp_path,
 
 # ── Templated labs and inventories: the doctor's own checks never render (#1176) ─
 
-_NOT_RENDERED_TAIL = "; run otto init from inside an active project, or see otto --list-labs"
+_NOT_RENDERED_TAIL = "; run otto init from inside an active project, or see otto lab list"
 
 
 def _not_rendered(entry: Path, refusal: str) -> str:

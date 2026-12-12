@@ -2,7 +2,7 @@
 
 A thin layer: :mod:`otto.host.listing` decides what the rows are; this module
 builds the Rich table and prints. Without ``--lab`` it shows what the projects
-declare; with ``--lab`` it loads the lab the way ``--list-hosts`` does (no
+declare; with ``--lab`` it loads the lab the way ``otto lab show`` does (no
 reservation gate, no output directory) and shows what each host gets. Neither
 view contacts a host.
 

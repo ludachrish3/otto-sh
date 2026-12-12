@@ -50,7 +50,7 @@ from typing import Any
 from .home_root import HOME_ENV_VAR, home_dir
 
 CACHE_FILENAME = "completion_cache.json"
-SCHEMA = 37
+SCHEMA = 38
 """Must equal ``otto.config.completion_cache.SCHEMA_VERSION`` (pinned by tests/unit/shim)."""
 WINDOW_SECONDS = 60
 """How long the ``names`` marker vouches for the ``names`` key set."""
@@ -653,7 +653,7 @@ def valid_str_list(obj: object) -> bool:
 def _lab_list_key(res: "Resolution | None") -> str:
     """Name the ``names`` list ``-l <TAB>`` offers: ``labs`` (every lab) or ``offered_labs``.
 
-    Mirrors ``otto.cli.main._lab_completer``: every lab once the root's ``-I``
+    Mirrors ``otto.cli.main.lab_completer``: every lab once the root's ``-I``
     words name a project (the leaf's ``lab_universe_offered``). With no ``-I``
     word on the line nothing can name one, so the leaf is not imported: a
     ``-l`` TAB costs what it did.

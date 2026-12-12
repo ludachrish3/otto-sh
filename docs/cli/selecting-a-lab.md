@@ -26,33 +26,19 @@ wins](../configuration/lab/inventory-references.md#when-two-declarations-are-one
 ## Inspecting what a lab holds
 
 ```bash
-otto --lab my_lab --list-labs      # list the labs each project applies to
-otto --lab my_lab --list-hosts     # list host IDs in the loaded lab
-otto --lab my_lab --show-lab       # the lab as a tree; --lab-depth 1 shows host ids only
+otto lab list                        # the labs each project applies to
+otto lab show my_lab --depth 1       # the host ids and kinds in one lab
+otto lab show my_lab                 # the lab as a tree: each host's details, and the links
+otto lab show my_lab --graph         # each host under the host otto reaches it through
+otto -l my_lab host router1 describe # one host's details
 ```
 
-`--list-hosts` needs `--lab`. Both listings show only the hosts this run may
-target: a lab host no declared project targets is left out of `--list-hosts` and
-of the `--show-lab` tree, along with every link that touches it
-({ref}`project-scope` says what is targetable). `--show-lab` draws the lab as a
-tree, contacting no host:
-
-```text
-╭─────────────────────────────────────────╮
-│ lab my_lab                              │
-│ ├── router1  UnixHost                   │
-│ │   ├── address: 10.0.0.1               │
-│ │   ├── transports: ssh, sftp           │
-│ │   └── products: agent.tar.gz, kcov.ko │
-│ ├── dut1  UnixHost                      │
-│ │   ├── address: 10.0.0.2 (via router1) │
-│ │   └── transports: telnet, nc          │
-│ ├── local  LocalHost                    │
-│ │   └── address: this machine           │
-│ └── links                               │
-│     └── ab  router1:eth1 <-> dut1  udp  │
-╰─────────────────────────────────────────╯
-```
+None of these contacts a host. `otto lab show` takes the lab as its argument,
+or from `--lab`/`OTTO_LAB` when you leave it out. It shows only the hosts this
+run may target: a lab host no declared project targets is left out of the
+tree, along with every link that touches it ({ref}`project-scope` says what is
+targetable). {doc}`lab/index` shows each command's output, captured from an
+example lab.
 
 Every lab also holds `local`, the built-in host for the machine otto runs on;
 commands address it by its ID, `local`. A hop host is reached first, on the way to the
@@ -60,9 +46,9 @@ host behind it.
 
 (listing-labs)=
 
-## What `--list-labs` shows
+## What `otto lab list` shows
 
-`--list-labs` prints one panel per project, listing the labs that project's
+`otto lab list` prints one panel per project, listing the labs that project's
 sources declare **and that its `[project]` `lab_patterns` admit**
 ({ref}`project-scope`).  A lab the patterns do not match is not shown, with no
 marker or count; a project that declares no `[project]` table lists every lab its

@@ -166,7 +166,7 @@ These surfaces leave out a project that does not take part:
 
 | Surface | What is left out |
 | ------- | ---------------- |
-| `otto --list-labs` | labs the project's `lab_patterns` do not match |
+| `otto lab list` | labs the project's `lab_patterns` do not match |
 | `otto test`, `--list-tests`, `-n test` | the project's tests, never collected |
 | `otto test --list-markers` | the project's marker panel |
 | `otto run --list-instructions` | the project's instructions panel, unless a project that takes part requires it: then the panel lists only its standalone instructions, which still run |
@@ -289,7 +289,7 @@ Every surface that names one host reaches only these: `otto host <id>`, the
 middleboxes (`otto link impair`, `check`), a tunnel's hosts (`otto tunnel
 add`, `check`), `otto docker --parent`, the default docker parent and the
 `--parent`-less fan-out of `otto docker ps` and the image verbs, and the host
-listings (`--list-hosts`, `--show-lab`, the "Available hosts" hint).
+listings (`otto lab show`, with or without `--graph`, and the "Available hosts" hint).
 `otto cov report` pairs a product with its declared definition only on these
 hosts; an out-of-scope host's products are paired by path alone.  A host
 reached as a **hop** is the exception: it needs only lab membership, so a jump
@@ -335,7 +335,7 @@ play ({ref}`fleet-of-interest`).
   ({ref}`project-scope-hosts`); {ref}`fleet-of-interest` has the walk
   semantics.
 - **Listings and `otto test` show only the projects that take part**; see
-  {ref}`project-scope-active`.  `otto --list-labs` lists only the labs
+  {ref}`project-scope-active`.  `otto lab list` lists only the labs
   `lab_patterns` admit ({ref}`listing-labs`).
 - **Monitoring and coverage walk it too.**  `otto monitor` picks its hosts
   from the same universe, and coverage collection does as well, containers
@@ -401,7 +401,7 @@ Some commands still run with nothing in scope:
 | `otto host local <verb>` | runs |
 | `otto host <other id> <verb>` | refused by its own lookup, exit 1, with the out-of-scope text above |
 | `otto cov report`, `otto docker use-cases`, `otto reservation check` | run: they contact no host, so an empty set of hosts in play is a legal answer |
-| `--list-hosts`, `--show-lab` | print the refusal as a warning, list only the built-in `local` host, exit 0 |
+| `otto lab show` | prints the refusal as a warning, shows only the built-in `local` host, exit 0 |
 | the unscoped commands ({ref}`project-scope-exceptions`) | run |
 
 `otto run cleanup` exits 0 when its lab-wide steps succeed.  It resets

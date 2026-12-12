@@ -160,7 +160,7 @@ Read a reference left to right:
 - `host.edge` names the lab host whose id is `edge`. Each lab element here
   has one host, which takes the element's `name` as its id. An element with
   boards or slots forms its ids differently ({ref}`host-identity`);
-  `otto host --list-hosts` prints every id.
+  `otto lab show --depth 1` prints every id.
 - The rest is the path inside that host's lab entry, with a `.` between the
   keys: `ip`, `metadata.vlan`. The interface `eth1` is written in its short
   form, an address alone, which is the same as a table whose `ip` is that

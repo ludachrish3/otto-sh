@@ -52,7 +52,7 @@ def _compose(name: str, *services: str) -> DockerCompose:
 def test_use_case_project_completes_use_case_ids_not_project_ids(tmp_path):
     """The masked case: project ``acme`` declaring use-case ``integration``.
 
-    `--list-hosts` shows ``server47.integration.api`` (that is what the
+    `otto lab show` shows ``server47.integration.api`` (that is what the
     placeholder walk registers); completion must offer the same string. The
     project-named id is not merely redundant — it names nothing, so a user who
     tab-completes it gets a host error for an id otto handed them.

@@ -1,3 +1,6 @@
-• east-dut0
-• east-tgen0
-• local
+╭──────────────────────────╮
+│ lab router-lab.east      │
+│ ├── east-dut0  UnixHost  │
+│ ├── east-tgen0  UnixHost │
+│ └── local  LocalHost     │
+╰──────────────────────────╯

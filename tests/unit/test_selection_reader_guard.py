@@ -42,9 +42,14 @@ CONSTANT_USES: "dict[tuple[str, str], str]" = {
 
 ALLOWED: "dict[tuple[str, str], str]" = {
     SPELLING: "the one spelling, which the reader reads",
-    ("otto.cli.main", "_lab_completer"): (
+    ("otto.cli.main", "lab_completer"): (
         "the completion cache's ``labs`` payload key (its ``completion_source`` and its "
         "``cached['labs']`` read), the lab names a source declares, not a context's parameters"
+    ),
+    ("otto.cli.invoke", "install_lab_selection"): (
+        "the one sanctioned writer of the root lab selection: a verb's positional ``LAB`` "
+        "is compared with a command-line ``-l`` and written into the root's ``labs`` "
+        "parameter, which the reader then reads"
     ),
     ("otto.cli.main", "DELEGATED_NAMES_KEYS"): (
         "the completion cache's ``labs`` payload key, named among the keys the cache "

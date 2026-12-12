@@ -1,4 +1,4 @@
-"""``otto --show-lab``: the lab as a readable tree, not a Python repr (#685).
+"""``otto lab show``: the lab as a readable tree, not a Python repr (#685).
 
 The library answers what each host and link IS (:func:`otto.labs.overview.lab_overview`,
 plain values); the CLI draws the tree (:func:`otto.cli.show_lab.render_lab`). Both
@@ -72,8 +72,12 @@ def test_the_overview_names_every_host_and_link_as_plain_values() -> None:
         address="10.0.0.1",
         transports=["ssh", "sftp"],
         products=["agent.tar.gz", "kcov.ko"],
+        reach=["router1"],
     )
     assert by_id["dut1"].address == "10.0.0.2 (via router1)"
+    assert by_id["dut1"].reach == ["router1", "dut1"]
+    assert by_id["local"].reach == []  # the root: otto runs here
+    assert not any(h.via_outside or h.reach_failure for h in overview.hosts)
     assert by_id["dut1"].transports == ["telnet", "nc"]
     assert by_id["local"].kind == "LocalHost"
     assert by_id["local"].address == "this machine"
@@ -141,7 +145,7 @@ def test_a_lab_with_no_links_has_no_links_branch() -> None:
 
 
 def test_show_lab_hosts_targetable_and_links_filtered(monkeypatch, tmp_path: Path) -> None:
-    """``--show-lab`` draws the scoped view: no out-of-scope host, no link that touches one."""
+    """``otto lab show`` draws the scoped view: no out-of-scope host, no link that touches one."""
     from tests._fixtures.fleet import dispatch_root, scope_workspace
 
     ws = scope_workspace(tmp_path)
@@ -154,7 +158,7 @@ def test_show_lab_hosts_targetable_and_links_filtered(monkeypatch, tmp_path: Pat
 
     result = dispatch_root(
         monkeypatch,
-        ["--show-lab"],
+        ["lab", "show"],
         lab=ws.lab,
         projects=[ws.inscope, ws.outscope],
         env={"COLUMNS": "240"},
@@ -167,3 +171,55 @@ def test_show_lab_hosts_targetable_and_links_filtered(monkeypatch, tmp_path: Pat
     assert any("kept" in line for line in tree)
     assert not any("\u2500\u2500 a-jump" in line for line in tree)
     assert not any("dropped" in line for line in tree)
+
+
+def _fields_naming(record: HostOverview, host_id: str) -> list[str]:
+    """The fields of *record*, other than ``address``, whose value mentions *host_id*."""
+    import dataclasses
+
+    return [
+        f.name
+        for f in dataclasses.fields(record)
+        if f.name != "address" and host_id in repr(getattr(record, f.name))
+    ]
+
+
+def test_out_of_scope_hop_is_dropped_and_flagged(tmp_path: Path) -> None:
+    """``a-dut`` hops through ``a-jump`` and ``b-jump``, neither in scope: both leave its reach."""
+    from tests._fixtures.fleet import scope_workspace
+
+    ws = scope_workspace(tmp_path, labs=("alpha", "beta"))
+    by_id = {h.id: h for h in lab_overview(ws.ctx.lab).hosts}
+    assert "a-jump" not in by_id
+    assert "b-jump" not in by_id
+    dut = by_id["a-dut"]
+    assert dut.reach == ["a-dut"]
+    assert dut.via_outside is True
+    assert dut.reach_failure is None
+    # The host's own address still says how it is reached.
+    assert "(via a-jump)" in dut.address
+    for outside in ("a-jump", "b-jump"):
+        assert _fields_naming(dut, outside) == [], outside
+
+
+def test_failure_ids_are_scope_filtered(tmp_path: Path) -> None:
+    """A failure names only hosts in scope: an unknown hop and an outside cycle member vanish."""
+    from otto.host.errors import ReachFailure
+    from tests._fixtures.fleet import scope_workspace
+
+    looping = _unix("a-dut-loop", "192.0.2.50", hop="c-loop")
+    partner = _unix("c-loop", "192.0.2.51", hop="a-dut-loop")
+    # Without ``beta``, a-dut's chain ends at ``b-jump``, which no lab holds.
+    ws = scope_workspace(tmp_path, extra_hosts=[looping, partner])
+    by_id = {h.id: h for h in lab_overview(ws.ctx.lab).hosts}
+    assert "c-loop" not in by_id
+
+    unknown = by_id["a-dut"]
+    assert unknown.reach is None
+    assert unknown.reach_failure == ReachFailure("unknown_hop", ())
+
+    cycle = by_id["a-dut-loop"]
+    assert cycle.reach is None
+    assert cycle.reach_failure == ReachFailure("hop_cycle", ("a-dut-loop",))
+    for record, outside in ((unknown, "b-jump"), (unknown, "a-jump"), (cycle, "c-loop")):
+        assert _fields_naming(record, outside) == [], (record.id, outside)

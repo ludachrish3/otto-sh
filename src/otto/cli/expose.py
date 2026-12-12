@@ -19,7 +19,7 @@ import typer
 from typing_extensions import override
 
 from ..config._typer import UsageError
-from .invoke import RENDER_POLICY_KEY, RenderPolicy, fail
+from .invoke import GATE_ATTR, RENDER_POLICY_KEY, RenderPolicy, fail
 
 if TYPE_CHECKING:
     from typer.core import TyperCommand, TyperGroup
@@ -406,6 +406,29 @@ def exposed_cli_names(cls: type | None) -> set[str]:
     return set(collect_exposed_methods(cls)) if cls is not None else set()
 
 
+def _verb_definitions(cls: type, attr_name: str) -> Iterable[Callable[..., Any]]:
+    """Yield *cls*'s definitions of the verb *attr_name*, nearest first, up its MRO.
+
+    Only definitions exposed under the same CLI name count, so an override
+    inherits the marks of the verb it overrides and of no other verb. The one
+    walk :func:`verb_help` and :func:`verb_gate` both resolve through.
+    """
+    fn = _verb_function(cls, attr_name)
+    cli_name = getattr(fn, "__cli_name__", None)
+    for klass in cls.__mro__:
+        candidate = klass.__dict__.get(attr_name)
+        if candidate is None or not getattr(candidate, "__cli_exposed__", False):
+            continue
+        if getattr(candidate, "__cli_name__", None) != cli_name:
+            continue
+        yield candidate
+
+
+def _verb_function(cls: type, attr_name: str) -> Callable[..., Any]:
+    """Return *cls*'s own function for the verb *attr_name* (unbound, as defined)."""
+    return inspect.getattr_static(cls, attr_name, None) or getattr(cls, attr_name)
+
+
 def verb_help(cls: type, attr_name: str) -> str:
     """Return the ``--help`` text for *cls*'s ``@cli_exposed`` verb *attr_name*.
 
@@ -416,27 +439,32 @@ def verb_help(cls: type, attr_name: str) -> str:
     without repeating it. With no ``help_`` anywhere, the first line of the
     method's own docstring.
     """
-    fn = inspect.getattr_static(cls, attr_name, None) or getattr(cls, attr_name)
-    cli_name = getattr(fn, "__cli_name__", None)
-    for klass in cls.__mro__:
-        candidate = klass.__dict__.get(attr_name)
-        if candidate is None or not getattr(candidate, "__cli_exposed__", False):
-            continue
-        if getattr(candidate, "__cli_name__", None) != cli_name:
-            continue
+    for candidate in _verb_definitions(cls, attr_name):
         help_ = getattr(candidate, "__cli_help__", None)
         if help_:
             return help_
+    fn = _verb_function(cls, attr_name)
     return ((fn.__doc__ or "").strip().splitlines() or [""])[0]
 
 
-def iter_exposed_verbs() -> Iterable[tuple[str, str, str, Callable[..., Any]]]:
-    """Yield ``(cli_name, attr_name, help, sample_func)`` across all registered host classes.
+def verb_gate(cls: type, attr_name: str) -> bool:
+    """Return whether *cls*'s verb *attr_name* takes the reservation check.
 
-    First registration of a cli-name wins; help comes from :func:`verb_help`.
-    ``sample_func`` is the unbound method used to derive the CLI signature
-    via :func:`~otto.cli.param_synth.build_cli_binding`.
+    The nearest definition that says (``@cli_exposed(gate=...)``) wins, up the
+    same MRO walk :func:`verb_help` makes, so an override with a bare
+    ``@cli_exposed`` keeps the marker of the verb it overrides
+    (``describe``'s ``gate=False``). A verb no definition says anything about
+    is gated.
     """
+    for candidate in _verb_definitions(cls, attr_name):
+        gate = getattr(candidate, GATE_ATTR, None)
+        if gate is not None:
+            return bool(gate)
+    return True
+
+
+def _first_exposures() -> Iterable[tuple[type, str, str]]:
+    """Yield ``(cls, cli_name, attr_name)`` for the first registered class exposing each verb."""
     from ..host.os_profile import HOST_CLASSES
     from ..registry import resolved
 
@@ -450,8 +478,34 @@ def iter_exposed_verbs() -> Iterable[tuple[str, str, str, Callable[..., Any]]]:
             if cli_name in seen:
                 continue
             seen.add(cli_name)
-            fn = inspect.getattr_static(cls, attr_name, None) or getattr(cls, attr_name)
-            yield cli_name, attr_name, verb_help(cls, attr_name), fn
+            yield cls, cli_name, attr_name
+
+
+def iter_exposed_verbs() -> Iterable[tuple[str, str, str, Callable[..., Any]]]:
+    """Yield ``(cli_name, attr_name, help, sample_func)`` across all registered host classes.
+
+    First registration of a cli-name wins; help comes from :func:`verb_help`.
+    ``sample_func`` is the unbound method used to derive the CLI signature
+    via :func:`~otto.cli.param_synth.build_cli_binding`.
+    """
+    for cls, cli_name, attr_name in _first_exposures():
+        yield cli_name, attr_name, verb_help(cls, attr_name), _verb_function(cls, attr_name)
+
+
+def verb_command(cls: type, cli_name: str, attr_name: str) -> Any:
+    """Build the command for *cls*'s verb *attr_name*, with the marks *cls* resolves for it.
+
+    The one place a host class's verb becomes a command: its signature from
+    *cls*'s own method, its help from :func:`verb_help` and its reservation
+    marker from :func:`verb_gate`.
+    """
+    return _synthesize_command(
+        cli_name,
+        attr_name,
+        verb_help(cls, attr_name),
+        _verb_function(cls, attr_name),
+        gate=verb_gate(cls, attr_name),
+    )
 
 
 def host_dry_run_references(ctx: typer.Context) -> "list[Any]":
@@ -493,14 +547,21 @@ def host_dry_run_references(ctx: typer.Context) -> "list[Any]":
 
 
 def _synthesize_command(
-    cli_name: str, attr_name: str, help_text: str, sample_func: Callable[..., Any]
+    cli_name: str,
+    attr_name: str,
+    help_text: str,
+    sample_func: Callable[..., Any],
+    *,
+    gate: bool,
 ) -> Any:
     """Build a vendored-click ``Command`` for *cli_name* via a throwaway Typer.
 
     The Typer-native way to convert a function — no hand-written click types.
     The async body runs under the command lifecycle via the leaf-invoke
     wrapper's coroutine bridge (``cli/invoke._wrap_invoke``), which wraps
-    these synthesized verbs as ``HostGroup`` resolves them.
+    these synthesized verbs as ``HostGroup`` resolves them. *gate* is the
+    verb's resolved reservation marker (:func:`verb_gate`), stamped as
+    ``GATE_ATTR`` for :func:`~otto.cli.invoke.leaf_is_gated`.
     """
     cmd_fn = make_method_command(attr_name, sample_func, cli_name)
     # Propagate the verb's per-invocation output-dir preference onto the command
@@ -523,6 +584,9 @@ def _synthesize_command(
     setattr(cmd_fn, EMPTY_SCOPE_ATTR, True)
     # The verb's own scope opt-out, read by the preamble and by help admission.
     setattr(cmd_fn, SCOPED_ATTR, getattr(sample_func, SCOPED_ATTR, True))
+    # Resolved up the class's MRO by the caller, not read off *sample_func*:
+    # an override that does not say inherits the overridden verb's marker.
+    setattr(cmd_fn, GATE_ATTR, gate)
     tmp = typer.Typer()
     tmp.command(name=cli_name, help=help_text or None, cls=_make_verb_command())(cmd_fn)
     converted: Any = typer.main.get_command(tmp)
@@ -618,19 +682,17 @@ def _make_host_group() -> "type[TyperGroup]":
         def _ensure_dynamic(self) -> None:
             if not hasattr(self, "_dynamic_names"):
                 self._dynamic_names = set()
-            for cli_name, attr_name, help_text, sample_func in iter_exposed_verbs():
+            for cls, cli_name, attr_name in _first_exposures():
                 if cli_name in self.commands:
                     continue
-                self.add_command(
-                    _synthesize_command(cli_name, attr_name, help_text, sample_func), cli_name
-                )
+                self.add_command(verb_command(cls, cli_name, attr_name), cli_name)
                 self._dynamic_names.add(cli_name)
 
         def _class_for(self, ctx: Any) -> type | None:
             # No host id to scope by (e.g. `otto host --help`, `otto host <TAB>`):
             # skip the lab probe entirely. Probing with no id can only ever return
             # None anyway, and doing so on a help path used to trigger a full lab
-            # load (with OTTO_LAB set) or spam the "Missing option '--lab'" message
+            # load (with OTTO_LAB set) or spam the "no lab selected" message
             # once per probe. Full unscoped menu, zero lab work.
             host_id = (ctx.params or {}).get("host_id")
             if not host_id:
@@ -709,8 +771,7 @@ def _make_host_group() -> "type[TyperGroup]":
                 cache = self._class_cmd_cache = {}
             key = (cls, cmd_name)
             if key not in cache:
-                fn = inspect.getattr_static(cls, attr_name, None) or getattr(cls, attr_name)
-                cache[key] = _synthesize_command(cmd_name, attr_name, verb_help(cls, attr_name), fn)
+                cache[key] = verb_command(cls, cmd_name, attr_name)
             return cache[key]
 
         @override
