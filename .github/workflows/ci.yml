@@ -1073,7 +1073,7 @@ jobs:
         env:
           TAG: ${{ needs.budget-scope.outputs.tag }}
         run: |
-          provenance="$(uv run python scripts/import_budget_delta.py base-cache-key --base "$TAG" --minor "${{ matrix.python }}")"
+          provenance=$(uv run python scripts/import_budget_delta.py base-cache-key --base "$TAG" --minor "${{ matrix.python }}")
           echo "key=budget-base-$TAG-$provenance-$RUNNER_OS-$RUNNER_ARCH-$ImageVersion" >> "$GITHUB_OUTPUT"
 
       # Restore and save are split so the base's records are kept even when the
