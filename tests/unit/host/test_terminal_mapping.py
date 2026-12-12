@@ -445,8 +445,8 @@ class TestTheSessionMeasures:
     async def test_a_frame_without_a_calibration_line_is_unmeasured(self):
         s = MockSession(command_frame=ZephyrFrame())
         await s.open_transport()
-        # Zephyr's READY is an error line, not a line of its own; nothing waits for a newline.
-        await _handshake(s, f"{s.markers.ready}: command not found")
+        # Zephyr's READY is an error line, read to its end; it carries no calibration.
+        await _handshake(s, f"{s.markers.ready}: command not found\r\n")
         assert s.terminal_mapping == "unmeasured"
 
     @pytest.mark.asyncio

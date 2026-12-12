@@ -608,6 +608,75 @@ class TestTimeout:
 # ---------------------------------------------------------------------------
 
 
+class TestAZephyrAnswerIsReadToItsEnd:
+    """#1987: nothing of the shell's answer to otto's markers is left for the next reader.
+
+    A Zephyr shell rejects each marker as a command (``<marker>: command not
+    found``, then on 2.7 a ``retCode`` line). The handshake's answer and a
+    command's END are each read to their end, so what a reader
+    finds waiting afterwards (a first ``expect``, the ``login`` bridge, the
+    next command's DEBUG buffer) holds the shell's prompt and nothing of
+    otto's.
+    """
+
+    @staticmethod
+    def _frames() -> list[CommandFrame]:
+        from custom_hosts.zephyr_inline import ZephyrInlineRetcodeFrame
+
+        return [ZephyrFrame(), ZephyrSerialFrame(), ZephyrInlineRetcodeFrame()]
+
+    @staticmethod
+    def _answer(frame: CommandFrame, token: str) -> str:
+        red, reset, prompt = "\x1b[1;31m", "\x1b[m", "\x1b[1;32m~$ \x1b[m"
+        code = "retCode = -8\r\n" if frame.type_name == "zephyr-inline" else ""
+        return f"{red}{token}: command not found\r\n{reset}{code}{prompt}"
+
+    @pytest.mark.parametrize("index", range(3), ids=["zephyr", "zephyr-serial", "zephyr-inline"])
+    @pytest.mark.asyncio
+    async def test_a_handshake_leaves_nothing_of_its_answer_unread(self, index: int) -> None:
+        frame = self._frames()[index]
+        s = MockSession(command_frame=frame)
+        await s.open_transport()
+        answer = asyncio.create_task(
+            s.feed_after_write("\r\n" + self._answer(frame, s._ready_marker))
+        )
+        await asyncio.wait_for(s._ensure_initialized(), 5)
+        await answer
+        assert s._initialized
+        left = await s._take_unread()
+        assert s._markers.prefix not in left, left
+        assert "command not found" not in left, left
+        assert "retCode" not in left, left
+
+    @pytest.mark.parametrize("index", range(3), ids=["zephyr", "zephyr-serial", "zephyr-inline"])
+    @pytest.mark.asyncio
+    async def test_a_command_leaves_nothing_of_its_end_unread(self, index: int) -> None:
+        from tests._fixtures import shell_transcripts
+
+        frame = self._frames()[index]
+        s = MockSession(command_frame=frame)
+        await s.open_transport()
+        handshake = asyncio.create_task(
+            s.feed_after_write("\r\n" + self._answer(frame, s._ready_marker))
+        )
+        await s._ensure_initialized()
+        await handshake
+        case = OutputCase(id="echo 3", command="echo 3", writes=b"3\n", retcode=0)
+        build = {
+            "zephyr": shell_transcripts.zephyr_transcript,
+            "zephyr-serial": shell_transcripts.zephyr_serial_transcript,
+            "zephyr-inline": shell_transcripts.zephyr_inline_transcript,
+        }[frame.type_name]
+        feed = asyncio.create_task(s.feed_after_write(build(case, s._markers)))
+        result = await s.run_cmd(cmd=case.command, timeout=5)
+        await feed
+        assert result.output == "3"
+        left = await s._take_unread()
+        assert s._markers.prefix not in left, left
+        assert "command not found" not in left, left
+        assert "retCode" not in left, left
+
+
 class TestZephyrRecovery:
     """Post-timeout recovery on the Zephyr dialect, driven through ``confirm_live``.
 
@@ -636,10 +705,12 @@ class TestZephyrRecovery:
 
     @pytest.mark.parametrize("frame_cls", [ZephyrFrame, ZephyrSerialFrame])
     @pytest.mark.asyncio
-    async def test_recovery_confirms_on_bare_token(self, frame_cls: type[CommandFrame]) -> None:
-        """A hung command is interrupted; the shell answers the probe with the bare
-        ``{recover}`` token (Zephyr rejects it as an unknown command and echoes it
-        back as OUTPUT) — recovery confirms and the session stays alive."""
+    async def test_recovery_confirms_on_the_shells_rejection(
+        self, frame_cls: type[CommandFrame]
+    ) -> None:
+        """A hung command is interrupted; the shell answers the probe by rejecting the
+        ``{recover}`` token (Zephyr quotes it in ``: command not found``, as OUTPUT)
+        — recovery confirms and the session stays alive."""
         session = await self._init_session(frame_cls)
 
         feed_task = asyncio.create_task(session.feed_after_write(f"{session._begin_marker}\n"))
@@ -648,7 +719,7 @@ class TestZephyrRecovery:
         # one keeps its wall-clock wait.
         async def feed_recovery() -> None:
             await asyncio.sleep(0.15)
-            session.feed(f"{session._recover_marker}\n")
+            session.feed(f"{session._recover_marker}: command not found\r\n")
 
         recovery_task = asyncio.create_task(feed_recovery())
 

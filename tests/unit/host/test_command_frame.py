@@ -289,8 +289,11 @@ class TestZephyrFrame:
             f"{M.begin}\rkernel version\rretval\r{M.end_prefix}\r"
         )
 
-    def test_end_pattern_is_bare_token_no_group(self):
-        assert self.frame.end_pattern(M).pattern == re.escape(M.end_prefix)
+    def test_end_pattern_reads_the_rejection_and_has_no_group(self):
+        pattern = self.frame.end_pattern(M)
+        assert pattern.groups == 0
+        assert pattern.fullmatch(f"{M.end_prefix}: command not found\r\n")
+        assert not pattern.search(M.end_prefix)  # the bare token is not the answer's end (#1987)
 
     def test_marks_begin_is_substring(self):
         assert self.frame.marks_begin(f"{M.begin}: command not found", m=M)
@@ -392,13 +395,16 @@ class TestRecoverProbe:
         pat = self.bash.recover_pattern(M)
         assert pat.search(f"{M.end_prefix}0__") is None
 
-    def test_zephyr_recover_pattern_matches_bare_token(self):
+    def test_zephyr_recover_pattern_reads_the_whole_rejection(self):
         pat = self.zephyr.recover_pattern(M)
-        assert pat.search(f"{M.recover}")
-        assert pat.search(f"{M.recover}: command not found")
+        assert pat.search(f"{M.recover}: command not found\r\n")
+        assert not pat.search(f"{M.recover}")
+        # The rejection's line ending is the answer's end.
+        assert not pat.search(f"{M.recover}: command not found")
 
     def test_zephyr_serial_inherits_recover_pattern(self):
-        assert ZephyrSerialFrame().recover_pattern(M).pattern == re.escape(M.recover)
+        serial = ZephyrSerialFrame().recover_pattern(M)
+        assert serial.pattern == self.zephyr.recover_pattern(M).pattern
 
 
 class TestQuietHistory:

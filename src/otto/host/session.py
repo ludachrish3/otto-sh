@@ -416,7 +416,9 @@ def scoped_source(pattern: str | re.Pattern[str]) -> str:
     return scoped
 
 
-def ready_pattern(m: SessionMarkers, *, line_ending: bool = False) -> re.Pattern[str]:
+def ready_pattern(
+    m: SessionMarkers, *, line_ending: bool = False, answer_tail: str = ""
+) -> re.Pattern[str]:
     r"""Compile the pattern a readiness handshake's reply has to satisfy.
 
     Line-anchored (or buffer-start) + ANSI-absorbing, so the marker can't
@@ -432,10 +434,16 @@ def ready_pattern(m: SessionMarkers, *, line_ending: bool = False) -> re.Pattern
     would match or not depending on whether it had arrived yet, and the
     handshake's measurement needs the whole line.
 
+    *answer_tail* is the frame's
+    :attr:`~otto.host.command_frame.CommandFrame.marker_answer_tail`: the rest
+    of the shell's answer to READY (Zephyr's ``: command not found`` and its
+    line ending), read with it so none of it is left for the next reader
+    (#1987).
+
     Module level rather than a closure in ``ShellSession._handshake`` so
     the shape can be pinned directly against what the dialects render.
     """
-    tail = r"\r*\n" if line_ending else ""
+    tail = (r"\r*\n" if line_ending else "") + answer_tail
     return re.compile(rf"(?:^|\r|\n)(?:{ESCAPE_SEQUENCE})*" + re.escape(m.ready) + tail)
 
 
@@ -1528,7 +1536,7 @@ class ShellSession(ABC, _ReadHookGuard):
         self._ready_marker = self._markers.ready
         self._recover_marker = self._markers.recover
         # The frame owns the end-of-output pattern (bash bakes the retcode into
-        # it; Zephyr's is the bare token). Compiled once per session.
+        # it; Zephyr's is the token and its rejection). Compiled once per session.
         self._end_pattern = self._frame.end_pattern(self._markers)
         # A non-default readiness ceiling (slow embedded shells) is set as an
         # instance attribute so it shadows the monkeypatchable class default
@@ -2290,7 +2298,9 @@ class ShellSession(ABC, _ReadHookGuard):
                 lambda data: self.write_transport(data=data),
                 _expect,
                 lambda m: self._handshake_payload(m, save=save, work=lines),
-                lambda m: ready_pattern(m, line_ending=measures),
+                lambda m: ready_pattern(
+                    m, line_ending=measures, answer_tail=self._frame.marker_answer_tail
+                ),
                 lambda: self._markers,
                 settle=0.0,
                 probe_timeout=self._init_probe_interval,
@@ -4089,6 +4099,9 @@ class ShellSession(ABC, _ReadHookGuard):
         # its own text alone, so a caller's pattern that matches inside a
         # marker and so splits it cannot hide the marker.
         held = ""
+        # What the read that found END brought past it (an expect's match can
+        # carry it there); "" when the read stopped at END.
+        past_end = ""
 
         def without_echo(lines: list[str]) -> list[str]:
             nonlocal echo_open, echo_len
@@ -4122,6 +4135,7 @@ class ShellSession(ABC, _ReadHookGuard):
                         # it past the record): only the text before it is.
                         # What the read held past this piece is fed with it.
                         after = "".join(text for text, _, _ in pieces[at + 1 :])
+                        past_end = after
                         read.feed(data + after)
                         body_end = fed - start + end_at.start()
                         fed += len(data) + len(after)
@@ -4208,6 +4222,8 @@ class ShellSession(ABC, _ReadHookGuard):
                         )
                     if answering is not None:
                         await self._answer_expect(answering, redact=redact)
+            if ended_on is not None:
+                await self._read_end_answer_rest(past_end)
         except BaseException:
             # Timed out, cancelled or refused: the complete lines held are logged.
             line_log.stop()
@@ -4222,6 +4238,21 @@ class ShellSession(ABC, _ReadHookGuard):
             tail=before_end.tail() if ended_on is not None else before_prompt,
             body="" if end.gated else read.raw()[echo_len:body_end],
         )
+
+    async def _read_end_answer_rest(self, past_end: str) -> None:
+        """Read the lines of the shell's answer to END after the one END was found on.
+
+        The frame's :attr:`~otto.host.command_frame.CommandFrame.marker_answer_lines`
+        after its first (the getting-started 2.7 frame's ``retCode`` line): a
+        command's read finds END within one line, so the rest of the answer
+        is read here, and nothing of it is left for the next reader (#1987).
+        Read only when the read that found END stopped there: when a caller's
+        expect carried it past END, *past_end* already holds what followed.
+        """
+        rest = self._frame.marker_answer_lines[1:]
+        if not rest or past_end:
+            return
+        await self._read_match(bounded_pattern(re.compile("".join(rest))))
 
     def _begun_before_end(self, buffer: str) -> bool:
         """Whether a line of *buffer* before its end record is the BEGIN marker's (marks_begin).

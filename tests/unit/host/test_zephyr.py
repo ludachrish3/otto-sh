@@ -145,8 +145,12 @@ class TestFraming:
         assert ZephyrFrame().recover(self.M) == f"{self.M.recover}\n"
 
     def test_end_pattern_has_no_retcode_group(self):
-        """The Zephyr END marker carries no exit code (retval reports it)."""
-        assert ZephyrFrame().end_pattern(self.M).pattern == re.escape(self.M.end_prefix)
+        """The Zephyr END marker carries no exit code (retval reports it).
+
+        Its pattern reads the shell's rejection of it to the line's end."""
+        pattern = ZephyrFrame().end_pattern(self.M)
+        assert pattern.groups == 0
+        assert pattern.pattern == re.escape(self.M.end_prefix) + r": command not found\r\n"
 
     def test_marks_begin_matches_command_not_found_line(self):
         """Zephyr rejects BEGIN as `<token>: command not found` — substring."""

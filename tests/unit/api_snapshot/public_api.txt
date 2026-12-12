@@ -926,6 +926,8 @@ member	otto.host.command_frame:BashFrame.isolates_exec	property:g--
 member	otto.host.command_frame:BashFrame.launch_line	method	sync	KO:launch:- KO:args:- KO:env:-
 member	otto.host.command_frame:BashFrame.live_hold_lines	attribute
 member	otto.host.command_frame:BashFrame.live_skip_lines	property:g--
+member	otto.host.command_frame:BashFrame.marker_answer_lines	attribute
+member	otto.host.command_frame:BashFrame.marker_answer_tail	property:g--
 member	otto.host.command_frame:BashFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host.command_frame:BashFrame.measures_terminal_mapping	attribute
 member	otto.host.command_frame:BashFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
@@ -969,6 +971,8 @@ member	otto.host.command_frame:CommandFrame.isolates_exec	property:g--
 member	otto.host.command_frame:CommandFrame.launch_line	method	sync	KO:launch:- KO:args:- KO:env:-
 member	otto.host.command_frame:CommandFrame.live_hold_lines	attribute
 member	otto.host.command_frame:CommandFrame.live_skip_lines	property:g--
+member	otto.host.command_frame:CommandFrame.marker_answer_lines	attribute
+member	otto.host.command_frame:CommandFrame.marker_answer_tail	property:g--
 member	otto.host.command_frame:CommandFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host.command_frame:CommandFrame.measures_terminal_mapping	attribute
 member	otto.host.command_frame:CommandFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
@@ -1029,6 +1033,8 @@ member	otto.host.command_frame:RawFrame.isolates_exec	property:g--
 member	otto.host.command_frame:RawFrame.launch_line	method	sync	KO:launch:- KO:args:- KO:env:-
 member	otto.host.command_frame:RawFrame.live_hold_lines	attribute
 member	otto.host.command_frame:RawFrame.live_skip_lines	property:g--
+member	otto.host.command_frame:RawFrame.marker_answer_lines	attribute
+member	otto.host.command_frame:RawFrame.marker_answer_tail	property:g--
 member	otto.host.command_frame:RawFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host.command_frame:RawFrame.measures_terminal_mapping	attribute
 member	otto.host.command_frame:RawFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
@@ -1096,6 +1102,8 @@ member	otto.host.command_frame:ZephyrFrame.isolates_exec	property:g--
 member	otto.host.command_frame:ZephyrFrame.launch_line	method	sync	KO:launch:- KO:args:- KO:env:-
 member	otto.host.command_frame:ZephyrFrame.live_hold_lines	attribute
 member	otto.host.command_frame:ZephyrFrame.live_skip_lines	property:g--
+member	otto.host.command_frame:ZephyrFrame.marker_answer_lines	attribute
+member	otto.host.command_frame:ZephyrFrame.marker_answer_tail	property:g--
 member	otto.host.command_frame:ZephyrFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host.command_frame:ZephyrFrame.measures_terminal_mapping	attribute
 member	otto.host.command_frame:ZephyrFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
@@ -1885,6 +1893,8 @@ member	otto.host:BashFrame.isolates_exec	property:g--
 member	otto.host:BashFrame.launch_line	method	sync	KO:launch:- KO:args:- KO:env:-
 member	otto.host:BashFrame.live_hold_lines	attribute
 member	otto.host:BashFrame.live_skip_lines	property:g--
+member	otto.host:BashFrame.marker_answer_lines	attribute
+member	otto.host:BashFrame.marker_answer_tail	property:g--
 member	otto.host:BashFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host:BashFrame.measures_terminal_mapping	attribute
 member	otto.host:BashFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
@@ -1928,6 +1938,8 @@ member	otto.host:CommandFrame.isolates_exec	property:g--
 member	otto.host:CommandFrame.launch_line	method	sync	KO:launch:- KO:args:- KO:env:-
 member	otto.host:CommandFrame.live_hold_lines	attribute
 member	otto.host:CommandFrame.live_skip_lines	property:g--
+member	otto.host:CommandFrame.marker_answer_lines	attribute
+member	otto.host:CommandFrame.marker_answer_tail	property:g--
 member	otto.host:CommandFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host:CommandFrame.measures_terminal_mapping	attribute
 member	otto.host:CommandFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
@@ -3166,6 +3178,8 @@ member	otto.host:RawFrame.isolates_exec	property:g--
 member	otto.host:RawFrame.launch_line	method	sync	KO:launch:- KO:args:- KO:env:-
 member	otto.host:RawFrame.live_hold_lines	attribute
 member	otto.host:RawFrame.live_skip_lines	property:g--
+member	otto.host:RawFrame.marker_answer_lines	attribute
+member	otto.host:RawFrame.marker_answer_tail	property:g--
 member	otto.host:RawFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host:RawFrame.measures_terminal_mapping	attribute
 member	otto.host:RawFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
@@ -3933,6 +3947,8 @@ member	otto.host:ZephyrFrame.isolates_exec	property:g--
 member	otto.host:ZephyrFrame.launch_line	method	sync	KO:launch:- KO:args:- KO:env:-
 member	otto.host:ZephyrFrame.live_hold_lines	attribute
 member	otto.host:ZephyrFrame.live_skip_lines	property:g--
+member	otto.host:ZephyrFrame.marker_answer_lines	attribute
+member	otto.host:ZephyrFrame.marker_answer_tail	property:g--
 member	otto.host:ZephyrFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host:ZephyrFrame.measures_terminal_mapping	attribute
 member	otto.host:ZephyrFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
