@@ -149,16 +149,64 @@ def test_a_manifest_that_cannot_be_trusted_takes_its_bytecode_with_it(repo, tmp_
     assert manifest[sm.HIGH_WATER] == _FIRST + 2 * 10**9
 
 
-def test_a_trusted_manifest_keeps_its_bytecode(repo, tmp_path):
+def _mirror(cache: Path, source: Path, tag: str = "cpython-310") -> Path:
+    """Where a cache directory keeps the bytecode of *source*."""
+    return cache / source.parent.relative_to("/") / f"{source.stem}.{tag}.pyc"
+
+
+def test_a_trusted_manifest_keeps_the_bytecode_of_tracked_sources_only(repo, tmp_path):
+    """Untracked and generated files, scratch copies and other trees are not the manifest's."""
     cache = tmp_path / "cache"
     sm.sync(repo, cache, now_ns=_T0)
-    written = cache / "tree" / "a.cpython-310.pyc"
-    written.parent.mkdir()
-    written.write_bytes(b"current")
+    kept = [
+        _mirror(cache, repo / "pkg" / "a.py"),
+        _mirror(cache, repo / "b.py", "cpython-310-pytest-9.1.1"),
+    ]
+    dropped = [
+        _mirror(cache, repo / "c.py"),
+        _mirror(cache, repo / "pkg" / "generated.py"),
+        _mirror(cache, tmp_path / "elsewhere" / "a.py"),
+    ]
+    for pyc in kept + dropped:
+        pyc.parent.mkdir(parents=True, exist_ok=True)
+        pyc.write_bytes(b"current")
 
     assert sm.sync(repo, cache, now_ns=_T0) == (2, 0)
 
-    assert written.read_bytes() == b"current"
+    assert [pyc.exists() for pyc in kept] == [True, True]
+    assert [pyc.exists() for pyc in dropped] == [False, False, False]
+
+
+def test_pytest_never_passes_a_regenerated_untracked_test_on_restored_bytecode(repo, tmp_path):
+    """A generated test file: same path, size and time in two runs, another content.
+
+    The sync cannot give an untracked file a time, so it carries none of its
+    bytecode over; the control shows pytest passing the red file without it.
+    """
+    cache = tmp_path / "cache"
+    test = repo / "test_generated.py"
+    stamp = 1_800_000_020 * 10**9
+
+    def outcome(body: str, *, synced: bool) -> int:
+        test.write_text(f"def test_it():\n    assert {body}\n")
+        os.utime(test, ns=(stamp, stamp))
+        if synced:
+            sm.sync(repo, cache, now_ns=_T0)
+        return subprocess.run(
+            [
+                *[sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],
+                *["-p", "no:randomly", "-o", "addopts=", "--rootdir", str(repo), str(test)],
+            ],
+            cwd=repo,
+            env={"PYTHONPYCACHEPREFIX": str(cache), "PATH": os.environ.get("PATH", "")},
+            capture_output=True,
+            check=False,
+        ).returncode
+
+    assert outcome("1 == 1", synced=True) == 0
+    assert outcome("1 == 2", synced=False) == 0, "control: the stale rewritten module runs"
+    assert outcome("1 == 1", synced=True) == 0
+    assert outcome("1 == 2", synced=True) == 1
 
 
 @pytest.mark.parametrize("time", ["yesterday", 5, 10**30])

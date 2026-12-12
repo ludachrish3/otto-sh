@@ -45,7 +45,10 @@ ever served to a source whose time is *t*, and:
 * *Bytecode stands only under its manifest.* A manifest that is missing,
   unreadable, of another :data:`VERSION` or too close to the clock is not
   trusted: every ``.pyc`` in the cache directory is deleted and the counter
-  starts again. The cache directory travels as one unit (manifest and
+  starts again. Under a trusted one, every ``.pyc`` that is not the bytecode
+  of a tracked source is deleted too: a generated or untracked file, a test's
+  scratch copy and an installed package get their times from elsewhere, and
+  nothing here can answer for them. The cache directory travels as one unit (manifest and
   bytecode together), and clearing the ``bytecode`` cache removes both.
 
 What is left is what Python's own check cannot see either: a source given
@@ -113,18 +116,26 @@ def _read(manifest: Path) -> "tuple[dict[str, list], int] | None":
     return files, high_water
 
 
-def _drop_bytecode(cache: Path) -> None:
-    """Delete every ``.pyc`` under *cache*: none of it has a manifest to stand under."""
+def _prune(cache: Path, governed: "set[Path]") -> None:
+    """Delete every ``.pyc`` under *cache* that is not the bytecode of a source in *governed*.
+
+    A cache directory mirrors absolute source paths: ``<cache>/a/b/m.<tag>.pyc``
+    is the bytecode of ``/a/b/m.py``, whatever the tag (the interpreter's, or
+    pytest's for a rewritten test module).
+    """
     for dirpath, _, names in os.walk(cache):
+        mirrored = Path(os.sep) / Path(dirpath).relative_to(cache)
         for name in names:
-            if name.endswith(".pyc"):
+            if name.endswith(".pyc") and mirrored / (name.split(".", 1)[0] + ".py") not in governed:
                 Path(dirpath, name).unlink(missing_ok=True)
 
 
 def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, int]":
     """Restore or renew each tracked source's time under *root*; ``(restored, renewed)``.
 
-    *cache* is the bytecode cache directory, which holds the manifest;
+    *cache* is the bytecode cache directory, which holds the manifest; *root*
+    must be the path the sources are imported by (the action passes none, so
+    the working directory);
     *now_ns* is the clock reading, for a test to fix.
     """
     manifest = cache / MANIFEST_NAME
@@ -136,8 +147,10 @@ def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, in
     room_ns = SYNC_GAP_NS + len(names) * _SECOND_NS
     if trusted is not None and trusted[1] + room_ns > now_ns - CLOCK_MARGIN_NS:
         trusted = None
+    # Only bytecode this manifest accounts for is carried on: none when the
+    # manifest is not trusted, and otherwise that of the tracked sources.
+    _prune(cache, set() if trusted is None else {root / name for name in names})
     if trusted is None:
-        _drop_bytecode(cache)
         trusted = {}, EPOCH_NS
     recorded, high_water = trusted
     next_ns = high_water + SYNC_GAP_NS
