@@ -1016,10 +1016,10 @@ jobs:
             echo "head=$HEAD"
           } >> "$GITHUB_OUTPUT"
 
-  # One leg per minor, serial inside a leg (the delta measures every side in a
-  # pristine worktree and venv). timeout-minutes is a placeholder: re-set it
-  # from the first measured leg's elapsed time (reports/budget/run.log in the
-  # `budget-<minor>` artifact).
+  # One leg per minor; inside a leg the base and the tip of a pair are measured
+  # at once, one per CPU (each side in a pristine worktree and venv).
+  # timeout-minutes is a placeholder: re-set it from the first measured leg's
+  # elapsed time (reports/budget/run.log in the `budget-<minor>` artifact).
   import-budget-delta:
     needs: [gate-admission, budget-scope]
     if: needs.budget-scope.outputs.run == 'true'

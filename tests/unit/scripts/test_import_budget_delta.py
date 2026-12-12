@@ -13,7 +13,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import fields
+import threading
+import time
+from dataclasses import fields, replace
 from pathlib import Path
 
 import pytest
@@ -1469,13 +1471,20 @@ class FakeRunner:
 
 
 def _settings(
-    repo: TmpGitRepo, out: Path, minors=("3.10",), approve=(), base=None, tip="HEAD", file_base=None
+    repo: TmpGitRepo,
+    out: Path,
+    minors=("3.10",),
+    approve=(),
+    base=None,
+    tip="HEAD",
+    file_base=None,
+    jobs=1,
 ) -> Settings:
     """*approve* is the entries of an approvals file naming the repo's tag as its base."""
     approvals = _approvals_path(repo.root.parent, approve, file_base or base_ref(repo.root))
     return Settings(
         repo=repo.root, out=out, base=base or base_ref(repo.root), tip=tip,
-        minors=list(minors), approvals=approvals, holder_root=out.parent / "holders",
+        minors=list(minors), approvals=approvals, holder_root=out.parent / "holders", jobs=jobs,
     )  # fmt: skip
 
 
@@ -1670,7 +1679,7 @@ def test_a_quiet_pair_passes_and_leaves_base_and_head_records(tmp_path: Path, ca
     for side in (base, head):
         assert sorted(p.name for p in side.iterdir()) == ["3.10.json", "3.10.status.json"]
     assert sorted(p.name for p in (out / "scratch").iterdir()) == [
-        "3.10.python.txt", "version-3.10.txt"
+        "base-3.10.python.txt", "tip-3.10.python.txt", "version-3.10.txt"
     ]  # fmt: skip
 
 
@@ -1684,6 +1693,215 @@ def test_a_quiet_run_over_two_minors_measures_each_minor_once_per_side(tmp_path:
         ("sync", "base", "3.11"), ("version", "base", "3.11"), ("report", "base", "3.11"),
         ("sync", "tip", "3.11"), ("version", "tip", "3.11"), ("report", "tip", "3.11"),
     ]  # fmt: skip
+
+
+def _records(out: Path) -> "dict[str, str]":
+    """Every record file under *out* (the reports and statuses), by its path below *out*."""
+    return {
+        p.relative_to(out).as_posix(): p.read_text()
+        for p in sorted(out.rglob("*.json"))
+        if not p.name.endswith(".status.json")
+    }
+
+
+@pytest.mark.parametrize("jobs", [2, 4])
+def test_sides_measured_at_once_reach_what_one_job_reaches(tmp_path: Path, capsys, jobs: int):
+    """Every side measured once per pair, the same records and verdicts, printed in minor order."""
+    minors = ("3.10", "3.11", "3.12")
+    series = {("tip", "3.11"): [{PLAIN: 504}] * 2}
+    results = {}
+    for n in (1, jobs):
+        repo, _b, _t = _repo(tmp_path / f"jobs-{n}")
+        runner = FakeRunner(series=series)
+        out = tmp_path / f"jobs-{n}" / "out"
+        rc = measure(_settings(repo, out, minors=minors, jobs=n), runner)
+        text = capsys.readouterr().out
+        results[n] = (rc, sorted(runner.calls), _records(out), text)
+        assert _holders_empty(tmp_path / f"jobs-{n}" / "holders")
+        assert repo.git("worktree", "list").count("\n") == 1, "every throwaway worktree is removed"
+    one, many = results[1], results[jobs]
+    assert many[0] == one[0] == 1, "the 3.11 growth stops either way"
+    assert many[1] == one[1], "the same steps, each once per side and pair"
+    assert many[2] == one[2], "the same records"
+    verdicts = [line for line in many[3].splitlines() if line.startswith("CPython ")]
+    assert verdicts == [line for line in one[3].splitlines() if line.startswith("CPython ")]
+    assert [v.split()[1] for v in verdicts] == list(minors), "printed in minor order"
+
+
+def test_minors_run_at_once_and_print_in_order_whichever_finishes_first(tmp_path: Path, capsys):
+    """3.10's report waits for 3.11's to finish: only side-by-side minors get past it."""
+    later_done = threading.Event()
+
+    class FirstWaitsForSecond(FakeRunner):
+        def __call__(self, argv, cwd, env, out):
+            minor = env.get("UV_PROJECT_ENVIRONMENT", "").rsplit("venv-", 1)[-1]
+            report = "--report-json" in argv
+            if report and minor == "3.10":
+                assert later_done.wait(timeout=30), "3.11 never ran beside 3.10"
+            rc = super().__call__(argv, cwd, env, out)
+            if report and minor == "3.11":
+                later_done.set()
+            return rc
+
+    repo, _b, _t = _repo(tmp_path)
+    settings = _settings(repo, tmp_path / "out", minors=("3.10", "3.11"), jobs=4)
+    assert measure(settings, FirstWaitsForSecond()) == 0
+    text = capsys.readouterr().out
+    assert text.index("CPython 3.10") < text.index("CPython 3.11")
+
+
+def test_sides_measured_at_once_keep_their_output_apart(tmp_path: Path, capsys):
+    """Quiet sides send the sync's and the harness's stdout to their own logs in scratch."""
+    seen: "list[tuple[str, Path | None]]" = []
+
+    class Spy(FakeRunner):
+        def __call__(self, argv, cwd, env, out):
+            if argv[:2] == ["uv", "sync"]:
+                seen.append(("sync", out))
+            elif "--report-json" in argv:
+                seen.append(("report", out))
+            return super().__call__(argv, cwd, env, out)
+
+    repo, _b, _t = _repo(tmp_path)
+    out = tmp_path / "out"
+    assert measure(_settings(repo, out, jobs=2), Spy()) == 0
+    scratch = out / "scratch"
+    assert sorted(seen, key=str) == sorted(
+        [(step, scratch / f"{side}-3.10.{step}.log") for side in ("base", "tip")
+         for step in ("sync", "report")], key=str,
+    )  # fmt: skip
+    assert f"measuring v1.0.0 on 3.10 (output: {scratch / 'base-3.10.*.log'})" in (
+        capsys.readouterr().out
+    )
+
+
+def test_one_job_keeps_the_output_on_this_process_s_stdout(tmp_path: Path):
+    outs = []
+
+    class Spy(FakeRunner):
+        def __call__(self, argv, cwd, env, out):
+            if argv[:2] == ["uv", "sync"] or "--report-json" in argv:
+                outs.append(out)
+            return super().__call__(argv, cwd, env, out)
+
+    repo, _b, _t = _repo(tmp_path)
+    assert measure(_settings(repo, tmp_path / "out"), Spy()) == 0
+    assert outs == [None] * 4
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_the_jobs_bound_how_many_sides_measure_at_once(tmp_path: Path, jobs: int):
+    lock = threading.Lock()
+    live = [0, 0]  # in flight now, the most ever
+
+    class Counting(FakeRunner):
+        def __call__(self, argv, cwd, env, out):
+            if "--report-json" not in argv:
+                return super().__call__(argv, cwd, env, out)
+            with lock:
+                live[0] += 1
+                live[1] = max(live[1], live[0])
+            time.sleep(0.05)  # long enough for every free slot to fill
+            try:
+                return super().__call__(argv, cwd, env, out)
+            finally:
+                with lock:
+                    live[0] -= 1
+
+    repo, _b, _t = _repo(tmp_path)
+    settings = _settings(repo, tmp_path / "out", minors=("3.10", "3.11", "3.12"), jobs=jobs)
+    assert measure(settings, Counting()) == 0
+    assert live[1] <= jobs
+
+
+def test_a_failed_side_under_several_jobs_names_its_log_and_the_others_are_judged(
+    tmp_path: Path, capsys
+):
+    class SyncFailsOn311(FakeRunner):
+        def __call__(self, argv, cwd, env, out):
+            minor = env.get("UV_PROJECT_ENVIRONMENT", "").rsplit("venv-", 1)[-1]
+            if argv[:2] == ["uv", "sync"] and minor == "3.11":
+                return 3  # no shared state touched: sides run on several threads
+            return super().__call__(argv, cwd, env, out)
+
+    repo, _b, _t = _repo(tmp_path)
+    out = tmp_path / "out"
+    settings = _settings(repo, out, minors=("3.10", "3.11", "3.12"), jobs=3)
+    assert measure(settings, SyncFailsOn311()) == 2
+    text = capsys.readouterr().out
+    assert "step sync exited 3" in text
+    assert f"v1.0.0 on 3.11: step sync failed; its output is in {out / 'scratch'}" in text
+    assert "CPython 3.10" in text, "the other minors are judged"
+    assert "CPython 3.12" in text, "the other minors are judged"
+    assert _holders_empty(tmp_path / "holders")
+
+
+def _bare_run(tmp_path: Path, jobs: int, runner) -> "delta._Run":
+    repo, base_sha, tip_sha = _repo(tmp_path)
+    settings = _settings(repo, tmp_path / "out", minors=("3.10", "3.11"), jobs=jobs)
+    return delta._Run(
+        settings, base_sha, tip_sha, "b" * 40, "t" * 40, "instrument", runner,
+        threading.BoundedSemaphore(jobs),
+    )  # fmt: skip
+
+
+def test_a_side_that_gets_its_slot_after_the_run_stops_measures_nothing(tmp_path: Path):
+    runner = FakeRunner()
+    run = _bare_run(tmp_path, 2, runner)
+    run.stop.set()
+    with pytest.raises(MeasureError, match="not measured: the run is stopping"):
+        delta._cached_or_measured(run, "base", "3.10", tmp_path / "out" / "v1.0.0", None)
+    assert runner.calls == []
+
+
+def test_an_interrupt_stops_the_run_and_waits_for_the_minors_running(tmp_path: Path):
+    """The interrupt reaches the main thread; the other minor sees the stop and ends."""
+    run = _bare_run(tmp_path, 2, FakeRunner())
+    saw_stop = []
+    running = threading.Event()
+
+    def judge(run_, minor, approvals):
+        if minor == "3.10":
+            # Only once 3.11 runs: a minor not yet started is cancelled, never run.
+            assert running.wait(timeout=30)
+            raise KeyboardInterrupt
+        running.set()
+        saw_stop.append(run_.stop.wait(timeout=30))
+        raise MeasureError("stopped")
+
+    with pytest.raises(KeyboardInterrupt):
+        list(delta._judged(run, judge, []))
+    assert saw_stop == [True], "3.11 saw the stop, and the pool waited for it"
+
+
+def test_a_confirming_pair_s_logs_keep_the_first_pair_s(tmp_path: Path):
+    def job(dest: Path) -> SideJob:
+        return SideJob(repo=tmp_path, name="tip", sha="s", harness_sha="s", minor="3.10",
+                       dest=dest, log=tmp_path / "run.log", scratch=tmp_path / "scratch",
+                       quiet=True)  # fmt: skip
+
+    out = tmp_path / "out"
+    first = job(out / "t").output("report")
+    again = job(out / "t" / "again-1" / "t").output("report")
+    assert first == tmp_path / "scratch" / "tip-3.10.report.log"
+    assert again == tmp_path / "scratch" / "tip-3.10.again-1.report.log"
+    assert replace(job(out / "t"), quiet=False).output("report") is None
+
+
+def test_the_jobs_default_to_the_cpus_and_refuse_zero(tmp_path: Path, monkeypatch, capsys):
+    repo, _b, _t = _repo(tmp_path)
+    seen = []
+    monkeypatch.setattr(delta, "measure", lambda s, runner: seen.append(s.jobs) or 0)
+    monkeypatch.setattr(delta, "default_jobs", lambda: 7)
+    argv = ["measure", "--repo", str(repo.root), "--out", str(tmp_path / "out")]
+    assert main(argv) == 0
+    assert main([*argv, "--jobs", "3"]) == 0
+    assert seen == [7, 3]
+    with pytest.raises(SystemExit) as refused:
+        main([*argv, "--jobs", "0"])
+    assert refused.value.code == 2
+    assert "0 is not a positive count" in capsys.readouterr().err
+    assert delta.default_jobs() >= 1
 
 
 @pytest.mark.parametrize(

@@ -2983,7 +2983,17 @@ make import-snapshot ONLY=help_project_warm   # rewrite only these surfaces' ent
   fields that release cannot read): a deliberate breaking change to lab fields
   edits it in the same pull request. A base whose project did not run is
   never reused from the cache. Each step's elapsed seconds are in
-  `reports/budget/run.log`. Each side and minor is measured in
+  `reports/budget/run.log`. The sides (one tree under one minor) are
+  measured side by side, one per CPU (`--jobs N` sets the number, `--jobs
+  1` measures one at a time): the base and the tip of a pair, and the
+  minors, while a minor's confirming pairs still follow its first. A count
+  does not depend on how busy the box is, and the verdicts print in minor
+  order. With more than one job, each side sends its sync's and the
+  harness's output to `reports/budget/scratch/<side>-<minor>.sync.log` and
+  `.report.log` (a confirming pair's carry its `again-N`), and a failed step
+  names its log. An interrupt stops the sides still waiting for a CPU; the
+  ones measuring end and clean up as before.
+  Each side and minor is measured in
   `$TMPDIR/otto-budget-delta/<side>-<minor>/` (two worktrees and a venv,
   about half a gigabyte, removed before and after every measurement); the
   harness's bytecode cache, `~/.cache/otto/import-budget-pycache`, persists

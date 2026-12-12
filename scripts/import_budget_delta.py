@@ -21,8 +21,15 @@ grew for, over the whole span, is a NOTE (unused), never a stop. A shuffle
 bucket that rose is within it, the shuffle is approved growth beside declines,
 named and not a stop; otherwise, once reproduced, it stops.
 
-File operations only, never wall clock. Serial, one interpreter at a time, the
-primary first. Every minor is judged, whatever an earlier one found: the run
+File operations only, never wall clock. Up to `--jobs` sides (one tree under
+one minor) are measured at once, by default one per CPU: the base and the tip
+of a pair, and the minors, run side by side, since a count does not depend on
+how busy the box is (each side has its own holder, venv, homes and bytecode
+mirror, and no measured child lists a directory another side writes in). A
+minor's confirming pairs still follow its first pair, and the verdicts and
+tables print in minor order, the primary first, each once its minor and every
+one before it are judged. `--jobs 1` measures one side at a time. Every minor
+is judged, whatever an earlier one found: the run
 stops once, at the end, with every minor's verdict printed and, when anything
 grew beyond its approval, ONE complete approvals file to commit (the entries
 that were used, plus the ones the stops warrant), so a release is not
@@ -60,7 +67,10 @@ printed) and is listed, not judged; at the tip it is invalid evidence. Under
       again-1/, again-2/  that tip's confirming pairs (<base-tag>/ and <measured
                        tree>/ inside), reused on the same terms and removed
                        with their tip: an approvals-only retry measures nothing
-    scratch/           the interpreter probes' output; not records
+    scratch/           the interpreter probes' output and, with more than one
+                       job, each side's sync and harness output
+                       (`<side>-<minor>[.again-N].sync.log`, `.report.log`);
+                       not records
     run.log            every command, its exit status and elapsed seconds
 
 Each side and minor is measured in `$TMPDIR/otto-budget-delta/<side>-<minor>/`
@@ -93,8 +103,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -531,6 +543,10 @@ def _harness() -> "ModuleType":
 _TREE_HARNESSES: "dict[str, ModuleType]" = {}
 """Digest of a harness and its uv_env -> that harness, loaded once (:func:`_harness_in`)."""
 
+_HARNESS_LOCK = threading.Lock()
+"""Held while :func:`_harness_in` looks up or loads a harness, so sides measured at once
+load each one once and never see it half run."""
+
 
 def _harness_in(tree: Path) -> "ModuleType":
     """Return *tree*'s own `scripts/import_budget.py`, loaded by path: the harness that reports.
@@ -546,9 +562,12 @@ def _harness_in(tree: Path) -> "ModuleType":
         hashed.update(part.read_bytes())
         hashed.update(b"\0")
     digest = hashed.hexdigest()
-    known = _TREE_HARNESSES.get(digest)
-    if known is not None:
-        return known
+    with _HARNESS_LOCK:
+        return _TREE_HARNESSES.get(digest) or _load_harness(path, digest)
+
+
+def _load_harness(path: Path, digest: str) -> "ModuleType":
+    """Load the harness at *path*, keyed *digest*, into :data:`_TREE_HARNESSES`; return it."""
     name = f"_import_budget_{digest[:16]}"
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
@@ -1132,6 +1151,8 @@ class Settings:
     approvals: Path
     holder_root: "Path | None" = None
     """Where throwaway worktrees and venvs are made (None: the system temp dir)."""
+    jobs: int = 1
+    """How many sides are measured at once; 1 measures them one after another."""
 
 
 @dataclass(frozen=True)
@@ -1152,6 +1173,22 @@ class SideJob:
     """Where the interpreter probe's output goes: never beside the records."""
     holder_root: "Path | None" = None
     """The parent of `otto-budget-delta/<name>-<minor>` (None: the system temp dir)."""
+    quiet: bool = False
+    """Send the sync's and the harness's stdout to a log under *scratch*
+    (:meth:`output`) rather than this process's, so sides measured at once do not
+    interleave."""
+
+    def output(self, step: str) -> "Path | None":
+        """Where *step*'s stdout goes when quiet, else None (this process's stdout).
+
+        `<scratch>/<name>-<minor>.<step>.log`, with the confirming pair's directory
+        (`again-N`) before the step, so a later pair keeps the earlier one's log.
+        """
+        if not self.quiet:
+            return None
+        pair = self.dest.parent.name
+        again = f".{pair}" if pair.startswith("again-") else ""
+        return self.scratch / f"{self.name}-{self.minor}{again}.{step}.log"
 
 
 def _git(repo: Path, *args: str, env: "dict[str, str] | None" = None) -> str:
@@ -1217,11 +1254,20 @@ def _logged(runner: Runner, log: Path, elapsed: "dict[str, float]", step: str) -
         started = time.monotonic()
         rc = runner(argv, cwd, env, out)
         elapsed[step] = round(time.monotonic() - started, 1)
-        with log.open("a") as fh:
+        with _LOG_LOCK, log.open("a") as fh:
             fh.write(f"$ {' '.join(argv)}  (cwd={cwd}) -> {rc} ({elapsed[step]} s)\n")
         return rc
 
     return run
+
+
+_LOG_LOCK = threading.Lock()
+"""Held while a line is appended to run.log, which sides measured at once share."""
+
+_WORKTREES_LOCK = threading.RLock()
+"""Held around every `git worktree` add, remove and prune: sides measured at once share
+the repository's worktree registry, and a prune must never see another side's worktree
+half made. Reentrant, since a fresh holder removes what an interrupted run left."""
 
 
 def _envs(harness: "ModuleType", venv: Path) -> "tuple[dict[str, str], dict[str, str]]":
@@ -1257,7 +1303,8 @@ def interpreter_version(minor: str, runner: Runner, scratch: Path) -> "str | Non
 
 def _worktree(repo: Path, holder: Path, name: str, sha: str) -> Path:
     tree = holder / f"tree-{name}"
-    _git(repo, "worktree", "add", "--detach", "--quiet", str(tree), sha)
+    with _WORKTREES_LOCK:
+        _git(repo, "worktree", "add", "--detach", "--quiet", str(tree), sha)
     return tree
 
 
@@ -1271,17 +1318,25 @@ def _remove_one(repo: Path, tree: Path) -> "str | None":
 
 
 def _remove_worktrees(repo: Path, holder: Path) -> "list[str]":
-    """Unregister every worktree under *holder* and delete it; return every failure, raise none."""
-    failures = [
-        f for tree in sorted(holder.glob("tree-*")) if (f := _remove_one(repo, tree)) is not None
-    ]
+    """Unregister every worktree under *holder* and delete it; return every failure, raise none.
+
+    Only the git calls hold :data:`_WORKTREES_LOCK`; deleting the holder (its venv is
+    most of half a gigabyte) does not keep other sides from adding their worktrees.
+    """
+    with _WORKTREES_LOCK:
+        failures = [
+            f
+            for tree in sorted(holder.glob("tree-*"))
+            if (f := _remove_one(repo, tree)) is not None
+        ]
     try:
         shutil.rmtree(holder)
     except OSError as e:
         failures.append(f"holder {holder} not deleted: {e}")
     if failures:
         try:
-            _git(repo, "worktree", "prune")
+            with _WORKTREES_LOCK:
+                _git(repo, "worktree", "prune")
         except MeasureError as e:
             failures.append(str(e))
     return failures
@@ -1297,6 +1352,11 @@ def _fresh_holder(job: SideJob) -> Path:
     already gone (a holder swept away outside git) are pruned first, or the
     next ``git worktree add`` at the same path would refuse.
     """
+    with _WORKTREES_LOCK:
+        return _fresh_holder_locked(job)
+
+
+def _fresh_holder_locked(job: SideJob) -> Path:
     _git(job.repo, "worktree", "prune")
     root = job.holder_root or Path(tempfile.gettempdir())
     holder = root / "otto-budget-delta" / f"{job.name}-{job.minor}"
@@ -1325,13 +1385,14 @@ def _steps(
     py = str(reporting.venv_python(venv))
     elapsed: "dict[str, float]" = {}
     status: "dict[str, object]" = {"elapsed": elapsed}
+    job.scratch.mkdir(parents=True, exist_ok=True)
     status["sync"] = _logged(runner, job.log, elapsed, "sync")(
-        reporting.sync_argv(job.minor), tree, outer, None
+        reporting.sync_argv(job.minor), tree, outer, job.output("sync")
     )
     if status["sync"] != 0:
         return status
-    job.scratch.mkdir(parents=True, exist_ok=True)
-    version = job.scratch / f"{job.minor}.python.txt"
+    # Per side: the base and the tip of a minor may be measured at once.
+    version = job.scratch / f"{job.name}-{job.minor}.python.txt"
     status["version"] = _logged(runner, job.log, elapsed, "version")(
         [py, "-c", VERSION_SNIPPET], tree, inner, version
     )
@@ -1346,7 +1407,7 @@ def _steps(
         # command-list helper; this process runs under the tip's, so it reads
         # the list once and hands it over.
         {**inner, reporting.VERBS_ENV: ",".join(_harness().first_party_commands())},
-        None,
+        job.output("report"),
     )
     return status
 
@@ -1419,6 +1480,11 @@ class _Run:
     """`measured_tree` of the tip: its records' directory name."""
     instrument: str
     runner: Runner
+    slots: "threading.Semaphore"
+    """One per side that may be measured at once (`Settings.jobs`)."""
+    stop: threading.Event = field(default_factory=threading.Event)
+    """Set when the run is ending early (an interrupt, an unexpected error): a side
+    still waiting for a slot then measures nothing (:func:`_cached_or_measured`)."""
 
     def job(self, name: str, minor: str, dest: Path) -> SideJob:
         """Return the SideJob for *name* (`base` or `tip`) on *minor* into *dest*."""
@@ -1426,8 +1492,14 @@ class _Run:
         s = self.settings
         return SideJob(
             s.repo, name, sha, self.tip_sha, minor, dest, s.out / "run.log", s.out / "scratch",
-            s.holder_root,
+            s.holder_root, quiet=s.jobs > 1,
         )  # fmt: skip
+
+
+def _say(line: str) -> None:
+    """Print one progress line in one write, so lines from sides measured at once never split."""
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
 
 
 def _cached_or_measured(run: _Run, name: str, minor: str, dest: Path, python: "str | None") -> None:
@@ -1448,20 +1520,39 @@ def _cached_or_measured(run: _Run, name: str, minor: str, dest: Path, python: "s
         # A wrong ending is evidence the judge can list (validate_side), but
         # this one stops every run that reuses it, and one transient failure
         # would then stop them all until the instrument changes.
-        print(f"not reusing {label} on {minor}: its generated repo did not run")
+        _say(f"not reusing {label} on {minor}: its generated repo did not run")
         reusable = False
     if reusable:
-        print(f"reusing {label} on {minor} from {dest}")
-    else:
-        print(f"measuring {label} on {minor}")
-        measure_side(run.job(name, minor, dest), run.runner)
+        _say(f"reusing {label} on {minor} from {dest}")
+        return
+    job = run.job(name, minor, dest)
+    with run.slots:
+        if run.stop.is_set():
+            raise MeasureError(f"{label} on {minor} not measured: the run is stopping")
+        where = job.output("*")
+        _say(f"measuring {label} on {minor}" + (f" (output: {where})" if where else ""))
+        measure_side(job, run.runner)
+    failed = _failed_steps(dest, minor)
+    if failed and where is not None:
+        _say(f"{label} on {minor}: step {', '.join(failed)} failed; its output is in {where}")
+
+
+def _failed_steps(dest: Path, minor: str) -> "list[str]":
+    """Return the steps *dest*'s status for *minor* records as failed (exit not 0), in order."""
+    try:
+        status = _load(dest / f"{minor}.status.json")
+    except (OSError, ValueError):
+        return []  # validate_side names it when the pair is judged
+    if not isinstance(status, dict):
+        return []
+    return [step for step in STEPS if step in status and status[step] != 0]
 
 
 def _probe(run: _Run, minor: str) -> "str | None":
     """Return the interpreter's full version for *minor*, saying so when uv finds none."""
     python = interpreter_version(minor, run.runner, run.settings.out / "scratch")
     if python is None:
-        print(f"interpreter for {minor} not found by uv; the cache cannot be reused")
+        _say(f"interpreter for {minor} not found by uv; the cache cannot be reused")
     return python
 
 
@@ -1470,8 +1561,16 @@ def _pair(run: _Run, minor: str, where: Path) -> "tuple[Path, Path]":
     s = run.settings
     base_dir, tip_dir = where / s.base, where / run.tip_tree
     python = _probe(run, minor)
-    _cached_or_measured(run, "base", minor, base_dir, python)
-    _cached_or_measured(run, "tip", minor, tip_dir, python)
+    sides = [("base", base_dir), ("tip", tip_dir)]
+    if s.jobs == 1:
+        for name, dest in sides:
+            _cached_or_measured(run, name, minor, dest, python)
+        return base_dir, tip_dir
+    # Both sides at once; when both fail, the base's failure is the one raised, as in order.
+    with ThreadPoolExecutor(max_workers=len(sides)) as pool:
+        futures = [pool.submit(_cached_or_measured, run, n, minor, d, python) for n, d in sides]
+    for future in futures:
+        future.result()
     return base_dir, tip_dir
 
 
@@ -1512,20 +1611,65 @@ def _measure_minor(
         verdict = decide(pairs, minor, approvals)
         if not verdict.more:
             return verdict, pairs
-        print(
+        _say(
             f"confirming {minor}: {verdict.reason} appeared; "
             f"measuring the pair again ({len(pairs) + 1} of {MAX_PAIRS})"
         )
         pairs.append(_pair(run, minor, s.out / run.tip_tree / f"again-{len(pairs)}"))
 
 
+Judge = Callable[[_Run, str, "list[Approval]"], "tuple[Verdict, list[tuple[Path, Path]]]"]
+"""How `measure` judges one minor: :func:`_measure_minor`, or :func:`_same_tree_minor`."""
+
+
+def _judged(
+    run: _Run, judge: Judge, approvals: "list[Approval]"
+) -> "Iterator[tuple[str, tuple[Verdict, list[tuple[Path, Path]]] | Exception]]":
+    """Yield each minor, in order, with its verdict and pairs, or the failure that ended it.
+
+    With one job, each minor is judged when it is asked for, so its tables
+    print before the next minor is measured. With more, every minor runs at
+    once (its sides waiting on the run's slots) and each is yielded once it
+    and every minor before it are done. Only a MeasureError or OSError is
+    yielded: anything else propagates, as it does with one job.
+    """
+
+    def attempt(minor: str) -> "tuple[Verdict, list[tuple[Path, Path]]] | Exception":
+        try:
+            return judge(run, minor, approvals)
+        except (MeasureError, OSError) as e:
+            return e
+
+    minors = run.settings.minors
+    if run.settings.jobs == 1:
+        for minor in minors:
+            yield minor, attempt(minor)
+        return
+    pool = ThreadPoolExecutor(max_workers=len(minors))
+    try:
+        futures = [pool.submit(attempt, minor) for minor in minors]
+        for minor, future in zip(minors, futures, strict=True):
+            yield minor, future.result()
+    except BaseException:
+        # An interrupt (it reaches this thread only), an unexpected error, or the
+        # caller abandoning the run: no side still waiting for a slot may start.
+        # The sides already measuring end as their children do (an interrupt
+        # reaches those too) and clean up before the pool is left.
+        run.stop.set()
+        raise
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
 def measure(s: Settings, runner: Runner) -> int:
-    """Measure base vs tip on every minor in order, each judged as soon as its pair is measured.
+    """Measure base vs tip on every minor, each judged as soon as its pair is measured.
 
     A MeasureError or OSError (a failed step, a record that cannot be read or
     written) on one minor prints its text as that minor's result and the
     others are still judged; one outside any minor (git, the output directory)
-    ends the run. Either is status 2; nothing is a traceback.
+    ends the run. Either is status 2; nothing is a traceback. The minors are
+    measured side by side when `Settings.jobs` allows (:func:`_judged`); their
+    results print in order.
     """
     try:
         try:
@@ -1536,8 +1680,9 @@ def measure(s: Settings, runner: Runner) -> int:
         base_sha, tip_sha = _git(s.repo, "rev-parse", s.base), _git(s.repo, "rev-parse", s.tip)
         base_tree, tip_tree = measured_tree(s.repo, base_sha), measured_tree(s.repo, tip_sha)
         run = _Run(
-            s, base_sha, tip_sha, base_tree, tip_tree, instrument_id(s.repo, tip_sha), runner
-        )
+            s, base_sha, tip_sha, base_tree, tip_tree, instrument_id(s.repo, tip_sha), runner,
+            threading.BoundedSemaphore(s.jobs),
+        )  # fmt: skip
         s.out.mkdir(parents=True, exist_ok=True)
         # A tip's confirming pairs live beneath its records, so they go with it.
         for stale in [d for d in s.out.glob("*") if _is_old_tip(d, tip_tree, s.base)]:
@@ -1555,9 +1700,11 @@ def measure(s: Settings, runner: Runner) -> int:
         judge = _same_tree_minor if same else _measure_minor
         results: "list[tuple[str, Verdict | None]]" = []
         totals: "list[str]" = []
-        for minor in s.minors:
+        for minor, outcome in _judged(run, judge, approvals.in_force):
             try:
-                verdict, pairs = judge(run, minor, approvals.in_force)
+                if isinstance(outcome, BaseException):
+                    raise outcome
+                verdict, pairs = outcome
                 print_tables(pairs, verdict)
                 print_verdict(verdict, s.base, s.out / "other")
                 if verdict.evidence is not None:
@@ -1572,6 +1719,21 @@ def measure(s: Settings, runner: Runner) -> int:
         print(str(e))
         return 2
     return conclude(s.base, approvals, results)
+
+
+def default_jobs() -> int:
+    """One job per CPU this process may run on: each side's measurement is one busy process."""
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:  # not Linux
+        return os.cpu_count() or 1
+
+
+def _positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"{text} is not a positive count")
+    return value
 
 
 def _add_minors(parser: argparse.ArgumentParser) -> None:
@@ -1650,6 +1812,14 @@ def main(argv: "list[str] | None" = None) -> int:
     )
     _add_minors(m)
     m.add_argument(
+        "--jobs",
+        type=_positive,
+        default=None,
+        metavar="N",
+        help="how many sides (a tree under a minor) to measure at once "
+        "(default: one per CPU this process may run on; 1 measures them one after another)",
+    )
+    m.add_argument(
         "--approvals",
         type=Path,
         default=None,
@@ -1670,7 +1840,8 @@ def main(argv: "list[str] | None" = None) -> int:
             return 2
         approvals = args.approvals or APPROVALS_PATH
         approvals = approvals if approvals.is_absolute() else repo / approvals
-        return measure(Settings(repo, out, base, args.tip, args.minors, approvals), _run)
+        jobs = args.jobs or default_jobs()
+        return measure(Settings(repo, out, base, args.tip, args.minors, approvals, jobs=jobs), _run)
     if args.verb == "base-tag":
         try:
             print(base_ref(args.repo.resolve(), args.rev))
