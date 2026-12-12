@@ -59,7 +59,16 @@ from tests.conformance._console_safety import (
     unhonored_console_lock,
 )
 from tests.conformance._controls import FRAME_LEAK_EXPECTED_MARK
-from tests.conformance._framing import ids_before, ids_since, mint_mark, set_item_mark, watch_mints
+from tests.conformance._framing import (
+    Finding,
+    ids_before,
+    ids_since,
+    mint_mark,
+    set_item_mark,
+    take_injections,
+    take_value_findings,
+    watch_mints,
+)
 from tests.conformance._observable import note_observable as _note_observable
 from tests.conformance._observation import (
     FRAME_EXPECTED,
@@ -73,7 +82,7 @@ from tests.conformance._observation import (
 )
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label, draw, log_draw, root_seed
-from tests.conformance._sinks import PERSON_PLACES, place_of, watched_sinks
+from tests.conformance._sinks import PERSON_PLACES, KnownLeak, watched_sinks
 from tests.conformance._venue import cell_budget, current_venue
 
 # Every marker id the product mints from here on is recorded, so the framing
@@ -230,21 +239,28 @@ _DOMAIN_HOOK = "applicable_cell"
 _XFAIL_HOOK = "expected_failure"
 
 #: The name a contract module gives a function ``(resolved, test_name)`` to
-#: declare that an item is expected to leak frame text, returning the reason or
-#: None. Read by :func:`frame_expectation`, the one place the expectation is
-#: decided, and strict there: the leak must be found, and finding none fails
-#: the item. Absent means no item of the module expects a leak.
+#: declare that an item is expected to leak frame text, returning a
+#: :class:`~tests.conformance._sinks.KnownLeak` (the defect, the places and the
+#: kind of text it leaks) or None. Read by :func:`frame_expectation`, the one
+#: place the expectation is decided, and strict there: the known leak must be
+#: found, finding none fails the item, and any finding it does not cover fails
+#: the item as a leak. No contract module defines it today; a product defect
+#: that leaks would be declared here rather than by skipping the item.
 _FRAME_HOOK = "expected_frame_leak"
 
-#: The frame text an item's sinks received, one line per place, set by
-#: :func:`_frame_capture` after the item and read by :func:`deliver_frame_verdict`.
-FRAME_LEAKS = pytest.StashKey["list[str]"]()
+#: What an item's sinks and values were found to carry, one finding per marker
+#: per place, set by :func:`_frame_capture` after the item and read by
+#: :func:`deliver_frame_verdict`.
+FRAME_LEAKS = pytest.StashKey["list[Finding]"]()
+
+#: The markers a control declared it injects (``_framing.declare_injection``).
+_FRAME_INJECTED = pytest.StashKey["frozenset[str]"]()
 
 #: Frame text built from ids minted before the item, one line per place.
 _FRAME_HELD = pytest.StashKey["list[str]"]()
 
 #: The item's frame expectation, decided at setup by :func:`frame_expectation`.
-_FRAME_REASON = pytest.StashKey["str | None"]()
+_FRAME_REASON = pytest.StashKey["str | KnownLeak | None"]()
 
 #: How many marker ids were minted when the item's setup phase began.
 _SETUP_MINTS = pytest.StashKey[int]()
@@ -305,7 +321,9 @@ def pytest_generate_tests(metafunc):
     green this whole venue is built against -- and the failure would be
     invisible in a report that already contains the draw line. Unreachable
     from real data (of the 55 bed cells, 3 are outside the transfer domain and
-    7 outside the timeout one; 0 of the 8 hermetic cells is outside either), so
+    7 outside the timeout one; 0 of the 8 hermetic cells is outside either, and
+    the application-shell domain keeps the loopback cells of every hermetic
+    draw that holds one), so
     it is exercised by injection in
     ``tests/unit/test_conformance_bed.py`` rather than left as a check nothing
     has ever reached.
@@ -568,7 +586,18 @@ def _frame_capture(request: pytest.FixtureRequest, tmp_path: Path):
 
     The item's frame expectation (:func:`frame_expectation`) is decided here,
     at setup, so a wrong declaration is an error of that item and not of the
-    run.
+    run. Beside the sinks, what :func:`~tests.conformance._framing.clean` and
+    its siblings found in the item's values (``_framing.take_value_findings``)
+    and the markers a control declared it injects are read at the end.
+
+    The capture lowers the ``otto`` logger to DEBUG for the item
+    (``_log.watching_records``), so DEBUG records are built that a run at
+    ``--log-level INFO`` would not build: a command output record is judged
+    at every level, and a person at ``--log-level DEBUG`` sees those. What the
+    sinks receive does not change, because each sink keeps its own level
+    (``tests/unit/test_conformance_sinks.py`` pins that a DEBUG record reaches
+    none of them); the only cost is building and keeping those records, and
+    the timing contracts run under it.
 
     Raises nothing for a leak: the leak lines go to the item's stash, and
     :func:`deliver_frame_verdict` turns them into the teardown report's outcome
@@ -600,30 +629,42 @@ def _frame_capture(request: pytest.FixtureRequest, tmp_path: Path):
     try:
         with watched_sinks(tmp_path / "sinks") as watch:
             yield
+        values = take_value_findings()
+        injected = take_injections()
     finally:
         set_item_mark(None)
-    item.stash[FRAME_LEAKS] = watch.leaks(ids_since(mark))
+    item.stash[FRAME_LEAKS] = [*watch.findings(ids_since(mark)), *values]
+    item.stash[_FRAME_INJECTED] = injected
     item.stash[_FRAME_HELD] = watch.leaks(ids_before(mark))
 
 
-def frame_expectation(item: pytest.Item) -> "str | None":
-    """The reason *item* is expected to leak frame text, or None when it is not.
+def frame_expectation(item: pytest.Item) -> "str | KnownLeak | None":
+    """What *item* is expected to leak, or None when it is not.
 
     Two declarations, one per kind of test: a contract module's
-    :data:`_FRAME_HOOK` function over the item's cell and test name, and a
-    control's ``@pytest.mark.frame_leak_expected("<reason>")``. The marker is
-    honoured only on a control named in ``_controls.FRAME_LEAK_INJECTORS``,
-    however it reached the item (decorator, class, module ``pytestmark`` or a
-    parameter's marks). An item carrying both declarations, a marker without
-    exactly one non-empty reason, or a marker on an unlisted test raises.
+    :data:`_FRAME_HOOK` function over the item's cell and test name, which
+    answers a :class:`~tests.conformance._sinks.KnownLeak`, and a control's
+    ``@pytest.mark.frame_leak_expected("<reason>")``, answered here by its
+    reason; the control names its exact marker while it runs
+    (``_framing.declare_injection``). The marker is honoured only on a control
+    named in ``_controls.FRAME_LEAK_INJECTORS``, however it reached the item
+    (decorator, class, module ``pytestmark`` or a parameter's marks). An item
+    carrying both declarations, a hook answering anything but a ``KnownLeak``
+    or None, a marker without exactly one non-empty reason, or a marker on an
+    unlisted test raises.
     """
     marker = item.get_closest_marker(FRAME_LEAK_EXPECTED_MARK)
     hook = getattr(getattr(item, "module", None), _FRAME_HOOK, None)
     resolved = _cell_under_test(item)
     name = getattr(item, "originalname", item.name)
     declared = hook(resolved, name) if hook is not None and resolved is not None else None
+    if declared is not None and not isinstance(declared, KnownLeak):
+        raise ValueError(
+            f"{item.nodeid}: {_FRAME_HOOK} answers a KnownLeak (the defect, its places and "
+            f"its kind of text) or None; got {declared!r}"
+        )
     if marker is None:
-        return declared or None
+        return declared
     if declared:
         raise ValueError(
             f"{item.nodeid}: a frame leak is expected both by @pytest.mark."
@@ -662,58 +703,72 @@ def _body_ran(item: pytest.Item) -> bool:
     return call is not None and (not call.skipped or hasattr(call, "wasxfail"))
 
 
-def frame_places_missing(item: pytest.Item) -> "list[str]":
-    """The places a person reads that a control expected the frame in and it did not reach.
+def frame_places_missing(
+    found: "list[Finding]", injected: "frozenset[str] | set[str]"
+) -> "list[str]":
+    """The places a person reads that a control's own marker did not reach.
 
-    Read off the leak lines :func:`_frame_capture` stashed for *item*, by
-    the place each line names (``_sinks.place_of``). Empty for an item that
-    is not a control declaring ``frame_leak_expected``: a module's
-    ``expected_frame_leak`` hook declares a known leak, which may reach one
-    place only.
+    A control proves every sink can see the frame, so each marker it
+    declared (*injected*) must be found in each place; a finding of any other
+    marker does not stand in for it. With nothing declared, every place is
+    missing.
     """
-    if item.get_closest_marker(FRAME_LEAK_EXPECTED_MARK) is None:
-        return []
-    found = {place_of(line) for line in item.stash.get(FRAME_LEAKS, [])}
-    return [place for place in PERSON_PLACES if place not in found]
+    if not injected:
+        return list(PERSON_PLACES)
+    return [
+        place
+        for place in PERSON_PLACES
+        if not all(
+            any(f.place == place and f.marker == marker for f in found) for marker in injected
+        )
+    ]
+
+
+def _lines(found: "list[Finding]") -> str:
+    return "\n".join(f"  {finding.line}" for finding in found)
 
 
 def deliver_frame_verdict(
     item: pytest.Item, report: pytest.TestReport, call: "pytest.CallInfo[None]"
 ) -> None:
-    """Turn *item*'s captured frame leaks into its teardown report's outcome.
+    """Turn *item*'s captured frame findings into its teardown report's outcome.
 
     Called on the report pytest has already settled, ``xfail`` included, so
-    nothing after it can absorb the verdict:
+    nothing after it can absorb the verdict. The findings are the sinks' and
+    the item's values' together (:func:`_frame_capture`), so a leak that
+    reached only a value fails the item whatever the body did:
 
     - frame text of a session opened before the item: failed, whatever is
       expected;
-    - no expectation and no leak: the report is untouched;
-    - no expectation and a leak: failed with the leak lines, whatever marks
+    - no expectation and no finding: the report is untouched;
+    - no expectation and a finding: failed with the findings, whatever marks
       the item carries (a strict ``xfail`` on the body does not cover it);
-    - a module's expectation (``expected_frame_leak``, a known product
-      defect) and a leak: an expected failure, as pytest writes one
-      (``skipped`` with ``wasxfail``), unless teardown raised on its own;
-    - an expectation and no leak, once the body ran: failed, because the
-      expectation is strict;
-    - a control's expectation (``frame_leak_expected``) and a leak that
-      misses one of the places a person reads: failed, naming the places
-      (:func:`frame_places_missing`), because a control proves every sink
-      can see the frame, not one of them;
-    - a control's expectation and a leak in every place: the report is
+    - an expectation covers only itself: a finding a module's
+      :class:`~tests.conformance._sinks.KnownLeak` does not cover, or of a
+      marker a control did not declare, fails the item as a leak;
+    - a module's known leak found, and nothing else: an expected failure, as
+      pytest writes one (``skipped`` with ``wasxfail``), unless teardown
+      raised on its own;
+    - an expectation and nothing it covers, once the body ran: failed,
+      because the expectation is strict;
+    - a control's own marker missing from one of the places a person reads:
+      failed, naming the places (:func:`frame_places_missing`), because a
+      control proves every sink can see the frame, not one of them;
+    - a control's own marker in every place, and nothing else: the report is
       untouched, so the control passes. Its leak is the control's own
       assertion holding, not a defect, and the collator counts only a
       control that passed as backing a cell.
 
     A teardown that raised on its own keeps its exception text, before the
-    leak lines. The verdict is also left on the report as ``frame_verdict``,
+    findings. The verdict is also left on the report as ``frame_verdict``,
     which ``_observation.outcome_of`` reads to file a leak as a failure of the
     contract rather than an error of the run. An item that was never captured
     (its setup failed before the capture began) has nothing to deliver.
     """
     if report.when != "teardown":
         return
-    leaks = item.stash.get(FRAME_LEAKS, None)
-    if leaks is None:
+    found = item.stash.get(FRAME_LEAKS, None)
+    if found is None:
         return
     own = call.excinfo is not None or report.failed
     held = item.stash[_FRAME_HELD]
@@ -722,24 +777,39 @@ def deliver_frame_verdict(
         text = f"frame text of a session opened outside this item's capture:\n{lines}"
         _fail_teardown(report, text, FRAME_LEAKED, own=own)
         own = True
-    reason = item.stash[_FRAME_REASON]
-    if reason is None:
-        if leaks:
-            lines = "\n".join(f"  {line}" for line in leaks)
-            _fail_teardown(report, f"frame text reached a person:\n{lines}", FRAME_LEAKED, own=own)
+    expected = item.stash[_FRAME_REASON]
+    if expected is None:
+        if found:
+            _fail_teardown(
+                report, f"frame text reached a person:\n{_lines(found)}", FRAME_LEAKED, own=own
+            )
         return
-    if not leaks:
-        if _body_ran(item):
+    control = isinstance(expected, str)
+    reason = expected if control else expected.reason
+    injected = item.stash[_FRAME_INJECTED]
+
+    def is_expected(finding: Finding) -> bool:
+        return finding.marker in injected if control else expected.covers(finding)
+
+    covered = [finding for finding in found if is_expected(finding)]
+    unexpected = [finding for finding in found if not is_expected(finding)]
+    if unexpected:
+        head = "frame text the control did not inject" if control else "frame text reached a person"
+        _fail_teardown(report, f"{head}:\n{_lines(unexpected)}", FRAME_LEAKED, own=own)
+        own = True
+    if not covered:
+        if _body_ran(item) and not unexpected:
             text = f"expected a frame leak ({reason}) and found none"
             _fail_teardown(report, text, FRAME_MISSING, own=own)
         return
-    missing = frame_places_missing(item)
-    if missing:
-        lines = "\n".join(f"  {line}" for line in leaks)
-        text = f"expected the frame in {', '.join(missing)} ({reason}); it reached only:\n{lines}"
-        _fail_teardown(report, text, FRAME_MISSING, own=own)
-        return
-    if item.get_closest_marker(FRAME_LEAK_EXPECTED_MARK) is not None:
+    if control:
+        missing = frame_places_missing(covered, injected)
+        if missing:
+            text = (
+                f"expected the frame in {', '.join(missing)} ({reason}); it reached only:\n"
+                f"{_lines(covered)}"
+            )
+            _fail_teardown(report, text, FRAME_LEAKED if unexpected else FRAME_MISSING, own=own)
         # A control's injected leak, found everywhere: the control's own
         # assertion held, so the report is left as pytest settled it.
         return

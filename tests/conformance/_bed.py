@@ -71,6 +71,7 @@ from tests._fixtures.labdata import element_for, host_data, host_data_as
 from tests._fixtures.profiles import Cell, _ensure_custom_frames, axes_for, axis_space
 from tests.conformance._entry import (
     EntryTransform,
+    cell_sudo,
     family_of,
     hooked,
     login_on,
@@ -114,39 +115,27 @@ BED_LABS: list[str] = ["unix", "busybox", "embedded"]
 # lab to one list or the other, so a new lab still has to be placed by hand.
 LABS_NOT_CROSSED: frozenset[str] = frozenset({"chaos"})
 
-# Whether any bed login's sudo asks for a password otto answers. MEASURED
-# 2026-11-14 (tests/measurements/a2_exec_frame/policy-classes.findings.txt):
-# `vagrant` is NOPASSWD on every GNU guest (test1-test4, ssh and telnet), and
-# `test` may not run sudo at all; every su host logs in as root. So no bed
-# cell is a `password_sudo` cell, whatever its lab entry's cred says, and the
-# password arm of `exec-stdin` is proved only by the hermetic unit tests
-# with the stand-in sudo (tests/unit/host/test_exec_stdin.py).
-BED_SUDO_ASKS_A_PASSWORD = False
-
-# Whether a bed cell's second user (`switch_user_on`) may run sudo. MEASURED
-# 2026-11-14, the same findings file: `test`, the GNU guests' second user,
-# may not run sudo at all, so `exec-options`' sudo-as-that-user arm has no
-# stimulus on the bed and is the hermetic stand-in's.
-BED_SWITCH_USER_MAY_SUDO = False
-
-# The sudo facts of the proxied leg (tests/conformance/_entry.py, `proxied_cell`),
-# per (element, login), from the guests' provisioning (Vagrantfile, `sudo_policy`
-# in `provision_test_vm`): `test` is a password sudoer on test1 (sudo's default
-# timestamp) and on test3 (asked every time, `timestamp_timeout=0`), and no
-# sudoer on test2 or on test4 (the VM the Vagrantfile defines as `zephyr`, which
-# has no `sudo_policy` row), where sudo still asks its password before refusing;
-# `vagrant` is NOPASSWD on every guest, because Vagrant itself needs that. For
-# the leg only: the base cells keep the two constants above until landing 2
-# (#1807).
+# The bed's sudo facts, per (element, login), from the guests' provisioning
+# (Vagrantfile, `sudo_policy` in `provision_test_vm`): `test` is a password
+# sudoer on test1 (sudo's default timestamp) and on test3 (asked every time,
+# `timestamp_timeout=0`), and no sudoer on test2 or on test4 (the VM the
+# Vagrantfile defines as `zephyr`, which has no `sudo_policy` row), where sudo
+# still asks its password before refusing; `vagrant` is NOPASSWD on every
+# guest, because Vagrant itself needs that. Every su host logs in as root and
+# needs no row. The one table the base cells and the proxied leg
+# (tests/conformance/_entry.py, `proxied_cell`) both read, through one resolver
+# (`cell_sudo`): no bed base cell is a `password_sudo` cell, because its login
+# is `vagrant`, so the password arm of `exec-stdin` is proved only by the
+# hermetic unit tests with the stand-in sudo (tests/unit/host/test_exec_stdin.py).
 #
-# A bed element with a second user and no row here gets no leg rather than a
-# guessed fact. A console cell gets no leg either (`proxied_cell` takes ssh and
-# telnet only): the proxy replay runs in the term's session the same way on
-# every term, ssh and telnet already reach it on the same guests, and a console
-# leg would only add items to the one exclusive console lock
-# (tests/conformance/_console_safety.py).
+# A login with no row is unknown, never a guessed default: a base cell with
+# one is refused at resolution, and a leg is not built. A console cell gets no
+# leg either (`proxied_cell` takes ssh and telnet only): the proxy replay runs
+# in the term's session the same way on every term, ssh and telnet already
+# reach it on the same guests, and a console leg would only add items to the
+# one exclusive console lock (tests/conformance/_console_safety.py).
 _REFUSED = SudoFact(asks_password=True, may_sudo=False, keeps_timestamp=True)
-LEG_SUDO: "dict[tuple[str, str], SudoFact]" = {
+BED_SUDO: "dict[tuple[str, str], SudoFact]" = {
     ("test1", "test"): SudoFact(asks_password=True, may_sudo=True, keeps_timestamp=True),
     ("test2", "test"): _REFUSED,
     ("test3", "test"): SudoFact(asks_password=True, may_sudo=True, keeps_timestamp=False),
@@ -156,6 +145,15 @@ LEG_SUDO: "dict[tuple[str, str], SudoFact]" = {
         for element in ("test1", "test2", "test3", "test4")
     },
 }
+
+# Why a bed base cell does not run `exec-options`' sudo+user arm where its
+# second user may sudo (test1 and test3): there sudo asks that user its
+# password, which the arm does not answer, and the arm has never run on the
+# bed. It is left out by name rather than by a false fact about the device.
+BED_SUDO_USER_OMISSION = (
+    "the second user may sudo here, but the suite does not yet answer sudo's password "
+    "for a second user, so sudo+user is not run on this device"
+)
 
 # The hosts the netcat contract reaches outside `BED_LABS`, and only it: every
 # other contract runs over `bed_topology()`, which they are not in.
@@ -755,15 +753,23 @@ def bed_space() -> "list[ResolvedCell]":
         host = unpinned[cell.element]
         entry = dict(host_data(cell.element, BED_TECH))
         proxied = proxied_on(entry, cell.term, family=family_of(host))
-        password_sudo = BED_SUDO_ASKS_A_PASSWORD and password_sudo_on(
-            entry, cell.term, family=family_of(host)
-        )
         switch_user = switch_user_on(entry, cell.term, family=family_of(host))
-        if switch_user is not None and switch_user == login_on(
-            entry, cell.term, family=family_of(host)
-        ):
+        login = login_on(entry, cell.term, family=family_of(host))
+        if switch_user is not None and switch_user == login:
             raise RuntimeError(
                 f"{cell.element}: the second user {switch_user!r} is the login itself"
+            )
+        sudo = cell_sudo(
+            BED_SUDO,
+            cell.element,
+            login=login,
+            switch_user=switch_user,
+            asked=password_sudo_on(entry, cell.term, family=family_of(host)),
+        )
+        if sudo is None:
+            raise RuntimeError(
+                f"{cell.element}: BED_SUDO has no row for its login {login!r} or its second "
+                f"user {switch_user!r}; a sudo fact is measured on the device, never guessed"
             )
         base = ResolvedCell(
             cell=cell,
@@ -773,11 +779,13 @@ def bed_space() -> "list[ResolvedCell]":
             vocabulary=words[cell.element],
             family=family_of(host),
             proxied_login=proxied,
-            password_sudo=password_sudo,
+            password_sudo=sudo.password_sudo,
             switch_user=switch_user,
             proxy_users=proxy_users_on(entry, cell.term, family=family_of(host)),
             switch_user_direct=switch_user is not None,
-            switch_user_may_sudo=switch_user is not None and BED_SWITCH_USER_MAY_SUDO,
+            switch_user_may_sudo=sudo.switch_user_may_sudo,
+            sudo_user_omission=(BED_SUDO_USER_OMISSION if sudo.switch_user_may_sudo else None),
+            login_sudo=sudo.login_sudo,
             open_shell_host=(
                 hooked(partial(_hooked_open, cell)) if cell.term == "ssh" and not proxied else None
             ),
@@ -787,7 +795,7 @@ def bed_space() -> "list[ResolvedCell]":
             entry,
             login=switch_user,
             open_host_for=partial(_transformed_opener, cell),
-            sudo=LEG_SUDO,
+            sudo=BED_SUDO,
         )
         resolved.append(dataclasses.replace(base, proxied=leg))
     return resolved

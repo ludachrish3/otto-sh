@@ -380,12 +380,39 @@ def test_a_real_run_collects_the_cells_its_log_says_it_drew() -> None:
         f"the run collected {sorted(collected)} but its log named {sorted(logged)}"
     )
     # Every contract is parametrized over exactly one of the logged draws --
-    # the session draw, or its entries' projected one -- whole: a contract
-    # collected over part of a draw, or over cells from two, is a draw the log
-    # does not describe.
+    # the session draw, or its entries' projected one -- narrowed by its
+    # module's domain (`applicable_cell`), which `pytest_generate_tests`
+    # applies after the draw and never logs: a contract collected over part of
+    # a draw that its domain does not explain, or over cells from two, is a
+    # draw the log does not describe.
     drawn_sets = [set(cells) for cells in draws.values()]
-    uneven = {c: sorted(labels) for c, labels in per_contract.items() if labels not in drawn_sets}
+    uneven = {
+        c: sorted(labels)
+        for c, labels in per_contract.items()
+        if labels not in [_within_domain(c, cells) for cells in drawn_sets]
+    }
     assert not uneven, f"contracts collected over no single logged draw: {uneven}"
+
+
+def _within_domain(contract: str, labels: "set[str]") -> "set[str]":
+    """*labels*, narrowed by *contract*'s module domain, read off the hermetic space.
+
+    A label the contract's space does not hold is kept, so a draw of another
+    contract is never mistaken for this one's.
+    """
+    import importlib
+
+    from tests.conformance._cells import hermetic_space
+    from tests.conformance._entry import space_for
+
+    module = importlib.import_module(
+        contract.split("::", 1)[0].removesuffix(".py").replace("/", ".")
+    )
+    applies = getattr(module, "applicable_cell", None)
+    if applies is None:
+        return labels
+    by_label = {cell_label(cell): cell for cell in space_for(contract, hermetic_space())}
+    return {label for label in labels if label not in by_label or applies(by_label[label])}
 
 
 @pytest.mark.parametrize("budget", [1, 4, 8])

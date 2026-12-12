@@ -69,7 +69,7 @@ from otto.host.host import BaseHost
 from otto.result import CommandResult
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
-from tests.conformance._framing import framing_leak
+from tests.conformance._framing import assert_clean_output
 from tests.conformance._vocabulary import Vocabulary
 
 CONTROL_MARK = "positive_control"
@@ -254,8 +254,16 @@ FRAME_LEAK_EXPECTED_MARK = "frame_leak_expected"
 
 FRAME_LEAK_INJECTORS: "tuple[str, ...]" = (
     (
+        "tests/conformance/test_frame_app_shell_contract.py"
+        "::test_control_a_frame_in_an_application_shell_is_refused_and_seen_in_every_sink"
+    ),
+    (
         "tests/conformance/test_frame_contract.py"
         "::test_control_a_frame_in_output_is_refused_and_seen_in_every_sink"
+    ),
+    (
+        "tests/conformance/test_frame_identity_contract.py"
+        "::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink"
     ),
     (
         "tests/conformance/test_frame_session_contract.py"
@@ -456,5 +464,4 @@ def assert_bed_left_clean(
     # The removal's value is judged here rather than in `remove_landed`, which
     # must never raise, against the command the test sent (`remove_command`).
     command = remove_command(words, path)
-    leak = framing_leak(removed.output, command)
-    assert leak is None, f"{cell}: `{command}` -- {leak} -- {removed.output!r}"
+    assert_clean_output(removed.output, str(cell), command, read_back=words.status_read_back)

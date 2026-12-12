@@ -5,12 +5,18 @@
 declares for them: reached from ``vagrant`` through the ``sudo-su-shell``
 login proxy that ``tests/custom_hosts`` registers. :func:`mysql_bed_host` is
 the host those tests build for it.
+
+:class:`InteractiveSh` is ``sh -i`` with a prompt otto can find: the plainest
+application shell, on any host whose shell is POSIX.
 """
 
 import re
-from typing import TYPE_CHECKING
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from otto import AppShell
+from otto.result import ShellResult
 from tests._fixtures.labdata import element_for, ssh_host_data_as
 
 if TYPE_CHECKING:
@@ -39,6 +45,24 @@ class MySql(AppShell):
     user = "mysql"
 
 
+class InteractiveSh(AppShell):
+    """``sh -i`` with a set prompt: an application shell that answers any POSIX command.
+
+    ``PS1`` is set on the launch line, so the prompt is one otto can find
+    whatever the user's own rc files set; ``-i`` makes the shell prompt on a
+    pipe as well as on a terminal. ``ENV=/dev/null``: an interactive ``sh``
+    reads the file ``$ENV`` names, which could reset ``PS1`` and leave the
+    shell's prompt unfound until the wait runs out.
+    """
+
+    launch = "sh"
+    args: ClassVar[Sequence[str]] = ("-i",)
+    env: ClassVar[Mapping[str, str]] = MappingProxyType({"PS1": "repl> ", "ENV": "/dev/null"})
+    prompt = re.compile(r"repl> \Z")
+    quit_cmd = "exit"
+    posix_shell = True
+
+
 def mysql_bed_host(element: str, *, login: str = "vagrant", **overrides: object) -> "RemoteHost":
     """*element*'s host from its lab entry, on ssh and scp, its session landing on *login*.
 
@@ -52,3 +76,27 @@ def mysql_bed_host(element: str, *, login: str = "vagrant", **overrides: object)
     return create_host_from_dict(
         {**ssh_host_data_as(element, login), **overrides}, element=element_for(element)
     )
+
+
+class RunAnsweredShell:
+    """A stand-in application shell whose every line is answered as its target's ``run`` answers it.
+
+    For a scripted or fake host in the unit tests, where there is no shell to
+    launch: what those tests prove is how a contract judges a reply, not the
+    launch. *target* is anything with an awaitable ``run`` returning
+    :class:`~otto.result.Results`.
+    """
+
+    def __init__(self, target: Any, **_options: object) -> None:
+        self._target = target
+
+    async def __aenter__(self) -> "RunAnsweredShell":  # noqa: PYI034 -- typing.Self is 3.11+
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+    async def cmd(self, line: str) -> ShellResult:
+        """*line*'s reply: the target's answer to it, as a shell reply."""
+        answer = (await self._target.run(line)).only
+        return ShellResult(status=answer.status, command=line, output=answer.output)

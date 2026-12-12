@@ -70,7 +70,12 @@ from tests._fixtures.bed_hygiene import (
 from tests._fixtures.busybox import BUSYBOX_BANNER_COMMAND, reports_busybox_version
 from tests._fixtures.netcat_names import NETCAT_EXEC_NAMES
 from tests.conformance._bed import BedCell, bed_scratch_dir, nc_bed_cell
-from tests.conformance._framing import clean_labelled, framing_leak
+from tests.conformance._framing import (
+    clean_labelled,
+    framing_leak,
+    judge_removals,
+    remove_keeping_value,
+)
 from tests.conformance._nc_rungs import (
     BED_NETCAT,
     BUSYBOX_GUEST_VERSIONS,
@@ -419,8 +424,8 @@ async def test_each_port_strategy_runs_where_the_table_lists_it(
         try:
             await _pinned_transfer(host, label, PORT, rung, expect, source, scratch, retrieved_dir)
         finally:
-            await _remove(host, f"rm -f {scratch / source.name}", removals)
-    _judge_removals(removals, label)
+            await remove_keeping_value(host, f"rm -f {scratch / source.name}", removals)
+    judge_removals(removals, label)
 
 
 @pytest.mark.parametrize("nc_listener", NC_LISTENER_CELLS, ids=nc_listener_id)
@@ -450,8 +455,8 @@ async def test_each_listener_check_meets_each_implementation_as_the_table_record
                 host, label, LISTENER, rung, expect, source, scratch, retrieved_dir, witness
             )
         finally:
-            await _remove(host, f"rm -f {scratch / source.name}", removals)
-    _judge_removals(removals, label)
+            await remove_keeping_value(host, f"rm -f {scratch / source.name}", removals)
+    judge_removals(removals, label)
     if witness is not None:
         assert_listed_on_both_families(witness[1], label)
 
@@ -490,8 +495,8 @@ async def test_each_implementation_round_trips_files_and_lands_the_mode(
             await assert_mode_landed(host, put, scratch / moded, label=label)
         finally:
             for name in (*files, moded):
-                await _remove(host, f"rm -f {scratch / name}", removals)
-    _judge_removals(removals, label)
+                await remove_keeping_value(host, f"rm -f {scratch / name}", removals)
+    judge_removals(removals, label)
 
 
 # --- the orphan-listener probe -------------------------------------------------------
@@ -612,24 +617,6 @@ async def _live_listener_count(backend, element: str, exec_name: str, port: int)
             on_timeout=f"no listener counted on port {port}",
         )
     return counted[0]
-
-
-async def _remove(
-    host: BaseHost, command: str, removals: "list[tuple[CommandResult, str]]"
-) -> None:
-    """Issue a cleanup *command* and keep its value for :func:`_judge_removals`.
-
-    Called from a ``finally``, so it never raises for what the value holds:
-    judging it there would replace the failure already on its way out, and
-    stop a loop of removals with files still on the shared bed.
-    """
-    removals.append((await host.exec(command), command))  # value judged by _judge_removals
-
-
-def _judge_removals(removals: "list[tuple[CommandResult, str]]", label: str) -> None:
-    """Judge each kept cleanup value, once the body it followed has passed."""
-    for result, command in removals:
-        clean_labelled(result, label, command)
 
 
 def _leak_lines(result: CommandResult, command: str) -> list[str]:
@@ -820,8 +807,8 @@ async def test_a_netcat_that_does_not_exist_fails_put_and_get_with_its_status(
                 f"{expected[0]} listener(s) and {expected[1]} sender(s)"
             )
         finally:
-            await _remove(host, f"rm -f {scratch / source.name} {known}", removals)
-    _judge_removals(removals, label)
+            await remove_keeping_value(host, f"rm -f {scratch / source.name} {known}", removals)
+    judge_removals(removals, label)
 
 
 # --- positive controls: each assertion above can go red --------------------------
@@ -897,8 +884,8 @@ async def test_control_the_witness_fires_on_a_wrong_rung(tmp_path: Path, worker_
             with recording_rungs() as record:
                 put = await host.put(source, scratch)
         finally:
-            await _remove(host, f"rm -f {scratch / name}", removals)
-    _judge_removals(removals, label)
+            await remove_keeping_value(host, f"rm -f {scratch / name}", removals)
+    judge_removals(removals, label)
     assert put.is_ok, f"{label}: put reported {put.status!r} -- {put.msg!r}"
     assert_ran_only(record, label, ladder, rung, "put")
     stubbed = {**record, ladder: [wrong if r == rung else r for r in record[ladder]]}

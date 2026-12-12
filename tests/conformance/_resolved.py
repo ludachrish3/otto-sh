@@ -59,8 +59,9 @@ class SudoFact:
 
     A fact of the device, not of the lab entry: the entry says who may log
     in, the device's sudoers says who may elevate and whether they are asked.
-    The proxied leg reads it per ``(element, login)`` from a venue's table
-    (``tests/conformance/_bed.py``, ``LEG_SUDO``).
+    A cell and its proxied leg read it per ``(element, login)`` from a venue's
+    table (``tests/conformance/_bed.py``, ``BED_SUDO``) through one resolver
+    (:func:`~tests.conformance._entry.cell_sudo`).
     """
 
     asks_password: bool
@@ -197,8 +198,14 @@ class ResolvedCell:
 
     switch_user_may_sudo: bool = False
     """Whether :attr:`switch_user` may run ``sudo``: a fact of the device, set by
-    the venue from what it measured (``tests/conformance/_bed.py``,
-    ``BED_SWITCH_USER_MAY_SUDO``; the hermetic stand-in's ``sudo`` lets anyone)."""
+    the venue from its table (``tests/conformance/_bed.py``, ``BED_SUDO``; the
+    hermetic stand-in's ``sudo`` lets anyone)."""
+
+    sudo_user_omission: "str | None" = None
+    """Why ``exec-options``' sudo+user arm is not run on this cell although
+    :attr:`switch_user_may_sudo` holds, in a reader's words; None runs it. A
+    coverage omission named as one, never a false fact about the device
+    (``tests/conformance/_bed.py``, ``BED_SUDO_USER_OMISSION``)."""
 
     open_shell_host: "Callable[[], AbstractAsyncContextManager[BaseHost]] | None" = None
     """The same host as :attr:`open_host`, built with a registered marking
@@ -230,8 +237,10 @@ class ResolvedCell:
     the leg. ``None`` on a cell that is not a leg."""
 
     login_sudo: "SudoFact | None" = None
-    """What sudo does for a leg's :attr:`login` on this device, from the venue's
-    table. ``None`` on a cell that is not a leg. On a leg, :attr:`password_sudo`
-    means sudo asks the login's password and then runs; a login that is asked
-    and then refused (``may_sudo`` False) has ``password_sudo`` False and says so
-    here."""
+    """What sudo does for the cell's login on this device, from the venue's table
+    (:func:`~tests.conformance._entry.cell_sudo`). ``None`` where the table has
+    no row because none is needed: a root login, a host with no login, or a
+    venue that keeps no table (the hermetic base cells, whose stand-in ``sudo``
+    never asks). :attr:`password_sudo` means sudo asks the login's password and
+    then runs; a login that is asked and then refused (``may_sudo`` False) has
+    ``password_sudo`` False and says so here."""

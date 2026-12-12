@@ -359,7 +359,7 @@ def proxied_cell(
 
     ``None`` unless *base* is a unix cell over ``ssh`` or ``telnet`` (a
     console cell is left out: see ``tests/conformance/_bed.py``,
-    ``LEG_SUDO``) whose login is not proxied, *login* has a cred that ``su``
+    ``BED_SUDO``) whose login is not proxied, *login* has a cred that ``su``
     can be answered for, and *sudo* has a row for the leg's login and for its
     second user: a missing row gives no leg rather than a guessed fact.
 
@@ -396,13 +396,17 @@ def proxied_cell(
             f"{element}: the leg was to log in as {login!r} over {term}, but its entry's "
             f"login there is {leg_login!r} (a cred scoped to another term?)"
         )
-    if (element, leg_login) not in sudo:
-        return None
-    if switch_user is not None and (element, switch_user) not in sudo:
+    facts = cell_sudo(
+        sudo,
+        element,
+        login=leg_login,
+        switch_user=switch_user,
+        asked=password_sudo_on(transformed, term, family=family),
+    )
+    if facts is None:
         return None
     if switch_user == leg_login:
         raise RuntimeError(f"{element}: the leg's second user {switch_user!r} is its login")
-    own = sudo[(element, leg_login)]
 
     def transform(declared: "dict[str, Any]") -> "dict[str, Any]":
         return proxied_entry(declared, login=login, via=via)
@@ -416,18 +420,60 @@ def proxied_cell(
         hooked=False,
         open_shell_host=None,
         proxied_login=proxied_on(transformed, term, family=family),
-        password_sudo=(
-            own.may_sudo
-            and own.asks_password
-            and password_sudo_on(transformed, term, family=family)
-        ),
+        password_sudo=facts.password_sudo,
         switch_user=switch_user,
         switch_user_direct=switch_user is not None,
         switch_user_stand_in=False,
-        switch_user_may_sudo=switch_user is not None and sudo[(element, switch_user)].may_sudo,
+        switch_user_may_sudo=facts.switch_user_may_sudo,
         proxy_users=proxy_users_on(transformed, term, family=family),
         login_stand_in=stand_in,
         login=leg_login,
+        login_sudo=facts.login_sudo,
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class CellSudo:
+    """A cell's sudo facts, as :func:`cell_sudo` reads them off a venue's table."""
+
+    password_sudo: bool
+    """:attr:`~tests.conformance._resolved.ResolvedCell.password_sudo`."""
+
+    switch_user_may_sudo: bool
+    """:attr:`~tests.conformance._resolved.ResolvedCell.switch_user_may_sudo`."""
+
+    login_sudo: "SudoFact | None"
+    """:attr:`~tests.conformance._resolved.ResolvedCell.login_sudo`."""
+
+
+def cell_sudo(
+    sudo: "Mapping[tuple[str, str], SudoFact]",
+    element: str,
+    *,
+    login: "str | None",
+    switch_user: "str | None",
+    asked: bool,
+) -> "CellSudo | None":
+    """The sudo facts of a cell on *element* whose session is *login*, from the *sudo* table.
+
+    The one reader of a venue's table, for a base cell and for a leg alike.
+    *switch_user* is the cell's second user, or None; *asked* says the login
+    is one sudo would ask a password of (:func:`password_sudo_on`), which the
+    device's row then confirms or not.
+
+    None when a fact the cell needs has no row: a login that is neither root
+    nor absent, or a second user. A login with no row is unknown, never a
+    guessed default; root and a login-less host need none.
+    """
+    own = sudo.get((element, login)) if login is not None else None
+    if own is None and login is not None and login != ROOT_LOGIN:
+        return None
+    other = sudo.get((element, switch_user)) if switch_user is not None else None
+    if switch_user is not None and other is None:
+        return None
+    return CellSudo(
+        password_sudo=asked and own is not None and own.may_sudo and own.asks_password,
+        switch_user_may_sudo=other is not None and other.may_sudo,
         login_sudo=own,
     )
 

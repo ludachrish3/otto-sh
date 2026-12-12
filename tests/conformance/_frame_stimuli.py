@@ -10,15 +10,13 @@ Every assertion here carries its own message, because pytest does not
 rewrite assertions in this module.
 """
 
-import uuid
 from collections.abc import Awaitable
 
-from otto.host.command_frame import SessionMarkers
 from otto.host.host import BaseHost
-from otto.host.session import _SESSION_ID_LEN
+from otto.host.shell_liveness import probe_markers
 from otto.result import CommandResult
 from otto.testing import OutputCase
-from tests.conformance._framing import clean, ids_since, polluted
+from tests.conformance._framing import declare_injection, ids_since, polluted, refusal_of
 from tests.conformance._output_cases import arm_cases, first_of_each_shape, planted_case
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
@@ -49,36 +47,39 @@ def assert_never_minted(resolved: ResolvedCell, mark: int) -> None:
     )
 
 
-def fresh_session_id() -> str:
-    """A random id of a real session id's length."""
-    return uuid.uuid4().hex[:_SESSION_ID_LEN]
-
-
 def minted_marker_case(words: Vocabulary) -> OutputCase:
     """The plant of a BEGIN marker minted now, in this item: real frame text a command prints.
 
-    Minted through :meth:`SessionMarkers.for_session`, which the capture
-    records, so the frame check counts it as otto's.
+    Minted by the product's own probe mint
+    (:func:`otto.host.shell_liveness.probe_markers`), which the capture
+    records, so the frame check counts it as otto's; and declared as the
+    item's injection (:func:`~tests.conformance._framing.declare_injection`),
+    so the control's verdict requires this marker in every place a person
+    reads and refuses any other.
     """
-    markers = SessionMarkers.for_session(session_id=fresh_session_id())
+    markers = probe_markers()
+    declare_injection(markers)
     return planted_case(words, markers.begin)
 
 
 def assert_a_spliced_marker_is_refused(
     result: CommandResult, command: str, resolved: ResolvedCell, minted: "frozenset[str]"
 ) -> None:
-    """*result*, with a BEGIN line of a *minted* id spliced in, is refused by ``clean``."""
+    """*result*, with a BEGIN line of a *minted* id spliced in, is refused by ``clean``.
+
+    Judged by :func:`~tests.conformance._framing.refusal_of`, which keeps
+    nothing for the item: the splice is the control's own doing, made after
+    the value came back, and the sinks never saw it.
+    """
     label = cell_label(resolved)
     assert minted, (
         f"{label}: the calls minted no marker id, so the framing check had no id to "
         f"judge frame text by"
     )
-    try:
-        clean(polluted(result, minted), resolved, command)
-    except AssertionError as refused:
-        assert_names_the_marker(refused, label, "the spliced value")
-        return
-    raise AssertionError(f"{label}: a value with a minted BEGIN line spliced in was accepted")
+    refused = refusal_of(polluted(result, minted), resolved, command)
+    if refused is None:
+        raise AssertionError(f"{label}: a value with a minted BEGIN line spliced in was accepted")
+    assert_names_the_marker(AssertionError(refused), label, "the spliced value")
 
 
 def assert_names_the_marker(refused: AssertionError, label: str, what: str) -> None:
