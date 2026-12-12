@@ -22,6 +22,7 @@ Skip hop tests::
 """
 
 import gc
+import logging
 from collections.abc import AsyncIterator, Iterator
 from contextlib import suppress
 from pathlib import Path
@@ -832,6 +833,19 @@ class TestUserRootElevates:
             await h.close()
 
 
+def _check_removed(removed, what: str, *, fail: bool) -> None:
+    """A cleanup on the shared bed that left *what*: fail the test, or, failing already, log it.
+
+    Asserting in a ``finally`` would replace the test's own failure with this one.
+    """
+    if removed.status == Status.Success:
+        return
+    msg = f"{what} was not removed from test2: {removed.output!r}"
+    if fail:
+        pytest.fail(msg)
+    logging.getLogger(__name__).warning(msg)
+
+
 class TestAnotherUserKeepsTheirPermissions:
     """``--user <a user with no direct cred>`` reads and lands with that user's permissions.
 
@@ -848,9 +862,15 @@ class TestAnotherUserKeepsTheirPermissions:
             await TestUserRootElevates._as_root(h, f"useradd -m -s /bin/sh {name}")
             yield h, name
         finally:
-            with suppress(Exception):
-                await h.run(f"userdel -r {name}", sudo=True)
-            await h.close()
+            try:
+                removed = (await h.run(f"userdel -r {name}", sudo=True)).only
+            finally:
+                await h.close()
+            # test2 is shared: a leaked account (and its home) would outlive
+            # every later run, so a failed removal fails the test, named.
+            assert removed.status == Status.Success, (
+                f"account {name} was not removed from test2: {removed.output!r}"
+            )
 
     @pytest.mark.asyncio
     @pytest.mark.hops
@@ -875,6 +895,7 @@ class TestAnotherUserKeepsTheirPermissions:
         target = f"/etc/otto-1634-{uuid4().hex}"
         src = tmp_path / "env.sh"
         src.write_text("echo owned")
+        passed = False
         try:
             await TestUserRootElevates._as_root(h, f"mkdir -m 0755 {target}")
             await TestUserRootElevates._as_root(h, f"ln -s {target} /home/{name}/conf")
@@ -884,9 +905,10 @@ class TestAnotherUserKeepsTheirPermissions:
             assert f"as {name!r} failed" in put.value[src].msg, put.value[src].msg
             inside = await TestUserRootElevates._as_root(h, f"ls -A {target}")
             assert inside == "", f"something landed in {target}: {inside!r}"
+            passed = True
         finally:
-            with suppress(Exception):
-                await h.run(f"rm -rf {target}", sudo=True)
+            removed = (await h.run(f"rm -rf {target}", sudo=True)).only
+            _check_removed(removed, target, fail=passed)
 
     @pytest.mark.asyncio
     @pytest.mark.hops
@@ -907,13 +929,29 @@ class TestAnotherUserKeepsTheirPermissions:
 
     @pytest.mark.asyncio
     @pytest.mark.hops
+    async def test_a_step_as_the_user_has_no_terminal(self, account: "tuple[UnixHost, str]"):
+        """Issue #1776: a step run as another account never holds the login's pty."""
+        from otto.host import elevated_transfer
+
+        h, name = account
+        how = await elevated_transfer.transfer_elevation(h)
+        ran = await elevated_transfer.run_as(h, how, name, _NO_TERMINAL_PROBE)
+        assert ran.status == Status.Success, ran.output
+        assert ran.output.split() == ["tty_nr=0", f"user={name}"], ran.output
+
+    @pytest.mark.asyncio
+    @pytest.mark.hops
     async def test_a_get_copy_is_never_readable_by_others(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
-        """A 0644 file in root's 0700 home: its copy in root's directory is 0600 from the start.
+        """A 0644 file in root's 0700 home: its copy waits in the inbox as 0600, root's own.
 
-        Each copy is stat'ed in the inbox before root takes it, so this sees the
-        mode ``cp`` gave it, before any chmod.
+        Each copy is stat'ed in the inbox before root takes it, which is after
+        the copy step's own ``chmod 600``: this checks the inbox and the root
+        directory around the copy end to end. That the copy is 0600 from the
+        moment ``cp`` makes it (``umask 077`` ahead of ``cp``) is pinned in
+        ``tests/unit/host/test_staging_scripts.py``, which runs the step without
+        its ``chmod``.
         """
         from otto.host import elevated_transfer
 
@@ -930,6 +968,7 @@ class TestAnotherUserKeepsTheirPermissions:
             return await take(host, how, root_dir, copy)
 
         monkeypatch.setattr(elevated_transfer, "_take", stat_then_take)
+        passed = False
         try:
             await TestUserRootElevates._as_root(h, f"touch /root/{name}")
             await TestUserRootElevates._as_root(h, f"chmod 0644 /root/{name}")
@@ -939,7 +978,18 @@ class TestAnotherUserKeepsTheirPermissions:
             assert got.status == Status.Success, f"get --user root failed: {got.msg}"
             assert seen, "no copy was stat'ed"
             assert seen[-1].split() == ["600:root", "700:root", "711:root"], seen
+            passed = True
         finally:
-            with suppress(Exception):
-                await h.run(f"rm -f /root/{name}", sudo=True)
-            await h.close()
+            try:
+                removed = (await h.run(f"rm -f /root/{name}", sudo=True)).only
+            finally:
+                await h.close()
+            _check_removed(removed, f"/root/{name}", fail=passed)
+
+
+_NO_TERMINAL_PROBE = (
+    "echo tty_nr=$(cut -d' ' -f7 /proc/$$/stat); "
+    "for fd in 0 1 2; do [ -t $fd ] && echo tty$fd; done; "
+    "echo user=$(id -un)"
+)
+"""What a step as another account sees: no controlling terminal, and no descriptor on one."""

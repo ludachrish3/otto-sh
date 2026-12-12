@@ -101,7 +101,6 @@ from .host import (
     exec_own,
     is_dry_run,
     own_exec_needs_shell,
-    refuse_declined_fact,
     runs_stock_exec,
 )
 from .interact import run_ssh_login, run_telnet_login
@@ -1181,8 +1180,9 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             str | None,
             Opt(
                 host_user="any",
-                help="Read as this user: root, or a user with no direct cred, is reached "
-                "by elevating (sudo, else su); any other user is authenticated as them.",
+                help="Read as this user. root logs in with its own cred when that works, "
+                "else is reached by elevating (sudo, else su), as is a user with no "
+                "direct cred; any other user is authenticated as them.",
             ),
         ] = None,
         show_progress: Annotated[bool, Exclude] = True,
@@ -1279,9 +1279,10 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             Opt(
                 host_user="any",
                 help="Land the files as this user, owned by them; a relative "
-                "destination is in their home. root, or a user with no direct "
-                "cred, is reached by elevating (sudo, else su); any other user "
-                "is authenticated as them.",
+                "destination is in their home. root logs in with its own cred "
+                "when that works, else is reached by elevating (sudo, else su), "
+                "as is a user with no direct cred; any other user is "
+                "authenticated as them.",
             ),
         ] = None,
         show_progress: Annotated[bool, Exclude] = True,
@@ -1360,18 +1361,10 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         would list with the login's permissions, and a relative source from the
         login's home, not *user*'s.
         """
-        from .recursive_transfer import (  # function-local: off the host import path
-            ListingError,
-            parse_listing,
-            walk_script,
-        )
+        from .recursive_transfer import walk_with  # function-local: off the host import path
 
         async def walk(path: Path) -> "RemoteListing":
-            result = await exec_own(self, walk_script(self._q(path)), user=user)
-            refuse_declined_fact(result, asked=f"walk({str(path)!r})")
-            if not result.status.is_ok:
-                raise ListingError(f"{path}: tree listing as {user!r} failed: {result.output}")
-            return parse_listing(result.output, path)
+            return await walk_with(lambda script: exec_own(self, script, user=user), path, who=user)
 
         return walk
 
