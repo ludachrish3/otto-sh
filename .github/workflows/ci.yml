@@ -125,7 +125,7 @@ jobs:
           bytecode-scope: ${{ matrix.session }}
 
       - name: Run ${{ matrix.session }} under Python 3.10
-        run: uv run nox -s ${{ matrix.session }}-3.10
+        run: uv run nox -s ${{ matrix.session }}-3.10 -- -o "$(uv run python scripts/coverage_data_only.py)"
 
       # upload-artifact with `if-no-files-found: error` would also catch a
       # missing file, but this names the failure for what it is.

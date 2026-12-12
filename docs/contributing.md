@@ -3144,6 +3144,15 @@ use the `explicit_inner_plugins` fixture. It disables pytest plugin autoload
 only for the duration of each test. Otto still loads its runtime plugins
 with `-p`. Keep tests of third-party plugin discovery outside these modules.
 
+Coverage runs measure branches throughout. The dashboard and intermediate
+Python legs keep their data and leave reporting to the final append leg.
+In CI the three primary sessions upload their data and `coverage-hostless`
+reports the combined result. Passing `--cov-report=` alongside the default
+`term-missing` still generates that report, so `scripts/coverage_data_only.py`
+derives a pytest `-o` override from the suite defaults for these legs.
+The nightly Python canary collects tests with `--no-cov` because that
+step only checks collection.
+
 CI restores the import budget's base records from one key computed before
 measurement. It covers the release tag, its measured tree (including
 `uv.lock`), the full Python version, the tip's committed instrument, and the

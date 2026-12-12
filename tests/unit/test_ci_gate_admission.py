@@ -338,6 +338,14 @@ def test_every_list_of_the_primarys_sessions_is_the_fold_list():
     assert set(_PRIMARY_CI_SESSIONS) == fold
 
 
+def test_canary_collection_runs_without_coverage():
+    runs = _step_runs(NIGHTLY["jobs"]["python-canary"])
+    [collect] = [
+        line for run in runs for line in run.splitlines() if "pytest --collect-only" in line
+    ]
+    assert "--no-cov" in collect.split()
+
+
 def test_the_primary_legs_check_the_data_file_then_upload_it_and_the_fold_downloads_it():
     primary = CI["jobs"]["tests-primary"]
     sessions = primary["strategy"]["matrix"]["session"]
@@ -345,7 +353,11 @@ def test_the_primary_legs_check_the_data_file_then_upload_it_and_the_fold_downlo
     assert _expand("tests-primary", primary) == [f"{s}-3.10" for s in sessions]
     steps = primary["steps"]
     runs = [s.get("run", "") for s in steps]
-    assert "uv run nox -s ${{ matrix.session }}-3.10" in runs
+    run = (
+        "uv run nox -s ${{ matrix.session }}-3.10 -- -o "
+        '"$(uv run python scripts/coverage_data_only.py)"'
+    )
+    assert run in runs
     check = runs.index("test -f reports/coverage/.coverage")
     assert steps[check]["name"] == "the session's combined data exists"
     upload = next(i for i, s in enumerate(steps) if s.get("uses") == "actions/upload-artifact@v7")

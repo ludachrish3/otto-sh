@@ -27,6 +27,7 @@ import shlex
 
 import pytest
 
+from scripts.coverage_data_only import data_only_override
 from tests._fixtures.make_recipes import makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_tier_marker_invariants import _makefile_pytest_invocations
@@ -95,6 +96,27 @@ def test_addopts_prints_the_console_report_and_writes_no_html() -> None:
         f"addopts writes an html report ({kinds}) — every pytest invocation in the tree "
         f"would pay for a 291-file tree only `make coverage` reads; ask for it per lane"
     )
+
+
+def test_data_only_changes_just_the_report() -> None:
+    config = tomllib.loads((CHECKOUT_ROOT / "pyproject.toml").read_text())
+    defaults = shlex.split(config["tool"]["pytest"]["ini_options"]["addopts"])
+    index = defaults.index("--cov-report")
+    assert defaults[index + 1] == "term-missing"
+    defaults[index : index + 2] = ["--cov-report="]
+    key, value = data_only_override().split("=", 1)
+    assert key == "addopts"
+    assert shlex.split(value) == defaults
+
+
+def test_only_intermediate_legs_suppress_the_report() -> None:
+    text = (CHECKOUT_ROOT / "Makefile").read_text()
+    assert "COVERAGE_DATA_ONLY = $$(uv run python scripts/coverage_data_only.py)" in text
+    for target, legs in coverage_targets_pytest_legs(text).items():
+        for index, argv in enumerate(legs):
+            intermediate = index < len(legs) - 1 and "--no-cov" not in argv
+            assert ("-o $(COVERAGE_DATA_ONLY)" in " ".join(argv)) == intermediate, target
+    assert any("$(COVERAGE_DATA_ONLY)" in line for line in makefile_live_recipe(text, "dashboard"))
 
 
 def test_the_uninstrumented_coverage_targets_are_exactly_the_bed_half() -> None:

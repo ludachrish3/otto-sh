@@ -1000,6 +1000,9 @@ build: ## (Build & Release) Build the project with uv
 
 # ═══ Test & Coverage (Python tiers + TS legs) ═══════════════════════════════
 
+# Keep branch data for the append leg, which reports the whole selection.
+COVERAGE_DATA_ONLY = $$(uv run python scripts/coverage_data_only.py)
+
 # The dashboard lane feeds `coverage-python` (its browser-driven server/
 # collector lines) and by default runs on Chromium ONLY: the coverage numbers
 # are engine-independent, so one engine keeps the per-task `make coverage`
@@ -1075,7 +1078,7 @@ coverage-python: dashboard ## Run the full Python suite (all tiers, pinned Pytho
 	$(call bed_reap)
 	@$(COVERAGE_STAMP) mark dashboard $(call bed_fail)
 	@$(SAY) "pytest: all tiers, pinned Python (browser lane folded in)"
-	@$(LEAK_DETECT) $(COVERAGE_TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE) and not serial_timing" -n $(COVERAGE_WORKERS) --cov-append --cov-fail-under=0 $(call junitxml,coverage-python) $(call bed_fail)
+	@$(LEAK_DETECT) $(COVERAGE_TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE) and not serial_timing" -n $(COVERAGE_WORKERS) --cov-append --cov-fail-under=0 -o "$(COVERAGE_DATA_ONLY)" $(call junitxml,coverage-python) $(call bed_fail)
 	@$(COVERAGE_STAMP) mark coverage-python $(call bed_fail)
 	@$(SAY) "pytest: serial_timing discriminators, -n0 (gate: $(COVERAGE_THRESHOLD)% lines+branches on the full fold)"
 	@$(LEAK_DETECT) $(COVERAGE_TIMEOUT_CMD) uv run pytest -m "serial_timing and $(M_COVERAGE)" -n0 --cov-append --cov-fail-under=$(COVERAGE_THRESHOLD) --cov-report=html $(call junitxml,coverage-python-serial) $(call bed_fail)
@@ -1169,21 +1172,21 @@ coverage: coverage-stamp-start coverage-python coverage-ts ## Run BOTH language 
 
 coverage-unit: ## Run the unit level tier (tests/unit only; no testbed) with a coverage report (no gate — one tier can't meet the whole-repo floor). JUnit XML lands in reports/junit/coverage-unit/.
 	@$(SAY) "pytest: tests/unit (no gate)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit -m "not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation and not serial_timing" $(call junitxml,coverage-unit)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit -m "not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation and not serial_timing" -o "$(COVERAGE_DATA_ONLY)" $(call junitxml,coverage-unit)
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit -m "serial_timing and not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation" -n0 --cov-append --cov-report=html $(call junitxml,coverage-unit-serial)
 
 coverage-integration: ## Run the unit + integration level tiers (tests/unit + tests/integration) with a coverage report (no gate). Requires the full lab. JUnit XML in reports/junit/coverage-integration/.
 	$(call bed_acquire,coverage-integration)
 	$(call bed_reap)
 	@$(SAY) "pytest: tests/unit + tests/integration (no gate)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation and not serial_timing" $(call junitxml,coverage-integration) $(call bed_fail)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation and not serial_timing" -o "$(COVERAGE_DATA_ONLY)" $(call junitxml,coverage-integration) $(call bed_fail)
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "serial_timing and not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation" -n0 --cov-append --cov-report=html $(call junitxml,coverage-integration-serial) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
 coverage-hostless: ## Run the no-testbed CI gate suite (tests/unit + no-VM e2e) and enforce the CI coverage gate. No VMs. JUnit XML lands in reports/junit/coverage-hostless/.
 	@$(SAY) "pytest: hostless CI slice, no VMs"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/e2e -m "$(M_HOSTLESS) and not serial_timing" --cov-fail-under=0 $(call junitxml,coverage-hostless)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/e2e -m "$(M_HOSTLESS) and not serial_timing" --cov-fail-under=0 -o "$(COVERAGE_DATA_ONLY)" $(call junitxml,coverage-hostless)
 	@$(SAY) "pytest: serial_timing discriminators, -n0 (gate: $(CI_COVERAGE_THRESHOLD)% lines+branches on the full fold)"
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/e2e -m "serial_timing and $(M_HOSTLESS)" -n0 --cov-append --cov-fail-under=$(CI_COVERAGE_THRESHOLD) --cov-report=html $(call junitxml,coverage-hostless-serial)
 
@@ -1224,7 +1227,7 @@ coverage-unix: ## Run the Unix-VM resource slice (incl. multi-hop) with a covera
 	$(call bed_acquire,coverage-unix)
 	$(call bed_reap)
 	@$(SAY) "pytest: Unix-VM slice, incl. multi-hop (no gate)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_UNIX) and not serial_timing" $(call junitxml,coverage-unix) $(call bed_fail)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_UNIX) and not serial_timing" -o "$(COVERAGE_DATA_ONLY)" $(call junitxml,coverage-unix) $(call bed_fail)
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "serial_timing and $(M_UNIX)" -n0 --cov-append --cov-report=html $(call junitxml,coverage-unix-serial) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
@@ -1332,7 +1335,7 @@ dashboard: $(DASHBOARD_DIST) $(COVAPP_DIST) ## Run the browser e2e suites (monit
 # runs of these suites don't append raw dumps outside this recipe's rm+stamp
 # protocol — which would let `make coverage-ts` merge in a browser run make
 # never scheduled.
-	@$(BROWSER_SHARD_ENV) OTTO_TS_COVERAGE=1 $(TIMEOUT_CMD) uv run pytest tests/e2e/monitor/dashboard tests/e2e/cov/report_browser -m "browser and not soak" $(foreach b,$(DASHBOARD_BROWSERS),--browser $(b)) -n $(BROWSER_WORKERS) --cov-report= --screenshot only-on-failure --output reports/playwright $(call junitxml,dashboard)
+	@$(BROWSER_SHARD_ENV) OTTO_TS_COVERAGE=1 $(TIMEOUT_CMD) uv run pytest tests/e2e/monitor/dashboard tests/e2e/cov/report_browser -m "browser and not soak" $(foreach b,$(DASHBOARD_BROWSERS),--browser $(b)) -n $(BROWSER_WORKERS) -o "$(COVERAGE_DATA_ONLY)" --screenshot only-on-failure --output reports/playwright $(call junitxml,dashboard)
 	@mkdir -p reports/ts-e2e-cov/raw && touch $(TS_E2E_RAW_STAMP)
 
 dashboard-all: ## Run the dashboard e2e on ALL engines (Chromium + Firefox + WebKit) by hand; CI's dashboard-e2e jobs run every engine and the release trusts them (the leg is named in scripts/release_stages.py). Needs `make browsers` once.

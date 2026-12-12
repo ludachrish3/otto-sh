@@ -956,7 +956,7 @@ jobs:
           if rung 1 "runtime dependencies install" uv sync --frozen --no-default-groups --no-install-project --python "$CANARY_PYTHON" &&
              rung 2 "the dev group installs too" uv sync --frozen --group dev --python "$CANARY_PYTHON" &&
              rung 3 "otto imports" uv run --frozen otto --version &&
-             rung 4 "the hostless suite collects" uv run --frozen pytest --collect-only -q -n0 -p no:cacheprovider tests/unit tests/e2e -m "$hostless_marker"; then
+             rung 4 "the hostless suite collects" uv run --frozen pytest --collect-only --no-cov -q -n0 -p no:cacheprovider tests/unit tests/e2e -m "$hostless_marker"; then
             # THE TEST RUNGS, cheapest first, and every one runs even after a
             # failure: one nightly then names every lane the canary breaks rather
             # than only the first. The budget is last by design -- its ceilings
