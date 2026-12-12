@@ -27,6 +27,7 @@ assertions in this module.
 """
 
 import contextlib
+import dataclasses
 import io
 import logging
 import re
@@ -36,6 +37,7 @@ from pathlib import Path
 
 from otto.console import CONSOLE
 from otto.host.host import _HostFilter
+from otto.invocation import current_policy, install_policy, reset_binding
 from otto.logger import management
 from tests._fixtures.logger_state import preserved_logger_state
 from tests.conformance._framing import (
@@ -202,25 +204,34 @@ def watched_sinks(directory: Path) -> "Iterator[Watch]":
         )
     watch = Watch()
     records = watch._records
-    # The console swap is outermost so it is undone after the listener stops:
-    # a listener stopped by the restore flushes its tail into the buffer, not
-    # onto the real stream.
-    with _console_in_memory() as console, preserved_logger_state():
-        management.install(log_level="INFO", output_dir=directory)
-        management.attach_console_suppress_filter(_HostFilter())
-        with watching_records(records.append, level=logging.DEBUG):
-            try:
-                yield watch
-            except BaseException:
+    # Judged under ``--show-commands``, the run that shows the most: host
+    # commands and their output default to ``verbose.log`` alone, and a frame
+    # that would reach the console only when they are shown is a leak all the
+    # same. The caller's policy is kept otherwise and restored on exit.
+    policy = dataclasses.replace(current_policy(), log_command_output=True)
+    shown = install_policy(policy)
+    try:
+        # The console swap is outermost so it is undone after the listener stops:
+        # a listener stopped by the restore flushes its tail into the buffer, not
+        # onto the real stream.
+        with _console_in_memory() as console, preserved_logger_state():
+            management.install(log_level="INFO", output_dir=directory)
+            management.attach_console_suppress_filter(_HostFilter())
+            with watching_records(records.append, level=logging.DEBUG):
+                try:
+                    yield watch
+                except BaseException:
+                    watch._unfinished = True
+                    raise
+            drained = management.drain_log_queue(timeout=_DRAIN_SECONDS)
+            if not drained:
                 watch._unfinished = True
-                raise
-        drained = management.drain_log_queue(timeout=_DRAIN_SECONDS)
-        if not drained:
-            watch._unfinished = True
-            raise RuntimeError(
-                f"watched_sinks: the log queue did not drain into {directory}; "
-                f"the captured files would be short"
-            )
-        watch._console = console.getvalue()
-        watch._files = {name: (directory / name).read_text() for name in SINK_FILES}
-        watch._closed = True
+                raise RuntimeError(
+                    f"watched_sinks: the log queue did not drain into {directory}; "
+                    f"the captured files would be short"
+                )
+            watch._console = console.getvalue()
+            watch._files = {name: (directory / name).read_text() for name in SINK_FILES}
+            watch._closed = True
+    finally:
+        reset_binding(shown)
