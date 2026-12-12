@@ -47,6 +47,7 @@ from typing import Annotated, Any, Literal
 from pydantic import (
     AfterValidator,
     AliasChoices,
+    BeforeValidator,
     ConfigDict,
     Field,
     SerializationInfo,
@@ -191,6 +192,28 @@ WireCount = Annotated[int, Strict(), Field(ge=0)]
 """A source's ``unsaved`` or ``revision`` count on the wire.
 
 A non-negative integer, as strict as :data:`WireId`."""
+
+_PLAIN_ID = re.compile(r"[1-9][0-9]*")
+
+
+def plain_decimal_id(value: object) -> object:
+    """Refuse a path segment that is not a plain decimal id before ``int`` parses it.
+
+    The validator behind :data:`PathEventId`: a string must match
+    ``[1-9][0-9]*``; anything else raises ``ValueError``.
+    """
+    if isinstance(value, str) and _PLAIN_ID.fullmatch(value) is None:
+        raise ValueError("an event id is a plain decimal integer")
+    return value
+
+
+PathEventId = Annotated[int, BeforeValidator(plain_decimal_id)]
+"""An event's id in a URL path, as strict as :data:`WireId` allows a string to be.
+
+A path segment is always a string, so ``Strict()`` cannot apply and lax
+``int`` would read ``3.0`` as 3, ``3_0`` as 30 and `` 3`` or ``03`` as 3.
+Only ``[1-9][0-9]*`` passes; anything else is a 422. EVERY route that takes
+an event id from its path uses it."""
 
 
 @final
