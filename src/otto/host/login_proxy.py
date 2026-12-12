@@ -14,7 +14,6 @@ import asyncio
 import contextlib
 import re
 import shlex
-import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Protocol, TypeVar, runtime_checkable
@@ -37,7 +36,7 @@ from .command_frame import (
 from .host import DEFAULT_COMMAND_TIMEOUT
 from .identity import ROOT_LOGIN, is_root
 from .secret_wire import scrubbed, settle_before_password
-from .shell_liveness import PROBE_LOG, confirm_live
+from .shell_liveness import PROBE_LOG, Liveness, confirm_live, probe_markers
 from .terminal_mapping import establish_exec_state
 
 __all__ = [
@@ -782,20 +781,29 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
         probes.append(text)
         await io.send(text, log=PROBE_LOG)
 
-    confirmed = await confirm_live(
+    liveness = await confirm_live(
         send,
         expect,
         lambda m: _identity_probe(m, shell_prefix, marking, work),
         lambda m: _identity_pattern(m, reads_work_mark=work is not None),
-        lambda: SessionMarkers.for_session(session_id=uuid.uuid4().hex[:12]),
+        probe_markers,
         settle=settle,
         probe_timeout=_RESYNC_PROBE_TIMEOUT,
         deadline=RESYNC_DEADLINE,
     )
-    if not confirmed:
+    if liveness is Liveness.DEAD:
         raise LoginProxyError(
             f"{host_id}: shell did not resync after a login-proxy transition "
             f"({hop_login!r}) — su/sudo/exit flushed the next command.{said()}"
+        )
+    if liveness is Liveness.UNSETTLED:
+        # Each probe here carries markers of its own, so this cannot happen
+        # today; a resync that resent one marker could, and a line whose
+        # earlier answers were not read off it is never handed to a reader.
+        raise LoginProxyError(
+            f"{host_id}: shell answered the resync after a login-proxy transition "
+            f"({hop_login!r}) only after it was sent again, and its earlier answers "
+            f"could not be cleared from the line in time.{said()}"
         )
     return answers[-1] if answers else _ResyncAnswer(user="")
 

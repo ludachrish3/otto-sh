@@ -677,6 +677,10 @@ class CommandFrame(ABC):
         whole line, so it places *prefix* itself: after anything that has to
         open the line (bash's anchor, see :func:`whole_line_echo`) and before
         the probe.
+
+        It may be rendered with markers other than the session's own: after a
+        resend, a closing probe carries markers of its own. So the payload
+        must set nothing in the shell keyed by the markers it is given.
         """
         ...
 
@@ -808,7 +812,11 @@ class CommandFrame(ABC):
 
     @abstractmethod
     def recover(self, m: SessionMarkers) -> str:
-        """Re-synchronization payload, echoing :attr:`SessionMarkers.recover`."""
+        """Re-synchronization payload, echoing :attr:`SessionMarkers.recover`.
+
+        Like :meth:`handshake`, it may be rendered with markers other than the
+        session's own, and must set nothing in the shell keyed by them.
+        """
         ...
 
     def restore_line(self, restore: ExecRestore, m: SessionMarkers) -> str | None:  # noqa: ARG002 — the default restores nothing

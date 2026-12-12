@@ -46,9 +46,9 @@ Subclass `CommandFrame` and implement seven methods — a *render half* (command
 
 | Method | Half | Responsibility |
 |--------|------|----------------|
-| `handshake(m, prefix="")` | render | Readiness-probe payload printing `m.ready`, with `prefix` (the statements every fresh shell is told first: `script_parsing()` (in the optional overrides below), then `quiet_history()`; empty for a dialect that overrides neither) placed in the same line, after anything that has to open it. |
+| `handshake(m, prefix="")` | render | Readiness-probe payload printing `m.ready`, with `prefix` (the statements every fresh shell is told first: `script_parsing()` (in the optional overrides below), then `quiet_history()`; empty for a dialect that overrides neither) placed in the same line, after anything that has to open it. It may be rendered with markers other than the session's own (a closing probe after a resend carries its own), so it must set nothing in the shell keyed by `m`. |
 | `frame(cmd, m=m)` | render | Full payload that runs `cmd` bracketed by the sentinels. |
-| `recover(m)` | render | Post-timeout re-sync payload echoing `m.recover`. |
+| `recover(m)` | render | Post-timeout re-sync payload echoing `m.recover`. Like `handshake`, it may be rendered with markers other than the session's own. |
 | `end_pattern(m)` | parse | Regex marking the end of a command's output (the session compiles it once and uses it to detect completion and bound parsing). |
 | `marks_begin(data, m=m)` | parse | `True` if `data` is the chunk carrying the BEGIN sentinel. |
 | `parse_output(buffer, cmd=cmd, m=m)` | parse | Extract a finished command's output from the accumulated `buffer` (END has arrived). When the session measured its terminal as `onlcr`, `buffer` arrives already folded (each `\r\n` back to `\n`; see {ref}`command-output-contract`). |

@@ -22,7 +22,6 @@ import os
 import re
 import secrets
 import sys
-import uuid
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import (
@@ -101,7 +100,8 @@ from .output_codec import (
     reconstructed_match,
 )
 from .secret_wire import reveal, settle_before_password, shown
-from .shell_liveness import confirm_live
+from .shell_liveness import SESSION_ID_LEN as _SESSION_ID_LEN
+from .shell_liveness import Liveness, confirm_live, new_session_id
 from .telnet import (
     TELNET_EOL,
     ReadGate,
@@ -207,13 +207,12 @@ class _CredentialRefusedError(Exception):
         self.expect = expect
 
 
-# Hex characters of ``uuid.uuid4()`` that become a session id, and so the
-# length of every marker built from it. Named because a second reader depends
-# on it: ``refuse_if_typed_line_would_be_cut`` has to size otto's own
-# framing BEFORE any session exists, and it does that by rendering the frame
-# against a synthetic marker set of exactly this shape. Pinned against a real
-# session's markers by ``tests/unit/host/test_run_line_length.py``.
-_SESSION_ID_LEN = 12
+# ``_SESSION_ID_LEN`` (imported above, decided in ``shell_liveness``) is the
+# length of every session id, and so of every marker built from it. A second
+# reader depends on it: ``refuse_if_typed_line_would_be_cut`` has to size
+# otto's own framing BEFORE any session exists, and it does that by rendering
+# the frame against a synthetic marker set of exactly this shape. Pinned
+# against a real session's markers by ``tests/unit/host/test_run_line_length.py``.
 
 # Log-preview truncation limits to keep debug output readable.
 _MARKER_START_SHORTEST = 3
@@ -1476,7 +1475,7 @@ class ShellSession(ABC, _ReadHookGuard):
         console_client: "ConsoleClient | None" = None,
         terminal: bool | None = None,
     ) -> None:
-        self._session_id = uuid.uuid4().hex[:_SESSION_ID_LEN]
+        self._session_id = new_session_id()
         # Whether THIS session's shell reads a terminal. ``None`` keeps the
         # transport's own answer (the class attribute); a transport that can
         # open either way (ssh) passes what it was asked for.
@@ -2220,9 +2219,15 @@ class ShellSession(ABC, _ReadHookGuard):
         ``login(1)`` typically flushes pending terminal input before it
         exec's the shell, so a probe written in the window between the
         password and the shell starting is silently discarded. Resending
-        until one lands closes that race. SSH and local shells are ready
-        immediately and answer the first probe, so they never actually
-        retry.
+        until one lands closes that race. A shell that answers the first
+        probe (an idle SSH or local shell, usually) is sent nothing more. A
+        shell slower than the interval answers every probe it was sent, each
+        with this session's READY, and the first answer confirms it; so after
+        a resend ``confirm_live`` sends one closing probe and reads the later
+        answers off the line with it, so that no reader after the handshake is
+        handed them. When the deadline leaves no time for that, the line is
+        never handed to a reader: the open fails as an unanswered handshake
+        does, with its own message (:meth:`_fail_init`).
 
         Bounded by the deadline: a failed login (no shell ever spawns, so no
         probe can echo back) surfaces as a clear ``ConnectionError`` instead
@@ -2262,21 +2267,27 @@ class ShellSession(ABC, _ReadHookGuard):
             f"marker={self._ready_marker!r} timeout={deadline}s"
         )
         measures = self._frame.measures_terminal_mapping
-        # The expect adapter keeps what the probe read: confirm_live only
-        # answers whether it matched, and the measurement needs the bytes.
+        # The expect adapter keeps what the confirming probe read: confirm_live
+        # only answers whether it matched, and the measurement needs the bytes.
+        # It keeps the first read that matched: the session's READY is the same
+        # on every resend, and the first one on the line is the first run's,
+        # while confirm_live's closing read (after a resend) may hold the later
+        # runs' answers or only a closing probe's, whose READY is not this
+        # session's.
         reply = ""
 
         async def _expect(pat: re.Pattern[str], t: float) -> str:
             nonlocal reply
-            reply = await result_within(self.read_transport_until(pattern=pat), t)
-            return reply
+            got = await result_within(self.read_transport_until(pattern=pat), t)
+            reply = reply or got
+            return got
 
-        confirmed = False
+        liveness = Liveness.DEAD
         # What the read that met end of stream had gathered: the far side's
         # last words, kept for the failure's quote.
         partial = ""
         try:
-            confirmed = await confirm_live(
+            liveness = await confirm_live(
                 lambda data: self.write_transport(data=data),
                 _expect,
                 lambda m: self._handshake_payload(m, save=save, work=lines),
@@ -2288,8 +2299,13 @@ class ShellSession(ABC, _ReadHookGuard):
             )
         except asyncio.IncompleteReadError as exc:
             partial = exc.partial.decode(errors="replace")
-        if not confirmed:
-            await self._fail_init(partial=partial, opening=opening, in_work_shell=in_work_shell)
+        if liveness is not Liveness.CLEAN:
+            await self._fail_init(
+                partial=partial,
+                opening=opening,
+                in_work_shell=in_work_shell,
+                unsettled=liveness is Liveness.UNSETTLED,
+            )
 
         # confirm_live owns the resend bookkeeping internally and doesn't
         # expose a per-probe attempt count to its caller, so this is
@@ -2499,7 +2515,7 @@ class ShellSession(ABC, _ReadHookGuard):
                 f"{self._log_tag}: enter_frame() on a dead session — the landing "
                 f"or the hook already lost the shell"
             )
-        self._session_id = uuid.uuid4().hex[:_SESSION_ID_LEN]
+        self._session_id = new_session_id()
         self._markers = SessionMarkers.for_session(session_id=self._session_id)
         self._begin_marker = self._markers.begin
         self._end_marker_prefix = self._markers.end_prefix
@@ -2519,6 +2535,7 @@ class ShellSession(ABC, _ReadHookGuard):
         partial: str = "",
         opening: bool = False,
         in_work_shell: bool = False,
+        unsettled: bool = False,
     ) -> None:
         """Tear down a session whose readiness handshake never completed.
 
@@ -2543,6 +2560,12 @@ class ShellSession(ABC, _ReadHookGuard):
         *partial* is what the read that met end of stream had gathered, and
         *opening* says the failed handshake was the open's own; together they
         feed :meth:`_seen_at_open`.
+
+        *unsettled* says the shell did answer, but only after a resend, and
+        its answers to the earlier probes could not be read off the line
+        before the deadline (:attr:`~otto.host.shell_liveness.Liveness.UNSETTLED`).
+        Such a line is never handed to a reader, since the next one would be
+        handed otto's markers, so the open fails with a message of its own.
         """
         logger.debug(
             f"{self._log_tag}: handshake FAILED after {attempt} attempt(s); "
@@ -2583,6 +2606,14 @@ class ShellSession(ABC, _ReadHookGuard):
             f"shell never became ready after open — the transport connected but the "
             f"shell never reached a prompt; {why}"
         )
+        if unsettled:
+            msg = (
+                "shell never became ready after open — the shell answered otto's "
+                "handshake only after it was sent again, and its answers to the earlier "
+                "probes could not be cleared from the line before the handshake's "
+                f"deadline; a slow host needs a longer one ({INIT_TIMEOUT_ENV_VAR}, or "
+                "the host's init_timeout)"
+            )
         if self._failure_context:
             msg += f" [{self._failure_context}]"
         msg += self._handshake_seen
@@ -4399,12 +4430,15 @@ class ShellSession(ABC, _ReadHookGuard):
         between them; confirming recovery is identical everywhere. ``deadline``
         is the overall give-up ceiling for the resend loop (``None`` reads
         :data:`_RECOVERY_TIMEOUT` at call time — the single resolution point
-        for the whole recovery stack); it only bounds how long confirmation
-        persists before declaring the shell dead — a responsive shell
-        confirms on the first probe regardless.
+        for the whole recovery stack); it bounds how long confirmation
+        persists before declaring the shell dead, and the closing probe
+        ``confirm_live`` sends after a resend — a responsive shell confirms on
+        the first probe regardless.
 
         What it reads is recovery traffic, consumed and returned to no one; a
-        shell that never confirms leaves ``self._alive`` False.
+        shell that never confirms leaves ``self._alive`` False. So does a shell
+        that confirmed only after a resend with no time left to read the later
+        answers off the line: that line is never handed to a reader.
         """
         if isinstance(self._frame, RawFrame):
             # A raw landing has no probe to render. A recovery here means an
@@ -4424,7 +4458,7 @@ class ShellSession(ABC, _ReadHookGuard):
             return captured
 
         try:
-            confirmed = await confirm_live(
+            liveness = await confirm_live(
                 lambda data: self.write_transport(data=data),
                 _expect,
                 self._frame.recover,
@@ -4452,10 +4486,13 @@ class ShellSession(ABC, _ReadHookGuard):
             # point, though: _recover_session's own Ctrl+C entry write, just
             # before this method runs, is guarded the same way at its own
             # call site.)
-            confirmed = False
+            liveness = Liveness.DEAD
 
-        if not confirmed:
-            logger.debug(f"{self._log_tag}: recover_session failed; session marked dead")
+        if liveness is not Liveness.CLEAN:
+            # An unsettled line is not recovered either: the shell answered, but
+            # its answers to the earlier probes may still be on the line, and
+            # the next reader would be handed otto's markers.
+            logger.debug(f"{self._log_tag}: recover_session {liveness.value}; session marked dead")
             self._alive = False
             return
         # What the probe read is recovery traffic (the echoed ^C, the prompt,
