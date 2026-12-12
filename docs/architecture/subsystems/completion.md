@@ -321,7 +321,7 @@ to change, and a change to one side is a change to both:
   - `otto.cli.docker._default_parent_for_tab` and `_default_parent`;
   - `otto.cli.docker._image_ref_completer` and `_observed_values`;
   - `otto.config.completion_cache._fresh_lists` and `_fresh_sub_entry`;
-  - `otto.cli.main._log_level_completer` and `_static_values`;
+  - `otto.cli.main._log_level_completer` and `static_values`;
   - `otto.link.derive.link_attaches` and `_link_attaches`.
 - **Two sources for the links site:** the shim answers `otto link` from the
   cached `links` key, and `otto.cli.link._link_completer` recomputes the

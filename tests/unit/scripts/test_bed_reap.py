@@ -463,6 +463,51 @@ def test_a_repair_failure_is_reported_as_failed(cell, doubles, lab, capsys):
     assert "bed-reap: failed edge: clear did not take on test1" in out
 
 
+def _hub_with_two_interfaces():
+    """tech1's shape: a hop-derived link with a bare hub end, on a hub declaring two."""
+    from tests.unit.link.test_resolve import BARE, _declaring
+
+    lab = _declaring(eth2="192.168.1.11", **{"bbeth-1350": "198.51.100.18"})
+    lab.hosts["test1"].ip = "10.10.201.11"
+    return lab, BARE
+
+
+def test_an_end_the_link_layer_cannot_place_is_no_reap_failure(capsys):
+    """#1771: ``repair_all`` counts the link as not repaired; the reap's sweep covers the end."""
+    lab, link = _hub_with_two_interfaces()
+    assert asyncio.run(bed_reap.repair_links(lab)) == []
+    out = capsys.readouterr().out
+    assert f"bed-reap: not placed, left to the qdisc sweep: {link.id}: " in out
+    assert "ambiguous interface" in out
+
+
+def test_an_unplaced_end_beside_a_host_that_does_not_answer_still_fails_the_reap(capsys):
+    """A host that did not answer is a live miss: the whole link stays a reap failure."""
+    from tests.unit.link.test_resolve import _route_lookup_unanswered
+
+    lab, link = _hub_with_two_interfaces()
+    _route_lookup_unanswered(lab.hosts["test2"])
+    (failure,) = asyncio.run(bed_reap.repair_links(lab))
+    assert failure.startswith(f"{link.id}: ")
+    assert "not placed" not in capsys.readouterr().out
+
+
+def test_a_sibling_link_sharing_the_id_keeps_its_live_failure(monkeypatch, capsys):
+    """Two links between the same two hosts share an id: only the unplaced entry is discounted."""
+    from otto.link.manage import RepairAllReport
+
+    unplaced = "a--b: host 'a': ambiguous interface, specify one of: eth1, eth2"
+    live = "a--b: b/eth1: host 'b' unreachable"
+    report = RepairAllReport(failures=[unplaced, live], unplaced=[unplaced])
+
+    async def repair_all(*, lab):
+        return report
+
+    monkeypatch.setattr("otto.link.manage.repair_all", repair_all)
+    assert asyncio.run(bed_reap.repair_links(object())) == [live]
+    assert f"bed-reap: not placed, left to the qdisc sweep: {unplaced}" in capsys.readouterr().out
+
+
 def test_an_unreachable_host_is_reported_and_the_others_are_reaped(cell, doubles, lab, capsys):
     doubles.unreachable = {"test1"}
     doubles.snapshots["test3"] = [_snap(staging=frozenset({"/tmp/otto-x"})), _snap()]

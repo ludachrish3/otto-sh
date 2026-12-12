@@ -10,6 +10,7 @@ from otto.config.completion_cache import collect_logins_by_host
 from otto.config.project import Project
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.labdata import json_lab_sources, write_lab_json
+from tests._fixtures.names_cache import write_names
 from tests._fixtures.project_scaffold import touch_settings
 
 _CREDS = [
@@ -80,7 +81,7 @@ def test_write_and_read_round_trip_and_no_password_is_written(tmp_path, monkeypa
     mock_project.tests = []
     mock_project.settings = {}
     entries = {"u1": [{"login": "u", "protocols": [], "proxy": False}]}
-    cc.write_cache([mock_project], instructions=[], hosts=["u1"], logins_by_host=entries)
+    write_names([mock_project], instructions=[], hosts=["u1"], logins_by_host=entries)
     out = cc.read_cache([mock_project])
     assert out is not None
     assert out["logins_by_host"] == entries
@@ -101,7 +102,7 @@ def test_read_cache_rejects_a_malformed_login_map(tmp_path, monkeypatch):
     mock_project.libs = []
     mock_project.tests = []
     mock_project.settings = {}
-    cc.write_cache([mock_project], instructions=[], hosts=[])
+    write_names([mock_project], instructions=[], hosts=[])
     data = json.loads(cc._cache_path().read_text())
     data["sections"]["names"]["payload"]["logins_by_host"] = ["not", "a", "dict"]
     cc._cache_path().write_text(json.dumps(data))

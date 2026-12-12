@@ -10,6 +10,7 @@ from otto.config import completion_cache as cc
 from otto.config.cache_sections import SECTIONS, section_by_name, writer_key_paths
 from otto.config.completion_tree import build_shim_payload, inventory_block, stat_triple
 from tests._fixtures.generated_project import generate_project
+from tests._fixtures.names_cache import write_names
 
 
 def _projects(tmp_path, monkeypatch):
@@ -67,9 +68,9 @@ def test_a_section_declares_exactly_one_key_source():
         )
 
 
-def test_write_cache_stores_the_shim_section_when_given(tmp_path, monkeypatch):
+def test_write_names_stores_the_shim_section_when_given(tmp_path, monkeypatch):
     _, projects = _projects(tmp_path, monkeypatch)
-    cc.write_cache(
+    write_names(
         projects,
         [],
         [],
@@ -109,7 +110,7 @@ def test_the_section_collects_exactly_what_the_writer_stores(tmp_path, monkeypat
 
 def test_a_missing_shim_section_makes_a_rebuild_worthwhile(tmp_path, monkeypatch):
     _, projects = _projects(tmp_path, monkeypatch)
-    cc.write_cache(
+    write_names(
         projects,
         [],
         [],
@@ -128,7 +129,7 @@ def test_a_missing_shim_section_makes_a_rebuild_worthwhile(tmp_path, monkeypatch
 def test_an_optional_section_is_served_when_fresh_and_never_makes_a_miss(tmp_path, monkeypatch):
     """``optional=`` serves the shim beside ``names`` from one read; a stale shim is left out."""
     _, projects = _projects(tmp_path, monkeypatch)
-    cc.write_cache(
+    write_names(
         projects,
         [],
         [],
@@ -171,7 +172,7 @@ def test_require_widens_validation_never_the_merged_view(tmp_path, monkeypatch):
     from otto.config.completion_tree import SHIM_SECTION
 
     _, projects = _projects(tmp_path, monkeypatch)
-    cc.write_cache(
+    write_names(
         projects,
         [{"name": "real", "options": []}],
         [],

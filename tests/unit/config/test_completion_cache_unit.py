@@ -30,6 +30,7 @@ from otto.labs.sources import PendingLabSource
 from otto.registry import FrozenMap
 from tests._fixtures.completion_deadline import expire_when
 from tests._fixtures.labdata import json_lab_sources, write_lab_json
+from tests._fixtures.names_cache import write_names
 from tests._fixtures.project_scaffold import touch_settings
 from tests.unit.config.test_completion_cache_inventory import (
     _project as _inventory_project,
@@ -48,7 +49,7 @@ def _sections_file(
 ) -> dict:
     """An on-disk sections file with REAL digests for *projects*.
 
-    The hand-built counterpart of ``write_cache``, for tests that need to
+    The hand-built counterpart of ``write_names``, for tests that need to
     plant an entry with a doctored timestamp/schema/payload and then watch
     the reader's verdict. Each entry stores what the writer stores: the TTL
     class and, for a lab-keyed section, the lab key paths.
@@ -112,7 +113,7 @@ def test_read_cache_returns_none_for_empty_projects(tmp_path: Path, monkeypatch)
     assert cc.read_cache([]) is None
 
 
-# ── cache_rebuild_is_worthwhile: skip a collect that write_cache would drop ──
+# ── cache_rebuild_is_worthwhile: skip a collect that write_names would drop ──
 
 
 def test_cache_rebuild_is_worthwhile_is_false_for_empty_projects(
@@ -120,7 +121,7 @@ def test_cache_rebuild_is_worthwhile_is_false_for_empty_projects(
 ) -> None:
     """Empty projects must never start the collect-and-write dance at all.
 
-    write_cache refuses an empty-projects fingerprint (it would poison the cache
+    write_names refuses an empty-projects fingerprint (it would poison the cache
     with the shared empty-sha256 key), so a caller that only checked
     read_cache would collect on EVERY invocation with no projects configured
     and throw the result away every time.
@@ -134,14 +135,14 @@ def test_cache_rebuild_is_worthwhile_is_false_for_an_ephemeral_fingerprint(
 ) -> None:
     """An uncacheable inventory must refuse the collect even with a fresh-looking entry on disk.
 
-    ``write_cache`` never persists an entry keyed on an ephemeral fingerprint
+    ``write_names`` never persists an entry keyed on an ephemeral fingerprint
     (see ``test_completion_cache_inventory.test_an_uncacheable_inventory_writes_nothing_at_all``),
     and the clock text baked into that fingerprint means an entry keyed on
     "the fingerprint a moment ago" can never be read back as a hit either —
     the very next digest computation produces a different key.
     ``cache_rebuild_is_worthwhile`` must refuse the O(corpus) collect for this
     class BEFORE it ever asks ``read_cache``, because whatever it computed
-    would be thrown away by ``write_cache`` regardless.
+    would be thrown away by ``write_names`` regardless.
     """
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     with _registered("unit-ephemeral-worthwhile", _Uncacheable) as table:
@@ -358,10 +359,10 @@ def test_fingerprint_ignores_a_custom_source_with_no_files(tmp_path: Path) -> No
     assert cc._has_unfingerprinted_source([project]) is True
 
 
-def test_write_cache_skips_empty_projects(tmp_path: Path, monkeypatch) -> None:
+def test_write_names_skips_empty_projects(tmp_path: Path, monkeypatch) -> None:
     """Writing for empty projects must be a no-op — no file, no poisoned entry."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    cc.write_cache([], instructions=[{"name": "x", "options": []}], hosts=[])
+    write_names([], instructions=[{"name": "x", "options": []}], hosts=[])
     assert not cc._cache_path().exists()  # type: ignore[union-attr]
 
 
@@ -521,7 +522,7 @@ def test_a_counting_option_records_that_it_takes_no_value() -> None:
 def test_the_two_schema_constants_move_together() -> None:
     import otto._shim_complete
 
-    assert otto._shim_complete.SCHEMA == cc.SCHEMA_VERSION == 37
+    assert otto._shim_complete.SCHEMA == cc.SCHEMA_VERSION == 38
 
 
 def test_an_older_cache_is_not_served(tmp_path: Path, monkeypatch) -> None:
@@ -558,7 +559,7 @@ def test_the_option_candidates_round_trip(tmp_path: Path, monkeypatch) -> None:
     project.settings = {}
     found = {"rows": {"m:C": [{"name": "x"}]}, "uses": [{"key": "m:C", "project": "a",
                                                           "entries": ["flash"]}]}  # fmt: skip
-    cc.write_cache([project], [], [], option_candidates=found)
+    write_names([project], [], [], option_candidates=found)
     assert (cc.read_cache([project]) or {})["option_candidates"] == found
 
 
@@ -669,7 +670,7 @@ def test_write_read_cache_round_trips_backend_names(tmp_path: Path, monkeypatch)
     # tables from the raw settings and refuses one, taking the cache write down.
     fake_project.settings = {}
 
-    cc.write_cache(
+    write_names(
         [fake_project],
         instructions=[],
         hosts=[],
@@ -1006,7 +1007,7 @@ class TestCollectCliCommandChildren:
 
 
 def test_write_read_cache_round_trips_commands(tmp_path: Path, monkeypatch) -> None:
-    """write_cache/read_cache carry the 'commands' key through a round trip."""
+    """write_names/read_cache carry the 'commands' key through a round trip."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     fake_project = MagicMock()
     fake_project.name = "sut"  # a scope record stores the name
@@ -1020,7 +1021,7 @@ def test_write_read_cache_round_trips_commands(tmp_path: Path, monkeypatch) -> N
     # tables from the raw settings and refuses one, taking the cache write down.
     fake_project.settings = {}
 
-    cc.write_cache(
+    write_names(
         [fake_project],
         instructions=[],
         hosts=[],
@@ -1046,14 +1047,14 @@ def test_read_cache_defaults_commands_to_empty_list(tmp_path: Path, monkeypatch)
     # tables from the raw settings and refuses one, taking the cache write down.
     fake_project.settings = {}
 
-    cc.write_cache([fake_project], instructions=[], hosts=[])
+    write_names([fake_project], instructions=[], hosts=[])
     out = cc.read_cache([fake_project])
     assert out is not None
     assert out["commands"] == []
 
 
 def test_write_read_cache_round_trips_hosts_by_lab(tmp_path: Path, monkeypatch) -> None:
-    """write_cache/read_cache carry the 'hosts_by_lab' map through a round trip."""
+    """write_names/read_cache carry the 'hosts_by_lab' map through a round trip."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     fake_project = MagicMock()
     fake_project.name = "sut"  # a scope record stores the name
@@ -1067,7 +1068,7 @@ def test_write_read_cache_round_trips_hosts_by_lab(tmp_path: Path, monkeypatch) 
     # tables from the raw settings and refuses one, taking the cache write down.
     fake_project.settings = {}
 
-    cc.write_cache(
+    write_names(
         [fake_project],
         instructions=[],
         hosts=["test1", "alt2"],
@@ -1093,7 +1094,7 @@ def test_read_cache_defaults_hosts_by_lab_to_empty_dict(tmp_path: Path, monkeypa
     # tables from the raw settings and refuses one, taking the cache write down.
     fake_project.settings = {}
 
-    cc.write_cache([fake_project], instructions=[], hosts=[])
+    write_names([fake_project], instructions=[], hosts=[])
     out = cc.read_cache([fake_project])
     assert out is not None
     assert out["hosts_by_lab"] == {}
@@ -1110,7 +1111,7 @@ def test_write_read_cache_round_trips_the_class_map_projects_and_links(tmp_path,
     fake_project.libs = []
     fake_project.tests = []
     fake_project.settings = {}
-    cc.write_cache(
+    write_names(
         [fake_project],
         instructions=[],
         hosts=["z1"],
@@ -1137,7 +1138,7 @@ def test_read_cache_rejects_a_malformed_class_map(tmp_path, monkeypatch):
     fake_project.libs = []
     fake_project.tests = []
     fake_project.settings = {}
-    cc.write_cache([fake_project], instructions=[], hosts=[])
+    write_names([fake_project], instructions=[], hosts=[])
     data = json.loads(cc._cache_path().read_text())
     data["sections"]["names"]["payload"]["host_classes_by_id"] = ["not", "a", "dict"]
     cc._cache_path().write_text(json.dumps(data))
@@ -1670,7 +1671,7 @@ def test_declining_loader_module_does_not_escape_collect_cli_commands(monkeypatc
 
 
 def _cache_project(tmp_path: Path, name: str = "sut") -> MagicMock:
-    """A project double `write_cache`/`read_cache` will actually key on.
+    """A project double `write_names`/`read_cache` will actually key on.
 
     ``settings = {}`` is not decoration: bootstrap reads a project's
     inventory tables from its raw ``settings`` through
@@ -1712,7 +1713,7 @@ def test_write_read_cache_round_trips_docker_use_cases(tmp_path: Path, monkeypat
 
     The completer tests in ``tests/unit/docker/test_cli.py`` hand
     ``get_completion_names`` a dict they built themselves, so they stay green
-    against a ``write_cache`` that never writes the key at all. This is the
+    against a ``write_names`` that never writes the key at all. This is the
     half that would notice: collect the names off a project, write them, read them
     back off DISK, and then feed that exact payload to the completer the way
     ``otto docker compose up <TAB>`` does.
@@ -1722,12 +1723,12 @@ def test_write_read_cache_round_trips_docker_use_cases(tmp_path: Path, monkeypat
     project.docker_settings.use_cases = (_use_case("soak"), _use_case("integration"))
 
     names = cc.collect_docker_use_case_names([project])
-    cc.write_cache([project], instructions=[], hosts=[], docker_use_cases=names)
+    write_names([project], instructions=[], hosts=[], docker_use_cases=names)
 
     out = cc.read_cache([project])
     assert out is not None
     assert out["docker_use_cases"] == ["integration", "soak"], (
-        "write_cache did not persist docker_use_cases, or read_cache did not return it"
+        "write_names did not persist docker_use_cases, or read_cache did not return it"
     )
 
     # ...and the file on disk really carries the key, not just the reader's default.
@@ -1780,7 +1781,7 @@ def test_a_non_list_docker_use_cases_entry_is_rejected(tmp_path: Path, monkeypat
     reader. Without it the completer would iterate a string one char at a time."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     project = _cache_project(tmp_path)
-    cc.write_cache([project], instructions=[], hosts=[], docker_use_cases=["integration"])
+    write_names([project], instructions=[], hosts=[], docker_use_cases=["integration"])
 
     cache_file = cc._cache_path()
     data = json.loads(cache_file.read_text())  # type: ignore[union-attr]

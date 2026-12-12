@@ -13,17 +13,15 @@ shim hands over records ``{"handed_over": reason}``. A row's ``origin`` and
 :data:`tests._fixtures.options_golden_world.ORIGINS` says of the row's
 parameter name, so they pin which flag is which, not how otto knows it.
 
-Where the shim and the fast path disagree today, the golden records the
-disagreement as it is: the fast path offers no values for a registered
-class's enum flag where the shim and a cold TAB do (#1385).
+The fast path completes a registered class's enum flag as the shim and a
+cold TAB do (#1385).
 
 ``python -m tests.unit.cli.test_run_test_flags_golden`` rewrites the golden
 from the code as it stands, so a red test here needs a ruling on the change,
 never a regeneration to make it green.
 
-Typer's completion installers are left out of every row and every answer:
-some paths offer them on a ``run`` leaf and others do not, a difference that
-exists without any options class. Refs #1383
+Typer's completion installers are the root app's alone, so no ``run`` leaf
+shows or offers them (#1383).
 """
 
 import functools
@@ -46,11 +44,9 @@ from tests._fixtures.options_golden_world import (
 from tests._fixtures.paths import CHECKOUT_ROOT, GOLDENS
 from tests._fixtures.portable import portable
 from tests._fixtures.warm_tab import (
-    INSTALLERS,
     run_otto,
     shim_answer,
     typer_tab,
-    without_installers,
 )
 
 GOLDEN = GOLDENS / "options_run_test_flags.json"
@@ -85,18 +81,14 @@ def _shim_words(env: "dict[str, str]", line: str) -> "list[str] | dict[str, str]
     out = shim_answer(env, line)
     if out.items is None:
         return {"handed_over": out.reason}
-    return without_installers(out.items)
+    return out.items
 
 
 def _rows(
     env: "dict[str, str]", selection: "list[str]", words: "list[str]"
 ) -> "list[dict[str, Any]]":
-    """The rows ``otto <selection> <words> --help`` shows, attributed, installers left out."""
-    return [
-        _attributed(row)
-        for row in help_rows(env, *selection, *words, "--help")
-        if not set(row["spellings"]) & set(INSTALLERS)
-    ]
+    """The rows ``otto <selection> <words> --help`` shows, attributed."""
+    return [_attributed(row) for row in help_rows(env, *selection, *words, "--help")]
 
 
 def probed_tails(base_rows: "list[dict[str, Any]]") -> "list[str]":
@@ -117,9 +109,7 @@ def _command(
         "help": rows,
         "tab": {
             "shim": {tail: _shim_words(env, f"{prefix} {tail}") for tail in tails},
-            "fast_path": {
-                tail: without_installers(typer_tab(env, f"{prefix} {tail}")) for tail in tails
-            },
+            "fast_path": {tail: typer_tab(env, f"{prefix} {tail}") for tail in tails},
         },
     }
 

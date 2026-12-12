@@ -8,6 +8,7 @@ import pytest
 from otto.config import completion_cache as cc
 from otto.labs.protocol import HostSummary
 from tests._fixtures.labdata import write_lab_json
+from tests._fixtures.names_cache import write_names
 from tests._fixtures.project_scaffold import make_project, touch_settings
 
 CREDS = [{"login": "u", "password": "p"}]
@@ -130,7 +131,7 @@ def test_the_key_rides_the_names_section_and_read_cache_serves_it(projects_two_l
 
     payload = _collect_names(projects_two_labs, _completion_collectors(projects_two_labs))
     assert payload["docker_default_parent_by_lab"] == {"east": "test3"}
-    cc.write_cache(
+    write_names(
         projects_two_labs,
         payload["instructions"],
         payload["hosts"],
@@ -152,7 +153,7 @@ def test_read_cache_rejects_a_malformed_default_parent_map(tmp_path, monkeypatch
     mock_project.libs = []
     mock_project.tests = []
     mock_project.settings = {}
-    cc.write_cache([mock_project], instructions=[], hosts=[])
+    write_names([mock_project], instructions=[], hosts=[])
     data = json.loads(cc._cache_path().read_text())
     data["sections"]["names"]["payload"]["docker_default_parent_by_lab"] = ["not", "a", "dict"]
     cc._cache_path().write_text(json.dumps(data))

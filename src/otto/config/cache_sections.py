@@ -37,9 +37,7 @@ bump, and no writer keyword: ``entry()``'s writer
 (``otto.cli.main.write_completion_cache``) collects every registered section
 with its own collector and writes them all in one atomic update, and a
 section is read through :func:`read_section` (or written alone through
-:func:`write_section`). The keyword writer
-:func:`completion_cache.write_cache <otto.config.completion_cache.write_cache>`
-is not how a new section is written.
+:func:`write_section`).
 
 Digest contributions that are not stat-able files — the literal
 ``unresolved:<name>`` token for an init module that resolves under no
@@ -272,8 +270,8 @@ def _collect_names(projects: list[Project], cli: CliCollectors) -> dict[str, Any
     """Assemble the ``names`` payload from the live registries, *projects* and the CLI's walks.
 
     Key-for-key, in order, :data:`completion_cache.NAMES_KEYS`, the view
-    :func:`completion_cache.read_cache` serves (pinned with the keyword writer
-    and ``otto.cli.main``'s two key sets by
+    :func:`completion_cache.read_cache` serves (pinned with
+    ``otto.cli.main``'s two key sets by
     ``tests/unit/config/test_cache_sections.py``). The scope records and the
     rows' scope fields are every project's: the writer reads no selection.
     """

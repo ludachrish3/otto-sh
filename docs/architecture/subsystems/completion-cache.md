@@ -129,9 +129,9 @@ in `otto.config.completion_cache` is the one list of them.
   `candidates_at`, and the Typer fast path in `entry()`
   (`otto.cli.invoke.completion_candidates`, which rebuilds each row with
   `stub_param_from_row`), through the command's attached parameters. They union and never merge, so a collision that
-  stops the live command cannot fail a TAB. The fast path rebuilds no value
-  completer for a row; the shim answers a row's declared source as it
-  answers any other site. The fast path reads the host-class views too:
+  stops the live command cannot fail a TAB. The fast path completes a row's
+  values from its declared source (`otto.cli.completers.completer_for_source`),
+  as the shim answers that source at any other site. The fast path reads the host-class views too:
   `entry()` reads the `shim` section in the same open as `names`, as an
   optional section (one that is not servable leaves the views out, and
   `names` is served alone), and for a host whose class this process has not
@@ -145,9 +145,13 @@ in `otto.config.completion_cache` is the one list of them.
   command and completes its values as the command does. Every other verb, an
   override or one only the class has, is rebuilt from its rows
   (`otto.cli.expose.view_verb_command`, through `stub_param_from_row`): it
-  parses as the class's own command and offers its covering flags, but,
-  like every row the fast path rebuilds, it suggests no value (the shim
-  does, from the row's source; #1504). A view verb without `inherits` is
+  parses as the class's own command and offers its covering flags, and,
+  like every row the fast path rebuilds, it completes its values from the
+  row's source, as the shim does (`otto.cli.completers.completer_for_source`:
+  a `static` or `echo` source directly, a `payload` or `observed` source
+  through the otto completer that declares it). A `tests` or `markers`
+  source, which needs the projects' collected-test tables, and a `live` one
+  suggest no value there. A view verb without `inherits` is
   rebuilt from its rows. Nothing is imported either way. Like the entries
   and values below, the
   candidates follow the selection at TAB: the readers keep a use only when

@@ -351,5 +351,5 @@ def test_a_version_35_cache_is_not_served(tmp_path):
     assert shim_answer(env, "otto host dut2 blink --").items is None  # a miss
     rebuilt = run_otto(env, "--help")
     assert rebuilt.returncode == 0, rebuilt.stdout + rebuilt.stderr
-    assert json.loads(path.read_text())["schema"] == 37
+    assert json.loads(path.read_text())["schema"] == sc.SCHEMA
     assert "--trace" in (shim_answer(env, "otto host dut2 blink --").items or [])

@@ -50,7 +50,7 @@ from typing import Any
 from .home_root import HOME_ENV_VAR, home_dir
 
 CACHE_FILENAME = "completion_cache.json"
-SCHEMA = 37
+SCHEMA = 38
 """Must equal ``otto.config.completion_cache.SCHEMA_VERSION`` (pinned by tests/unit/shim)."""
 WINDOW_SECONDS = 60
 """How long the ``names`` marker vouches for the ``names`` key set."""
@@ -1051,8 +1051,13 @@ def _tests(payloads: Payloads) -> TestNames:
     return payloads.tests
 
 
-def _static_values(source: dict[str, Any], frag: str) -> list[str]:
-    """Return a ``static`` site's declared values the fragment prefixes."""
+def static_values(source: dict[str, Any], frag: str) -> list[str]:
+    """Return a ``static`` site's declared values the fragment prefixes.
+
+    The one reading of a ``static`` source: the shim answers with it, and a
+    stub rebuilt from a cached row completes with it
+    (``otto.cli.completers.completer_for_source``).
+    """
     if source.get("match_case"):
         # Answer in the fragment's case (lower-case fragment -> lower-case
         # names), then Typer's own prefix filter, which drops a mixed-case
@@ -1085,7 +1090,7 @@ def _source_values(
     if kind == "echo":
         return [frag]
     if kind == "static":
-        return _static_values(source, frag)
+        return static_values(source, frag)
     if kind == "tests":
         names = _tests(payloads).names
         sep = source.get("sep")

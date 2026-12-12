@@ -18,6 +18,7 @@ import otto.config.completion_cache as cc
 import otto.config.project as config_project
 from otto.inventory.config import BuiltBinding
 from tests._fixtures.labdata import write_lab_json
+from tests._fixtures.names_cache import write_names
 from tests._fixtures.project_scaffold import make_project
 
 runner = CliRunner()
@@ -78,7 +79,7 @@ def _seed_cache() -> None:
 
     projects = discover().projects
     assert projects, "discovery found no project under OTTOPATH"
-    cc.write_cache(
+    write_names(
         projects,
         instructions=[],
         hosts=cc.collect_host_ids(projects),
@@ -121,7 +122,7 @@ def test_info_says_a_deadline_answer_is_served_on_the_short_ttl(tmp_path, monkey
     _workspace(tmp_path, monkeypatch, references=["dut-1"])
     projects = discover().projects
     deadline = {"project": "invsut", "where": "w", "reason": "did not answer", "timed_out": True}
-    cc.write_cache(projects, instructions=[], hosts=["local"], host_drops=[deadline])
+    write_names(projects, instructions=[], hosts=["local"], host_drops=[deadline])
 
     result = runner.invoke(cache_app, ["info"])
 
@@ -150,7 +151,7 @@ def test_info_promises_the_short_ttl_only_for_a_fresh_entry(
     _workspace(tmp_path, monkeypatch, references=["dut-1"])
     projects = discover().projects
     deadline = {"project": "invsut", "where": "w", "reason": "did not answer", "timed_out": True}
-    cc.write_cache(projects, instructions=[], hosts=["local"], host_drops=[deadline])
+    write_names(projects, instructions=[], hosts=["local"], host_drops=[deadline])
     path = cc._cache_path()
     assert path is not None
     data = json.loads(path.read_text())
@@ -259,11 +260,10 @@ def test_info_reports_the_shim_standing(tmp_path, monkeypatch):
     assert "  shim: handing over — no cache file" in out  # no entry yet
     # entry() writes the entry on any real invocation; write one the way it does.
     from otto.cli.main import PENDING_SUBCMD_ARGS_KEY, app
-    from otto.config import completion_cache as cc
     from otto.config.completion_tree import build_shim_payload
 
     projects = config_project.discover().projects
-    cc.write_cache(
+    write_names(
         projects,
         [],
         [],
@@ -295,7 +295,7 @@ def _tests_workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("OTTOPATH", str(project))
     bs.invalidate()
     projects = config_project.discover().projects
-    cc.write_cache(
+    write_names(
         projects,
         [],
         [],

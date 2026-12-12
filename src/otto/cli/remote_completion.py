@@ -126,6 +126,8 @@ class _ChainParams:
     """The ``-E`` names, so the gate's hosts in play match the run's."""
     include_projects: "list[str]" = field(default_factory=list)
     """The ``-I`` names, so the classifier sees what the command forces active."""
+    scoped: bool = True
+    """The completed command's scope verdict, so a lookup refuses only what dispatch would."""
 
 
 def _collect_chain_params(ctx: "typer.Context") -> _ChainParams:
@@ -136,9 +138,12 @@ def _collect_chain_params(ctx: "typer.Context") -> _ChainParams:
     the chain is the *only* source for these values. The selection (``-l``,
     ``-I``, ``-E``) comes from :func:`otto.cli.invoke.scope_selection`, its one
     reader; the rest is walked here: each key is taken from the innermost
-    context that carries it, and the walk is depth-capped.
+    context that carries it, and the walk is depth-capped. The scope verdict
+    is the leaf's own, read as dispatch reads it
+    (:func:`otto.cli.invoke.scoping_applies`): a verb marked
+    ``__cli_scoped__ = False`` reaches a host outside the project's scope.
     """
-    from .invoke import scope_selection
+    from .invoke import scope_selection, scoping_applies
 
     found: dict[str, Any] = {}
     node: object = ctx
@@ -160,6 +165,7 @@ def _collect_chain_params(ctx: "typer.Context") -> _ChainParams:
         holder=found.get("holder") or None,
         exclude_projects=list(selection.exclude),
         include_projects=list(selection.include),
+        scoped=scoping_applies(ctx),
     )
 
 
@@ -267,8 +273,9 @@ def _lookup_context(chain: _ChainParams) -> "OttoContext":
     :func:`_required_for`: the lab the chain's ``-l`` names, built from every
     discovered project, under a context that carries the chain's ``-I`` and
     ``-E`` (through :func:`otto.run_context.new_run_context`, the one
-    construction seam), so a lookup and a requirement judge projects as the
-    command will. Built, not installed.
+    construction seam), and the command's scope verdict, so a lookup and a
+    requirement judge projects and hosts as the command will: an opted-out
+    verb's out-of-scope target completes (#1410). Built, not installed.
     """
     # The composition root: importing it installs the initiator that composes
     # the projects this reads (spec 2026-10-11 placement-and-phases §3.12).
@@ -286,7 +293,9 @@ def _lookup_context(chain: _ChainParams) -> "OttoContext":
         exclude=tuple(chain.exclude_projects),
     )
     lab = build_lab(get_projects(), labs=chain.labs, selection=selection)
-    return new_run_context(lab=lab, selection=selection, policy=None, bootstrap=None)
+    return new_run_context(
+        lab=lab, selection=selection, policy=None, bootstrap=None, scoped=chain.scoped
+    )
 
 
 def _load_host(chain: _ChainParams) -> "tuple[Any, Any]":

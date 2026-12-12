@@ -2,6 +2,7 @@
 
 import otto.config.completion_cache as cc
 from tests._fixtures.fake_project import fake_project
+from tests._fixtures.names_cache import write_names
 
 
 def test_usernames_round_trip(tmp_path, monkeypatch):
@@ -13,7 +14,7 @@ def test_usernames_round_trip(tmp_path, monkeypatch):
     # ephemeral, and the write silently stands down. A real Project has them all.
     projects = [fake_project(root=tmp_path / "sut")]
 
-    cc.write_cache(projects, [], [], usernames=["alice", "bob"])
+    write_names(projects, [], [], usernames=["alice", "bob"])
     result = cc.read_cache(projects)
 
     assert result is not None

@@ -28,10 +28,7 @@ TYPER_ENTRY = "import sys; sys.argv = ['otto']; from otto.cli.main import entry;
 """The Typer fast path's entry, without the shim in front of it."""
 
 INSTALLERS = ("--install-completion", "--show-completion")
-"""Typer's completion installers, which some paths offer on a ``run`` leaf and others do not.
-
-The difference exists without any options class; tests hold it apart until it
-is fixed. Refs #1383"""
+"""Typer's completion installers, which only the root ``otto`` app carries (#1383)."""
 
 
 def cli_env(ottopath: "Path | str", home: Path) -> "dict[str, str]":
@@ -91,8 +88,3 @@ def shim_tab(env: "dict[str, str]", words: str) -> "list[str]":
     out = shim_answer(env, words)
     assert out.items is not None, out.reason
     return out.items
-
-
-def without_installers(words: "list[str]") -> "list[str]":
-    """*words* without Typer's completion installers (:data:`INSTALLERS`)."""
-    return [w for w in words if w not in INSTALLERS]

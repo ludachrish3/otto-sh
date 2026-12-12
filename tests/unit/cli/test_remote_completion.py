@@ -1054,3 +1054,50 @@ def test_failed_listing_is_never_handed_to_the_cache(monkeypatch, real_listing_c
     )
     assert rc.remote_path_completer(_ctx(), "/var/") == []
     assert stored == []
+
+
+def _opted_out_leaf() -> None:
+    """A host verb that opted out of project scope."""
+
+
+_opted_out_leaf.__cli_scoped__ = False  # ty: ignore[missing-attribute] — the scope switch, set as a plugin sets it
+
+
+def test_the_chain_carries_the_leafs_own_scope_verdict():
+    """The verdict is the leaf's, read as dispatch reads it (#1410)."""
+    assert rc._collect_chain_params(_ctx()).scoped is True
+    leaf = _ctx()
+    leaf.command.callback = _opted_out_leaf
+    assert rc._collect_chain_params(leaf).scoped is False
+
+
+@pytest.mark.parametrize("scoped", [True, False], ids=["ordinary", "opted-out"])
+def test_an_out_of_scope_target_resolves_for_an_opted_out_verb_only(tmp_path, monkeypatch, scoped):
+    """``h2`` is in the lab but no project targets it: only an opted-out verb's TAB reaches it.
+
+    The lookup context carries the chain's verdict, so completion refuses only
+    what dispatch would refuse (#1410).
+    """
+    from otto.config.scope import HostOutOfScopeError
+    from otto.run_context import new_run_context
+    from tests._fixtures.bootstrap_seam import fake_bootstrap_result
+    from tests._fixtures.fleet import _lab, _project
+
+    lab = _lab(("h1", "a"), ("h2", "a"))
+    projects = [_project(tmp_path, "r1", labs=["a"], hosts=["h1"])]
+    monkeypatch.setattr("otto.declared.get_projects", lambda: projects)
+    monkeypatch.setattr("otto.session.lab.build_lab", lambda projects, labs, **_kw: lab)
+    monkeypatch.setattr(
+        "otto.run_context.new_run_context",
+        lambda **kw: new_run_context(**{**kw, "bootstrap": fake_bootstrap_result(projects)}),
+    )
+    target = rc._ChainParams(
+        host_id="h2", hop="", term=None, labs=["a"], holder=None, scoped=scoped
+    )
+    if scoped:
+        with pytest.raises(HostOutOfScopeError):
+            rc._load_host(target)
+        return
+    host, token = rc._load_host(target)
+    rc._release_context(token)
+    assert host.id == "h2"

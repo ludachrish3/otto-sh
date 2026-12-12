@@ -741,16 +741,21 @@ class _OttoGroup(QuietCompletionGroup):
             cache, _ = self._caches()
             if cmd_name not in cache:
                 from ..config.completion_stubs import build_stub_command, build_stub_group
+                from .completers import completer_for_source
                 from .invoke import wrap_leaf_callbacks
 
                 help_text = _stub_help(cmd_name, entry.get("help"))
                 if children:
-                    tmp = build_stub_group(cmd_name, help_text, children, options)
+                    tmp = build_stub_group(
+                        cmd_name, help_text, children, options, completer_for_source
+                    )
                     rich_stub: Any = typer.main.get_group(tmp)
                 else:
                     # get_command flattens the single-command stub app to the
                     # bare leaf, matching how the real command would resolve.
-                    tmp = build_stub_command(cmd_name, options, help=help_text)
+                    tmp = build_stub_command(
+                        cmd_name, options, help=help_text, complete_from=completer_for_source
+                    )
                     rich_stub = typer.main.get_command(tmp)
                 rich_stub.name = cmd_name
                 _mark_cached(rich_stub, entry)
@@ -1169,12 +1174,15 @@ def _attach_cached_stubs(
     non-completion invocations that don't exercise this path.
     """
     from ..config.completion_stubs import build_stub_command
+    from .completers import completer_for_source
 
     for entry in commands:
         name = entry.get("name")
         if not name:
             continue
-        parent.add_typer(build_stub_command(name, entry.get("options") or []))
+        parent.add_typer(
+            build_stub_command(name, entry.get("options") or [], complete_from=completer_for_source)
+        )
 
 
 def _judge_group_entries(spec: "CommandSpec", group: Any, *, quiet: bool = False) -> None:

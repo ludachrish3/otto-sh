@@ -313,7 +313,11 @@ CACHE_FILENAME = "completion_cache.json"
 #      lab, not only the default parent and the hosts a scope targets: any
 #      of them can be a `--parent` or a `docker_compose` product's host. The
 #      shape is unchanged; a v36 entry would under-offer, so it is dropped.
-SCHEMA_VERSION = 37
+# v38: a command record's option that has a completer carries its "row" too,
+#      whatever its kind, so a stub rebuilt from it completes its values from
+#      the row's source. A v37 entry has no such row, so the warm path would
+#      under-offer: it is dropped.
+SCHEMA_VERSION = 38
 
 # A conftest holds no test of its own, but pytest loads it before collecting
 # anything under its directory, so the per-file tables watch every one.
@@ -888,7 +892,8 @@ def serialize_options(
     names the type (``str``, ``int``, ``float``, ``bool``, ``path``,
     ``str_list``); a type none of them names is :data:`OPAQUE_KIND`. Where
     ``kind`` cannot say how the parameter parses (an opaque type, a
-    positional argument, or a count or flag that takes no value) the record
+    positional argument, or a count or flag that takes no value), or cannot
+    say how its values complete (a parameter with a completer), the record
     also carries ``"row"``, the completion row a tree node gives
     the parameter Typer builds for it
     (:func:`otto.config.completion_tree.param_rows`): its spellings, whether
@@ -947,7 +952,13 @@ def serialize_options(
             or getattr(info, "flag_value", None) is not None
             or (bool(getattr(info, "is_flag", None)) and kind != "bool")
         )
-        if kind is None or reading.argument or valueless:
+        # A completer's values are the row's source: without the row, a stub
+        # rebuilt from the record would suggest none (#1504).
+        completes = (
+            getattr(info, "autocompletion", None) is not None
+            or getattr(info, "shell_complete", None) is not None
+        )
+        if kind is None or reading.argument or valueless or completes:
             if built is None:
                 built = _built_rows(declared, command_name=command_name)
             row = built.get(param.name)
@@ -1214,8 +1225,7 @@ NAMES_KEYS: "dict[str, NamesKey]" = {
 """Every ``names`` payload key, in the order the collector writes them: THE key list.
 
 ``otto.config.cache_sections._collect_names`` writes exactly these keys,
-:func:`write_cache` takes one keyword per key and stores a key's default for
-one it is not given, :func:`read_cache` serves exactly these (an absent
+:func:`read_cache` serves exactly these (an absent
 optional key as its default, an absent required one as a miss, an unusable
 value as a miss), and ``otto.cli.main``'s ``RAW_ITERATED_NAMES_KEYS`` and
 ``DELEGATED_NAMES_KEYS`` split them. A new key is one entry here and its line
@@ -1340,98 +1350,6 @@ def cache_is_stale(projects: list["Project"], *, digests: dict[str, str] | None 
     return read_cache(projects, digests=digests, require=(SHIM_SECTION,)) is None
 
 
-def write_cache(  # noqa: PLR0913 — one keyword arg per cached name-set, by design
-    loaded_projects: list["Project"],
-    instructions: list[dict[str, Any]],
-    hosts: list[str],
-    *,
-    docker_hosts: list[str] | None = None,
-    docker_use_cases: list[str] | None = None,
-    docker_images: list[str] | None = None,
-    docker_services_by_use_case: dict[str, list[str]] | None = None,
-    active_projects: list[str] | None = None,
-    term_backends: list[str] | None = None,
-    transfer_backends: list[dict[str, Any]] | None = None,
-    usernames: list[str] | None = None,
-    commands: list[dict[str, Any]] | None = None,
-    labs: list[str] | None = None,
-    hosts_by_lab: dict[str, list[str]] | None = None,
-    host_drops: list[dict[str, Any]] | None = None,
-    host_classes_by_id: dict[str, str] | None = None,
-    projects: list[str] | None = None,
-    links: list[dict[str, Any]] | None = None,
-    logins_by_host: dict[str, list[dict[str, Any]]] | None = None,
-    docker_default_parent_by_lab: dict[str, str] | None = None,
-    inventory_names: list[str] | None = None,
-    option_candidates: dict[str, Any] | None = None,
-    project_scopes: list[dict[str, Any]] | None = None,
-    owners: dict[str, Any] | None = None,
-    offered_labs: list[str] | None = None,
-    builtin_markers: list[str] | None = None,
-    shim: dict[str, Any] | None = None,
-    digests: dict[str, str] | None = None,
-    tainted: bool = False,
-) -> None:
-    """Write every section from the slow path's collected name sets.
-
-    The compatibility writer over :func:`write_sections`: one keyword per
-    :data:`NAMES_KEYS` key, every one of them ``names`` payload, and a key
-    not given is stored as the table's default. ``project_scopes`` not given
-    is *loaded_projects*' records (:func:`collect_project_scopes`), and
-    ``owners`` not given is an empty owner map for every owned key: nothing
-    given, nothing owned. A NEW cached item
-    should be a ``Section`` registration written through
-    :func:`otto.config.cache_sections.write_section`, not another keyword.
-
-    ``entry()`` does not call it: its writer
-    (``otto.cli.main.write_completion_cache``) collects every registered
-    section with that section's own collector and writes them through
-    :func:`write_sections`. *shim* is the other registered section, written
-    here in the same atomic update as ``names`` when given; a caller that
-    omits it leaves the stored entry with a stale digest, so every later
-    invocation reads as a miss and re-collects — pass ``shim=`` or write it
-    through :func:`otto.config.cache_sections.write_section`.
-
-    Skipped silently when projects is empty — an empty-project digest is what any
-    shell without ``OTTOPATH`` would also compute, and that would
-    wrongly override a real entry's meaning. Also skipped when the process
-    inventory cannot report freshness — see
-    :func:`_fingerprint_is_ephemeral`; this is the write with the largest
-    payload, so it is where the unbounded growth would have hurt most.
-
-    Atomic via ``tempfile`` + ``os.replace`` so a concurrent otto
-    invocation can't observe a half-written file.
-
-    *digests*: hand it the dict a preceding
-    :func:`cache_rebuild_is_worthwhile` filled, so the digests its validity
-    check computed are stored rather than recomputed
-    (:func:`write_sections`).
-
-    *tainted* marks every written section unservable — pass
-    ``bool(result.errors)`` from the composition root, so a partial workspace
-    is stored (it still records what the digests were) but never served. A
-    *host_drops* entry marked ``timed_out`` shortens the write's TTL to
-    :data:`UNFINGERPRINTED_CACHE_TTL_SECONDS`. See :func:`write_sections`.
-    """
-    # First, so it holds exactly the parameters (one per NAMES_KEYS key, and the
-    # rest); a copy, as a tracer reading the frame's locals may refresh the original.
-    given = dict(locals())
-    if project_scopes is None:
-        given["project_scopes"] = collect_project_scopes(loaded_projects)
-    if owners is None:
-        given["owners"] = {key: {} for key in PAYLOAD_OWNERS}
-    names = {key: names_value({}, key) if given[key] is None else given[key] for key in NAMES_KEYS}
-    payloads: dict[str, dict[str, Any]] = {"names": names}
-    if shim is not None:
-        payloads["shim"] = shim
-    write_sections(
-        loaded_projects,
-        payloads,
-        tainted=tainted,
-        digests=digests,
-    )
-
-
 def _payload_hit_a_deadline(payloads: dict[str, dict[str, Any]]) -> bool:
     """Whether the ``names`` payload's host enumeration missed its deadline (#744).
 
@@ -1487,11 +1405,12 @@ def write_sections(
     """Write (or update) the named sections' payloads in ONE atomic file update.
 
     ``KeyError`` for a payload keyed on an unregistered section name, raised
-    before any I/O. Skipped silently for empty projects and for an ephemeral
-    inventory digest, for the reasons :func:`write_cache` documents — this
-    is the single writer under ``entry()``'s
-    (``otto.cli.main.write_completion_cache``), the keyword writer
-    :func:`write_cache` and :func:`otto.config.cache_sections.write_section`.
+    before any I/O. Skipped silently for empty projects (an empty-project
+    digest is what any shell without ``OTTOPATH`` would also compute, and it
+    would override a real entry's meaning) and for an inventory that cannot
+    report freshness (:func:`_fingerprint_is_ephemeral`). This is the single
+    writer under ``entry()``'s (``otto.cli.main.write_completion_cache``) and
+    :func:`otto.config.cache_sections.write_section`.
 
     Sections not named in *payloads* are left as they are. Reserved
     ``__*__`` namespaces (collected tests, tunnel ids) are carried forward

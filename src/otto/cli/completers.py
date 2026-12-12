@@ -6,6 +6,7 @@ Host-id completion must be lab-scoped everywhere host ids are accepted —
 live here rather than in any one subapp.
 """
 
+import functools
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -13,6 +14,9 @@ from typing import TYPE_CHECKING, Any, TypeVar
 import typer
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from types import ModuleType
+
     from ..config.project import Project
 
 _F = TypeVar("_F", bound=Callable[..., Any])
@@ -305,3 +309,149 @@ def host_user_completer(flavour: str) -> Callable[[typer.Context, str], list[str
         )
 
     return _complete
+
+
+def declaring_modules() -> "Iterator[ModuleType]":
+    """Yield, one import at a time, every module that declares a completer with a source.
+
+    Each module-level completer of these declares :func:`completion_source`;
+    :func:`completer_for_source` looks a cached source up among them the
+    first time a TAB completes that source's values, never when a stub is
+    built, and stops importing at the module that holds it.
+    ``tests/unit/cli/test_completer_for_source.py`` holds this list to every
+    such completer in ``otto.cli``: one declared elsewhere fails it by name.
+    """
+    from . import main
+
+    yield main
+    from . import host
+
+    yield host
+    from . import docker
+
+    yield docker
+    from . import inventory
+
+    yield inventory
+    from . import link
+
+    yield link
+    from . import test
+
+    yield test
+    from . import tunnel
+
+    yield tunnel
+
+
+_RECOMPUTED_KEYS = frozenset({"links"})
+"""``payload`` keys whose otto completer recomputes its answer from the projects.
+
+``otto.cli.link._link_completer`` reads the projects, not the cached key, so it
+would bootstrap a warm TAB; a stub over one of these offers nothing, as it
+did before #1504."""
+
+_SERIALISED_ONLY = ("always",)
+"""Keys the tree serialiser adds to a declared source (``otto.config.completion_tree``)."""
+
+
+def _as_cached(source: "dict[str, Any]") -> str:
+    """*source* as the cache stores it, less the serialiser's keys: one key per source.
+
+    JSON, as the cache writes it (a tuple a declaration holds reads back as a
+    list), so a declaration and its cached row compare equal.
+    """
+    import json
+
+    return json.dumps(
+        {k: v for k, v in source.items() if k not in _SERIALISED_ONLY}, sort_keys=True
+    )
+
+
+@functools.cache
+def _declared_completer(key: str) -> "Callable[[typer.Context, str], list[str]] | None":
+    """Return the otto completer whose declared source is *key*, or ``None``.
+
+    *key* is a source as :func:`_as_cached` writes it.
+
+    Imports :func:`declaring_modules` in order until one holds it; once per
+    source per process.
+    """
+    import json
+
+    declared = json.loads(key)
+    if declared.get("key") == "logins_by_host" and isinstance(declared.get("flavour"), str):
+        built = host_user_completer(declared["flavour"])
+        return built if _as_cached(built.__completion_source__) == key else None  # ty: ignore[missing-attribute] — set by completion_source
+    for module in declaring_modules():
+        for fn in vars(module).values():
+            source = getattr(fn, "__completion_source__", None)
+            if callable(fn) and isinstance(source, dict) and _as_cached(source) == key:
+                return fn
+    return None
+
+
+def completer_for_source(
+    source: "dict[str, Any] | None",
+) -> "Callable[[typer.Context, str], list[str]] | None":
+    """Return the completer that answers a cached row's *source*, or ``None``.
+
+    The inverse of :func:`completion_source`, for a parameter the fast path
+    rebuilds from the cache (``otto.config.completion_stubs``): its row keeps
+    only the source, so the stub completes its values as the live parameter
+    does, and as the shim does from the same row (#1504, #1385).
+
+    - ``static`` (a choice's values, or a declared list): the shim's own
+      reading, ``otto._shim_complete.static_values``.
+    - ``echo``: the fragment itself.
+    - ``payload`` and ``observed``: otto's completer that declares that
+      source, or one its factory rebuilds (``--user``'s
+      :func:`host_user_completer`). It is looked up when the TAB first asks
+      for the values, so building a stub imports nothing; a source no otto
+      completer declares then offers nothing. Each reads the cache's
+      ``names`` section, as the shim does.
+      A ``payload`` key in :data:`_RECOMPUTED_KEYS` gives ``None``, and a
+      ``live_past_sep`` source offers nothing past its separator (the shim
+      hands those over): both completers would read the projects there.
+      Like Typer's own wrapper of an ``autocompletion`` completer, only the
+      words the fragment prefixes are kept.
+    - ``tests`` and ``markers``: ``None``. Their completers read the
+      projects' collected-test tables, which takes a bootstrap, and a warm
+      TAB on a rebuilt stub never runs a project's init module.
+    - ``none``, ``live``, or anything else: ``None``. A ``live`` completer is
+      a project's or plugin's own function, which a warm TAB never imports,
+      so it offers nothing there.
+    """
+    if not isinstance(source, dict):
+        return None
+    kind = source.get("kind")
+    if kind == "static":
+        frozen = dict(source)
+
+        def _static(ctx: typer.Context, incomplete: str) -> list[str]:  # noqa: ARG001 — Typer's completer signature
+            from .._shim_complete import static_values
+
+            return static_values(frozen, incomplete)
+
+        return _static
+    if kind == "echo":
+
+        def _echo(ctx: typer.Context, incomplete: str) -> list[str]:  # noqa: ARG001 — Typer's completer signature
+            return [incomplete]
+
+        return _echo
+    if kind not in ("payload", "observed"):
+        return None
+    if kind == "payload" and source.get("key") in _RECOMPUTED_KEYS:
+        return None
+    key = _as_cached(source)
+    sep = source.get("sep") if source.get("live_past_sep") else None
+
+    def _declared(ctx: typer.Context, incomplete: str) -> list[str]:
+        if sep and sep in incomplete:
+            return []
+        found = _declared_completer(key)
+        words = found(ctx, incomplete) if found is not None else []
+        return [word for word in words if word.startswith(incomplete)]
+
+    return _declared
