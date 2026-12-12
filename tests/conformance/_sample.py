@@ -68,6 +68,12 @@ _LOG = logging.getLogger(__name__)
 HOOKED_SUFFIX = "-hooked"
 """What a hooked cell's label adds to its kind: ``bed-unix-hooked[test1:ssh:scp:exec]``."""
 
+PROXIED_SUFFIX = "+proxied"
+"""What a proxied leg's label adds to its kind: ``bed-unix+proxied[test1:ssh:scp:run]``.
+
+On the kind, as the hooked suffix is, so the label still ends in the cell's axes
+(``tests/_fixtures/support_matrix.py`` checks an observed label against them)."""
+
 
 def cell_label(resolved: ResolvedCell) -> str:
     """A cell's name, in the ONE spelling the run uses everywhere.
@@ -89,10 +95,14 @@ def cell_label(resolved: ResolvedCell) -> str:
 
     A hooked cell (:attr:`~tests.conformance._resolved.ResolvedCell.hooked`)
     names its kind with :data:`HOOKED_SUFFIX`, so it never shares a label, a
-    parametrization id or an observation record with the same cell unhooked.
+    parametrization id or an observation record with the same cell unhooked;
+    a leg (:attr:`~tests.conformance._resolved.ResolvedCell.leg`) names its kind
+    with ``+`` and the leg (:data:`PROXIED_SUFFIX`), for the same reason.
     """
     cell = resolved.cell
     kind = f"{resolved.kind}{HOOKED_SUFFIX}" if resolved.hooked else resolved.kind
+    if resolved.leg:
+        kind = f"{kind}+{resolved.leg}"
     if not resolved.entry:
         return f"{kind}[{cell.element}:{cell.term}:{cell.transfer}]"
     return f"{kind}[{cell.element}:{cell.term}:{cell.transfer}:{resolved.entry}]"

@@ -86,5 +86,6 @@ def make_selection_project(
         version="0.1.0",
         tests=["tests"],
         extra=SETTINGS_EXTRA if with_lab else "",
+        custom_hosts=with_lab,
         files={f"tests/test_selection_{name}.py": suite_src},
     )

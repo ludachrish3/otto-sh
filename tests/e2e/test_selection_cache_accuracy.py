@@ -60,7 +60,9 @@ if FLAG:
 def _project(root: Path, name: str, files: dict[str, str], *, with_lab: bool = True) -> Path:
     extra = SETTINGS_EXTRA if with_lab else ""
     files = {"enabled.json": "false", **files}
-    return make_project(root / name, name=name, tests=["tests"], extra=extra, files=files)
+    return make_project(
+        root / name, name=name, tests=["tests"], extra=extra, files=files, custom_hosts=with_lab
+    )
 
 
 def _executed(junit_files: list[Path]) -> set[tuple[str, str]]:

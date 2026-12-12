@@ -44,7 +44,8 @@
                     "docker_capable": true,
                     "creds": [
                         {"login": "vagrant", "password": "vagrant"},
-                        {"login": "test", "password": "Password1"}
+                        {"login": "test", "password": "Password1"},
+                        {"login": "mysql", "password": "Password1", "proxy": "sudo-su-shell", "via": "vagrant"}
                     ],
                     "interfaces": {
                         "eth2": {"ip": "192.168.1.11", "subnet": "192.168.1.0/24"},
@@ -72,7 +73,8 @@
                     "resources": ["test2-console"],
                     "creds": [
                         {"login": "vagrant", "password": "vagrant"},
-                        {"login": "test", "password": "Password1"}
+                        {"login": "test", "password": "Password1"},
+                        {"login": "mysql", "password": "Password1", "proxy": "sudo-su-shell", "via": "vagrant"}
                     ],
                     "interfaces": {
                         "eth2": {"ip": "192.168.1.12", "subnet": "192.168.1.0/24"}
@@ -98,7 +100,8 @@
                     "docker_priority": 10,
                     "creds": [
                         {"login": "vagrant", "password": "vagrant"},
-                        {"login": "test", "password": "Password1"}
+                        {"login": "test", "password": "Password1"},
+                        {"login": "mysql", "password": "Password1", "proxy": "sudo-su-shell", "via": "vagrant"}
                     ],
                     "interfaces": {
                         "eth2": {"ip": "192.168.1.13", "subnet": "192.168.1.0/24"}

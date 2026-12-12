@@ -16,16 +16,16 @@ element→host flattening lost or invented a field.
 import pytest
 
 from otto.host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
-from tests._fixtures.labdata import load_tech_lab, register_zephyr_inline_frame
+from tests._fixtures.labdata import load_tech_lab, register_custom_hosts
 from tests._fixtures.paths import ensure_custom_hosts_on_path
 
 ensure_custom_hosts_on_path()
 
 
 @pytest.fixture(autouse=True)
-def _zephyr_inline_frame() -> None:
-    """``embedded`` declares ``zephyr-inline``; see :func:`register_zephyr_inline_frame`."""
-    register_zephyr_inline_frame()
+def _custom_hosts_registered() -> None:
+    """tech1 names a frame and a proxy from ``custom_hosts``; see :func:`register_custom_hosts`."""
+    register_custom_hosts()
 
 
 # (tech, lab) -> the identity tuples recorded at the v1 baseline.

@@ -1023,6 +1023,7 @@ class TestCleanupRemovesTheStagedFile:
             name="staged837",
             version="0.1.0",
             extra=_STAGED_SETTINGS,
+            custom_hosts=True,
             files={"staged-837.txt": "staged by otto\n"},
             known_hosts=tmp_path / "known_hosts",
         )

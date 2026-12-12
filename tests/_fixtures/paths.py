@@ -22,7 +22,10 @@ from pathlib import Path
 TESTS_ROOT = Path(__file__).resolve().parents[1]
 CHECKOUT_ROOT = TESTS_ROOT.parent
 _TESTS_ROOT = TESTS_ROOT
-_CUSTOM_HOSTS = _TESTS_ROOT / "custom_hosts"
+CUSTOM_HOSTS_DIR = _TESTS_ROOT / "custom_hosts"
+"""The shared ``custom_hosts`` package: the frame and the login proxy the bed lab names."""
+BED_LAB_DIR = _TESTS_ROOT / "_fixtures" / "lab_data" / "tech1"
+"""The bed's lab directory, whose hosts name what only :data:`CUSTOM_HOSTS_DIR` registers."""
 _PROJECT1 = _TESTS_ROOT / "project1"
 GOLDENS = TESTS_ROOT / "_fixtures" / "goldens"
 """Frozen JSON documents a template must render: ``<name>_lab.json`` per lab file
@@ -83,7 +86,7 @@ so a test that installs it without pointing here has reached the network.
 
 def ensure_custom_hosts_on_path() -> None:
     """Prepend the shared ``custom_hosts`` dir to ``sys.path`` (idempotent)."""
-    p = str(_CUSTOM_HOSTS)
+    p = str(CUSTOM_HOSTS_DIR)
     if p not in sys.path:
         sys.path.insert(0, p)
 

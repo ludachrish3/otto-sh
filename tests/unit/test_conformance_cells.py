@@ -9,6 +9,8 @@ pluggable *backend interfaces* conform. This covers the *host contract*
 conformance suite's cell resolution under ``tests/conformance/``.
 """
 
+import contextlib
+import copy
 import dataclasses
 import importlib.util
 from types import SimpleNamespace
@@ -18,6 +20,7 @@ import pytest
 from otto.host.element import Element
 from otto.host.login_proxy import _may_challenge
 from otto.models.base import Cred
+from otto.utils import process_user
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
 from tests.conformance import _cells
@@ -307,3 +310,132 @@ async def test_the_local_cell_opens_a_host_that_knows_the_stand_in() -> None:
         logins = [cred.login for cred in host.creds or []]
 
     assert _cells.STAND_IN_USER in logins, logins
+
+
+def test_the_hermetic_proxied_leg_is_the_loopback_login_becoming_the_stand_in() -> None:
+    """Only the loopback-ssh cells have a leg, its login the stand-in reached from the login.
+
+    The stand-in ``su - USER`` starts a real nested shell whose ``id -un``
+    names the stand-in, so the leg goes through otto's login proxy; the cell
+    says its login is a stand-in. The second user is the loopback login
+    itself, a real account with its own ssh login; both answer to the
+    stand-in sudo, which never asks. The local and BusyBox cells are not unix
+    hosts, so they have none.
+    """
+    from tests.conformance._entry import RUN, proxied_leg, with_entry
+
+    space = hermetic_space()
+    legs = {cell_label(base): proxied_leg(with_entry(base, RUN)) for base in space}
+    assert {label for label, leg in legs.items() if leg is not None} == {
+        cell_label(base) for base in space if base.kind == _cells.LOOPBACK_SSH
+    }
+    for base in space:
+        leg = legs[cell_label(base)]
+        if leg is None:
+            continue
+        label = cell_label(leg)
+        assert label.startswith("loopback-ssh+proxied["), label
+        assert leg.login_stand_in, label
+        assert leg.proxied_login, label
+        assert leg.switch_user == process_user(), label
+        assert leg.switch_user != _cells.STAND_IN_USER, label
+        assert leg.switch_user_direct, label
+        assert not leg.switch_user_stand_in, label
+        assert leg.switch_user_may_sudo, label
+        assert not leg.password_sudo, label
+        assert leg.proxy_users == (), label
+        assert (leg.hooked, leg.open_shell_host) == (False, None), label
+
+
+def _chain(host, term: str) -> "tuple[str, str, list[str]]":
+    """A built host's login over *term*: ``(login, the account dialled, the su hops)``."""
+    from otto.host.login_proxy import default_login, resolve_chain
+
+    target = default_login(host.creds, term)
+    direct, hops = resolve_chain(host.creds, target_login=target, protocol=term)
+    return target, direct.login, [hop.login for hop in hops]
+
+
+def _build_without_a_daemon(monkeypatch, *, declared: "dict | None" = None) -> list:
+    """Replace the hermetic opener's sshd, and its factory with one that builds and never opens.
+
+    The real factory builds each host (so its creds are otto's reading of the
+    entry); the host is recorded and a stand-in is yielded, so nothing connects.
+    *declared*, when given, is the flat lab record the opener reads in place of
+    the loopback target's.
+    """
+    from tests.integration.chaos._sshd import LoopbackEndpoint
+
+    @contextlib.contextmanager
+    def no_sshd(root, **_kwargs):
+        yield LoopbackEndpoint(port=22, client_key=root / "key", known_hosts=root / "known_hosts")
+
+    built: list = []
+    factory = _cells.create_host_from_dict
+
+    @contextlib.asynccontextmanager
+    async def record(entry, **kwargs):
+        built.append(factory(entry, **kwargs))
+        yield SimpleNamespace()
+
+    monkeypatch.setattr(_cells, "loopback_sshd", no_sshd)
+    monkeypatch.setattr(_cells, "create_host_from_dict", record)
+    if declared is not None:
+        monkeypatch.setattr(_cells, "_loopback_entry", lambda _root: copy.deepcopy(declared))
+    return built
+
+
+@pytest.mark.asyncio
+async def test_opening_the_hermetic_leg_builds_the_stand_in_reached_through_the_login(
+    monkeypatch,
+) -> None:
+    """The leg's own opener builds a host that dials the loopback login and becomes the stand-in.
+
+    Driven through the cell the venue resolved, so a leg that kept its base
+    cell's opener, or a venue that passed another opener factory, fails here.
+    """
+    from tests.conformance._entry import RUN, proxied_leg, with_entry
+
+    leg = next(
+        leg
+        for leg in (proxied_leg(with_entry(base, RUN)) for base in hermetic_space())
+        if leg is not None
+    )
+    built = _build_without_a_daemon(monkeypatch)
+    async with leg.open_host():
+        pass
+    (host,) = built
+    assert _chain(host, "ssh") == (_cells.STAND_IN_USER, process_user(), [_cells.STAND_IN_USER])
+    assert leg.login == _cells.STAND_IN_USER
+
+
+@pytest.mark.asyncio
+async def test_both_openers_build_one_declared_entry_into_the_same_chain(monkeypatch) -> None:
+    """One declared entry (test1's), one transform, both venues' openers: the same login chain.
+
+    The bed opener builds it as declared; the hermetic opener adds the
+    stand-in's cred after the entry's own, so its creds are the bed's plus
+    that one, and the chain the session follows is the same.
+    """
+    from tests._fixtures.labdata import flat_hosts
+    from tests.conformance._bed import bed_space, build_bed_host
+    from tests.conformance._entry import proxied_entry
+
+    def transform(entry: dict) -> dict:
+        return proxied_entry(entry, login="test", via="vagrant")
+
+    (declared,) = [flat for flat in flat_hosts("tech1") if flat["element"] == "test1"]
+    cell = next(b.cell for b in bed_space() if (b.cell.element, b.cell.term) == ("test1", "ssh"))
+    bed_host = build_bed_host(cell, entry_transform=transform)
+
+    built = _build_without_a_daemon(monkeypatch, declared=declared)
+    async with _cells._loopback_opener("ssh", cell.transfer, entry_transform=transform)():
+        pass
+    (hermetic_host,) = built
+
+    def creds(host) -> list:
+        return [(c.login, c.proxy, c.via) for c in host.creds]
+
+    stand_in = (_cells.STAND_IN_USER, "su", "vagrant")
+    assert creds(hermetic_host) == [*creds(bed_host), stand_in]
+    assert _chain(hermetic_host, "ssh") == _chain(bed_host, "ssh") == ("test", "vagrant", ["test"])

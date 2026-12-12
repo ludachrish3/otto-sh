@@ -35,9 +35,22 @@ local ubuntuVm(n, extra={}) = {
   hosts: [self.host],
 } + extra;
 
-// The unix regression VMs' place in the rack, and their docker parent role.
+// The `mysql` service account on the unix regression VMs: no one logs in as
+// it, so it is reached from `vagrant` through `sudo-su-shell`, the proxy the
+// shared tests/custom_hosts module registers (every loader of this lab
+// imports it). Appended after the shared creds, so the login stays the first.
+local mysqlProxy = { login: 'mysql', password: 'Password1', proxy: 'sudo-su-shell', via: 'vagrant' };
+
+// The unix regression VMs' place in the rack, their docker parent role and
+// their proxy user.
 local unixBed(shelf) = {
-  host+: { site: 'lab-a', rack: 1, shelf: shelf, docker_capable: true },
+  host+: {
+    site: 'lab-a',
+    rack: 1,
+    shelf: shelf,
+    docker_capable: true,
+    creds: creds + [mysqlProxy],
+  },
 };
 
 local test1 = ubuntuVm(1, unixBed(3) + {

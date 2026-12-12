@@ -5,6 +5,7 @@ import pytest
 import tomli
 
 from otto.config.project import Project
+from tests._fixtures.paths import BED_LAB_DIR, CUSTOM_HOSTS_DIR
 from tests._fixtures.project_scaffold import make_project
 
 
@@ -88,3 +89,41 @@ def test_existing_root_fails_loudly(tmp_path):
     make_project(tmp_path / "sut")
     with pytest.raises(FileExistsError):
         make_project(tmp_path / "sut")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [str(BED_LAB_DIR), "tests/_fixtures/lab_data/tech1", f"{BED_LAB_DIR}/lab.jsonnet"],
+)
+def test_a_project_reading_the_bed_lab_without_custom_hosts_is_refused(tmp_path, path):
+    """The bed lab names a frame and a login proxy only ``custom_hosts`` registers.
+
+    A project that reads it without the package has an ``otto`` child that
+    refuses to load the lab, far from the call that left it out, so the
+    scaffold refuses here instead.
+    """
+    extra = f'[[lab.sources]]\nbackend = "jsonnet"\npaths = ["{path}"]\n'
+    with pytest.raises(ValueError, match="custom_hosts=True"):
+        make_project(tmp_path / "sut", extra=extra)
+    make_project(tmp_path / "with", extra=extra, custom_hosts=True)
+
+
+def test_another_lab_beside_the_bed_lab_needs_no_custom_hosts(tmp_path):
+    """Only the bed lab's own directory is refused, not a sibling whose name starts with it."""
+    extra = f'paths = ["{BED_LAB_DIR}-inventory"]\n'
+    make_project(tmp_path / "sut", extra=extra)
+
+
+def test_a_project_listing_the_package_itself_may_read_the_bed_lab(tmp_path):
+    """An extra whose own ``init`` names ``custom_hosts`` already loads what the lab needs."""
+    extra = f'libs = ["{CUSTOM_HOSTS_DIR}"]\ninit = ["custom_hosts"]\n\npaths = ["{BED_LAB_DIR}"]\n'
+    make_project(tmp_path / "sut", extra=extra)
+
+
+def test_an_init_over_several_lines_naming_the_package_is_read_as_toml(tmp_path):
+    """A multi-line ``init`` array in single quotes still lists the package, as otto reads it."""
+    extra = (
+        f"libs = ['{CUSTOM_HOSTS_DIR}']\ninit = [\n    'other',\n    'custom_hosts',\n]\n"
+        f'\n[[lab.sources]]\nbackend = "jsonnet"\npaths = ["{BED_LAB_DIR}"]\n'
+    )
+    make_project(tmp_path / "sut", extra=extra)

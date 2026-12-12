@@ -41,12 +41,22 @@ further way of reaching a cell that derives from one of its entries (as the
 hooked leg derives from ``exec``), so a contract with legs and no entries is
 refused (:func:`selection_of`). The entries and legs a contract declares are
 one :class:`Selection`, which is what the draw is keyed by.
+
+THE PROXIED LEG. The same host, whose session logs in as one account and
+becomes its own login by ``su`` from there (on the bed, ``test`` through
+``vagrant``), so every call goes through otto's login proxy. Each venue builds
+it at resolution (:func:`proxied_cell`) with its own opener applying
+:func:`proxied_entry` to the entry it builds from, and carries it on the base
+cell; :func:`proxied_leg` reaches it by an entry. Its facts are read off the
+transformed entry by the readers the base cell's are, and its label carries
+the leg (:data:`~tests.conformance._sample.PROXIED_SUFFIX`).
 """
 
 import ast
 import contextlib
+import copy
 import dataclasses
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager
 from typing import Any
 
@@ -59,7 +69,7 @@ from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.session_setup_hooks import temporary_session_setup
 from tests.conformance._controls import mark_string_arguments, walk_test_functions
 from tests.conformance._framing import clean, clean_labelled
-from tests.conformance._resolved import ResolvedCell
+from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._sample import cell_label
 
 RUN, EXEC = "run", "exec"
@@ -91,7 +101,13 @@ HOOK_MARK = "export OTTO_CF_HOOK=ran"
 """What the marking hook runs on each session: the vocabulary's state read prints it."""
 
 _BUSYBOX_ARTIFACT = "busybox-artifact"
-_SSH, _CONSOLE = "ssh", "console"
+_SSH, _TELNET, _CONSOLE = "ssh", "telnet", "console"
+_SU = "su"
+
+EntryTransform = Callable[[dict[str, Any]], dict[str, Any]]
+"""What an opener applies to a deep copy of the lab entry before it builds the host."""
+
+Opener = Callable[[], AbstractAsyncContextManager[BaseHost]]
 
 
 def on_console(resolved: ResolvedCell) -> bool:
@@ -274,14 +290,146 @@ def hooked_leg(resolved: ResolvedCell) -> "ResolvedCell | None":
 
 
 def leg_of(resolved: ResolvedCell, leg: str) -> "ResolvedCell | None":
-    """*resolved*'s *leg*, derived from its entry, or ``None`` where it has none.
-
-    No cell has a :data:`PROXIED` leg yet, so a contract asking for one adds
-    nothing to any cell's space.
-    """
+    """*resolved*'s *leg*, derived from its entry, or ``None`` where it has none."""
     if leg not in ALL_LEGS:
         raise ValueError(f"unknown leg {leg!r}; known: {ALL_LEGS}")
-    return None
+    return proxied_leg(resolved)
+
+
+def proxied_leg(resolved: ResolvedCell) -> "ResolvedCell | None":
+    """*resolved*'s :data:`PROXIED` leg, reached by its entry, or ``None`` where it has none.
+
+    The leg is built by the venue at resolution (:func:`proxied_cell`) and
+    carried on the cell; this reaches it by *resolved*'s entry. A hooked cell
+    has none: the two legs are not combined.
+    """
+    if resolved.proxied is None or resolved.hooked:
+        return None
+    return dataclasses.replace(resolved.proxied, entry=resolved.entry)
+
+
+def proxied_entry(entry: "dict[str, Any]", *, login: str, via: str) -> "dict[str, Any]":
+    """A copy of *entry* whose session logs in as *via* and becomes *login* by ``su``.
+
+    *login*'s cred first, carrying ``proxy: "su"`` and ``via``; *via*'s own
+    cred second; every other cred after them in the entry's order. A host
+    logs in as the first cred that applies to its term, and a cred with a
+    proxy is reached through its ``via`` (``otto.host.login_proxy``,
+    ``resolve_chain``), so the session's login is *login*, reached through
+    *via*. *entry* itself is not changed.
+
+    Raises:
+        ValueError: *entry* holds no cred for *login*, or no cred for *via*
+            that names no proxy (a ``via`` is logged in to directly).
+    """
+    creds = entry.get("creds", [])
+    target = next((cred for cred in creds if cred.get("login") == login), None)
+    through = next(
+        (cred for cred in creds if cred.get("login") == via and "proxy" not in cred), None
+    )
+    if target is None or through is None:
+        raise ValueError(
+            f"lab entry {entry.get('name', '?')!r} cannot proxy {login!r} through {via!r}: "
+            f"its creds name {[cred.get('login') for cred in creds]}"
+        )
+    rest = [cred for cred in creds if cred is not target and cred is not through]
+    proxied = copy.deepcopy(entry)
+    proxied["creds"] = copy.deepcopy([{**target, "proxy": _SU, "via": via}, through, *rest])
+    return proxied
+
+
+def proxied_cell(
+    base: ResolvedCell,
+    entry: "dict[str, Any]",
+    *,
+    login: "str | None",
+    open_host_for: "Callable[[EntryTransform], Opener]",
+    sudo: "Mapping[tuple[str, str], SudoFact]",
+    stand_in: bool = False,
+) -> "ResolvedCell | None":
+    """*base*'s proxied leg: its session logs in as *base*'s login and becomes *login* by ``su``.
+
+    *entry* is the lab entry *base*'s opener builds its host from; *login* the
+    account the leg's session ends up as (``None``: no leg); *open_host_for*
+    the venue's opener, given the transform it applies to the entry; *sudo*
+    the venue's :class:`~tests.conformance._resolved.SudoFact` per
+    ``(element, login)``. *stand_in* says *login* is the hermetic stand-in,
+    which ``su`` reaches without a password; any other *login* must carry a
+    password for ``su`` to be answered.
+
+    ``None`` unless *base* is a unix cell over ``ssh`` or ``telnet`` (a
+    console cell is left out: see ``tests/conformance/_bed.py``,
+    ``LEG_SUDO``) whose login is not proxied, *login* has a cred that ``su``
+    can be answered for, and *sudo* has a row for the leg's login and for its
+    second user: a missing row gives no leg rather than a guessed fact.
+
+    Every fact of the leg is read off the TRANSFORMED entry by the readers the
+    base cell's facts come from (:func:`login_on`, :func:`proxied_on`,
+    :func:`switch_user_on`, :func:`password_sudo_on`, :func:`proxy_users_on`);
+    nothing the entry answers is copied from *base*.
+
+    Raises:
+        RuntimeError: the transformed entry's second user is its login, which
+            would make every user arm vacuous.
+        ValueError: the transformed entry's login over the cell's term is not
+            *login* (its cred is scoped to another term), so the leg would
+            measure an account nobody asked for.
+    """
+    if (
+        login is None
+        or base.family != UNIX
+        or base.cell.term not in (_SSH, _TELNET)
+        or base.proxied_login
+        or base.hooked
+    ):
+        return None
+    term, family, element = base.cell.term, base.family, base.cell.element
+    via = login_on(entry, term, family=family)
+    target = next((cred for cred in entry.get("creds", []) if cred.get("login") == login), None)
+    if via is None or target is None or not (stand_in or target.get("password")):
+        return None
+    transformed = proxied_entry(entry, login=login, via=via)
+    leg_login = login_on(transformed, term, family=family)
+    switch_user = switch_user_on(transformed, term, family=family)
+    if leg_login != login:
+        raise ValueError(
+            f"{element}: the leg was to log in as {login!r} over {term}, but its entry's "
+            f"login there is {leg_login!r} (a cred scoped to another term?)"
+        )
+    if (element, leg_login) not in sudo:
+        return None
+    if switch_user is not None and (element, switch_user) not in sudo:
+        return None
+    if switch_user == leg_login:
+        raise RuntimeError(f"{element}: the leg's second user {switch_user!r} is its login")
+    own = sudo[(element, leg_login)]
+
+    def transform(declared: "dict[str, Any]") -> "dict[str, Any]":
+        return proxied_entry(declared, login=login, via=via)
+
+    return dataclasses.replace(
+        base,
+        open_host=open_host_for(transform),
+        entry="",
+        leg=PROXIED,
+        proxied=None,
+        hooked=False,
+        open_shell_host=None,
+        proxied_login=proxied_on(transformed, term, family=family),
+        password_sudo=(
+            own.may_sudo
+            and own.asks_password
+            and password_sudo_on(transformed, term, family=family)
+        ),
+        switch_user=switch_user,
+        switch_user_direct=switch_user is not None,
+        switch_user_stand_in=False,
+        switch_user_may_sudo=switch_user is not None and sudo[(element, switch_user)].may_sudo,
+        proxy_users=proxy_users_on(transformed, term, family=family),
+        login_stand_in=stand_in,
+        login=leg_login,
+        login_sudo=own,
+    )
 
 
 def space_for(contract: str, space: "list[ResolvedCell]") -> "list[ResolvedCell]":
@@ -450,6 +598,25 @@ def switch_user_on(entry: "dict[str, Any]", term: str, *, family: str) -> "str |
         if cred.get("password"):
             return name
     return None
+
+
+def proxy_users_on(entry: "dict[str, Any]", term: str, *, family: str) -> "tuple[ProxyUser, ...]":
+    """Every user *entry* declares as reachable over *term* only through a proxy, in cred order.
+
+    Read off the lab entry, as :func:`switch_user_on` is: a cred that applies
+    to *term* (no ``protocols``, or ``protocols`` naming it), names a
+    ``proxy``, and is not the login's own cred. Its ``via`` is the login's
+    name where the cred names none: the user the proxy is typed from is then
+    whoever the session logged in as. A local or embedded host has none.
+    """
+    login = _login_cred(entry, term, family=family)
+    if login is None:
+        return ()
+    return tuple(
+        ProxyUser(login=cred["login"], proxy=cred["proxy"], via=cred.get("via", login["login"]))
+        for cred in entry.get("creds", [])
+        if term in cred.get("protocols", [term]) and "proxy" in cred and cred is not login
+    )
 
 
 def proxied_on(entry: "dict[str, Any]", term: str, *, family: str) -> bool:
