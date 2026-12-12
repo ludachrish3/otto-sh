@@ -223,6 +223,7 @@ MAINTAINER_TARGETS = frozenset(
         "check-ts",
         "check-vocabulary",
         "ci",
+        "ci-local",
         "clean-dist",
         "collect-check",
         "conformance",

@@ -645,6 +645,77 @@ The flow, from a branch whose commits are ready:
 pushes, opens the pull request as a draft (an existing one is left alone) and
 runs `make gate-status`.
 
+(ci-local)=
+
+#### Running CI's jobs locally
+
+The tip gate leaves the hostless lanes to CI, so a branch can pass `make
+gate-tip` and still fail its first CI run: on the docs build, the prose lint,
+the import-budget delta, the changed-test repeat, or a test that reads output
+pytest prints only under `CI=true`. `make ci-local` runs those jobs on the dev
+VM before you push. It is optional and is not a gate: nothing stamps it, and
+`make gate-tip` does not run it. It needs no lab and takes no
+[lease](#bed-lease). Run it after you commit and before the tip gate, since
+several of its jobs read commits rather than the working tree.
+
+`scripts/ci_local.py` reads `.github/workflows/ci.yml` and runs each job's own
+`run:` steps, with the workflow's `env:`, the job's and the step's, plus
+`CI=true` and `GITHUB_ACTIONS=true`. A step CI changes runs here as changed.
+Where a runner and the dev VM differ, it says so:
+
+- The jobs it runs on the primary Python (3.10): `lint-python`,
+  `typecheck-python`, `check-ts`, the three hostless legs and
+  `coverage-hostless`'s fold of their data, the changed-test repeat, `docs`
+  with the prose lint, `wheel-smoke`, `api-dump-invariance`, `uv-floor`,
+  `budget-scope` and the `import-budget-delta` it selects. `PYTHONS=all` adds
+  the other Pythons' legs; `PYTHONS="3.10 3.14"` adds one.
+- The jobs it skips, by job id: `dashboard` and `playwright-version` (the
+  browser container; `make dashboard` runs those tests), `busybox` (`make
+  busybox`), `gate-admission`, the certificate jobs, which only read other
+  jobs' results, and `report-failure`. Nothing that needs the bed is in CI.
+- The checkout is `HEAD`, not a merge commit, so every range a job reads is
+  `merge-base(BASE, HEAD)..HEAD`, `BASE` being `origin/main` (fetched first)
+  unless you name another.
+- The web assets and any coverage data under `reports/coverage/` are removed
+  first, as a fresh checkout has neither, and the two
+  jobs that build them, `docs` and `wheel-smoke`, run after the rest. A run
+  that stops before them, or leaves them out, leaves the assets removed: `make
+  web` builds them again.
+- A `uv.lock` that no longer matches `pyproject.toml` stops the run before
+  any job: the first `uv run` would rewrite it, and `lint-python`'s lock check
+  would then pass here and fail in CI.
+- Three steps are replaced, each pinned to CI's text: the breaking-marks step
+  and `budget-scope`'s step (both detach `HEAD` on a runner) and the docs
+  job's Playwright install (it needs root).
+
+Its census fails the run, and the unit suite
+(`tests/unit/scripts/test_ci_local.py`), when `ci.yml` gains a job, step,
+action, expression or condition it does not account for. A job of plain
+`run:` steps needs no edit: it runs, alone, like a test suite, unless
+`LIGHT_JOBS` in the script lists it. A job that builds the web assets must be
+listed in `ASSET_BUILDERS`. A step that calls `sudo`, touches the system's apt
+configuration or moves the checkout (`git checkout`, `git reset` and the like)
+fails the census unless the script names it: it skips the `docs` job's
+`graphviz` install, and treats `hostless-setup` as done, since the dev VM's
+provisioning installs strace, the compilers and the Pythons.
+
+```bash
+make ci-local                         # the primary Python's checks, about 87 min on the dev VM
+make ci-local ONLY=docs,lint-python   # some jobs, and the jobs they need
+make ci-local PYTHONS=all JOBS=1      # every Python, one check at a time
+uv run --frozen python scripts/ci_local.py --list   # what runs, is skipped, and why
+```
+
+Each check's log is in `reports/ci-local/`, and the run ends with a table of
+verdicts and the end of each red check's log. `JOBS` (default 2) is how many
+checks run at once, and only the static checks in `LIGHT_JOBS` run beside
+another: the checks that run a test suite, build the docs or the wheel, or
+measure the import budget never share the VM, so a `serial_timing` leg is not
+starved. A job's `timeout-minutes` is tripled, as the VM is slower than a GitHub
+runner, so a timeout only stops a hung job and says nothing about CI's limit.
+A test leg's `-n auto` starts `WORKERS` xdist workers (default 2, where a
+runner starts 4), so the unit suite fits the memory cap `ottodev` runs share.
+
 (landing-a-batch)=
 
 #### Landing a batch
