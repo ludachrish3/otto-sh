@@ -190,7 +190,7 @@ class OttoFixturesPlugin:
 
         ``module_dir/<Class>/.../<sanitized test name>`` — see
         :meth:`~otto.suite.layout.ArtifactLayout.test_dir`. Parametrized tests
-        keep unique names (``test_foo[a]`` → ``test_foo_a_``).
+        keep unique names, the id in parentheses (``test_foo[a]`` → ``test_foo(a)``).
 
         In stability mode (``--iterations`` / ``--duration``) one more level
         follows — ``.../iteration_1``, ``iteration_2``, … — so each repeat of
