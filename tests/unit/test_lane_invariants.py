@@ -2586,6 +2586,8 @@ HOSTLESS_TARGETS = [
     "coverage-ts",
     "coverage-ts-unit",
     "unit-outliers",
+    "test-cache-status",
+    "test-cache-clear",
     "nox-unit",
     "nox-hostless",
     "nox-unit-repeat",

@@ -170,6 +170,7 @@ from tests._fixtures import suite_caches
 # the process that made it removes in pytest_unconfigure. suite_caches (imported
 # at the top) imports only the standard library, like paths.py below.
 
+
 def _resolve_pycache_prefix() -> str:
     """Where this session's bytecode cache goes: an inherited value, else a cache dir."""
     return suite_caches.session_bytecode_prefix()[0]
