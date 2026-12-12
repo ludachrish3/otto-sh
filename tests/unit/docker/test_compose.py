@@ -41,8 +41,10 @@ from otto.docker.compose import (
 from otto.docker.observe import DockerVerbError
 from otto.docker.reports import ImageBuild
 from otto.docker.staging import TrustedRefs
+from otto.host import docker_host
 from otto.host import product as product_mod
 from otto.host.docker_host import DockerContainerHost
+from otto.host.docker_host import probe_ownership as _real_probe_ownership
 from otto.host.element import Element
 from otto.host.errors import HostCommandError
 from otto.host.exit_status import ran_to_its_end
@@ -1158,6 +1160,51 @@ async def test_composed_teardown_survives_cancellation(tmp_path):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert down_commands, "compose down was torn mid-flight instead of completing"
+
+
+@pytest.mark.asyncio
+async def test_an_interrupted_composeds_teardown_on_a_dead_parent_is_unreachable_not_refused(
+    tmp_path, monkeypatch, caplog
+):
+    """A cancelled body whose parent session died: the root check never completed (#1893).
+
+    The ``composed()`` half of the pair whose ``deployed()`` half is in
+    ``test_deploy``: the dead session's EOF text is never read as the
+    parent's answer about ``/tmp``.
+    """
+    project = _make_project(tmp_path)
+    lab = _make_lab()
+    parent = lab.hosts["test3"]
+
+    async def exec_side_effect(cmd, *_, **__):
+        if "label=com.docker.compose.project=" in cmd:
+            return _ok("xyz\n")
+        if "config" in cmd and "--services" in cmd:
+            return _ok("api\n")
+        return _ok()
+
+    parent.exec.side_effect = exec_side_effect  # type: ignore[union-attr]
+    inside = asyncio.Event()
+
+    async def _body() -> None:
+        async with composed(project=project, lab=lab, own=True):
+            inside.set()
+            await asyncio.Event().wait()  # the hung command
+
+    with caplog.at_level(logging.WARNING):
+        task = asyncio.ensure_future(_body())
+        await inside.wait()
+        monkeypatch.setattr(docker_host, "probe_ownership", _real_probe_ownership)
+        parent.exec.side_effect = lambda *_a, **_kw: CommandResult(  # type: ignore[union-attr]
+            status=Status.Error, output="Session died unexpectedly (EOF)", command="", retcode=-1
+        )
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert "reading the type, owner and mode of" in caplog.text
+    assert "never completed" in caplog.text
+    assert "could not read the type, owner and mode" not in caplog.text
 
 
 # ---------------------------------------------------------------------------

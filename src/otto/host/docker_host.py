@@ -62,6 +62,7 @@ from .errors import (
     SessionNameInUseError,
     StagingRefusedError,
 )
+from .exit_status import gave_no_exit_status
 from .file_ops import PosixFileOps
 from .host import (
     _TERMINAL_HELP,
@@ -489,14 +490,16 @@ async def probe_ownership(
 
     Raises:
         ~otto.result.CommandNotRunError: this is a dry run.
-        ~otto.host.errors.HostUnreachableError: the command never completed.
+        ~otto.host.errors.HostUnreachableError: the command gave no exit
+            status (``gave_no_exit_status``: it
+            timed out, or its session died), so there is no answer to read.
         ~otto.host.errors.StagingRefusedError: the answer is not one otto can
             read, so nothing about the paths is known.
     """
     where = ", ".join(str(p) for p in paths)
     result = await exec_own(parent, _ownership_command(paths, create))
     refuse_declined_fact(result, asked=f"probe_ownership({where})")
-    if result.timed_out:
+    if gave_no_exit_status(result):
         raise HostUnreachableError(
             f"{parent.id}: reading the type, owner and mode of {where} never completed"
         )

@@ -79,6 +79,7 @@ from ..host.docker_host import (
     probe_ownership,
 )
 from ..host.errors import HostCommandError, HostUnreachableError, StagingRefusedError
+from ..host.exit_status import gave_no_exit_status, ran_to_its_end
 from ..host.host import Host, exec_own, is_dry_run
 from ..host.shell_quote import path_operand, rm_f_command, rmdir_if_empty, shell_operand
 from ..result import CommandNotRunError, CommandResult
@@ -106,13 +107,16 @@ def _staging_failure(
 ) -> HostUnreachableError | HostCommandError:
     """Pick the error type for a failed staging command; the text is the caller's.
 
-    A command killed by its timeout never delivered a verdict, so it is an
-    unreachable-host failure; anything else ran on the parent and reported
-    the failure itself. Only for :meth:`~otto.host.host.Host.exec` results —
-    ``put`` returns a plain :class:`~otto.result.Result`, which carries no
-    ``timed_out`` to ask about.
+    A command that gave no exit status (its timeout killed it, or its
+    session died: ``gave_no_exit_status``) never
+    delivered a verdict, so it is an unreachable-host failure; anything else
+    ran on the parent and reported the failure itself. Only for
+    :meth:`~otto.host.host.Host.exec` results — ``put`` returns a plain
+    :class:`~otto.result.Result`, which carries no exit status to ask about.
     """
-    return HostUnreachableError(message) if result.timed_out else HostCommandError(message)
+    if gave_no_exit_status(result):
+        return HostUnreachableError(message)
+    return HostCommandError(message)
 
 
 @dataclass(frozen=True)
@@ -334,9 +338,12 @@ async def stage_image_context(
             timeout=float("inf"),
         )
         if not result.status.is_ok:
-            # No timed-out arm: the timeout above is `inf` by design, so this
-            # can only be the untar itself reporting failure.
-            raise HostCommandError(f"failed to extract build context on parent: {result.output}")
+            # The timeout above is `inf` by design, but a session that died
+            # mid-extract gave no exit status either: _staging_failure tells
+            # that apart from the untar itself reporting failure.
+            raise _staging_failure(
+                result, f"failed to extract build context on parent: {result.output}"
+            )
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -629,8 +636,8 @@ class _Fallback:
 
 
 def _ran(result: CommandResult) -> bool:
-    """Return whether *result* is of a command that ran to an exit status."""
-    return not result.timed_out and result.retcode >= 0
+    """Return whether *result* is of a command that ran to its end (``ran_to_its_end``)."""
+    return ran_to_its_end(result)
 
 
 def _unfinished(result: CommandResult) -> str:
@@ -1750,6 +1757,11 @@ async def staged_use_case(parent: "UnixHost", compose_project: str) -> "StagedUs
     # A transfer that dropped before its first write leaves the launcher empty,
     # and `sh <empty file> docker compose down` exits 0 having run nothing.
     held = await exec_own(parent, f"test -s {path_operand(staged.launcher)}")
+    if gave_no_exit_status(held):
+        # No answer is not "empty": a dead session's text is otto's, not test's.
+        raise _staging_failure(
+            held, f"{where}: reading whether {staged.launcher.name} is empty never completed"
+        )
     if not held.status.is_ok:
         raise _not_a_staging(where, base, f"{staged.launcher.name} is empty")
     return staged
