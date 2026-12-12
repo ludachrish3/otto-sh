@@ -32,18 +32,30 @@ export function fileStem(name: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
+const TRAILING_SEPARATORS = /[/\\]+$/u;
+const SEPARATOR = /[/\\]/u;
+
+/** The last segment of `name`, split on `/` and `\` after trailing
+ * separators are dropped: a source name may hold a path (a server source,
+ * an upload's name header), which the browser would otherwise sanitise into
+ * the download's name. */
+function baseName(name: string): string {
+  return name.replace(TRAILING_SEPARATORS, "").split(SEPARATOR).pop() ?? "";
+}
+
 /** The name the export dialog offers. A live source, or one with no name,
- * gets LIVE_EXPORT_NAME. Otherwise it is the source's name with its last
- * extension removed, `-edited` when the source has writes since its last
- * export (never twice), and `.json`: an export is always a `.json` document,
- * whatever it was loaded from. */
+ * gets LIVE_EXPORT_NAME. Otherwise it is the basename of the source's name
+ * with its last extension removed, `-edited` when the source has writes since
+ * its last export (never twice), and `.json`: an export is always a `.json`
+ * document, whatever it was loaded from, so Import takes it back. */
 export function exportFileName(s: {
   mode: Mode | null;
   sourceName: string | null;
   unsaved: number;
 }): string {
-  if (s.mode === "live" || s.sourceName === null || s.sourceName === "") return LIVE_EXPORT_NAME;
-  const stem = fileStem(s.sourceName);
+  const base = baseName(s.sourceName ?? "");
+  if (s.mode === "live" || base === "") return LIVE_EXPORT_NAME;
+  const stem = fileStem(base);
   const edited = s.unsaved > 0 && !stem.endsWith(EDITED_SUFFIX) ? EDITED_SUFFIX : "";
   return `${stem}${edited}.json`;
 }
