@@ -10,7 +10,7 @@ import json
 import pytest
 import yaml
 
-from scripts import local_gate_status
+from scripts import local_gate_status, source_mtimes
 from scripts.import_budget_delta import INSTRUMENT_PATHS
 from tests._fixtures.gha_matrix import expand_names as _expand
 from tests._fixtures.gha_matrix import matrix_rows, render
@@ -384,6 +384,55 @@ def test_the_leg_jobs_share_one_setup_action():
     assert run_steps
     assert all(s.get("shell") == "bash" for s in run_steps)
     assert "uv python install ${{ inputs.python }}" in [s["run"] for s in run_steps]
+
+
+def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_on_main_only():
+    """A restored cache may come only from the same leg, interpreter build and lockfile.
+
+    The restore prefix is what admits an older cache, so everything that
+    decides whether bytecode is usable at all must be in it; the sources are
+    in the full key only, because source_mtimes decides per file. Pull
+    requests restore and never save, so they cannot fill the cache quota.
+    """
+    steps = {step["name"]: step for step in ACTION["runs"]["steps"]}
+    naming = steps["Name the bytecode cache (leg, exact interpreter, lockfile, sources)"]
+    prefix_line = next(line for line in naming["run"].splitlines() if 'prefix="' in line)
+    for part in ("runner.os", "runner.arch", "inputs.bytecode-scope", "$interpreter", "$lock"):
+        assert part in prefix_line, part
+    assert "$sources" not in prefix_line
+    assert '"key=$prefix$sources"' in naming["run"]
+    assert "-VV" in naming["run"]
+    assert "sha256sum uv.lock" in naming["run"]
+
+    saving = steps["Restore and save the bytecode cache (main)"]
+    reading = steps["Restore the bytecode cache (every other ref)"]
+    assert saving["uses"].startswith("actions/cache@")
+    assert reading["uses"].startswith("actions/cache/restore@")
+    assert "github.ref == 'refs/heads/main'" in saving["if"]
+    assert "github.ref != 'refs/heads/main'" in reading["if"]
+    assert saving["with"] == reading["with"]
+    assert saving["with"]["path"] == "~/.cache/otto/pytest-pycache"
+
+    names = list(steps)
+    sync = "Give unchanged sources the times the restored bytecode was written under"
+    assert names.index(sync) > names.index(reading["name"]) > names.index(naming["name"])
+    assert steps[sync]["run"] == (
+        "python3 scripts/source_mtimes.py sync "
+        f"--manifest {saving['with']['path']}/{source_mtimes.MANIFEST_NAME}"
+    ), "the manifest must travel inside the cached directory"
+    assert all(
+        "inputs.bytecode-scope != ''" in steps[name]["if"]
+        for name in (naming["name"], saving["name"], reading["name"], sync)
+    )
+
+
+def test_the_legs_that_collect_a_whole_tree_restore_the_bytecode_cache():
+    scopes = {
+        job_id: CI["jobs"][job_id]["steps"][1]["with"].get("bytecode-scope") for job_id in LEG_JOBS
+    }
+    assert scopes["tests-primary"] == "${{ matrix.session }}"
+    assert scopes["tests-canary"] == "${{ matrix.session }}"
+    assert scopes["tests"] == "tests_hostless_unit"
 
 
 def test_report_failure_needs_every_job():

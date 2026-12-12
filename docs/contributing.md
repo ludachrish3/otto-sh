@@ -266,6 +266,18 @@ Every cache the test suite keeps is one named entry in
 - `make test-cache-clear CACHE=<name>` (or `CACHE=all`) removes that cache's
   state; the next run rebuilds it.
 
+CI restores the `bytecode` cache on the legs that collect a whole test tree
+(`bytecode-scope` in `.github/actions/hostless-setup/action.yml`): a cold
+collection of `tests/unit` costs about four times a warm one, in every xdist
+worker. A fresh checkout stamps every file with a new time, which Python and
+pytest would read as "changed", so `scripts/source_mtimes.py sync` runs after
+the restore: a source whose content is what the cache's manifest recorded
+gets its recorded time back, and a changed or new one gets a time later than
+any the cache has ever recorded, so it is compiled afresh. No `.pyc` is read
+or written by that step; the freshness check stays Python's and pytest's own.
+The cache is keyed by leg, exact interpreter build and lockfile; `main` saves
+it and pull requests only restore it.
+
 The bytecode cache above is the entry `bytecode`. Switched off, a run compiles
 into a private directory and removes it when it ends, so it still writes
 nothing under `src/otto`. A new cache gets an entry there and asks

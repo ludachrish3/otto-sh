@@ -122,6 +122,7 @@ jobs:
       - uses: ./.github/actions/hostless-setup
         with:
           python: "3.10"
+          bytecode-scope: ${{ matrix.session }}
 
       - name: Run ${{ matrix.session }} under Python 3.10
         run: uv run nox -s ${{ matrix.session }}-3.10
@@ -227,6 +228,7 @@ jobs:
       - uses: ./.github/actions/hostless-setup
         with:
           python: "3.15"
+          bytecode-scope: ${{ matrix.session }}
 
       - name: Run ${{ matrix.session }} under Python 3.15
         run: uv run nox -s ${{ matrix.session }}-3.15
@@ -277,6 +279,7 @@ jobs:
       - uses: ./.github/actions/hostless-setup
         with:
           python: ${{ matrix.python }}
+          bytecode-scope: tests_hostless_unit
 
       - name: Run tests under Python ${{ matrix.python }}
         run: uv run nox -s tests_hostless_unit-${{ matrix.python }}
