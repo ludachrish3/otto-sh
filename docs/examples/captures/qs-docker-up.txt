@@ -8,6 +8,20 @@ INFO     @docker-host   | mkdir -m 0700 /tmp/otto-docker-vagrant 2>/dev/null; id
 INFO     @docker-host > | 1000
 INFO     @docker-host > | directory 0 1777
 INFO     @docker-host > | directory 1000 700
+INFO     @docker-host   | { mkdir -p
+         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose.start.d && touch
+         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose.start.d/<token>; }
+         2>/dev/null || { mkdir -p
+         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose.start.d && touch
+         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose.start.d/<token>; }
+INFO     @docker-host   | mkdir -m 0700 /tmp/otto-docker-vagrant 2>/dev/null; id -u; for p in /tmp
+         /tmp/otto-docker-vagrant; do d="${p%/*}/"; if [ -e "$p" ] || [ -L "$p" ]; then stat -c '%F
+         %u %a' "$p" 2>/dev/null || ls -ldn "$p" 2>/dev/null || echo unreadable; elif [ -d "$d" ] &&
+         [ -x "$d" ]; then echo missing; elif [ -e "$d" ]; then echo unreadable; else echo missing;
+         fi; done
+INFO     @docker-host > | 1000
+INFO     @docker-host > | directory 0 1777
+INFO     @docker-host > | directory 1000 700
 INFO     @docker-host   | rm -rf /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose &&
          mkdir -p /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose
 INFO     @docker-host   | mkdir -p /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose/0
@@ -36,6 +50,16 @@ INFO     @docker-host > | <id>
 INFO     @docker-host   | docker inspect --type container --format '{{.Id}}      {{json .Mounts}}'
          <id>
 INFO     @docker-host > | <id>       []
+INFO     @docker-host   | mkdir -m 0700 /tmp/otto-docker-vagrant 2>/dev/null; id -u; for p in /tmp
+         /tmp/otto-docker-vagrant; do d="${p%/*}/"; if [ -e "$p" ] || [ -L "$p" ]; then stat -c '%F
+         %u %a' "$p" 2>/dev/null || ls -ldn "$p" 2>/dev/null || echo unreadable; elif [ -d "$d" ] &&
+         [ -x "$d" ]; then echo missing; elif [ -e "$d" ]; then echo unreadable; else echo missing;
+         fi; done
+INFO     @docker-host > | 1000
+INFO     @docker-host > | directory 0 1777
+INFO     @docker-host > | directory 1000 700
+INFO     @docker-host   | rm -f
+         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose.start.d/<token>
 quickstart on docker-host (example_lab-quickstart-docs): 1 container(s) registered:
   - docker-host.quickstart.tools  →  <id>
 

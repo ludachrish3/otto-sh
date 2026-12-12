@@ -5066,6 +5066,7 @@ member	otto.link:RepairAllReport.out_of_scope	field
 member	otto.link:RepairAllReport.planned	field
 member	otto.link:RepairAllReport.repaired	field
 member	otto.link:RepairAllReport.skipped	field
+member	otto.link:RepairAllReport.unplaced	field
 abstract	otto.link:RepairAllReport	@final @manifest:subclass=false
 name	otto.link:RepairReport	class
 mro	otto.link:RepairReport	-
@@ -6667,6 +6668,10 @@ member	otto.suite:OttoFixturesPlugin.pytest_collection_modifyitems	method	sync	P
 member	otto.suite:OttoFixturesPlugin.pytest_configure	method	sync	PK:config:-
 member	otto.suite:OttoFixturesPlugin.pytest_pyfunc_call	method	sync	PK:pyfuncitem:-
 abstract	otto.suite:OttoFixturesPlugin	@final @manifest:subclass=false
+name	otto.suite:ResultsPathError	class
+mro	otto.suite:ResultsPathError	{otto.errors:OttoError} @builtin:builtins.ValueError @builtin:builtins.Exception @builtin:builtins.BaseException
+call	otto.suite:ResultsPathError	sync	PK:message:-
+abstract	otto.suite:ResultsPathError	-
 name	otto.suite:RunOptions	class
 mro	otto.suite:RunOptions	-
 call	otto.suite:RunOptions	sync	KO:markers:S:"" KO:random_order:B:true KO:seed:N KO:iterations:I:0 KO:duration:I:0 KO:threshold:F:0x1.9000000000000p+6 KO:results:S:"" KO:cov:N KO:cov_dir:N KO:overwrite_cov_dir:B:false KO:cov_clean:B:true KO:cov_report:B:false KO:cov_report_dir:N KO:overwrite_cov_report_dir:B:false KO:report_title:S:"Coverage\u0020Report" KO:cov_tickets_json:N KO:monitor:B:false KO:monitor_interval:F:0x1.4000000000000p+2 KO:monitor_output:N KO:monitor_hosts:N

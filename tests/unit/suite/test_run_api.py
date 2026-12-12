@@ -20,6 +20,7 @@ from otto.params import OptionsValidationError
 from otto.result import Result
 from otto.suite.run import (
     NoTestsMatchedError,
+    ResultsPathError,
     RunOptions,
     SuiteRunResult,
     _final_exit_code,
@@ -1326,6 +1327,87 @@ def test_run_tests_multi_project_junit_fan_out(tmp_path, monkeypatch):
         [tmp_path / "projectA" / "tests", tmp_path / "projectA" / "more_tests"],
         [tmp_path / "projectB" / "tests", tmp_path / "projectB" / "more_tests"],
     ]
+
+
+def test_a_directory_at_one_projects_fanned_out_results_is_refused_before_any_session(
+    tmp_path, monkeypatch
+):
+    """``--results out/r.xml`` over two projects writes ``r_projectA.xml`` and
+    ``r_projectB.xml``. The preflight checks only ``r.xml``, so a directory at
+    ``r_projectB.xml`` must be refused before projectA's session runs, not
+    after it, when the rename onto it crashes (#1661)."""
+    projects = [
+        _stub_project(tmp_path, name=name, root=tmp_path / name, tests=[tmp_path / name / "tests"])
+        for name in ("projectA", "projectB")
+    ]
+    patch_bootstrap(monkeypatch, projects)
+    layouts = _captured_layouts(monkeypatch)
+    (tmp_path / "out" / "r_projectB.xml").mkdir(parents=True)
+
+    with pytest.raises(ValueError, match=r"r_projectB\.xml is a directory"):
+        run_tests(
+            run_options=RunOptions(markers="smoke", results=str(tmp_path / "out" / "r.xml")),
+            output_dir=tmp_path,
+        )
+    assert layouts == [], "no session may run before the refusal"
+
+
+def test_a_directory_at_the_unsuffixed_results_does_not_refuse_a_multi_project_run(
+    tmp_path, monkeypatch
+):
+    """Over two projects only ``r_<project>.xml`` is written, so a directory
+    at ``r.xml`` itself refuses nothing, and each session writes its own file (#1661)."""
+    projects = [
+        _stub_project(tmp_path, name=name, root=tmp_path / name, tests=[tmp_path / name / "tests"])
+        for name in ("projectA", "projectB")
+    ]
+    patch_bootstrap(monkeypatch, projects)
+    _captured_layouts(monkeypatch)
+    (tmp_path / "out" / "r.xml").mkdir(parents=True)
+
+    result = run_tests(
+        run_options=RunOptions(markers="smoke", results=str(tmp_path / "out" / "r.xml")),
+        output_dir=tmp_path,
+    )
+    assert result.exit_code == 0
+    assert result.junit_paths == [
+        tmp_path / "out" / "r_projectA.xml",
+        tmp_path / "out" / "r_projectB.xml",
+    ]
+
+
+def test_a_refused_multi_project_results_clears_no_overwrite_destination(tmp_path, monkeypatch):
+    """The fanned-out ``results`` files are checked before ``prepare_run``
+    clears an ``overwrite_cov_dir``/``overwrite_cov_report_dir`` destination,
+    so a refused run leaves both as they were (#1661)."""
+    projects = [
+        _stub_project(tmp_path, name=name, root=tmp_path / name, tests=[tmp_path / name / "tests"])
+        for name in ("projectA", "projectB")
+    ]
+    patch_bootstrap(monkeypatch, projects)
+    layouts = _captured_layouts(monkeypatch)
+    (tmp_path / "out" / "r_projectB.xml").mkdir(parents=True)
+    cov_dir, report_dir = tmp_path / "covrun", tmp_path / "report"
+    (cov_dir / "cov").mkdir(parents=True)
+    (cov_dir / "cov" / "stale").write_text("x")
+    report_dir.mkdir()
+    (report_dir / "stale").write_text("x")
+
+    with pytest.raises(ResultsPathError, match=r"r_projectB\.xml is a directory"):
+        run_tests(
+            run_options=RunOptions(
+                markers="smoke",
+                results=str(tmp_path / "out" / "r.xml"),
+                cov_dir=cov_dir,
+                overwrite_cov_dir=True,
+                cov_report_dir=report_dir,
+                overwrite_cov_report_dir=True,
+            ),
+            output_dir=tmp_path,
+        )
+    assert layouts == []
+    assert (cov_dir / "cov" / "stale").read_text() == "x"
+    assert (report_dir / "stale").read_text() == "x"
 
 
 def test_a_failure_in_one_project_is_not_hidden_by_another_projects_unstable_run(

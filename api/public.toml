@@ -3964,6 +3964,9 @@ why = "third-party: pluggy (matches hookimpl arguments by positional name)"
 positional = ["pyfuncitem"]
 why = "third-party: pluggy (matches hookimpl arguments by positional name)"
 
+[symbols."otto.suite:ResultsPathError"]
+positional = ["message"]
+
 [symbols."otto.suite:RunOptions"]
 subclass = false
 

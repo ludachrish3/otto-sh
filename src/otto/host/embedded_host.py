@@ -70,6 +70,7 @@ from .host import (
     SuppressCommandOutput,
     is_dry_run,
     refuse_declined_fact,
+    refuse_unanswered_fact,
     run_own,
 )
 from .limitation import Limitation
@@ -490,7 +491,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         self,
         src_files: Annotated[
             list[Path] | Path,
-            Arg(elem_type=Path, help="Remote file(s) to download."),
+            Arg(elem_type=Path, help="Remote file(s) to download.", remote_path="any"),
         ],
         dest_dir: Path,
         *,
@@ -544,7 +545,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         src_files: Annotated[
             list[Path] | Path, Arg(elem_type=Path, help="Local file(s) to upload.")
         ],
-        dest_dir: Path,
+        dest_dir: Annotated[Path, Arg(remote_path="dir")],
         *,
         mode: Annotated[
             int | str | None,
@@ -619,6 +620,9 @@ class EmbeddedHost(UserlandHost, RemoteHost):
             ~otto.result.CommandNotRunError: under a dry run, which asked the
                 device nothing — see
                 :func:`~otto.host.host.refuse_declined_fact`.
+            ~otto.host.errors.HostUnreachableError: the command timed out or
+                its session died, so the host gave no answer — see
+                :func:`~otto.host.host.refuse_unanswered_fact`.
         """
         result = await self._run_one_in_turn(
             "exists",
@@ -627,6 +631,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
             owned=True,
         )
         refuse_declined_fact(result, asked=f"exists({str(path)!r})")
+        refuse_unanswered_fact(result, host=self.id, asked=f"exists({str(path)!r})")
         return result.status.is_ok
 
     @cli_exposed(
@@ -644,6 +649,9 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         Raises:
             ~otto.result.CommandNotRunError: under a dry run — see
                 :func:`~otto.host.host.refuse_declined_fact`.
+            ~otto.host.errors.HostUnreachableError: the command timed out or
+                its session died, so the host gave no answer — see
+                :func:`~otto.host.host.refuse_unanswered_fact`.
         """
         result = await self._run_one_in_turn(
             "ls",
@@ -652,6 +660,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
             owned=True,
         )
         refuse_declined_fact(result, asked=f"ls({str(path)!r})")
+        refuse_unanswered_fact(result, host=self.id, asked=f"ls({str(path)!r})")
         if not result.status.is_ok:
             return []
         return [line for line in result.output.splitlines() if line]

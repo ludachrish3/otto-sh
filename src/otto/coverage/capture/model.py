@@ -100,6 +100,21 @@ class Capture(OttoModel):
         return cls.model_validate(raw)
 
 
+def content_digest(capture: Capture) -> str:
+    """Return a SHA-256 hex digest of *capture*'s canonical JSON (sorted keys, by alias).
+
+    Names one capture artifact: two files with the same contents share it
+    however they were formatted on disk, and two captures whose contents
+    differ never do, even when ``captured_at`` (one-second resolution) and
+    every other field match. The report's dedupe key and the manual store's
+    file name both read it.
+    """
+    import hashlib
+
+    canonical = json.dumps(capture.model_dump(mode="json", by_alias=True), sort_keys=True)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def parse_info(
     info_path: Path,
 ) -> dict[str, tuple[dict[int, int], dict[int, list[tuple[int, int, int | None]]]]]:

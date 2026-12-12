@@ -250,7 +250,10 @@ One exception a maintainer will meet in a live `docker ps`: the legacy
 per-project path — the `compose_up`/`composed` primitives, which stay public
 (spec §11) and which instructions still call — deploys under
 `otto-<project>-<suffix>`, prefix included. That naming is frozen until the path
-is removed; it is not evidence the rule above is broken.
+is removed; it is not evidence the rule above is broken. Its segments are
+slugged by the same rule as a use-case's (lowercased, every character outside
+`a-z0-9_-` squashed to `-`), so a login of `first.last` deploys as
+`otto-<project>-first-last`.
 
 Do **not** read that prefix as telling you whether the project declares
 use-cases: it says nothing about that. The per-project path takes its parent from

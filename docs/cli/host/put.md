@@ -29,7 +29,15 @@ otto host <HOST_ID> get SRC... DEST
 destination directory.  For `put`, sources are local paths; for `get`, sources
 are remote paths.  The remote side of each — `get`'s sources and `put`'s
 destination — completes against the host itself
-([Remote path completion](../shell-completion.md#remote-path-completion)).
+([Remote path completion](../shell-completion.md#remote-path-completion)),
+and it is never checked against your own machine's filesystem:
+`put --user root app.conf /root/` is attempted even where your local `/root`
+is unreadable.
+The remote side is a literal path on every transfer protocol: a space or a
+shell metacharacter (`;`, `$`, `*`) is part of the name, and the host's shell
+does not expand globs, `$VAR` or `{a,b}` in it. Quote such a path for your own
+shell (`get "/tmp/a b.txt" ./out`); otto quotes it for the host's. Over scp, a
+leading `~` or `~user` still names that home directory (`get '~/core' ./out`).
 
 Without `-r`, create `DEST` before the transfer: do not rely on it being
 created. What a transfer to a missing `DEST` does depends on the protocol. Over
@@ -37,6 +45,15 @@ ftp, sftp, nc, the shell transfer and an embedded console it fails that file; a
 local host creates the directory, and scp may write a file named like it. `-r`
 creates directories only for directory sources; it is not the remedy for a
 missing `DEST` of a plain file.
+
+Every source lands in `DEST` under its own basename, so two sources that share
+one (`/var/log/a/app.log` and `/var/log/b/app.log`) would overwrite each other.
+Such a batch is refused before anything moves: each colliding source is an
+error naming the others, and the rest are skipped. Transfer same-named files in
+separate calls, each with its own `DEST`. The check covers plain files only:
+with `-r`, two directory sources that share a name (`a/conf` and `b/conf`) are
+merged into one `DEST/conf`, where a file present in both trees overwrites the
+other.
 
 | Option | Default | Description |
 | ------ | ------- | ----------- |

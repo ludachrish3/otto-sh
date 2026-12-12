@@ -112,6 +112,12 @@ it.
 - A `site` or `rack` written as digits is an integer on the host.
 - A key the host's family does not have never matches: `docker_capable` on an
   embedded host, `filesystem` on a unix host.
+- Under `--lab a+b`, a host both labs define is the later lab's copy, so its
+  `source_lab` is `b`: `source_lab = "a"` does not match it, and naming the
+  labs the other way round changes which entries apply.
+- The built-in `local` host never receives a declared entry. Under `--lab a+b`
+  its `source_lab` reads `a`, but an entry only it would match is listed as
+  `no host matches`.
 
 A container host that otto starts is matched too, and it has only four of
 these keys: `id` (`<parent id>.<use_case>.<service>` for a use-case's
@@ -137,8 +143,13 @@ not `os_version = 3.7`. The bare number is a TOML float, which `match`
 compares by equality against the host's `os_version`, never as a version; it
 will not do what a specifier-prefixed string does.
 
-A boolean key takes a bare `true` or `false`. A quoted `"true"` is a regex,
-and it never matches a boolean.
+A boolean key takes a bare `true` or `false`. A boolean matches only a
+boolean: a quoted `"true"` (or `"True"`, or `".*"`) is a regex, and it never
+matches a boolean; a number such as `1` or `0` never equals one either. The
+same holds the other way: `slot = true` never matches a host whose `slot` is
+`1`. This applies to `metadata.` paths too. otto logs a warning when a table
+gives `is_virtual` or `docker_capable` a string or a number, since such an
+entry selects no host.
 
 An entry with no `match` at all — and an entry whose `match` is an empty
 table — applies to every host: there is no clause to fail, so the entry is the

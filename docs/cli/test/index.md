@@ -274,7 +274,17 @@ hand out mirror each test's pytest ID:
   `tests/switch/test_ports.py` gives `switch/test_ports/`.
 - **A test's directory** is inside its module's, under its class if it has
   one. Parametrized names are made filesystem-safe: `test_up[eth0]` becomes
-  `test_up_eth0_`.
+  `test_up_eth0_`. When the id itself holds a character a file name cannot
+  (`[ ] / < > : " | ? * \`), or the name is longer than 128 bytes, the name
+  is shortened if need be and ends in a hash of the full test name, so
+  `test_up[a/b]` becomes `test_up_a_b_-` followed by 8 hex digits. The cases
+  of one parametrized test each get their own directory, however alike their
+  ids look, on a case-sensitive filesystem; on a case-insensitive one (macOS,
+  Windows) ids that differ only in case, such as `test_x[A]` and `test_x[a]`,
+  share one. Two differently named tests can still meet in one directory when
+  a name and an id run together the same way (`test_parse[fast_path]` and
+  `test_parse_fast[path]` both give `test_parse_fast_path_`;
+  [#1720](https://github.com/ludachrish3/otto-sh/issues/1720)).
 - **With more than one project configured** (each with a test directory), each
   project's directories go under a directory named after the project,
   `<run dir>/<project>/test_router/...`, whichever projects the names turn out to
@@ -285,6 +295,13 @@ hand out mirror each test's pytest ID:
   `--results PATH` gets `_<project>` appended to its stem (`--results
   custom.xml` becomes `custom_alpha.xml`, `custom_beta.xml`, ... for projects
   `alpha` and `beta`). A project with no selected test leaves no file.
+  `PATH` names a file: a directory, or a path whose directory cannot be
+  written, is a usage error (exit 2) before any test runs or any
+  `--overwrite-cov-dir` destination is cleared, under `-n` too. Each file the
+  run writes is checked, so in a multi-project run that is every
+  `PATH_<project>`, not `PATH`. A library caller gets the same refusal as a
+  `ResultsPathError` (see [Preflight](../../extend/python-library.md#preflight)).
+  A missing directory is fine; the run creates it.
 - **Directories are created when a test first asks for them,** like pytest's
   `tmp_path`. A test that never names `module_dir` or `test_dir` leaves
   nothing behind.
@@ -292,8 +309,10 @@ hand out mirror each test's pytest ID:
 ### Repeating a test
 
 `--iterations` repeats each test N times inside a single setup/teardown cycle;
-`--duration` repeats for N seconds in the same cycle. Given both, testing stops
-at whichever limit is reached first. `--threshold` sets the minimum per-test
+`--duration` repeats for N seconds in the same cycle, counted from the first
+run of the test body, after its setup: a slow setup does not use the duration
+up, and the body always runs at least once. Given both, testing stops at
+whichever limit is reached first. `--threshold` sets the minimum per-test
 pass rate the repeated run must clear:
 
 ```bash
@@ -305,7 +324,9 @@ pass rate is at or above it, 3 when one is below it. Failed iterations still
 show as failures in the report and the JUnit file, but they do not by
 themselves fail the run. Only an iteration that passes counts toward the pass
 rate: one that fails, is skipped or is an expected failure (`xfail`) counts
-against it. The default `--threshold` is 100, so a repeated run with the
+against it. An iteration is one run of the test itself: the blocks of pytest's
+`subtests` fixture are not iterations of their own, and a failed block fails
+the iteration it ran in. The default `--threshold` is 100, so a repeated run with the
 default exits 3 when any iteration of any test does not pass. A run is repeated
 as soon as `--iterations` or `--duration` is given, `--iterations 1` included.
 A repeated run that stops early (`-x`, `--maxfail`) was not completed, so the
@@ -417,7 +438,9 @@ pytest, otto and the plugins otto runs with provide these markers in every
 run:
 
 `@pytest.mark.timeout(seconds)`
-: Fail the test if it runs longer than *seconds*.
+: Fail the test if it runs longer than *seconds*. In a repeated run
+  (`--iterations`, `--duration`) each iteration gets its own *seconds*; the
+  first shares them with setup and the last with teardown.
 
 `@pytest.mark.retry(n)`
 : Re-run a failed test body until it passes, *n* total attempts

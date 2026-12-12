@@ -11,6 +11,7 @@ Tests verify:
   - ``_print_stability_report`` uses percentage-based thresholds
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -35,6 +36,7 @@ def _make_item() -> MagicMock:
     item.name = "test_x[param]"  # a parametrized name: the banner escapes its brackets
     item._request = True  # hasattr check passes, truthy so _initrequest not called
     item.config.getoption.return_value = False  # setupshow=False
+    item.config.pluginmanager.hook = MagicMock(spec=[])  # no pytest-timeout timer to re-arm
     return item
 
 
@@ -120,7 +122,7 @@ class TestRunTestProtocol:
         plugin = OttoPlugin(duration=5)
         item = _make_item()
 
-        # Time sequence: deadline calc uses first two, then loop checks before each call
+        # Time sequence: the deadline is taken after setup, then the loop checks before each call
         # monotonic()=100 for deadline calc -> deadline=105
         # monotonic()=100 -> 100<105 -> call #1
         # monotonic()=102 -> 102<105 -> call #2
@@ -140,6 +142,30 @@ class TestRunTestProtocol:
         assert result is True
         phases = [c.args[1] for c in mock_car.call_args_list]
         # 1 setup + 3 calls + 1 teardown
+        assert phases == ["setup", "call", "call", "call", "teardown"]
+
+    def test_duration_counts_from_the_first_call_not_from_setup(self):
+        """A setup slower than --duration still leaves the body its whole duration (#1672)."""
+        plugin = OttoPlugin(duration=5)
+        item = _make_item()
+        clock = [100.0]
+
+        def slow_setup_then_two_second_calls(item, when, log=True, **kwds):
+            clock[0] += 10.0 if when == "setup" else 2.0
+            return _make_report(when, passed=True)
+
+        with (
+            patch(
+                "otto.suite.plugin.call_and_report", side_effect=slow_setup_then_two_second_calls
+            ) as mock_car,
+            patch("otto.suite.plugin.time") as mock_time,
+        ):
+            mock_time.monotonic = lambda: clock[0]
+            result = plugin.pytest_runtest_protocol(item, nextitem=None)
+
+        assert result is True
+        phases = [c.args[1] for c in mock_car.call_args_list]
+        # setup ends at 110, so the deadline is 115: calls start at 110, 112 and 114
         assert phases == ["setup", "call", "call", "call", "teardown"]
 
     def test_combined_iterations_and_duration_iterations_first(self):
@@ -491,3 +517,216 @@ def test_a_repeated_run_over_two_projects_is_decided_once(
     )
 
     assert result.exit_code == exit_code
+
+
+# ── subtests: one iteration is the test's own call, not each subtest (#1686) ─
+
+_FAILS_EVERY_ITERATION_WITH_PASSING_SUBTESTS = """
+def test_always_fails(subtests):
+    for i in range(3):
+        with subtests.test(i=i):
+            pass
+    assert False, "the test itself fails every iteration"
+"""
+
+_PASSES_WITH_PASSING_SUBTESTS = """
+def test_steady_subtests(subtests):
+    for i in range(3):
+        with subtests.test(i=i):
+            pass
+"""
+
+_ONE_ITERATION_IN_FOUR_HAS_A_FAILING_SUBTEST = """
+CALLS = []
+
+
+def test_flaky_subtest(subtests):
+    CALLS.append(1)
+    for i in range(3):
+        with subtests.test(i=i):
+            assert not (len(CALLS) == 2 and i == 1)
+"""
+
+
+def test_a_repeated_run_with_the_subtests_plugin_disabled_counts_every_iteration(
+    one_project, tmp_path, monkeypatch
+):
+    """``-p no:subtests`` leaves pytest's failed-subtest count unset: each
+    iteration's reset must not look it up unguarded (a ``KeyError`` failed
+    every repeated test, subtests or not)."""
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-p no:playwright -p no:subtests")
+
+    result = _repeated_run(one_project, tmp_path, _ALWAYS_PASSES, threshold=100.0)
+
+    assert " 4/4 " in _stability_counts(result)
+    assert result.exit_code == 0
+
+
+_EVERY_ITERATION_PASSES_ON_ITS_RETRY_AFTER_A_FAILED_SUBTEST = """
+import pytest
+
+CALLS = []
+
+
+@pytest.mark.retry(2)
+def test_retried_subtest(subtests):
+    CALLS.append(1)
+    first_attempt = len(CALLS) % 2 == 1
+    with subtests.test(attempt="first" if first_attempt else "retry"):
+        assert not first_attempt, "the first attempt's subtest fails"
+    assert not first_attempt, "and so does the first attempt"
+"""
+
+
+def test_a_failed_subtest_of_a_retried_attempt_does_not_fail_the_iteration_its_retry_passed(
+    one_project, tmp_path
+):
+    """Each iteration's first attempt fails a subtest and is retried; the retry
+    passes. The iteration is the retry's verdict, as a retried plain test is:
+    the earlier attempt's failed subtest does not fail it (#1686)."""
+    result = _repeated_run(
+        one_project,
+        tmp_path,
+        _EVERY_ITERATION_PASSES_ON_ITS_RETRY_AFTER_A_FAILED_SUBTEST,
+        threshold=100.0,
+    )
+
+    assert " 4/4 " in _stability_counts(result)
+    assert result.stability_unstable is False
+
+
+def _stability_counts(result) -> str:
+    """Return the stability report's text."""
+    return (result.output_dir / "stability_report.txt").read_text()
+
+
+@pytest.mark.parametrize(
+    ("source", "threshold", "counts", "exit_code", "unstable"),
+    [
+        (_FAILS_EVERY_ITERATION_WITH_PASSING_SUBTESTS, 70.0, "0/4", 3, True),
+        (_PASSES_WITH_PASSING_SUBTESTS, 100.0, "4/4", 0, False),
+        # the failing subtest fails its iteration, and only its iteration
+        (_ONE_ITERATION_IN_FOUR_HAS_A_FAILING_SUBTEST, 50.0, "3/4", 0, False),
+        (_ONE_ITERATION_IN_FOUR_HAS_A_FAILING_SUBTEST, 95.0, "3/4", 3, True),
+    ],
+    ids=[
+        "fails-every-iteration",
+        "passes-every-iteration",
+        "one-failing-subtest-above-threshold",
+        "one-failing-subtest-below-threshold",
+    ],
+)
+def test_a_repeated_run_counts_one_iteration_per_call_whatever_its_subtests(
+    one_project, tmp_path, source, threshold, counts, exit_code, unstable
+):
+    """A subtest's report is not an iteration: it only fails the iteration it ran in."""
+    result = _repeated_run(one_project, tmp_path, source, threshold=threshold)
+
+    assert f" {counts} " in _stability_counts(result)
+    assert result.exit_code == exit_code
+    assert result.stability_unstable is unstable
+
+
+def test_a_failed_subtest_fails_only_its_own_iteration_in_the_session_summary(
+    one_project, tmp_path, capfd
+):
+    """pytest's subtests plugin keeps a per-item count of failed subtests and
+    fails every later call of that item, so without a reset each iteration
+    after the failing one read as failed too ("4 failed, 1 passed"). The
+    failing iteration is its subtest and its call: 2 failed, 3 passed."""
+    _repeated_run(
+        one_project, tmp_path, _ONE_ITERATION_IN_FOUR_HAS_A_FAILING_SUBTEST, threshold=50.0
+    )
+    assert "2 failed, 3 passed" in capfd.readouterr().out
+
+
+# ── a timeout marker bounds each iteration, not all of them together (#1674) ─
+
+
+def _timer_events(item: MagicMock) -> list[str]:
+    """Record pytest-timeout's cancel/set hooks and each call, in the order they run."""
+    events: list[str] = []
+    hook = MagicMock()
+    hook.pytest_timeout_cancel_timer.side_effect = lambda **_: events.append("cancel")
+    hook.pytest_timeout_set_timer.side_effect = lambda **_: events.append("set")
+    item.config.pluginmanager.hook = hook
+    return events
+
+
+def _run_iterations(item: MagicMock, settings: object, iterations: int = 3) -> list[str]:
+    """Run *iterations* through the repeat loop with *settings* as the item's timeout."""
+    events = _timer_events(item)
+
+    def _call(item, when, log=True, **kwds):
+        if when == "call":
+            events.append("call")
+        return _make_report(when)
+
+    with (
+        patch("otto.suite.plugin.call_and_report", side_effect=_call),
+        patch("otto.suite._retry._timeout_settings", return_value=settings),
+    ):
+        OttoPlugin(iterations=iterations).pytest_runtest_protocol(item, nextitem=None)
+    return events
+
+
+def test_each_iteration_after_the_first_restarts_the_timeout():
+    """The protocol-scoped timer is cancelled and set again before iterations 2..N;
+    iteration 1 keeps the timer pytest-timeout armed around setup."""
+    events = _run_iterations(_make_item(), SimpleNamespace(timeout=5.0, func_only=False))
+
+    assert events == ["call", "cancel", "set", "call", "cancel", "set", "call"]
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        SimpleNamespace(timeout=5.0, func_only=True),  # armed around each call already
+        SimpleNamespace(timeout=0.0, func_only=False),  # no budget
+        None,  # pytest-timeout is loaded but not active for the item
+    ],
+    ids=["func-only", "no-budget", "no-settings"],
+)
+def test_an_iteration_restarts_no_timer_it_does_not_own(settings):
+    """``func_only``, a zero budget or no settings: nothing to restart."""
+    assert _run_iterations(_make_item(), settings) == ["call", "call", "call"]
+
+
+def test_no_timer_is_restarted_when_pytest_timeout_is_not_loaded():
+    """No ``pytest_timeout_*`` hooks: the loop runs, restarting nothing."""
+    item = _make_item()  # its hook relay has no pytest-timeout hooks
+    with (
+        patch("otto.suite.plugin.call_and_report", side_effect=_call_and_report_side_effect),
+        patch("otto.suite._retry._timeout_settings") as settings,
+    ):
+        OttoPlugin(iterations=3).pytest_runtest_protocol(item, nextitem=None)
+    settings.assert_not_called()
+
+
+_TWO_ITERATIONS_IN_A_ROW_HANG = """
+import time
+
+import pytest
+
+CALLS = []
+
+
+@pytest.mark.timeout(1)
+def test_hangs_twice():
+    CALLS.append(1)
+    if len(CALLS) in (2, 3):
+        time.sleep(120)
+"""
+
+
+@pytest.mark.serial_timing  # iteration 1 shares its 1 s budget with setup: load can overrun it
+def test_an_iteration_after_one_that_timed_out_is_bounded_too(one_project, tmp_path):
+    """Iteration 2 times out and iteration 3 hangs as well: the timer that fired
+    is armed again, so each hang ends at its own budget and iteration 4 runs."""
+    import time
+
+    started = time.monotonic()
+    result = _repeated_run(one_project, tmp_path, _TWO_ITERATIONS_IN_A_ROW_HANG, threshold=50.0)
+
+    assert time.monotonic() - started < 60  # an unbounded hang sleeps 120 s
+    assert " 2/4 " in _stability_counts(result)

@@ -2162,9 +2162,10 @@ async def test_real_capture_with_sources_absent(tmp_path):
 async def test_duplicate_capture_across_sources_registers_one_run(tmp_path):
     """The same capture in a cov dir AND the manual store folds in once.
 
-    Dedupe key: (tier, base_commit, board, product, captured_at). The manual-store copy
-    (validity-aware anchor chain) wins because its run key is pre-seeded
-    into the dedupe set before the cov-dir captures fold.
+    Dedupe key: (tier, board, product, base_commit, captured_at, content
+    digest). The manual-store copy (validity-aware anchor chain) wins
+    because its run key is pre-seeded into the dedupe set before the cov-dir
+    captures fold.
     """
     from otto.coverage.capture.gitio import blob_sha, head_commit
     from otto.coverage.capture.model import Capture, CaptureFileCov
@@ -2276,6 +2277,43 @@ async def test_two_hosts_sharing_a_product_name_are_two_runs(tmp_path):
     is two runs."""
     runs = await _runs_for_captures(tmp_path, [("h1", "app"), ("h2", "app")])
     assert [(r.host, r.product) for r in runs] == [("h1", "app"), ("h2", "app")]
+
+
+@pytest.mark.asyncio
+async def test_two_runs_captured_in_the_same_second_both_fold(tmp_path):
+    """Two run dirs' captures of one host's product, in the same second but with
+    different hits (two parallel CI shards), are two captures: ``captured_at``
+    has one-second resolution, so it cannot tell them apart alone (#1687)."""
+    project = _init_git_repo(tmp_path)  # f.c: "int a;\nint b;\nint c;\n"
+    head = head_commit(project)
+    captures: list[CaptureInput] = []
+    for shard, line in (("run1", 1), ("run2", 2)):
+        cap = Capture(
+            tier="system",
+            product="prog",
+            base_commit=head,
+            captured_at="2026-12-06T00:11:22Z",
+            board="h1",
+            files={"f.c": CaptureFileCov(lines={line: 1})},
+        )
+        path = tmp_path / shard / "cov" / "h1" / "prog" / "capture.json"
+        cap.save(path)
+        captures.append(CaptureInput(path=path, run_dir=tmp_path / shard))
+
+    reporter = CoverageReporter(
+        project,
+        tmp_path / "report",
+        collection=CollectionInputs(
+            project_root=project,
+            tier_configs=load_tiers(_BASE_COMMIT_GUARD_COV, root=project),
+            captures=captures,
+        ),
+    )
+    store = await reporter.run()
+
+    assert [r.run_dir for r in store.runs] == [str(tmp_path / "run1"), str(tmp_path / "run2")]
+    (fr,) = [f for f in store.files() if f.path.name == "f.c"]
+    assert {ln: rec.hits.for_tier("system") for ln, rec in fr.lines.items()} == {1: 1, 2: 1}
 
 
 @pytest.mark.asyncio

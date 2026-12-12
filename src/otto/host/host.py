@@ -597,6 +597,37 @@ def refuse_declined_fact(result: "Result", *, asked: str) -> None:
     raise CommandNotRunError(asked, host=str(getattr(result, "host_name", "")))
 
 
+def refuse_unanswered_fact(result: "CommandResult", *, host: str, asked: str) -> None:
+    """Raise instead of reading a device fact from a command that never answered.
+
+    The live twin of :func:`refuse_declined_fact`, for the same verbs whose
+    return type cannot carry a status (``exists() -> bool``,
+    ``ls() -> list[str]``, ``glob() -> list[str]``). A command that timed out,
+    or whose session died mid-command, did not run to its end
+    (``otto.host.exit_status.ran_to_its_end``): its non-ok status is otto's
+    report, not the device's, so ``False`` or ``[]`` read from it would be a
+    fabricated absence. A command that ran and failed (``test -e`` exiting 1,
+    ``ls`` of a missing path) IS a measurement and passes through.
+
+    Args:
+        result: the command result the verb just obtained.
+        host: the host's id, for the message.
+        asked: the question in the caller's vocabulary (``"exists('/etc/hosts')"``).
+
+    Raises:
+        ~otto.host.errors.HostUnreachableError: *result* carries no answer.
+    """
+    from .exit_status import ran_to_its_end  # an unanswered command only: off the startup graph
+
+    if ran_to_its_end(result):
+        return
+    from .errors import HostUnreachableError  # a refusal only: off the startup graph
+
+    why = "timed out" if result.timed_out else "gave no exit status"
+    detail = f": {result.output}" if result.output else ""
+    raise HostUnreachableError(f"host {host!r}: {asked} got no answer, the command {why}{detail}")
+
+
 def refuse_declined_match(
     pattern: "str | re.Pattern[str]",
     host: str,
@@ -2244,7 +2275,9 @@ class BaseHost(ABC):
         ``--mode 789`` is the caller's own input and costs nothing to catch, so
         a dry run should catch it. Backend capability is **not** checked — that
         belongs to the real transfer, which is where the backend is actually
-        selected and used.
+        selected and used. A ``GET``/``PUT`` whose sources share a basename is
+        refused as the real transfer refuses it
+        (``refuse_basename_collisions``).
 
         **This banner is deliberately NOT folded with the host's standing mode,
         unlike ``_dry_run_result``'s line.** The exemption is a decision, not an
@@ -2271,6 +2304,15 @@ class BaseHost(ABC):
                 value={src: Result(status=Status.Error, msg=mode_check.msg) for src in files},
                 msg=mode_check.msg,
             )
+        if action in ("GET", "PUT"):
+            # The real transfer refuses sources that share a basename before
+            # any byte moves (#1670); a preview of that batch must not succeed.
+            from .transfer.base import refuse_basename_collisions
+
+            refused = refuse_basename_collisions(files)
+            if refused is not None:
+                self._log_command(f"[DRY RUN] {action}: {refused.msg}")
+                return refused
         suffix = f" (mode 0o{mode_check.value:o})" if mode_check.value is not None else ""
         file_names = ", ".join(str(f) for f in files)
         self._log_command(f"[DRY RUN] {action}: {file_names} -> {dest}{suffix}")

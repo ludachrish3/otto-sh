@@ -116,6 +116,18 @@ def test_relative_clang_names_resolve_from_the_capture_source_base(tmp_path):
     assert set(got) == {Path("build/src/core/add.c"), Path("build/src/core/add.h")}
 
 
+def test_clang_name_with_inner_dotdot_stays_in_the_project(tmp_path):
+    # src/core/add.c's `#include "../b.h"`, notes away from the sources (#1667)
+    root = _project(tmp_path)
+    (root / "src/b.h").write_text("x\n")
+    gcno = root / "build/add.c.gcno"
+    gcno.parent.mkdir(parents=True)
+    gcno.write_bytes(clang_gcno("src/core/add.c", ["src/core/../b.h"]))
+    got = gcno_named_sources(gcno, root, SourceResolver(root))
+    assert got.project == [Path("src/core/add.c"), Path("src/b.h")]
+    assert got.external == []
+
+
 @pytest.mark.skipif(shutil.which("clang") is None, reason="clang not installed")
 def test_real_clang_nested_cwd_names_resolve(tmp_path):
     # compile from build/, so clang records ../src/... names relative to it

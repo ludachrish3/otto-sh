@@ -201,6 +201,67 @@ def test_fixed_facts_match(match, attrs, expected):
     assert host_matches(match, _host(**attrs)) is expected
 
 
+@pytest.mark.parametrize(
+    ("match", "attrs"),
+    [
+        # #1665: a quoted string is a regex, and it never matches a boolean,
+        # however it is cased ("True" is what str(True) prints).
+        ({"is_virtual": "True"}, {"is_virtual": True}),
+        ({"is_virtual": "true"}, {"is_virtual": True}),
+        ({"docker_capable": "F.*"}, {"docker_capable": False}),
+        ({"metadata.flag": ".*"}, {"metadata": {"flag": True}}),
+        # nor is a version specifier ever compared against one
+        ({"is_virtual": ">=1"}, {"is_virtual": True}),
+        # a number never equals a boolean, and a boolean never equals a
+        # number, though Python's True == 1
+        ({"is_virtual": 1}, {"is_virtual": True}),
+        ({"is_virtual": 0}, {"is_virtual": False}),
+        ({"slot": True}, {"slot": 1}),
+        ({"slot": False}, {"slot": 0}),
+        ({"slot": [True, 7]}, {"slot": 1}),
+    ],
+)
+def test_booleans_and_numbers_never_cross_match(match, attrs):
+    validate_match_table(match)
+    assert host_matches(match, _host(**attrs)) is False
+
+
+@pytest.mark.parametrize("leaf", ["True", "true", ".*", 1, 0, 1.0, [True, "yes"]])
+def test_a_boolean_key_given_a_string_or_number_warns(caplog, monkeypatch, leaf):
+    """#1665: such a table selects nothing, so it is named at parse, not left silent."""
+    monkeypatch.setattr(declared_mod, "_warned_boolean_leaves", set())
+    with caplog.at_level(logging.WARNING, logger="otto.declared"):
+        validate_match_table({"docker_capable": leaf})
+    assert "match key 'docker_capable'" in caplog.text
+    assert "docker_capable = true" in caplog.text
+
+
+def test_a_boolean_key_warns_once_per_value(caplog, monkeypatch):
+    monkeypatch.setattr(declared_mod, "_warned_boolean_leaves", set())
+    with caplog.at_level(logging.WARNING, logger="otto.declared"):
+        validate_match_table({"is_virtual": "True"})
+        validate_match_table({"is_virtual": "True"})
+    assert caplog.text.count("match key 'is_virtual'") == 1
+
+
+@pytest.mark.parametrize(
+    "match",
+    [{"is_virtual": True}, {"docker_capable": [False]}, {"slot": 1}, {"metadata.flag": "x"}],
+)
+def test_a_boolean_key_given_a_boolean_or_another_key_does_not_warn(caplog, monkeypatch, match):
+    monkeypatch.setattr(declared_mod, "_warned_boolean_leaves", set())
+    with caplog.at_level(logging.WARNING, logger="otto.declared"):
+        validate_match_table(match)
+    assert "never matches the boolean" not in caplog.text
+
+
+def test_numbers_still_compare_across_int_and_float():
+    """Only booleans are kept apart: 3 and 3.0 are the same number."""
+    assert host_matches({"slot": 3.0}, _host(slot=3))
+    # a regex still reads an integer's digits
+    assert host_matches({"rack": "1"}, _host(rack=1))
+
+
 def test_object_keys_read_the_registered_name():
     """``filesystem`` and ``loader`` are host objects; a table names them as a lab file does."""
     host = _host(filesystem=SimpleNamespace(type_name="littlefs"), loader=None)

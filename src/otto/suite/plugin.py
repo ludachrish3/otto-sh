@@ -93,9 +93,10 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 import pytest_asyncio
 from _pytest.runner import call_and_report, show_test_item
+from _pytest.subtests import SubtestReport, failed_subtests_key
 from typing_extensions import override
 
-from otto.suite._retry import report_retries, retry_hookwrapper
+from otto.suite._retry import forget_failed_subtests, report_retries, retry_hookwrapper
 from otto.suite.loops import RUNNER_FIXTURE, runner_for, runner_label, sweep_runner_loop
 from otto.suite.pytest_plugin import (
     iteration_dir,
@@ -513,6 +514,8 @@ class OttoPlugin:
         self._monitor_output = monitor_output
         self._monitor_hosts = monitor_hosts
         self._seed: int | None = None
+        self._pytest_config: pytest.Config | None = None
+        """The session's config, set at configure: its stash holds pytest's failed-subtest count."""
         self.session_monitor_collector: "MetricCollector | None" = None
         """The session-wide collector under ``otto test --monitor``; ``None`` otherwise.
 
@@ -565,6 +568,7 @@ class OttoPlugin:
         """
         config.option.asyncio_mode = "auto"
         config.stash[otto_plugin_key] = self
+        self._pytest_config = config
         # pytest-randomly resolves its seed in ITS pytest_configure (a drawn
         # int, `--randomly-seed=N`, or `last`) and writes the int back onto
         # config.option. This hook runs after it — plugins passed to
@@ -1135,6 +1139,33 @@ class OttoPlugin:
         path.mkdir(parents=True, exist_ok=True)
         cast("Any", item).funcargs["test_dir"] = path
 
+    @staticmethod
+    def _rearm_timeout(item: pytest.Item) -> None:
+        """Give the iteration about to run a fresh pytest-timeout budget.
+
+        pytest-timeout arms its timer (its default, ``func_only`` off) in a
+        ``pytest_runtest_protocol`` wrapper around this hook, once per item:
+        one budget for setup, every iteration and teardown together, and
+        never re-armed once it has fired. Each iteration after the first
+        restarts it, so ``@pytest.mark.timeout(N)`` bounds each iteration as
+        it bounds a plain run (the first shares its budget with setup, the
+        last with teardown). A ``func_only`` timer is armed around each call
+        already, and an item with no timeout has nothing to restart.
+        """
+        hook = item.config.pluginmanager.hook
+        set_timer = getattr(hook, "pytest_timeout_set_timer", None)
+        cancel_timer = getattr(hook, "pytest_timeout_cancel_timer", None)
+        if set_timer is None or cancel_timer is None:
+            return  # pytest-timeout is not loaded
+        # The same reading a retried attempt's budget comes from.
+        from ._retry import _timeout_settings
+
+        settings = _timeout_settings(item)
+        if settings is None or not settings.timeout or settings.timeout <= 0 or settings.func_only:
+            return
+        cancel_timer(item=item)
+        set_timer(item=item, settings=settings)
+
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_protocol(
         self, item: pytest.Item, nextitem: pytest.Item | None
@@ -1168,7 +1199,6 @@ class OttoPlugin:
             return None
 
         max_iters = self._iterations if self._iterations > 0 else float("inf")
-        deadline = (time.monotonic() + self._duration) if self._duration > 0 else float("inf")
 
         # _request, _initrequest, funcargs live on pytest.Function (private
         # API not surfaced on pytest.Item). Duck-type via hasattr and route
@@ -1196,6 +1226,10 @@ class OttoPlugin:
         # ── Call (repeated) ───────────────────────────────────────────
         from rich.markup import escape
 
+        # --duration counts from the first call, after setup: a setup (a
+        # fixture, an `ensure` converge, a deploy) slower than the duration
+        # must not use it up and leave the body never run.
+        deadline = (time.monotonic() + self._duration) if self._duration > 0 else float("inf")
         iteration = 0
         is_stability = self._iterations > 1 or self._duration > 0
         while iteration < max_iters and time.monotonic() < deadline:
@@ -1206,6 +1240,8 @@ class OttoPlugin:
                 )
             if iteration > 0:  # iteration 1's dir came from the fixture at setup
                 self._advance_test_dir(item, iteration + 1)
+                self._rearm_timeout(item)
+            self._forget_failed_subtests(item)
             call_and_report(item, "call", log=True)
             iteration += 1
 
@@ -1280,16 +1316,51 @@ class OttoPlugin:
             outcome = "error"
         return (outcome, "", outcome.upper())
 
+    @staticmethod
+    def _forget_failed_subtests(item: pytest.Item) -> None:
+        """Clear pytest's count of *item*'s failed subtests before an iteration's call.
+
+        pytest marks a passing test failed when it "contains failed subtests",
+        from a count it keeps per node id for the whole session. In a repeated
+        run that count carries over, so one iteration's failed subtest would
+        fail every later iteration in the terminal summary and the JUnit
+        file. Clearing it keeps the verdict to the iteration it ran in; a
+        retried attempt clears it the same way.
+        """
+        forget_failed_subtests(item)
+
+    @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
-        """In stability mode, accumulate per-test pass/fail counts."""
+        """In stability mode, accumulate per-test pass/fail counts.
+
+        One iteration is one report of the test's own call. pytest's
+        ``subtests`` fixture adds a ``_pytest.subtests.SubtestReport``
+        per ``subtests.test()`` block under the same node id: those are not
+        iterations, but a failed one fails the iteration it ran in, as it
+        fails a plain run.
+
+        ``tryfirst``, like pytest's own ``Session`` tally, so both see the
+        call report's outcome before pytest's subtests plugin turns a
+        passing test with failed subtests into a failed one (it does that
+        while the terminal reporter asks for the report's status).
+        """
         if self._stability_collector is None:
             return
         if report.when != "call":
             return
-        self._stability_collector.record(report.nodeid, passed=report.passed)
-        # Counted as pytest's own tally counts a failure (Session.pytest_runtest_logreport).
+        # Counted as pytest's own tally counts a failure (Session.pytest_runtest_logreport),
+        # failed subtests included.
         if report.failed and not hasattr(report, "wasxfail"):
             self._iteration_failures += 1
+        if isinstance(report, SubtestReport):
+            return
+        # pytest's own count of this call's failed subtests: cleared before
+        # each iteration and each retried attempt (forget_failed_subtests),
+        # and absent when its subtests plugin is disabled.
+        config = self._pytest_config
+        failed_subtests = config.stash.get(failed_subtests_key, None) if config else None
+        subtest_failed = bool(failed_subtests and failed_subtests.get(report.nodeid, 0))
+        self._stability_collector.record(report.nodeid, passed=report.passed and not subtest_failed)
 
     @pytest.hookimpl(tryfirst=True, hookwrapper=True)
     def pytest_runtest_makereport(

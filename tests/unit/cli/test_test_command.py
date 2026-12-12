@@ -559,6 +559,69 @@ def test_a_dry_run_refuses_a_full_destination_like_a_run(
     assert (held / "keep.txt").exists()
 
 
+@pytest.mark.parametrize("dry", [False, True], ids=["run", "dry-run"])
+def test_a_directory_as_results_is_a_usage_error_before_any_test(
+    otto_test_cli, one_project, captured_run, tmp_path, dry
+):
+    """``--results DIR`` exits 2 naming the flag, from the run and the dry run (#1661)."""
+    one_project(files={"tests/test_d.py": "def test_d(): pass\n"})
+    target = tmp_path / "resdir"
+    target.mkdir()
+    argv = ["test", "test_d", "--results", str(target)]
+    result = otto_test_cli(["-n", *argv] if dry else argv)
+    flat = " ".join(result.output.replace("│", " ").split())
+    assert result.exit_code == 2, result.output
+    assert "--results" in flat
+    assert "is a directory" in flat
+    assert captured_run == []  # the preflight refused before run_tests recorded a run
+    assert list(target.iterdir()) == []
+
+
+def test_a_dry_run_refuses_a_directory_at_a_projects_fanned_out_results(
+    otto_test_cli, two_projects, captured_run, tmp_path
+):
+    """Over two projects ``--results out/r.xml`` writes ``r_project_a.xml`` and
+    ``r_project_b.xml``, never ``r.xml``; ``-n`` checks the files the run would
+    write, so a directory at one of them is refused there too (#1661)."""
+    test = {"tests/test_d.py": "def test_d(): pass\n"}
+    two_projects(a=test, b=test)
+    (tmp_path / "out" / "r_project_b.xml").mkdir(parents=True)
+    results = str(tmp_path / "out" / "r.xml")
+    result = otto_test_cli(["-n", "test", "--all", "--results", results])
+    flat = " ".join(result.output.replace("│", " ").split())
+    assert result.exit_code == 2, result.output
+    assert "r_project_b.xml is a directory" in flat
+    assert captured_run == []
+
+
+def test_a_directory_at_the_unsuffixed_results_is_no_refusal_over_two_projects(
+    otto_test_cli, two_projects, tmp_path
+):
+    """A multi-project run never writes ``PATH`` itself, so a directory there
+    is none of its business (#1661); test_run_api covers the run itself."""
+    test = {"tests/test_d.py": "def test_d(): pass\n"}
+    two_projects(a=test, b=test)
+    (tmp_path / "out" / "r.xml").mkdir(parents=True)
+    results = str(tmp_path / "out" / "r.xml")
+    result = otto_test_cli(["-n", "test", "--all", "--results", results])
+    assert result.exit_code == 0, result.output
+
+
+def test_only_the_results_refusal_becomes_a_usage_error(otto_test_cli, one_project, monkeypatch):
+    """Another field refusal raised during the run (a reused cov dir's
+    CoverageInputError) is the run's own error, not exit 2 "Invalid value"."""
+    from otto.coverage.errors import CoverageInputError
+
+    def fake(names, **kw):
+        raise CoverageInputError("cov dir holds another run's capture", field="cov_dirs")
+
+    monkeypatch.setattr("otto.suite.run.run_tests", fake)
+    one_project(files={"tests/test_d.py": "def test_d(): pass\n"})
+    result = otto_test_cli(["test", "test_d"])
+    assert result.exit_code != 2, result.output
+    assert "Invalid value" not in result.output
+
+
 def test_a_dry_run_writes_no_results_or_monitor_file(otto_test_cli, one_project, tmp_path):
     one_project(files={"tests/test_d.py": "def test_d(): pass\n"})
     results = tmp_path / "out" / "junit.xml"
