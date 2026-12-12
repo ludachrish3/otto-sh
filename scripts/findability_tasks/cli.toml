@@ -56,6 +56,12 @@ answers = ["cli/reservation/index"]
 source = "a task from the reader checks of #1429's lead lines"
 
 [[task]]
+id = "release-all-reservations"
+ask = "I'm finished with the lab for today. How do I give back every reservation I'm holding in one go?"
+answers = ["cli/reservation/release"]
+source = "#1989"
+
+[[task]]
 id = "daemon-coverage-missing"
 ask = "My coverage report has no lines from a daemon that runs for the whole test session."
 answers = ["cli/cov/long-running"]

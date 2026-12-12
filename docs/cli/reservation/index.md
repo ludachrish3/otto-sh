@@ -2,9 +2,10 @@
 
 *Reference.*
 
-The gate that stops a command touching lab hardware you do not hold. otto only
-reads who holds what from your team's own scheduler; to connect that scheduler,
-see {doc}`../../extend/reservation-backends`. The rules and walkthroughs for
+The gate that stops a command touching lab hardware you do not hold. otto
+reads who holds what from your team's own scheduler, and can give back what you
+hold ({doc}`release`); to connect that scheduler, see
+{doc}`../../extend/reservation-backends`. The rules and walkthroughs for
 `otto reservation` are under `otto reservation` in {doc}`../topics`.
 
 Otto runs commands against real lab hardware.  If two people kick off
@@ -14,9 +15,10 @@ start commands which touch hardware the current user does not hold —
 pulling the "who has what reserved" answer from whatever scheduler your
 team already uses (Jira, a homegrown booking tool, a shared JSON file).
 
-Otto is strictly a consumer of reservation data.  It never creates,
-edits, or releases a reservation — the external scheduler remains
-authoritative.
+The external scheduler remains authoritative.  Otto never creates or edits
+a reservation; it can release yours — every one with
+`otto reservation release --all` — when the configured backend supports it
+({doc}`release`).
 
 ```{note}
 Wiring up reservations is a one-time, team-level decision. See the
@@ -33,11 +35,12 @@ See {doc}`../../architecture/subsystems/reservations` for what makes
 
 ## Synopsis
 
-Inspect and verify lab reservations.
+Inspect, verify and release lab reservations.
 
 ```text
 otto reservation whoami
 otto reservation check
+otto reservation release (--all | --resource ID ...)
 ```
 
 ## Subcommands
@@ -46,6 +49,7 @@ otto reservation check
 | ---------- | ----------- |
 | `whoami` | Show the resolved reservation identity and backend |
 | `check` | Verify the current reservation for the loaded lab |
+| `release` | Release your reservations: all of them, named ones, or a lab's |
 
 ## What gets checked, and where
 
@@ -62,7 +66,7 @@ The gate runs at the top of every live-lab subcommand:
 | `otto cov get`, `cov clean`| yes    | They read and reset counters on lab hosts.         |
 | `otto monitor ...`         | yes    | Only in live collection mode; file replay is free. |
 | `otto cov report ...`      | no     | Offline; never touches hardware.                   |
-| `otto reservation ...`     | no     | The whoami/check helpers only *report* on state.   |
+| `otto reservation ...`     | no     | They report on, or release, bookings; no host.     |
 
 The commands that contact no host are exempt, and only those: `otto docker
 use-cases` (it lists configuration), `otto cov report`, `check-stamp` and the
@@ -184,7 +188,7 @@ service, a database — writes a backend that reads it: two read-only
 methods, registered from an `init` module, selected by name in
 `[reservations]`. {doc}`../../extend/reservation-backends` has the
 contract, the conformance helper that proves a backend against it, and the
-optional holder-lookup and username-completion capabilities. The bed case study
+optional holder-lookup, username-completion and release capabilities. The bed case study
 walks through one ({doc}`../../developing/bed-case-study/reservations`).
 
 Already have a backend written against otto 0.10? The contract changed in
@@ -202,8 +206,8 @@ mention `-R` (see {doc}`skipping`).
 Passing `-R` / `--skip-reservation-check` goes further: otto does **not construct
 the backend at all**, so a scheduler that fails or even hangs in its
 constructor can never block lab access. (The introspection subcommands
-`otto reservation whoami` / `check` still build the backend on demand when you
-ask them to.)
+`otto reservation whoami`, `check` and `release` still build the backend on
+demand when you ask them to.)
 
 All other failures (the user genuinely doesn't hold the resource) exit via the
 normal `MissingReservationError` path, which does not mention `-R`.
@@ -245,4 +249,5 @@ Check passes locally but fails in CI
 
 whoami
 check
+release
 ```
