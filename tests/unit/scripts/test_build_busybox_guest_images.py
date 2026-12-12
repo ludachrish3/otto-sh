@@ -702,3 +702,64 @@ def test_main_rebuilds_and_announces_only_what_the_stamps_say_changed(tmp_path, 
     (dest / "initramfs-1.31.0.cpio.gz").unlink()
     assert run() == ["1.31.0"]
     assert (dest / "initramfs-1.31.0.cpio.gz").read_bytes() == built["1.31.0"]
+
+
+# --- KVM for the BusyBox guests (#1729) --------------------------------------
+
+
+def test_the_launcher_asks_for_kvm_first_and_falls_back_to_tcg():
+    """One launcher for every lab: KVM where test1 has /dev/kvm, TCG elsewhere.
+
+    The ORDER is the fallback: QEMU tries each ``-accel`` in turn, so
+    ``-accel tcg -accel kvm`` would never reach KVM, and a launcher with
+    ``-accel kvm`` alone would not start on a lab without nested virtualization.
+    """
+    body = _busybox_provisioner_text()
+    assert body.count("-accel kvm") == 1
+    assert body.count("-accel tcg") == 1
+    # The wrapper template doubles its backslashes (a Ruby heredoc around a shell one).
+    assert re.search(
+        r"exec qemu-system-x86_64 \\\\\n\s*-accel kvm -accel tcg \\\\\n\s*-m 96 ", body
+    ), "the -accel pair must sit on the launcher's qemu line"
+
+
+def test_the_provisioner_restarts_a_guest_whose_launcher_or_unit_changed():
+    """A running guest keeps its old command line until restarted, so the -accel
+    pair reaches it only through a restart; an unchanged guest is not bounced.
+
+    The pending restarts live in a FILE, cleared only after the restart loop:
+    a run interrupted between the rewrite and the restart leaves them for the
+    next run, whose own compare finds nothing changed.
+    """
+    body = _busybox_provisioner_text()
+    assert 'PENDING="$BED/restart-pending"' in body
+    assert body.count('echo "${ver}" >> "$PENDING"') == 2
+    assert 'cmp -s "${wrapper}.new" "${wrapper}"' in body
+    assert 'cmp -s "${unit}.new" "${unit}"' in body
+    # vagrant joining the kvm group reaches a unit only at its next start.
+    assert re.search(r'usermod -aG kvm vagrant\n\s*echo all >> "\$PENDING"', body)
+    assert 'grep -qx -e "${entry}" -e all "$PENDING"' in body
+    restart_loop = body.index('grep -qx -e "${entry}" -e all "$PENDING"')
+    assert body.index('rm -f "$PENDING"') > restart_loop, "pending restarts cleared before they ran"
+
+
+def _define_block(text: str, opener: str) -> str:
+    """The text of one ``config.vm.define`` block, from *opener* to its closing ``end``."""
+    start = text.index(opener)
+    return text[start : text.index("\n    end\n", start)]
+
+
+def test_nested_virtualization_is_opt_in_and_test1_only():
+    """VirtualBox's nested SVM crashed the zephyr VM (VERR_SVM_UNKNOWN_EXIT, its
+    ``-cpu max`` chaos guest under KVM), so the knob is test1's alone and off
+    unless asked for: every ``--nested-hw-virt`` sits inside test1's branch of
+    the test-VM define, behind ``OTTO_TEST1_NESTED_VIRT``."""
+    text = (CHECKOUT_ROOT / "Vagrantfile").read_text()
+    assert text.count("--nested-hw-virt") == 2
+    test_vms = _define_block(text, "config.vm.define name, autostart: false do |node|")
+    branch = test_vms[test_vms.index('if name == "test1"') :]
+    assert branch.count("--nested-hw-virt") == 2
+    assert 'when "1" then vb.customize ["modifyvm", :id, "--nested-hw-virt", "on"]' in branch
+    assert 'when "0" then vb.customize ["modifyvm", :id, "--nested-hw-virt", "off"]' in branch
+    assert 'when "" then nil' in branch
+    assert "nested" not in _define_block(text, 'config.vm.define "zephyr"').lower()

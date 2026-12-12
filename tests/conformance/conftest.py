@@ -49,8 +49,15 @@ from pathlib import Path
 import pytest
 
 from tests.conformance import _entry
+from tests.conformance._busybox_accel import (
+    WORKERINPUT_KEY,
+    BusyBoxAccel,
+    decide_for_session,
+    lock_mode,
+)
 from tests.conformance._cells import resolve_space
 from tests.conformance._console_safety import (
+    BUSYBOX_FAMILY_LOCK,
     SharedCpuLock,
     opens_a_single_client_console,
     serialized_console,
@@ -66,7 +73,7 @@ from tests.conformance._observation import (
 )
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label, draw, log_draw, root_seed
-from tests.conformance._venue import cell_budget, current_venue
+from tests.conformance._venue import BED, cell_budget, current_venue
 
 _CONFORMANCE_ROOT = Path(__file__).parent
 
@@ -407,7 +414,13 @@ def _single_client_console(request: pytest.FixtureRequest, _shared_cpu_family: N
 
 
 def _shared_cpu_lock_of(node) -> "SharedCpuLock | None":
-    """The shared-CPU lock the item *node* takes, by :func:`shared_cpu_lock`; None when none.
+    """The shared-CPU lock the item *node* takes, by :func:`shared_cpu_lock`; None when none."""
+    target = _shared_cpu_target_of(node)
+    return None if target is None else target[0]
+
+
+def _shared_cpu_target_of(node) -> "tuple[SharedCpuLock, str] | None":
+    """The shared-CPU lock the item *node* takes and its cell's element; None when no lock.
 
     The cell under test is a ``resolved_cell`` item's cell, or a netcat
     contract item's (``test_nc_rung_contract.py`` parametrizes its own
@@ -417,7 +430,8 @@ def _shared_cpu_lock_of(node) -> "SharedCpuLock | None":
     """
     resolved = _cell_under_test(node)
     if resolved is not None:
-        return shared_cpu_lock(resolved.kind, resolved.cell.element)
+        lock = shared_cpu_lock(resolved.kind, resolved.cell.element)
+        return None if lock is None else (lock, resolved.cell.element)
     from tests.conformance._nc_rungs import NC_CONTRACT_MODULE, nc_cell_element
 
     callspec = getattr(node, "callspec", None)
@@ -428,7 +442,51 @@ def _shared_cpu_lock_of(node) -> "SharedCpuLock | None":
         return None
     from tests.conformance._bed import nc_bed_cell
 
-    return shared_cpu_lock(nc_bed_cell(element).kind, element)
+    lock = shared_cpu_lock(nc_bed_cell(element).kind, element)
+    return None if lock is None else (lock, element)
+
+
+_ACCEL_KEY = pytest.StashKey[BusyBoxAccel]()
+
+
+def _session_accel(config) -> BusyBoxAccel:
+    """This session's BusyBox KVM decision (``tests/conformance/_busybox_accel.py``), made once.
+
+    A worker takes the controller's, from ``workerinput``; a process without
+    one (``-n0``, or a run where this conftest is not an initial one and so
+    never reached the controller's hooks) decides for itself, once, on first
+    use. Memoised on the config's stash, as the cell draw is.
+    """
+    accel = config.stash.get(_ACCEL_KEY, None)
+    if accel is None:
+        wire = getattr(config, "workerinput", {}).get(WORKERINPUT_KEY)
+        accel = BusyBoxAccel.from_wire(wire) if wire is not None else decide_for_session()
+        config.stash[_ACCEL_KEY] = accel
+    return accel
+
+
+def pytest_report_header(config):
+    """Name the BusyBox lock this run takes, and why, in the run's header.
+
+    Validates ``OTTO_BUSYBOX_CPU_LOCK`` in every venue, so a typo fails a
+    hermetic run too; probes only in the bed venue, and not for
+    ``--collect-only``, which runs no cell.
+    """
+    lock_mode()
+    if current_venue() != BED or config.option.collectonly:
+        return None
+    return f"conformance: BusyBox shared-CPU lock: {_session_accel(config).describe()}"
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node):
+    """Hand the controller's BusyBox KVM decision to each xdist worker, so they agree.
+
+    A ``--collect-only`` run takes no lock at all, so it does not probe for one.
+    """
+    if node.config.option.collectonly:
+        return
+    node.workerinput[WORKERINPUT_KEY] = _session_accel(node.config).to_wire()
 
 
 @pytest.fixture(autouse=True)
@@ -449,17 +507,25 @@ def _shared_cpu_family(request: pytest.FixtureRequest):
     (autouse, function-scoped, spanning the whole window the body can have the
     host open): family members serialize against each other only, and still
     run in parallel with the Zephyr and unix cells they share nothing with.
-    A no-op for every non-family cell. Which lock a cell takes is
+    A no-op for every non-family cell. When ``test1``'s BusyBox guests run on
+    KVM the BusyBox lock narrows to one item per guest
+    (``tests/conformance/_busybox_accel.py``, issue #1729). Which lock a cell takes is
     :func:`~tests.conformance._console_safety.shared_cpu_lock`'s decision,
     for a ``resolved_cell`` item and a netcat contract item alike
     (:func:`_shared_cpu_lock_of`). Held here, by a fixture, so the wait for
     it is outside the item's timed body (``timeout_func_only``).
     """
-    lock = _shared_cpu_lock_of(request.node)
-    if lock is None:
+    target = _shared_cpu_target_of(request.node)
+    if target is None:
         yield
         return
-    with serialized_shared_cpu(lock):
+    lock, element = target
+    # Only the BusyBox lock narrows, so only a BusyBox item asks for the
+    # decision. Under xdist the controller has already made it (its header
+    # and pytest_configure_node); a -n0 session makes it here, on the first
+    # BusyBox item, and never when it draws none.
+    accel = _session_accel(request.config) if lock is BUSYBOX_FAMILY_LOCK else None
+    with serialized_shared_cpu(lock, element=element, accel=accel):
         yield
 
 
