@@ -3,7 +3,8 @@ version = "1.0.0"
 libs = [
     "pylib",
     # Shared, third-party-style module providing the Zephyr 2.7 `zephyr-inline`
-    # frame the `embedded` lab's zephyr27_fat declares (see tests/custom_hosts).
+    # frame the `embedded` lab's zephyr27_fat declares and the `sudo-su-shell`
+    # proxy the `unix` lab's mysql user names (see tests/custom_hosts).
     "../custom_hosts",
 ]
 tests = [

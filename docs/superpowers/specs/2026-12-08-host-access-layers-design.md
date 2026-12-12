@@ -50,6 +50,22 @@ lookup, ftp through its stage, the missing checks, `account()` reused
 rather than restated, the local `~` set apart from `$HOME`'s, and
 containers in part 1's user order, staged, and checked in landing 8.
 
+Revision 17, 2026-12-11, records what building the frame contract found,
+and changes no goal. The work "in its own pull request ahead of the rest of
+landing 2" is two pull requests: the first carries the instrument, the four
+frame contracts (a command's value and the three sinks, a named session,
+each way in, an application shell), the lab's proxy user and the
+proxied-login leg; the second carries the `login` terminal capture and the
+container cells. On its first full bed runs the contract found a second
+leak of the kind #1888 was: a handshake answered late left its answer on
+the line, and a proxied login logged it, READY marker included, about once
+in two runs of the lane (#1984). It is fixed in the first pull request,
+because the contract cannot land red some of the time. Two more of the
+class were found by reading and are filed, not fixed: a traced shell
+(#1986) and the Zephyr shell's rejection tail (#1987). The calls made on
+the way are listed under "Calls I made", not yet approved. No review of
+this revision beyond the pull request's own.
+
 File and line citations are as the code stood on 2026-12-08, just before
 0.22.0, and they drift from there.
 
@@ -2607,6 +2623,51 @@ Revision 16, not yet approved:
   own account database, in part 1's order, ending at the image's own user
   when none is declared; `docker cp` ends at a stage like any carrier
   whose write is not the user's. Checked in landing 8.
+
+Revision 17, not yet approved:
+
+- Two pull requests, as the revision note says. Container cells and the
+  `login` terminal capture are the second.
+- A leak fails the test item whatever its expected-failure mark says, and
+  the sinks are also read for marker ids minted before the item.
+- A control that injects a leak counts as passed when the instrument finds
+  it in all three sinks; it is not reported as an expected failure, which
+  the matrix collator refuses.
+- The named-session contract leaves single-client consoles out of its
+  domain: opening a second client on a one-line console is the condition
+  that has wedged one before. The refusal is asserted once otto refuses
+  before it dials (#1980).
+- The output contract runs the first case of each output shape on the bed,
+  not every case, to hold the lane's time.
+- With `sudo=True`, the prompt line otto sets is part of the command's
+  value where sudo asks a password, and `run` and `exec` differ on the
+  same input in two measured ways. The identity contract asserts what the
+  bed gave, cell by cell; whether the prompt line is a leak is Chris's to
+  rule on (#1981).
+- The lab's proxy user is the guests' existing `mysql` account, reached
+  with `sudo su -s /bin/bash`, on three unix guests. Its home does not
+  exist and its shell is `/bin/false`. A real home for it and a second,
+  restricted account need the guests provisioned again, and wait for
+  landing 2.
+- The stored lab-loading record and the inventory twin were edited by hand
+  for the one proxy credential; the pull request names both.
+- The fix for #1984: a handshake that needed more than one probe sends one
+  closing probe and reads to its answer. Where that answer does not come
+  by the handshake's own deadline, the line cannot be shown clean and is
+  not handed to a reader: the open fails and names the init timeout, and
+  a recovery retires the session. A healthy host slow enough to answer
+  its first probe late, with little of the deadline left, now fails an
+  open that used to succeed. Strike this and such a session opens with
+  the earlier answers possibly still on the line, or a state is built
+  that makes the next reader drain first.
+- A probe's write is not bounded by the deadline its read is; bounding it
+  with the existing helper changed what two telnet tests pin, so it is
+  filed (#2000), not done.
+- Running one application inside another landed on main during this
+  work and goes through no frame contract yet (#1999), which also holds
+  a leak claimed by reading there and not reproduced.
+- The bed lane's ceiling is raised by the Makefile's own rule from the
+  measured runs, which are in the pull request.
 
 ## Left to the builder
 

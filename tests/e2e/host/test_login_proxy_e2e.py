@@ -8,8 +8,8 @@ passwordless sudo, and util-linux's ``su -s`` is silently ignored for a
 non-root caller against a restricted-shell target, so the switch must go
 through sudo.
 
-What this module proves, end to end against the real bed, using a CUSTOM
-``sudo-su-shell`` login proxy (registered here — see below):
+What this module proves, end to end against the real bed, using a custom
+``sudo-su-shell`` login proxy (registered by ``tests/custom_hosts`` — see below):
 
 - direct auth as ``mysql`` is denied (only the proxy path works);
 - proxied session *establishment* (the mysql cred sequenced first → default session runs
@@ -44,28 +44,22 @@ to mask a regression. ``test_builtin_su_proxy_switch_user_does_not_hang``
 additionally drives the built-in ``"su"`` proxy directly — the path that was
 previously untested here and confirmed 100% reliably hanging pre-fix.
 
-Containment
------------
-``tests/_fixtures/lab_data/tech1/lab.jsonnet`` (the "unix" lab) is loaded
-directly by several *unit* tests that do not register any login proxies —
-``CredSpec`` validates a cred's ``proxy`` name against the ``LOGIN_PROXIES``
-registry at ingest, so adding a proxy-referencing cred to that shared file
-would break every context that loads it without the proxy registered. This
-module therefore never touches shared lab data:
+Where the mysql host comes from
+-------------------------------
+``tests/_fixtures/lab_data/tech1/lab.jsonnet`` declares the ``mysql`` user on
+each unix guest (``proxy: "sudo-su-shell"``, ``via: "vagrant"``), and the shared
+``tests/custom_hosts`` package registers that proxy, once, for every loader of
+the lab (a project's ``init``, the bed lease, the root conftest):
 
-- The ``sudo-su-shell`` proxy is registered at MODULE scope below
-  (``overwrite=True`` so re-import under xdist is idempotent).
-- Tests 1-5 build hosts from INLINE dicts via
-  :func:`otto.host.factory.create_host_from_dict`, reading only the
-  leased VM's IP read-only from ``tech1/lab.jsonnet`` (via
-  ``tests._fixtures.labdata.host_data``) — never its ``creds``.
-- Test 6 (the ``login --user`` bridge) drives a real ``otto``
-  subprocess, which needs its OWN registration (it never imports this test
-  module) — it scaffolds a throwaway, fully self-contained project
-  under ``tmp_path`` with its own init module and its own single-host
-  ``lab.json``, again built from the leased IP.
-
-Zero shared-file mutation; zero blast radius on any other test.
+- Tests 2-5 build the leased guest's host from its own lab entry
+  (:func:`tests._fixtures.app_shells.mysql_bed_host`, on ssh and scp), with the ``mysql`` cred
+  moved first where the session must land on ``mysql``.
+- Test 6 (the ``login --user`` bridge) drives a real ``otto`` subprocess
+  through a throwaway project under ``tmp_path`` that registers its own proxy
+  from its own ``init`` module, under its own name, because registering one
+  from a project is what it tests.
+- Test 8 writes its own creds inline, reaching ``root`` through the shared
+  ``sudo-su-shell``.
 
 xdist group
 -----------
@@ -87,71 +81,21 @@ from pathlib import Path
 import asyncssh
 import pytest
 
-from otto import register_login_proxy
 from otto.host.element import Element
 from otto.host.factory import create_host_from_dict
 from otto.utils import Status
 from tests._fixtures._host_pool import UNIX_POOL as _UNIX_POOL
 from tests._fixtures._host_pool import lease_unix_host
+from tests._fixtures.app_shells import mysql_bed_host
 from tests._fixtures.labdata import host_data, lab_json_v2
+from tests._fixtures.paths import ensure_custom_hosts_on_path
 from tests._fixtures.project_scaffold import make_project
 from tests.e2e.host._pty_driver import InteractiveOttoSession
 
+ensure_custom_hosts_on_path()
+from custom_hosts import SUDO_SU_SHELL
+
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("login_proxy_e2e")]
-
-
-# ---------------------------------------------------------------------------
-# Module-scope login-proxy registration (containment: see module docstring)
-#
-# No per-proxy resync here anymore — the post-transition marker-echo resync
-# lives in the shared engine (``otto.host.login_proxy._resync_shell``, called
-# from the end of ``run_proxy``/``run_undo``) and applies to every hop
-# automatically. See the module docstring NOTE for the history/rationale.
-# ---------------------------------------------------------------------------
-
-
-async def _sudo_su_shell(io, ctx):
-    # Root-mediated: non-root `su -s` is silently ignored for restricted-shell
-    # targets (util-linux). vagrant is passwordless sudo on the test VMs.
-    await io.send(f"sudo su -s /bin/bash {ctx.target.login}\n")
-
-
-async def _sudo_su_shell_undo(io, ctx):
-    await io.send("exit\n")
-
-
-register_login_proxy("sudo-su-shell", _sudo_su_shell, undo=_sudo_su_shell_undo, overwrite=True)
-
-
-# ---------------------------------------------------------------------------
-# Inline host-dict builder (never touches tech1/lab.jsonnet's creds)
-# ---------------------------------------------------------------------------
-
-_MYSQL_CREDS: list[dict[str, str]] = [
-    {"login": "vagrant", "password": "vagrant"},
-    {"login": "mysql", "password": "Password1", "proxy": "sudo-su-shell", "via": "vagrant"},
-]
-
-
-def _mysql_host_dict(
-    ip: str, element: str, *, login: str = "vagrant", **overrides: object
-) -> dict[str, object]:
-    """Build an inline host dict carrying the mysql proxied cred.
-
-    *login* is the account the session must land on: the pick is list order
-    (spec 2026-09-13 cred-scope §3.2), so that entry is sequenced first.
-
-    Fresh per call (no shared mutable state) and never written to any file —
-    validated in-process by :func:`create_host_from_dict`, where the
-    ``sudo-su-shell`` proxy IS registered (see module scope, above).
-    """
-    creds = sorted((dict(c) for c in _MYSQL_CREDS), key=lambda c: c["login"] != login)
-    data: dict[str, object] = {
-        "ip": ip,
-        "creds": creds,
-    }
-    data.update(overrides)
-    return data
 
 
 # ---------------------------------------------------------------------------
@@ -163,10 +107,8 @@ def _mysql_host_dict(
 def leased_host() -> Iterator[tuple[str, str]]:
     """Lease one Unix host from the pool; yield ``(element, ip)``.
 
-    ``ip`` is read read-only from ``tech1/lab.jsonnet`` (the unix lab's
-    real IP-to-element map) via :func:`tests._fixtures.labdata.host_data` —
-    the shared file's ``creds`` are never consulted, so this never depends on
-    (or risks) anything mutated there.
+    ``ip`` is the guest's address in ``tech1/lab.jsonnet``, read through
+    :func:`tests._fixtures.labdata.host_data`.
     """
     with lease_unix_host(_UNIX_POOL) as element:
         yield element, host_data(element)["ip"]
@@ -235,10 +177,8 @@ async def test_direct_ssh_as_mysql_is_denied(leased_host: tuple[str, str]) -> No
 @pytest.mark.asyncio
 async def test_proxied_default_session(leased_host: tuple[str, str]) -> None:
     """A host whose first cred is ``mysql`` must land its default session on mysql."""
-    element, ip = leased_host
-    host = create_host_from_dict(
-        _mysql_host_dict(ip, element, login="mysql"), element=Element(name=element)
-    )
+    element, _ip = leased_host
+    host = mysql_bed_host(element, login="mysql")
     try:
         result = (await host.run("whoami")).only
         assert result.status == Status.Success, f"whoami failed: {result.output!r}"
@@ -255,10 +195,8 @@ async def test_proxied_default_session(leased_host: tuple[str, str]) -> None:
 @pytest.mark.asyncio
 async def test_switch_user_roundtrip(leased_host: tuple[str, str]) -> None:
     """``as_user('mysql')`` switches in, runs as mysql, and restores vagrant on exit."""
-    element, ip = leased_host
-    host = create_host_from_dict(
-        _mysql_host_dict(ip, element), element=Element(name=element)
-    )  # default user: vagrant
+    element, _ip = leased_host
+    host = mysql_bed_host(element)  # default user: vagrant, the entry's first cred
     try:
         before = (await host.run("whoami")).only.output
         assert before == "vagrant"
@@ -281,10 +219,8 @@ async def test_switch_user_roundtrip(leased_host: tuple[str, str]) -> None:
 @pytest.mark.asyncio
 async def test_exec_runs_as_proxied_user(leased_host: tuple[str, str]) -> None:
     """``exec`` on a proxied-user host must route through the proxied pool session."""
-    element, ip = leased_host
-    host = create_host_from_dict(
-        _mysql_host_dict(ip, element, login="mysql"), element=Element(name=element)
-    )
+    element, _ip = leased_host
+    host = mysql_bed_host(element, login="mysql")
     try:
         result = await host.exec("whoami")
         assert result.status == Status.Success, f"exec whoami failed: {result.output!r}"
@@ -301,10 +237,8 @@ async def test_exec_runs_as_proxied_user(leased_host: tuple[str, str]) -> None:
 @pytest.mark.asyncio
 async def test_nc_put_owned_by_proxied_user(leased_host: tuple[str, str], tmp_path: Path) -> None:
     """A file ``put`` via ``nc`` to a proxied-user host must land owned by that user."""
-    element, ip = leased_host
-    host = create_host_from_dict(
-        _mysql_host_dict(ip, element, login="mysql", transfer="nc"), element=Element(name=element)
-    )
+    element, _ip = leased_host
+    host = mysql_bed_host(element, login="mysql", transfer="nc")
 
     remote_dir = f"/tmp/otto_lp_{uuid.uuid4().hex}"
     filename = "owned.txt"
@@ -332,6 +266,10 @@ async def test_nc_put_owned_by_proxied_user(leased_host: tuple[str, str], tmp_pa
 
 _LP_E2E_LAB = "lp_e2e_lab"
 
+# The scaffolded project's own proxy: the shared `sudo-su-shell`'s steps under
+# a name of its own, so nothing registers that name twice.
+_LP_E2E_PROXY = "lp-e2e-sudo-su-shell"
+
 _INIT_MODULE_SOURCE = """\
 from otto import register_login_proxy
 
@@ -349,15 +287,15 @@ async def _sudo_su_shell_undo(io, ctx):
     await io.send("exit\\n")
 
 
-register_login_proxy("sudo-su-shell", _sudo_su_shell, undo=_sudo_su_shell_undo, overwrite=True)
-"""
+register_login_proxy(PROXY, _sudo_su_shell, undo=_sudo_su_shell_undo)
+""".replace("PROXY", repr(_LP_E2E_PROXY))
 
 
 def _scaffold_project(root: Path, ip: str, element: str) -> str:
     """Build a throwaway, fully self-contained project for the CLI subprocess.
 
     The child ``otto`` process never imports this test module, so it needs
-    its OWN ``sudo-su-shell`` registration — wired via an ``init`` module
+    its own proxy registration (:data:`_LP_E2E_PROXY`) — wired via an ``init`` module
     (mirrors how real projects register custom login proxies). Returns the
     host id (``"<element>"``) the single host in the scaffolded
     ``lab.json`` will resolve to.
@@ -366,7 +304,15 @@ def _scaffold_project(root: Path, ip: str, element: str) -> str:
         {
             "ip": ip,
             "element": element,
-            "creds": [dict(c) for c in _MYSQL_CREDS],
+            "creds": [
+                {"login": "vagrant", "password": "vagrant"},
+                {
+                    "login": "mysql",
+                    "password": "Password1",
+                    "proxy": _LP_E2E_PROXY,
+                    "via": "vagrant",
+                },
+            ],
             "labs": [_LP_E2E_LAB],
         }
     ]
@@ -494,7 +440,7 @@ async def test_builtin_su_proxy_switch_user_does_not_hang(leased_host: tuple[str
 # (test 7 above drives exactly that path).
 _UNPROMPTED_CREDS: list[dict[str, str]] = [
     {"login": "vagrant", "password": "vagrant"},
-    {"login": "root", "proxy": "sudo-su-shell", "via": "vagrant"},
+    {"login": "root", "proxy": SUDO_SU_SHELL, "via": "vagrant"},
     {"login": "test", "password": "Password1", "proxy": "su", "via": "root"},
 ]
 

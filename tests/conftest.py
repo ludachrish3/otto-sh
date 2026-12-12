@@ -252,7 +252,6 @@ for _var in [k for k in os.environ if is_otto_env_var(k) and k not in AMBIENT_OP
     os.environ.pop(_var, None)
 
 import asyncio
-import atexit
 import collections
 import contextlib
 import dataclasses
@@ -304,6 +303,7 @@ from tests._fixtures._transport_leaks import (
     install_transport_tracker,
     scan_leaked_transports,
 )
+from tests._fixtures.logger_state import preserved_logger_state
 from tests._fixtures.run_state import preserved_run_state
 
 # ---------------------------------------------------------------------------
@@ -1249,153 +1249,12 @@ def _restore_cli_root_log_level():
 def _restore_otto_logger_state():
     """Snapshot-restore otto's logging-management state around every test.
 
-    Restores the pre-test state rather than resetting to defaults (the old
-    ``_reset_otto_logger_retention`` / ``management.reset()`` teardown): a
-    reset-to-default destroys state that EXISTED BEFORE the test — a
-    module-scoped fixture's logging setup died with its first test's teardown
-    while later tests in the module silently ran against defaults (review
-    §5.5). Restoring the snapshot keeps the original isolation win (retention
-    / output-dir config from one test can't leak into the next — the old
-    test_cov ENOTDIR flakes) because by induction every test starts from, and
-    therefore hands back, the worker's pre-test state.
-
-    What restore means here: a listener the TEST created is stopped and its
-    handlers closed (its thread must not outlive the test), the CLI's stream
-    proxies are taken out of ``sys.stdout``/``sys.stderr``, and the
-    ``_stop_listener`` atexit hook it registered unconditionally is
-    unregistered with it; other atexit hooks the test registered are
-    unregistered; ``management._state`` is rebound to the snapshot copy;
-    handlers/level/propagate on the ``'otto'`` logger AND handlers/level on
-    the ROOT logger (where otto's installers hang the console handler and the
-    QueueHandler since the 2026-08-30 root-capture cutover) are put back
-    exactly as found (membership AND order).
-
-    THIRD-LOGGER LEVELS are restored too, and that half is load-bearing rather
-    than belt-and-braces: since the noise floor landed (spec 2026-08-30 §4),
-    ``install_console`` pins ``asyncssh``/``asyncio``/``aiosqlite`` — plus
-    whatever a project's ``[logging.levels]`` names — on EVERY install, and four
-    test venues run ``init_cli_logging`` without ``management.reset()``
-    afterwards. Restoring only ``'otto'`` and root would leave those loggers
-    quieted at WARNING for the rest of the xdist worker, under random
-    ordering. ``management._state.floored_loggers`` is the module-global
-    record of what was pinned, so the global fixture is where the guard
-    belongs; each name goes back to the level it had BEFORE the test (``NOTSET``
-    when it had none), not blanket-``NOTSET``, so an outer fixture's own floor
-    survives its inner tests.
-
-    Stated limits (interim review), none with a live venue today — each would
-    be a new harness design, not a leak: a listener LIVE at snapshot time that
-    the test itself stops cannot be resurrected (pytest never wires otto
-    logging before tests); a handler that was in the snapshot AND got fanned
-    into a test-created listener is closed with that listener yet re-attached
-    here; a per-logger level a test sets on a third logger DIRECTLY (not
-    through otto's installers, so it never reaches ``floored_loggers``) is
-    still not snapshotted. The restore is wrapped so a
-    raising stop/close cannot skip the state rebind — under the old single
-    ``reset()`` that skip healed next test, but a skipped SNAPSHOT restore
-    would be permanent for the worker (the next test would snapshot the
-    polluted state as its baseline).
+    The steps and their reasons are
+    :func:`tests._fixtures.logger_state.preserved_logger_state`'s, which the
+    conformance sink capture runs around its block too.
     """
-    from otto.logger import management
-
-    otto_logger = logging.getLogger("otto")
-    root_logger = logging.getLogger()
-    # `dataclasses.replace` re-passes field values BY REFERENCE, so every
-    # mutable collection on _LogConfig must be copied explicitly or the
-    # "snapshot" silently adopts whatever the test appends to it. The handler /
-    # listener fields are deliberately left shared: those are live objects the
-    # restore hands back, not values it is snapshotting.
-    saved = dataclasses.replace(
-        management._state,
-        floored_loggers=list(management._state.floored_loggers),
-        level_overrides=dict(management._state.level_overrides),
-        stream_proxies=dict(management._state.stream_proxies),
-        dead_routes=dict(management._state.dead_routes),
-    )
-    # Pre-test levels of the loggers otto has already floored, so teardown can
-    # restore rather than blanket-reset them.
-    saved_floored_levels = {
-        name: logging.getLogger(name).level for name in management._state.floored_loggers
-    }
-    saved_handlers = list(otto_logger.handlers)
-    saved_level = otto_logger.level
-    saved_propagate = otto_logger.propagate
-    saved_root_handlers = list(root_logger.handlers)
-    saved_root_level = root_logger.level
-    yield
-    state = management._state
-    try:
-        # Stop and close a listener the test created; a pre-existing one
-        # (none in any current venue — see docstring) is left running for
-        # restore. install_sinks registers the _stop_listener atexit hook
-        # unconditionally with each wired listener — drop it with the
-        # listener it belongs to (idempotent at exit anyway, but the registry
-        # should describe reality).
-        if state.listener is not None and state.listener is not saved.listener:
-            if getattr(state.listener, "_thread", None) is not None:
-                state.listener.stop()
-            for handler in state.listener.handlers:
-                handler.close()
-            if saved.listener is None:
-                atexit.unregister(management._stop_listener)
-        # Unregister the flag-guarded atexit hook the test registered
-        # (restore, don't reset: hooks registered before the test stay).
-        if state.atexit_registered and not saved.atexit_registered:
-            atexit.unregister(management._stop_listener)
-            atexit.unregister(management._print_output_dir)
-    finally:
-        # The rebind and logger restore must happen even if a stop/close
-        # above raised — see docstring: a skipped snapshot restore is
-        # permanent pollution, not a one-test glitch.
-        #
-        # sys.stdout/sys.stderr are process state, not _state: a test that ran
-        # the CLI path (create_output_dir) left its stream proxies there, and
-        # rebinding _state would not take them out. The same helper reset()
-        # uses, after the listener above has stopped; it touches a stream only
-        # while a proxy is still installed in it.
-        management._restore_streams()
-        #
-        # Hand back every logger otto's noise floor pinned during the test,
-        # BEFORE the rebind (the post-test state is the only record of what was
-        # pinned). A name that already carried a level at snapshot time gets
-        # that level back; one otto floored for the first time goes to NOTSET.
-        for name in state.floored_loggers:
-            logging.getLogger(name).setLevel(saved_floored_levels.get(name, logging.NOTSET))
-        management._state = saved
-        for handler in list(otto_logger.handlers):
-            if handler not in saved_handlers:
-                otto_logger.removeHandler(handler)
-        for handler in saved_handlers:
-            if handler not in otto_logger.handlers:
-                otto_logger.addHandler(handler)
-        if otto_logger.handlers != saved_handlers:
-            # Same membership, wrong order (a test removed + re-added a
-            # snapshot handler): restore order too — handler order decides
-            # emit order.
-            otto_logger.handlers[:] = list(saved_handlers)
-        otto_logger.setLevel(saved_level)
-        otto_logger.propagate = saved_propagate
-        # Same restore for ROOT, where otto's installers hang the console
-        # handler and the QueueHandler since the 2026-08-30 root-capture
-        # cutover. The HANDLER half is the load-bearing one: nothing else puts
-        # them back, so a test that ran init_cli_logging would otherwise leave
-        # otto's Rich console handler live for every later test on this worker.
-        # The LEVEL half is belt-and-braces, not the harness's own guarantee:
-        # pyproject sets the `log_level` ini, so _pytest.logging's
-        # `catching_logs` snapshots and restores root's level around EVERY test
-        # phase, and its restore runs after fixture finalisers — root-level
-        # pollution cannot cross a test boundary here today (verified with a
-        # scratch session carrying no restore fixture at all). Kept because it
-        # costs nothing and becomes load-bearing the day that ini key moves.
-        for handler in list(root_logger.handlers):
-            if handler not in saved_root_handlers:
-                root_logger.removeHandler(handler)
-        for handler in saved_root_handlers:
-            if handler not in root_logger.handlers:
-                root_logger.addHandler(handler)
-        if root_logger.handlers != saved_root_handlers:
-            root_logger.handlers[:] = list(saved_root_handlers)
-        root_logger.setLevel(saved_root_level)
+    with preserved_logger_state():
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -1728,8 +1587,15 @@ from tests._fixtures.labdata import (  # noqa: F401
     lab_json_v2,
     make_console_host,
     make_host,
+    register_custom_hosts,
     write_lab_json,
 )
+
+# The fixture lab names a frame and a login proxy that the shared
+# ``custom_hosts`` package registers, as a project's ``init`` would. Registered
+# here, at import, so they are part of the registries' baseline that each
+# test's isolation restores, and any test may build the lab's hosts.
+register_custom_hosts()
 
 # ---------------------------------------------------------------------------
 # Parameterized host fixtures (driven by @pytest.mark.parametrize + indirect)

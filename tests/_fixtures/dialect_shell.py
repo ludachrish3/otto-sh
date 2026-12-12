@@ -51,7 +51,6 @@ import asyncio
 import re
 from collections import deque
 from collections.abc import Awaitable, Callable
-from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -459,8 +458,8 @@ async def opened_stream_session(
     if session_id is None:
         session = DialectStreamSession(shell or DialectShell(), **session_kw)
     else:
-        minted = SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=session_id))
-        with mock.patch.object(session_module, "uuid", minted):
+        minted = session_id[: session_module._SESSION_ID_LEN]
+        with mock.patch.object(session_module, "new_session_id", return_value=minted):
             session = DialectStreamSession(shell or DialectShell(), **session_kw)
     await session._ensure_initialized()
     return session

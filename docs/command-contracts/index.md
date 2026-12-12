@@ -195,9 +195,11 @@ page says, and only the narrower one is promised there, for every command:
 
 ## What is not covered at all
 
-No host the conformance suite reaches has a **proxied** login, so the
-session a proxied login takes is covered by unit tests only, and none of
-the promises on these pages is checked through it.
+No host the conformance suite reaches has a **proxied** login of its
+own. The suite gives some of its hosts one for a single promise: that
+otto's own framing stays out of a command's output and out of the
+console and the log files. Every other promise on these pages is
+covered through a proxied login by unit tests only.
 
 A docker container's `exec` is designed to follow its parent host's session
 ({ref}`What a command's output holds <command-output-contract>`), but no
@@ -351,6 +353,10 @@ By promise id:
 - `exec-exit-code`: `tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code`
 - `exec-framing`: `tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise`
 - `exec-output-exact`: `tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output`
+- `frame-output`: `tests/conformance/test_frame_contract.py::test_output_of_every_shape_keeps_the_frame_hidden`
+- `frame-session`: `tests/conformance/test_frame_session_contract.py::test_a_named_session_keeps_the_frame_hidden`
+- `frame-identity`: `tests/conformance/test_frame_identity_contract.py::test_each_way_in_keeps_the_frame_hidden`
+- `frame-app-shell`: `tests/conformance/test_frame_app_shell_contract.py::test_an_application_shell_keeps_the_frame_hidden`
 - `exec-failure-in-sequence`: `tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success`
 - `exec-signal-exit`: `tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n`
 - `exec-isolated`: `tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none`

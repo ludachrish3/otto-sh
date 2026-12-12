@@ -35,14 +35,11 @@ finding for the spec (`docs/superpowers/specs/2026-07-05-proxy-appshell-stabilit
 §3.3), not a product bug fixed here (test-only change, per this task's
 non-goals).
 
-Containment (mirrors the e2e module exactly, see its docstring for the full
-rationale): the ``sudo-su-shell`` login proxy is registered at MODULE scope
-below (``overwrite=True``), and ``_MYSQL_CREDS`` / ``_mysql_host_dict`` are
-redefined locally rather than imported from the e2e module, so this file
-never depends on (or risks) anything the e2e module does at collection
-time. Hosts are built from inline dicts; only the leased VM's IP is read
-from ``tech1/lab.jsonnet`` (via :func:`tests._fixtures.labdata.host_data`) —
-never its ``creds``.
+The mysql host is the e2e module's: built from the leased guest's own lab
+entry, which declares the ``mysql`` user reached through ``sudo-su-shell``
+(registered once by ``tests/custom_hosts``), pinned to ssh and scp, with the
+login's cred first (:func:`tests._fixtures.app_shells.mysql_bed_host`). The
+prompted and unprompted cases below still write their creds inline.
 
 Runs via ``make stability-unix`` (``-m "stability and integration"``,
 ``--count=10``; nightly ``--count=100``); excluded from ``make coverage``
@@ -59,7 +56,6 @@ from typing import cast
 import pytest
 import pytest_asyncio
 
-from otto import register_login_proxy
 from otto.host.element import Element
 from otto.host.factory import create_host_from_dict
 from otto.host.unix_host import UnixHost
@@ -67,64 +63,15 @@ from otto.result import CommandResult
 from otto.utils import Status
 from tests._fixtures._host_pool import UNIX_POOL as _UNIX_POOL
 from tests._fixtures._host_pool import lease_unix_host
+from tests._fixtures.app_shells import mysql_bed_host
 from tests._fixtures.labdata import host_data
+from tests._fixtures.paths import ensure_custom_hosts_on_path
 from tests.integration.host._transfer_retry import transfer_with_retry
 
+ensure_custom_hosts_on_path()
+from custom_hosts import SUDO_SU_SHELL
+
 pytestmark = [pytest.mark.timeout(120), pytest.mark.stability]
-
-
-# ---------------------------------------------------------------------------
-# Module-scope login-proxy registration (containment: see module docstring).
-#
-# No per-proxy resync here — the post-transition resync lives in the shared
-# engine (``otto.host.login_proxy._resync_shell``, called from the end of
-# ``run_proxy``/``run_undo``) and applies to every hop automatically. See
-# ``tests/e2e/host/test_login_proxy_e2e.py``'s module docstring NOTE.
-# ---------------------------------------------------------------------------
-
-
-async def _sudo_su_shell(io, ctx):
-    # Root-mediated: non-root `su -s` is silently ignored for restricted-shell
-    # targets (util-linux). vagrant is passwordless sudo on the test VMs.
-    await io.send(f"sudo su -s /bin/bash {ctx.target.login}\n")
-
-
-async def _sudo_su_shell_undo(io, ctx):
-    await io.send("exit\n")
-
-
-register_login_proxy("sudo-su-shell", _sudo_su_shell, undo=_sudo_su_shell_undo, overwrite=True)
-
-
-# ---------------------------------------------------------------------------
-# Inline host-dict builder (never touches tech1/lab.jsonnet's creds)
-# ---------------------------------------------------------------------------
-
-_MYSQL_CREDS: list[dict[str, str]] = [
-    {"login": "vagrant", "password": "vagrant"},
-    {"login": "mysql", "password": "Password1", "proxy": "sudo-su-shell", "via": "vagrant"},
-]
-
-
-def _mysql_host_dict(
-    ip: str, element: str, *, login: str = "vagrant", **overrides: object
-) -> dict[str, object]:
-    """Build an inline host dict carrying the mysql proxied cred.
-
-    *login* is the account the session must land on: the pick is list order
-    (spec 2026-09-13 cred-scope §3.2), so that entry is sequenced first.
-
-    Fresh per call (no shared mutable state) and never written to any file —
-    validated in-process by :func:`create_host_from_dict`, where the
-    ``sudo-su-shell`` proxy IS registered (see module scope, above).
-    """
-    creds = sorted((dict(c) for c in _MYSQL_CREDS), key=lambda c: c["login"] != login)
-    data: dict[str, object] = {
-        "ip": ip,
-        "creds": creds,
-    }
-    data.update(overrides)
-    return data
 
 
 # ---------------------------------------------------------------------------
@@ -161,11 +108,7 @@ async def proxied_host(request):
     """
     transfer = request.param
     with lease_unix_host(_UNIX_POOL) as element:
-        ip = host_data(element)["ip"]
-        host = create_host_from_dict(
-            _mysql_host_dict(ip, element, login="mysql", transfer=transfer),
-            element=Element(name=element),
-        )
+        host = mysql_bed_host(element, login="mysql", transfer=transfer)
         try:
             yield host
         finally:
@@ -192,10 +135,8 @@ async def test_proxied_command_roundtrip(leased_host: tuple[str, str]) -> None:
     ``--count`` soak), not just once: ``whoami`` must resolve to ``mysql``
     and a real command's output must survive intact.
     """
-    element, ip = leased_host
-    host = create_host_from_dict(
-        _mysql_host_dict(ip, element, login="mysql"), element=Element(name=element)
-    )
+    element, _ip = leased_host
+    host = mysql_bed_host(element, login="mysql")
     try:
         whoami = (await host.run("whoami")).only
         assert whoami.status == Status.Success, f"whoami failed: {whoami.output!r}"
@@ -222,10 +163,8 @@ async def test_proxied_as_user_roundtrip(leased_host: tuple[str, str]) -> None:
     exit-out transitions — the tty-flush race the e2e module's docstring
     NOTE documents as previously 100% reproducible before the engine fix.
     """
-    element, ip = leased_host
-    host = create_host_from_dict(
-        _mysql_host_dict(ip, element), element=Element(name=element)
-    )  # default user: vagrant
+    element, _ip = leased_host
+    host = mysql_bed_host(element)  # default user: vagrant
     try:
         before = (await host.run("whoami")).only.output
         assert before == "vagrant"
@@ -245,7 +184,7 @@ async def test_proxied_as_user_roundtrip(leased_host: tuple[str, str]) -> None:
 # ---------------------------------------------------------------------------
 
 
-# The ultimate directly-loginable cred in `_MYSQL_CREDS`' via-chain (mysql's
+# The ultimate directly-loginable cred in the mysql cred's via-chain (its
 # `via="vagrant"`). `ConnectionManager.credentials` (see the module docstring
 # FINDING) resolves every transport-level connection — scp/sftp/ftp alike —
 # to this login, never to the proxied "mysql", so that is who actually
@@ -328,10 +267,8 @@ async def test_proxied_exec_fanout(leased_host: tuple[str, str]) -> None:
     all proxied through ``sudo-su-shell``, so a double-checkout would surface
     as one call's marker leaking into another's result.
     """
-    element, ip = leased_host
-    host = create_host_from_dict(
-        _mysql_host_dict(ip, element, login="mysql"), element=Element(name=element)
-    )
+    element, _ip = leased_host
+    host = mysql_bed_host(element, login="mysql")
     try:
         N = 8  # noqa: N806 — single-letter math dimension
         results = await asyncio.gather(
@@ -373,7 +310,7 @@ _PROMPTED_CREDS: list[dict[str, str]] = [
 
 _UNPROMPTED_CREDS: list[dict[str, str]] = [
     {"login": "vagrant", "password": "vagrant"},
-    {"login": "root", "proxy": "sudo-su-shell", "via": "vagrant"},
+    {"login": "root", "proxy": SUDO_SU_SHELL, "via": "vagrant"},
     {"login": "test", "password": "Password1", "proxy": "su", "via": "root"},
 ]
 

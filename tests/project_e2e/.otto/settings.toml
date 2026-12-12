@@ -2,12 +2,15 @@ name = "project_e2e"
 version = "0.1.0"
 libs = [
     "pylib",
+    # The bed lab's unix guests name the `sudo-su-shell` proxy it registers.
+    "../custom_hosts",
 ]
 tests = [
     "tests",
 ]
 init = [
     "project_e2e_instructions",
+    "custom_hosts",
 ]
 
 [[lab.sources]]

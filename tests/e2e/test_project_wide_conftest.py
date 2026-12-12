@@ -39,6 +39,7 @@ def _make_project(root: Path) -> None:
         version="0.1.0",
         tests=["tests/sub"],
         extra=SETTINGS_EXTRA,
+        custom_hosts=True,
         files={"conftest.py": ROOT_CONFTEST, "tests/sub/test_confcut.py": SUITE},
     )
 

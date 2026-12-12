@@ -34,16 +34,18 @@ import re
 import shlex
 import subprocess
 import sys
+import uuid
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from jsonschema import Draft202012Validator
 
-from otto.host.command_frame import BashFrame
+from otto.host.command_frame import BashFrame, SessionMarkers
 from otto.host.host import BaseHost, ShellCommand, output_log_prefix
 from otto.host.limitation import Limitation
-from otto.host.session import ShellSession
+from otto.host.session import _SESSION_ID_LEN, ShellSession
 from otto.host.transfer import (
     TRANSFER_BACKENDS,
     ProgressGranularity,
@@ -95,6 +97,7 @@ from scripts.render_support_matrix import (
 )
 from scripts.render_support_matrix import main as render_main
 from tests._ambient_env import ambient_opt_ins
+from tests._fixtures.app_shells import RunAnsweredShell
 from tests._fixtures.docs_conf import assert_conf_renders
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
@@ -115,12 +118,16 @@ from tests._fixtures.support_matrix import (
     positive_control_errors,
 )
 from tests._fixtures.witness_shell import RUNNING, STARTED_TOKEN, STOPPED, without_ignoring
-from tests.conformance import _entry
+from tests.conformance import _entry, _output_cases
 from tests.conformance import conftest as conformance_conftest
 from tests.conformance import test_cancel_contract as _cancel_contract
 from tests.conformance import test_concurrency_contract as _concurrency_contract
 from tests.conformance import test_dry_run_contract as _dry_run_contract
 from tests.conformance import test_exec_contract as _exec_contract
+from tests.conformance import test_frame_app_shell_contract as _frame_app_shell_contract
+from tests.conformance import test_frame_contract as _frame_contract
+from tests.conformance import test_frame_identity_contract as _frame_identity_contract
+from tests.conformance import test_frame_session_contract as _frame_session_contract
 from tests.conformance import test_input_contract as _input_contract
 from tests.conformance import test_log_contract as _log_contract
 from tests.conformance import test_options_contract as _options_contract
@@ -2593,15 +2600,30 @@ class _FakeHost:
 
     name = "fake"
 
+    @contextlib.asynccontextmanager
+    async def open_session(self, name: str):
+        """A named session whose commands this host answers as its own ``run`` does."""
+        yield SimpleNamespace(run=self.run)
+
     #: What the options contract reads to pick its arms: a unix host's, which honours all three.
     capabilities = UnixHost.capabilities
 
-    async def run(self, command, timeout=None, log=LogMode.NORMAL, expects=None, terminal=None):
+    async def run(
+        self,
+        command,
+        timeout=None,
+        log=LogMode.NORMAL,
+        expects=None,
+        terminal=None,
+        user=None,
+        sudo=False,
+    ):
         commands = [command] if isinstance(command, (str, ShellCommand)) else list(command)
         return Results.collect(
             items=[
                 self._logged(
-                    self._prompted(one, expects)
+                    self._who(one, user, sudo)
+                    or self._prompted(one, expects)
                     or self._terminal_read(one, terminal, default=None)
                     or self._answer(one, timeout, self._state),
                     one.log if isinstance(one, ShellCommand) and one.log is not None else log,
@@ -2611,10 +2633,19 @@ class _FakeHost:
         )
 
     async def exec(
-        self, command, timeout=None, log=LogMode.NORMAL, expects=None, terminal=None
+        self,
+        command,
+        timeout=None,
+        log=LogMode.NORMAL,
+        expects=None,
+        terminal=None,
+        user=None,
+        sudo=False,
     ) -> CommandResult:
         if isinstance(command, ShellCommand) and command.log is not None:
             log = command.log
+        if (who := self._who(command, user, sudo)) is not None:
+            return self._logged(who, log)
         if (read := self._terminal_read(command, terminal, default=True)) is not None:
             return self._logged(read, log)
         if (prompted := self._prompted(command, expects)) is not None:
@@ -2624,6 +2655,19 @@ class _FakeHost:
         if witnessed is not None and timeout is None:
             await self._run_until_cancelled(witnessed)
         return self._logged(self._answer(command, timeout, dict(self._state)), log)
+
+    @staticmethod
+    def _who(command, user: "str | None", sudo: bool) -> "CommandResult | None":
+        """The who-am-I command's answer as the *user* or ``sudo`` a call named; ``None`` else.
+
+        A call naming neither is answered by :meth:`_answer`, as the login. The
+        call is framed with markers minted for it, as :meth:`_answer`'s is.
+        """
+        if command != POSIX.whoami_command or (user is None and not sudo):
+            return None
+        SessionMarkers.for_session(session_id=uuid.uuid4().hex[:_SESSION_ID_LEN])
+        who = "root" if sudo else user
+        return CommandResult(status=Status.Success, output=who, command=command, retcode=0)
 
     def _terminal_read(
         self, command, terminal: "bool | None", *, default: "bool | None"
@@ -2709,6 +2753,9 @@ class _FakeHost:
             raise
 
     def _answer(self, command: str, timeout, state: "dict[str, str]") -> CommandResult:
+        # A real session frames the command with markers it minted; the framing
+        # control needs an id of this host's to splice its scaffolding from.
+        SessionMarkers.for_session(session_id=uuid.uuid4().hex[:_SESSION_ID_LEN])
         if "always-times-out" in self._twists:
             return CommandResult(
                 status=Status.Error,
@@ -3196,6 +3243,28 @@ def _fake_cell(host: _FakeHost, entry: str = "") -> ResolvedCell:
     )
 
 
+#: The second user the identity control's fake cell declares: its ``user=`` road.
+_FAKE_OTHER_USER = "fake-other"
+
+
+def _fake_cell_for(
+    surface: str, host: "_FakeHost", entry: str, monkeypatch: pytest.MonkeyPatch
+) -> ResolvedCell:
+    """:func:`_fake_cell`, with what *surface*'s control needs of the cell beyond it.
+
+    The identity control needs a second user to reach; the application-shell
+    control a shell on the fake host
+    (:class:`~tests._fixtures.app_shells.RunAnsweredShell`), put where the
+    contract module builds its shell.
+    """
+    resolved = _fake_cell(host, entry)
+    if surface == "frame-identity":
+        return dataclasses.replace(resolved, switch_user=_FAKE_OTHER_USER)
+    if surface == "frame-app-shell":
+        monkeypatch.setattr(_frame_app_shell_contract, "shell_on", RunAnsweredShell)
+    return resolved
+
+
 #: The controls this harness drives, by surface. NAMED rather than walked, for
 #: the reason ``test_conformance_bed.py``'s ``CONTRACTS`` is: a control that
 #: stopped being driven here would be a silent hole, and a hole in the thing
@@ -3205,6 +3274,18 @@ CONTROLS = {
     "exec-exit-code": _exec_contract.test_control_the_exit_code_channel_reports_more_than_one_code,
     "exec-framing": _exec_contract.test_control_the_framing_check_sees_planted_pollution,
     "exec-output-exact": _output_contract.test_the_output_comparison_sees_one_added_space,
+    "frame-output": (
+        _frame_contract.test_control_a_frame_in_output_is_refused_and_seen_in_every_sink
+    ),
+    "frame-session": (
+        _frame_session_contract.test_control_a_frame_in_a_named_session_is_refused_and_seen_in_every_sink
+    ),
+    "frame-identity": (
+        _frame_identity_contract.test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink
+    ),
+    "frame-app-shell": (
+        _frame_app_shell_contract.test_control_a_frame_in_an_application_shell_is_refused_and_seen_in_every_sink
+    ),
     "exec-failure-in-sequence": (
         _exec_contract.test_control_a_succeeding_sequence_is_not_reported_as_failed
     ),
@@ -3263,6 +3344,38 @@ HOST_CASES = [
         "sentinel never arrives",
         "exec-framing",
         ("output-never-carries-a-sentinel",),
+        True,
+        False,
+    ),
+    ("a printed minted marker is refused", "frame-output", (), True, True),
+    (
+        "the output plant never prints the marker",
+        "frame-output",
+        ("every-printf-answers-one-value",),
+        True,
+        False,
+    ),
+    ("a session's printed minted marker is refused", "frame-session", (), True, True),
+    (
+        "the session plant never prints the marker",
+        "frame-session",
+        ("every-printf-answers-one-value",),
+        True,
+        False,
+    ),
+    ("a marker printed as another user is refused", "frame-identity", (), True, True),
+    (
+        "the plant as another user never prints the marker",
+        "frame-identity",
+        ("every-printf-answers-one-value",),
+        True,
+        False,
+    ),
+    ("an application shell's printed marker is refused", "frame-app-shell", (), True, True),
+    (
+        "the application shell's plant never prints the marker",
+        "frame-app-shell",
+        ("every-printf-answers-one-value",),
         True,
         False,
     ),
@@ -3448,9 +3561,9 @@ def test_every_output_arm_holds_a_case_with_a_blank_line_for_the_log_control():
         console_options = type("O", (), {"exact_output": UNESCAPED_IAC})()
 
     selections = {
-        "posix": _output_contract.arm_cases(POSIX, object()),
-        "posix-unescaped-iac": _output_contract.arm_cases(POSIX, _UnescapingConsole()),
-        **{el: _output_contract.arm_cases(ZEPHYR_SHELLS[el], object()) for el in ZEPHYR_SHELLS},
+        "posix": _output_cases.arm_cases(POSIX, object()),
+        "posix-unescaped-iac": _output_cases.arm_cases(POSIX, _UnescapingConsole()),
+        **{el: _output_cases.arm_cases(ZEPHYR_SHELLS[el], object()) for el in ZEPHYR_SHELLS},
     }
     assert len(selections) > 2
     assert selections["posix-unescaped-iac"].arm is OutputArm.UNESCAPED_IAC
@@ -3479,7 +3592,7 @@ def test_the_harness_drives_every_control_the_tree_declares():
     ids=[case for case, _, _, _, _ in HOST_CASES],
 )
 async def test_a_control_passes_when_its_observable_moves_and_fails_when_it_cannot(
-    case, surface, twists, mode_support, must_pass, tmp_path
+    case, surface, twists, mode_support, must_pass, tmp_path, monkeypatch
 ):
     """Each control, driven both ways. THE VACUOUS-CONTROL CATCHER.
 
@@ -3498,11 +3611,13 @@ async def test_a_control_passes_when_its_observable_moves_and_fails_when_it_cann
         # a sixth column: every `transfer-progress` row watches the bar and no
         # other row does, so a column would be a restatement of `surface` that can
         # drift from it. Same derivation as the `kwargs` branch below.
-        resolved = _fake_cell(
+        resolved = _fake_cell_for(
+            surface,
             _FakeHost(
                 *twists, mode_support=mode_support, watches_progress=surface == "transfer-progress"
             ),
             entry,
+            monkeypatch,
         )
         kwargs = {"resolved_cell": resolved}
         if surface.startswith("transfer-"):
@@ -3513,6 +3628,35 @@ async def test_a_control_passes_when_its_observable_moves_and_fails_when_it_cann
             continue
         with pytest.raises(AssertionError):
             await control(**kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("surface", "module"),
+    [
+        ("frame-output", _frame_contract),
+        ("frame-session", _frame_session_contract),
+        ("frame-identity", _frame_identity_contract),
+        ("frame-app-shell", _frame_app_shell_contract),
+    ],
+)
+async def test_a_frame_control_whose_value_check_accepts_a_splice_fails(
+    surface, module, monkeypatch
+):
+    """Each frame control's spliced-marker half is what fails when its judgment stops refusing.
+
+    ``refusal_of`` (``clean``'s judgment, keeping nothing) is replaced in the frame
+    helpers alone, so the control's other
+    halves (its exact one-line answer and its printed marker, judged through
+    ``issue``) still pass; only the splice can turn it red.
+    """
+    from tests.conformance import _frame_stimuli
+
+    monkeypatch.setattr(_frame_stimuli, "refusal_of", lambda result, resolved, command: None)
+    control = CONTROLS[surface]
+    for entry in entries_declared(positive_control_for(surface)):
+        with pytest.raises(AssertionError, match="spliced in was accepted"):
+            await control(resolved_cell=_fake_cell_for(surface, _FakeHost(), entry, monkeypatch))
 
 
 @pytest.mark.asyncio
@@ -6707,6 +6851,9 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "transfer-concurrent",
         "transfer-missing-dir",
         "timeout",
+        "frame-session",
+        "frame-identity",
+        "frame-app-shell",
     }
     assert set(with_rules) == narrowing, (
         f"the set of narrowing surfaces moved: {sorted(with_rules)}. That is not a "
@@ -7149,14 +7296,14 @@ def test_a_cell_nothing_has_watched_yet_still_describes_the_promise(committed):
 
 
 def test_a_surface_with_one_observable_still_promises_it(committed):
-    """The accept-control for all of the above: seventeen of the twenty-two surfaces are unbranched.
+    """The accept-control for all of the above: twenty-one of twenty-six surfaces are unbranched.
 
     Without it, a `promise_of` that answered "no promise" for everything would satisfy
     every refusal above and publish a page that promises nothing at all.
     """
     page = _page(committed)
     unbranched = [surface.id for surface in SURFACES if not VOICE[surface.id].branches]
-    assert len(unbranched) == 17, f"the tree's branching surfaces have changed: {unbranched}"
+    assert len(unbranched) == 21, f"the tree's branching surfaces have changed: {unbranched}"
     for surface_id in unbranched:
         cell = committed["cells"][surface_id]["gnu"]
         assert promise_of(surface_id, cell).capability == VOICE[surface_id].capability

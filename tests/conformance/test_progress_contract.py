@@ -280,8 +280,8 @@ async def test_progress_events_track_the_bytes_in_both_directions(
             # removed even if only the first one landed.
             removed_put = await remove_landed(host, words, put_landed)
             removed_get = await remove_landed(host, words, get_landed)
-    assert_bed_left_clean(removed_put, put_landed, cell)
-    assert_bed_left_clean(removed_get, get_landed, cell)
+    assert_bed_left_clean(removed_put, put_landed, cell, words)
+    assert_bed_left_clean(removed_get, get_landed, cell, words)
 
 
 # ==========================================================================
@@ -341,7 +341,7 @@ async def test_control_the_instrument_refuses_a_bar_that_jumps(
             assert put.is_ok, f"{cell}: put reported {put.status!r} -- {put.msg!r}"
         finally:
             removed = await remove_landed(host, words, landed)
-    assert_bed_left_clean(removed, landed, cell)
+    assert_bed_left_clean(removed, landed, cell, words)
 
     total = src.stat().st_size
     named = _reported_src(events, src, cell, "put")

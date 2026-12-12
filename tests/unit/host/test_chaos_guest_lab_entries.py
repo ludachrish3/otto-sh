@@ -21,7 +21,7 @@ from tests._fixtures.labdata import (
     flat_hosts,
     host_data,
     load_tech_lab,
-    register_zephyr_inline_frame,
+    register_custom_hosts,
     tech1_document,
 )
 from tests.e2e.chaos._bed import (
@@ -36,9 +36,9 @@ from tests.e2e.chaos._bed import (
 
 
 @pytest.fixture(autouse=True)
-def _zephyr_inline_frame() -> None:
-    """Loading ``embedded`` builds zephyr27_fat, which declares ``zephyr-inline``."""
-    register_zephyr_inline_frame()
+def _custom_hosts_registered() -> None:
+    """tech1 names a frame and a proxy from ``custom_hosts``; see :func:`register_custom_hosts`."""
+    register_custom_hosts()
 
 
 def _record(element: str) -> dict:

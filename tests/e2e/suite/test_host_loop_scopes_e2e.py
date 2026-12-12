@@ -29,6 +29,7 @@ def _run(tmp_path: Path, body: str, *names: str, timeout: int = 90):
         known_hosts=tmp_path / "known_hosts",
         tests=["tests"],
         extra=_LAB_SOURCE,
+        custom_hosts=True,
         files={"tests/test_probe.py": body},
     )
     xdir = tmp_path / "xdir"

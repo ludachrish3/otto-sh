@@ -16,8 +16,33 @@ module deliberately imports nothing from otto, so fixture import order can
 never entangle with product import-time behavior.
 """
 
+import re
 import shutil
 from pathlib import Path
+
+import tomli
+
+from tests._fixtures.paths import BED_LAB_DIR, CUSTOM_HOSTS_DIR
+
+_TOP_LEVEL_LIBS_OR_INIT = re.compile(r"^(libs|init)\s*=", re.MULTILINE)
+
+# The bed lab's directory named in a project's settings, absolute or relative to
+# the checkout, and not a sibling whose name only starts with it (`tech1-inventory`).
+_BED_LAB_REFERENCE = re.compile(
+    rf"(?:{re.escape(str(BED_LAB_DIR))}|tests/_fixtures/lab_data/tech1)(?![\w-])"
+)
+
+_CUSTOM_HOSTS_INIT = "custom_hosts"
+
+
+def _inits_custom_hosts(extra: str) -> bool:
+    """Whether *extra*'s own top-level ``init`` lists the package, read as TOML.
+
+    Parsed rather than matched, so an ``init`` array written over several lines,
+    in either quoting, is read as otto reads it.
+    """
+    init = tomli.loads(extra).get("init", [])
+    return isinstance(init, list) and _CUSTOM_HOSTS_INIT in init
 
 
 def make_project(
@@ -29,6 +54,7 @@ def make_project(
     extra: str = "",
     files: dict[str, str] | None = None,
     known_hosts: Path | None = None,
+    custom_hosts: bool = False,
 ) -> Path:
     """Create *root* as an otto project and return it.
 
@@ -42,6 +68,17 @@ def make_project(
     so the keys that run records land in that file rather than the real
     ``~/.ssh/known_hosts`` (which the root conftest's ``_hermetic_known_hosts``
     keeps out of in-process tests, but cannot reach in a subprocess).
+
+    *custom_hosts* is for a project that holds the bed lab's entries (it reads
+    ``tests/_fixtures/lab_data/tech1`` or writes copies of its hosts): the
+    lab names a frame and a login proxy that only the shared ``custom_hosts``
+    package registers, so the project lists it in ``libs`` and ``init`` as
+    ``tests/project1`` does, or its ``otto`` child refuses to load the lab.
+    A caller whose *extra* sets ``libs`` or ``init`` itself lists the package
+    there instead (:data:`CUSTOM_HOSTS_DIR`); passing both raises. An *extra*
+    that names the bed lab's directory (:data:`BED_LAB_DIR`) with neither
+    *custom_hosts* nor an ``init`` of its own naming the package raises too,
+    here rather than in the ``otto`` child.
     """
     for field_name, value in (("name", name), ("version", version)):
         if '"' in value or "\\" in value:
@@ -49,12 +86,26 @@ def make_project(
                 f"{field_name}={value!r} needs TOML escaping the plain renderer "
                 "does not do — pass simple values or write the file via `extra`"
             )
+    if not custom_hosts and _BED_LAB_REFERENCE.search(extra) and not _inits_custom_hosts(extra):
+        raise ValueError(
+            "this extra reads the bed lab (tests/_fixtures/lab_data/tech1), whose hosts name "
+            "a frame and a login proxy only custom_hosts registers: pass custom_hosts=True, "
+            "or, where the extra sets its own libs and init, list CUSTOM_HOSTS_DIR in libs "
+            "and 'custom_hosts' in init (an init module that imports it is not read)"
+        )
     otto_dir = root / ".otto"
     otto_dir.mkdir(parents=True)
     header = f'name = "{name}"\nversion = "{version}"\n'
     if tests is not None:
         rendered = ", ".join(f'"{t}"' for t in tests)
         header += f"tests = [{rendered}]\n"
+    if custom_hosts:
+        if _TOP_LEVEL_LIBS_OR_INIT.search(extra):
+            raise ValueError(
+                "custom_hosts=True writes libs and init; this extra sets one of them, "
+                "so list the package there instead (CUSTOM_HOSTS_DIR, 'custom_hosts')"
+            )
+        header += f'libs = ["{CUSTOM_HOSTS_DIR}"]\ninit = ["{_CUSTOM_HOSTS_INIT}"]\n'
     if known_hosts is not None:
         extra = (extra.rstrip("\n") + "\n\n" if extra else "") + (
             f'[host_preferences.".*".ssh_options]\nknown_hosts = "{known_hosts}"\n'

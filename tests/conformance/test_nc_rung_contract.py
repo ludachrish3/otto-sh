@@ -60,7 +60,7 @@ import otto.host.transfer.nc as nc_module
 from otto.host.host import BaseHost, exec_own
 from otto.host.transfer.nc import available_rungs
 from otto.host.transfer.nc_scripts import ListenerRung
-from otto.result import Result, Status
+from otto.result import CommandResult, Result, Status
 from otto.utils import WaitTimeoutError, wait_for_async
 from tests._fixtures.bed_hygiene import (
     _NC_LISTENER_PROBE,
@@ -70,6 +70,12 @@ from tests._fixtures.bed_hygiene import (
 from tests._fixtures.busybox import BUSYBOX_BANNER_COMMAND, reports_busybox_version
 from tests._fixtures.netcat_names import NETCAT_EXEC_NAMES
 from tests.conformance._bed import BedCell, bed_scratch_dir, nc_bed_cell
+from tests.conformance._framing import (
+    clean_labelled,
+    framing_leak,
+    judge_removals,
+    remove_keeping_value,
+)
 from tests.conformance._nc_rungs import (
     BED_NETCAT,
     BUSYBOX_GUEST_VERSIONS,
@@ -260,13 +266,15 @@ def assert_ran_only(record: dict[str, list[str]], label: str, ladder: str, rung:
     )
 
 
-async def _read_remote(host: BaseHost, path: Path) -> str:
-    answered = await exec_own(host, f"cat {path}")
+async def _read_remote(host: BaseHost, path: Path, label: str) -> str:
+    cat = f"cat {path}"
+    answered = clean_labelled(await exec_own(host, cat), label, cat)
     return answered.output if answered.retcode == 0 else f"<cat exited {answered.retcode}>"
 
 
-async def _resolved_path(host: BaseHost, exec_name: str) -> str:
-    answered = await exec_own(host, f'readlink -f "$(command -v {exec_name})"')
+async def _resolved_path(host: BaseHost, exec_name: str, label: str) -> str:
+    readlink = f'readlink -f "$(command -v {exec_name})"'
+    answered = clean_labelled(await exec_own(host, readlink), label, readlink)
     return answered.output if answered.retcode == 0 else f"<exit {answered.retcode}>"
 
 
@@ -282,7 +290,7 @@ async def _guard(host: BaseHost, bed_cell: BedCell, element: str, exec_name: str
     """Availability and identity, asserted before any transfer of a cell."""
     assert_availability(BED_NETCAT, element, await _available_rungs(host, bed_cell))
     impl = implementation(element, exec_name)
-    assert_identity(impl, element, await _resolved_path(host, exec_name))
+    assert_identity(impl, element, await _resolved_path(host, exec_name, element))
 
 
 def _scratch(element: str, label: str) -> Path:
@@ -326,12 +334,13 @@ async def _pinned_transfer(
         put = await host.put(source, scratch)
     judge(put, record, "put")
     if expect is None:
-        landed = await _read_remote(host, remote)
+        landed = await _read_remote(host, remote, label)
         assert landed == _PAYLOAD, f"{label}: put landed {landed!r}"
     if not tunnelled:
         return
     if expect is not None:
-        seeded = await host.exec(f"printf %s {_PAYLOAD} > {remote}")
+        seed = f"printf %s {_PAYLOAD} > {remote}"
+        seeded = clean_labelled(await host.exec(seed), label, seed)
         assert seeded.retcode == 0, f"{label}: seeding {remote} failed: {seeded}"
     with recording_rungs(hook) as record:
         got = await host.get(remote, retrieved_dir)
@@ -376,8 +385,14 @@ async def test_each_netcat_name_resolves_to_the_recorded_implementation(
     bed_cell = nc_bed_cell(element)
     version = BUSYBOX_GUEST_VERSIONS.get(element)
     async with bed_cell.open_host_with(_options(element, exec_name)) as host:
-        resolved = await _resolved_path(host, exec_name)
-        banner = (await exec_own(host, BUSYBOX_BANNER_COMMAND)).output if version else ""
+        resolved = await _resolved_path(host, exec_name, element)
+        banner = (
+            clean_labelled(
+                await exec_own(host, BUSYBOX_BANNER_COMMAND), element, BUSYBOX_BANNER_COMMAND
+            ).output
+            if version
+            else ""
+        )
     assert_identity(implementation(element, exec_name), element, resolved)
     if version is not None:
         assert reports_busybox_version(banner, version), (
@@ -405,10 +420,12 @@ async def test_each_port_strategy_runs_where_the_table_lists_it(
 
     async with bed_cell.open_host_with(_options(element, exec_name, PORT, rung)) as host:
         await _guard(host, bed_cell, element, exec_name)
+        removals: list[tuple[CommandResult, str]] = []
         try:
             await _pinned_transfer(host, label, PORT, rung, expect, source, scratch, retrieved_dir)
         finally:
-            await host.exec(f"rm -f {scratch / source.name}")
+            await remove_keeping_value(host, f"rm -f {scratch / source.name}", removals)
+    judge_removals(removals, label)
 
 
 @pytest.mark.parametrize("nc_listener", NC_LISTENER_CELLS, ids=nc_listener_id)
@@ -432,12 +449,14 @@ async def test_each_listener_check_meets_each_implementation_as_the_table_record
 
     async with bed_cell.open_host_with(_options(element, exec_name, LISTENER, rung)) as host:
         await _guard(host, bed_cell, element, exec_name)
+        removals: list[tuple[CommandResult, str]] = []
         try:
             await _pinned_transfer(
                 host, label, LISTENER, rung, expect, source, scratch, retrieved_dir, witness
             )
         finally:
-            await host.exec(f"rm -f {scratch / source.name}")
+            await remove_keeping_value(host, f"rm -f {scratch / source.name}", removals)
+    judge_removals(removals, label)
     if witness is not None:
         assert_listed_on_both_families(witness[1], label)
 
@@ -466,6 +485,7 @@ async def test_each_implementation_round_trips_files_and_lands_the_mode(
 
     async with bed_cell.open_host_with(_options(element, exec_name)) as host:
         await _guard(host, bed_cell, element, exec_name)
+        removals: list[tuple[CommandResult, str]] = []
         try:
             for name, payload in files.items():
                 await assert_roundtrip(
@@ -475,7 +495,8 @@ async def test_each_implementation_round_trips_files_and_lands_the_mode(
             await assert_mode_landed(host, put, scratch / moded, label=label)
         finally:
             for name in (*files, moded):
-                await host.exec(f"rm -f {scratch / name}")
+                await remove_keeping_value(host, f"rm -f {scratch / name}", removals)
+    judge_removals(removals, label)
 
 
 # --- the orphan-listener probe -------------------------------------------------------
@@ -534,10 +555,8 @@ async def test_the_orphan_probe_sees_a_listener_of_each_implementation(
             # sessions included: the pid is the last non-empty line. The
             # listener carries the product's own lifetime cap, so a kill
             # that misses it still leaves it finite.
-            planted = await exec_own(
-                host,
-                f"sh -c '{cap}{exec_name} -l -p {port} < /dev/null > /dev/null 2>&1 & echo $!'",
-            )
+            plant = f"sh -c '{cap}{exec_name} -l -p {port} < /dev/null > /dev/null 2>&1 & echo $!'"
+            planted = clean_labelled(await exec_own(host, plant), label, plant)
             lines = [line for line in planted.output.splitlines() if line]
             pid = lines[-1] if lines else ""
             assert planted.retcode == 0, f"{label}: planting the listener failed: {planted}"
@@ -600,6 +619,16 @@ async def _live_listener_count(backend, element: str, exec_name: str, port: int)
     return counted[0]
 
 
+def _leak_lines(result: CommandResult, command: str) -> list[str]:
+    """What the session added to a cleanup command's value, as lines for what is left.
+
+    Cleanup never raises, so a frame in its value is reported beside what it
+    left instead of replacing the failure already on its way out.
+    """
+    leak = framing_leak(result.output, command)
+    return [] if leak is None else [f"<`{command}` -- {leak}>"]
+
+
 async def _kill_port_listeners(host: BaseHost, port: int, planted: str) -> list[str]:
     """Kill the *planted* pid and every listener the probe reports on *port*; return what is left.
 
@@ -615,13 +644,18 @@ async def _kill_port_listeners(host: BaseHost, port: int, planted: str) -> list[
     left: list[str] = []
 
     async def look() -> list[str]:
-        answered = await exec_own(host, _NC_LISTENER_PROBE)
+        answered = await exec_own(host, _NC_LISTENER_PROBE)  # value judged by _leak_lines
+        leaked = _leak_lines(answered, _NC_LISTENER_PROBE)
         if answered.retcode != 0:
             # A failed probe is never "nothing left": its output is the tool's text.
-            return [f"<probe exited {answered.retcode}: {answered.output!r}>"]
-        found = _lines_for_port(probe_lines(answered.output), port)
-        if planted and (await host.exec(f"kill -0 {planted} 2>/dev/null")).retcode == 0:
-            found = [*found, f"<pid {planted} is still alive>"]
+            return [*leaked, f"<probe exited {answered.retcode}: {answered.output!r}>"]
+        found = [*leaked, *_lines_for_port(probe_lines(answered.output), port)]
+        if planted:
+            alive = f"kill -0 {planted} 2>/dev/null"
+            checked = await host.exec(alive)  # value judged by _leak_lines
+            found += _leak_lines(checked, alive)
+            if checked.retcode == 0:
+                found.append(f"<pid {planted} is still alive>")
         return found
 
     async def gone() -> bool:
@@ -630,7 +664,9 @@ async def _kill_port_listeners(host: BaseHost, port: int, planted: str) -> list[
         if planted:
             pids.add(planted)
         if left:
-            await host.exec(f"kill {' '.join(sorted(pids))} 2>/dev/null; true")
+            kill = f"kill {' '.join(sorted(pids))} 2>/dev/null; true"
+            killed = await host.exec(kill)  # value judged by _leak_lines
+            left.extend(_leak_lines(killed, kill))
         return not left
 
     with contextlib.suppress(WaitTimeoutError):
@@ -743,6 +779,7 @@ async def test_a_netcat_that_does_not_exist_fails_put_and_get_with_its_status(
     known = scratch / remote_name(worker_id, "ncmissing_get")
     runs = _expected_runs(status)
 
+    removals: list[tuple[CommandResult, str]] = []
     async with bed_cell.open_host_with({"nc_options": {"exec_name": _MISSING_NETCAT}}) as host:
         backend = transfer_backend_of(
             host, bed_cell.cell, refusal_tail="the netcat it spawns cannot be recorded"
@@ -756,7 +793,8 @@ async def test_a_netcat_that_does_not_exist_fails_put_and_get_with_its_status(
                 f"{label}: put ran the missing netcat {spawned!r}, expected {runs} listener(s)"
             )
 
-            seeded = await host.exec(f"printf %s {_PAYLOAD} > {known} && test -s {known}")
+            seed = f"printf %s {_PAYLOAD} > {known} && test -s {known}"
+            seeded = clean_labelled(await host.exec(seed), label, seed)
             assert seeded.retcode == 0, f"{label}: the get's source {known} is not there"
             with recording_netcat_commands(backend, _MISSING_NETCAT) as spawned:
                 got = await host.get(known, retrieved_dir)
@@ -769,7 +807,8 @@ async def test_a_netcat_that_does_not_exist_fails_put_and_get_with_its_status(
                 f"{expected[0]} listener(s) and {expected[1]} sender(s)"
             )
         finally:
-            await host.exec(f"rm -f {scratch / source.name} {known}")
+            await remove_keeping_value(host, f"rm -f {scratch / source.name} {known}", removals)
+    judge_removals(removals, label)
 
 
 # --- positive controls: each assertion above can go red --------------------------
@@ -822,7 +861,7 @@ async def test_control_the_identity_check_fires_on_a_wrong_path() -> None:
     bed_cell = nc_bed_cell(element)
     impl = BED_NETCAT[element].implementations[0]
     async with bed_cell.open_host_with(_options(element, impl.exec_name)) as host:
-        resolved = await _resolved_path(host, impl.exec_name)
+        resolved = await _resolved_path(host, impl.exec_name, element)
     assert_identity(impl, element, resolved)
     wrong = NcImplementation(impl.exec_name, "/usr/bin/nc.traditional", impl.package, impl.listener)
     with pytest.raises(AssertionError, match="measure the row again"):
@@ -839,12 +878,14 @@ async def test_control_the_witness_fires_on_a_wrong_rung(tmp_path: Path, worker_
     source = tmp_path / name
     source.write_text(_PAYLOAD)
     exec_name = BED_NETCAT[element].implementations[0].exec_name
+    removals: list[tuple[CommandResult, str]] = []
     async with bed_cell.open_host_with(_options(element, exec_name, ladder, rung)) as host:
         try:
             with recording_rungs() as record:
                 put = await host.put(source, scratch)
         finally:
-            await host.exec(f"rm -f {scratch / name}")
+            await remove_keeping_value(host, f"rm -f {scratch / name}", removals)
+    judge_removals(removals, label)
     assert put.is_ok, f"{label}: put reported {put.status!r} -- {put.msg!r}"
     assert_ran_only(record, label, ladder, rung, "put")
     stubbed = {**record, ladder: [wrong if r == rung else r for r in record[ladder]]}

@@ -54,6 +54,8 @@ pluggable BACKEND INTERFACES conform. This tree is about HOST CONTRACTS.
 
 import asyncio
 import contextlib
+import copy
+import dataclasses
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -65,18 +67,22 @@ from otto.host.embedded_host import EmbeddedHost
 from otto.host.factory import create_host_from_dict
 from otto.host.host import BaseHost
 from otto.host.remote_host import RemoteHost
-from tests._fixtures.labdata import element_for, host_data
+from tests._fixtures.labdata import element_for, host_data, host_data_as
 from tests._fixtures.profiles import Cell, _ensure_custom_frames, axes_for, axis_space
 from tests.conformance._entry import (
+    EntryTransform,
+    cell_sudo,
     family_of,
     hooked,
     login_on,
     password_sudo_on,
+    proxied_cell,
     proxied_on,
+    proxy_users_on,
     switch_user_on,
 )
 from tests.conformance._lab_context import bed_lab_context
-from tests.conformance._resolved import ResolvedCell
+from tests.conformance._resolved import ResolvedCell, SudoFact
 from tests.conformance._vocabulary import Vocabulary, vocabulary_for
 
 # The lab-data tech the bed venue is built from. `axis_space` and `axes_for`
@@ -109,20 +115,45 @@ BED_LABS: list[str] = ["unix", "busybox", "embedded"]
 # lab to one list or the other, so a new lab still has to be placed by hand.
 LABS_NOT_CROSSED: frozenset[str] = frozenset({"chaos"})
 
-# Whether any bed login's sudo asks for a password otto answers. MEASURED
-# 2026-11-14 (tests/measurements/a2_exec_frame/policy-classes.findings.txt):
-# `vagrant` is NOPASSWD on every GNU guest (test1-test4, ssh and telnet), and
-# `test` may not run sudo at all; every su host logs in as root. So no bed
-# cell is a `password_sudo` cell, whatever its lab entry's cred says, and the
-# password arm of `exec-stdin` is proved only by the hermetic unit tests
-# with the stand-in sudo (tests/unit/host/test_exec_stdin.py).
-BED_SUDO_ASKS_A_PASSWORD = False
+# The bed's sudo facts, per (element, login), from the guests' provisioning
+# (Vagrantfile, `sudo_policy` in `provision_test_vm`): `test` is a password
+# sudoer on test1 (sudo's default timestamp) and on test3 (asked every time,
+# `timestamp_timeout=0`), and no sudoer on test2 or on test4 (the VM the
+# Vagrantfile defines as `zephyr`, which has no `sudo_policy` row), where sudo
+# still asks its password before refusing; `vagrant` is NOPASSWD on every
+# guest, because Vagrant itself needs that. Every su host logs in as root and
+# needs no row. The one table the base cells and the proxied leg
+# (tests/conformance/_entry.py, `proxied_cell`) both read, through one resolver
+# (`cell_sudo`): no bed base cell is a `password_sudo` cell, because its login
+# is `vagrant`, so the password arm of `exec-stdin` is proved only by the
+# hermetic unit tests with the stand-in sudo (tests/unit/host/test_exec_stdin.py).
+#
+# A login with no row is unknown, never a guessed default: a base cell with
+# one is refused at resolution, and a leg is not built. A console cell gets no
+# leg either (`proxied_cell` takes ssh and telnet only): the proxy replay runs
+# in the term's session the same way on every term, ssh and telnet already
+# reach it on the same guests, and a console leg would only add items to the
+# one exclusive console lock (tests/conformance/_console_safety.py).
+_REFUSED = SudoFact(asks_password=True, may_sudo=False, keeps_timestamp=True)
+BED_SUDO: "dict[tuple[str, str], SudoFact]" = {
+    ("test1", "test"): SudoFact(asks_password=True, may_sudo=True, keeps_timestamp=True),
+    ("test2", "test"): _REFUSED,
+    ("test3", "test"): SudoFact(asks_password=True, may_sudo=True, keeps_timestamp=False),
+    ("test4", "test"): _REFUSED,
+    **{
+        (element, "vagrant"): SudoFact(asks_password=False, may_sudo=True, keeps_timestamp=True)
+        for element in ("test1", "test2", "test3", "test4")
+    },
+}
 
-# Whether a bed cell's second user (`switch_user_on`) may run sudo. MEASURED
-# 2026-11-14, the same findings file: `test`, the GNU guests' second user,
-# may not run sudo at all, so `exec-options`' sudo-as-that-user arm has no
-# stimulus on the bed and is the hermetic stand-in's.
-BED_SWITCH_USER_MAY_SUDO = False
+# Why a bed base cell does not run `exec-options`' sudo+user arm where its
+# second user may sudo (test1 and test3): there sudo asks that user its
+# password, which the arm does not answer, and the arm has never run on the
+# bed. It is left out by name rather than by a false fact about the device.
+BED_SUDO_USER_OMISSION = (
+    "the second user may sudo here, but the suite does not yet answer sudo's password "
+    "for a second user, so sudo+user is not run on this device"
+)
 
 # The hosts the netcat contract reaches outside `BED_LABS`, and only it: every
 # other contract runs over `bed_topology()`, which they are not in.
@@ -220,6 +251,7 @@ def build_bed_host(
     session_setup: "str | None" = None,
     login: "str | None" = None,
     options: "Mapping[str, Mapping[str, object]] | None" = None,
+    entry_transform: "EntryTransform | None" = None,
 ) -> "RemoteHost":
     """Build *cell*'s host through otto's factory, PINNED to the cell's pair.
 
@@ -273,11 +305,10 @@ def build_bed_host(
     how a hooked cell sends ``exec`` to a pooled session with a terminal
     (``tests/conformance/_entry.py``); the caller registers it first.
 
-    *login* selects which of the entry's ``creds`` the host logs in as: that
-    cred moves to the front of the list, since a protocol logs in as the
-    first entry that applies to it (``RemoteHost.creds``). ``None`` keeps
-    the lab's order. A *login* the entry does not hold raises, rather than
-    quietly logging in as someone else.
+    *login* selects which of the entry's ``creds`` the host logs in as
+    (:func:`tests._fixtures.labdata.host_data_as`: that cred moves to the
+    front; ``None`` keeps the lab's order; a *login* the entry does not hold
+    raises).
 
     *options* overrides option blocks of the entry, merged per key: for
     ``{"nc_options": {"port_strategy": "ss"}}`` the entry's own
@@ -285,16 +316,16 @@ def build_bed_host(
     the entry as the lab declares it. The netcat contract
     (``tests/conformance/test_nc_rung_contract.py``) pins its rungs and selects
     its implementation this way.
+
+    *entry_transform* is applied to a deep copy of the entry (after *login*'s
+    reorder, before the pin) and the host is built from what it returns: the
+    proxied leg's opener (``tests/conformance/_entry.py``, ``proxied_entry``).
     """
     _ensure_custom_frames()
-    entry = dict(host_data(cell.element, BED_TECH))
+    entry = host_data_as(cell.element, login, BED_TECH)
+    if entry_transform is not None:
+        entry = entry_transform(copy.deepcopy(entry))
     pinned = {**entry, "term": cell.term, "transfer": cell.transfer}
-    if login is not None:
-        creds = list(entry.get("creds", []))
-        chosen = [c for c in creds if c.get("login") == login]
-        if not chosen:
-            raise ValueError(f"bed host {cell.element!r} has no login {login!r} in its lab entry")
-        pinned["creds"] = chosen + [c for c in creds if c.get("login") != login]
     if session_setup is not None:
         pinned["session_setup"] = session_setup
     for key, override in (options or {}).items():
@@ -477,6 +508,7 @@ def _opener_for(
     session_setup: "str | None" = None,
     login: "str | None" = None,
     options: "Mapping[str, Mapping[str, object]] | None" = None,
+    entry_transform: "EntryTransform | None" = None,
 ) -> "Callable[[], AbstractAsyncContextManager[BaseHost]]":
     """Open *cell*'s real bed host, pinned to its pair, or fail naming the host.
 
@@ -529,8 +561,8 @@ def _opener_for(
 
     *session_setup* is passed through to :func:`build_bed_host`: the
     hooked cell's opener is this one with a hook. *login* is passed
-    through the same way (:meth:`BedCell.open_host_as`), and so is *options*
-    (:meth:`BedCell.open_host_with`).
+    through the same way (:meth:`BedCell.open_host_as`), and so are *options*
+    (:meth:`BedCell.open_host_with`) and *entry_transform* (the proxied leg).
 
     The opener also closes every host of the lab it installs, once the
     guest's own close has run and whether or not the open or the body
@@ -547,7 +579,11 @@ def _opener_for(
         with bed_lab_context(BED_TECH) as lab:
             try:
                 host = build_bed_host(
-                    cell, session_setup=session_setup, login=login, options=options
+                    cell,
+                    session_setup=session_setup,
+                    login=login,
+                    options=options,
+                    entry_transform=entry_transform,
                 )
                 async with host:
                     await _require_an_answer(cell, host)
@@ -558,6 +594,13 @@ def _opener_for(
                         await lab_host.close()
 
     return opener
+
+
+def _transformed_opener(
+    cell: "Cell", entry_transform: "EntryTransform"
+) -> "Callable[[], AbstractAsyncContextManager[BaseHost]]":
+    """:func:`_opener_for` of *cell*, its host built from the entry *entry_transform* returns."""
+    return _opener_for(cell, entry_transform=entry_transform)
 
 
 def _hooked_open(cell: "Cell", session_setup: str) -> "AbstractAsyncContextManager[BaseHost]":
@@ -710,34 +753,49 @@ def bed_space() -> "list[ResolvedCell]":
         host = unpinned[cell.element]
         entry = dict(host_data(cell.element, BED_TECH))
         proxied = proxied_on(entry, cell.term, family=family_of(host))
-        password_sudo = BED_SUDO_ASKS_A_PASSWORD and password_sudo_on(
-            entry, cell.term, family=family_of(host)
-        )
         switch_user = switch_user_on(entry, cell.term, family=family_of(host))
-        if switch_user is not None and switch_user == login_on(
-            entry, cell.term, family=family_of(host)
-        ):
+        login = login_on(entry, cell.term, family=family_of(host))
+        if switch_user is not None and switch_user == login:
             raise RuntimeError(
                 f"{cell.element}: the second user {switch_user!r} is the login itself"
             )
-        resolved.append(
-            ResolvedCell(
-                cell=cell,
-                kind=bed_cell.kind,
-                open_host=bed_cell.open_host,
-                remote_scratch=_scratch_for(scratch[cell.element]),
-                vocabulary=words[cell.element],
-                family=family_of(host),
-                proxied_login=proxied,
-                password_sudo=password_sudo,
-                switch_user=switch_user,
-                switch_user_direct=switch_user is not None,
-                switch_user_may_sudo=switch_user is not None and BED_SWITCH_USER_MAY_SUDO,
-                open_shell_host=(
-                    hooked(partial(_hooked_open, cell))
-                    if cell.term == "ssh" and not proxied
-                    else None
-                ),
-            )
+        sudo = cell_sudo(
+            BED_SUDO,
+            cell.element,
+            login=login,
+            switch_user=switch_user,
+            asked=password_sudo_on(entry, cell.term, family=family_of(host)),
         )
+        if sudo is None:
+            raise RuntimeError(
+                f"{cell.element}: BED_SUDO has no row for its login {login!r} or its second "
+                f"user {switch_user!r}; a sudo fact is measured on the device, never guessed"
+            )
+        base = ResolvedCell(
+            cell=cell,
+            kind=bed_cell.kind,
+            open_host=bed_cell.open_host,
+            remote_scratch=_scratch_for(scratch[cell.element]),
+            vocabulary=words[cell.element],
+            family=family_of(host),
+            proxied_login=proxied,
+            password_sudo=sudo.password_sudo,
+            switch_user=switch_user,
+            proxy_users=proxy_users_on(entry, cell.term, family=family_of(host)),
+            switch_user_direct=switch_user is not None,
+            switch_user_may_sudo=sudo.switch_user_may_sudo,
+            sudo_user_omission=(BED_SUDO_USER_OMISSION if sudo.switch_user_may_sudo else None),
+            login_sudo=sudo.login_sudo,
+            open_shell_host=(
+                hooked(partial(_hooked_open, cell)) if cell.term == "ssh" and not proxied else None
+            ),
+        )
+        leg = proxied_cell(
+            base,
+            entry,
+            login=switch_user,
+            open_host_for=partial(_transformed_opener, cell),
+            sudo=BED_SUDO,
+        )
+        resolved.append(dataclasses.replace(base, proxied=leg))
     return resolved

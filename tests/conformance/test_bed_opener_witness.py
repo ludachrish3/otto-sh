@@ -59,6 +59,7 @@ seed happened to draw.
 import pytest
 
 from tests.conformance._bed import BED_BUSYBOX, BED_UNIX, bed_space
+from tests.conformance._framing import clean
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.conformance_bed]
 
@@ -142,12 +143,13 @@ async def test_the_bed_opener_opens_a_real_unix_host_over_ssh(transfer: str) -> 
     resolved = next(r for r in _witness_cells() if r.cell.transfer == transfer)
     assert resolved.kind == BED_UNIX
 
+    echo = f"echo {_ECHO_TOKEN}"
     async with resolved.open_host() as host:
         assert (host.term, host.transfer) == (WITNESS_TERM, transfer), (
             f"the opener built {host.term}/{host.transfer} for a cell drawn as "
             f"{WITNESS_TERM}/{transfer}"
         )
-        answered = (await host.run(f"echo {_ECHO_TOKEN}")).only
+        answered = clean((await host.run(echo)).only, resolved, echo)
         assert answered.is_ok, answered
         assert answered.output == _ECHO_TOKEN
 
@@ -181,6 +183,7 @@ async def test_the_bed_opener_opens_a_real_hopped_busybox_guest_over_telnet() ->
     )
     assert resolved.kind == BED_BUSYBOX
 
+    echo = f"echo {_ECHO_TOKEN}"
     async with resolved.open_host() as host:
         assert (host.term, host.transfer) == (BUSYBOX_WITNESS_TERM, BUSYBOX_WITNESS_TRANSFER), (
             f"the opener built {host.term}/{host.transfer} for a cell drawn as "
@@ -191,6 +194,6 @@ async def test_the_bed_opener_opens_a_real_hopped_busybox_guest_over_telnet() ->
             f"it now reports hop {host.hop!r}, so this test no longer covers the "
             f"lab-context path it was written for"
         )
-        answered = (await host.run(f"echo {_ECHO_TOKEN}")).only
+        answered = clean((await host.run(echo)).only, resolved, echo)
         assert answered.is_ok, answered
         assert answered.output == _ECHO_TOKEN

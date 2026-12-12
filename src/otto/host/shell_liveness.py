@@ -14,9 +14,12 @@ depends only on ``command_frame``, the log mode + asyncio.
 """
 
 import asyncio
-import contextlib
+import enum
 import re
+import uuid
 from collections.abc import Awaitable, Callable
+
+from typing_extensions import final
 
 from ..logger.mode import LogMode
 from .command_frame import SessionMarkers
@@ -34,6 +37,44 @@ logs nothing; a login-proxy resync sends through a handle that logs
 """
 
 
+SESSION_ID_LEN = 12
+"""Hex characters of a ``uuid4`` that make a marker id, and so the length of every marker.
+
+A session's own id and a probe's own id are both this long. The session's
+line-length guard sizes otto's framing before any session exists by rendering
+against a synthetic marker set of exactly this shape."""
+
+
+def new_session_id() -> str:
+    """Return a new marker id: :data:`SESSION_ID_LEN` hex characters of a ``uuid4``."""
+    return uuid.uuid4().hex[:SESSION_ID_LEN]
+
+
+def probe_markers() -> SessionMarkers:
+    """Return a marker set of its own, for one probe: no other probe's answer can match it."""
+    return SessionMarkers.for_session(session_id=new_session_id())
+
+
+@final
+class Liveness(enum.Enum):
+    """What :func:`confirm_live` learned of the shell, and of the line it left."""
+
+    DEAD = "dead"
+    """No probe was answered before the deadline."""
+
+    CLEAN = "clean"
+    """The shell answered, and every answer to otto's probes was read off the line."""
+
+    UNSETTLED = "unsettled"
+    """The shell answered, but an answer to an earlier probe may still be on the line.
+
+    The closing probe that would have read the earlier answers off the line
+    had no time left to be sent, or was not answered before the deadline.
+    The next reader would be handed them, so no caller hands such a line to
+    a reader: the handshake fails the open, a recovery retires the session,
+    and a login proxy's resync raises."""
+
+
 async def confirm_live(
     send: Callable[[str], Awaitable[None]],
     expect: Callable[[re.Pattern[str], float], Awaitable[str]],
@@ -44,25 +85,76 @@ async def confirm_live(
     settle: float,
     probe_timeout: float,
     deadline: float,
-) -> bool:
+) -> Liveness:
     """Prove a real shell is at its prompt by probing until confirmed or timed out.
 
-    Sleeps ``settle`` (absorbing any transition tty-flush), then repeatedly mints
-    markers via ``new_markers``, sends ``render(markers)``, and waits up to
+    Sleeps ``settle`` (absorbing any transition tty-flush), then repeatedly takes
+    markers from ``new_markers``, sends ``render(markers)``, and waits up to
     ``min(probe_timeout, remaining)`` for ``pattern(markers)`` to match. Returns
-    ``True`` on the first match, ``False`` if ``deadline`` elapses first. A
-    per-probe timeout is swallowed and retried; other read errors propagate.
+    :attr:`Liveness.DEAD` if ``deadline`` elapses first. Every read is bounded
+    by the same stop time, and the time a read may take is what is left after
+    its send; a send itself is not bounded. A per-probe timeout is swallowed
+    and the probe sent again; other read errors propagate.
+
+    A shell slower than ``probe_timeout`` is not deaf: it answers every probe
+    it was sent. When the probe that matched carried the same markers as an
+    earlier probe of this call, the match may be an earlier probe's answer,
+    and the later answers are still to come. Then one closing probe follows,
+    carrying markers of its own (:func:`probe_markers`), and the line is read
+    up to its answer within what is left of ``deadline``. A shell runs its
+    input in order, so every earlier answer comes before the closing one and
+    that read takes it: the result is :attr:`Liveness.CLEAN`. If no time is
+    left to send the closing probe, or its answer does not come before the
+    deadline, or its send raises a timeout, the result is :attr:`Liveness.UNSETTLED`:
+    the shell answered, and earlier answers may still be on the line. A caller whose probes each
+    carry fresh markers never needs the closing probe, since the read that
+    matched the last probe has read past every earlier answer; nor does a
+    probe answered the first time.
     """
     await asyncio.sleep(settle)
     loop = asyncio.get_running_loop()
     stop = loop.time() + deadline
+    sent: list[SessionMarkers] = []
     while loop.time() < stop:
         markers = new_markers()
+        repeated = markers in sent
+        sent.append(markers)
         await send(render(markers))
         remaining = stop - loop.time()
         if remaining <= 0:
             break
-        with contextlib.suppress(TimeoutError, asyncio.TimeoutError):
+        try:
             await expect(pattern(markers), min(probe_timeout, remaining))
-            return True
-    return False
+        except (TimeoutError, asyncio.TimeoutError):
+            continue
+        if not repeated:
+            return Liveness.CLEAN
+        return await _take_later_answers(send, expect, render, pattern, stop)
+    return Liveness.DEAD
+
+
+async def _take_later_answers(
+    send: Callable[[str], Awaitable[None]],
+    expect: Callable[[re.Pattern[str], float], Awaitable[str]],
+    render: Callable[[SessionMarkers], str],
+    pattern: Callable[[SessionMarkers], re.Pattern[str]],
+    stop: float,
+) -> Liveness:
+    """Send one closing probe and read up to its answer, by the loop time *stop*.
+
+    Its timeouts are its own: a shell that has answered is never probed
+    again as if it had not.
+    """
+    loop = asyncio.get_running_loop()
+    if stop - loop.time() <= 0:
+        return Liveness.UNSETTLED
+    closing = probe_markers()
+    try:
+        await send(render(closing))
+        remaining = stop - loop.time()
+        if remaining <= 0:
+            return Liveness.UNSETTLED
+        await expect(pattern(closing), remaining)
+    except (TimeoutError, asyncio.TimeoutError):
+        return Liveness.UNSETTLED
+    return Liveness.CLEAN

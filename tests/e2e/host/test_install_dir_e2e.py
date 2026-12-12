@@ -200,6 +200,7 @@ def _scaffold(tmp_path: Path, extra: str, files: dict[str, str] | None = None) -
         tmp_path / "project",
         name="install_dir_e2e",
         known_hosts=tmp_path / "known_hosts",
+        custom_hosts=True,
         extra=(
             f'[[lab.sources]]\nbackend = "jsonnet"\npaths = ["{_TECH1}"]\n\n'
             f'[project]\nlab_patterns = [".*"]\n\n{extra}'
@@ -223,6 +224,7 @@ def swept(tmp_path: Path, host_id: str) -> Iterator[tuple[Path, Path]]:
         tmp_path / "sweeper",
         name="install_dir_sweeper",
         known_hosts=tmp_path / "known_hosts",
+        custom_hosts=True,
         extra=(
             f'[[lab.sources]]\nbackend = "jsonnet"\npaths = ["{_TECH1}"]\n\n'
             '[project]\nlab_patterns = [".*"]\n'

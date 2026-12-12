@@ -64,10 +64,19 @@ names the stand-in's user as its :attr:`~ResolvedCell.switch_user`. The
 stand-in ``sudo`` never asks (as the bed's ``NOPASSWD`` logins do), and
 ``su - USER`` becomes *USER* without a password, so ``exec-options`` can
 drive ``sudo=`` and ``user=`` here without touching the runner's own sudo.
+
+THE LOOPBACK CELLS HAVE A PROXIED LEG (``tests/conformance/_entry.py``): the
+login becomes the stand-in user by the stand-in ``su - USER``, through otto's
+login proxy. That ``su`` starts a real nested shell, and ``id -un`` in it names
+the stand-in, so the proxy's switch, its identity check and every frame after
+it are real; what is not real is the account (no home, rc or profile), which
+the leg says (:attr:`~tests.conformance._resolved.ResolvedCell.login_stand_in`).
+The local and BusyBox cells are not unix hosts and have no leg.
 """
 
 import asyncio
 import contextlib
+import copy
 import dataclasses
 import json
 import os
@@ -77,6 +86,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 from otto.host.factory import create_host_from_dict
 from otto.host.host import BaseHost
@@ -91,12 +101,15 @@ from tests._fixtures.profiles import Cell
 from tests.conformance._bed import bed_space
 from tests.conformance._entry import (
     LOCAL_FAMILY,
+    EntryTransform,
     family_of,
     hooked,
+    proxied_cell,
     proxied_on,
     switch_user_on,
 )
-from tests.conformance._resolved import ResolvedCell
+from tests.conformance._framing import clean_labelled
+from tests.conformance._resolved import ResolvedCell, SudoFact
 from tests.conformance._venue import BED, current_venue
 from tests.conformance._vocabulary import POSIX
 from tests.integration.chaos._sshd import LoopbackEndpoint, loopback_sshd
@@ -147,6 +160,11 @@ STAND_IN_USER = "otto-cf-svc"
 stand-in ``su - USER`` can become them (:mod:`tests._fixtures.fake_elevation`)."""
 
 
+STAND_IN_SUDO = SudoFact(asks_password=False, may_sudo=True, keeps_timestamp=True)
+"""The stand-in ``sudo``'s answer for every account: it lets anyone, and never asks
+(:func:`stand_in_elevation`)."""
+
+
 def _stand_in_for(login: str) -> str:
     """:data:`STAND_IN_USER`, refusing a venue whose *login* is that user.
 
@@ -194,6 +212,17 @@ def _stand_in_creds(login: str) -> "list[Cred]":
     return [CredSpec.model_validate(stand_in_cred_entry(login)).to_cred()]
 
 
+def with_stand_in(entry: "dict[str, Any]") -> "dict[str, Any]":
+    """*entry* with the stand-in's cred after its own, switched to from its first cred's login.
+
+    The one composition of a loopback host's entry: the opener builds the host
+    from it and :func:`_loopback_ssh_cells` reads the proxied leg's facts off it,
+    so a cred added here reaches both.
+    """
+    creds = list(entry["creds"])
+    return {**entry, "creds": [*creds, stand_in_cred_entry(creds[0]["login"])]}
+
+
 @dataclasses.dataclass(frozen=True)
 class StandIn:
     """Where :func:`stand_in_elevation` put the stand-in, and the variables that use it."""
@@ -210,7 +239,7 @@ def stand_in_elevation() -> Iterator[StandIn]:
     """Install the stand-in elevation in a fresh directory for the life of one host.
 
     ``NOPASSWD``: the stand-in ``sudo`` never asks, as on the bed's GNU logins
-    (``tests/conformance/_bed.py``, ``BED_SUDO_ASKS_A_PASSWORD``).
+    (``tests/conformance/_bed.py``, ``BED_SUDO``).
     """
     with tempfile.TemporaryDirectory(prefix="conformance-elevation-") as tmp:
         root = Path(tmp)
@@ -365,7 +394,14 @@ def _loopback_ssh_cells() -> "list[ResolvedCell]":
         switch_users = {
             term: switch_user_on(entry_of(entry), term, family=family) for term in host.valid_terms
         }
-    return [
+    # The proxied leg's entry is the one the opener builds from: the resolved
+    # entry and the stand-in's cred (`_loopback_opener`). Its login is the
+    # stand-in, reached from the loopback login by the stand-in `su - USER`,
+    # which is a real nested shell whose `id -un` names the stand-in; the cell
+    # says so (`login_stand_in`). Both accounts answer to the stand-in sudo.
+    leg_entry = with_stand_in(entry_of(entry))
+    leg_sudo = {(element, STAND_IN_USER): STAND_IN_SUDO, (element, login): STAND_IN_SUDO}
+    cells = [
         ResolvedCell(
             cell=Cell(element, term, transfer),
             kind=LOOPBACK_SSH,
@@ -390,6 +426,27 @@ def _loopback_ssh_cells() -> "list[ResolvedCell]":
         )
         for term, transfer in pairs
     ]
+    return [
+        dataclasses.replace(
+            base,
+            proxied=proxied_cell(
+                base,
+                leg_entry,
+                login=STAND_IN_USER,
+                open_host_for=partial(_loopback_transformed, base.cell.term, base.cell.transfer),
+                sudo=leg_sudo,
+                stand_in=True,
+            ),
+        )
+        for base in cells
+    ]
+
+
+def _loopback_transformed(
+    term: str, transfer: str, entry_transform: "EntryTransform"
+) -> "Callable[[], AbstractAsyncContextManager[BaseHost]]":
+    """:func:`_loopback_opener`, its host built from the entry *entry_transform* returns."""
+    return _loopback_opener(term, transfer, entry_transform=entry_transform)
 
 
 def _loopback_build(
@@ -400,7 +457,11 @@ def _loopback_build(
 
 
 def _loopback_opener(
-    term: str, transfer: str, *, session_setup: "str | None" = None
+    term: str,
+    transfer: str,
+    *,
+    session_setup: "str | None" = None,
+    entry_transform: "EntryTransform | None" = None,
 ) -> "Callable[[], AbstractAsyncContextManager[BaseHost]]":
     """Stand up a throwaway ``sshd`` and a ``UnixHost`` pinned to this pair.
 
@@ -411,6 +472,11 @@ def _loopback_opener(
     *session_setup* names a registered hook for the host to carry: the
     hooked cell's opener (``tests/conformance/_entry.py``) is this
     same opener with one.
+
+    *entry_transform* is applied to a deep copy of the entry, after the
+    stand-in's cred is added and before the host is built: the proxied leg's
+    opener (``tests/conformance/_entry.py``, ``proxied_entry``), as
+    ``tests/conformance/_bed.py``'s ``build_bed_host`` applies it.
     """
 
     @contextlib.asynccontextmanager
@@ -436,10 +502,11 @@ def _loopback_opener(
             # Declared whether or not this cell switches to the stand-in: a
             # proxied cred is never read as the entry's own second user
             # (`switch_user_on`), so it changes no cell's route.
-            login = pinned["creds"][0]["login"]
-            pinned["creds"] = [*pinned["creds"], stand_in_cred_entry(login)]
+            pinned = with_stand_in(pinned)
             if session_setup is not None:
                 pinned["session_setup"] = session_setup
+            if entry_transform is not None:
+                pinned = entry_transform(copy.deepcopy(pinned))
             async with create_host_from_dict(pinned, element=element_of(flat)) as host:
                 yield host
 
@@ -515,11 +582,13 @@ def _busybox_opener(
                 capture_output=True,
                 timeout=_INSTALL_TIMEOUT_S,
             )
+            stand_in_label = f"BusyBox {release.version} stand-in"
             async with LocalHost(creds=_stand_in_creds(process_user() or "")) as host:
                 # The stand-in elevation ahead of the applets: BusyBox's own
                 # `su` and `id` would otherwise shadow it, and the hermetic
                 # venue drives no real user switch (module docstring).
-                await host.run(f'export PATH="{stand_in.bin_dir}:{applets}:$PATH"')
+                export = f'export PATH="{stand_in.bin_dir}:{applets}:$PATH"'
+                clean_labelled((await host.run(export)).only, stand_in_label, export)
                 # Confirm the prepend took, rather than assuming it. The
                 # session is a real shell and `export` is a real command; if
                 # it did not take, every later assertion would measure the
@@ -532,7 +601,8 @@ def _busybox_opener(
                 # stringifies to `['...']`, which contains the path and so
                 # passes a naive `in` check while failing `startswith`. This
                 # guard caught exactly that bug in its own first run.
-                probe = (await host.run("command -v md5sum")).only
+                which = "command -v md5sum"
+                probe = clean_labelled((await host.run(which)).only, stand_in_label, which)
                 where = probe.output
                 if not probe.is_ok or not where.startswith(f"{applets}/"):
                     raise RuntimeError(

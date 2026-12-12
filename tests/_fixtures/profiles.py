@@ -33,16 +33,12 @@ is a product concept that ``os_type`` selects, and it supplies defaults *into*
 the factory. This records what a host came out with.
 """
 
-import importlib
-import sys
 from dataclasses import dataclass
 
 from otto.host.capability import console_transfer_menu
-from otto.host.command_frame import FRAME_CLASSES
 from otto.host.embedded_host import EmbeddedHost
 from otto.host.factory import create_host_from_dict
-from tests._fixtures.labdata import element_of, entry_of, flat_hosts
-from tests._fixtures.paths import ensure_custom_hosts_on_path
+from tests._fixtures.labdata import element_of, entry_of, flat_hosts, register_custom_hosts
 
 
 @dataclass(frozen=True)
@@ -132,30 +128,16 @@ def _ensure_custom_frames() -> None:
     run where some other conftest already imported the module, so the same
     code passes or fails depending on the pytest invocation. Importing it
     here makes the resolver independent of what else has been collected.
+    The unix guests' ``mysql`` cred names the package's ``sudo-su-shell``
+    proxy the same way.
 
-    Checks ``FRAME_CLASSES`` itself first, rather than trusting
-    ``sys.modules``: if the frame is already registered there is nothing to
-    do, and this returns immediately. Measured: the root conftest's
-    ``_isolate_registries`` fixture (autouse, ``tests/conftest.py:1711``)
-    snapshots ``FRAME_CLASSES`` per test and, on teardown, its
-    ``_restore_tables`` helper (``tests/conftest.py:1766-1837``) evicts
-    the *registering* module (``custom_hosts``, the origin
-    ``register_command_frame`` records) from ``sys.modules`` -- but not the
-    already-imported ``custom_hosts.zephyr_inline`` submodule, which stays
-    cached. So when the frame is NOT already registered -- including right
-    after that eviction -- a plain re-import of the dotted submodule would
-    hit Python's cached-module fast path and never re-run
-    ``custom_hosts/__init__.py``, so ``register_command_frame`` would never
-    fire again. That is why, only on this branch, both ``sys.modules``
-    entries are evicted before importing: it forces a truly fresh import
-    that re-runs ``__init__.py`` and re-registers.
+    The work is :func:`tests._fixtures.labdata.register_custom_hosts`, which
+    calls the package's own ``register`` rather than trusting ``sys.modules``:
+    the root conftest's registry isolation can drop the entries while the
+    package (or only its ``zephyr_inline`` submodule) stays imported, and a
+    re-import would then never re-register.
     """
-    if "zephyr-inline" in FRAME_CLASSES:
-        return
-    ensure_custom_hosts_on_path()
-    sys.modules.pop("custom_hosts", None)
-    sys.modules.pop("custom_hosts.zephyr_inline", None)
-    importlib.import_module("custom_hosts.zephyr_inline")
+    register_custom_hosts()
 
 
 def axes_for(element: str, tech: str = "tech1") -> HostAxes:

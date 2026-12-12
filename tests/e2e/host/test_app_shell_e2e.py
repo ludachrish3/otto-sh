@@ -18,26 +18,16 @@ Two application REPLs are driven for real, end to end:
   ``Select``/``Row``/``QueryStats`` object graph authored against the *real*
   bordered ``mysql`` table output.
 
-Containment (mirrors ``test_login_proxy_e2e.py``)
--------------------------------------------------
-``CredSpec`` validates a cred's ``proxy`` against the ``LOGIN_PROXIES`` registry
-at ingest, so a proxy-referencing cred must never be written to shared lab data
-(that would break every unit context that loads it without the proxy
-registered). This module is therefore self-contained: it registers the
-``sudo-su-shell`` proxy at module scope (``overwrite=True`` so re-import under
-xdist and co-import with the login-proxy e2e are both idempotent) and builds its
-mysql host from an INLINE dict, reading only the leased VM's IP read-only from
-``tech1/lab.jsonnet`` — never its creds. Zero shared-file mutation.
-
-mysql connection note
----------------------
-The ``mysql`` client resolves its *default* DB user from the terminal login name
-(``getlogin()`` / utmp = the SSH login, ``vagrant``), NOT from the ``su``'d euid
-(``mysql``), so a bare ``mysql`` connects as ``vagrant@localhost`` and is
-denied. The launch therefore passes ``-u mysql`` explicitly; combined with the
-``mysql`` OS user's socket peer-credential, ``auth_socket`` authenticates
-``mysql@localhost`` with no password. ``--pager=cat`` makes the interactive
-client dump results directly instead of paging through ``less``.
+The mysql host
+--------------
+The host is built from the leased guest's own entry in ``tech1/lab.jsonnet``,
+which declares the ``mysql`` user (``proxy: "sudo-su-shell"``, ``via:
+"vagrant"``); ``tests/custom_hosts`` registers that proxy, once, for every
+loader of the lab. The entry's first credential is ``vagrant``, the login the
+story starts from, and it is the one that must not change: the app shell
+switches to ``mysql`` from it. The shell itself is
+:class:`tests._fixtures.app_shells.MySql`, whose docstring says why the launch
+names ``-u mysql``.
 """
 
 import asyncio
@@ -50,19 +40,22 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from otto import AppShell, Parsed, register_login_proxy
+from otto import AppShell, Parsed
 from otto.host.app_shell import (
     AppShellActiveError,
     AppShellExitedError,
     AppShellLaunchError,
     AppShellTimeoutError,
 )
-from otto.host.element import Element
-from otto.host.factory import create_host_from_dict
 from otto.host.local_host import LocalHost
 from tests._fixtures._host_pool import UNIX_POOL as _UNIX_POOL
 from tests._fixtures._host_pool import lease_unix_host
+from tests._fixtures.app_shells import MySql, mysql_bed_host
 from tests._fixtures.labdata import host_data
+from tests._fixtures.paths import ensure_custom_hosts_on_path
+
+ensure_custom_hosts_on_path()
+from custom_hosts import SUDO_SU_SHELL
 
 # ---------------------------------------------------------------------------
 # python3 REPL — runs hostless on LocalHost (no bed)
@@ -365,51 +358,6 @@ async def test_a_launch_timeout_recovers_the_shell_and_leaves_exact_runs(local_h
 # ---------------------------------------------------------------------------
 
 
-async def _sudo_su_shell(io, ctx):
-    # Root-mediated: non-root `su -s` is silently ignored for restricted-shell
-    # targets (util-linux). vagrant is passwordless sudo on the test VMs. The
-    # post-transition resync lives in the shared engine, not here.
-    await io.send(f"sudo su -s /bin/bash {ctx.target.login}\n")
-
-
-async def _sudo_su_shell_undo(io, ctx):
-    await io.send("exit\n")
-
-
-register_login_proxy("sudo-su-shell", _sudo_su_shell, undo=_sudo_su_shell_undo, overwrite=True)
-
-
-_MYSQL_CREDS: list[dict[str, str]] = [
-    {"login": "vagrant", "password": "vagrant"},
-    {"login": "mysql", "password": "Password1", "proxy": "sudo-su-shell", "via": "vagrant"},
-]
-
-
-def _mysql_host_dict(ip: str, element: str, **overrides: object) -> dict[str, object]:
-    """Build an inline host dict carrying the mysql proxied cred (default user vagrant)."""
-    data: dict[str, object] = {
-        "ip": ip,
-        "creds": [dict(c) for c in _MYSQL_CREDS],
-    }
-    data.update(overrides)
-    return data
-
-
-class MySql(AppShell):
-    """The interactive ``mysql`` client on the ``otto_test`` DB, as an app shell.
-
-    ``user='mysql'`` makes the shell's entry switch the
-    session to the ``mysql`` OS user (via the ``sudo-su-shell`` proxy) before
-    launching the client. See the module docstring for why ``-u mysql`` is
-    required on the launch line.
-    """
-
-    launch = "mysql -u mysql --pager=cat otto_test"
-    prompt = re.compile(r"mysql> \Z")
-    quit_cmd = "quit"
-    user = "mysql"
-
-
 class Row(Parsed):
     """One data row of a bordered ``mysql`` result: ``|  1 | Alice | Smith |``.
 
@@ -493,9 +441,9 @@ async def test_mysql_appshell_full_story(leased_host: tuple[str, str]) -> None:
     element, ip = leased_host
     await _assert_sshd_reachable(element, ip)
 
-    host = create_host_from_dict(
-        _mysql_host_dict(ip, element), element=Element(name=element)
-    )  # default user: vagrant
+    host = mysql_bed_host(element)  # default user: vagrant, the entry's first cred
+    mysql = next(cred for cred in host.creds if cred.login == "mysql")
+    assert (mysql.proxy, mysql.via) == (SUDO_SU_SHELL, "vagrant"), mysql
     try:
         async with MySql(host) as sql:
             # Literal table name inline (no interpolation) — the table is a fixed

@@ -4,10 +4,10 @@ Every route relays each output line it reads through
 :meth:`~otto.host.host.BaseHost._log_output`: one record per line, on a
 logger under ``otto``, whose ``host`` extra is the host that ran it and whose
 message is :func:`~otto.host.host.output_log_prefix` followed by the line.
-These helpers read a host's own output records only: a session the user named
-logs under ``@<host>/<name>`` (``output_log_prefix(name, session=...)``), and
-no conformance test opens one.
-:func:`output_record` is the one test of "this record is this host's output";
+A session the user named logs its output under ``@<host>/<name>``
+(``output_log_prefix(name, session=...)``). :func:`output_session` is the one
+test of "this record is command output", a host's own or a named session's;
+:func:`output_record` reads a host's own output records only, through it;
 :func:`logged_lines` and :func:`logged_output` collect those lines (and their
 modes) for a block, ``tests.conformance._started`` watches them for a start
 token, and :func:`records_containing` finds a token in any record of otto's.
@@ -36,6 +36,34 @@ class OutputRecord:
     """The record's ``log_mode``, the stamp the console filter reads."""
 
 
+#: A session name no host or session carries, to split the product's output
+#: prefix into what comes before a session name and what comes after it.
+_SESSION_PROBE = "\x00session\x00"
+
+
+def output_session(record: logging.LogRecord) -> "str | None":
+    """The session whose command output *record* is (``""`` for the host's own), or ``None``.
+
+    The one test of "this record is command output": the record names a host
+    (its ``host`` extra) and its message starts with that host's output prefix
+    (:func:`~otto.host.host.output_log_prefix`), with no session or with one.
+    A command record carries ``relayed`` too, so that is not the test. The
+    session name is returned as the prefix spells it (markup-escaped).
+    """
+    host = getattr(record, "host", None)
+    name = getattr(host, "name", None)
+    if not isinstance(name, str):
+        return None
+    message = record.getMessage()
+    if message.startswith(output_log_prefix(name)):
+        return ""
+    before, _, after = output_log_prefix(name, session=_SESSION_PROBE).partition(_SESSION_PROBE)
+    if not message.startswith(before):
+        return None
+    session, found, _ = message[len(before) :].partition(after)
+    return session if found and session else None
+
+
 def output_record(record: logging.LogRecord, host: BaseHost) -> "OutputRecord | None":
     """The output line *record* carries for *host*, or ``None`` when it is not *host*'s output.
 
@@ -45,9 +73,7 @@ def output_record(record: logging.LogRecord, host: BaseHost) -> "OutputRecord | 
     message), no split, no strip. A record of another host, or one of
     *host*'s command lines, is ``None``.
     """
-    if getattr(record, "host", None) is not host:
-        return None
-    if not record.getMessage().startswith(output_log_prefix(host.name)):
+    if getattr(record, "host", None) is not host or output_session(record) != "":
         return None
     text = getattr(record, "relayed", None)
     if text is None:
@@ -67,7 +93,7 @@ class _RecordHandler(logging.Handler):
 
 
 @contextlib.contextmanager
-def _watching_records(seen: "Callable[[logging.LogRecord], None]", *, level: int) -> Iterator[None]:
+def watching_records(seen: "Callable[[logging.LogRecord], None]", *, level: int) -> Iterator[None]:
     """Call *seen* with every record otto's loggers emit at *level* or above while the block runs.
 
     The handler is attached for the block's life only, and the logger's
@@ -95,7 +121,7 @@ def watching_output(host: BaseHost, seen: "Callable[[OutputRecord], None]") -> I
         if found is not None:
             seen(found)
 
-    with _watching_records(output, level=logging.INFO):
+    with watching_records(output, level=logging.INFO):
         yield
 
 
@@ -129,5 +155,5 @@ def records_containing(token: str) -> "Iterator[list[str]]":
         if token in text:
             found.append(f"{record.name} {record.levelname}: {record.getMessage()!r}")
 
-    with _watching_records(check, level=logging.DEBUG):
+    with watching_records(check, level=logging.DEBUG):
         yield found

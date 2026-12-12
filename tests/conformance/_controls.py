@@ -69,6 +69,7 @@ from otto.host.host import BaseHost
 from otto.result import CommandResult
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
+from tests.conformance._framing import assert_clean_output
 from tests.conformance._vocabulary import Vocabulary
 
 CONTROL_MARK = "positive_control"
@@ -193,19 +194,32 @@ def walk_test_functions(
     parsed twice: the support-matrix tests ask thousands of times.
     """
     rel = path.relative_to(CHECKOUT_ROOT).as_posix()
+    tree = _parsed(path.read_text(encoding="utf-8"), str(path))
+    for nodeid, node, _classes in _walk_tree(tree, rel):
+        yield nodeid, node
+
+
+def _walk_tree(
+    tree: ast.Module, rel: str
+) -> "Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, list[ast.ClassDef]]]":
+    """Every ``test*`` function in *tree*, as ``(nodeid, node, enclosing classes)``.
+
+    The one walk :func:`walk_test_functions` and :func:`mark_users` share;
+    *rel* is the file's path as a nodeid spells it.
+    """
 
     def visit(
-        body: "list[ast.stmt]", prefix: str
-    ) -> "Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef]]":
+        body: "list[ast.stmt]", prefix: str, classes: "list[ast.ClassDef]"
+    ) -> "Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, list[ast.ClassDef]]]":
         for node in body:
             if isinstance(node, ast.ClassDef):
-                yield from visit(node.body, f"{prefix}{node.name}::")
+                yield from visit(node.body, f"{prefix}{node.name}::", [*classes, node])
             elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith(
                 "test"
             ):
-                yield f"{rel}::{prefix}{node.name}", node
+                yield f"{rel}::{prefix}{node.name}", node, classes
 
-    yield from visit(_parsed(path.read_text(encoding="utf-8"), str(path)).body, "")
+    yield from visit(tree.body, "", [])
 
 
 @functools.cache
@@ -232,6 +246,101 @@ def discover_controls() -> "list[Control]":
         for path in sorted(CONFORMANCE_ROOT.glob("test_*.py"))
         for nodeid, node in walk_test_functions(path)
         if (surface := control_surface_of(node)) is not None
+    ]
+
+
+FRAME_LEAK_EXPECTED_MARK = "frame_leak_expected"
+"""``@pytest.mark.frame_leak_expected("<reason>")``: a control leaking frame text on purpose."""
+
+FRAME_LEAK_INJECTORS: "tuple[str, ...]" = (
+    (
+        "tests/conformance/test_frame_app_shell_contract.py"
+        "::test_control_a_frame_in_an_application_shell_is_refused_and_seen_in_every_sink"
+    ),
+    (
+        "tests/conformance/test_frame_contract.py"
+        "::test_control_a_frame_in_output_is_refused_and_seen_in_every_sink"
+    ),
+    (
+        "tests/conformance/test_frame_identity_contract.py"
+        "::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink"
+    ),
+    (
+        "tests/conformance/test_frame_session_contract.py"
+        "::test_control_a_frame_in_a_named_session_is_refused_and_seen_in_every_sink"
+    ),
+)
+"""The nodeids of the controls allowed to carry :data:`FRAME_LEAK_EXPECTED_MARK`.
+
+Each is a positive control that injects frame text into a sink to prove the
+frame verdict can go red; ``tests/unit/test_conformance_frame_protocol.py``
+pins the marker's users to exactly this list.
+"""
+
+
+def carries_mark(node: ast.AST, mark_name: str) -> bool:
+    """Whether a ``pytest.mark.<mark_name>(...)`` call appears anywhere inside *node*.
+
+    Anywhere, so a marker inside a list (a ``pytestmark``) or a parameter's
+    ``marks=`` counts as well as a decorator; read through
+    :func:`mark_string_arguments`, the one reader of a marker off source.
+    """
+    return any(mark_string_arguments(inner, mark_name) is not None for inner in ast.walk(node))
+
+
+def _pytestmark_values(body: "list[ast.stmt]") -> "list[ast.expr]":
+    """The values *body* assigns to ``pytestmark``, plainly or with an annotation."""
+    values: "list[ast.expr]" = []
+    for statement in body:
+        if (
+            isinstance(statement, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "pytestmark"
+                for target in statement.targets
+            )
+        ) or (
+            isinstance(statement, ast.AnnAssign)
+            and isinstance(statement.target, ast.Name)
+            and statement.target.id == "pytestmark"
+            and statement.value is not None
+        ):
+            values.append(statement.value)
+    return values
+
+
+def mark_users(tree: ast.Module, rel: str, mark_name: str) -> "list[str]":
+    """Every test function in *tree* that carries ``pytest.mark.<mark_name>``, as nodeids.
+
+    However the marker reaches it, as pytest would apply it: its own
+    decorators (a ``pytest.param(..., marks=...)`` inside a ``parametrize``
+    among them), an enclosing class's decorators or ``pytestmark``, or the
+    module's ``pytestmark``. *rel* is the file's path as a nodeid spells it.
+    """
+    module = any(carries_mark(value, mark_name) for value in _pytestmark_values(tree.body))
+    users = []
+    for nodeid, node, classes in _walk_tree(tree, rel):
+        inherited = module or any(
+            carries_mark(decorator, mark_name)
+            for cls in classes
+            for decorator in [*cls.decorator_list, *_pytestmark_values(cls.body)]
+        )
+        if inherited or any(
+            carries_mark(decorator, mark_name) for decorator in node.decorator_list
+        ):
+            users.append(nodeid)
+    return users
+
+
+def frame_leak_expected_users() -> "list[str]":
+    """Every test carrying :data:`FRAME_LEAK_EXPECTED_MARK`, as nodeids, in order."""
+    return [
+        nodeid
+        for path in sorted(CONFORMANCE_ROOT.glob("test_*.py"))
+        for nodeid in mark_users(
+            _parsed(path.read_text(encoding="utf-8"), str(path)),
+            path.relative_to(CHECKOUT_ROOT).as_posix(),
+            FRAME_LEAK_EXPECTED_MARK,
+        )
     ]
 
 
@@ -294,6 +403,11 @@ def control_surface_of_item(item: "pytest.Item") -> "str | None":
     return marker.args[0] or None
 
 
+def remove_command(words: Vocabulary, path: Path) -> str:
+    """The command that deletes *path* in *words*' userland: what removal sends and is judged by."""
+    return words.remove_file_template.format(path=path)
+
+
 async def remove_landed(host: BaseHost, words: Vocabulary, path: Path) -> "CommandResult":
     """Delete *path* on *host*, best-effort, and answer what the host said.
 
@@ -314,10 +428,13 @@ async def remove_landed(host: BaseHost, words: Vocabulary, path: Path) -> "Comma
     skipped its cleanup whenever the put failed would leave litter behind the
     next failure as surely as it did behind that one.
     """
-    return (await host.run(words.remove_file_template.format(path=path))).only
+    removed = await host.run(remove_command(words, path))  # value judged by assert_bed_left_clean
+    return removed.only
 
 
-def assert_bed_left_clean(removed: "CommandResult", path: Path, cell: Cell) -> None:
+def assert_bed_left_clean(
+    removed: "CommandResult", path: Path, cell: Cell, words: Vocabulary
+) -> None:
     """Require :func:`remove_landed`'s attempt to have SUCCEEDED.
 
     Run on the success path only. The exemplar
@@ -344,3 +461,7 @@ def assert_bed_left_clean(removed: "CommandResult", path: Path, cell: Cell) -> N
         f"A control that leaves the bed dirtier than it found it is a control "
         f"that breaks the next run"
     )
+    # The removal's value is judged here rather than in `remove_landed`, which
+    # must never raise, against the command the test sent (`remove_command`).
+    command = remove_command(words, path)
+    assert_clean_output(removed.output, str(cell), command, read_back=words.status_read_back)

@@ -277,7 +277,7 @@ class Voice:
     branches: "tuple[Branch, ...]" = ()
     """The observables this surface can offer, when it offers more than one.
 
-    Empty for a surface with a single observable, which is seventeen of the twenty-two today.
+    Empty for a surface with a single observable, which is twenty-one of the twenty-six today.
     Non-empty means :attr:`capability` is never used for a MEASURED cell: the cell's
     own stored ``observable`` decides which arm ran, and an observable matching no arm
     -- or more than one -- publishes NO promise and fails the docs build.
@@ -345,6 +345,94 @@ VOICE: "dict[str, Voice]" = {
             ),
         ),
         narrowed="the contract declares such a device outside its own domain",
+    ),
+    "frame-output": Voice(
+        short="frame hidden",
+        capability=(
+            "read a command's output -- none, one line or many, or a line that only looks "
+            "like one of otto's markers -- with none of the markers otto frames each "
+            "command with in it, on the console or in `console.log` and `verbose.log`"
+        ),
+        narrowed="the contract declares such a device outside its own domain",
+    ),
+    "frame-session": Voice(
+        short="session frame hidden",
+        capability=(
+            "open a named session with `open_session` and read its commands' output with "
+            "none of otto's markers in it, on the console or in `console.log` and "
+            "`verbose.log`"
+        ),
+        narrowed=(
+            "the contract declares a host whose console serves one client "
+            "(`opens_a_single_client_console`) outside its own domain for now"
+        ),
+        reader_narrowed=(
+            "a named session there would be a second connection to a console that serves "
+            "one client; the contract does not dial it, because a refused connection can "
+            "leave a Zephyr board refusing every connection until it is restarted"
+        ),
+    ),
+    "frame-identity": Voice(
+        short="identity frame hidden",
+        capability=(
+            "run a command as another user -- with `user=`, inside `as_user()`, on a named "
+            "session after `switch_user`, with `sudo=True`, or as a user reached through a "
+            "login proxy -- and read its output with none of otto's markers in it, on the "
+            "console or in `console.log` and `verbose.log`"
+        ),
+        narrowed=(
+            "the contract declares a host with no second user (`switch_user`) and no user "
+            "reached through a login proxy (`proxy_users`) outside its own domain"
+        ),
+        reader_narrowed=(
+            "the host declares no second user and no user reached through a login proxy, "
+            "so there is no other user to run a command as"
+        ),
+        unproven=[
+            Unproven(
+                short="otto's sudo prompt line in a `sudo=True` value",
+                text=(
+                    "With `sudo=True`, where sudo asks for a password, the value may begin "
+                    "with a line `otto-sudo-<id>:`, the prompt otto sets. This is measured, "
+                    "not promised: `run` has the line, and `exec` has it only where sudo asks "
+                    "every time."
+                ),
+            ),
+            Unproven(
+                short="`switch_user` on a named session over `console`",
+                text=(
+                    "On a machine reached over `console`, `switch_user` on a named session is "
+                    "not checked: a named session there would be a second connection to a "
+                    "console that serves one client."
+                ),
+            ),
+            Unproven(
+                short="a user reached through a login proxy, where none is declared",
+                text=(
+                    "Running as a user reached through a login proxy, and that user being "
+                    "refused a file only the login may read, is checked only on hosts whose "
+                    "lab entry declares such a user."
+                ),
+            ),
+        ],
+    ),
+    "frame-app-shell": Voice(
+        short="app shell frame hidden",
+        capability=(
+            "drive an application shell with `AppShell.cmd`, on a session of its own or on a "
+            "borrowed named session, and read exactly its replies, with none of otto's markers "
+            "in any reply, on the console or in `console.log` and `verbose.log`"
+        ),
+        narrowed=(
+            "the contract declares a host that is neither a unix host (`UNIX`) nor a BusyBox "
+            "guest (`BED_BUSYBOX`), or whose console serves one client "
+            "(`opens_a_single_client_console`), outside its own domain"
+        ),
+        reader_narrowed=(
+            "an application shell needs a session of its own or a named one, which on a "
+            "console that serves one client would be a second connection; and the contract "
+            "drives `sh -i`, which it asks only of a unix host or a BusyBox device"
+        ),
     ),
     "exec-failure-in-sequence": Voice(
         short="failure in a sequence",
@@ -427,8 +515,8 @@ VOICE: "dict[str, Voice]" = {
     "exec-stdin": Voice(
         short="exec stdin",
         # One promise. Its elevated arm (under `sudo=True`, after a password
-        # otto answers) runs on no device: no bed or hermetic cell's sudo asks
-        # a password (tests/conformance/_bed.py, BED_SUDO_ASKS_A_PASSWORD), so
+        # otto answers) runs on no device: no cell this contract runs on has a
+        # sudo that asks a password (tests/conformance/_bed.py, BED_SUDO), so
         # the page states that case under "Undefined" and promises it nowhere.
         capability=(
             "run an `exec` without `expects=` and have its command read end of file on "
@@ -528,8 +616,9 @@ VOICE: "dict[str, Voice]" = {
             Unproven(
                 short="`sudo=` with `user=` on a device",
                 text=(
-                    "`sudo=` together with `user=` runs on no device: no login on the test "
-                    "bed may do it, so only a stand-in `sudo` on the local machine checks it."
+                    "`sudo=` together with `user=` is not run on a device yet: the suite does "
+                    "not yet answer sudo's password for a second user, so only a stand-in "
+                    "`sudo` on the local machine checks it."
                 ),
             ),
             Unproven(
@@ -3136,8 +3225,8 @@ EXEC_SESSION_CASES = (
         "call with a `user` runs in a session opened as that user, over their own SSH "
         "connection where they have SSH credentials of their own",
         note=(
-            "No host the suite tests has a proxied login "
-            "({ref}`What is not covered at all <command-contracts-not-covered>`)."
+            "What the suite checks through a proxied login is under "
+            "{ref}`What is not covered at all <command-contracts-not-covered>`."
         ),
     ),
     SessionCase(
@@ -3615,12 +3704,22 @@ def render_contracts_overview(
         lines.append("")
     lines += ["(command-contracts-not-covered)=", "", "## What is not covered at all", ""]
     if not any(cell.proxied_login for cell in cells):
-        lines += [
-            "No host the conformance suite reaches has a **proxied** login, so the",
-            "session a proxied login takes is covered by unit tests only, and none of",
-            "the promises on these pages is checked through it.",
-            "",
-        ]
+        if any(cell.proxied is not None for cell in cells):
+            lines += [
+                "No host the conformance suite reaches has a **proxied** login of its",
+                "own. The suite gives some of its hosts one for a single promise: that",
+                "otto's own framing stays out of a command's output and out of the",
+                "console and the log files. Every other promise on these pages is",
+                "covered through a proxied login by unit tests only.",
+                "",
+            ]
+        else:
+            lines += [
+                "No host the conformance suite reaches has a **proxied** login, so the",
+                "session a proxied login takes is covered by unit tests only, and none of",
+                "the promises on these pages is checked through it.",
+                "",
+            ]
     lines += [
         "A docker container's `exec` is designed to follow its parent host's session",
         "({ref}`What a command's output holds <command-output-contract>`), but no",

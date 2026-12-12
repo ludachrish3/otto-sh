@@ -51,6 +51,7 @@ def _make_project(root: Path) -> Path:
         version="0.1.0",
         tests=["tests"],
         extra=SETTINGS_EXTRA,
+        custom_hosts=True,
         files={"tests/test_placeholder.py": "def test_placeholder() -> None:\n    assert True\n"},
     )
 

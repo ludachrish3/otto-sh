@@ -82,7 +82,7 @@ _PYTEST_TIMEOUT_FLOOR_S = 60
 # The fourth: the Makefile's session-wide wrap. Derived below, next to its test.
 _MAKE_SESSION_CAP_FLOOR_S = 1800
 # The conformance bed lane has its own wrap. Derived below, next to its test.
-_CONFORMANCE_BED_CAP_FLOOR_S = 1527
+_CONFORMANCE_BED_CAP_FLOOR_S = 2233
 # coverage-python's legs have their own wrap. Derived below, next to its test.
 _COVERAGE_CAP_FLOOR_S = 3000
 # A CI job that invokes a wrapped lane must outlast the wrap AND the setup
@@ -369,8 +369,10 @@ def test_make_declares_a_session_cap_far_above_the_leg() -> None:
 # `CONFORMANCE_BED_TIMEOUT`: its slowest cells are on real lab guests, one of
 # them emulated, so its runtime is set by the bed and not by this machine's
 # suite. The rule is the same one level across: a runaway guard, never a
-# discriminator. Three clean runs of the whole lane with the netcat contract on
-# every netcat host took 1377 s, 1296 s and 1290 s, a spread of 87 s. The floor
+# discriminator. With the frame contracts and the proxied-login leg folded in,
+# the whole lane took 1788 s on a quiet machine, 1980 s beside another
+# session's emulated build and 2083 s beside two other sessions' work, a
+# spread of 295 s. The floor
 # is the slowest of them plus 150 s: a cap under it is inside the lane's own
 # spread, and a slow guest would end a healthy run as exit 124 with no failing
 # test behind it. A lane that grows past the floor's premise re-measures and
@@ -382,7 +384,7 @@ def test_make_declares_a_conformance_bed_cap_above_the_measured_lane() -> None:
     cap = makefile_session_cap(makefile, "CONFORMANCE_BED_TIMEOUT")
     assert cap >= _CONFORMANCE_BED_CAP_FLOOR_S, (
         f"CONFORMANCE_BED_TIMEOUT is {cap}s, below the {_CONFORMANCE_BED_CAP_FLOOR_S}s floor. "
-        f"The whole lane has been measured at 1377s on the bed; a cap within 150s of that is "
+        f"The whole lane has been measured at 2083s on the bed; a cap within 150s of that is "
         f"inside the lane's spread and reddens a healthy run on a slow guest"
     )
     assert "$(CONFORMANCE_BED_TIMEOUT)" in makefile, (
