@@ -82,10 +82,12 @@ from _pytest.mark.expression import Expression
 
 from noxfile import (
     BED_CLAUSES,
+    COVERAGE_CLAUSES,
     HOSTLESS_E2E_CANARY_SERIAL_ARGS,
     HOSTLESS_E2E_CANARY_TEST_ARGS,
     HOSTLESS_MIDDLE_SERIAL_ARGS,
     HOSTLESS_MIDDLE_TEST_ARGS,
+    OPT_IN_CLAUSES,
     TESTS_ALL_NONPRIMARY_SERIAL_ARGS,
     TESTS_ALL_NONPRIMARY_TEST_ARGS,
     TESTS_BED_SERIAL_ARGS,
@@ -1918,14 +1920,10 @@ def _make_legs(start: str) -> "tuple[_Leg, ...]":
 # lists the rows to add or drop. Roots are relative to the checkout; () means
 # pyproject's testpaths. A nox surface carries the interpreter the release runs
 # it on ("@3.10"); "@default" is a session whose Python the recipe did not pick.
-_COVERAGE = (
-    "not stability and not browser and not busybox and not conformance and not kmodcov "
-    "and not release_proof and not host_record_generation and not serial_timing"
-)
-_COVERAGE_SERIAL = (
-    "serial_timing and not stability and not browser and not busybox and not conformance "
-    "and not kmodcov and not release_proof and not host_record_generation"
-)
+# The coverage selection is noxfile's COVERAGE_CLAUSES, held equal to the
+# Makefile's M_COVERAGE by test_the_opt_in_clauses_are_one_list_on_both_sides.
+_COVERAGE = COVERAGE_CLAUSES + " and not serial_timing"
+_COVERAGE_SERIAL = "serial_timing and " + COVERAGE_CLAUSES
 
 
 def _marker_expr(args: "tuple[str, ...]") -> str:
@@ -1975,19 +1973,16 @@ RELEASE_LANES: "tuple[_Leg, ...]" = (
     # selection (the family deselected — it runs on the primary only, #566 Q2 —
     # and coverage off). The canary's and the middle Pythons' hostless halves are
     # CI's tests_hostless-3.1x sessions; the primary's session is what the stamp proves.
-    # The literals are the manifest's declaration; the partition test reads the noxfile.
+    # Composed from BED_CLAUSES (the Makefile's M_COVERAGE_BED, held equal to it), so
+    # a new opt-in tier is not retyped here; the partition test reads the noxfile.
     _Leg(
         "noxfile.py:tests_bed@3.14",
-        "(integration or embedded) and not stability and not browser and not busybox "
-        "and not conformance and not kmodcov and not release_proof "
-        "and not host_record_generation and not serial_timing and not interpreter_agnostic",
+        BED_CLAUSES + " and not serial_timing and not interpreter_agnostic",
         (),
     ),
     _Leg(
         "noxfile.py:tests_bed@3.14",
-        "serial_timing and (integration or embedded) and not stability and not browser "
-        "and not busybox and not conformance and not kmodcov and not release_proof "
-        "and not host_record_generation and not interpreter_agnostic",
+        "serial_timing and " + BED_CLAUSES + " and not interpreter_agnostic",
         (),
     ),
     # coverage-python's `dashboard` prerequisite: the two browser suites on
@@ -2898,6 +2893,24 @@ def test_the_prerequisite_order_guard_sees_the_defect_it_was_written_for() -> No
     ]
     early = "DIST := x/index.html\nlane: $(DIST)\n\t@echo $(LATER)\nlane: export X := 1\n"
     assert makefile_rules_naming_an_undefined_variable(early) == []
+
+
+def test_the_opt_in_clauses_are_one_list_on_both_sides() -> None:
+    """noxfile's `OPT_IN_CLAUSES` is the Makefile's `M_OPT_IN`, and each side's
+    catch-all bodies are built on it (#1851).
+
+    The opt-in tiers (busybox, conformance, kmodcov, release_proof,
+    host_record_generation) each have a lane of their own and ride every
+    catch-all. One list per side means a new tier is two edits, one per file,
+    and this test reds the day the two lists differ; the coverage body is
+    pinned equal as well, since the stamp records it and both sides select it.
+    """
+    variables = _makefile_marker_variables(_MAKEFILE_TEXT)
+    assert variables["M_OPT_IN"] == OPT_IN_CLAUSES
+    assert variables["M_COVERAGE"] == COVERAGE_CLAUSES
+    raw = dict(re.findall(r"^(M_[A-Z_]+) := (.+)$", _MAKEFILE_TEXT, re.MULTILINE))
+    assert "$(M_OPT_IN)" in raw["M_COVERAGE"], raw["M_COVERAGE"]
+    assert "$(M_OPT_IN)" in raw["M_QUICK"], raw["M_QUICK"]
 
 
 def test_the_bed_clauses_are_the_makefile_s_coverage_bed_selection() -> None:

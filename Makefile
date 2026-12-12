@@ -192,19 +192,26 @@ STABILITY_TUNNEL_CYCLES := $(if $(filter command line,$(origin CYCLES)),$(CYCLES
 # tests/unit/test_tier_marker_invariants.py's G7.
 M_UNIX := integration and not embedded and not stability and not chaos and not kmodcov and not release_proof
 M_EMBEDDED := embedded and not stability and not chaos and not kmodcov and not release_proof
-M_HOSTLESS := not integration and not embedded and not stability and not browser and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation
+# The tiers that each have an opt-in lane of their own (`make busybox`,
+# `make conformance`, `make kmodcov`, the release_proof targets, `make
+# host-record`), and so ride every catch-all below: one variable, so a new
+# opt-in tier is one edit here and one in noxfile.py's OPT_IN_CLAUSES, which
+# tests/unit/test_lane_invariants.py holds equal to it (#1851). Why each
+# clause is there is spelled out below M_QUICK.
+M_OPT_IN := not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation
 # The coverage-python selection. One variable, because the coverage stamp
 # (scripts/coverage_stamp.py) records the selection `make coverage` gated and
 # the Makefile passes it there: two spellings would let the stamp describe a
 # selection the legs did not run. The serial twin is `serial_timing and
 # $(M_COVERAGE)`; the parallel leg appends `and not serial_timing`.
-M_COVERAGE := not stability and not browser and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation
+M_COVERAGE := not stability and not browser and $(M_OPT_IN)
 # The bed half of that selection (#797): tests/integration, whose conftest
 # marks every item, plus the e2e tests that declare integration or embedded.
-# Built on M_COVERAGE so the two cannot drift apart; M_HOSTLESS is the other
-# half by its own spelling and tests/unit/test_lane_invariants.py pins the
-# partition.
+# Built on M_COVERAGE so the two cannot drift apart; M_HOSTLESS below is the
+# other half and tests/unit/test_lane_invariants.py pins the partition.
 M_COVERAGE_BED := (integration or embedded) and $(M_COVERAGE)
+# The hostless half: the same body, the other side of the partition.
+M_HOSTLESS := not integration and not embedded and $(M_COVERAGE)
 
 # The scoped per-commit lane (#566). Tier exclusions only: the legs spell
 # `serial_timing` like every other lane (parallel leg excludes it, the -n0
@@ -212,7 +219,7 @@ M_COVERAGE_BED := (integration or embedded) and $(M_COVERAGE)
 # `interpreter_agnostic` family runs in `quick-guards` instead, once, and
 # `browser` (Playwright) tests are their own pytest process under
 # `make dashboard`, never co-selected with the rest.
-M_QUICK := not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation and not browser and not interpreter_agnostic
+M_QUICK := not stability and $(M_OPT_IN) and not browser and not interpreter_agnostic
 # `not busybox` rides every CATCH-ALL selector below (and this one), for a
 # reason unrelated to the bed: that tier downloads real artifacts from
 # busybox.net and RAISES rather than skipping when it can't (deliberate — see
@@ -1158,15 +1165,15 @@ coverage: coverage-stamp-start coverage-python coverage-ts ## Run BOTH language 
 
 coverage-unit: ## Run the unit level tier (tests/unit only; no testbed) with a coverage report (no gate — one tier can't meet the whole-repo floor). JUnit XML lands in reports/junit/coverage-unit/.
 	@$(SAY) "pytest: tests/unit (no gate)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit -m "not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation and not serial_timing" $(call junitxml,coverage-unit)
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit -m "serial_timing and not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation" -n0 --cov-append --cov-report=html $(call junitxml,coverage-unit-serial)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit -m "not stability and $(M_OPT_IN) and not serial_timing" $(call junitxml,coverage-unit)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit -m "serial_timing and not stability and $(M_OPT_IN)" -n0 --cov-append --cov-report=html $(call junitxml,coverage-unit-serial)
 
 coverage-integration: ## Run the unit + integration level tiers (tests/unit + tests/integration) with a coverage report (no gate). Requires the full lab. JUnit XML in reports/junit/coverage-integration/.
 	$(call bed_acquire,coverage-integration)
 	$(call bed_reap)
 	@$(SAY) "pytest: tests/unit + tests/integration (no gate)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation and not serial_timing" $(call junitxml,coverage-integration) $(call bed_fail)
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "serial_timing and not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation" -n0 --cov-append --cov-report=html $(call junitxml,coverage-integration-serial) $(call bed_fail)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "not stability and $(M_OPT_IN) and not serial_timing" $(call junitxml,coverage-integration) $(call bed_fail)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "serial_timing and not stability and $(M_OPT_IN)" -n0 --cov-append --cov-report=html $(call junitxml,coverage-integration-serial) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -1886,7 +1893,7 @@ repeat: ## Run the full local suite (unit + integration + e2e) under pytest-repe
 	@$(SAY) "pytest soak: full local suite, no browser (x$(COUNT), leak detector on)"
 	@$(LEAK_DETECT) uv run pytest \
 	    tests/unit tests/integration tests/e2e \
-	    -m "not browser and not chaos and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation and not serial_timing" \
+	    -m "not browser and not chaos and $(M_OPT_IN) and not serial_timing" \
 	    --count=$(COUNT) \
 	    -p no:cacheprovider \
 	    --no-cov \
@@ -1894,7 +1901,7 @@ repeat: ## Run the full local suite (unit + integration + e2e) under pytest-repe
 	@$(SAY) "pytest soak: serial_timing discriminators, -n0 (x$(COUNT))"
 	@$(LEAK_DETECT) uv run pytest \
 	    tests/unit tests/integration tests/e2e \
-	    -m "serial_timing and not browser and not chaos and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation" \
+	    -m "serial_timing and not browser and not chaos and $(M_OPT_IN)" \
 	    -n0 \
 	    --count=$(COUNT) \
 	    -p no:cacheprovider \
