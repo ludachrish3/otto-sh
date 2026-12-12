@@ -1253,3 +1253,15 @@ async def test_exclude_projects_narrows_the_reservation_requirement(tmp_path, mo
 
     async with otto.open_context(lab=_lab_whose_test1_needs_slot(), exclude_projects=["owner"]):
         pass
+
+
+@pytest.mark.asyncio
+async def test_run_on_all_hosts_refuses_no_commands_before_reaching_a_host():
+    """#1876: one refusal, not one empty ``Results`` (or one error) per host."""
+    lab = Lab(name="t")
+    h = _FakeRunHost("h1")
+    lab.hosts["h1"] = h
+    ctx = OttoContext(lab=lab)
+    with pytest.raises(ValueError, match=r"run_on_all_hosts\(\) was given no commands"):
+        await ctx.run_on_all_hosts([])
+    assert h.run_calls == []

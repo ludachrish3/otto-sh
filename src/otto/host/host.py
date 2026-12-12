@@ -848,6 +848,28 @@ def decline_command(
     return NotRunResult(status=Status.NotRun, command=cmd, retcode=-1, host_name=host_name)
 
 
+def _command_list(
+    cmds: "str | ShellCommand | Sequence[str | ShellCommand]", *, verb: str = "run"
+) -> "list[str | ShellCommand]":
+    """Return the commands a ``run``-shaped call names, in order; refuse a call that names none.
+
+    The one place a ``run`` entry point (a host's, a named session's, a dry
+    run's decline, ``run_on_all_hosts``) turns its *cmds* into a list. A call
+    with no commands would run nothing, and its empty ``Results`` used to read
+    as ``Success``; it is refused here, before any host is reached, with
+    *verb* naming the call.
+
+    Raises:
+        ValueError: *cmds* is an empty sequence.
+    """
+    if isinstance(cmds, (str, ShellCommand)):
+        return [cmds]
+    listed = list(cmds)
+    if not listed:
+        raise ValueError(f"{verb}() was given no commands: nothing would run")
+    return listed
+
+
 def _resolve_command(
     item: "str | ShellCommand",
     default_expects: "Expect | list[Expect] | None",
@@ -2839,7 +2861,7 @@ class BaseHost(ABC):
         single = isinstance(cmds, (str, ShellCommand))
         resolved = [
             _resolve_command(c, default_expects, timeout if single else None, log, parse)
-            for c in ([cmds] if isinstance(cmds, (str, ShellCommand)) else cmds)
+            for c in _command_list(cmds)
         ]
         self._refuse_options(
             resolved, call_expects=default_expects, sudo=sudo, user=user, verb="run"
