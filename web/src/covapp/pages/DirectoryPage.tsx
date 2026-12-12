@@ -15,15 +15,18 @@ import { AppShell } from "../chrome/AppShell";
 import { PctCell } from "../chrome/PctCell";
 import { TierChip } from "../chrome/TierChip";
 import { TintedPill } from "../chrome/TintedPill";
-import { type FocusScope, resolveScope, scopeTreeLines } from "../contexts";
+import { resolveScope } from "../contexts";
 import { loadTicketChunk, StampMismatchError } from "../data";
 import { useFocus, useHashLocation } from "../focus";
 import {
+  type Count,
   crumbsFor,
   encodePath,
   fmtCount,
   focusedTreeRow,
   keyColumnLabel,
+  type RowFilter,
+  rowCounts,
   tierRows,
   withHideAssertedSuffix,
 } from "../format";
@@ -92,27 +95,39 @@ function buildColumns(index: IndexPayload): TreeColumn[] {
   ];
 }
 
-/** Column ids that aren't a fixed name (`"tier:<tier>"`) carry everything
- * `sortValue` needs in the id itself, so this needs no `index` closure. */
-function rowSortValue(row: Row, columnId: string): string | number {
-  const stats = rowStats(row);
-  switch (columnId) {
-    case "name":
-      return row.node.name.toLowerCase();
-    case "lines":
-      return stats.lines.total;
-    case "line":
-      return pct(stats.lines.hit, stats.lines.total) ?? 0;
-    case "branch":
-      return pct(stats.branches.hit, stats.branches.total) ?? 0;
-    case "flags":
-      return stats.flags.stale + stats.flags.aging + stats.flags.excluded;
-    default: {
-      const tier = columnId.startsWith("tier:") ? columnId.slice("tier:".length) : null;
-      if (tier === null) return 0;
-      return pct(stats.lines.per_tier[tier] ?? 0, stats.lines.total) ?? 0;
+/** A count as a percentage cell: `null` for "no lines", `"na"` declined. */
+function pctOf(count: Count): number | null | "na" {
+  return count === "na" ? "na" : pct(count[0], count[1]);
+}
+
+/** A cell's sort key: a declined cell ("—") sorts below every real number,
+ * and "no lines" (`null`) sorts as 0, as before. */
+function sortKey(value: number | null | "na"): number {
+  return value === "na" ? -1 : (value ?? 0);
+}
+
+/** Sorts each column by the same filtered figure the row shows
+ * (`rowCounts`); column ids that aren't a fixed name (`"tier:<tier>"`)
+ * carry the tier in the id itself. */
+function rowSortValueFor(index: IndexPayload, filter: RowFilter) {
+  return (row: Row, columnId: string): string | number => {
+    const stats = rowStats(row);
+    if (columnId === "name") return row.node.name.toLowerCase();
+    if (columnId === "flags") return stats.flags.stale + stats.flags.aging + stats.flags.excluded;
+    const counts = rowCounts(index, stats, filter);
+    switch (columnId) {
+      case "lines":
+        return counts.line === "na" ? -1 : counts.line[1];
+      case "line":
+        return sortKey(pctOf(counts.line));
+      case "branch":
+        return sortKey(pctOf(counts.branch));
+      default: {
+        const tier = columnId.startsWith("tier:") ? columnId.slice("tier:".length) : null;
+        return tier === null ? 0 : sortKey(pctOf(counts.tiers[tier]?.line ?? "na"));
+      }
     }
-  }
+  };
 }
 
 function renderName(row: Row): ReactNode {
@@ -160,159 +175,43 @@ function NaCell() {
   return <span className="text-quaternary">—</span>;
 }
 
-/** `scope`/`focusedTier`: when a context and/or a product is pinned, every
- * row recomputes from `scopeTreeLines(stats, scope)` instead of the node's
- * overall hit/total — Lines and Line % (with its minibar, same `PctCell`)
- * show the scoped count; the scope's OWN tier column mirrors that same
- * value, every other tier column reads 0 (a context belongs to exactly one
- * tier, so those columns have nothing of their own to show, but read as a
- * real "0.0%" rather than a blank/na cell — spec-pinned). A tier-SPANNING
- * scope (a bare product, `tier: ""`) has no column of its own at all, and
- * DECLINES every tier cell (`NaCell`) rather than printing a fabricated
- * 0.0% for tiers its hits are in fact spread across. Branch % becomes
- * `NaCell` ("—", no bar — branch isn't tracked per-run at all). Flags stay
- * node-wide (not scope-scoped) either way.
- *
- * `ticketActive`: when a ticket is pinned and NO scope is active, `row`'s
- * `stats` is already the TICKET-SCOPED one (the caller builds `roots` from
- * the scoped tree, not the original) — Lines/Line % read it directly, same
- * shape as the plain unfocused cells below. Branch % and every per-tier
- * column become `NaCell` ("no data") rather than dividing a whole-file
- * branch/per-tier count by the new, much smaller ticket-scoped total:
- * neither is tracked per-ticket at all (a `TicketChunk` carries only
- * owned/covered LINE counts), so showing a real-looking percentage computed
- * from mismatched numerator/denominator sources would read as a correctness
- * bug, not an approximation — the same reasoning `scope`'s branch
- * column above already applies for the identical "not tracked at this
- * granularity" reason. When a scope IS ALSO active (`scope !== undefined`)
- * while a ticket is pinned, composing the two is declined the same honest
- * way — the `ticketActive` check nested inside the `scope`
- * branch below returns all-`NaCell` rather than computing anything; see its
- * own comment for why (`scopeTreeLines` is a whole-file numerator with no
- * per-line ticket+run cross-tab to restrict it to the ticket's owned lines,
- * so dividing it by the ticket-scoped `stats.lines.total` would read as a
- * correctness bug, not an approximation).
- *
- * `hideAsserted` (default `false` — byte-identical when omitted):
- * subtracts `stats.lines.asserted_only`/`asserted_per_tier[tier]` from the
- * plain (no context, no per-run numerator) Lines/Line %/tier-% cells —
- * mirroring `tierRows` (format.ts) exactly, since these are the same
- * rollup fields on the same `Stats` bag (ticket-scoped or not — the ticket
- * scoping helpers in tickets.ts already carry the scoped subset of both
- * fields). The scoped branch's `scopeTreeLines` numerator is
- * per-run evidence, never override-sourced (same reasoning `ticketFileRow`'s
- * `scope` branch documents), so it's untouched either way. */
-function renderCellsFor(
-  index: IndexPayload,
-  scope: FocusScope | undefined,
-  focusedTier: string | undefined,
-  ticketActive: boolean,
-  hideAsserted = false,
-) {
+/** The tree row's cells under `filter`, drawn from `rowCounts` (format.ts;
+ * see it for what each filter does to each column). Flags stay node-wide. */
+function renderCellsFor(index: IndexPayload, filter: RowFilter) {
   return (row: Row): ReactNode[] => {
     const stats = rowStats(row);
-
-    if (scope !== undefined) {
-      // When a ticket is ALSO active, `stats.lines.total` is the
-      // TICKET-scoped denominator (the caller builds `roots` from the
-      // scoped tree), but `scopeTreeLines` is still a whole-file
-      // numerator — no per-line ticket+run cross-tab exists at tree
-      // granularity to restrict it to the ticket's owned lines. Dividing
-      // the two produced a plausible-looking but out-of-range percentage
-      // (a real fixture: 10 whole-file ctx hits over a 3-line ticket scope
-      // read "333.3%") — decline honestly instead, the same "not tracked
-      // at this granularity" treatment Branch % already gets on its own,
-      // one line below. Contrast FilePage's `ticketFileRow`, which
-      // recomputes this EXACTLY under the same compose because it already
-      // has one file's full per-line data — this decline is specific to
-      // the tree's coarser data, not a general "compose is unsupported"
-      // rule.
-      if (ticketActive) {
-        const cells: ReactNode[] = [
-          <NaCell key="lines" />,
-          <NaCell key="line" />,
-          <NaCell key="branch" />,
-        ];
-        for (const tier of index.tier_order) {
-          cells.push(<NaCell key={`tier:${tier}`} />);
-        }
-        cells.push(<FlagsCell key="flags" flags={stats.flags} stateColors={index.state_colors} />);
-        return cells;
-      }
-
-      const hit = scopeTreeLines(stats, scope);
-      const total = stats.lines.total;
-      const focusedPct = pct(hit, total);
-      const cells: ReactNode[] = [
-        <span key="lines" className="tabular-nums">
-          {hit}/{total}
-        </span>,
-        <PctCell key="line" p={focusedPct} thresholds={index.thresholds} />,
-        <NaCell key="branch" />,
-      ];
-      for (const tier of index.tier_order) {
-        // A tier-SPANNING scope (a bare product, `tier: ""` -> no
-        // `focusedTier`) DECLINES every per-tier cell rather than printing
-        // "0.0%": the scope's hits are spread across tiers this rollup
-        // cannot split back apart, so a real-looking 0.0% beside a Lines
-        // cell reading "8/20" would be fabricated, not merely coarse. Same
-        // `NaCell` treatment the ticket branch above gives its per-tier
-        // columns, and the same answer FilePage's `tierEntriesFocused`
-        // already gives by returning `null` for every tier. A
-        // single-tier scope (a context, with or without a product) is
-        // unchanged: its own column mirrors the scoped percentage and the
-        // others read a real 0.0%.
-        cells.push(
-          focusedTier === undefined ? (
-            <NaCell key={`tier:${tier}`} />
-          ) : (
-            <span key={`tier:${tier}`} className="tabular-nums">
-              {fmtPct(tier === focusedTier ? focusedPct : 0)}
-            </span>
-          ),
-        );
-      }
-      cells.push(<FlagsCell key="flags" flags={stats.flags} stateColors={index.state_colors} />);
-      return cells;
-    }
-
-    const hit = stats.lines.hit - (hideAsserted ? stats.lines.asserted_only : 0);
-
-    if (ticketActive) {
-      const cells: ReactNode[] = [
-        <span key="lines" className="tabular-nums">
-          {hit}/{stats.lines.total}
-        </span>,
-        <PctCell key="line" p={pct(hit, stats.lines.total)} thresholds={index.thresholds} />,
-        <NaCell key="branch" />,
-      ];
-      for (const tier of index.tier_order) {
-        cells.push(<NaCell key={`tier:${tier}`} />);
-      }
-      cells.push(<FlagsCell key="flags" flags={stats.flags} stateColors={index.state_colors} />);
-      return cells;
-    }
-
+    const counts = rowCounts(index, stats, filter);
+    const line = pctOf(counts.line);
+    const branch = pctOf(counts.branch);
     const cells: ReactNode[] = [
-      <span key="lines" className="tabular-nums">
-        {hit}/{stats.lines.total}
-      </span>,
-      <PctCell key="line" p={pct(hit, stats.lines.total)} thresholds={index.thresholds} />,
-      <PctCell
-        key="branch"
-        p={pct(stats.branches.hit, stats.branches.total)}
-        thresholds={index.thresholds}
-      />,
+      counts.line === "na" ? (
+        <NaCell key="lines" />
+      ) : (
+        <span key="lines" className="tabular-nums">
+          {counts.line[0]}/{counts.line[1]}
+        </span>
+      ),
+      line === "na" ? (
+        <NaCell key="line" />
+      ) : (
+        <PctCell key="line" p={line} thresholds={index.thresholds} />
+      ),
+      branch === "na" ? (
+        <NaCell key="branch" />
+      ) : (
+        <PctCell key="branch" p={branch} thresholds={index.thresholds} />
+      ),
     ];
     for (const tier of index.tier_order) {
-      const tierHit =
-        (stats.lines.per_tier[tier] ?? 0) -
-        (hideAsserted ? (stats.lines.asserted_per_tier[tier] ?? 0) : 0);
-      const tierPct = pct(tierHit, stats.lines.total);
+      const value = pctOf(counts.tiers[tier]?.line ?? "na");
       cells.push(
-        <span key={`tier:${tier}`} className="tabular-nums">
-          {fmtPct(tierPct)}
-        </span>,
+        value === "na" ? (
+          <NaCell key={`tier:${tier}`} />
+        ) : (
+          <span key={`tier:${tier}`} className="tabular-nums">
+            {fmtPct(value)}
+          </span>
+        ),
       );
     }
     cells.push(<FlagsCell key="flags" flags={stats.flags} stateColors={index.state_colors} />);
@@ -479,6 +378,7 @@ export function DirectoryPage({ index, segments }: DirectoryPageProps) {
   const hiddenCount = ticketReady ? countFiles(node) - countFiles(effectiveNode) : 0;
 
   const columns = buildColumns(index);
+  const rowFilter: RowFilter = { scope, ticketActive: ticketReady, hideAsserted };
   const roots: Row[] = [
     ...effectiveNode.dirs.map((d) =>
       dirRow(d, segments.length > 0 ? `${segments.join("/")}/${d.name}` : d.name),
@@ -564,16 +464,8 @@ export function DirectoryPage({ index, segments }: DirectoryPageProps) {
             getRowId={rowId}
             columns={columns}
             renderName={renderName}
-            renderCells={renderCellsFor(
-              index,
-              scope,
-              // `""` (a tier-spanning product scope) is not a tier: no
-              // column mirrors it.
-              scope?.tier || undefined,
-              ticketReady,
-              hideAsserted,
-            )}
-            sortValue={rowSortValue}
+            renderCells={renderCellsFor(index, rowFilter)}
+            sortValue={rowSortValueFor(index, rowFilter)}
             onNavigate={onNavigate}
             defaultExpanded
           />
