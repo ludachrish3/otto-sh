@@ -3140,7 +3140,7 @@ make import-snapshot ONLY=help_project_warm   # rewrite only these surfaces' ent
 
 The shim differential and validator fixtures bootstrap their own projects.
 Within one completion-cache write, `stable_verb_menu`
-reuses the host verb menu and each class's exposed methods. The comparison of
+reuses each class's exposed methods, which the host verb menu is built from. The comparison of
 the shim with Typer never runs inside it: a memo there freezes Typer's side at
 its first answer and hides a discovery that depends on the completion line. On exit it
 checks the ordered entries against live discovery and discards both. It is

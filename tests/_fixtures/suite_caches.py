@@ -94,8 +94,8 @@ BYTECODE = SuiteCache(
 VERB_MENU = SuiteCache(
     name="verb-menu",
     holds=(
-        "the host verb menu and each class's exposed methods, for one completion-cache "
-        "write of the shim tests (tests/_fixtures/verb_menu.py); "
+        "each class's exposed methods (the host verb menu is built from them), "
+        "for one completion-cache write of the shim tests (tests/_fixtures/verb_menu.py); "
         "checked against live discovery when the block ends"
     ),
     when_off="discovers the verbs on every request, as the product does",

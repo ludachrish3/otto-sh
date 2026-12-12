@@ -17,10 +17,11 @@ def stable_verb_menu(*, enabled: "bool | None" = None) -> Iterator[None]:
     *enabled* left at ``None`` asks the registry, so ``OTTO_TEST_CACHE_OFF``
     switches it off; a test passes a value to pin either state.
 
-    The writer requests the whole menu for each host verb, then looks up
-    individual classes again to find inherited verbs. The union alone cannot
-    detect a change to a class whose verbs another class already supplied.
-    Keep insertion order in both checks and give callers fresh containers.
+    The writer builds the whole menu for each host verb, class by class, then
+    looks up individual classes again to find inherited verbs: the per-class
+    discovery is what repeats, so that is what is kept. The registry walk
+    stays live. Each class is checked against live discovery when the block
+    ends, in insertion order, and callers get fresh containers.
     """
     if enabled is None:
         enabled = suite_caches.enabled(suite_caches.VERB_MENU.name)
@@ -38,10 +39,7 @@ def stable_verb_menu(*, enabled: "bool | None" = None) -> Iterator[None]:
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(expose, "collect_exposed_methods", for_class)
-        menu = list(expose.iter_exposed_verbs())
-        patch.setattr(expose, "iter_exposed_verbs", lambda: list(menu))
         yield
 
     for cls, saved in methods.items():
         assert list(discover(cls).items()) == list(saved.items()), f"verbs changed on {cls}"
-    assert list(expose.iter_exposed_verbs()) == menu, "the real verb menu changed"

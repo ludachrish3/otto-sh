@@ -66,16 +66,21 @@ def xdist_scheduling_options(pyproject_text: str) -> "list[str]":
     tokens = shlex.split(ini["tool"]["pytest"]["ini_options"]["addopts"])
     kept: "list[str]" = []
     for i, token in enumerate(tokens):
-        if token == "--dist" and i + 1 < len(tokens):
+        if token in ("--dist", "--max-worker-restart") and i + 1 < len(tokens):
             kept += [token, tokens[i + 1]]
-        elif token.startswith(("--dist=", "--max-worker-restart")):
+        elif token.startswith(("--dist=", "--max-worker-restart=")):
             kept.append(token)
     return kept
 
 
 def test_addopts_starts_no_replacement_for_a_dead_worker() -> None:
     options = xdist_scheduling_options((CHECKOUT_ROOT / "pyproject.toml").read_text())
-    assert "--max-worker-restart=0" in options, (
+    restarts = [
+        options[i + 1] if token == "--max-worker-restart" else token.partition("=")[2]
+        for i, token in enumerate(options)
+        if token.startswith("--max-worker-restart")
+    ]
+    assert restarts == ["0"], (
         f"addopts no longer carries --max-worker-restart=0 ({options}): under --dist "
         "loadgroup a run that loses a worker then hangs instead of failing"
     )
@@ -127,4 +132,6 @@ def test_a_run_that_loses_a_worker_fails_and_names_the_test(tmp_path: Path) -> N
 
 def test_the_reader_keeps_both_spellings_of_an_option() -> None:
     text = '[tool.pytest.ini_options]\naddopts = "-n auto --dist=load --max-worker-restart 2 -q"\n'
-    assert xdist_scheduling_options(text) == ["--dist=load", "--max-worker-restart"]
+    assert xdist_scheduling_options(text) == ["--dist=load", "--max-worker-restart", "2"]
+    text = '[tool.pytest.ini_options]\naddopts = "--dist load --max-worker-restart=0 tests"\n'
+    assert xdist_scheduling_options(text) == ["--dist", "load", "--max-worker-restart=0"]

@@ -169,8 +169,9 @@ jobs:
   # Each include row runs one repeat session (`repeat`), which repeats a lane's
   # selection over the test files the pull request adds or modifies (the
   # session itself is defined in noxfile.py), and names the lane leg it repeats
-  # (`session`, a row of `tests-primary`). No step reads `session`: it is the
-  # key tests/unit/test_changed_repeat_lanes.py pairs each row with its lane on.
+  # (`session`, a row of `tests-primary`). `session` is the key
+  # tests/unit/test_changed_repeat_lanes.py pairs each row with its lane on,
+  # and the setup step restores that lane's bytecode cache by it.
   # Depth 2: on a pull request the checkout is the merge commit, and the repeat
   # reads its diff against the first parent.
   #

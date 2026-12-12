@@ -61,7 +61,11 @@ def test_generated_suite_loads_ottos_runtime_plugins_without_autoload(one_projec
     assert _passed_count(result) == 1
 
 
-def test_no_random_runs_in_collection_order(one_project, tmp_path):
+def test_no_random_runs_in_collection_order(one_project, tmp_path, monkeypatch):
+    # With autoload off (this module's explicit_inner_plugins) randomly is
+    # absent unless Otto asks for it, and the order below would hold without
+    # Otto's `-p no:randomly`. Autoload on: only that option keeps the order.
+    monkeypatch.delenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
     project = one_project(files={"tests/test_order.py": _ORDERED})
     result = run_tests(
         names=["TestB", "TestA", "test_z_last"],
