@@ -1829,19 +1829,69 @@ async def test_no_port_leaves_the_listener_ladder_unmeasured_quoting_the_error(
     assert nc_backend.measured == []
 
 
+_NCAT_PRESENT = nc_scripts.tool_present("ncat")
+
+
 @pytest.mark.asyncio
-async def test_another_exec_name_is_measured_when_the_nc_row_is_not_supported(
+async def test_the_nc_row_answers_for_the_exec_name_not_the_nc_applet(
     scripted, monkeypatch, nc_backend
 ):
-    answers, _ran = scripted
+    """#1318: a host whose netcat is ``ncat`` has no ``nc`` applet, and transfers still work."""
+    answers, ran = scripted
     monkeypatch.setattr(UnixHost, "userland", lambda self: _Userland(nc="absent"))
+    answers[_NCAT_PRESENT] = _ok("")
     answers[_AVAILABILITY] = _ok("ss")
     answers[_port_script("ss")] = _ok(str(_FREE))
     answers[_listener_script("ss")] = _ok("1")
     s = await engine.run_survey(_unix(nc_options=NcOptions(exec_name="ncat")))
+    row = _row(s, "nc", 1)
+    assert (row.state, row.detail) == ("supported", "ncat present")
+    assert ran[0] == _NCAT_PRESENT
     assert s.nc_rungs is not None
     assert s.nc_rungs.listener == engine.NcLadderResult("measured", "ss")
     assert len(nc_backend.measured) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_absent_exec_name_is_the_nc_rows_mismatch_whatever_the_nc_applet_says(
+    scripted, monkeypatch, nc_backend
+):
+    answers, ran = scripted
+    monkeypatch.setattr(UnixHost, "userland", lambda self: _Userland(nc="present"))
+    answers[_NCAT_PRESENT] = CommandResult(status=Status.Failed, output="", retcode=1)
+    s = await engine.run_survey(_unix(nc_options=NcOptions(exec_name="ncat")))
+    row = _row(s, "nc", 1)
+    assert (row.state, row.detail) == ("service-mismatch", "ncat binary absent on the host")
+    assert ran == [_NCAT_PRESENT]
+    assert s.nc_rungs is not None
+    assert s.nc_rungs.port.note == "nc is not supported on this host"
+    assert nc_backend.users == []
+
+
+@pytest.mark.asyncio
+async def test_a_several_word_exec_name_is_checked_by_the_program_the_shell_runs(
+    scripted, monkeypatch, nc_backend
+):
+    answers, ran = scripted
+    monkeypatch.setattr(UnixHost, "userland", lambda self: _Userland(nc="absent"))
+    answers[nc_scripts.tool_present("busybox")] = CommandResult(
+        status=Status.Failed, output="", retcode=1
+    )
+    s = await engine.run_survey(_unix(nc_options=NcOptions(exec_name="busybox nc")))
+    row = _row(s, "nc", 1)
+    assert (row.state, row.detail) == ("service-mismatch", "busybox binary absent on the host")
+    assert ran == [nc_scripts.tool_present("busybox")]
+
+
+@pytest.mark.asyncio
+async def test_an_exec_name_check_with_no_answer_is_not_checkable(scripted, monkeypatch):
+    answers, _ran = scripted
+    monkeypatch.setattr(UnixHost, "userland", lambda self: _Userland(nc="present"))
+    answers[_NCAT_PRESENT] = CommandResult(status=Status.Error, output="boom", retcode=127)
+    s = await engine.run_survey(_unix(nc_options=NcOptions(exec_name="ncat")))
+    row = _row(s, "nc", 1)
+    assert row.state == "not-checkable"
+    assert "ncat" in row.detail, row.detail
 
 
 @pytest.mark.asyncio

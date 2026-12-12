@@ -8,6 +8,7 @@ budget -- and a spent budget marks what is left ``timeout`` without running it.
 """
 
 import asyncio
+import shlex
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
@@ -22,10 +23,11 @@ from ...utils import Status
 from ..connections import TERM_BACKENDS, TermMetadata, teardown_step
 from ..host import exec_own, run_own
 from ..login_proxy import cred_for
-from ..options import NcOptions, SnmpOptions
+from ..options import SnmpOptions
 from ..transfer.nc import (
     NcListenerMeasurement,
     available_rungs,
+    netcat_binary,
     run_port_rung,
     scan_start,
     what_the_count_says,
@@ -38,10 +40,12 @@ from ..transfer.nc_scripts import (
     PORT_LADDER,
     PORT_OPTION,
     ListenerRung,
+    tool_present,
 )
 from ..transfer.registry import TRANSFER_BACKENDS, connection_protocol
 from ..transfer.sftp import open_sftp_or_attribute
-from ..userland import APPLET_PRESENT, applet_capability
+from ..userland import APPLET_PRESENT, PROBED_APPLETS, applet_capability
+from ..value_reader import cut_for_message
 from .dial import DialOutcome, dial_direct, dial_via_hop
 from .inventory import Inventory, Listener, run_inventory
 from .login import (
@@ -1074,8 +1078,10 @@ class _UnixSurvey:
                         c, "supported", "session", self.session_vantage, "the carrying session"
                     )
                 )
-            elif c.protocol in ("scp", "nc"):
-                self.rows.append(self._applet_row(c))
+            elif c.protocol == "scp":
+                self.rows.append(self._applet_row(c, c.protocol))
+            elif c.protocol == "nc":
+                self.rows.append(await self._nc_row(c))
             elif c.protocol == "sftp":
                 self.rows.append(await self._sftp_row(c))
             elif c.protocol == "tftp":
@@ -1092,7 +1098,44 @@ class _UnixSurvey:
         mode = "a terminal" if mgr._types_into_terminal else "a pipe"  # noqa: SLF001 — the manager's own mode
         return f"{self.session_vantage}, as {self.host.current_user}, {mode}"
 
-    def _applet_row(self, c: Candidate) -> ProtocolVerdict:
+    async def _nc_row(self, c: Candidate) -> ProtocolVerdict:
+        """Answer for the netcat a transfer would run: :func:`~otto.host.transfer.nc.netcat_binary`.
+
+        ``nc``, a name the userland probes, is read from its applet answer;
+        any other (``ncat``, ``netcat``, ``busybox`` of ``busybox nc``, a
+        path) is asked about directly, the way a transfer runs its scripts
+        (:func:`_exec_only`), with the netcat ladders' own presence check.
+        Exit 0 is present, 1 absent; any other answer, or none, is
+        ``not-checkable``.
+        """
+        binary = netcat_binary(self.host.nc_options)
+        if binary in PROBED_APPLETS:
+            return self._applet_row(c, binary)
+        check = _exec_only(self.host, tool_present(shlex.quote(binary)), user=self.user)
+        try:
+            got = await _own_check_step(self.deadline, f"check for {binary}", check)
+        except _Inconclusive as exc:
+            return _verdict(c, "not-checkable", "session", self.session_vantage, str(exc))
+        if got.retcode == 0:
+            return _verdict(c, "supported", "session", self.session_vantage, f"{binary} present")
+        if got.retcode == 1:
+            return _verdict(
+                c,
+                "service-mismatch",
+                "session",
+                self.session_vantage,
+                f"{binary} binary absent on the host",
+            )
+        return _verdict(
+            c,
+            "not-checkable",
+            "session",
+            self.session_vantage,
+            f"the check for {binary} exited with status {got.retcode}: "
+            f"{cut_for_message(_output(got))}",
+        )
+
+    def _applet_row(self, c: Candidate, applet: str) -> ProtocolVerdict:
         ul = self.userland
         if ul is None:
             return _verdict(
@@ -1102,20 +1145,20 @@ class _UnixSurvey:
                 self.session_vantage,
                 "no userland resolver on this host",
             )
-        if not ul.is_settled(name=applet_capability(c.protocol)):
+        if not ul.is_settled(name=applet_capability(applet)):
             return _verdict(
                 c, "not-checkable", "userland", self.session_vantage, "userland probe unsettled"
             )
-        if ul.has_applet(applet=c.protocol) == APPLET_PRESENT:
+        if ul.has_applet(applet=applet) == APPLET_PRESENT:
             return _verdict(
-                c, "supported", "userland", self.session_vantage, f"{c.protocol} applet present"
+                c, "supported", "userland", self.session_vantage, f"{applet} applet present"
             )
         return _verdict(
             c,
             "service-mismatch",
             "userland",
             self.session_vantage,
-            f"{c.protocol} binary absent on the host",
+            f"{applet} binary absent on the host",
         )
 
     async def _sftp_row(self, c: Candidate) -> ProtocolVerdict:
@@ -1227,13 +1270,14 @@ class _UnixSurvey:
     async def nc_rung_tier(self) -> NcRungs:
         """Measure which netcat strategies work on the host, by running the ladders' own scripts.
 
-        Runs only when the session is not a console and, while
-        ``nc_options.exec_name`` is the default, when the session tier found
-        ``nc`` supported. A strategy the entry pins is reported ``declared``
-        and not run, whatever fails afterwards; with both pinned no command
-        runs. The ``auto`` port ladder is walked in its table order and stops
-        at the first strategy that works; one whose tool is present and whose
-        script failed, by any error of the runner, is named in ``failed``.
+        Runs only when the session is not a console and the session tier
+        found ``nc`` supported -- a row that answers for the binary a transfer
+        runs, ``nc_options.exec_name`` (:meth:`_nc_row`). A strategy the
+        entry pins is reported ``declared`` and not run, whatever fails
+        afterwards; with both pinned no command runs. The ``auto`` port
+        ladder is walked in its table order and stops at the first strategy
+        that works; one whose tool is present and whose script failed, by any
+        error of the runner, is named in ``failed``.
 
         The listener checks are measured against a listener the probe opens:
         one netcat listener on a free port, counted by each check whose tool
@@ -1245,9 +1289,7 @@ class _UnixSurvey:
         if host.term == "console":
             return _nc_unmeasured("the session is a console, where netcat cannot be used")
         opts = host.nc_options
-        if opts.exec_name == NcOptions().exec_name and not any(
-            v.protocol == "nc" and v.state == "supported" for v in self.rows
-        ):
+        if not any(v.protocol == "nc" and v.state == "supported" for v in self.rows):
             return _nc_unmeasured("nc is not supported on this host")
 
         async def run(cmd: str) -> "CommandResult":

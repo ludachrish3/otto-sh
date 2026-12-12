@@ -66,10 +66,9 @@ what today:
     rather than refusing); ``applet_scp`` refuses an scp transfer to a device
     with no such binary
     (``otto.host.transfer.scp.refuse_if_scp_is_absent``). ``applet_base64``
-    and ``applet_nc`` still have none, for different reasons: the codec
-    question is answered by ``base64_flag`` above (a spelling, not a
-    presence), and ``nc``'s presence is an answer about the NAME ``nc`` while
-    the backend execs whatever ``NcOptions.exec_name`` says -- see
+    has none: the codec question is answered by ``base64_flag`` above (a
+    spelling, not a presence). ``applet_nc`` is read by ``otto host <id>
+    probe``'s ``nc`` row only while ``NcOptions.exec_name`` is ``nc`` -- see
     :data:`PROBED_APPLETS`. Read them all through
     :meth:`Userland.has_applet`.
 
@@ -354,17 +353,16 @@ name, and how far presence actually gets each one:
     ``present``, or one that could not be asked, transfers exactly as it did
     before that guard existed.
 ``nc``
-    the ``nc`` transfer backend, and the one entry whose answer is not about
-    the binary otto will actually exec.
-    :attr:`~otto.host.options.NcOptions.exec_name` chooses that, and it may
-    name a binary (``ncat``, ``netcat``) this closed list does not carry at
-    all, so ``present`` says nothing about WHICH netcat answered. Only the
-    ``absent`` direction is a conclusion, and only about the name ``nc``
-    itself: nothing to run is nothing to run. There is no second,
+    the ``nc`` transfer backend, whose binary
+    :attr:`~otto.host.options.NcOptions.exec_name` chooses: it may name one
+    (``ncat``, ``netcat``) this closed list does not carry at all, so
+    ``present`` here says nothing about WHICH netcat answered. Its one
+    consumer, ``otto host <id> probe``'s ``nc`` row, therefore reads it only
+    while ``otto.host.transfer.nc.netcat_binary`` is ``nc``, and asks the
+    host about any other name directly (#1318). There is no second,
     option-shaped question beside this one any more -- the backend emits one
     spelling every measured netcat accepts, which is what closed the
     ``nc-transfer`` record (the nc universal-spelling spec).
-    This entry has no consumer.
 
 WHAT IS DELIBERATELY NOT HERE. ``sftp-transfer`` is a blocked surface too
 and it gets NO entry, because its question is not a PATH-applet question and a
