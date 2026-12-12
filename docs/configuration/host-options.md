@@ -717,11 +717,18 @@ works. A refused open changes no shell setting in the console's own shell.
 - **A stopped job** (Ctrl-Z, or `kill -STOP`) keeps the work shell from
   exiting, as any shell refuses to exit with a stopped job. otto kills no
   job. The work shell stays, and the next otto session reuses it. Resume
-  the job (`fg`) or end it, then type `exit`. `dash` has one exception. If
-  otto's last command stopped a job just before the close, dash may exit
-  anyway. The job then has no shell, and the kernel's hang-up signal may
-  end it. A job that is still running neither keeps the work shell nor
-  ends with it: otto's `exit` first turns off bash's `checkjobs` and zsh's
+  the job (`fg`) or end it, then type `exit`. Two shells have exceptions,
+  and in both the job is left with no shell, so the kernel's hang-up signal
+  may end it:
+  - `dash`: if otto's last command stopped a job just before the close, dash
+    may exit anyway.
+  - ksh93u+m (seen in 1.0.8): if a job stops while ksh waits on a program,
+    and the same command line then starts a second program, ksh forgets the
+    stop. `jobs` lists the job as running, and the work shell exits at the
+    close as it does with a running job.
+
+  A job that is still running neither keeps the work shell nor ends with
+  it: otto's `exit` first turns off bash's `checkjobs` and zsh's
   running-job check, which a startup file may have turned on.
 - **A login proxy in `creds`.** Every session switches user through the
   proxy inside its work shell ({ref}`what runs, in order
