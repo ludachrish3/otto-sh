@@ -3130,6 +3130,13 @@ make import-snapshot ONLY=help_project_warm   # rewrite only these surfaces' ent
 
 ### Where the test suite's time goes
 
+The shim differential and validator fixtures bootstrap their own projects.
+Within one completion-cache write or corpus comparison, `stable_verb_menu`
+reuses the host verb menu and each class's exposed methods. On exit it
+checks the ordered entries against live discovery and discards both.
+Keep class and registry edits outside that block. A temporary edit undone
+inside it could escape the closing check.
+
 Every `make` test target writes JUnit XML under `reports/junit/<target>/`, so
 after a gate run the timings are already on disk. `scripts/junit_durations.py`
 reads them:

@@ -14,6 +14,7 @@ from otto.cli.main import PENDING_SUBCMD_ARGS_KEY, app
 from otto.config import completion_cache as cc
 from otto.config.completion_tree import build_shim_payload
 from tests._fixtures.generated_project import generate_project
+from tests._fixtures.verb_menu import stable_verb_menu
 
 
 @pytest.fixture
@@ -34,11 +35,13 @@ def workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("OTTO_HOME", str(home))
     bootstrap.invalidate()
     projects = config_project.discover().projects
+    with stable_verb_menu():
+        shim = build_shim_payload(projects, app=app, pending_key=PENDING_SUBCMD_ARGS_KEY)
     cc.write_cache(
         projects,
         [],
         ["local"],
-        shim=build_shim_payload(projects, app=app, pending_key=PENDING_SUBCMD_ARGS_KEY),
+        shim=shim,
     )
     cache = Path(sc.locate_cache(dict(os.environ)))
     assert cache == cc._cache_path()
