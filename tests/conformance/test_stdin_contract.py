@@ -9,9 +9,9 @@ file.
 
 The stimulus is the cell's ``stdin_eof_command``. The elevated arm runs only
 on a cell whose sudo asks a password otto answers
-(:attr:`~tests.conformance._resolved.ResolvedCell.password_sudo`); no bed or
-hermetic cell is one (``tests/conformance/_bed.py``,
-``BED_SUDO_ASKS_A_PASSWORD``), so that arm is proved by
+(:attr:`~tests.conformance._resolved.ResolvedCell.password_sudo`); no cell
+this contract runs on is one (the bed's logins are ``NOPASSWD``,
+``tests/conformance/_bed.py``, ``BED_SUDO``), so that arm is proved by
 ``tests/unit/host/test_exec_stdin.py`` with a stand-in sudo, not on a device.
 
 WHAT THIS CONTRACT IS ABOUT, declared rather than assumed: see

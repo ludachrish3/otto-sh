@@ -31,7 +31,9 @@ from tests.conformance._controls import (
     mark_users,
 )
 from tests.conformance._entry import RUN, Selection, selection_of, with_entry
+from tests.conformance._framing import Finding
 from tests.conformance._sample import cell_label
+from tests.conformance._sinks import PERSON_PLACES
 
 pytest_plugins = ["pytester"]
 
@@ -63,6 +65,8 @@ _controls.FRAME_LEAK_INJECTORS = (
     "test_probes.py::test_marker_clean",
     "test_probes.py::test_marker_empty",
     "test_probes.py::test_marker_console_only",
+    "test_probes.py::test_marker_and_another",
+    "test_probes.py::test_marker_missing_with_another",
     "test_green.py::test_marker_leak",
 )
 
@@ -102,13 +106,17 @@ def pytest_runtest_logreport(report):
 """
 
 _PROBE_HEAD = """\
+import asyncio
 import logging
 
 import pytest
 
 from otto.host.command_frame import SessionMarkers
+from otto.result import CommandResult
+from otto.utils import Status
 from tests.conformance import _framing
 from tests.conformance._cells import hermetic_space
+from tests.conformance._sinks import PERSON_PLACES, KnownLeak
 
 CELL = hermetic_space()[0]
 
@@ -118,8 +126,32 @@ def leak():
     logging.getLogger("otto").warning("frame %s", markers.begin)
 
 
+def inject(session_id="f1f2f3f4f5f6"):
+    markers = SessionMarkers.for_session(session_id=session_id)
+    _framing.declare_injection(markers)
+    logging.getLogger("otto").warning("frame %s", markers.begin)
+    return markers
+
+
+def value_of(text):
+    return CommandResult(command="c", output=text, status=Status.Success, retcode=0)
+
+
+class CleanupHost:
+    name = "probe"
+
+    async def exec(self, command):
+        return value_of(SessionMarkers.for_session(session_id="d9d8d7d6d5d4").begin)
+
+
 def expected_frame_leak(resolved, test_name):
-    return "known leak by hook" if test_name.startswith("test_hook_") else None
+    if test_name == "test_hook_bound_to_records":
+        return KnownLeak(reason="known leak by hook", places=("record",), text="_BEGIN__")
+    if test_name.startswith("test_hook_"):
+        return KnownLeak(
+            reason="known leak by hook", places=(*PERSON_PLACES, "record"), text="_BEGIN__"
+        )
+    return None
 
 
 @pytest.fixture
@@ -148,7 +180,7 @@ def test_hook_leak(resolved_cell):
 
 @pytest.mark.frame_leak_expected("injected on purpose")
 def test_marker_leak():
-    leak()
+    inject()
 """
 
 _ONE_LEAK = """\
@@ -228,7 +260,7 @@ def test_hook_and_marker(resolved_cell):
 
 @pytest.mark.frame_leak_expected("injected on purpose")
 def test_marker_leak():
-    leak()
+    inject()
 
 
 @pytest.mark.frame_leak_expected("injected on purpose")
@@ -240,7 +272,45 @@ def test_marker_clean():
 def test_marker_console_only():
     from otto.console import CONSOLE
 
-    CONSOLE.print(SessionMarkers.for_session(session_id="c1c2c3c4c5c6").begin)
+    markers = SessionMarkers.for_session(session_id="c1c2c3c4c5c6")
+    _framing.declare_injection(markers)
+    CONSOLE.print(markers.begin)
+
+
+@pytest.mark.frame_leak_expected("injected on purpose")
+def test_marker_and_another():
+    inject()
+    leak()
+
+
+@pytest.mark.frame_leak_expected("injected on purpose")
+def test_marker_missing_with_another():
+    from otto.console import CONSOLE
+
+    markers = SessionMarkers.for_session(session_id="e1e2e3e4e5e6")
+    _framing.declare_injection(markers)
+    CONSOLE.print(markers.begin)
+    leak()
+
+
+@pytest.mark.xfail(reason="body defect", strict=True)
+def test_xfail_value_leak():
+    markers = SessionMarkers.for_session(session_id="b9b8b7b6b5b4")
+    _framing.clean_labelled(value_of(markers.begin), "probe", "c")
+
+
+@pytest.mark.xfail(reason="body defect", strict=True)
+def test_xfail_cleanup_value_leak():
+    removals = []
+    try:
+        assert False, "body broke"
+    finally:
+        asyncio.run(_framing.remove_keeping_value(CleanupHost(), "rm -f x", removals))
+
+
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_hook_bound_to_records(resolved_cell):
+    leak()
 
 
 @pytest.mark.frame_leak_expected("")
@@ -534,37 +604,74 @@ def test_a_frame_control_record_backs_its_cell_exactly_when_its_leak_reached_eve
 
 def test_a_control_whose_frame_reaches_every_place_misses_nothing(rows):
     assert rows["test_marker_leak"]["outcome"] == "passed"
-    assert not _conformance_conftest.frame_places_missing(_Item(_LEAK_LINES, marked=True))
+    assert not _conformance_conftest.frame_places_missing(_FOUND, {_INJECTED})
 
 
-_LEAK_LINES = [f"{place}: frame" for place in ("console", "console.log", "verbose.log")]
-
-
-class _Item:
-    """The two things ``frame_places_missing`` reads off an item: its marker and its stash."""
-
-    def __init__(self, lines: "list[str]", *, marked: bool) -> None:
-        self.stash = pytest.Stash()
-        self.stash[_conformance_conftest.FRAME_LEAKS] = lines
-        self._marked = marked
-
-    def get_closest_marker(self, name: str) -> "object | None":
-        return object() if self._marked else None
+_INJECTED = "__OTTO_f1f2f3f4f5f6_"
+_FOUND = [Finding(place, _INJECTED, "frame") for place in ("console", "console.log", "verbose.log")]
 
 
 @pytest.mark.parametrize(
-    ("lines", "marked", "missing"),
+    ("found", "injected", "missing"),
     [
-        (_LEAK_LINES, True, []),
-        (_LEAK_LINES[:1], True, ["console.log", "verbose.log"]),
-        (["record otto WARN: frame"], True, ["console", "console.log", "verbose.log"]),
-        ([], False, []),
-        (_LEAK_LINES[:1], False, []),
+        (_FOUND, {_INJECTED}, []),
+        (_FOUND[:1], {_INJECTED}, ["console.log", "verbose.log"]),
+        ([Finding("record otto WARN", _INJECTED, "frame")], {_INJECTED}, list(PERSON_PLACES)),
+        (
+            [Finding(f.place, "__OTTO_a1b2c3d4e5f6_", "frame") for f in _FOUND],
+            {_INJECTED},
+            list(PERSON_PLACES),
+        ),
+        ([], set(), list(PERSON_PLACES)),
     ],
+    ids=["everywhere", "console only", "a record only", "another marker", "nothing declared"],
 )
-def test_the_places_a_control_missed_are_read_off_its_stashed_lines(lines, marked, missing):
-    item = _Item(lines, marked=marked)
-    assert _conformance_conftest.frame_places_missing(item) == missing
+def test_the_places_a_control_missed_are_those_its_own_marker_did_not_reach(
+    found, injected, missing
+):
+    assert _conformance_conftest.frame_places_missing(found, injected) == missing
+
+
+def test_a_control_holding_its_injection_and_another_marker_fails(rows):
+    row = rows["test_marker_and_another"]
+    assert row["teardown"]["outcome"] == "failed"
+    text = row["teardown"]["text"]
+    assert "frame text the control did not inject" in text
+    assert "__OTTO_a1b2c3d4e5f6_BEGIN__" in text
+    assert row["outcome"] == "failed"
+
+
+def test_a_control_whose_own_marker_misses_a_sink_fails_though_another_is_there(rows):
+    row = rows["test_marker_missing_with_another"]
+    assert row["teardown"]["outcome"] == "failed"
+    assert "expected the frame in console.log, verbose.log" in row["teardown"]["text"]
+    assert row["outcome"] == "failed"
+
+
+def test_a_value_only_leak_under_a_strict_xfail_fails(rows):
+    row = rows["test_xfail_value_leak"]
+    assert row["call"]["outcome"] == "skipped"
+    assert row["teardown"]["outcome"] == "failed"
+    assert "value: " in row["teardown"]["text"]
+    assert "__OTTO_b9b8b7b6b5b4_BEGIN__" in row["teardown"]["text"]
+    assert row["outcome"] == "failed"
+
+
+def test_a_leaking_cleanup_value_after_an_expected_body_failure_fails(rows):
+    row = rows["test_xfail_cleanup_value_leak"]
+    assert row["call"]["outcome"] == "skipped"
+    assert row["teardown"]["outcome"] == "failed"
+    assert "__OTTO_d9d8d7d6d5d4_BEGIN__" in row["teardown"]["text"]
+    assert row["outcome"] == "failed"
+
+
+def test_a_known_leak_outside_the_places_its_hook_bounds_fails(rows):
+    row = rows["test_hook_bound_to_records"]
+    assert row["teardown"]["outcome"] == "failed"
+    text = row["teardown"]["text"]
+    assert "frame text reached a person" in text
+    assert "console: " in text
+    assert row["outcome"] == "failed"
 
 
 def test_a_setup_error_with_a_leak_reports_both(rows):

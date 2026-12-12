@@ -6,8 +6,16 @@ loggers. :func:`watched_sinks` installs those sinks the way
 :func:`otto.session.logs.install_logging` composes them, into a directory the
 caller owns, with the shared Rich console writing to memory for the block; it
 keeps every record otto's loggers emit while the block runs. After the block,
-:meth:`Watch.leaks` says where frame text built from given marker ids was
-found.
+:meth:`Watch.findings` says where frame text built from given marker ids was
+found, one finding for each marker in each place.
+
+WHAT THE SINKS ARE READ FOR, AND WHAT NOT. They are read for otto's markers:
+``__OTTO_<id>_`` built from a given id, and otto's fixed tokens
+(``tests.conformance._framing.FIXED_TOKENS``), wherever they stand in a line.
+They are not read for a status read-back (the Zephyr ``retval`` line) or the
+statements otto types around a command: in a sink those are seen only where
+they share a line with a marker. A command's value is read for both
+(``tests.conformance._framing.framing_leak``).
 
 The logger state is snapshotted and handed back by the suite's one isolation,
 :func:`tests._fixtures.logger_state.preserved_logger_state`, so a block leaves
@@ -23,6 +31,7 @@ import io
 import logging
 import re
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from rich.text import Text
@@ -31,7 +40,7 @@ from otto.console import CONSOLE
 from otto.host.host import _HostFilter
 from otto.logger import management
 from tests._fixtures.logger_state import preserved_logger_state
-from tests.conformance._framing import frame_text
+from tests.conformance._framing import Finding, frame_hits
 from tests.conformance._log import output_session, watching_records
 
 #: A line break and the indentation around it. Rich wraps a long message onto
@@ -55,6 +64,38 @@ def place_of(line: str) -> str:
     return line.partition(": ")[0]
 
 
+@dataclass(frozen=True)
+class KnownLeak:
+    """A known product defect's frame leak, as a contract module's ``expected_frame_leak`` hook
+    declares it: bounded, so it exempts only itself.
+
+    A finding is the known leak when it is in one of :attr:`places` and its
+    quote matches :attr:`text`; any other finding of the item fails it as an
+    unexpected leak, and an item where none is found fails as an expectation
+    that did not hold.
+    """
+
+    reason: str
+    """The defect, as the expected failure is reported."""
+
+    places: "tuple[str, ...]"
+    """Where it may be found: ``console``, ``console.log``, ``verbose.log``, ``record``,
+    ``output record`` or ``value`` (a record's place matches by its first words)."""
+
+    text: str
+    """A regular expression the finding's quote matches: which kind of frame text it is."""
+
+    def covers(self, finding: Finding) -> bool:
+        """Whether *finding* is this known leak."""
+        return (
+            any(
+                finding.place == place or finding.place.startswith(f"{place} ")
+                for place in self.places
+            )
+            and re.search(self.text, finding.quote) is not None
+        )
+
+
 #: How long the exit drain waits for the listener, in seconds.
 #:
 #: Not the product's ``DRAIN_TIMEOUT_SECONDS``: that bounds how long a person
@@ -76,12 +117,18 @@ class Watch:
         self._records: "list[logging.LogRecord]" = []
 
     def leaks(self, ids: "Iterable[str]") -> "list[str]":
-        """One line per place frame text built from *ids* was found, empty when none was.
+        """:meth:`findings` as the lines a report prints, empty when none was found."""
+        return [finding.line for finding in self.findings(ids)]
 
-        The console text is judged with ANSI and Rich's line wrapping removed.
-        A record of otto's loggers is judged at INFO and above; a command
-        output record (:func:`~tests.conformance._log.output_session`) at every
-        level, because the host log is where a frame in a value would surface.
+    def findings(self, ids: "Iterable[str]") -> "list[Finding]":
+        """Every marker of otto's found in each place, frame text built from *ids* or a fixed token.
+
+        One finding per distinct marker per place, so a second marker beside
+        an expected one is never hidden behind it. The console text is judged
+        with ANSI and Rich's line wrapping removed. A record of otto's
+        loggers is judged at INFO and above; a command output record
+        (:func:`~tests.conformance._log.output_session`) at every level,
+        because the host log is where a frame in a value would surface.
         """
         if self._unfinished:
             raise RuntimeError(
@@ -90,23 +137,24 @@ class Watch:
         if not self._closed:
             raise RuntimeError("Watch.leaks() is read after the watched_sinks block, not inside it")
         ids = frozenset(ids)
-        found: "list[str]" = []
-        console = frame_text(_WRAP.sub("", Text.from_ansi(self._console).plain), ids)
-        if console is not None:
-            found.append(f"console: {console}")
-        for name in _FILES:
-            frame = frame_text(self._files[name], ids)
-            if frame is not None:
-                found.append(f"{name}: {frame}")
+        texts = [("console", _WRAP.sub("", Text.from_ansi(self._console).plain))]
+        texts += [(name, self._files[name]) for name in _FILES]
         for record in self._records:
             output = output_session(record) is not None
             if not output and record.levelno < logging.INFO:
                 continue
-            frame = frame_text(f"{record.getMessage()}\n{getattr(record, 'relayed', '')}", ids)
-            if frame is not None:
-                kind = "output record" if output else "record"
-                found.append(f"{kind} {record.name} {record.levelname}: {frame}")
-        return found
+            kind = "output record" if output else "record"
+            texts.append(
+                (
+                    f"{kind} {record.name} {record.levelname}",
+                    f"{record.getMessage()}\n{getattr(record, 'relayed', '')}",
+                )
+            )
+        return [
+            Finding(place, marker, quote)
+            for place, text in texts
+            for marker, quote in frame_hits(text, ids)
+        ]
 
 
 @contextlib.contextmanager

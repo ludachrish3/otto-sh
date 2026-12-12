@@ -24,17 +24,15 @@ The containers are removed whatever a test did; their names carry an
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import ClassVar
 
 import pytest
 
-from otto import AppShell
 from tests._fixtures._host_pool import DOCKER_HOST, docker_host_lease
+from tests._fixtures.app_shells import InteractiveSh
 from tests._fixtures.labdata import make_host
 
 from ._cli import _PROJECT1_USE_CASE, _run_otto
@@ -98,16 +96,6 @@ async def _trapped(parent, container: str) -> str:
     """What the container's sudo/su trap recorded: empty when otto typed neither."""
     out = await parent.exec(f"docker exec -u root {container} cat {_TRAP_LOG}", timeout=60)
     return out.output
-
-
-class _Sh(AppShell):
-    """``sh -i`` with a prompt otto can find: an application shell on a terminal."""
-
-    launch = "sh"
-    args: ClassVar[list[str]] = ["-i"]
-    env: ClassVar[dict[str, str]] = {"PS1": "repl> "}
-    prompt = re.compile(r"repl> \Z")
-    quit_cmd = "exit"
 
 
 async def _with_hosts(container: str, body, **kwargs) -> tuple[object, str, float]:
@@ -246,7 +234,9 @@ def test_an_unknown_user_fails_fast_with_dockers_message(containers):
 )
 def test_an_app_shell_runs_as_its_user(containers, which, user, want):
     async def body(host):
-        async with _Sh(host, timeout=_PROMPT_TIMEOUT, **({"user": user} if user else {})) as sh:
+        async with InteractiveSh(
+            host, timeout=_PROMPT_TIMEOUT, **({"user": user} if user else {})
+        ) as sh:
             return (await sh.cmd("id -un")).output
 
     name, trapped, elapsed = asyncio.run(_with_hosts(getattr(containers, which), body))
@@ -259,7 +249,7 @@ def test_an_app_shell_runs_on_a_session_opened_as_a_user(containers):
     async def body(host):
         async with (
             host.open_session("ident-e2e", user="nobody") as session,
-            _Sh(session, timeout=_PROMPT_TIMEOUT) as sh,
+            InteractiveSh(session, timeout=_PROMPT_TIMEOUT) as sh,
         ):
             return (await sh.cmd("id -un")).output
 

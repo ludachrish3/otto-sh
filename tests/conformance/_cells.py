@@ -239,7 +239,7 @@ def stand_in_elevation() -> Iterator[StandIn]:
     """Install the stand-in elevation in a fresh directory for the life of one host.
 
     ``NOPASSWD``: the stand-in ``sudo`` never asks, as on the bed's GNU logins
-    (``tests/conformance/_bed.py``, ``BED_SUDO_ASKS_A_PASSWORD``).
+    (``tests/conformance/_bed.py``, ``BED_SUDO``).
     """
     with tempfile.TemporaryDirectory(prefix="conformance-elevation-") as tmp:
         root = Path(tmp)
