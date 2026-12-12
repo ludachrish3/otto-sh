@@ -7,6 +7,7 @@ process, which is the re-entrant case, tested on its own.
 """
 
 import ast
+import contextlib
 import json
 import os
 import signal
@@ -276,11 +277,37 @@ def test_a_second_acquire_from_another_run_is_refused_naming_the_holder(root, ho
 
 
 def test_a_waiting_acquire_takes_a_lease_whose_holder_dies(root, capsys):
-    short = _orphan_sleeper(2)
-    _run(root, "acquire", "--pid", str(short), "--purpose", "short")
-    started = time.monotonic()
-    assert _run(root, "acquire", "--pid", str(ME), env={"BED_LEASE_WAIT": "20"}) == 0
-    assert time.monotonic() - started < 15
+    """The holder dies while the second acquire waits, and the next poll takes over.
+
+    The holder dies on the waiting acquire's first poll, not on a timer: a holder
+    that sleeps a fixed time can be gone before the first acquire reads its group
+    on a loaded runner (#2040).
+    """
+    short = _orphan_sleeper(300)
+    polls: list[str | None] = []
+    real_try_acquire = bed_lease._try_acquire
+
+    def held_until_the_holder_dies(*args: object) -> "str | None":
+        line = real_try_acquire(*args)
+        polls.append(line)
+        if len(polls) == 1:
+            assert line is None, "the first poll finds the lease held"
+            os.kill(short, signal.SIGKILL)
+            wait_for(
+                lambda: process_state(short) in (None, "Z"),
+                10.0,
+                on_timeout="the killed holder never went",
+            )
+        return line
+
+    try:
+        _run(root, "acquire", "--pid", str(short), "--purpose", "short")
+        with mock.patch.object(bed_lease, "_try_acquire", held_until_the_holder_dies):
+            assert _run(root, "acquire", "--pid", str(ME), env={"BED_LEASE_WAIT": "20"}) == 0
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(short, signal.SIGKILL)
+    assert len(polls) >= 2, "the acquire waited through a held poll before taking over"
     out = capsys.readouterr().out
     assert "taken over" in out
     assert "short" in out
