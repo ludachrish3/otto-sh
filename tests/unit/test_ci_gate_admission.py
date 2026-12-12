@@ -427,6 +427,12 @@ def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_o
     assert "github.ref == 'refs/heads/main'" in saving["if"]
     assert "github.ref != 'refs/heads/main'" in reading["if"]
     assert saving["with"] == reading["with"]
+    # ... and the two steps use what the naming step computed, nothing else.
+    assert saving["with"]["key"] == "${{ steps.bytecode.outputs.key }}"
+    assert saving["with"]["restore-keys"] == "${{ steps.bytecode.outputs.prefix }}"
+    assert sorted(saving["with"]) == ["key", "path", "restore-keys"]
+    assert 'echo "prefix=$prefix" >> "$GITHUB_OUTPUT"' in naming["run"]
+    assert naming["id"] == "bytecode"
 
     names = list(steps)
     sync = "Give unchanged sources the times the restored bytecode was written under"
