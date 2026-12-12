@@ -39,8 +39,8 @@ away and builds a new one, while {doc}`sync` updates the one you have.
 
 ## `--force` is the recovery story
 
-A wedged environment, such as a half-finished install, is what `--force` is for.
-It removes the directory outright rather than installing over the top, so
+A wedged environment, such as one an earlier otto left half-finished, is what
+`--force` is for. It replaces the directory outright rather than installing over the top, so
 nothing from the previous build survives. That includes the metadata file, which
 lives *inside* the venv: the `last sync:` line afterwards describes the new build
 only.
@@ -52,6 +52,22 @@ created ~/.otto/134b91c0-project1-project4/env
   skipped, no pyproject.toml: project1
   last sync:   otto %OTTO_VERSION%, uv 0.13.6
 ```
+
+(env-create-failure)=
+
+## A failed build changes nothing
+
+If the build fails part way, because an installer exits with an error, a
+`requires-python` check refuses, or you press Ctrl-C, `create` removes what it
+built and exits with the error. With `--force`, the previous environment is put
+back where it was and still works; without it, no environment is left. Run the
+command again once the cause is fixed.
+
+A venv records its own location, so it cannot be built elsewhere and moved into
+place. `--force` therefore moves the *old* environment aside, to
+`.env.previous` beside it, builds the new one where it belongs, and deletes the
+old one only once the new one is complete. If otto is killed before it can clean
+up, the next `otto env create --force` deletes the leftover `.env.previous`.
 
 (env-self-rebuild)=
 
