@@ -598,6 +598,13 @@ def test_the_probe_reports_a_pre_release_python_as_pip_compares_it(monkeypatch, 
     """
     import json
 
+    # Import what the probe imports BEFORE faking the version: the fake is for
+    # what the probe reads (`sys.version_info[:3]`), never for a module's first
+    # import. packaging picks its implementation from `sys.version_info`, so a
+    # first import under a faked 3.15 reaches 3.15-only names on a real 3.10
+    # (#2035); whether this test was that first import depended on test order.
+    import packaging.markers  # noqa: F401
+
     monkeypatch.setattr(sys, "version_info", (3, 15, 0, "alpha", 5))
     monkeypatch.setattr(sys, "version", "3.15.0a5 (main) [GCC]")
     exec(compile(manage._PROBE_ENV, "<probe>", "exec"), {})  # noqa: S102 — otto's own probe text
