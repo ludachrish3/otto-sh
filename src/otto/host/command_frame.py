@@ -1133,6 +1133,47 @@ _STATUS_VAR = "__otto_rc"
 _FLAG_VAR = "__otto_f"
 """The unexported variable the exec frame holds its end record's flag in: ``B`` or ``N``."""
 
+OWN_INT_REARM = (
+    "case ${BASH_VERSION-}${ZSH_VERSION-}${KSH_VERSION-} in '') "
+    "\\trap '\\trap - INT; \\kill -INT $(exec sh -c \"echo \\$PPID\")' INT;; esac; "
+)
+r"""The own-command wrapper's statement that waits for its command after a ``^C`` (#1717).
+
+On dash and BusyBox ash, ``\eval`` leaves the wrapper's subshell as the
+parent of the command it runs. Without this statement, ``^C`` killed that
+subshell at once. The interactive shell reaped it, its only child, and
+answered otto's recovery probe while the orphaned command could still be
+running; a command that traps INT ran on for as long as its handler took.
+
+With the trap, the subshell waits for the command, because a shell runs a
+trap only once its foreground command has ended. The handler then removes
+itself and sends INT to the subshell alone, so the subshell dies by the
+signal rather than by an ``exit``, and the interactive shell still skips
+the frame's tail. These shells do not report a subshell's own pid, so a
+``sh`` the subshell starts reports it as its ``$PPID``. The signal goes to
+that pid only, never to a process group: without job control (a BusyBox
+serial or telnet console) the group is the interactive shell's own, and a
+subshell left orphaned (the exec frame's outer subshell forked and died)
+would otherwise interrupt whatever that shell runs next. Without ``sh`` on
+the path the handler's ``kill`` fails and the subshell exits with its
+command's status, so the frame's tail runs: the stop still waited for the
+command.
+
+A command that survives INT (one that traps it and carries on) now holds
+the subshell, and so the session, until otto's recovery gives up, as it
+always did on bash.
+
+bash, zsh and the ksh family (``KSH_VERSION``: ksh93, mksh) skip it. bash
+and zsh already wait for the command, and with the trap they would run the
+frame's tail after a stop. mksh already waits too (and runs the tail with
+or without the trap). ksh93 can run ``( )`` without a fork, where a trap
+set there would be the interactive shell's. Measured with ``-i`` on a pty
+in the dev VM (2026-12-07), 10 stops of an INT-trapping command per shell:
+it outlived the stop every time on dash and BusyBox 1.36.1 without the
+trap and never with it, and both still skipped the tail. bash, zsh and
+mksh never left it running, with or without the trap.
+"""
+
 IDENTITY_MARK_PREFIX = "__otto_as_"
 """The name prefix of the alias a switched shell carries its identity mark as.
 
@@ -1321,14 +1362,16 @@ class BashFrame(CommandFrame):
 
     @override
     def own_body(self, *, cmd: str) -> str:
-        r"""Return ``( \unalias -a 2>&- || :; <quoted_body> )`` for an own command *cmd*.
+        r"""Return ``( \unalias -a 2>&- || :; <rearm><quoted_body> )`` for an own command *cmd*.
 
         The command is :meth:`quoted_body`'s word. Each piece: the backslash before
         ``unalias`` stops an alias of that name from being
         expanded in its place; ``unalias -a`` clears every alias, in the
         subshell only, so the session's own are kept; ``2>&-`` and ``|| :``
         let a shell with no ``unalias`` carry on; the outer ``( )`` is that
-        subshell; the literal is always quoted, even a single word, so a
+        subshell; ``<rearm>`` is ``OWN_INT_REARM``, which on dash and
+        BusyBox ash keeps the subshell until its command is gone after a
+        ``^C``; the literal is always quoted, even a single word, so a
         shell that rewrites a bare word (zsh's global aliases) leaves it
         alone. The wrapper lengthens the typed line, so every sizer of an owned
         line renders it through ``render_payload``
@@ -1338,7 +1381,7 @@ class BashFrame(CommandFrame):
         would form ``((``, which a shell reads as arithmetic: it must put a
         space or newline there.
         """
-        return f"( \\unalias -a 2>&- || :; {self.quoted_body(cmd=cmd)} )"
+        return f"( \\unalias -a 2>&- || :; {OWN_INT_REARM}{self.quoted_body(cmd=cmd)} )"
 
     @override
     def frame(self, cmd: str, *, m: SessionMarkers) -> str:
