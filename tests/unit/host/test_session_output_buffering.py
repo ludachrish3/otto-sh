@@ -24,22 +24,12 @@ class FrameMockSession(FeedAfterWriteMixin, ShellSession):
         self.written: list[str] = []
         self.emitted: list[str] = []
         self._on_output = self.emitted.append
-        self.answer_on_write: str | None = None
-        """Output fed the moment the next command is written, then cleared.
-
-        A test whose command runs under a short timeout sets this instead of
-        feeding from its own task: the output is there before the session
-        reads, so no step of the test sits inside the command's timeout.
-        """
 
     async def open_transport(self) -> None:
         self._out_reader = asyncio.StreamReader()
 
     async def write_transport(self, data: str) -> None:
-        self.written.append(data)
-        answer, self.answer_on_write = self.answer_on_write, None
-        if answer is not None:
-            self.feed(answer)
+        self._record_write(data)
 
     async def _take_unread(self) -> str:
         return ""
@@ -272,7 +262,7 @@ async def test_a_timed_out_buffered_frame_logs_the_complete_lines_of_its_value(
         return None
 
     monkeypatch.setattr(s, "_stop_under_bound", no_stop)
-    s.answer_on_write = f"\r\n{s._begin_marker}: command not found\r\n~$ \r\n{printed}"
+    s.answer_next_write(f"\r\n{s._begin_marker}: command not found\r\n~$ \r\n{printed}")
     result = await s.run_cmd(cmd="long", timeout=0.3)
     assert result.timed_out
     shown = result.output.partition("\n")[2]
@@ -320,7 +310,7 @@ async def test_a_timed_out_buffered_frame_returns_its_result_when_the_sink_fails
 
     s._on_output = failing
     monkeypatch.setattr(s, "_stop_under_bound", no_stop)
-    s.answer_on_write = f"\r\n{s._begin_marker}: command not found\r\n~$ \r\none\r\n"
+    s.answer_next_write(f"\r\n{s._begin_marker}: command not found\r\n~$ \r\none\r\n")
     result = await s.run_cmd(cmd="long", timeout=0.3)
     assert result.timed_out
 
@@ -574,7 +564,7 @@ async def test_a_timed_out_zephyr_command_logs_the_complete_lines_of_its_value(
         return None
 
     monkeypatch.setattr(s, "_stop_under_bound", no_stop)
-    s.answer_on_write = f"\r\n{s._begin_marker}: command not found\r\n{_PROMPT}\r\n{printed}"
+    s.answer_next_write(f"\r\n{s._begin_marker}: command not found\r\n{_PROMPT}\r\n{printed}")
     result = await s.run_cmd(cmd="long", timeout=0.3)
     assert result.timed_out
     shown = result.output.partition("\n")[2]
@@ -701,7 +691,7 @@ async def test_a_timeout_while_a_held_log_types_a_credential_logs_each_line_once
     monkeypatch.setattr(s, "_stop_under_bound", no_stop)
     logged: list[str] = []
     with records_containing("s3cret-answer") as secret:
-        s.answer_on_write = f"{s._begin_marker}\nA\nB\nC\nPassword: \n"
+        s.answer_next_write(f"{s._begin_marker}\nA\nB\nC\nPassword: \n")
         result = await s.run_cmd(
             cmd="login",
             expects=[_WHOLE_LINE_CREDENTIAL],

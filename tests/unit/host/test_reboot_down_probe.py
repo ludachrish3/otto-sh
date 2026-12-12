@@ -100,15 +100,24 @@ class _SshDialer:
     ``"banner-then-refused-login"`` refuses the login, and ``"old-boot"`` and
     ``"new-boot"`` log in. ``"refused"`` is refused outright. Each dial's
     watch (the ``on_open`` observer) is kept, to check what it still holds.
+
+    A *strict* dialer plays each entry once: a dial past the script fails the
+    test at once, so a wait over several dials is bounded by its dials and
+    not by a clock (#1681). It fails with ``pytest.fail``, a
+    ``BaseException``, because the probe reads any ``Exception`` from the
+    dial as a host that is down.
     """
 
-    def __init__(self, script: list[str]) -> None:
+    def __init__(self, script: list[str], *, strict: bool = False) -> None:
         self.script = list(script)
+        self.strict = strict
         self.dials: list[str] = []
         self.watches: list[object] = []
 
     async def __call__(self, host: str, *, password: object, **kwargs: object) -> object:
-        step = self.script.pop(0) if len(self.script) > 1 else self.script[0]
+        if self.strict and not self.script:
+            pytest.fail(f"a dial past the script: {self.dials} were all it allowed")
+        step = self.script.pop(0) if self.strict or len(self.script) > 1 else self.script[0]
         self.dials.append(step)
         factory = kwargs["client_factory"]
         assert isinstance(factory, connections_mod._WatchedClientFactory)
@@ -130,8 +139,10 @@ class _SshDialer:
         raise AssertionError("unreachable")
 
 
-def _dialing(monkeypatch: pytest.MonkeyPatch, script: list[str]) -> _SshDialer:
-    dialer = _SshDialer(script)
+def _dialing(
+    monkeypatch: pytest.MonkeyPatch, script: list[str], *, strict: bool = False
+) -> _SshDialer:
+    dialer = _SshDialer(script, strict=strict)
     monkeypatch.setattr(connections_mod, "ssh_connect", dialer)
     return dialer
 
@@ -318,10 +329,15 @@ async def test_a_single_client_telnet_console_answering_says_nothing_of_the_devi
 
 @pytest.mark.asyncio
 async def test_the_down_wait_keeps_polling_past_a_slow_handshake(monkeypatch):
+    """Bounded by its three dials, not a clock (#1681): a fourth dial fails at once.
+
+    The deadline is far above the dials' real cost (two bound cuts), so only
+    a wait that kept dialling past the refusal, or one that stalled, ends it.
+    """
     host = _unix_host()
-    dialer = _dialing(monkeypatch, ["slow-handshake", "slow-handshake", "refused"])
+    dialer = _dialing(monkeypatch, ["slow-handshake", "slow-handshake", "refused"], strict=True)
     monkeypatch.setattr(UnixHost, "probe_bound", lambda self, timeout=PROBE_TIMEOUT_S: _BOUND)
-    assert await host.wait_until_down(5.0, interval=0) is True
+    assert await host.wait_until_down(30.0, interval=0) is True
     assert dialer.dials == ["slow-handshake", "slow-handshake", "refused"]
 
 
@@ -346,12 +362,16 @@ async def test_a_slow_shutdown_is_reported_rebooted_only_after_it_went_down(monk
 
     The success must come from the new boot. Counting the first slow probe
     as down would send the up phase to the old boot's login instead.
+
+    Bounded by the script's six dials, not a clock (#1681): a seventh fails
+    at once. The deadlines are far above the dials' real cost (two bound
+    cuts), so they end the test only on a stall.
     """
     host = _unix_host()
     _rebooting(monkeypatch, host)
     script = ["slow-handshake", "old-boot", "slow-handshake", "refused", "refused", "new-boot"]
-    dialer = _dialing(monkeypatch, script)
-    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    dialer = _dialing(monkeypatch, script, strict=True)
+    result = await host.reboot(wait=True, timeout=30.0, down_timeout=30.0, poll_interval=0)
     assert result.status is Status.Success, result.msg
     assert dialer.dials == script
 

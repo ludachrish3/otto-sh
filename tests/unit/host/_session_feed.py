@@ -21,11 +21,20 @@ family's universal shape — the returned coroutine goes straight into
 On a session that never writes, the wait expires LOUDLY with a named premise
 failure instead of the old shape's silent feed-into-the-void (whose eventual
 symptom was an unrelated-looking read timeout or hang).
+
+``feed_after_write`` still runs a step of the TEST task (its poll, then the
+feed) after the write. That is harmless under a command's ordinary budget, but
+not under a sub-second one: the command's clock starts at ``run_cmd``, and on
+a loaded runner the feeder's wake-up can come after the timeout, so the
+command reads nothing (issue #1339). Output a command must read before a short
+timeout fires is armed with ``answer_next_write`` instead: the double feeds it
+inside the ``write_transport`` that writes the command, so no step of the test
+sits inside the command's timeout.
 """
 
 import re
 from collections.abc import Callable, Coroutine
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from otto.utils import wait_for_async
 from tests._fixtures.fake_shell import end_record_for, parse_bash_frame, probe_marker
@@ -33,6 +42,14 @@ from tests._fixtures.fake_shell import end_record_for, parse_bash_frame, probe_m
 if TYPE_CHECKING:
     from otto.host.command_frame import CommandFrame, SessionMarkers
     from tests.unit.host.test_session import MockSession
+
+
+class _ArmedAnswer(NamedTuple):
+    """An answer :meth:`FeedAfterWriteMixin.answer_next_write` armed, not yet fed."""
+
+    when: Callable[[str], bool] | None
+    chunks: tuple[str, ...]
+    then: Callable[[], None] | None
 
 
 class FeedAfterWriteMixin:
@@ -44,6 +61,57 @@ class FeedAfterWriteMixin:
 
     def feed(self, data: str) -> None:  # pragma: no cover - provided by the double
         raise NotImplementedError
+
+    def answer_next_write(
+        self,
+        *chunks: str,
+        when: Callable[[str], bool] | None = None,
+        then: Callable[[], None] | None = None,
+    ) -> None:
+        """Feed *chunks*, then call *then*, inside the next write *when* accepts.
+
+        The double's ``write_transport`` feeds the answer before that write
+        returns, so it is there before the session reads: a command under a
+        short timeout gets its output with no step of the test inside the
+        timeout (issue #1339). *when* picks the write by its text (default:
+        the next write of any kind), for an answer to a later write such as
+        the recover probe. Each armed answer fires once, the earliest armed
+        first, at most one per write.
+        """
+        self._armed_answers().append(_ArmedAnswer(when, chunks, then))
+
+    def assert_answered(self) -> None:
+        """Fail if an armed answer never found its write.
+
+        An answer picked by *when* that never fires leaves the session to its
+        own deadline, and a test of its outcome can still pass without having
+        seen the write it is about: say so by name instead.
+        """
+        left = self._armed_answers()
+        assert not left, f"armed answers that never found their write: {left}"
+
+    def _armed_answers(self) -> "list[_ArmedAnswer]":
+        # Created on first use: the doubles' constructors differ, and the
+        # mixin sits ahead of ShellSession in their MROs.
+        return self.__dict__.setdefault("_write_answers", [])
+
+    def _record_write(self, data: str) -> None:
+        """Record *data* as written, then fire the first armed answer that accepts it.
+
+        Every family double's ``write_transport`` records through here, so
+        :meth:`answer_next_write` holds on each of them (pinned in
+        ``test_session_feed_helper.py``).
+        """
+        self.written.append(data)
+        answers = self._armed_answers()
+        for i, answer in enumerate(answers):
+            if answer.when is None or answer.when(data):
+                del answers[i]
+                for chunk in answer.chunks:
+                    self.feed(chunk)
+                if answer.then is not None:
+                    answer.then()
+                return
 
     def feed_after_write(
         self,

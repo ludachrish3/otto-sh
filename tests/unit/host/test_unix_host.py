@@ -4495,7 +4495,12 @@ async def test_reboot_wait_on_a_console_sees_the_device_go_down_and_come_back(
     """``reboot(wait=True)`` replaces the connection manager without closing
     it. The replaced manager's client is abandoned at once (it would hold the
     single-client line and make every fresh dial busy), and each poll dials
-    fresh, so the down phase observes the reboot instead of a cached client."""
+    fresh, so the down phase observes the reboot instead of a cached client.
+
+    Bounded by its three polls, not a clock (#1681): a fourth poll fails at
+    once. The deadline is far above the polls' real cost, so it ends the
+    test only on a stall.
+    """
     from otto.host.connections import ConnectionManager, TelnetTarget
 
     async def console_target(_self):
@@ -4513,8 +4518,12 @@ async def test_reboot_wait_on_a_console_sees_the_device_go_down_and_come_back(
         device.up = False
         return Result(status=Status.Success)
 
+    def count_poll() -> None:
+        assert len(polls) < 3, f"a fourth poll after {polls}: the wait missed the reboot"
+
     async def probe_fresh(timeout: float) -> _ProbeAnswer:
         # The down phase's probe.
+        count_poll()
         answer = await real_probe_fresh(timeout)
         polls.append(answer.reached)
         if len(polls) == 2:  # booted: the login prompt is back from the next dial on
@@ -4523,6 +4532,7 @@ async def test_reboot_wait_on_a_console_sees_the_device_go_down_and_come_back(
 
     async def probe_live(timeout: float) -> "Exception | None":
         # The up phase's probe: counted with the down phase's polls.
+        count_poll()
         failure = await real_probe_live(timeout)
         polls.append(failure is None)
         if len(polls) == 2:
@@ -4534,7 +4544,7 @@ async def test_reboot_wait_on_a_console_sees_the_device_go_down_and_come_back(
     monkeypatch.setattr(console_unix_host, "_probe_live", probe_live)
     monkeypatch.setattr(console_unix_host, "_confirm_recovered", AsyncMock(return_value=True))
 
-    result = await console_unix_host.reboot(wait=True, timeout=5.0, poll_interval=0.01)
+    result = await console_unix_host.reboot(wait=True, timeout=30.0, poll_interval=0)
 
     assert result.status is Status.Success, result.msg
     assert device.events[:2] == ["dial 0", "abort 0"]

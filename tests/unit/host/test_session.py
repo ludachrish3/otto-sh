@@ -13,6 +13,7 @@ import re
 import signal
 import subprocess
 import time
+from collections.abc import Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import asyncssh
@@ -103,7 +104,7 @@ class MockSession(FeedAfterWriteMixin, _PatternReaderTransport, ShellSession):
         if self._write_broken_pipe_pending:
             self._write_broken_pipe_pending = False
             raise BrokenPipeError("Channel not open for sending")
-        self.written.append(reveal(data))  # what the transport writes
+        self._record_write(reveal(data))  # what the transport writes
 
     async def read_transport_until(self, pattern: re.Pattern[str]) -> str:
         return await self._reader.read_transport_until(pattern)
@@ -183,6 +184,11 @@ async def session() -> MockSession:
 def _probes_recovery(session: ShellSession, written: str) -> bool:
     """Whether *written* is the session's recovery probe (an anchored line naming its marker)."""
     return probe_marker(written) == session._recover_marker
+
+
+def _is_recover_probe(session: ShellSession) -> Callable[[str], bool]:
+    """Whether a write is *session*'s recover probe, in its frame's own spelling (any dialect)."""
+    return lambda written: written == session._frame.recover(session._markers)
 
 
 # ---------------------------------------------------------------------------
@@ -367,43 +373,35 @@ class TestExpects:
 class TestTimeout:
     @pytest.mark.asyncio
     async def test_timeout_returns_error_status(self, session: MockSession):
-        # Feed only the BEGIN marker, never the END one — the command hangs.
-        simulate_task = asyncio.create_task(session.feed_after_write(f"{session._begin_marker}\n"))
-
-        # After timeout, recovery sends Ctrl+C + recovery sentinel
-        # We need to feed the recovery marker (RECOVER digit form). This one
-        # is timed against the RECOVERY window (a second write, past the
-        # command's), not the command write, so it keeps its wall-clock wait.
-        async def feed_recovery():
-            await asyncio.sleep(0.15)
-            session.feed(f"{session._recover_marker}0__\n")
-
-        recovery_task = asyncio.create_task(feed_recovery())
+        # Only the BEGIN marker, never the END one — the command hangs.
+        session.answer_next_write(f"{session._begin_marker}\n")
+        # After the timeout, recovery sends Ctrl+C, then its probe, which the
+        # shell answers with the RECOVER digit form. Answered on the probe's
+        # own write: a reply fed by the clock can land before the timeout and
+        # be taken as the command's output (#1339).
+        session.answer_next_write(
+            f"{session._recover_marker}0__\n", when=_is_recover_probe(session)
+        )
 
         result = await session.run_cmd(cmd="sleep 999", timeout=0.1)
-        await simulate_task
-        await recovery_task
 
+        session.assert_answered()
         assert result.status == Status.Error
         assert result.retcode == -1
         assert "timed out" in result.output
 
     @pytest.mark.asyncio
     async def test_session_stays_alive_after_recovered_timeout(self, session: MockSession):
-        # Simulate timeout + successful recovery: BEGIN lands, then nothing.
-        simulate_task = asyncio.create_task(session.feed_after_write(f"{session._begin_marker}\n"))
-
-        # Recovery-window timing, not command-write timing — see above.
-        async def feed_recovery():
-            await asyncio.sleep(0.15)
-            session.feed(f"{session._recover_marker}0__\n")
-
-        recovery_task = asyncio.create_task(feed_recovery())
+        # Simulate timeout + successful recovery: BEGIN lands, then nothing
+        # until the recover probe, which is answered on its write (see above).
+        session.answer_next_write(f"{session._begin_marker}\n")
+        session.answer_next_write(
+            f"{session._recover_marker}0__\n", when=_is_recover_probe(session)
+        )
 
         await session.run_cmd(cmd="sleep 999", timeout=0.1)
-        await simulate_task
-        await recovery_task
 
+        session.assert_answered()
         # Session should still be alive
         assert session.alive
 
@@ -469,16 +467,12 @@ class TestTimeout:
         next ``write_transport()`` call -- recovery's Ctrl+C entry write, once the
         command times out."""
         # Never feed the END marker -- the command hangs, forcing recovery.
-        # ``then`` arms broken-pipe once BEGIN has landed, for recovery's
-        # entry write.
-        simulate_task = asyncio.create_task(
-            session.feed_after_write(
-                f"{session._begin_marker}\n", then=session.feed_write_broken_pipe
-            )
-        )
+        # ``then`` arms broken-pipe inside the command's own write, for the
+        # next write: recovery's entry write. No step of the test races the
+        # 0.1 s timeout (#1339).
+        session.answer_next_write(f"{session._begin_marker}\n", then=session.feed_write_broken_pipe)
 
         result = await session.run_cmd(cmd="sleep 999", timeout=0.1)
-        await simulate_task
 
         assert result.status == Status.Error
         assert result.retcode == -1
@@ -506,9 +500,9 @@ class TestTimeout:
         """A session parked in a REPL echoes the probe's literal `$?`, never the
         digit form — recovery must report failure (I-3), not a false positive."""
 
-        feed_task = asyncio.create_task(
-            session.feed_after_write(f"{session._begin_marker}\n")  # command hangs, no END
-        )
+        # The command hangs, no END. BEGIN is fed inside the command's write, so
+        # it is read before the 0.1 s timeout, whatever the machine (#1339).
+        session.answer_next_write(f"{session._begin_marker}\n")
 
         async def echo_probe_literally():
             # Mimic a REPL parroting the probe command back verbatim (literal
@@ -538,8 +532,8 @@ class TestTimeout:
         # so recovery has always run at the real 5s deadline here. The
         # parrot is write-ordered above, so no window arithmetic matters.
         result = await session.run_cmd(cmd="mysql", timeout=0.1)
-        await feed_task
         await repl_task
+        session.assert_answered()
 
         assert result.status == Status.Error
         # The premise wait above proved the probe was written and the parrot
@@ -641,20 +635,13 @@ class TestZephyrRecovery:
         back as OUTPUT) — recovery confirms and the session stays alive."""
         session = await self._init_session(frame_cls)
 
-        feed_task = asyncio.create_task(session.feed_after_write(f"{session._begin_marker}\n"))
-
-        # Recovery-window timing (a second write, past the command's), so this
-        # one keeps its wall-clock wait.
-        async def feed_recovery() -> None:
-            await asyncio.sleep(0.15)
-            session.feed(f"{session._recover_marker}\n")
-
-        recovery_task = asyncio.create_task(feed_recovery())
+        session.answer_next_write(f"{session._begin_marker}\n")
+        # Answered on the probe's own write, not by the clock (#1339).
+        session.answer_next_write(f"{session._recover_marker}\n", when=_is_recover_probe(session))
 
         result = await session.run_cmd(cmd="some-cmd", timeout=0.1)
-        await feed_task
-        await recovery_task
 
+        session.assert_answered()
         assert result.status == Status.Error  # the command itself timed out
         assert session.alive  # ...but the shell recovered via the bare-token probe
 
@@ -1134,10 +1121,9 @@ class TestCommandLogging:
         logged: list[str] = []
         session._on_output = logged.append
 
-        # Never send the end sentinel — the command will time out.
-        feed_task = asyncio.create_task(
-            session.feed_after_write(f"{session._begin_marker}\nearly line\n")
-        )
+        # Never send the end sentinel — the command will time out. Fed inside
+        # the command's write, so it is read before the 0.1 s timeout (#1339).
+        session.answer_next_write(f"{session._begin_marker}\nearly line\n")
         # Small recovery timeout so the post-timeout ``_recover_session``
         # call doesn't block this test for the full 5-second recovery
         # window (no recovery sentinel ever arrives).
@@ -1145,7 +1131,6 @@ class TestCommandLogging:
 
         monkeypatch.setattr(session_mod, "_RECOVERY_TIMEOUT", 0.05)
         result = await session.run_cmd(cmd="long_running_cmd", timeout=0.1)
-        await feed_task
 
         assert result.status == Status.Error
         assert "early line" in logged

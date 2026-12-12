@@ -70,15 +70,10 @@ class TestRunningLoopLeakReason:
     def test_no_running_loop_is_no_leak(self):
         assert running_loop_leak_reason(None, "harness") is None
 
-    def test_playwright_dispatcher_loop_is_allowed(self):
-        lp = asyncio.new_event_loop()
-        try:
-            assert running_loop_leak_reason(lp, "browser") is None
-        finally:
-            lp.close()
-
-    @pytest.mark.parametrize("origin", ["harness", "product"])
-    def test_any_other_running_loop_is_reported(self, origin):
+    # "browser" too (issue #1607): the boundary parks Playwright's dispatcher
+    # loop before asking, so one still registered there leaked like any other.
+    @pytest.mark.parametrize("origin", ["harness", "product", "browser"])
+    def test_any_running_loop_is_reported(self, origin):
         lp = asyncio.new_event_loop()
         try:
             reason = running_loop_leak_reason(lp, origin, describe=lambda _l: "<the loop>")
