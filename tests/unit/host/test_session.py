@@ -27,6 +27,7 @@ from otto.host.command_frame import (
     BashFrame,
     CommandFrame,
     RawFrame,
+    SessionMarkers,
     ZephyrFrame,
     ZephyrSerialFrame,
 )
@@ -3023,6 +3024,13 @@ class TestInitTimeoutFromTheEnvironment:
             if not init.done():
                 s.feed(handshake_reply(s._frame, s._ready_marker))
             if lands:
+                # Answered after a resend: the handshake sends one closing probe
+                # with markers of its own and reads up to its answer.
+                await asyncio.wait_for(written(probes + 2), 5)
+                closing = re.search(r"__OTTO_(\w+?)_\$", s.written[-1])
+                assert closing is not None
+                fresh = SessionMarkers.for_session(session_id=closing.group(1))
+                s.feed(handshake_reply(s._frame, fresh.ready))
                 await asyncio.wait_for(init, 5)
                 assert s._initialized
             else:
