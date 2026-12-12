@@ -14,7 +14,7 @@ through test1 and nothing hostless was watching which lab they aimed at.
 from pathlib import Path
 
 from otto.labs.loader import load_lab
-from tests._fixtures.labdata import dangling_ends, load_tech_lab, register_zephyr_inline_frame
+from tests._fixtures.labdata import dangling_ends, load_tech_lab, register_custom_hosts
 from tests.e2e.chaos._bed import (
     CHAOS_GUEST_HOP,
     CHAOS_LAB,
@@ -59,7 +59,7 @@ def test_the_bed_target_is_not_closed_which_is_why_the_scenarios_do_not_use_it()
 def test_the_chaos_link_lab_is_closed_and_declares_the_guest_link(tmp_path: Path) -> None:
     """The reboot lane's SUT loads the hop, the guest and the one link between them, and
     nothing that reaches outside (so ``repair --all`` has nothing to fail on)."""
-    register_zephyr_inline_frame()
+    register_custom_hosts()
     target = closed_unix_link_target(tmp_path, pair=CHAOS_PAIR, lab=CHAOS_LAB)
     lab = load_lab(target.lab, search_paths=[target.root / "lab_data"])
 

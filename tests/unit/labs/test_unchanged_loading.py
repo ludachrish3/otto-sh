@@ -582,6 +582,8 @@ def _no_temporary_path(text: str, tmp_path: Path) -> None:
 
 
 def test_every_configured_lab_loads_as_before(tmp_path):
+    # The golden's tech1 `logins` gained `mysql` by hand: the input lab file
+    # changed (the unix guests declare it), not otto's loading.
     got = loading(tmp_path)
     _no_temporary_path(json.dumps(got), tmp_path)
     assert got == json.loads(LOADING_GOLDEN.read_text())

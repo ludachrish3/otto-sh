@@ -1,8 +1,11 @@
 name = "project5"
 version = "1.0.0"
-libs = ["pylib"]
+# The shared tests/custom_hosts package registers the `sudo-su-shell` proxy
+# the bed lab's unix guests name for their mysql user; without it the lab
+# does not load.
+libs = ["pylib", "../custom_hosts"]
 tests = ["tests"]
-init = ["project5_instructions"]
+init = ["project5_instructions", "custom_hosts"]
 
 # The kernel-module and container-image coverage fixture. Its products are
 # the kinds under test; the suites drive them through the products' own verbs.

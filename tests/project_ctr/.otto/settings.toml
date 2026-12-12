@@ -1,6 +1,11 @@
 name = "project_ctr"
 version = "1.0.0"
 tests = ["tests"]
+# The shared tests/custom_hosts package registers the `sudo-su-shell` proxy
+# the bed lab's unix guests name for their mysql user; without it the lab
+# does not load.
+libs = ["../custom_hosts"]
+init = ["custom_hosts"]
 
 # The container-host coverage fixture: one shell product that runs INSIDE a
 # compose container on test3, and a [coverage] hosts pattern that names only

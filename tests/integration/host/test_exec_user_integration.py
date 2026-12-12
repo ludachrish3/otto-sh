@@ -21,9 +21,9 @@ VM — see ``provision_test_vm``):
   ``test`` need not be in sudoers for that to be the assertion: what is
   pinned is that the PASSWORD was accepted, not that a uid came back.
 
-Containment mirrors ``test_proxy_user_stability_integration.py``: the
-``sudo-su-shell`` proxy is registered at module scope with ``overwrite=True``
-and the creds are inline, so only the VM's IP is read from ``tech1/lab.jsonnet``.
+The creds are inline, so only the VM's IP is read from ``tech1/lab.jsonnet``;
+``root`` is reached through ``sudo-su-shell``, which the shared
+``tests/custom_hosts`` package registers.
 
 Carries no ``stability`` marker, so it rides the ordinary Unix lab lanes
 (``make coverage-unix`` / ``nox -s tests_unix`` / ``tests_all``, all of which
@@ -35,35 +35,25 @@ from collections.abc import Iterator
 
 import pytest
 
-from otto import register_login_proxy
 from otto.host.errors import PasswordRefusedError
 from otto.host.factory import create_host_from_dict
 from otto.host.host import exec_own
 from otto.host.session_setup import SESSION_SETUPS, register_session_setup
 from otto.utils import Status
 from tests._fixtures.labdata import element_for, host_data
+from tests._fixtures.paths import ensure_custom_hosts_on_path
+
+ensure_custom_hosts_on_path()
+from custom_hosts import SUDO_SU_SHELL
 
 pytestmark = pytest.mark.timeout(60)
 
 _NE = "test1"
 
 
-async def _sudo_su_shell(io, ctx):
-    # Root-mediated for the same reason the stability module gives: vagrant is
-    # passwordless sudo on the test VMs.
-    await io.send(f"sudo su -s /bin/bash {ctx.target.login}\n")
-
-
-async def _sudo_su_shell_undo(io, ctx):
-    await io.send("exit\n")
-
-
-register_login_proxy("sudo-su-shell", _sudo_su_shell, undo=_sudo_su_shell_undo, overwrite=True)
-
-
 _CREDS: list[dict[str, str]] = [
     {"login": "vagrant", "password": "vagrant"},
-    {"login": "root", "proxy": "sudo-su-shell", "via": "vagrant"},
+    {"login": "root", "proxy": SUDO_SU_SHELL, "via": "vagrant"},
     {"login": "test", "password": "Password1"},
 ]
 

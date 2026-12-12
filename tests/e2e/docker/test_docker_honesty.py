@@ -170,6 +170,7 @@ def _archive_project(root: Path, dockerfile: str) -> Path:
         root / "sut",
         name=_ARCHIVE_REPO,
         known_hosts=root / "known_hosts",
+        custom_hosts=True,
         extra=f"""\
 {tech1_lab_source()}
 [docker]

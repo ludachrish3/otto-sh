@@ -110,7 +110,7 @@ from tests.conformance._entry import (
 from tests.conformance._framing import framing_leak, watch_mints
 from tests.conformance._lab_context import BED_LAB_NAME, bed_lab, hop_targets
 from tests.conformance._observation import domain_exclusions
-from tests.conformance._resolved import ResolvedCell
+from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import (
     OTTO_SENTINEL_PREFIX,
@@ -3542,6 +3542,104 @@ def test_the_options_contract_has_a_second_user_on_every_hermetic_cell_and_reads
         assert facts == expected, f"{cell_label(resolved)}: {facts}"
 
 
+# What each bed cell's login, proxied-login, second-user and password-sudo
+# answers were before the unix guests declared their `mysql` proxy user,
+# recorded per (element, term). A declared proxy user is a third cred with a
+# `proxy`, so it must change none of them.
+_ANSWERS_BEFORE_THE_PROXY_USER = {
+    **{
+        (element, term): ("vagrant", False, "test", True)
+        for element, terms in (
+            ("test1", ("ssh", "telnet")),
+            ("test2", ("telnet", "ssh", "console")),
+            ("test3", ("ssh", "telnet")),
+            ("test4", ("ssh", "telnet")),
+        )
+        for term in terms
+    },
+    **{
+        (element, "telnet"): ("root", False, None, False)
+        for element in ("bb1161", "bb1211", "bb1281", "bb1310", "bb1350")
+    },
+    ("bb1350", "ssh"): ("root", False, None, False),
+    ("bb1350", "console"): ("root", False, None, False),
+    **dict.fromkeys(
+        (
+            ("zephyr37_fat", "telnet"),
+            ("zephyr37_lfs", "telnet"),
+            ("zephyr37_nofs", "console"),
+            ("zephyr27_fat", "telnet"),
+            ("zephyr44_lfs", "telnet"),
+            ("zephyr37_llext", "console"),
+            ("zephyr44_llext", "console"),
+        ),
+        (None, False, None, False),
+    ),
+}
+
+
+def test_the_declared_proxy_user_changes_no_bed_cell_s_login_or_second_user() -> None:
+    """Each bed cell answers the login questions exactly as it did before the declaration."""
+    from tests._fixtures.labdata import host_data
+    from tests.conformance._entry import login_on, password_sudo_on, proxied_on, switch_user_on
+
+    answers = {}
+    for resolved in bed_space():
+        term = resolved.cell.term
+        entry = dict(host_data(resolved.cell.element, BED_TECH))
+        family = resolved.family
+        answers[(resolved.cell.element, term)] = (
+            login_on(entry, term, family=family),
+            proxied_on(entry, term, family=family),
+            switch_user_on(entry, term, family=family),
+            password_sudo_on(entry, term, family=family),
+        )
+    assert answers == _ANSWERS_BEFORE_THE_PROXY_USER
+
+
+def test_the_unix_guests_bed_cells_carry_the_declared_mysql_proxy_user() -> None:
+    """test1, test2 and test3 offer `mysql` through `sudo-su-shell` from `vagrant` on every term.
+
+    Every other bed cell offers no proxy user, and neither does a hermetic
+    cell: the entry the hermetic venue resolves from declares none (the
+    stand-in's cred is added by the opener, after resolution).
+    """
+    from tests.conformance._entry import ProxyUser
+
+    mysql = (ProxyUser(login="mysql", proxy="sudo-su-shell", via="vagrant"),)
+    space = bed_space()
+    for resolved in space:
+        expected = mysql if resolved.cell.element in ("test1", "test2", "test3") else ()
+        assert resolved.proxy_users == expected, cell_label(resolved)
+    assert any(resolved.proxy_users for resolved in space)
+    for resolved in hermetic_space():
+        assert resolved.proxy_users == (), cell_label(resolved)
+
+
+def test_a_proxy_user_is_a_cred_for_the_term_with_a_proxy_that_is_not_the_login() -> None:
+    """Scoped as the login is, `via` defaulting to the login, the login's own cred left out."""
+    from tests.conformance._entry import ProxyUser, proxy_users_on
+
+    entry = {
+        "creds": [
+            {"login": "admin", "password": "a", "proxy": "su"},
+            {"login": "ops", "password": "o"},
+            {"login": "db", "proxy": "sudo-su-shell", "via": "ops"},
+            {"login": "app", "proxy": "su"},
+            {"login": "web", "proxy": "su", "protocols": ["telnet"]},
+        ]
+    }
+    assert proxy_users_on(entry, "ssh", family="unix") == (
+        ProxyUser(login="db", proxy="sudo-su-shell", via="ops"),
+        ProxyUser(login="app", proxy="su", via="admin"),
+    )
+    assert proxy_users_on(entry, "telnet", family="unix")[-1] == ProxyUser(
+        login="web", proxy="su", via="admin"
+    )
+    assert proxy_users_on(entry, "ssh", family="local") == ()
+    assert proxy_users_on(entry, "ssh", family="embedded") == ()
+
+
 NEW_STIMULUS_FIELDS = [
     "run_state_set_command",
     "exec_state_set_command",
@@ -4036,3 +4134,293 @@ async def test_the_console_state_arm_passes_run_s_options_and_catches_their_loss
             _scripted_state_console_cell("exec_resets_options"), notes.append
         )
     assert len(notes) == 1
+
+
+# --------------------------------------------------------------------------
+# The proxied-login leg (tests/conformance/_entry.py, `proxied_cell`)
+# --------------------------------------------------------------------------
+
+_FRAME_OUTPUT_CONTRACT = (
+    "tests/conformance/test_frame_contract.py::test_output_of_every_shape_keeps_the_frame_hidden"
+)
+
+#: Each bed element's proxied-leg facts: ``(password_sudo, switch_user,
+#: switch_user_may_sudo, login_sudo)``, from the Vagrantfile's `sudo_policy`
+#: (`LEG_SUDO`): test1 asks and keeps sudo's timestamp, test3 asks every time,
+#: test2 and test4 ask and then refuse.
+_BED_LEG_FACTS = {
+    "test1": (True, "vagrant", True, SudoFact(True, True, keeps_timestamp=True)),
+    "test2": (False, "vagrant", True, SudoFact(True, False, keeps_timestamp=True)),
+    "test3": (True, "vagrant", True, SudoFact(True, True, keeps_timestamp=False)),
+    "test4": (False, "vagrant", True, SudoFact(True, False, keeps_timestamp=True)),
+}
+
+#: The users each leg reaches only through a proxy: the unix guests' declared `mysql`.
+_BED_LEG_PROXY_USERS = {
+    element: (ProxyUser(login="mysql", proxy="sudo-su-shell", via="vagrant"),)
+    for element in ("test1", "test2", "test3")
+} | {"test4": ()}
+
+
+def test_proxied_entry_logs_in_through_via_and_becomes_the_login() -> None:
+    """The login's cred first with ``su`` and ``via``, the via's own cred second, the rest after."""
+    from tests.conformance._entry import proxied_entry
+
+    entry = {
+        "name": "h",
+        "creds": [
+            {"login": "vagrant", "password": "v"},
+            {"login": "test", "password": "t"},
+            {"login": "mysql", "proxy": "sudo-su-shell", "via": "vagrant"},
+        ],
+    }
+    before = repr(entry)
+    proxied = proxied_entry(entry, login="test", via="vagrant")
+    assert proxied["creds"] == [
+        {"login": "test", "password": "t", "proxy": "su", "via": "vagrant"},
+        {"login": "vagrant", "password": "v"},
+        {"login": "mysql", "proxy": "sudo-su-shell", "via": "vagrant"},
+    ]
+    assert repr(entry) == before, "proxied_entry changed the entry it was given"
+    proxied["creds"][1]["password"] = "changed"
+    assert entry["creds"][0]["password"] == "v", "proxied_entry shares a cred with its input"
+
+
+@pytest.mark.parametrize(("login", "via"), [("nobody", "vagrant"), ("test", "mysql")])
+def test_proxied_entry_refuses_a_login_or_a_direct_via_the_entry_lacks(login, via) -> None:
+    """A login the entry does not hold, or a via whose only cred is itself proxied, raises."""
+    from tests.conformance._entry import proxied_entry
+
+    entry = {
+        "creds": [
+            {"login": "vagrant", "password": "v"},
+            {"login": "test", "password": "t"},
+            {"login": "mysql", "proxy": "sudo-su-shell", "via": "vagrant"},
+        ]
+    }
+    with pytest.raises(ValueError, match="cannot proxy"):
+        proxied_entry(entry, login=login, via=via)
+
+
+def _bed_legs() -> "list[tuple[ResolvedCell, ResolvedCell]]":
+    """Every ``(base, leg)`` of the bed space reached by ``run``."""
+    from tests.conformance._entry import proxied_leg, with_entry
+
+    pairs = []
+    for base in bed_space():
+        leg = proxied_leg(with_entry(base, RUN))
+        if leg is not None:
+            pairs.append((base, leg))
+    return pairs
+
+
+def test_the_bed_proxied_legs_are_the_unix_guests_over_ssh_and_telnet() -> None:
+    """Which bed cells have a leg: the unix guests with a `LEG_SUDO` row, never a console.
+
+    test2's console has the same second user and no leg (`_bed.py`'s
+    `LEG_SUDO` comment says why); no BusyBox or Zephyr guest has a second user.
+    """
+    with_leg = {(base.cell.element, base.cell.term) for base, _leg in _bed_legs()}
+    assert with_leg == {(element, term) for element in _BED_LEG_FACTS for term in ("ssh", "telnet")}
+    assert any(
+        base.cell.element == "test2" and base.cell.term == "console" for base in bed_space()
+    ), "test2 has no console cell, so its exclusion from the leg is vacuous"
+
+
+def test_the_bed_proxied_legs_read_their_facts_off_the_transformed_entry() -> None:
+    """Login ``test`` through ``vagrant``: proxied, second user ``vagrant``, mysql still reachable.
+
+    The sudo facts are `LEG_SUDO`'s, per element, the login's own carried on
+    the leg; the leg names its login, which its second user never is; the leg
+    is never hooked and has no hooked opener.
+    """
+    from tests.conformance._entry import login_on, proxied_entry
+
+    for base, leg in _bed_legs():
+        label = cell_label(leg)
+        entry = proxied_entry(host_data(base.cell.element, BED_TECH), login="test", via="vagrant")
+        login = login_on(entry, base.cell.term, family=leg.family)
+        assert login == "test", label
+        assert leg.login == login, label
+        assert leg.switch_user != login, label
+        facts = (leg.password_sudo, leg.switch_user, leg.switch_user_may_sudo, leg.login_sudo)
+        assert facts == _BED_LEG_FACTS[base.cell.element], f"{label}: {facts}"
+        assert leg.proxied_login, label
+        assert leg.switch_user_direct, label
+        assert not leg.switch_user_stand_in, label
+        assert not leg.login_stand_in, label
+        assert leg.proxy_users == _BED_LEG_PROXY_USERS[base.cell.element], label
+        assert (leg.hooked, leg.open_shell_host, leg.proxied) == (False, None, None), label
+        assert (leg.cell, leg.kind, leg.family, leg.entry) == (
+            base.cell,
+            base.kind,
+            base.family,
+            RUN,
+        ), label
+        cell = base.cell
+        assert label == f"bed-unix+proxied[{cell.element}:{cell.term}:{cell.transfer}:run]"
+
+
+def test_a_bed_element_without_a_sudo_row_for_the_leg_gets_no_leg() -> None:
+    """With no `LEG_SUDO` row, `proxied_cell` gives no leg rather than a guessed fact."""
+    from tests.conformance._entry import proxied_cell
+
+    base = next(b for b in bed_space() if b.cell.element == "test1" and b.cell.term == "ssh")
+    entry = host_data("test1", BED_TECH)
+    assert proxied_cell(base, entry, login="test", open_host_for=_never_called, sudo={}) is None
+    only_login = {("test1", "test"): _bed.LEG_SUDO[("test1", "test")]}
+    assert (
+        proxied_cell(base, entry, login="test", open_host_for=_never_called, sudo=only_login)
+        is None
+    ), "a leg whose second user has no sudo row was built"
+
+
+def test_a_leg_whose_login_is_scoped_to_another_term_is_refused() -> None:
+    """A target cred scoped away from the cell's term would log the leg in as someone else."""
+    from tests.conformance._entry import proxied_cell
+
+    base = next(b for b in bed_space() if b.cell.element == "test1" and b.cell.term == "ssh")
+    entry = host_data("test1", BED_TECH)
+    entry["creds"] = [
+        {**cred, "protocols": ["telnet"]} if cred["login"] == "test" else cred
+        for cred in entry["creds"]
+    ]
+    with pytest.raises(ValueError, match="'test' over ssh"):
+        proxied_cell(base, entry, login="test", open_host_for=_never_called, sudo=_bed.LEG_SUDO)
+
+
+def test_the_leg_opens_with_the_venue_s_opener_given_the_proxied_transform() -> None:
+    """`proxied_cell` hands the venue's opener factory the transform, and the leg opens with it.
+
+    The transform, applied to the declared entry, logs in as ``vagrant`` and
+    becomes ``test``: a leg that kept its base cell's opener would fail here.
+    """
+    from tests.conformance._entry import proxied_cell
+
+    base = next(b for b in bed_space() if b.cell.element == "test1" and b.cell.term == "ssh")
+    transforms = []
+    sentinel = object()
+
+    def open_host_for(transform):
+        transforms.append(transform)
+        return sentinel
+
+    entry = host_data("test1", BED_TECH)
+    leg = proxied_cell(base, entry, login="test", open_host_for=open_host_for, sudo=_bed.LEG_SUDO)
+    assert leg is not None
+    assert leg.open_host is sentinel
+    assert leg.open_host is not base.open_host
+    (transform,) = transforms
+    assert [(c["login"], c.get("proxy"), c.get("via")) for c in transform(entry)["creds"]] == [
+        ("test", "su", "vagrant"),
+        ("vagrant", None, None),
+        ("mysql", "sudo-su-shell", "vagrant"),
+    ]
+
+
+class _BuiltError(Exception):
+    """Raised by a recording build in place of building a host."""
+
+
+@pytest.mark.asyncio
+async def test_the_bed_leg_s_opener_hands_its_transform_to_the_build(monkeypatch) -> None:
+    """Opening a bed leg builds the host through its transform: `_opener_for` passes it on."""
+    seen = []
+
+    def build(cell, **kwargs):
+        seen.append((cell, kwargs))
+        raise _BuiltError
+
+    monkeypatch.setattr(_bed, "build_bed_host", build)
+    base, leg = next(
+        (b, lg) for b, lg in _bed_legs() if (b.cell.element, b.cell.term) == ("test1", "ssh")
+    )
+    with pytest.raises(_BuiltError):
+        async with leg.open_host():
+            pass
+    ((cell, kwargs),) = seen
+    assert cell == base.cell
+    transform = kwargs["entry_transform"]
+    assert transform is not None, "the leg's opener built the host without its transform"
+    creds = transform(host_data("test1", BED_TECH))["creds"]
+    assert [(c["login"], c.get("proxy")) for c in creds[:2]] == [("test", "su"), ("vagrant", None)]
+
+
+def _never_called(_transform):
+    raise AssertionError("no leg was expected, so no opener should be asked for")
+
+
+def test_a_hooked_or_proxied_cell_has_no_proxied_leg() -> None:
+    """The hooked leg is not combined with the proxied leg, and a leg has no leg of its own."""
+    from tests.conformance._entry import proxied_leg, with_entry
+
+    base, leg = _bed_legs()[0]
+    hooked_cell = hooked_leg(with_entry(base, EXEC))
+    assert hooked_cell is not None
+    assert proxied_leg(hooked_cell) is None
+    assert proxied_leg(leg) is None
+
+
+def test_the_bed_opener_builds_test1_logged_in_as_test_through_vagrant() -> None:
+    """The built host's creds and chain on test1's entry: ``vagrant`` dials, ``test`` by ``su``."""
+    from otto.host.login_proxy import default_login, resolve_chain
+    from tests.conformance._entry import proxied_entry
+
+    for term in ("ssh", "telnet"):
+        cell = next(
+            b.cell for b in bed_space() if b.cell.element == "test1" and b.cell.term == term
+        )
+        host = build_bed_host(
+            cell,
+            entry_transform=lambda entry: proxied_entry(entry, login="test", via="vagrant"),
+        )
+        assert [(c.login, c.proxy, c.via) for c in host.creds][:2] == [
+            ("test", "su", "vagrant"),
+            ("vagrant", None, None),
+        ], term
+        target = default_login(host.creds, term)
+        direct, hops = resolve_chain(host.creds, target_login=target, protocol=term)
+        assert (target, direct.login, [hop.login for hop in hops]) == (
+            "test",
+            "vagrant",
+            ["test"],
+        ), term
+
+
+def test_the_bed_opener_applies_its_transform_to_a_copy_of_the_declared_entry(monkeypatch) -> None:
+    """The transform sees the entry the opener would build from, and the host gets its answer."""
+    cell = next(b.cell for b in bed_space() if b.cell.element == "test1" and b.cell.term == "ssh")
+    seen: "list[dict]" = []
+
+    def transform(entry: dict) -> dict:
+        seen.append(entry)
+        return {**entry, "creds": [entry["creds"][1], entry["creds"][0], *entry["creds"][2:]]}
+
+    host = build_bed_host(cell, entry_transform=transform)
+    declared = host_data("test1", BED_TECH)
+    assert seen == [declared]
+    assert seen[0] is not declared
+    assert [c.login for c in host.creds] == ["test", "vagrant", "mysql"]
+
+
+def test_the_proxied_leg_follows_its_entry_in_a_contract_s_space() -> None:
+    """In `space_for`, each leg sits right after the entry it derives from, hooked leg first."""
+    space = space_for(_FRAME_OUTPUT_CONTRACT, bed_space())
+    labels = [cell_label(resolved) for resolved in space]
+    legs = [i for i, resolved in enumerate(space) if resolved.leg]
+    assert len(legs) == 2 * len(_BED_LEG_FACTS) * 2, labels
+    for i in legs:
+        leg, before = space[i], space[i - 1]
+        assert (before.cell, before.entry) == (leg.cell, leg.entry) or (
+            before.hooked and before.cell == leg.cell and leg.entry == EXEC
+        ), labels[i - 1 : i + 1]
+    assert len(set(labels)) == len(labels)
+
+
+def test_a_proxied_leg_takes_the_locks_its_base_cell_takes() -> None:
+    """A leg is the same guest on the same term, so it serializes as its base does."""
+    for base, leg in _bed_legs():
+        assert opens_a_single_client_console(leg) == opens_a_single_client_console(base)
+        assert _console_safety.shared_cpu_lock(
+            leg.kind, leg.cell.element
+        ) == _console_safety.shared_cpu_lock(base.kind, base.cell.element)

@@ -41,6 +41,40 @@ from tests.conformance._vocabulary import Vocabulary
 
 
 @dataclass(frozen=True)
+class ProxyUser:
+    """A user a cell's login can become only through a login proxy, as the lab entry declares it.
+
+    Kept here, beside the shape that carries it, so this module stays a leaf;
+    :func:`~tests.conformance._entry.proxy_users_on` reads it off an entry.
+    """
+
+    login: str
+    proxy: str
+    via: str
+
+
+@dataclass(frozen=True)
+class SudoFact:
+    """What one account's sudo does on one host, as the device is provisioned.
+
+    A fact of the device, not of the lab entry: the entry says who may log
+    in, the device's sudoers says who may elevate and whether they are asked.
+    The proxied leg reads it per ``(element, login)`` from a venue's table
+    (``tests/conformance/_bed.py``, ``LEG_SUDO``).
+    """
+
+    asks_password: bool
+    """Whether sudo asks this account its password (no ``NOPASSWD``)."""
+
+    may_sudo: bool
+    """Whether this account may run sudo at all."""
+
+    keeps_timestamp: bool
+    """Whether sudo, once answered, does not ask again for a while (sudo's default
+    timestamp); False where it asks every time (``timestamp_timeout=0``)."""
+
+
+@dataclass(frozen=True)
 class ResolvedCell:
     """A cell a venue can actually stand up, and how.
 
@@ -142,6 +176,12 @@ class ResolvedCell:
     :attr:`proxied_login`. The hermetic venue names the stand-in's user
     where the entry names none (``tests/conformance/_cells.py``)."""
 
+    proxy_users: tuple[ProxyUser, ...] = ()
+    """The users this cell's login can become only through a login proxy, read off
+    the lab entry (:func:`~tests.conformance._entry.proxy_users_on`). Set by the
+    bed venue; empty on a hermetic cell, whose resolved entry declares none (the
+    stand-in's cred is added by its opener, after resolution)."""
+
     switch_user_direct: bool = False
     """Whether :attr:`switch_user` has a login of its own (a proxy-less cred), so a
     plain ``exec(user=...)`` on a raw ssh channel connects as them rather than
@@ -166,3 +206,32 @@ class ResolvedCell:
     with a terminal. Set by both venues for ``ssh`` cells without a proxied
     login (the one shape whose ``exec`` otherwise takes a session without a
     terminal); ``None`` elsewhere. A cell :attr:`hooked` is opened by it."""
+
+    leg: str = ""
+    """``""`` for a cell reached as its venue resolved it, else the name of the leg it
+    is (``proxied``; ``tests/conformance/_entry.py``). The label carries it, so a
+    leg never shares a label, an id or an observation record with its base cell."""
+
+    proxied: "ResolvedCell | None" = None
+    """This cell's proxied leg, built by its venue at resolution from the same lab
+    entry with the login switched (:func:`~tests.conformance._entry.proxied_cell`),
+    or ``None`` where it has none. Read only by
+    :func:`~tests.conformance._entry.proxied_leg`."""
+
+    login_stand_in: bool = False
+    """Whether this cell's login is the hermetic venue's stand-in user, reached by the
+    stand-in ``su - USER``: a name ``id`` reports, in a shell with no login, rc,
+    home or profile of theirs. True only on the hermetic proxied leg; a contract
+    that proves more about the login than its identity does not run there."""
+
+    login: "str | None" = None
+    """The account a leg's session ends up as, read off its transformed lab entry
+    (:func:`~tests.conformance._entry.login_on`): what ``id -un`` must answer on
+    the leg. ``None`` on a cell that is not a leg."""
+
+    login_sudo: "SudoFact | None" = None
+    """What sudo does for a leg's :attr:`login` on this device, from the venue's
+    table. ``None`` on a cell that is not a leg. On a leg, :attr:`password_sudo`
+    means sudo asks the login's password and then runs; a login that is asked
+    and then refused (``may_sudo`` False) has ``password_sudo`` False and says so
+    here."""
