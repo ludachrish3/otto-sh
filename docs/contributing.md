@@ -3142,6 +3142,22 @@ uv run python scripts/junit_durations.py --by-file reports/junit/coverage-python
 uv run python scripts/junit_durations.py --top 40 reports/junit/coverage-python/*.xml   # slowest cases
 ```
 
+Each xdist worker collects the whole selection. To time collection alone,
+run `uv run pytest -n0 --no-cov --collect-only -q tests/unit`. Build parameter
+lists together when they share an input. For example, the lazy package
+checks scan for facades once during collection, and the host record resolves
+user roles once per batch of recipes. Each new batch reads its own scenario.
+Keep `--dist loadgroup` so tests sharing an `xdist_group` stay on one worker.
+
+For a local debugging loop, `uv run pytest -n0 --no-cov --lf tests/unit`
+selects the last failures (all selected tests if there are no recorded
+failures). Use `--ff` to run those failures first and then the rest, or
+`--nf` to put new tests first and order by file modification time. For
+`--sw`, use `-n0` and a fixed `--randomly-seed` across runs to stop at a
+failure and resume from it. These options rely on `.pytest_cache`. Lanes
+that pass `-p no:cacheprovider`, including stability runs, leave that
+history alone. Keep selection and resume options out of verification runs.
+
 The suite's time splits by venue, and the split is what [the landing's
 tip](#gating-a-branch-before-it-lands) is built on: the pull request's CI runs
 the hostless half, and the tip runs the bed half (`make coverage-bed`). Of
