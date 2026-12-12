@@ -27,6 +27,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import tests.conftest as root_conftest
+from tests._fixtures import suite_caches
 
 
 def test_the_bytecode_prefix_survives_an_unresolvable_home(monkeypatch):
@@ -41,7 +42,7 @@ def test_the_bytecode_prefix_survives_an_unresolvable_home(monkeypatch):
 
     monkeypatch.setattr(Path, "expanduser", _no_home)
 
-    resolved = Path(root_conftest._resolve_pycache_prefix())
+    resolved = Path(suite_caches.session_bytecode_prefix()[0])
 
     assert resolved == Path(tempfile.gettempdir()) / "otto" / "pytest-pycache", (
         f"an unresolvable home must not abort conftest import; got {resolved}"
@@ -62,7 +63,7 @@ def test_an_inherited_prefix_is_honoured_before_any_home_lookup(monkeypatch):
 
     monkeypatch.setattr(Path, "expanduser", _never)
 
-    assert root_conftest._resolve_pycache_prefix() == "/somewhere/a-job-chose"
+    assert suite_caches.session_bytecode_prefix() == ("/somewhere/a-job-chose", False)
 
 
 class _RecordingReporter:

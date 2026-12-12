@@ -35,16 +35,21 @@ runs:
     # gives each UNCHANGED source the time that bytecode was written under, so
     # Python's and pytest's own freshness checks find it current. A changed or
     # new source gets a time no cached bytecode can carry and is compiled
-    # afresh: the cache can save time, never serve another content's bytecode.
+    # afresh, and bytecode restored without a manifest it can stand under is
+    # deleted: the cache can save time, never serve another content's bytecode.
     #
     # `main` restores and saves (actions/cache); every other ref only restores
     # (actions/cache/restore), so pull requests read main's cache and do not
     # fill the repository's quota with one copy per push.
-    # One key, computed once: the leg, the exact interpreter build and the
-    # lockfile (which pins pytest) decide which cache may be restored at all;
-    # the tracked Python sources' blob ids name the exact tree a saved cache
-    # was built from.
-    - name: Name the bytecode cache (leg, exact interpreter, lockfile, sources)
+    # One key and one directory, computed once: the leg, the exact interpreter
+    # build and the lockfile (which pins pytest) decide which cache may be
+    # restored at all. The ISO week ends the key, so `main` saves one cache
+    # per leg per week and not one per landing (a cache is hundreds of
+    # megabytes and the repository's quota is shared with every other cache);
+    # within the week the sources `main` has changed since are compiled
+    # afresh in each run, which the sync below decides file by file. The
+    # directory is tests/_fixtures/suite_caches.py's `bytecode_prefix`.
+    - name: Name the bytecode cache (leg, exact interpreter, lockfile, week)
       if: inputs.bytecode-scope != ''
       id: bytecode
       shell: bash
@@ -52,16 +57,17 @@ runs:
         python=$(uv python find "${{ inputs.python }}")
         interpreter=$("$python" -VV | sha256sum | cut -c1-16)
         lock=$(sha256sum uv.lock | cut -c1-16)
-        sources=$(git ls-files -s -- '*.py' | sha256sum | cut -c1-16)
-        prefix="pycache-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.bytecode-scope }}-$interpreter-$lock-"
+        week=$(date -u +%G-W%V)
+        prefix="pycache-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.bytecode-scope }}-$interpreter-$lock-"
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
-        echo "key=$prefix$sources" >> "$GITHUB_OUTPUT"
+        echo "key=$prefix$week" >> "$GITHUB_OUTPUT"
+        echo "dir=${XDG_CACHE_HOME:-$HOME/.cache}/otto/pytest-pycache" >> "$GITHUB_OUTPUT"
 
     - name: Restore and save the bytecode cache (main)
       if: inputs.bytecode-scope != '' && github.ref == 'refs/heads/main'
       uses: actions/cache@v6
       with:
-        path: ~/.cache/otto/pytest-pycache
+        path: ${{ steps.bytecode.outputs.dir }}
         key: ${{ steps.bytecode.outputs.key }}
         restore-keys: ${{ steps.bytecode.outputs.prefix }}
 
@@ -69,14 +75,14 @@ runs:
       if: inputs.bytecode-scope != '' && github.ref != 'refs/heads/main'
       uses: actions/cache/restore@v6
       with:
-        path: ~/.cache/otto/pytest-pycache
+        path: ${{ steps.bytecode.outputs.dir }}
         key: ${{ steps.bytecode.outputs.key }}
         restore-keys: ${{ steps.bytecode.outputs.prefix }}
 
     - name: Give unchanged sources the times the restored bytecode was written under
       if: inputs.bytecode-scope != ''
       shell: bash
-      run: python3 scripts/source_mtimes.py sync --manifest ~/.cache/otto/pytest-pycache/source-mtimes.json
+      run: python3 scripts/source_mtimes.py sync --cache "${{ steps.bytecode.outputs.dir }}"
 
     # THE ARTIFACT CACHE IS DELIBERATE HERE AND FORBIDDEN IN `busybox`, and the
     # asymmetry is the point: the two jobs ask different questions of the same

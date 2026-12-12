@@ -6,11 +6,13 @@ other job ``needs:`` it, so no validation runs for a head nobody gated.
 """
 
 import json
+from pathlib import Path
 
 import pytest
 import yaml
 
 from scripts import local_gate_status, source_mtimes
+from tests._fixtures import suite_caches
 from tests._fixtures.gha_matrix import expand_names as _expand
 from tests._fixtures.gha_matrix import matrix_rows, render
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -401,17 +403,20 @@ def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_o
     """A restored cache may come only from the same leg, interpreter build and lockfile.
 
     The restore prefix is what admits an older cache, so everything that
-    decides whether bytecode is usable at all must be in it; the sources are
-    in the full key only, because source_mtimes decides per file. Pull
-    requests restore and never save, so they cannot fill the cache quota.
+    decides whether bytecode is usable at all must be in it. The sources are
+    in no key, because source_mtimes decides per file; the week ends the full
+    key, so `main` saves one cache per leg per week and not one per landing.
+    Pull requests restore and never save, so they cannot fill the cache quota.
     """
     steps = {step["name"]: step for step in ACTION["runs"]["steps"]}
-    naming = steps["Name the bytecode cache (leg, exact interpreter, lockfile, sources)"]
+    naming = steps["Name the bytecode cache (leg, exact interpreter, lockfile, week)"]
     prefix_line = next(line for line in naming["run"].splitlines() if 'prefix="' in line)
     for part in ("runner.os", "runner.arch", "inputs.bytecode-scope", "$interpreter", "$lock"):
         assert part in prefix_line, part
-    assert "$sources" not in prefix_line
-    assert '"key=$prefix$sources"' in naming["run"]
+    assert "$week" not in prefix_line
+    assert '"key=$prefix$week"' in naming["run"]
+    assert "week=$(date -u +%G-W%V)" in naming["run"]
+    assert "ls-files" not in naming["run"], "a key per source tree is a cache per landing"
     assert "-VV" in naming["run"]
     assert "sha256sum uv.lock" in naming["run"]
 
@@ -422,19 +427,43 @@ def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_o
     assert "github.ref == 'refs/heads/main'" in saving["if"]
     assert "github.ref != 'refs/heads/main'" in reading["if"]
     assert saving["with"] == reading["with"]
-    assert saving["with"]["path"] == "~/.cache/otto/pytest-pycache"
 
     names = list(steps)
     sync = "Give unchanged sources the times the restored bytecode was written under"
     assert names.index(sync) > names.index(reading["name"]) > names.index(naming["name"])
-    assert steps[sync]["run"] == (
-        "python3 scripts/source_mtimes.py sync "
-        f"--manifest {saving['with']['path']}/{source_mtimes.MANIFEST_NAME}"
-    ), "the manifest must travel inside the cached directory"
     assert all(
         "inputs.bytecode-scope != ''" in steps[name]["if"]
         for name in (naming["name"], saving["name"], reading["name"], sync)
     )
+
+
+def test_the_bytecode_cache_directory_is_named_once_and_is_the_suites():
+    """The steps cache and sync the directory the suite compiles into, whatever the cache home.
+
+    One step spells it, the others take its output, and the spelling is
+    ``bytecode_prefix``'s: under ``$XDG_CACHE_HOME`` when set, else ``~/.cache``.
+    """
+    steps = {step["name"]: step for step in ACTION["runs"]["steps"]}
+    naming = steps["Name the bytecode cache (leg, exact interpreter, lockfile, week)"]
+    home = Path("/cache-home")
+    below = suite_caches.bytecode_prefix({"XDG_CACHE_HOME": str(home)}).relative_to(home)
+    assert suite_caches.bytecode_prefix({}) == Path("~/.cache").expanduser() / below
+    assert (
+        f'echo "dir=${{XDG_CACHE_HOME:-$HOME/.cache}}/{below.as_posix()}" >> "$GITHUB_OUTPUT"'
+        in naming["run"]
+    )
+
+    taken = "${{ steps.bytecode.outputs.dir }}"
+    for name in (
+        "Restore and save the bytecode cache (main)",
+        "Restore the bytecode cache (every other ref)",
+    ):
+        assert steps[name]["with"]["path"] == taken
+    sync = steps["Give unchanged sources the times the restored bytecode was written under"]
+    assert sync["run"] == f'python3 scripts/source_mtimes.py sync --cache "{taken}"'
+    spelled = [step["name"] for step in ACTION["runs"]["steps"] if below.name in json.dumps(step)]
+    assert spelled == [naming["name"]], "the directory is spelled in one step only"
+    assert source_mtimes.MANIFEST_NAME not in json.dumps(ACTION), "the tool names its manifest"
 
 
 def test_every_leg_restores_the_bytecode_cache_of_its_session():

@@ -5,13 +5,16 @@ only when its content is the recorded content. These tests drive it in a
 private git repository, and the last two with a real interpreter and a real
 ``PYTHONPYCACHEPREFIX``: the cached bytecode of an unchanged module is used
 as it is, and a module edited to the same size, with the same time on disk,
-is compiled afresh.
+is compiled afresh. The times it hands out are one per content and none a
+clock writes, which the copy and rewrite tests below hold it to.
 """
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -43,80 +46,129 @@ def _fresh_checkout(root: Path, at_ns: int) -> None:
         os.utime(path, ns=(at_ns, at_ns))
 
 
-def test_the_first_sync_renews_every_tracked_source_and_leaves_the_rest(repo, tmp_path):
-    manifest = tmp_path / "cache" / sm.MANIFEST_NAME
+def _times(repo: Path) -> "dict[str, int]":
+    return {name: (repo / name).stat().st_mtime_ns for name in ("pkg/a.py", "b.py")}
+
+
+def test_the_first_sync_gives_every_tracked_source_its_own_time_and_leaves_the_rest(repo, tmp_path):
+    cache = tmp_path / "cache"
     untracked_before = (repo / "c.py").stat().st_mtime_ns
 
-    assert sm.sync(repo, manifest, now_ns=_T0) == (0, 2)
+    assert sm.sync(repo, cache, now_ns=_T0) == (0, 2)
 
-    renewed = _T0 + 10**9
-    assert (repo / "pkg" / "a.py").stat().st_mtime_ns == renewed
-    assert (repo / "b.py").stat().st_mtime_ns == renewed
+    assert _times(repo) == {"b.py": sm.EPOCH_NS + 10**9, "pkg/a.py": sm.EPOCH_NS + 2 * 10**9}
     assert (repo / "c.py").stat().st_mtime_ns == untracked_before
-    assert sorted(json.loads(manifest.read_text())["files"]) == ["b.py", "pkg/a.py"]
+    manifest = json.loads((cache / sm.MANIFEST_NAME).read_text())
+    assert sorted(manifest["files"]) == ["b.py", "pkg/a.py"]
+    assert manifest[sm.HIGH_WATER] == sm.EPOCH_NS + 2 * 10**9
 
 
 def test_an_unchanged_source_gets_its_recorded_time_back_after_a_fresh_checkout(repo, tmp_path):
-    manifest = tmp_path / "cache" / sm.MANIFEST_NAME
-    sm.sync(repo, manifest, now_ns=_T0)
-    recorded = (repo / "b.py").stat().st_mtime_ns
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache, now_ns=_T0)
+    recorded = _times(repo)
     _fresh_checkout(repo, _T0 + 500 * 10**9)
 
-    assert sm.sync(repo, manifest, now_ns=_T0 + 600 * 10**9) == (2, 0)
+    assert sm.sync(repo, cache, now_ns=_T0 + 600 * 10**9) == (2, 0)
 
-    assert (repo / "b.py").stat().st_mtime_ns == recorded
-    assert (repo / "pkg" / "a.py").stat().st_mtime_ns == recorded
+    assert _times(repo) == recorded
 
 
-def test_a_changed_source_gets_a_time_no_earlier_manifest_ever_recorded(repo, tmp_path):
-    """Same size, and a clock that reads EARLIER than the first sync's: still a new time."""
-    manifest = tmp_path / "cache" / sm.MANIFEST_NAME
-    sm.sync(repo, manifest, now_ns=_T0)
-    recorded = (repo / "pkg" / "a.py").stat().st_mtime_ns
+def test_a_changed_source_gets_a_time_this_cache_never_handed_out(repo, tmp_path):
+    """Same size and the recorded time on disk: the content decides, and the counter moves on."""
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache, now_ns=_T0)
+    recorded = _times(repo)
     (repo / "pkg" / "a.py").write_text("VALUE = 2\n")
-    os.utime(repo / "pkg" / "a.py", ns=(recorded, recorded))
+    os.utime(repo / "pkg" / "a.py", ns=(recorded["pkg/a.py"], recorded["pkg/a.py"]))
 
-    assert sm.sync(repo, manifest, now_ns=_T0 - 10**12) == (1, 1)
+    assert sm.sync(repo, cache, now_ns=_T0) == (1, 1)
 
-    changed = (repo / "pkg" / "a.py").stat().st_mtime_ns
-    assert changed // 10**9 > recorded // 10**9, "a .pyc compares whole seconds"
-    assert (repo / "b.py").stat().st_mtime_ns == recorded
-    assert json.loads(manifest.read_text())[sm.HIGH_WATER] == changed
+    changed = _times(repo)
+    assert changed["pkg/a.py"] // 10**9 > max(recorded.values()) // 10**9, "whole seconds"
+    assert changed["b.py"] == recorded["b.py"]
+    assert json.loads((cache / sm.MANIFEST_NAME).read_text())[sm.HIGH_WATER] == changed["pkg/a.py"]
 
 
-def test_a_content_that_returns_never_gets_a_time_another_content_had(repo, tmp_path):
-    """1 -> 2 -> 1: each sync of a changed content moves above the high-water mark."""
-    manifest = tmp_path / "cache" / sm.MANIFEST_NAME
+def test_no_time_is_ever_handed_to_two_contents_or_two_files(repo, tmp_path):
+    """1 -> 2 -> 1, and the other file beside it: every time handed out is its own second."""
+    cache = tmp_path / "cache"
     module = repo / "pkg" / "a.py"
     seen = []
     for value in (1, 2, 1):
         module.write_text(f"VALUE = {value}\n")
-        sm.sync(repo, manifest, now_ns=_T0)
-        seen.append(module.stat().st_mtime_ns)
-    assert seen == sorted(set(seen)), seen
+        sm.sync(repo, cache, now_ns=_T0)
+        seen.append(module.stat().st_mtime_ns // 10**9)
+    seen.append((repo / "b.py").stat().st_mtime_ns // 10**9)
+    assert len(set(seen)) == len(seen), seen
+
+
+def test_no_recorded_time_is_one_the_clock_writes(repo, tmp_path):
+    """A file rewritten during the job carries the clock's time, never a recorded one."""
+    cache = tmp_path / "cache"
+
+    sm.sync(repo, cache)
+
+    assert max(_times(repo).values()) < time.time_ns() - sm.CLOCK_MARGIN_NS
 
 
 @pytest.mark.parametrize(
     "content",
-    ["", "not json", "[]", '{"version": 99, "files": {}, "high_water_ns": 0}', '{"version": 1}'],
+    [
+        None,
+        "",
+        "not json",
+        "[]",
+        '{"version": 99, "files": {}, "high_water_ns": 0}',
+        '{"version": 2}',
+        '{"version": 2, "files": {}, "high_water_ns": 5}',
+        json.dumps({"version": 2, "files": {}, "high_water_ns": _T0 - 3600 * 10**9}),
+    ],
+    ids=["missing", "empty", "not-json", "a-list", "version", "keys", "below-epoch", "near-clock"],
 )
-def test_a_manifest_that_cannot_be_trusted_is_ignored(repo, tmp_path, content):
-    manifest = tmp_path / "cache" / sm.MANIFEST_NAME
-    manifest.parent.mkdir()
-    manifest.write_text(content)
+def test_a_manifest_that_cannot_be_trusted_takes_its_bytecode_with_it(repo, tmp_path, content):
+    """Bytecode with no manifest to stand under was stamped with times nobody can account for."""
+    cache = tmp_path / "cache"
+    orphan = cache / "deep" / "tree" / "a.cpython-310.pyc"
+    orphan.parent.mkdir(parents=True)
+    orphan.write_bytes(b"stale")
+    kept = cache / "deep" / "notes.txt"
+    kept.write_text("not bytecode")
+    if content is not None:
+        (cache / sm.MANIFEST_NAME).write_text(content)
 
-    assert sm.sync(repo, manifest, now_ns=_T0) == (0, 2)
-    assert json.loads(manifest.read_text())["version"] == sm.VERSION
+    assert sm.sync(repo, cache, now_ns=_T0) == (0, 2)
+
+    assert not orphan.exists()
+    assert kept.exists(), "only .pyc files are the cache's to delete"
+    manifest = json.loads((cache / sm.MANIFEST_NAME).read_text())
+    assert manifest["version"] == sm.VERSION
+    assert manifest[sm.HIGH_WATER] == sm.EPOCH_NS + 2 * 10**9
 
 
-def test_a_record_of_the_wrong_shape_counts_as_changed(repo, tmp_path):
-    manifest = tmp_path / "cache" / sm.MANIFEST_NAME
-    sm.sync(repo, manifest, now_ns=_T0)
+def test_a_trusted_manifest_keeps_its_bytecode(repo, tmp_path):
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache, now_ns=_T0)
+    written = cache / "tree" / "a.cpython-310.pyc"
+    written.parent.mkdir()
+    written.write_bytes(b"current")
+
+    assert sm.sync(repo, cache, now_ns=_T0) == (2, 0)
+
+    assert written.read_bytes() == b"current"
+
+
+@pytest.mark.parametrize("time", ["yesterday", 5, 10**30])
+def test_a_record_of_the_wrong_shape_counts_as_changed(repo, tmp_path, time):
+    """A time that is no integer, or none this cache's counter handed out."""
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache, now_ns=_T0)
+    manifest = cache / sm.MANIFEST_NAME
     data = json.loads(manifest.read_text())
-    data["files"]["b.py"] = [data["files"]["b.py"][0], "yesterday"]
+    data["files"]["b.py"] = [data["files"]["b.py"][0], time]
     manifest.write_text(json.dumps(data))
 
-    assert sm.sync(repo, manifest, now_ns=_T0) == (1, 1)
+    assert sm.sync(repo, cache, now_ns=_T0) == (1, 1)
 
 
 def _import_value(repo: Path, prefix: Path) -> str:
@@ -140,17 +192,16 @@ def _cached(prefix: Path) -> Path:
 
 def test_python_serves_the_restored_bytecode_of_an_unchanged_module(repo, tmp_path):
     """The saving: after a fresh checkout and a sync, the cached file is used, not rewritten."""
-    prefix = tmp_path / "cache"
-    manifest = prefix / sm.MANIFEST_NAME
-    sm.sync(repo, manifest, now_ns=_T0)
-    assert _import_value(repo, prefix) == "1"
-    written = _cached(prefix).stat().st_mtime_ns
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache, now_ns=_T0)
+    assert _import_value(repo, cache) == "1"
+    written = _cached(cache).stat().st_mtime_ns
 
     _fresh_checkout(repo, _T0 + 500 * 10**9)
-    sm.sync(repo, manifest, now_ns=_T0 + 600 * 10**9)
+    sm.sync(repo, cache, now_ns=_T0 + 600 * 10**9)
 
-    assert _import_value(repo, prefix) == "1"
-    assert _cached(prefix).stat().st_mtime_ns == written, "the cached bytecode was recompiled"
+    assert _import_value(repo, cache) == "1"
+    assert _cached(cache).stat().st_mtime_ns == written, "the cached bytecode was recompiled"
 
 
 def test_python_never_serves_restored_bytecode_to_an_edited_module(repo, tmp_path):
@@ -159,25 +210,59 @@ def test_python_never_serves_restored_bytecode_to_an_edited_module(repo, tmp_pat
     Without the sync this is exactly the stale hit (the control below shows
     Python serving the old value); with it the edit is what runs.
     """
-    prefix = tmp_path / "cache"
-    manifest = prefix / sm.MANIFEST_NAME
+    cache = tmp_path / "cache"
     module = repo / "pkg" / "a.py"
-    sm.sync(repo, manifest, now_ns=_T0)
-    assert _import_value(repo, prefix) == "1"
+    sm.sync(repo, cache, now_ns=_T0)
+    assert _import_value(repo, cache) == "1"
     recorded = module.stat().st_mtime_ns
 
     module.write_text("VALUE = 2\n")
     os.utime(module, ns=(recorded, recorded))
-    assert _import_value(repo, prefix) == "1", "control: unsynced, Python serves the stale file"
+    assert _import_value(repo, cache) == "1", "control: unsynced, Python serves the stale file"
 
-    sm.sync(repo, manifest, now_ns=_T0)
-    assert _import_value(repo, prefix) == "2"
+    sm.sync(repo, cache, now_ns=_T0)
+    assert _import_value(repo, cache) == "2"
 
 
-def test_the_command_syncs_the_named_manifest(repo, tmp_path, capsys):
-    manifest = tmp_path / "cache" / sm.MANIFEST_NAME
+def test_python_runs_a_module_rewritten_after_the_sync(repo, tmp_path):
+    """A same-size rewrite during the job, with no second sync: the edit is what runs."""
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache)
+    assert _import_value(repo, cache) == "1"
 
-    assert sm.main(["sync", "--manifest", str(manifest), "--root", str(repo)]) == 0
+    (repo / "pkg" / "a.py").write_text("VALUE = 2\n")
+
+    assert _import_value(repo, cache) == "2"
+
+
+def test_python_tells_apart_two_sources_copied_to_one_path_with_their_times(repo, tmp_path):
+    """Two same-size sources copied, times kept, to one path in turn (a test's scratch copy).
+
+    The copy's bytecode is found by path, time and size alone, so two sources
+    sharing a time would let the second copy run the first one's bytecode.
+    """
+    cache = tmp_path / "cache"
+    (repo / "pkg" / "other.py").write_text("VALUE = 2\n")
+    subprocess.run(["git", "add", "pkg/other.py"], cwd=repo, env=git_env(tmp_path), check=True)
+    sm.sync(repo, cache, now_ns=_T0)
+    scratch = tmp_path / "scratch"
+    (scratch / "pkg").mkdir(parents=True)
+
+    values = []
+    for source in ("a.py", "other.py"):
+        shutil.copy2(repo / "pkg" / source, scratch / "pkg" / "a.py")
+        values.append(_import_value(scratch, cache))
+
+    assert values == ["1", "2"]
+
+
+def test_the_command_syncs_the_named_cache(repo, tmp_path, capsys):
+    cache = tmp_path / "cache"
+
+    assert sm.main(["sync", "--cache", str(cache), "--root", str(repo)]) == 0
 
     assert "0 unchanged sources given their recorded time, 2 changed" in capsys.readouterr().out
-    assert sorted(json.loads(manifest.read_text())["files"]) == ["b.py", "pkg/a.py"]
+    assert sorted(json.loads((cache / sm.MANIFEST_NAME).read_text())["files"]) == [
+        "b.py",
+        "pkg/a.py",
+    ]

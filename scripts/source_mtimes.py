@@ -15,22 +15,35 @@ cache's bytecode was written. :func:`sync` then, for every tracked source:
 
 * content equal to the manifest's: the file gets the recorded time back, so
   bytecode compiled from this same content is found current;
-* content changed, or a file the manifest does not know: the file gets a time
-  later than every time any manifest in this cache's history has recorded
-  (:data:`HIGH_WATER`), so no bytecode already in the cache can match it,
-  whatever its size, and it is compiled afresh.
+* content changed, or a file the manifest does not know: the file gets the
+  next time of a counter (:data:`HIGH_WATER`) that only goes up, so no
+  bytecode already in the cache can match it, whatever its size, and it is
+  compiled afresh.
 
 The manifest is rewritten at once to describe the tree as it now stands, which
 is the tree every ``.pyc`` written from here on is stamped against.
 
-**Why a stale hit cannot happen.** A ``.pyc`` for path *p* stamped with time
-*t* is only ever served to a source at *p* whose time is *t*. Times are handed
-out by this function alone, and for one path a time is handed to one content
-only: an equal content gets its old time, any other content gets a time above
-the high-water mark, which never goes down. A manifest that is missing,
-unreadable or of another :data:`VERSION` is ignored, and every file then
-counts as changed. The cache directory travels as one unit (manifest and
-bytecode together), and clearing the ``bytecode`` cache removes both.
+**Why a stale hit cannot happen.** A ``.pyc`` stamped with time *t* is only
+ever served to a source whose time is *t*, and:
+
+* *One time, one content.* The counter hands each time out once, a whole
+  second apart, so no two files and no two contents of one file ever carry
+  the same time. A copy of a source that keeps its time (``shutil.copy2``
+  into a temporary directory, say) therefore cannot be mistaken for a copy of
+  another source of the same size made at the same path.
+* *No clock writes these times.* The counter starts at :data:`EPOCH_NS`, in
+  2001, and stays at least :data:`CLOCK_MARGIN_NS` behind the clock. A file
+  written during the job, by an editor, a test or a generator, carries the
+  clock's time and so never one the manifest records.
+* *Bytecode stands only under its manifest.* A manifest that is missing,
+  unreadable, of another :data:`VERSION` or too close to the clock is not
+  trusted: every ``.pyc`` in the cache directory is deleted and the counter
+  starts again. The cache directory travels as one unit (manifest and
+  bytecode together), and clearing the ``bytecode`` cache removes both.
+
+What is left is what Python's own check cannot see either: a source given
+another content AND the recorded time by hand (``touch -d``), compiled with
+no sync in between, and then put back. Every job syncs before it compiles.
 
 Standard library only, so CI can run it before anything is installed.
 """
@@ -45,16 +58,22 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-VERSION = 1
-"""The manifest's layout; a manifest of another version is ignored."""
+VERSION = 2
+"""The manifest's layout; a manifest of another version is not trusted."""
 
 MANIFEST_NAME = "source-mtimes.json"
-"""The manifest's file name; CI keeps it directly under the bytecode cache directory."""
+"""The manifest's file name, directly under the bytecode cache directory."""
 
 HIGH_WATER = "high_water_ns"
-"""The manifest key holding the latest time any manifest of this cache has recorded."""
+"""The manifest key holding the counter: the latest time this cache has handed out."""
 
 _SECOND_NS = 1_000_000_000
+
+EPOCH_NS = 1_000_000_000 * _SECOND_NS
+"""Where the counter starts (September 2001): no clock of today writes such a time."""
+
+CLOCK_MARGIN_NS = 24 * 60 * 60 * _SECOND_NS
+"""How far behind the clock the counter must stay for its manifest to be trusted."""
 
 
 def tracked_sources(root: Path) -> "list[str]":
@@ -68,33 +87,51 @@ def tracked_sources(root: Path) -> "list[str]":
     return sorted(os.fsdecode(name) for name in listed.split(b"\0") if name)
 
 
-def _read(manifest: Path) -> "tuple[dict[str, list], int]":
-    """Return the manifest's file records and high-water mark; empty when it cannot be trusted."""
+def _read(manifest: Path) -> "tuple[dict[str, list], int] | None":
+    """Return the manifest's file records and counter; ``None`` when it cannot be trusted."""
     try:
         data = json.loads(manifest.read_text())
         if data["version"] != VERSION:
-            return {}, 0
+            return None
         files, high_water = data["files"], data[HIGH_WATER]
         if not isinstance(files, dict) or not isinstance(high_water, int):
-            return {}, 0
+            return None
     except (OSError, ValueError, KeyError, TypeError):
-        return {}, 0
+        return None
+    if high_water < EPOCH_NS:
+        return None
     return files, high_water
 
 
-def sync(root: Path, manifest: Path, now_ns: "int | None" = None) -> "tuple[int, int]":
+def _drop_bytecode(cache: Path) -> None:
+    """Delete every ``.pyc`` under *cache*: none of it has a manifest to stand under."""
+    for dirpath, _, names in os.walk(cache):
+        for name in names:
+            if name.endswith(".pyc"):
+                Path(dirpath, name).unlink(missing_ok=True)
+
+
+def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, int]":
     """Restore or renew each tracked source's time under *root*; ``(restored, renewed)``.
 
+    *cache* is the bytecode cache directory, which holds the manifest;
     *now_ns* is the clock reading, for a test to fix.
     """
-    recorded, high_water = _read(manifest)
+    manifest = cache / MANIFEST_NAME
     now_ns = time.time_ns() if now_ns is None else now_ns
-    # Whole seconds: a .pyc records the source's time in seconds, so a renewed
-    # time must differ from every recorded one in its seconds.
-    renewed_ns = (max(now_ns, high_water) // _SECOND_NS + 1) * _SECOND_NS
+    names = tracked_sources(root)
+    trusted = _read(manifest)
+    # Every tracked source may need a new time: the counter must be able to
+    # hand them all out and still be a clear margin behind the clock.
+    if trusted is not None and trusted[1] + len(names) * _SECOND_NS > now_ns - CLOCK_MARGIN_NS:
+        trusted = None
+    if trusted is None:
+        _drop_bytecode(cache)
+        trusted = {}, EPOCH_NS
+    recorded, high_water = trusted
     files: "dict[str, list]" = {}
     restored = renewed = 0
-    for name in tracked_sources(root):
+    for name in names:
         path = root / name
         try:
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -106,43 +143,44 @@ def sync(root: Path, manifest: Path, now_ns: "int | None" = None) -> "tuple[int,
             and len(known) == len(("digest", "time"))
             and known[0] == digest
             and isinstance(known[1], int)
+            and EPOCH_NS < known[1] <= high_water
         ):
             mtime_ns = known[1]
             restored += 1
         else:
-            mtime_ns = renewed_ns
+            # Whole seconds: a .pyc records the source's time in seconds.
+            high_water += _SECOND_NS
+            mtime_ns = high_water
             renewed += 1
         os.utime(path, ns=(mtime_ns, mtime_ns))
         files[name] = [digest, mtime_ns]
-    manifest.parent.mkdir(parents=True, exist_ok=True)
+    cache.mkdir(parents=True, exist_ok=True)
     scratch = manifest.with_name(manifest.name + ".tmp")
     scratch.write_text(
-        json.dumps(
-            {"version": VERSION, HIGH_WATER: max(high_water, renewed_ns), "files": files},
-            sort_keys=True,
-        )
+        json.dumps({"version": VERSION, HIGH_WATER: high_water, "files": files}, sort_keys=True)
     )
     scratch.replace(manifest)
     return restored, renewed
 
 
 def main(argv: "Sequence[str] | None" = None) -> int:
-    """``sync --manifest FILE``: apply the manifest to the checkout and rewrite it."""
+    """``sync --cache DIR``: apply the cache's manifest to the checkout and rewrite it."""
     parser = argparse.ArgumentParser(prog="scripts/source_mtimes.py")
     parser.add_argument("command", choices=["sync"])
     parser.add_argument(
-        "--manifest",
+        "--cache",
         type=Path,
         required=True,
-        help=f"the manifest, {MANIFEST_NAME} in the bytecode cache directory",
+        help=f"the bytecode cache directory; its manifest is {MANIFEST_NAME}, and "
+        "its .pyc files are deleted when that manifest cannot be trusted",
     )
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="the checkout")
     args = parser.parse_args(argv)
-    manifest = args.manifest.expanduser()
-    restored, renewed = sync(args.root.resolve(), manifest)
+    cache = args.cache.expanduser()
+    restored, renewed = sync(args.root.resolve(), cache)
     print(
         f"{restored} unchanged sources given their recorded time, "
-        f"{renewed} changed or new given a fresh one ({manifest})"
+        f"{renewed} changed or new given a fresh one ({cache / MANIFEST_NAME})"
     )
     return 0
 

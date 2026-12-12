@@ -1820,7 +1820,7 @@ def _runs(steps: "list[dict]") -> str:
     return "\n".join(str(s.get("run", "")) for s in steps)
 
 
-_BYTECODE_CACHE_PATH = "~/.cache/otto/pytest-pycache"
+_BYTECODE_CACHE_PATH = "${{ steps.bytecode.outputs.dir }}"
 """The path of the setup action's bytecode cache steps, which are not artifact caches."""
 
 

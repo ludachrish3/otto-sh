@@ -171,11 +171,6 @@ from tests._fixtures import suite_caches
 # at the top) imports only the standard library, like paths.py below.
 
 
-def _resolve_pycache_prefix() -> str:
-    """Where this session's bytecode cache goes: an inherited value, else a cache dir."""
-    return suite_caches.session_bytecode_prefix()[0]
-
-
 _PYCACHE_PREFIX, _PYCACHE_PREFIX_IS_PRIVATE = suite_caches.session_bytecode_prefix()
 os.environ["PYTHONPYCACHEPREFIX"] = _PYCACHE_PREFIX
 sys.pycache_prefix = _PYCACHE_PREFIX

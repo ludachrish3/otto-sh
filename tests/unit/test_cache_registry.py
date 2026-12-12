@@ -99,6 +99,24 @@ def test_status_names_each_cache_its_state_and_its_size(tmp_path):
     assert sc.status_lines({"XDG_CACHE_HOME": str(tmp_path)})[0] == "bytecode: on"
 
 
+def test_status_says_where_an_inherited_prefix_sends_the_bytecode(tmp_path):
+    """Such a run does not use the suite's own directory, and clear leaves the other alone."""
+    chosen = tmp_path / "chosen"
+    chosen.mkdir()
+    environ = {"XDG_CACHE_HOME": str(tmp_path / "home"), "PYTHONPYCACHEPREFIX": str(chosen)}
+
+    lines = sc.status_lines(environ)
+
+    said = [line for line in lines if str(chosen) in line]
+    assert len(said) == 1, lines
+    assert "clearing leaves it alone" in said[0]
+    assert sc.clear(["all"], environ) == []
+    assert chosen.is_dir()
+    assert not [
+        line for line in sc.status_lines({"XDG_CACHE_HOME": str(tmp_path)}) if "sends" in line
+    ]
+
+
 def _command(tmp_path: Path, *words: str, off: str = "") -> "subprocess.CompletedProcess[str]":
     return subprocess.run(
         [sys.executable, "-m", "tests._fixtures.suite_caches", *words],

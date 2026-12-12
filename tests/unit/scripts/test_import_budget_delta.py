@@ -1648,6 +1648,23 @@ def test_instrument_id_is_the_harness_and_uv_env_blobs_and_the_fixtures_tree(tmp
     )
 
 
+def test_a_base_key_that_cannot_be_made_prints_no_key(tmp_path: Path, monkeypatch, capsys):
+    """CI captures stdout as the key: the reason goes to stderr, where the step's log shows it."""
+    repo, _base, _tip = _repo(tmp_path)
+    monkeypatch.chdir(repo.root)
+    monkeypatch.setattr(delta, "interpreter_version", lambda *_: "")
+    assert main(["base-cache-key", "--base", "v1.0.0", "--minor", "3.10"]) == 2
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert "cannot identify the interpreter for 3.10" in said.err
+
+    monkeypatch.setattr(delta, "interpreter_version", lambda *_: PY)
+    assert main(["base-cache-key", "--base", "no-such-tag", "--minor", "3.10"]) == 2
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert said.err.strip()
+
+
 def test_base_key_tracks_committed_inputs_only(tmp_path: Path, monkeypatch, capsys):
     repo, base, tip = _repo(tmp_path)
     monkeypatch.chdir(repo.root)

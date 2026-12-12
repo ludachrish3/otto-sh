@@ -1594,13 +1594,14 @@ def _base_cache_key(base: str, minor: str) -> int:
         with tempfile.TemporaryDirectory() as scratch:
             version = interpreter_version(minor, _run, Path(scratch))
         if not version:
-            print(f"cannot identify the interpreter for {minor}")
+            print(f"cannot identify the interpreter for {minor}", file=sys.stderr)
             return 2
         # Use the same git objects as measure. Generated files (including
         # bytecode under tests/_fixtures) must never enter the key.
         print(f"{measured_tree(repo, base)}-{version}-{instrument_id(repo, 'HEAD')}")
     except (MeasureError, OSError) as e:
-        print(str(e))
+        # stdout is the key, which CI captures: a failure must be read in the log.
+        print(str(e), file=sys.stderr)
         return 2
     return 0
 

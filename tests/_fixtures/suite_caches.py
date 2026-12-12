@@ -57,6 +57,12 @@ class SuiteCache:
     locations: "Callable[[Mapping[str, str]], list[Path]]"
     """Every path that holds the cache's state under an environment: clearing removes these."""
 
+    redirect: "Callable[[Mapping[str, str]], str | None]" = lambda environ: None
+    """Where an environment sends the cache's state in place of :attr:`locations`, if it does.
+
+    A redirect is the caller's directory: a run uses it, and clearing leaves it alone.
+    """
+
 
 def user_cache_base(environ: "Mapping[str, str]") -> Path:
     """The user's cache directory: ``$XDG_CACHE_HOME``, else ``~/.cache``, else the temp dir."""
@@ -82,6 +88,7 @@ BYTECODE = SuiteCache(
     ),
     when_off="compiles into a private directory that is removed when the run ends",
     locations=lambda environ: [bytecode_prefix(environ)],
+    redirect=lambda environ: environ.get("PYTHONPYCACHEPREFIX") or None,
 )
 
 VERB_MENU = SuiteCache(
@@ -149,7 +156,7 @@ def session_bytecode_prefix(
     session ends.
     """
     environ = os.environ if environ is None else environ
-    inherited = environ.get("PYTHONPYCACHEPREFIX")
+    inherited = BYTECODE.redirect(environ)
     if inherited:
         return inherited, False
     if enabled(BYTECODE.name, environ):
@@ -185,6 +192,12 @@ def status_lines(environ: "Mapping[str, str] | None" = None) -> "list[str]":
             lines.append(f"  {path}: {files} files, {size / 1e6:.1f} MB")
         if not paths:
             lines.append("  kept in memory only: nothing on disk to clear")
+        redirected = cache.redirect(environ)
+        if redirected:
+            lines.append(
+                f"  this environment sends it to {redirected}: "
+                "runs use that directory, and clearing leaves it alone"
+            )
     return lines
 
 

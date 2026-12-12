@@ -259,7 +259,9 @@ Every cache the test suite keeps is one named entry in
 `tests/_fixtures/suite_caches.py`, so each can be handled on its own:
 
 - `make test-cache-status` lists them: whether each is on, what it holds,
-  where its state lives and how large it is.
+  where its state lives and how large it is. With `PYTHONPYCACHEPREFIX`
+  already set, it names that directory as the one runs use; it is yours, and
+  clearing leaves it alone.
 - `OTTO_TEST_CACHE_OFF=<name>[,<name>]` (or `all`) runs without the named
   caches, for example `OTTO_TEST_CACHE_OFF=bytecode uv run pytest tests/unit`.
   A name that is not a cache stops the run, so a typo cannot leave a cache on.
@@ -274,11 +276,15 @@ collection of `tests/unit` costs about four times a warm one, in every xdist
 worker. A fresh checkout stamps every file with a new time, which Python and
 pytest would read as "changed", so `scripts/source_mtimes.py sync` runs after
 the restore: a source whose content is what the cache's manifest recorded
-gets its recorded time back, and a changed or new one gets a time later than
-any the cache has ever recorded, so it is compiled afresh. No `.pyc` is read
-or written by that step; the freshness check stays Python's and pytest's own.
-The cache is keyed by leg, exact interpreter build and lockfile; `main` saves
-it and pull requests only restore it.
+gets its recorded time back, and a changed or new one gets the next time of a
+counter kept in the manifest, so it is compiled afresh. No two files and no
+two contents of one file ever get the same time, and the counter runs in
+2001, so a file written during the job (the clock's time) never carries a
+recorded one. Bytecode restored without a manifest it can stand under is
+deleted. The step reads no `.pyc`; the freshness check stays Python's and
+pytest's own. The cache is keyed by leg, exact interpreter build, lockfile and
+ISO week: `main` saves one per leg per week (a cache per landing would fill
+the repository's cache quota), and pull requests only restore it.
 
 The bytecode cache above is the entry `bytecode`. Switched off, a run compiles
 into a private directory and removes it when it ends, so it still writes
