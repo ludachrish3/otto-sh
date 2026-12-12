@@ -45,6 +45,7 @@ UNGATED: dict[tuple[str, ...], str] = {
     ("cache", "prune"): "acts on the filesystem under OTTO_HOME only",
     ("reservation", "check"): "the gate's own report; it queries the backend, not a lab host",
     ("reservation", "whoami"): "reports the resolved identity; queries no lab host",
+    ("reservation", "release"): "changes the scheduler through the backend; contacts no lab host",
     ("inventory", "diff"): "reads configuration and its source; never a lab host",
     ("inventory", "export"): "reads configuration and its source; never a lab host",
     ("inventory", "list"): "reads configuration and its source; never a lab host",

@@ -10,7 +10,7 @@ the same ``try`` — the first lexical match wins.
 DEFINES, not raises, and the difference is not small: otto also raises plain
 stdlib exceptions at hundreds of sites — an argument otto validates and rejects is
 usually a bare ``ValueError``, not a named class. ``except OttoError``
-therefore means "one of otto's 156 NAMED failures", not "anything otto
+therefore means "one of otto's 157 NAMED failures", not "anything otto
 raised".
 
 There is no one clause that catches everything, and it is worth being exact
@@ -24,10 +24,11 @@ rather than offering a comforting near-miss:
   :class:`~otto.lifecycle.SyncPhaseInterrupt`, a ``KeyboardInterrupt`` on
   purpose (see below).
 * ``except (ValueError, RuntimeError)`` covers most of those raise sites,
-  and 89 of the 156 named classes. Of the other 67, forty-four are rooted at
+  and 89 of the 157 named classes. Of the other 68, forty-five are rooted at
   plain ``Exception`` (the bootstrap, project-activation,
   project-instruction, lab-repository, term-backend, transfer-backend,
-  inventory, creds, templating, reservation, power-controller, field, monitor,
+  inventory, creds, templating, reservation, reservation-capability,
+  power-controller, field, monitor,
   review-source refusal, init, agent-skills install and gcov stamp-guard errors,
   and the session errors
   other than ``ProjectSelectionError`` and ``LoggingLevelsConflictError``,
@@ -46,7 +47,7 @@ rather than offering a comforting near-miss:
   ``UnknownSessionError``, for a monitor write naming a session its
   source does not hold, ``HostOutOfScopeError``, a ``KeyError`` for a
   host lookup outside the run's scope, and ``UnknownHostError``, a ``KeyError``
-  for a host id no host has) — 89 + 44 + 19 + 4 = 156, so the split accounts
+  for a host id no host has) — 89 + 45 + 19 + 4 = 157, so the split accounts
   for every named class.
 
 The class counts are measured, not maintained by arithmetic, and gated

@@ -3801,6 +3801,10 @@ why = "implementer-facing"
 positional = ["resource"]
 why = "implementer-facing"
 
+[symbols."otto.reservations:NullReservationBackend.release"]
+positional = ["username"]
+why = "implementer-facing"
+
 [symbols."otto.reservations:Reservation"]
 subclass = false
 
@@ -3846,6 +3850,10 @@ subclass = false
 construct = false
 subclass = false
 
+[symbols."otto.reservations:SupportsRelease.release"]
+positional = ["username"]
+why = "implementer-facing"
+
 [symbols."otto.reservations:SupportsResourceHolders.holders"]
 positional = ["resource"]
 why = "implementer-facing"
@@ -3855,6 +3863,10 @@ positional = ["settings"]
 
 [symbols."otto.reservations:register_reservation_backend"]
 positional = ["name"]
+
+[symbols."otto.reservations:require_capability"]
+positional = ["backend"]
+why = "user-called subject: the backend being narrowed"
 
 [symbols."otto.reservations:resolve_username"]
 positional = ["holder"]

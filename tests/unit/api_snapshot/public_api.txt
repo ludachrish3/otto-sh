@@ -6284,6 +6284,7 @@ call	otto.reservations:NullReservationBackend	sync	@manifest:construct=false
 member	otto.reservations:NullReservationBackend.backend_name	method	sync	-
 member	otto.reservations:NullReservationBackend.fetch_reservations	method	sync	PK:username:- KO:start:N KO:end:N
 member	otto.reservations:NullReservationBackend.holders	method	sync	PK:resource:-
+member	otto.reservations:NullReservationBackend.release	method	sync	PK:username:- KO:resources:N
 member	otto.reservations:NullReservationBackend.reservations	property:g--
 abstract	otto.reservations:NullReservationBackend	@final @manifest:subclass=false
 name	otto.reservations:RESERVATION_BACKENDS	value
@@ -6340,6 +6341,7 @@ member	otto.reservations:ReservationGate.check_hosts	method	sync	KO:lab:- KO:hos
 member	otto.reservations:ReservationGate.evaluate	method	sync	KO:lab:N KO:host_ids:N
 member	otto.reservations:ReservationGate.identity	field
 member	otto.reservations:ReservationGate.identity_report	method	sync	-
+member	otto.reservations:ReservationGate.release_reservations	method	sync	KO:resources:-
 member	otto.reservations:ReservationGate.report	method	sync	PK:lab:- KO:host_ids:N
 member	otto.reservations:ReservationGate.skip_check	field
 abstract	otto.reservations:ReservationGate	@final @manifest:subclass=false
@@ -6406,6 +6408,10 @@ member	otto.reservations:ResourceOrigin.level	field
 member	otto.reservations:ResourceOrigin.owner	field
 member	otto.reservations:ResourceOrigin.resource	field
 abstract	otto.reservations:ResourceOrigin	@final @manifest:subclass=false
+name	otto.reservations:SupportsRelease	protocol
+mro	otto.reservations:SupportsRelease	-
+member	otto.reservations:SupportsRelease.release	method	sync	PK:username:- KO:resources:N
+requires	otto.reservations:SupportsRelease	release
 name	otto.reservations:SupportsResourceHolders	protocol
 mro	otto.reservations:SupportsResourceHolders	-
 member	otto.reservations:SupportsResourceHolders.holders	method	sync	PK:resource:-
@@ -6414,6 +6420,10 @@ name	otto.reservations:SupportsUsernameCompletion	protocol
 mro	otto.reservations:SupportsUsernameCompletion	-
 member	otto.reservations:SupportsUsernameCompletion.list_usernames	method	sync	-
 requires	otto.reservations:SupportsUsernameCompletion	list_usernames
+name	otto.reservations:UnsupportedCapabilityError	class
+mro	otto.reservations:UnsupportedCapabilityError	{otto.errors:OttoError} @builtin:builtins.Exception @builtin:builtins.BaseException
+call	otto.reservations:UnsupportedCapabilityError	sync	@builtin:builtins.Exception
+abstract	otto.reservations:UnsupportedCapabilityError	-
 name	otto.reservations:active_reservations	function
 call	otto.reservations:active_reservations	sync	KO:backend:-
 name	otto.reservations:announce_expiring	function
@@ -6434,6 +6444,8 @@ name	otto.reservations:is_null_backend	function
 call	otto.reservations:is_null_backend	sync	KO:backend:-
 name	otto.reservations:register_reservation_backend	function
 call	otto.reservations:register_reservation_backend	sync	PK:name:- KO:config:- KO:factory:- KO:overwrite:B:false
+name	otto.reservations:require_capability	function
+call	otto.reservations:require_capability	sync	PK:backend:- KO:capability:- KO:action:-
 name	otto.reservations:required_resource_origins	function
 call	otto.reservations:required_resource_origins	sync	KO:lab:- KO:host_ids:N
 name	otto.reservations:required_resources	function

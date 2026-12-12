@@ -10,7 +10,7 @@ import click
 import pytest
 import typer
 
-from otto.cli.reservation import check, whoami
+from otto.cli.reservation import check, release, whoami
 from otto.host.element import Element
 from otto.labs.loader import Lab
 from otto.reservations import (
@@ -741,3 +741,119 @@ def test_check_does_not_warn_under_the_null_backend(capsys, caplog):
         check(ctx)
 
     assert "expires" not in caplog.text.lower()
+
+
+# ── release ────────────────────────────────────────────────────────────────────
+
+
+def _json_gate(tmp_path, entries: list[dict]) -> ReservationGate:
+    """A gate as alice over a json reservation file holding *entries*."""
+    import json
+
+    from otto.reservations.json_backend import _JsonReservationBackend
+
+    path = tmp_path / "reservations.json"
+    path.write_text(json.dumps({"version": 1, "reservations": entries}))
+    return ReservationGate(
+        backend=_JsonReservationBackend(path=path, username="alice"),
+        identity=ResolvedIdentity(username="alice", source="$USER"),
+    )
+
+
+_HOLDINGS = [
+    {"user": "alice", "resources": ["r1", "r5"]},
+    {"user": "bob", "resources": ["r2"]},
+]
+
+
+def _held(gate: ReservationGate, user: str) -> set[str]:
+    assert gate.backend is not None
+    return {r.resource for r in gate.backend.fetch_reservations(user)}
+
+
+def test_release_all_frees_every_booking_and_reports_each(capsys, tmp_path):
+    gate = _json_gate(tmp_path, _HOLDINGS)
+    release(_make_ctx({"otto_reservation": gate}), release_all=True, resource=None)
+
+    out = capsys.readouterr().out
+    assert "released r1 (held by alice)" in out
+    assert "released r5 (held by alice)" in out
+    assert "Released 2 reservation(s) for alice." in out
+    assert _held(gate, "alice") == set()
+    assert _held(gate, "bob") == {"r2"}
+
+
+def test_release_resource_frees_only_that_one_and_names_what_was_not_held(capsys, tmp_path):
+    gate = _json_gate(tmp_path, _HOLDINGS)
+    release(_make_ctx({"otto_reservation": gate}), release_all=False, resource=["r5", "r2"])
+
+    out = capsys.readouterr().out
+    assert "released r5 (held by alice)" in out
+    # r2 is bob's: alice cannot release it, and is told she did not hold it.
+    assert "not held by alice: r2" in out
+    assert _held(gate, "alice") == {"r1"}
+    assert _held(gate, "bob") == {"r2"}
+
+
+def test_release_lab_form_frees_what_the_selected_lab_requires(capsys, tmp_path):
+    gate = _json_gate(tmp_path, _HOLDINGS)
+    install_scoped_context(Lab(name="test_lab", resources={"r1", "r2"}), [])
+    ctx = _make_ctx({"otto_reservation": gate, "_otto_root_options": _root_options(["test_lab"])})
+
+    release(ctx, release_all=False, resource=None)
+
+    out = capsys.readouterr().out
+    assert "released r1 (held by alice)" in out
+    assert "not held by alice: r2" in out
+    assert _held(gate, "alice") == {"r5"}
+
+
+def test_release_with_nothing_named_and_no_lab_refuses(capsys, tmp_path):
+    gate = _json_gate(tmp_path, _HOLDINGS)
+    with pytest.raises(typer.Exit) as exc:
+        release(_make_ctx({"otto_reservation": gate}), release_all=False, resource=None)
+    assert exc.value.exit_code == 1
+    assert "--all" in capsys.readouterr().out
+    assert _held(gate, "alice") == {"r1", "r5"}
+
+
+def test_release_all_and_resource_together_refuses(capsys, tmp_path):
+    gate = _json_gate(tmp_path, _HOLDINGS)
+    with pytest.raises(typer.Exit) as exc:
+        release(_make_ctx({"otto_reservation": gate}), release_all=True, resource=["r1"])
+    assert exc.value.exit_code == 1
+    assert _held(gate, "alice") == {"r1", "r5"}
+
+
+def test_release_on_a_read_only_backend_says_so_plainly(capsys):
+    gate = ReservationGate(
+        backend=_FakeBackend(), identity=ResolvedIdentity(username="alice", source="$USER")
+    )
+    with pytest.raises(typer.Exit) as exc:
+        release(_make_ctx({"otto_reservation": gate}), release_all=True, resource=None)
+    assert exc.value.exit_code == 1
+    err = " ".join(capsys.readouterr().out.split())
+    assert "'fake' reservation backend cannot release" in err
+    assert "SupportsRelease" in err
+
+
+def test_release_on_the_none_backend_releases_nothing(capsys):
+    gate = ReservationGate(
+        backend=NullReservationBackend(username="alice"),
+        identity=ResolvedIdentity(username="alice", source="$USER"),
+    )
+    release(_make_ctx({"otto_reservation": gate}), release_all=True, resource=None)
+    assert "Nothing released" in capsys.readouterr().out
+
+
+def test_release_on_an_unreadable_file_is_a_backend_failure(capsys, tmp_path):
+    from otto.reservations.json_backend import _JsonReservationBackend
+
+    gate = ReservationGate(
+        backend=_JsonReservationBackend(path=tmp_path / "missing.json", username="alice"),
+        identity=ResolvedIdentity(username="alice", source="$USER"),
+    )
+    with pytest.raises(typer.Exit) as exc:
+        release(_make_ctx({"otto_reservation": gate}), release_all=True, resource=None)
+    assert exc.value.exit_code == 1
+    assert "Failed to read reservation file" in " ".join(capsys.readouterr().out.split())
