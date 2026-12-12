@@ -10,6 +10,8 @@ from otto.registry import RegistrationRefused
 from otto.suite import NoTestsMatchedError, RunOptions, UnknownSelectionError, run_tests
 from otto.suite.run import SuiteRunResult
 
+pytestmark = pytest.mark.usefixtures("explicit_inner_plugins")
+
 
 def _passed_count(result: SuiteRunResult) -> int:
     """How many test cases passed across the run's JUnit files.
@@ -40,6 +42,23 @@ def test_z_last():
     import pathlib, json
     pathlib.Path(__file__).with_name("order.json").write_text(json.dumps(ORDER))
 """
+
+
+def test_generated_suite_loads_ottos_runtime_plugins_without_autoload(one_project, tmp_path):
+    one_project(
+        files={
+            "tests/test_plugins.py": (
+                "import os\n"
+                "async def test_plugins(pytestconfig):\n"
+                "    assert os.environ['PYTEST_DISABLE_PLUGIN_AUTOLOAD'] == '1'\n"
+                "    for plugin in ('asyncio', 'timeout', 'randomly'):\n"
+                "        assert pytestconfig.pluginmanager.has_plugin(plugin)\n"
+            )
+        }
+    )
+    result = run_tests(names=["test_plugins"], output_dir=tmp_path / "out")
+    assert result.exit_code == 0
+    assert _passed_count(result) == 1
 
 
 def test_no_random_runs_in_collection_order(one_project, tmp_path):

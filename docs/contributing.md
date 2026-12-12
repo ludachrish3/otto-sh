@@ -3137,6 +3137,11 @@ checks the ordered entries against live discovery and discards both.
 Keep class and registry edits outside that block. A temporary edit undone
 inside it could escape the closing check.
 
+The generated projects in `test_run_sessions.py` and `test_run_tests.py`
+use the `explicit_inner_plugins` fixture. It disables pytest plugin autoload
+only for the duration of each test. Otto still loads its runtime plugins
+with `-p`. Keep tests of third-party plugin discovery outside these modules.
+
 Every `make` test target writes JUnit XML under `reports/junit/<target>/`, so
 after a gate run the timings are already on disk. `scripts/junit_durations.py`
 reads them:
