@@ -17,7 +17,6 @@ import dataclasses
 import enum
 import functools
 import inspect
-import math
 import os
 import re
 import secrets
@@ -41,7 +40,6 @@ from pydantic import SecretStr
 from typing_extensions import Never, Self, override
 
 from ..cancel_safe import result_within
-from ..errors import OttoError
 from ..models.base import Cred
 from . import login_proxy
 from .command_frame import (
@@ -151,7 +149,7 @@ from typing_extensions import final
 from ..logger.mode import ExecLogContext, LogMode
 from ..logger.relay import log_lines
 from ..result import CommandNotRunError, CommandResult, Results
-from ..utils import Status
+from ..utils import Status, env_seconds
 from . import process_stop
 from .host import (
     DEFAULT_COMMAND_TIMEOUT,
@@ -308,16 +306,8 @@ def resolve_init_timeout(
     """
     if explicit is not None:
         return explicit
-    raw = os.environ.get(INIT_TIMEOUT_ENV_VAR, "").strip()
-    if not raw:
-        return family_default
-    try:
-        value = float(raw)
-    except ValueError:
-        value = math.nan
-    if not (math.isfinite(value) and value > 0):
-        raise OttoError(f"{INIT_TIMEOUT_ENV_VAR}={raw!r} is not a number of seconds greater than 0")
-    return value
+    value = env_seconds(INIT_TIMEOUT_ENV_VAR)
+    return family_default if value is None else value
 
 
 # Default pause between a failed first readiness handshake and the single retry

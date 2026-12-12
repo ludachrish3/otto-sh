@@ -809,6 +809,122 @@ async def wait_for_async(
             return
 
 
+@contextlib.contextmanager
+def suspended_alarm(*, charge_elapsed: bool = False) -> Generator[bool, None, None]:
+    """Stop the real-time interval timer for the block, then put back what it had left.
+
+    The one spelling of "quiesce an outer ``ITIMER_REAL`` (the ``SIGALRM``
+    timer pytest-timeout's signal method arms), then restore it". Its
+    callers:
+
+    - :func:`nested_alarm`, a timer of the caller's own nested inside the
+      outer one;
+    - the bed host lease (``tests/_fixtures/_host_pool.py``), which queues
+      off the per-test clock.
+
+    One ``setitimer`` swap reads and disarms the old timer, so nothing can
+    fire between the read and the disarm. The ``SIGALRM`` handler is left
+    alone: a caller that swaps it restores it inside the block, so the outer
+    timer is re-armed only after its own handler is back. An alarm the kernel
+    delivered just before the swap, but Python has not yet handled, still
+    reaches whichever handler is installed when it is handled.
+
+    By default the block is free: the outer timer resumes with exactly what
+    it had left. With *charge_elapsed* the block's wall time comes off the
+    outer budget, as if the outer timer had kept running. A timer that would
+    have expired in the meantime is re-armed for a millisecond, so it still
+    fires.
+
+    Yields whether it took the timer over. ``False`` (off the main thread,
+    or a platform without ``setitimer``) means nothing was touched, and a
+    caller that arms a timer of its own must not arm it either.
+    """
+    # Here, not at the top: every command's help imports this module.
+    import signal
+    import threading
+
+    on_main_thread = threading.current_thread() is threading.main_thread()
+    if not hasattr(signal, "setitimer") or not on_main_thread:
+        yield False
+        return
+    started = time.monotonic()
+    remaining, interval = signal.setitimer(signal.ITIMER_REAL, 0)
+    try:
+        yield True
+    finally:
+        if remaining > 0:
+            if charge_elapsed:
+                remaining = max(remaining - (time.monotonic() - started), 0.001)
+            signal.setitimer(signal.ITIMER_REAL, remaining, interval)
+
+
+@contextlib.contextmanager
+def nested_alarm(
+    seconds: float,
+    on_alarm: "Callable[[int, types.FrameType | None], object]",
+    *,
+    charge_elapsed: bool = False,
+) -> Generator[bool, None, None]:
+    """Call *on_alarm* from ``SIGALRM`` if the block is still running after *seconds*.
+
+    The one spelling of "a timer of my own inside whatever timer is already
+    armed", used by a retried attempt's alarm (``otto.suite._retry``) and the
+    collect child's cap (``otto.config.collected_tests``). The outer timer is
+    set aside first (:func:`suspended_alarm`, which *charge_elapsed* is
+    passed to), then *on_alarm* is installed and the timer armed. On the way
+    out the order reverses: this timer is disarmed, the old handler put back,
+    and only then the outer timer re-armed, so a pending alarm never reaches
+    a half-restored handler (``SIG_DFL`` on ``SIGALRM`` kills the process).
+
+    A budget the timer cannot represent (``1e300``, the plausible "disable
+    it" idiom) runs the block unarmed rather than failing it. Yields whether
+    the timer was armed: ``False`` off the main thread or without
+    ``setitimer``, where the block runs unbounded.
+    """
+    import signal
+
+    with suspended_alarm(charge_elapsed=charge_elapsed) as owned:
+        if not owned:
+            yield False
+            return
+        previous = signal.signal(signal.SIGALRM, on_alarm)
+        try:
+            armed = True
+            try:
+                signal.setitimer(signal.ITIMER_REAL, seconds)
+            except (OverflowError, OSError, ValueError):
+                armed = False
+            yield armed
+        finally:
+            try:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+            finally:
+                # An alarm already pending as the timer is disarmed runs
+                # *on_alarm* here and may raise: the old handler still comes
+                # back before the outer timer is re-armed.
+                signal.signal(signal.SIGALRM, previous)
+
+
+def env_seconds(name: str) -> float | None:
+    """Return environment variable *name* as a number of seconds; ``None`` when unset or empty.
+
+    The one reading of a duration knob from the environment: surrounding
+    space is ignored, and any other value must be a finite number greater
+    than 0. Anything else raises :class:`~otto.errors.OttoError` naming the
+    variable, rather than falling back silently.
+    """
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if not (math.isfinite(value) and value > 0):
+        raise OttoError(f"{name}={raw!r} is not a number of seconds greater than 0")
+    return value
+
+
 def _get_literal_values(
     type_: Any,
 ) -> list[TypeVar]:
