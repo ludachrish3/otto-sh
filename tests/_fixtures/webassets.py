@@ -10,9 +10,45 @@ from ``otto._webassets.artifacts`` (the defining module, as otto's own code
 spells it) or read as ``_webassets.<NAME>``.
 """
 
+import importlib
+import shutil
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
 #: (import path, attribute) for every module-global that points at a
 #: registered build artifact. New artifacts add their consumer(s) here.
 CONSUMERS: tuple[tuple[str, str], ...] = (
     ("otto.monitor.server", "_STATIC_DIR"),
     ("otto.coverage.renderer.spa_renderer", "STATIC_DIR"),
 )
+
+
+def neutralized(void: Path) -> Iterator[Path]:
+    """Point every :data:`CONSUMERS` global below *void* for one test; yield *void*.
+
+    The body of the root ``neutralized_webassets`` fixture, whose docstring
+    says why the patch is a private ``MonkeyPatch`` and why *void* is one
+    path per worker. *void* must not exist: afterwards, a test that left
+    anything there is failed by name and what it left is removed, so the next
+    test on the worker starts blind again.
+    """
+    patch = pytest.MonkeyPatch()
+    for module_name, attr in CONSUMERS:
+        module = importlib.import_module(module_name)
+        patch.setattr(module, attr, void / module_name.rpartition(".")[2])
+    yield void
+    patch.undo()
+    if void.is_symlink() or void.exists():
+        if void.is_dir() and not void.is_symlink():
+            shutil.rmtree(void)
+        else:
+            void.unlink()
+        pytest.fail(
+            f"this test created {void}, the path every unit test's webasset consumers "
+            "are pointed at because it does not exist. Write the test's bundle under "
+            "tmp_path and point the consumer at it, as hermetic_monitor_dist and "
+            "hermetic_covapp_bundle do.",
+            pytrace=False,
+        )

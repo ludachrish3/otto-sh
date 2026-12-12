@@ -3128,6 +3128,36 @@ reads well below 1 for that reason (about 0.3x on the 4-vCPU dev VM, where
 the 2026-10-31 run spent 127 s of wall on 40 s of tests). The wall is the
 number to put against a stamp's `elapsed_s` below.
 
+Three costs are fixed per test and easy to add without seeing them, because
+no single test shows them (#1988 found each of these in the unit tree):
+
+- **An autouse fixture never requests `tmp_path`.** It would make a directory
+  for every test in its tree, and pytest numbers each new one by listing every
+  directory the worker already made, so a test costs more the more tests ran
+  before it on its worker. The unit tree's neutralizer of built web assets did this: 2.1
+  ms of a no-op test's 4.7 ms at 3,000 tests on a worker. A guard that needs
+  a path takes one per worker from a session-scoped fixture over
+  `tmp_path_factory`, as `_absent_webassets_dir` and
+  `_hermetic_otto_home_dir` in `tests/conftest.py` do.
+- **A stub server's thread comes from
+  `tests._fixtures._static_server.serving_thread`.** `socketserver`'s
+  `shutdown()` returns when `serve_forever` next looks, half a second apart by
+  default, so a test that stops its own server waits out the rest of that half
+  second. The helper passes the documented `poll_interval` and is the one
+  place the thread is built.
+- **A wait the test is not about is not sat out.** A product wait that the
+  test's stand-in can never end (the five-second watch for a password prompt,
+  after a stand-in `su` that asks nothing) is cut in a fixture that says why
+  nothing can arrive, as `unprompted_switch` in
+  `tests/unit/host/test_local_host.py` does. A wait that is the test's
+  subject keeps its shipped value.
+
+To find the first kind, time a file of no-op tests under the tree's conftests
+with `-n0 --no-cov` and profile it (`python -m cProfile -m pytest ...`): the
+fixed cost is the whole of what such a run measures. The other two show as
+many tests of one file sharing one round duration (0.5 s, 5 s) in
+`scripts/junit_durations.py --by-file`.
+
 ### What a gate costs
 
 Every stamp records what its lane cost, so a proposed saving is argued from
