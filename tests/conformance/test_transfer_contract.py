@@ -51,6 +51,7 @@ from otto.result import Result, Status
 from tests._fixtures.profiles import Cell
 from tests.conformance._controls import assert_bed_left_clean, remove_landed
 from tests.conformance._framing import clean
+from tests.conformance._halves import regular_file_at as host_regular_file_at
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._roundtrip import MODE as _MODE
 from tests.conformance._roundtrip import PAYLOAD as _PAYLOAD
@@ -620,8 +621,7 @@ def _host_reads(
         return got.is_ok and back.is_file() and back.read_bytes() == _PAYLOAD
 
     async def regular_file_at(path: Path) -> bool:
-        command = resolved.vocabulary.regular_file_at_template.format(path=path)
-        return clean((await host.run(command)).only, resolved, command).is_ok
+        return await host_regular_file_at(host, resolved, path)
 
     return holds_payload, regular_file_at
 

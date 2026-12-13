@@ -324,6 +324,51 @@ SURFACES: "tuple[Surface, ...]" = (
         ),
     ),
     Surface(
+        id="transfer-path-checksum",
+        title="transfer: each half of a transfer is checked alone, by checksum",
+        contract=(
+            "tests/conformance/test_path_contract.py::test_each_half_of_a_transfer_is_the_source"
+        ),
+    ),
+    Surface(
+        id="transfer-path-space",
+        title="transfer: a name with a space is one file, on put and on get",
+        contract="tests/conformance/test_path_contract.py::test_a_name_with_a_space_is_one_file",
+    ),
+    Surface(
+        id="transfer-path-duplicate",
+        title=(
+            "transfer: two sources with one name do not both succeed, and the first is not replaced"
+        ),
+        contract=(
+            "tests/conformance/test_path_contract.py"
+            "::test_two_sources_with_one_name_do_not_replace_each_other"
+        ),
+    ),
+    Surface(
+        id="transfer-path-relative",
+        title="transfer: a relative remote path is taken from the login's home",
+        contract=(
+            "tests/conformance/test_path_home_contract.py"
+            "::test_a_relative_path_is_taken_from_the_home"
+        ),
+    ),
+    Surface(
+        id="transfer-path-tilde",
+        title="transfer: `~` in a remote path is the login's home, and `~name` is refused",
+        contract=(
+            "tests/conformance/test_path_home_contract.py"
+            "::test_a_tilde_is_the_home_and_a_named_home_is_refused"
+        ),
+    ),
+    Surface(
+        id="transfer-path-semicolon",
+        title="transfer: a `;` in a name is part of the name, and nothing after it runs",
+        contract=(
+            "tests/conformance/test_path_home_contract.py::test_a_semicolon_is_part_of_the_name"
+        ),
+    ),
+    Surface(
         id="timeout",
         title="timeout: a command over budget fails the documented way",
         contract=(

@@ -202,7 +202,7 @@ class Collation:
         return not self.refused
 
 
-FAILURE_SUMMARY_LIMIT = 2000
+FAILURE_SUMMARY_LIMIT = 4000
 """How much of a cell's joined failure text reaches the artifact.
 
 A CAP, and `scripts/render_support_matrix.py` marks any cell that reached it --
@@ -220,8 +220,12 @@ MEASURED 2026-08-25, which is why 500 was wrong. Each of the ten
 `measured-broken` cells joins ONE segment, `"<cell label>: <reason>"`, and the
 real segment is 780 characters -- so at 500 every published reason stopped
 mid-sentence, and the ~280 characters lost were the ones saying how narrow the
-gap is. 2000 holds two full segments of that size; a cell that joins more than
-that is cut and says so.
+gap is. 2000 held two full segments of that size.
+
+MEASURED 2026-12-13, which is why 2000 was wrong. The path contracts draw 14
+cells of one profile, each joining its own segment of about 150 characters, and
+the joined reason reached the cap with the last cells' reasons lost. Whole, the
+longest is 2660 characters; a cell that joins more than 4000 is cut and says so.
 """
 
 
