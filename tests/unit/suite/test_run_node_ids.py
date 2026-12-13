@@ -102,6 +102,26 @@ def test_a_node_id_is_the_word_as_written():
     assert node.spelled(["TestA"], "test_x") == "tests/test_a.py::TestA::test_x"
 
 
+def test_a_node_id_survives_copy_pickle_and_asdict():
+    """It travels in ``_Selection`` and ``RunOptions``: copying either must keep it whole."""
+    import copy
+    import pickle
+
+    @dataclasses.dataclass
+    class Holder:
+        names: list[str]
+
+    node = NodeId("tests/test_a.py::TestA::test_x[1]", Path(_FILE))
+    for twin in (
+        copy.copy(node),
+        copy.deepcopy(node),
+        pickle.loads(pickle.dumps(node)),  # noqa: S301 — our own bytes
+        dataclasses.asdict(Holder([node]))["names"][0],
+    ):
+        assert isinstance(twin, NodeId)
+        assert (twin, twin.file, twin.parts) == (node, node.file, node.parts)
+
+
 # ── the project every session test below collects ─────────────────────────────
 
 _CONFTEST = "import pytest\n\n@pytest.fixture\ndef base():\n    return 1\n"
