@@ -1795,7 +1795,28 @@ def test_a_real_run_leaves_one_record_per_cell_it_exercised(tmp_path):
     assert len({r["cell_label"] for r in observations}) == len(observations)
 
 
-def test_a_failing_cell_cannot_leave_a_passing_record(tmp_path):
+@pytest.fixture(scope="module")
+def _four_endings_session(tmp_path_factory) -> "tuple[tuple[str, ...], tuple[dict, ...]]":
+    """The ONE real session :data:`_INJECT_FOUR_ENDINGS` is injected into.
+
+    Its four cells end four different ways in a single run, and each of the
+    four tests below reads its own cell's record from that run: they ask four
+    questions of one session, so the session runs once per test process.
+    """
+    selected, records = _run_conformance(
+        tmp_path_factory.mktemp("four-endings"), _EXEC_CONTRACT, plugin=_INJECT_FOUR_ENDINGS
+    )
+    return tuple(selected), tuple(records)
+
+
+@pytest.fixture
+def four_endings(_four_endings_session) -> "tuple[list[str], list[dict]]":
+    """The shared four-endings session, as a copy no test can alter for the next."""
+    selected, records = _four_endings_session
+    return list(selected), copy.deepcopy(list(records))
+
+
+def test_a_failing_cell_cannot_leave_a_passing_record(four_endings):
     """★ THE MUTATION THAT MATTERS. A record written from inside a contract,
     before its assertions run, would say ``passed`` here -- a green record
     vouching for a red test, which is the fabrication the matrix exists to
@@ -1806,7 +1827,7 @@ def test_a_failing_cell_cannot_leave_a_passing_record(tmp_path):
     assertion that merely counted failures would also pass if the emitter had
     turned every cell red.
     """
-    selected, records = _run_conformance(tmp_path, _EXEC_CONTRACT, plugin=_INJECT_FOUR_ENDINGS)
+    selected, records = four_endings
     by_cell = {r["cell_label"]: r for r in records if r["kind"] == "observation"}
     assert len(by_cell) == len(selected)
     failed = [label for label, r in by_cell.items() if r["outcome"] == FAILED]
@@ -1823,14 +1844,14 @@ def test_a_failing_cell_cannot_leave_a_passing_record(tmp_path):
     assert set(untouched.values()) == {PASSED}, f"unrelated cells moved too: {untouched}"
 
 
-def test_a_skipped_cell_cannot_leave_a_passing_record(tmp_path):
+def test_a_skipped_cell_cannot_leave_a_passing_record(four_endings):
     """A skip inside a drawn cell reports success for a contract nobody ran.
 
-    Same session as the failure injection above -- one subprocess, two
-    injected conditions -- so this costs a dictionary lookup rather than
-    another real run.
+    Same session as the failure injection above (:func:`four_endings`) -- one
+    subprocess, four injected conditions -- so this costs a dictionary lookup
+    rather than another real run.
     """
-    _, records = _run_conformance(tmp_path, _EXEC_CONTRACT, plugin=_INJECT_FOUR_ENDINGS)
+    _, records = four_endings
     by_cell = {r["cell_label"]: r for r in records if r["kind"] == "observation"}
     in_body = next(label for label in by_cell if "busybox-1.21.1" in label)
     assert by_cell[in_body]["outcome"] == SKIPPED, (
@@ -1844,7 +1865,7 @@ def test_a_skipped_cell_cannot_leave_a_passing_record(tmp_path):
     assert set(untouched.values()) == {PASSED}, f"unrelated cells moved too: {untouched}"
 
 
-def test_a_cell_that_passed_its_body_and_failed_teardown_is_not_a_pass(tmp_path):
+def test_a_cell_that_passed_its_body_and_failed_teardown_is_not_a_pass(four_endings):
     """WHY THE RECORD IS WRITTEN AT TEARDOWN AND NOT AT CALL.
 
     This cell's contract ran and its assertions held; its teardown then
@@ -1852,7 +1873,7 @@ def test_a_cell_that_passed_its_body_and_failed_teardown_is_not_a_pass(tmp_path)
     CALL phase sees ``passed`` and has no way to learn otherwise -- MEASURED,
     that mutation turns this test red and nothing else in this file notices.
     """
-    _, records = _run_conformance(tmp_path, _EXEC_CONTRACT, plugin=_INJECT_FOUR_ENDINGS)
+    _, records = four_endings
     by_cell = {r["cell_label"]: r for r in records if r["kind"] == "observation"}
     errored = [label for label, r in by_cell.items() if r["outcome"] == ERROR]
     assert len(errored) == 1, f"the injected teardown failure hit {errored}, not one cell"
@@ -1860,7 +1881,7 @@ def test_a_cell_that_passed_its_body_and_failed_teardown_is_not_a_pass(tmp_path)
     assert by_cell[errored[0]]["evidential"] is False
 
 
-def test_a_cell_skipped_before_its_body_still_leaves_a_record(tmp_path):
+def test_a_cell_skipped_before_its_body_still_leaves_a_record(four_endings):
     """Silence would be indistinguishable from "never drawn".
 
     A cell skipped at setup was DRAWN and then not measured, which is a
@@ -1868,7 +1889,7 @@ def test_a_cell_skipped_before_its_body_still_leaves_a_record(tmp_path):
     what the collate step must be told, or an undrawn cell and a suppressed
     one fold identically.
     """
-    selected, records = _run_conformance(tmp_path, _EXEC_CONTRACT, plugin=_INJECT_FOUR_ENDINGS)
+    selected, records = four_endings
     by_cell = {r["cell_label"]: r for r in records if r["kind"] == "observation"}
     assert {r["nodeid"] for r in by_cell.values()} == set(selected), (
         "a cell that never reached its body left no record at all; "

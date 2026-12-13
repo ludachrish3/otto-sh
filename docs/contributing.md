@@ -3397,6 +3397,13 @@ fixed cost is the whole of what such a run measures. The other two show as
 many tests of one file sharing one round duration (0.5 s, 5 s) in
 `scripts/junit_durations.py --by-file`.
 
+An expensive answer that several tests read is computed once and handed to
+each as a copy. Share only what no test in the module changes: a test that
+patches the shared answer's inputs computes its own.
+
+- The four tests in `tests/unit/test_support_matrix.py` that inject four
+  endings into one inner conformance session share that session.
+
 ### What a gate costs
 
 Every stamp records what its lane cost, so a proposed saving is argued from
