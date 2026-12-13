@@ -51,9 +51,9 @@ was run from, so one workspace has exactly one cache per install of otto.
 
 The **install** is what tells one otto from another sharing the same home:
 the directory the `otto` package is imported from, `sys.prefix` and the Python
-version ({func}`otto.config.completion_cache.install_identity`, which touches no
+version (`otto.config.completion_cache.install_identity`, which touches no
 file). Its hash names the `install-<hash8>` directory
-({func}`otto.config.completion_cache.install_dirname`), so a virtual
+(`otto.config.completion_cache.install_dirname`), so a virtual
 environment per worktree, a copy installed with its own tool and another otto
 version keep separate entries and never rewrite each
 other's. The identity is also stored in the file (`"install"`) and compared
