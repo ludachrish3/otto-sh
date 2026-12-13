@@ -182,6 +182,51 @@ def test_a_trusted_manifest_keeps_the_bytecode_of_tracked_sources_only(repo, tmp
     assert [pyc.exists() for pyc in dropped] == [False, False, False, False]
 
 
+def test_bytecode_is_matched_to_its_source_by_the_whole_stem(repo, tmp_path):
+    """``a.b.py`` is not ``a.py``: only the cache tag and the suffix are taken off the name.
+
+    A tracked ``a.py`` must not carry over the bytecode of an untracked
+    ``a.b.py`` beside it, and a tracked ``d.e.py`` keeps its own, in every
+    shape a name takes: the interpreter's, an optimisation level's and
+    pytest's, whose tag holds its dotted version.
+    """
+    cache = tmp_path / "cache"
+    (repo / "pkg" / "d.e.py").write_text("DOTTED = 1\n")
+    subprocess.run(["git", "add", "pkg/d.e.py"], cwd=repo, env=git_env(tmp_path), check=True)
+    sm.sync(repo, cache, now_ns=_T0)
+    shapes = [
+        ("cpython-310", ".pyc"),
+        ("cpython-310.opt-1", ".pyc"),
+        ("cpython-310.opt-2", ".pyc"),
+        ("cpython-310-pytest-9.1.1", ".pyc"),
+        ("cpython-310-pytest-9.1.1", ".pyo"),
+        ("pypy311-pp73-pytest-10.0.0.dev3+g1a2b3c4", ".pyc"),
+    ]
+    kept = [
+        _mirror(cache, repo / "pkg" / source, tag, suffix)
+        for source in ("a.py", "d.e.py")
+        for tag, suffix in shapes
+    ]
+    dropped = [
+        _mirror(cache, repo / "pkg" / source, tag, suffix)
+        for source in ("a.b.py", "a.cpython-310.py", "d.py")
+        for tag, suffix in shapes
+    ]
+    # Nothing a compiler names so: no tag at all, and a tag after the optimisation level.
+    dropped += [
+        _mirror(cache, repo / "pkg" / "a.py").with_name("a.pyc"),
+        _mirror(cache, repo / "pkg" / "a.py", "opt-1.cpython-310"),
+    ]
+    for pyc in kept + dropped:
+        pyc.parent.mkdir(parents=True, exist_ok=True)
+        pyc.write_bytes(b"current")
+
+    sm.sync(repo, cache, now_ns=_T0)
+
+    assert [str(pyc.name) for pyc in kept if not pyc.exists()] == []
+    assert [str(pyc.name) for pyc in dropped if pyc.exists()] == []
+
+
 def _bytecode(cache: Path) -> "list[str]":
     return sorted(str(pyc.relative_to(cache)) for pyc in cache.rglob("*.py[co]"))
 

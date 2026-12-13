@@ -67,6 +67,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -125,6 +126,27 @@ def _read(manifest: Path) -> "tuple[dict[str, list], int] | None":
     return files, high_water
 
 
+_CACHED_NAME = re.compile(
+    r"(?P<stem>.+?)"
+    r"\.[^.]+?"  # the interpreter's cache tag, which holds no dot
+    r"(?:-pytest-[^-]+)?"  # pytest's, for a module it rewrote: its version, dots and all
+    r"(?:\.opt-[^.]+)?"  # an optimisation level
+    r"(?:" + "|".join(re.escape(suffix) for suffix in BYTECODE_SUFFIXES) + r")"
+)
+"""A cached module's file name: ``<stem>.<tag>[-pytest-<version>][.opt-<level>].pyc``."""
+
+
+def source_name(cached: str) -> "str | None":
+    """Return the source file name a cache file named *cached* is the bytecode of.
+
+    Only the tag and the suffix are taken off, so ``a.b.cpython-310.pyc`` is
+    ``a.b.py``'s and never ``a.py``'s. ``None`` for a name no compiler gives
+    a cache file: nothing can say whose bytecode that is.
+    """
+    named = _CACHED_NAME.fullmatch(cached)
+    return named["stem"] + ".py" if named else None
+
+
 def _prune(cache: Path, governed: "set[Path]") -> int:
     """Delete every bytecode file under *cache* that is not of a source in *governed*.
 
@@ -137,10 +159,10 @@ def _prune(cache: Path, governed: "set[Path]") -> int:
     for dirpath, _, names in os.walk(cache):
         mirrored = Path(os.sep) / Path(dirpath).relative_to(cache)
         for name in names:
-            if (
-                name.endswith(BYTECODE_SUFFIXES)
-                and mirrored / (name.split(".", 1)[0] + ".py") not in governed
-            ):
+            if not name.endswith(BYTECODE_SUFFIXES):
+                continue
+            source = source_name(name)
+            if source is None or mirrored / source not in governed:
                 Path(dirpath, name).unlink(missing_ok=True)
                 deleted += 1
     return deleted
