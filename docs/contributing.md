@@ -3414,6 +3414,11 @@ patches the shared answer's inputs computes its own.
   endings into one inner conformance session share that session.
 - The same module hands the page renderer one build of the conformance
   cells and profiles, which every page otherwise rebuilt.
+- A test that reads a GitHub workflow or a local action's YAML reads it with
+  `tests._fixtures.workflow_yaml.load(path, basetemp)`. It reads the file
+  every time, parses a text once per session (`per_session`, keyed on the
+  text's digest, so an edited file is parsed again) and hands each caller a
+  deep copy: half a millisecond for `ci.yml` against 65 ms to parse it.
 - `tests/unit/test_lazy_packages.py` walks and reads `src/otto` in each of
   its three scans, and parses a text only once: the answer it keeps per
   text's digest is whether it has a table, never the tree.
