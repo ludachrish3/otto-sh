@@ -1269,12 +1269,11 @@ def _session_plugin_args(project_plugins: Sequence[str], *, random_order: bool) 
     for name in _RUNTIME_PLUGINS:
         args += ["-p", name]
     args += ["-p", _ORDER_PLUGIN if random_order else f"no:{_ORDER_PLUGIN}"]
-    # pytest-cov is a development dependency, blocked with pytest's own `-p no:`
-    # (which parses with or without the plugin) rather than pytest-cov's
-    # `--no-cov` (which does not, #593). tach's plugin installs a C-level SIGINT
-    # handler at import and panics on the second in-process session (#193), and
-    # `otto test` starts one session per project. Neither loads unless named,
-    # through PYTEST_PLUGINS, say; these keep them out even then.
+    # The plugins otto keeps out of every session, and why: the settings model's
+    # NEVER_LOADED_PYTEST_PLUGINS, which a project's pytest_plugins may not name
+    # (a test pins this list to it). Neither loads unless something names it,
+    # PYTEST_PLUGINS say; these keep them out even then. pytest's own `-p no:`
+    # parses with or without the plugin, unlike pytest-cov's `--no-cov` (#593).
     args += [
         "-p",
         "no:pytest_cov",

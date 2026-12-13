@@ -1379,6 +1379,30 @@ class DevToolEntrySpec(DeclaredEntrySpec):
         return data
 
 
+NEVER_LOADED_PYTEST_PLUGINS: dict[str, str] = {
+    "tach": (
+        "tach's pytest plugin installs a SIGINT handler when it is imported, and "
+        "panics the second pytest session in one process (issue #193); otto test "
+        "runs one session per project"
+    ),
+    "pytest_cov": (
+        "pytest-cov measures the Python process a session runs in, which is otto "
+        "itself, not what the tests drive; otto test --cov collects the coverage "
+        "of the products under test"
+    ),
+}
+"""The pytest plugins ``otto test`` keeps out of every session, and why.
+
+Each key is the plugin's ``pytest11`` entry-point name and its top-level
+package: the session blocks it with ``-p no:<key>``
+(``otto.suite.run._session_plugin_args``), and a project's
+``pytest_plugins`` may name it in neither spelling, the entry point or a
+module of the package. Refused rather than switched off: ``-p`` imports a
+plugin before a later ``-p no:`` can unregister it, and the import is what
+the block exists to prevent.
+"""
+
+
 @final
 class SettingsModel(OttoModel):
     """Boundary model for a project's ``.otto/settings.toml``.
@@ -1487,10 +1511,12 @@ class SettingsModel(OttoModel):
     @field_validator("pytest_plugins")
     @classmethod
     def _validate_pytest_plugins(cls, v: list[str]) -> list[str]:
-        """Refuse an entry ``-p`` could not take as one plugin name, and a ``no:`` one.
+        """Refuse an entry ``-p`` could not take as one plugin name, and a plugin kept out.
 
         A ``no:`` entry would switch a plugin off; the session loads no plugin
         that is not named, so the only ones it could switch off are otto's own.
+        An entry starting with ``-`` is an option, not a plugin. A plugin of
+        :data:`NEVER_LOADED_PYTEST_PLUGINS` is refused in either spelling.
         """
         for name in v:
             if not name or any(c.isspace() for c in name):
@@ -1498,11 +1524,19 @@ class SettingsModel(OttoModel):
                     f"pytest_plugins entry {name!r} is not a plugin name: give an "
                     "entry-point name such as 'xdist' or a module such as 'pytest_mock'"
                 )
+            if name.startswith("-"):
+                raise ValueError(
+                    f"pytest_plugins entry {name!r} is an option, not a plugin name: give "
+                    "an entry-point name such as 'xdist' or a module such as 'pytest_mock'"
+                )
             if name.startswith("no:"):
                 raise ValueError(
                     f"pytest_plugins entry {name!r}: list the plugins to load; "
                     "otto test loads no installed plugin this list does not name"
                 )
+            why = NEVER_LOADED_PYTEST_PLUGINS.get(name.partition(".")[0])
+            if why is not None:
+                raise ValueError(f"pytest_plugins entry {name!r}: otto test never loads it: {why}")
         return v
 
     @field_validator("host_preferences")

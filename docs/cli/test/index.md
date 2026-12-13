@@ -110,6 +110,12 @@ error that names the project, its settings file and the entry. The same
 error stops a listing and the background collection behind TAB completion
 (`otto cache info` shows it).
 
+Two installed plugins never load, and the list refuses them by either name:
+tach's (`tach`, `tach.pytest_plugin`), which breaks the second pytest session
+in one process, and pytest-cov (`pytest_cov`, `pytest_cov.plugin`), which
+would measure otto itself; `otto test --cov` collects your products'
+coverage instead.
+
 A test that uses a plugin the project does not name fails the way pytest
 fails without it: `fixture 'mocker' not found` for a fixture the plugin
 provides. A marker the plugin provides draws pytest's unknown-marker warning

@@ -255,3 +255,17 @@ def test_the_completion_child_stamps_the_missing_plugin_as_its_reason(
     assert "pytest_plugins" in reason
     assert "'pytest_mok'" in reason
     assert sessions == []
+
+
+# ── the plugins otto keeps out ───────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("random_order", [True, False])
+def test_the_session_blocks_exactly_the_plugins_a_project_may_not_name(random_order):
+    """The session's ``-p no:`` blocks and the setting's refusals are one list."""
+    from otto.models.settings import NEVER_LOADED_PYTEST_PLUGINS
+    from otto.suite.run import _ORDER_PLUGIN, _session_plugin_args
+
+    args = _session_plugin_args([], random_order=random_order)
+    blocked = {a.removeprefix("no:") for a in args if a.startswith("no:")} - {_ORDER_PLUGIN}
+    assert blocked == set(NEVER_LOADED_PYTEST_PLUGINS)

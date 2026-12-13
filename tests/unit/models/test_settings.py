@@ -1211,3 +1211,26 @@ def test_context_files_with_an_archive_context_is_refused():
     with pytest.raises(ValidationError, match="context_files") as exc:
         DockerImageSpec.model_validate(_ctx_files_entry({"a": "x"}, context="ctx.tar.gz"))
     assert "archive context is shipped unopened" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("entry", "why"),
+    [
+        ("tach", "#193"),
+        ("tach.pytest_plugin", "#193"),
+        ("pytest_cov", "otto test --cov"),
+        ("pytest_cov.plugin", "otto test --cov"),
+    ],
+)
+def test_pytest_plugins_refuses_a_plugin_otto_test_keeps_out_and_says_why(entry, why):
+    """Refused, not loaded and then switched off: the import is what the block prevents."""
+    with pytest.raises(ValidationError, match="never loads") as raised:
+        SettingsModel.model_validate({**_minimal(), "pytest_plugins": [entry]})
+    assert repr(entry) in str(raised.value)
+    assert why in str(raised.value)
+
+
+@pytest.mark.parametrize("entry", ["-x", "--lf", "-pxdist"])
+def test_pytest_plugins_refuses_an_option(entry):
+    with pytest.raises(ValidationError, match="is an option, not a plugin name"):
+        SettingsModel.model_validate({**_minimal(), "pytest_plugins": [entry]})
