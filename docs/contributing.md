@@ -289,7 +289,9 @@ by a second ever lands on one the counter gives that file. The manifest is
 written before any time is set, so an interrupted sync hands no time out twice. Bytecode restored without a manifest it can stand under is
 deleted (`.pyc`, and the `.pyo` pytest writes under `python -O`), and so is the bytecode of anything that is not a tracked source
 (generated files, scratch copies, installed packages): the sync cannot
-answer for those. The step reads no `.pyc`; the freshness check stays Python's and
+answer for those. A hash-based `.pyc` (PEP 552, checked or unchecked) is
+deleted as well, a tracked source's included, because Python compares no time
+for it and a new time therefore cannot retire it. The step reads no `.pyc`; the freshness check stays Python's and
 pytest's own. The cache is keyed by leg, exact interpreter build, lockfile and
 ISO week: `main` saves one per leg per week (a cache per landing would fill
 the repository's cache quota), and pull requests only restore it.

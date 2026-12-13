@@ -152,6 +152,10 @@ def test_a_manifest_that_cannot_be_trusted_takes_its_bytecode_with_it(repo, tmp_
     assert manifest[sm.HIGH_WATER] == _FIRST + 2 * 10**9
 
 
+_COMPILED = bytes(16) + b"compiled in the job"
+"""A stand-in cache file with the header of a pyc validated by time (flags word 0)."""
+
+
 def _mirror(cache: Path, source: Path, tag: str = "cpython-310", suffix: str = ".pyc") -> Path:
     """Where a cache directory keeps the bytecode of *source*."""
     return cache / source.parent.relative_to("/") / f"{source.stem}.{tag}{suffix}"
@@ -249,9 +253,9 @@ def test_a_prune_leaves_exactly_what_the_next_sync_would_keep(repo, tmp_path):
     ):
         pyc = _mirror(cache, source, tag)
         pyc.parent.mkdir(parents=True, exist_ok=True)
-        pyc.write_bytes(b"compiled in the job")
+        pyc.write_bytes(_COMPILED)
     optimized = _mirror(cache, repo / "c.py", "cpython-310-pytest-9.1.1", ".pyo")
-    optimized.write_bytes(b"compiled in the job")
+    optimized.write_bytes(_COMPILED)
     synced = tmp_path / "synced"
     shutil.copytree(cache, synced)
     manifest = (cache / sm.MANIFEST_NAME).read_bytes()
@@ -272,7 +276,7 @@ def test_a_prune_under_a_manifest_that_cannot_be_trusted_leaves_no_bytecode(repo
     sm.sync(repo, cache, now_ns=_T0)
     pyc = _mirror(cache, repo / "pkg" / "a.py")
     pyc.parent.mkdir(parents=True)
-    pyc.write_bytes(b"compiled in the job")
+    pyc.write_bytes(_COMPILED)
     (cache / sm.MANIFEST_NAME).write_text("not json")
 
     assert sm.prune(repo, cache, now_ns=_T0) == 1
@@ -288,7 +292,7 @@ def test_the_command_prunes_the_named_cache(repo, tmp_path, capsys):
     dropped = _mirror(cache, tmp_path / "stdlib" / "json.py")
     for pyc in (kept, dropped):
         pyc.parent.mkdir(parents=True, exist_ok=True)
-        pyc.write_bytes(b"compiled in the job")
+        pyc.write_bytes(_COMPILED)
     capsys.readouterr()
 
     assert sm.main(["prune", "--cache", str(cache), "--root", str(repo)]) == 0
@@ -395,11 +399,11 @@ def test_a_sync_that_dies_part_way_never_hands_its_times_out_again(repo, tmp_pat
     assert module.stat().st_mtime_ns > lost
 
 
-def _import_value(repo: Path, prefix: Path) -> str:
+def _import_value(repo: Path, prefix: Path, *options: str) -> str:
     """``pkg.a.VALUE`` as a new interpreter imports it, bytecode under *prefix*."""
     (repo / "pkg" / "__init__.py").touch()
     done = subprocess.run(
-        [sys.executable, "-c", "import pkg.a; print(pkg.a.VALUE)"],
+        [sys.executable, *options, "-c", "import pkg.a; print(pkg.a.VALUE)"],
         cwd=repo,
         env={"PYTHONPYCACHEPREFIX": str(prefix), "PATH": os.environ.get("PATH", "")},
         capture_output=True,
@@ -446,6 +450,54 @@ def test_python_never_serves_restored_bytecode_to_an_edited_module(repo, tmp_pat
 
     sm.sync(repo, cache, now_ns=_T0)
     assert _import_value(repo, cache) == "2"
+
+
+@pytest.mark.parametrize("mode", ["UNCHECKED_HASH", "CHECKED_HASH"])
+def test_python_never_serves_a_restored_hash_based_pyc_to_an_edited_module(repo, tmp_path, mode):
+    """A pyc validated by hash, or by nothing, is not carried over (PEP 552).
+
+    The sync invalidates by giving a changed source a new time, and Python
+    reads no time for a hash-based pyc: an unchecked one is served whatever
+    the source says, and a checked one is served unchecked as well under
+    ``--check-hash-based-pycs never``. Neither stands under the manifest.
+    """
+    import py_compile
+
+    cache = tmp_path / "cache"
+    module = repo / "pkg" / "a.py"
+    sm.sync(repo, cache, now_ns=_T0)
+    (repo / "pkg" / "__init__.py").touch()
+    compiled = Path(
+        subprocess.run(
+            [
+                *[sys.executable, "-c"],
+                (
+                    "import py_compile, sys; print(py_compile.compile(sys.argv[1], doraise=True, "
+                    "invalidation_mode=py_compile.PycInvalidationMode[sys.argv[2]]))"
+                ),
+                *[str(module), mode],
+            ],
+            cwd=repo,
+            env={"PYTHONPYCACHEPREFIX": str(cache), "PATH": os.environ.get("PATH", "")},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    )
+    assert compiled.is_relative_to(cache)
+    assert py_compile.PycInvalidationMode[mode].name == mode
+    by_time = _mirror(cache, repo / "b.py", compiled.name.split(".", 1)[1].removesuffix(".pyc"))
+    by_time.write_bytes(compiled.read_bytes()[:4] + bytes(12) + b"a timestamp pyc's header")
+
+    module.write_text("VALUE = 2\n")
+    never = ["--check-hash-based-pycs", "never"]
+    assert _import_value(repo, cache, *never) == "1", "control: unsynced, the stale pyc is served"
+
+    sm.sync(repo, cache, now_ns=_T0)
+
+    assert _import_value(repo, cache, *never) == "2"
+    assert _import_value(repo, cache) == "2"
+    assert by_time.exists(), "a pyc validated by time stays the manifest's"
 
 
 def test_python_runs_a_module_rewritten_after_the_sync(repo, tmp_path):

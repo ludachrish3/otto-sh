@@ -51,6 +51,10 @@ ever served to a source whose time is *t*, and:
   scratch copy and an installed package get their times from elsewhere, and
   nothing here can answer for them. The cache directory travels as one unit (manifest and
   bytecode together), and clearing the ``bytecode`` cache removes both.
+* *Only bytecode validated by time is carried.* A hash-based ``.pyc``
+  (PEP 552) is deleted, a tracked source's too, checked or unchecked: Python
+  compares no time for it, so a new time cannot retire it. Nothing here
+  writes one; the default compile and pytest's rewriter both stamp the time.
 
 What is left is what Python's own check cannot see either: a source given
 another content AND the recorded time by hand (``touch -d``), compiled with
@@ -147,8 +151,29 @@ def source_name(cached: str) -> "str | None":
     return named["stem"] + ".py" if named else None
 
 
+def hash_based(cached: Path) -> bool:
+    """Whether the cache file *cached* is validated by its source's hash, or by nothing.
+
+    PEP 552: the four bytes after the magic number are a flags word, and its
+    lowest bit marks a pyc that carries a hash of its source where another
+    carries the source's time and size. Python reads no time for such a file:
+    it serves an unchecked one whatever the source says, and a checked one as
+    well under ``--check-hash-based-pycs never``. A file too short to hold
+    the word is no bytecode Python would load, and is not one of these.
+    """
+    try:
+        with cached.open("rb") as file:
+            header = file.read(8)
+    except OSError:
+        return False
+    return len(header) == len(bytes(8)) and bool(int.from_bytes(header[4:], "little") & 1)
+
+
 def _prune(cache: Path, governed: "set[Path]") -> int:
-    """Delete every bytecode file under *cache* that is not of a source in *governed*.
+    """Delete every bytecode file under *cache* that the times of *governed* do not validate.
+
+    That is the bytecode of any source not in *governed*, and every
+    :func:`hash_based` file, which no time validates.
 
     A cache directory mirrors absolute source paths: ``<cache>/a/b/m.<tag>.pyc``
     is the bytecode of ``/a/b/m.py``, whatever the tag (the interpreter's, or
@@ -162,7 +187,11 @@ def _prune(cache: Path, governed: "set[Path]") -> int:
             if not name.endswith(BYTECODE_SUFFIXES):
                 continue
             source = source_name(name)
-            if source is None or mirrored / source not in governed:
+            if (
+                source is None
+                or mirrored / source not in governed
+                or hash_based(Path(dirpath, name))
+            ):
                 Path(dirpath, name).unlink(missing_ok=True)
                 deleted += 1
     return deleted
