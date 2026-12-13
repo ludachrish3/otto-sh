@@ -191,6 +191,17 @@ IMPORT_CONTRACTS: dict[str, list[str]] = {
         "otto.inventory.netbox",
         "otto.inventory.snapshot",
     ],
+    # A command that builds no inventory only asks whether one is declared
+    # (the completion cache's inventory line, on root help and every TAB
+    # hand-over): the answer loads nothing that building one needs.
+    "from otto.inventory.declarations import nothing_declared": [
+        "otto.host.specs",
+        "otto.inventory.config",
+        "otto.inventory.creds",
+        "otto.inventory.view",
+        "otto.models.inventory",
+        "pydantic",
+    ],
     # The reservation gate reads the active run and the built-in-host rule inside the
     # functions that need them: importing it loads neither the context nor the host
     # layer (spec 2026-10-11 placement-and-phases §3.8).

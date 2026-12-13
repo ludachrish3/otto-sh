@@ -151,6 +151,146 @@ def test_a_broken_declaration_hashes_its_error_and_the_fix_moves_the_digest(tmp_
     assert _digest([broken]) != _digest([undeclared])
 
 
+# --------------------------------------------------------------------------- #
+# The inventory line is the builder's answer, whoever decides it (#455)
+# --------------------------------------------------------------------------- #
+#
+# A workspace that declares no inventory gets ``none`` without building one
+# (``otto.inventory.declarations.nothing_declared``). Every case below holds
+# the line to what the builder alone answers for the same settings, so the
+# early answer can never serve a workspace the builder would have keyed
+# differently.
+
+
+def _through_the_builder(projects) -> str:
+    """The inventory line as the builder alone decides it: the view's own fingerprint."""
+    from otto.inventory.config import build_inventory_view
+
+    try:
+        return str(build_inventory_view(projects=projects).fingerprint())
+    except Exception as e:  # noqa: BLE001 - the text under test is the error's
+        return f"error:{type(e).__name__}:{e}"
+
+
+def _write_user_settings(home: Path, body: str) -> None:
+    """Write the USER settings file under the relocated ``OTTO_HOME``."""
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "settings.toml").write_text(body)  # scaffold-exempt: the user file, not a project
+
+
+def _toml_table(header: str, table: dict) -> str:
+    """*table* (string and list-of-string values) as TOML under *header*."""
+    return header + "\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in table.items())
+
+
+_UNDECLARED = {
+    "no-tables": ({}, None),
+    "empty-tables": ({"inventory": {}, "creds": {}, "inventories": []}, None),
+    "user-file-with-other-settings": ({}, "[cache]\nenabled = true\n"),
+}
+
+
+def test_an_undeclared_workspace_keeps_the_stable_line(tmp_path, monkeypatch):
+    """``none``, cacheable, and what the builder answers, for every way of declaring nothing."""
+    for index, (case, (settings, user)) in enumerate(_UNDECLARED.items()):
+        home = tmp_path / f"home-{index}"
+        monkeypatch.setenv("OTTO_HOME", str(home))
+        if user is not None:
+            _write_user_settings(home, user)
+        project = _named(tmp_path, f"sut-{index}", settings=settings)
+
+        digest = cc._inventory_fingerprint([project])
+        assert (digest.text, digest.cacheable) == ("none", True), case
+        assert digest.text == _through_the_builder([project]), case
+
+
+def _declared_forms(tmp_path: Path) -> dict:
+    """Every form a declaration takes: name -> (project settings, user file body)."""
+    table = _json_inventory(tmp_path, _RECORD)
+    table["path"] = str(tmp_path / "sut" / "inventory.json")
+    entry = {"name": "virtual", **table}
+    default_entry = {"name": "default", **table}
+    return {
+        "project-inventory": ({"inventory": table}, None),
+        "project-named": ({"inventories": [entry]}, None),
+        "project-default-entry": ({"inventories": [default_entry]}, None),
+        "project-inventory-and-named": ({"inventory": table, "inventories": [entry]}, None),
+        "user-inventory": ({}, _toml_table("[inventory]", table)),
+        "user-named": ({}, _toml_table("[[inventories]]", entry)),
+        "user-default-entry": ({}, _toml_table("[[inventories]]", default_entry)),
+    }
+
+
+def test_each_declaration_form_moves_the_line_off_none(tmp_path, monkeypatch):
+    """A user-level, a project-level and a named inventory each key the cache, as before.
+
+    The line is the builder's for each, and none of them is ``none``: a
+    workspace that switches an inventory on, in either file and in either
+    spelling, is never served the entry written without one.
+    """
+    forms = _declared_forms(tmp_path)
+    assert len(forms) == 7
+    for index, (case, (settings, user)) in enumerate(forms.items()):
+        home = tmp_path / f"home-{index}"
+        monkeypatch.setenv("OTTO_HOME", str(home))
+        if user is not None:
+            _write_user_settings(home, user)
+        project = _named(tmp_path, "sut", settings=settings)
+
+        digest = cc._inventory_fingerprint([project])
+        assert digest.cacheable is True, case
+        assert digest.text not in ("none", "None"), case
+        assert digest.text == _through_the_builder([project]), case
+
+
+def test_a_backend_change_moves_the_line(tmp_path, monkeypatch):
+    """One project, one settings file, two backends: the line follows the backend."""
+    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
+    project = _named(tmp_path, "sut", settings={"inventory": _json_inventory(tmp_path, _RECORD)})
+    json_line = cc.inventory_digest_text([project])
+
+    class _Fixed(_Uncacheable):
+        def fingerprint(self):
+            return "fixed:1"
+
+    with _registered("fixed-test", _Fixed) as table:
+        other = _resettled(project, {"inventory": table})
+        assert cc.inventory_digest_text([other]) == "fixed:1"
+        assert cc.inventory_digest_text([other]) != json_line
+    assert json_line not in ("none", "fixed:1")
+
+
+_REFUSED_OR_UNREADABLE = {
+    "project-creds-without-an-inventory": (
+        {"creds": {"backend": "json", "path": "creds.json"}},
+        None,
+    ),
+    "user-creds-without-an-inventory": ({}, '[creds]\nbackend = "json"\npath = "creds.json"\n'),
+    "project-unknown-backend": ({"inventory": {"backend": "no-such-backend"}}, None),
+    "project-inventory-not-a-table": ({"inventory": "json"}, None),
+    "project-inventories-not-an-array": ({"inventories": {"name": "virtual"}}, None),
+    "user-file-does-not-parse": ({}, "[inventory\n"),
+}
+
+
+def test_a_refused_or_unreadable_declaration_keeps_its_error_line(tmp_path, monkeypatch):
+    """The error text IS the state hashed, so it is the builder's text, never ``none``.
+
+    Each is also not cacheable, as before: no entry is stored under an error.
+    """
+    for index, (case, (settings, user)) in enumerate(_REFUSED_OR_UNREADABLE.items()):
+        home = tmp_path / f"home-{index}"
+        monkeypatch.setenv("OTTO_HOME", str(home))
+        if user is not None:
+            _write_user_settings(home, user)
+        project = _named(tmp_path, f"sut-{index}", settings=settings)
+
+        digest = cc._inventory_fingerprint([project])
+        assert digest.cacheable is False, case
+        assert digest.text.startswith("error:Inventory"), case
+        assert digest.text == _through_the_builder([project]), case
+
+
 class _Uncacheable:
     """A backend that cannot report freshness — §11's networked-CMDB case."""
 

@@ -639,7 +639,7 @@ def test_the_doctor_and_bootstrap_read_one_declaration(tmp_path, monkeypatch):
     from otto.config import user_settings
     from otto.config.project import Project
     from otto.init.doctor import _inventory_for
-    from otto.inventory import config
+    from otto.inventory import config, declarations
     from tests._fixtures.project_scaffold import make_project
 
     monkeypatch.setattr(user_settings, "load_user_settings", lambda **kw: None)
@@ -654,13 +654,15 @@ def test_the_doctor_and_bootstrap_read_one_declaration(tmp_path, monkeypatch):
     _records(root / "d.json", {"k": {"ip": "10.0.0.1"}})
     _records(root / "p.json", {"k": {"ip": "10.0.0.2"}})
     seen: list[InventoryDeclaration | None] = []
-    real = config.inventory_declaration
+    real = declarations.inventory_declaration
 
     def recording(**kw):
         seen.append(real(**kw))
         return seen[-1]
 
-    monkeypatch.setattr(config, "inventory_declaration", recording)
+    # Patched where it is defined: bootstrap reads through the declarations
+    # module's own walk, and the doctor imports the reader from it when called.
+    monkeypatch.setattr(declarations, "inventory_declaration", recording)
     config.build_inventory(
         projects=[Project(root=root)], user_settings_path=tmp_path / "absent.toml"
     )

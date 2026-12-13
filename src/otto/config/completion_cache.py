@@ -794,10 +794,23 @@ def _inventory_fingerprint(projects: list["Project"]) -> "_InventoryDigest":
     strings: a message carrying a timestamp, a request id or a resolved IP is
     ordinary, and every one of them would append a dead entry per invocation,
     which is the growth :func:`_fingerprint_is_ephemeral` exists to stop.
+
+    NOTHING DECLARED IS ANSWERED WITHOUT BUILDING. Most projects declare no
+    inventory, and this runs on every command that reads a section, root
+    help included. :func:`~otto.inventory.declarations.nothing_declared`
+    reads the settings through the readers the builder itself uses and
+    imports none of what building needs, so that case costs no import of
+    :mod:`otto.inventory.config` (records, host specifications, the backend
+    models). It is INSIDE the guard as well: it raises what the builder
+    would have raised first, for a settings file that cannot be read.
     """
-    from ..inventory.config import build_inventory_view
+    from ..inventory.declarations import nothing_declared
 
     try:
+        if nothing_declared(projects=projects):
+            return _InventoryDigest(text="none", cacheable=True)
+        from ..inventory.config import build_inventory_view
+
         view = build_inventory_view(projects=projects)
         if not view.names():
             return _InventoryDigest(text="none", cacheable=True)

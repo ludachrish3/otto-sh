@@ -7,6 +7,16 @@ The join
 .. automodule:: otto.inventory.resolve
    :ignore-module-all:
 
+What the settings declare
+-------------------------
+
+The one reading of a settings file's inventory tables. A command that builds
+no inventory asks here whether one is declared, and loads nothing that
+building one needs.
+
+.. automodule:: otto.inventory.declarations
+   :ignore-module-all:
+
 Configuration
 -------------
 

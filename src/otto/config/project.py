@@ -720,7 +720,7 @@ class Project:
         and anchors the backend's keys in :func:`otto.inventory.config.compile_inventory`.
 
         A raw view only: bootstrap and the doctor read a project's inventory
-        tables through :func:`otto.inventory.config.inventory_declaration`,
+        tables through :func:`otto.inventory.declarations.inventory_declaration`,
         which also reads ``[[inventories]]`` and refuses a table of the wrong
         shape. This property skips those checks.
         """
@@ -736,7 +736,7 @@ class Project:
         its keys in :func:`otto.creds.config.compile_creds`.
 
         A raw view only, like ``inventory_settings``: bootstrap reads
-        ``[creds]`` through :func:`otto.inventory.config.inventory_declaration`,
+        ``[creds]`` through :func:`otto.inventory.declarations.inventory_declaration`,
         whose shape checks this property skips.
         """
         return self.settings.get("creds", {}) or {}

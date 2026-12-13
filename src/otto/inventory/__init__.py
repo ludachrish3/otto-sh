@@ -20,7 +20,6 @@ if TYPE_CHECKING:
     from .cache import SnapshotInfo as SnapshotInfo
     from .cache import snapshot_cache_of as snapshot_cache_of
     from .config import CompiledInventory as CompiledInventory
-    from .config import InventoryDeclaration as InventoryDeclaration
     from .config import JsonInventoryConfig as JsonInventoryConfig
     from .config import NetBoxInventoryConfig as NetBoxInventoryConfig
     from .config import ProtectedPaths as ProtectedPaths
@@ -33,10 +32,11 @@ if TYPE_CHECKING:
     from .config import compile_inventory as compile_inventory
     from .config import construct_inventory as construct_inventory
     from .config import deferred_inventory_view as deferred_inventory_view
-    from .config import inventory_declaration as inventory_declaration
     from .creds import CredsOverlay as CredsOverlay
     from .creds import below_creds_overlay as below_creds_overlay
     from .creds import merge_creds as merge_creds
+    from .declarations import InventoryDeclaration as InventoryDeclaration
+    from .declarations import inventory_declaration as inventory_declaration
     from .discovery import Discovery as Discovery
     from .discovery import SupportsDiscovery as SupportsDiscovery
     from .discovery import discover_inventory as discover_inventory
@@ -78,7 +78,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "SnapshotInfo": "otto.inventory.cache",
     "snapshot_cache_of": "otto.inventory.cache",
     "CompiledInventory": "otto.inventory.config",
-    "InventoryDeclaration": "otto.inventory.config",
+    "InventoryDeclaration": "otto.inventory.declarations",
     "build_inventory": "otto.inventory.config",
     "build_inventory_from_declarations": "otto.inventory.config",
     "compile_inventory": "otto.inventory.config",
@@ -125,7 +125,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "build_inventory_view": "otto.inventory.config",
     "build_inventory_view_from_declarations": "otto.inventory.config",
     "deferred_inventory_view": "otto.inventory.config",
-    "inventory_declaration": "otto.inventory.config",
+    "inventory_declaration": "otto.inventory.declarations",
     "ProtectedPaths": "otto.inventory.config",
 }
 
