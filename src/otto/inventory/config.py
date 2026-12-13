@@ -56,6 +56,7 @@ from .declarations import (
     _project_declarations,
     _read_user_settings,
     _settings_files,
+    inventory_declaration,  # noqa: F401 — its old import path: the reader moved to .declarations
 )
 from .errors import InventoryConstructionError, InventoryError
 from .protocol import Inventory
