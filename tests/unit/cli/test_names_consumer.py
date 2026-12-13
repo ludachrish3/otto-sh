@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -172,6 +173,10 @@ def broken_project(tmp_path):
     project = generate_project(tmp_path, files=10, dirs=2)
     (project / "pylib" / "genproject_instructions.py").write_text(_BROKEN_INIT)
     return project, cli_env(project, tmp_path / "home")
+
+
+_BOOTSTRAPPED = "the TAB bootstrapped instead of reading the cache"
+"""What a warm TAB that left the init marker behind is told."""
 
 
 def _cache_file(home: Path) -> Path:
@@ -579,7 +584,7 @@ def test_the_typer_fast_path_completes_the_test_verbs_flags(tmp_path):
         text=True,
         check=False,
     )
-    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+    assert not marker.exists(), _BOOTSTRAPPED
     assert "--firmware" in result.stdout.split(), result.stdout + result.stderr
 
 
@@ -690,7 +695,7 @@ def test_the_typer_fast_path_completes_a_covering_flag_on_cov_and_on_a_plugin_co
 
     assert "--debug-level" in typer_tab(env, "otto cov get --de")
     assert "--debug-level" in typer_tab(env, "otto plug nest leaf --de")
-    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+    assert not marker.exists(), _BOOTSTRAPPED
 
 
 @pytest.mark.parametrize("broken", list(_BROKEN_COVERING))
@@ -913,33 +918,62 @@ def shim_world(tmp_path_factory) -> "tuple[dict, Path]":
     return env, marker
 
 
+@pytest.fixture(scope="module")
+def warm_tab(shim_world) -> "Callable[[str], list[str]]":
+    """``warm_tab(line)``: the Typer fast path's words for *line* in the shim world, asked once.
+
+    Several tests ask the same line of the same warm, read-only world (``otto
+    plug nest leaf --`` eight times), and each ask is an ``otto`` process. The
+    first ask runs :func:`~tests._fixtures.warm_tab.typer_tab` and checks that
+    it left no init marker; every later ask of that line gets those words, in
+    a list of its own. A line whose TAB bootstrapped is not kept, so each
+    test that asks it runs it, and fails, itself.
+
+    Not for a line whose answer a test compares with a TAB it runs for the
+    occasion (a cold home): that test asks :func:`typer_tab` itself.
+    """
+    env, marker = shim_world
+    asked: dict[str, tuple[str, ...]] = {}
+
+    def tab(line: str) -> "list[str]":
+        if line not in asked:
+            words = typer_tab(env, line)
+            assert not marker.exists(), _BOOTSTRAPPED
+            asked[line] = tuple(words)
+        return list(asked[line])
+
+    return tab
+
+
 @pytest.mark.parametrize(("kind", "flag"), KINDS.items())
-def test_an_attached_flags_value_gets_what_a_run_options_value_gets_today(shim_world, kind, flag):
+def test_an_attached_flags_value_gets_what_a_run_options_value_gets_today(
+    shim_world, warm_tab, kind, flag
+):
     """On the fast path a candidate flag's value is completed as a ``run`` option's of its kind.
 
     A differential, not a fixed expectation: ``otto run blink-all
     --run-<name>`` is a cached ``run`` option of the same type and completer.
     """
-    env, marker = shim_world
-    attached = typer_tab(env, f"otto plug nest leaf {flag} ")
-    own = typer_tab(env, f"otto run blink-all --run-{flag[2:]} ")
+    _env, marker = shim_world
+    attached = warm_tab(f"otto plug nest leaf {flag} ")
+    own = warm_tab(f"otto run blink-all --run-{flag[2:]} ")
     assert attached == own, kind
-    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+    assert not marker.exists(), _BOOTSTRAPPED
 
 
 @pytest.mark.parametrize(("kind", "flag"), KINDS.items())
-def test_the_attached_flag_is_offered_whatever_its_source(shim_world, kind, flag):
+def test_the_attached_flag_is_offered_whatever_its_source(shim_world, warm_tab, kind, flag):
     """The flag is offered, and it takes its value: the word after it is that value.
 
     ``--debug`` after the flag is the flag's value, so it was never given and
     is offered again; the flag itself was.
     """
-    env, marker = shim_world
-    assert flag in typer_tab(env, "otto plug nest leaf --"), kind
-    after = typer_tab(env, f"otto plug nest leaf {flag} --debug 3 --")
+    _env, marker = shim_world
+    assert flag in warm_tab("otto plug nest leaf --"), kind
+    after = warm_tab(f"otto plug nest leaf {flag} --debug 3 --")
     assert "--debug" in after, (kind, after)
     assert flag not in after, (kind, after)
-    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+    assert not marker.exists(), _BOOTSTRAPPED
 
 
 @pytest.mark.parametrize(
@@ -1018,11 +1052,11 @@ def test_the_typer_fast_path_completes_a_host_command_flag_with_no_import(
     words, loaded = _loaded_after_a_typer_tab(env, line)
     assert offered <= set(words), words
     assert loaded == []
-    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+    assert not marker.exists(), _BOOTSTRAPPED
 
 
 def test_a_project_host_verbs_candidate_value_completes_as_any_commands_on_the_fast_path(
-    shim_world,
+    shim_world, warm_tab
 ):
     """``--color``'s value completes on the warm Typer path as a plugin candidate's of its kind.
 
@@ -1031,12 +1065,12 @@ def test_a_project_host_verbs_candidate_value_completes_as_any_commands_on_the_f
     """
     env, marker = shim_world
     words, loaded = _loaded_after_a_typer_tab(env, "otto host dut2 blink --color ")
-    assert words == typer_tab(env, "otto plug nest leaf --mode ")
+    assert words == warm_tab("otto plug nest leaf --mode ")
     # Today's answer: a stub's candidate row rebuilds no value completer, so the
     # warm path offers no enum value where the shim offers both (#1504).
     assert words == []
     assert loaded == []
-    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+    assert not marker.exists(), _BOOTSTRAPPED
 
 
 @pytest.mark.parametrize(
@@ -1062,30 +1096,30 @@ def test_a_project_host_verbs_candidate_value_completes_as_any_commands_on_the_f
         "otto host dut2 ls --",
     ],
 )
-def test_the_warm_typer_path_and_the_shim_agree_on_a_project_host_verb(shim_world, line):
+def test_the_warm_typer_path_and_the_shim_agree_on_a_project_host_verb(shim_world, warm_tab, line):
     """A project host class's own verb completes alike from the shim and the warm Typer path.
 
     The same words; their order is the shell's to sort (the warm path puts
     the attached flags after every parameter its stub declares).
     """
     env, marker = shim_world
-    assert sorted(typer_tab(env, line)) == sorted(shim_tab(env, line))
-    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+    assert sorted(warm_tab(line)) == sorted(shim_tab(env, line))
+    assert not marker.exists(), _BOOTSTRAPPED
 
 
-def test_an_overridden_verbs_own_option_takes_its_value_on_the_fast_path(shim_world):
+def test_an_overridden_verbs_own_option_takes_its_value_on_the_fast_path(shim_world, warm_tab):
     """``--flavor spicy`` is the class's option and its value; the union's ``exec`` has neither.
 
     So the word after it is the command positional, the flags after that are
     offered again but ``--flavor``, and a unix host's ``exec`` never offers it.
     """
-    env, marker = shim_world
-    after = typer_tab(env, "otto host dut2 exec --flavor spicy --")
+    _env, marker = shim_world
+    after = warm_tab("otto host dut2 exec --flavor spicy --")
     assert "--trace" in after, after
     assert "--flavor" not in after, after
-    assert typer_tab(env, "otto host dut2 exec --flavor spicy ls ") == []
-    assert "--flavor" not in typer_tab(env, "otto host dut1 exec --")
-    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+    assert warm_tab("otto host dut2 exec --flavor spicy ls ") == []
+    assert "--flavor" not in warm_tab("otto host dut1 exec --")
+    assert not marker.exists(), _BOOTSTRAPPED
 
 
 def test_an_inherited_verb_keeps_its_value_completers_on_the_fast_path(shim_world):
@@ -1099,7 +1133,7 @@ def test_an_inherited_verb_keeps_its_value_completers_on_the_fast_path(shim_worl
     assert words == ["u"], words
     assert words == shim_tab(env, "otto host dut2 login --user ")
     assert loaded == []
-    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+    assert not marker.exists(), _BOOTSTRAPPED
 
 
 def test_a_live_classs_verb_keeps_its_value_completers_on_the_fast_path(shim_world):
@@ -1109,7 +1143,7 @@ def test_a_live_classs_verb_keeps_its_value_completers_on_the_fast_path(shim_wor
     assert words, words
     assert words == shim_tab(env, "otto host dut1 exec --user ")
     assert loaded == []
-    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+    assert not marker.exists(), _BOOTSTRAPPED
 
 
 @pytest.mark.parametrize(
@@ -1120,15 +1154,15 @@ def test_a_live_classs_verb_keeps_its_value_completers_on_the_fast_path(shim_wor
     ],
 )
 def test_a_host_id_that_spells_a_verb_completes_by_the_leaf_on_the_fast_path(
-    shim_world, line, has, lacks
+    shim_world, warm_tab, line, has, lacks
 ):
     """The word after ``otto host`` is the id whatever it spells; the verb's classes decide.
 
     The shim's answer to the same lines is pinned by
     ``tests/unit/shim/test_differential.py``.
     """
-    env, marker = shim_world
-    got = typer_tab(env, line)
+    _env, marker = shim_world
+    got = warm_tab(line)
     assert has in got, got
     assert lacks not in got, got
-    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+    assert not marker.exists(), _BOOTSTRAPPED
