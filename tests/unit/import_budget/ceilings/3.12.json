@@ -202,7 +202,7 @@
     },
     "completion_project_handover": {
       "by_bucket": {
-        "fd": 100,
+        "fd": 98,
         "other": 143,
         "otto:*": 30,
         "otto:__init__": 2,
@@ -263,19 +263,19 @@
         "site:pydantic": 205,
         "site:pydantic_core": 22,
         "site:pydantic_settings": 105,
-        "site:rich": 123,
+        "site:rich": 13,
         "site:shellingham": 13,
         "site:tomli": 2,
         "site:typer": 119,
         "site:typing_extensions": 3,
         "site:typing_inspection": 17,
-        "stdlib": 796,
+        "stdlib": 784,
         "workspace": 35
       },
       "by_process": {
-        "python": 2191
+        "python": 2067
       },
-      "file_ops": 2191,
+      "file_ops": 2067,
       "workspace": 35
     },
     "completion_project_warm": {
