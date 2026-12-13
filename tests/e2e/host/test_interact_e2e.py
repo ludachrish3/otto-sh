@@ -34,12 +34,9 @@ from pathlib import Path
 
 import pytest
 
-from otto import layout
 from tests._fixtures._host_pool import lease_unix_host
-from tests._fixtures.paths import CHECKOUT_ROOT
-from tests.e2e.host._pty_driver import InteractiveOttoSession
-
-PROJECT1_DIR = CHECKOUT_ROOT / "tests" / "project1"
+from tests.e2e._otto_subprocess import PROJECT1, login_run_dirs
+from tests.e2e.host._pty_driver import BANNER, DISCONNECTED, InteractiveOttoSession, round_trip
 
 # One source of truth: the element leased and the host driven can never drift.
 ELEMENT = "test1"
@@ -59,11 +56,9 @@ _LOG_LINE_RE = re.compile(
 
 def _find_login_log_dir(xdir: Path) -> Path:
     """Return the single ``host/<timestamp>_login`` output dir under ``xdir``."""
-    host_dir = layout.command_output_dir(xdir, "host")
-    assert host_dir.is_dir(), f"Expected {host_dir} to exist after host login"
-    candidates = sorted(d for d in host_dir.iterdir() if d.is_dir() and d.name.endswith("_login"))
+    candidates = login_run_dirs(xdir)
     assert len(candidates) == 1, (
-        f"Expected exactly one ``_login`` output dir under {host_dir}, found {candidates}"
+        f"Expected exactly one ``_login`` output dir under {xdir}, found {candidates}"
     )
     return candidates[0]
 
@@ -120,10 +115,10 @@ def login_session(request, tmp_path_factory, leased_test1):
     with InteractiveOttoSession(
         _login_argv(term),
         xdir=xdir,
-        roots=PROJECT1_DIR,
+        roots=PROJECT1,
     ) as sess:
         banner_seen = sess.expect(
-            f"[otto] interactive session with {HOST_NAME} ({term}). Press Ctrl+] to disconnect.".encode(),  # noqa: E501 — long banner string with hostname interpolation
+            BANNER + f" {HOST_NAME} ({term}). Press Ctrl+] to disconnect.".encode(),
             timeout=30,
         )
         # otto prints the banner the moment it starts bridging, but the
@@ -133,53 +128,19 @@ def login_session(request, tmp_path_factory, leased_test1):
         # for the shell prompt — it only appears once the remote shell has
         # finished its terminal setup and is reading stdin.
         sess.expect(re.compile(rb":~[$#] "), timeout=20)
-        sess.sendline(f"echo {ROUND_TRIP_TOKEN}")
-        # First match: the remote PTY echoing the command line we typed.
-        # Second match: the shell's response. Waiting for both guarantees
-        # the round-trip actually completed before we disconnect, so
-        # _LineBuffer has a chance to flush the response into session.log.
+        # Wait for the shell's response, a line that is exactly the token,
+        # never its echo, which carries `echo ` before it: the round trip has
+        # then completed before we disconnect, so _LineBuffer has a chance to
+        # flush the response into session.log.
         try:
-            first_seen = sess.expect(ROUND_TRIP_TOKEN.encode(), timeout=10)
+            round_trip(sess, f"echo {ROUND_TRIP_TOKEN}", ROUND_TRIP_TOKEN, timeout=10)
         except TimeoutError as exc:
             pytest.fail(
-                f"round-trip over {term}: the command echo (first token "
-                f"occurrence) never came back — input is not reaching the "
-                f"remote shell.\n{exc}"
+                f"round-trip over {term}: the shell never printed the token on a line of "
+                f"its own, so input did not reach the remote or nothing came back.\n{exc}"
             )
-        try:
-            sess.expect(ROUND_TRIP_TOKEN.encode(), timeout=10)
-        except TimeoutError as exc:
-            # Shell prompt cursor-repaint CAN merge echo and response into
-            # a single occurrence — but only by mangling the echo, in which
-            # case the first expect consumed the RESPONSE (what it matched
-            # carries no clean `echo <token>`) and the round trip is
-            # already proven; drain briefly and continue. If the first
-            # match really was the echo, a missing second occurrence means
-            # the shell never answered: input reached the remote but no
-            # output came back, and silently continuing would hand every
-            # dependent test a half-dead transcript.
-            if b"echo " + ROUND_TRIP_TOKEN.encode() in first_seen:
-                pytest.fail(
-                    f"round-trip over {term}: the shell response (second "
-                    f"token occurrence) never arrived; the echo was seen, "
-                    f"so input reached the remote but nothing came back.\n{exc}"
-                )
-            # The else-arm's premise is itself assertable: a RESPONSE is the
-            # token at line start (expect consumed through the token, so
-            # first_seen always ends with it — check what precedes). If the
-            # single occurrence was neither a clean echo nor a line-start
-            # response, nothing proves the round trip — fail classified
-            # rather than continue silent.
-            token = ROUND_TRIP_TOKEN.encode()
-            if not first_seen[: -len(token)].endswith((b"\r", b"\n")):
-                pytest.fail(
-                    f"round-trip over {term}: single token occurrence and it "
-                    f"was not a line-start response — cannot prove the round "
-                    f"trip completed.\n{first_seen!r}"
-                )
-            sess.drain(0.2)
         sess.disconnect()
-        disconnect_seen = sess.expect(f"[otto] disconnected from {HOST_NAME}.".encode(), timeout=10)
+        disconnect_seen = sess.expect(DISCONNECTED + f" {HOST_NAME}.".encode(), timeout=10)
         exit_code = sess.wait(timeout=10)
 
     log_path = _find_login_log_dir(xdir) / "session.log"
@@ -218,7 +179,7 @@ class TestHostLoginSession:
         # exit proves _run_bridge's finally-block restored the terminal
         # and the process returned normally.
         assert b"Press Ctrl+] to disconnect" in login_session["banner_seen"]
-        assert b"disconnected from" in login_session["disconnect_seen"]
+        assert DISCONNECTED in login_session["disconnect_seen"]
         assert login_session["exit_code"] == 0
 
     def test_log_contains_session_markers_and_round_trip_token(self, login_session):
@@ -289,7 +250,7 @@ class TestHostLoginSigwinch:
         with InteractiveOttoSession(
             _login_argv(term),
             xdir=xdir,
-            roots=PROJECT1_DIR,
+            roots=PROJECT1,
             cols=80,
             rows=24,
         ) as sess:
@@ -335,5 +296,5 @@ class TestHostLoginSigwinch:
                 )
 
             sess.disconnect()
-            sess.expect(b"disconnected from", timeout=10)
+            sess.expect(DISCONNECTED, timeout=10)
             assert sess.wait(timeout=10) == 0

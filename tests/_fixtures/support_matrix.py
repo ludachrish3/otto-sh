@@ -178,6 +178,11 @@ SURFACES: "tuple[Surface, ...]" = (
         ),
     ),
     Surface(
+        id="login-frame",
+        title="login: none of otto's command frame on the terminal or in session.log",
+        contract="tests/conformance/test_frame_login_contract.py::test_a_login_shows_no_frame",
+    ),
+    Surface(
         id="exec-failure-in-sequence",
         title="exec: a failing command is not reported as success",
         contract=(

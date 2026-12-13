@@ -27,7 +27,7 @@ from pathlib import Path
 from otto import layout
 from otto.config.completion_cache import HOST_SUMMARY_DEADLINE_ENV_VAR
 from tests._ambient_env import ambient
-from tests._fixtures.paths import CHECKOUT_ROOT
+from tests._fixtures.paths import CHECKOUT_ROOT, OTTO_BIN
 
 #: The completion host deadline every otto child gets. A cold enumeration under a
 #: slow coverage tracer (3.14's ``sysmon`` core: a 30 s+ seed) misses the 2 s
@@ -42,7 +42,6 @@ PROJECT_CTR = CHECKOUT_ROOT / "tests" / "project_ctr"
 PROJECT_E2E = CHECKOUT_ROOT / "tests" / "project_e2e"
 COVERAGERC = CHECKOUT_ROOT / ".coveragerc"
 COVERAGE_BOOTSTRAP = CHECKOUT_ROOT / "tests" / "_coverage_bootstrap"
-OTTO_BIN = Path(sys.executable).parent / "otto"
 
 SHARED_BED_CLEANUP = ("run", "cleanup", "--no-reset-impairments", "--no-remove-tunnels")
 """The ``otto run cleanup`` argv a bed test runs: every step but the two lab-wide ones.
@@ -392,6 +391,15 @@ def output_dirs(xdir: Path, command: str | None = None) -> list[Path]:
         if is_real_dir(root):
             found.extend(p for p in root.iterdir() if layout.is_run_dir(p))
     return found
+
+
+def login_run_dirs(xdir: Path) -> list[Path]:
+    """The run dirs ``otto host <id> login`` created under *xdir*, oldest first.
+
+    A login's run is filed under the ``host`` command with a name ending
+    ``_login`` (:func:`otto.layout.run_output_dir`), whichever form ran it.
+    """
+    return sorted(run for run in output_dirs(xdir, "host") if run.name.endswith("_login"))
 
 
 def assert_no_output_dir(xdir: Path) -> None:

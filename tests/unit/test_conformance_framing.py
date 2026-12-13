@@ -34,15 +34,14 @@ from tests.conformance._framing import (
     framing_leak,
     ids_since,
     judge_removals,
-    mint_mark,
     polluted,
     remove_keeping_value,
     take_injections,
     take_value_findings,
-    watch_mints,
 )
+from tests.conformance._mints import SIZING_ID, mint_mark, watch_mints
 from tests.conformance._resolved import ResolvedCell
-from tests.conformance._vocabulary import POSIX, SIZING_ID, ZEPHYR_SHELLS
+from tests.conformance._vocabulary import POSIX, ZEPHYR_SHELLS
 
 
 def _mint() -> SessionMarkers:

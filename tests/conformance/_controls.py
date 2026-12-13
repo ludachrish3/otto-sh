@@ -266,6 +266,10 @@ FRAME_LEAK_INJECTORS: "tuple[str, ...]" = (
         "::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink"
     ),
     (
+        "tests/conformance/test_frame_login_contract.py"
+        "::test_a_planted_marker_is_found_on_the_terminal_and_in_the_session_log"
+    ),
+    (
         "tests/conformance/test_frame_session_contract.py"
         "::test_control_a_frame_in_a_named_session_is_refused_and_seen_in_every_sink"
     ),

@@ -18,6 +18,7 @@ from scripts import gate_tip as gt
 from tests._fixtures.gitrepo import git_env
 from tests._fixtures.make_recipes import makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
+from tests.conformance._venue import BED_ONLY_MODULES
 from tests.unit import test_lane_invariants as _lane_invariants
 from tests.unit.test_lane_invariants import (
     _PATHS_TOKEN,
@@ -636,6 +637,36 @@ def test_the_conformance_bed_witness_routes_to_the_bed_lane_only():
     assert scope.special == ["make conformance-bed"]
     assert scope.special_tip == ["make conformance-bed"]
     assert scope.quick_paths == []
+
+
+def test_every_bed_only_conformance_module_routes_to_the_bed_lane_only():
+    """The modules the conformance conftest collects only in the bed have a bed-only row.
+
+    ``BED_ONLY_MODULES`` decides what the hermetic venue skips; a module in it whose
+    change routed to `make conformance` would be gated by a lane that never collects it.
+    """
+    bed_only = ["make conformance-bed"]
+    rows = {
+        glob: (commit, tip)
+        for glob, commit, tip in gs.SPECIAL_TREES
+        if glob.startswith("tests/conformance/test_")
+    }
+    for module in BED_ONLY_MODULES:
+        path = f"tests/conformance/{module}"
+        assert rows.get(path) == (bed_only, bed_only), (
+            f"{path} is collected only in the bed venue, but gate_scope has no "
+            f"bed-lane-only row for it"
+        )
+    routed_bed_only = {glob for glob, columns in rows.items() if columns == (bed_only, bed_only)}
+    marked = {
+        "tests/conformance/test_bed_opener_witness.py",
+        "tests/conformance/test_nc_rung_contract.py",
+    }
+    expected = marked | {f"tests/conformance/{module}" for module in BED_ONLY_MODULES}
+    assert routed_bed_only == expected, (
+        "a conformance module routed to the bed lane alone is neither in BED_ONLY_MODULES "
+        "nor carries the `conformance_bed` mark"
+    )
 
 
 def test_a_two_lane_stability_file_names_both():

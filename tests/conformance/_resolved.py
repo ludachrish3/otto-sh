@@ -153,10 +153,11 @@ class ResolvedCell:
     contract can prove the hook ran as the user a session is for."""
 
     family: str = ""
-    """``"unix"``, ``"embedded"`` or ``"local"``: the host family the venue
-    built this cell's host as, read from the lab entry it built it from. What
-    a cell's contracts expect is decided by this and the term, never by
-    asking the host's own resolver."""
+    """``"unix"``, ``"embedded"``, ``"local"`` or ``"container"``: the host family
+    the venue built this cell's host as, read from the lab entry it built it
+    from (a container cell's from its descriptor,
+    ``tests/conformance/_container_cells.py``). What a cell's contracts expect
+    is decided by this and the term, never by asking the host's own resolver."""
 
     proxied_login: bool = False
     """Whether this cell's login on its term goes through another user (a

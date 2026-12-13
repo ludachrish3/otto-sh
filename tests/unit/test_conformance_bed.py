@@ -112,8 +112,10 @@ from tests.conformance._entry import (
     hooked_leg,
     space_for,
 )
-from tests.conformance._framing import framing_leak, watch_mints
+from tests.conformance._framing import framing_leak
+from tests.conformance._known_failure import KnownFailure
 from tests.conformance._lab_context import BED_LAB_NAME, bed_lab, hop_targets
+from tests.conformance._mints import watch_mints
 from tests.conformance._observation import domain_exclusions
 from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._sample import cell_label
@@ -2051,7 +2053,7 @@ class _RecordingMetafunc:
     def __init__(self, module, nodeid="tests/conformance/test_fabricated.py::test_contract"):
         self.fixturenames = ["resolved_cell"]
         self.config = SimpleNamespace(stash=pytest.Stash())
-        self.definition = SimpleNamespace(nodeid=nodeid)
+        self.definition = SimpleNamespace(nodeid=nodeid, name=nodeid.rpartition("::")[2])
         self.module = module
         self.parametrized = None
         self.marks = None
@@ -2121,6 +2123,41 @@ def test_a_domain_that_narrows_the_draw_to_nothing_raises_rather_than_skipping(m
     with pytest.raises(RuntimeError, match="declares an applicable domain that none of"):
         _conformance_conftest.pytest_generate_tests(metafunc)
     assert metafunc.parametrized is None
+
+
+def test_the_per_item_failure_hook_marks_only_the_item_it_names(monkeypatch):
+    """The hook is read off the module by name and handed this item's own name.
+
+    Two items of one fabricated module that declares the hook for one of them:
+    the named item's params carry a strict xfail bounded by the declared
+    exception, the other item's carry nothing; a module without the hook marks
+    neither.
+    """
+    drawn = bed_space()[:2]
+    monkeypatch.setattr(_conformance_conftest, "_drawn_cells", lambda config: drawn)
+
+    class _DefectError(AssertionError):
+        pass
+
+    def declared(resolved, test_name):
+        if test_name != "test_named":
+            return None
+        return KnownFailure(reason="#0: fabricated defect", raises=_DefectError)
+
+    module = SimpleNamespace(__name__="fabricated_contract")
+    setattr(module, _conformance_conftest._ITEM_XFAIL_HOOK, declared)
+    prefix = "tests/conformance/test_fabricated.py::"
+    named = _RecordingMetafunc(module, nodeid=prefix + "test_named")
+    other = _RecordingMetafunc(module, nodeid=prefix + "test_other")
+    bare = _RecordingMetafunc(SimpleNamespace(__name__="bare"), nodeid=prefix + "test_named")
+
+    for metafunc in (named, other, bare):
+        _conformance_conftest.pytest_generate_tests(metafunc)
+    assert [[(m.name, m.kwargs) for m in marks] for marks in named.marks] == [
+        [("xfail", {"reason": "#0: fabricated defect", "strict": True, "raises": _DefectError})]
+    ] * len(drawn)
+    assert other.marks == [[]] * len(drawn)
+    assert bare.marks == [[]] * len(drawn)
 
 
 # --- The declared-failure hook ---
@@ -4737,3 +4774,35 @@ def test_a_proxied_leg_takes_the_locks_its_base_cell_takes() -> None:
         assert _console_safety.shared_cpu_lock(
             leg.kind, leg.cell.element
         ) == _console_safety.shared_cpu_lock(base.kind, base.cell.element)
+
+
+def test_the_login_domain_leaves_out_the_unparsed_telnet_console_and_proxyless_legs():
+    """WHICH unix cells and proxied legs the login contract leaves out, pinned by name.
+
+    A console declaring ``UNESCAPED_IAC`` (bb1350's QEMU ``-serial telnet:``
+    bridge) is out on every leg; the ser2net console (test2) stays in. A
+    proxied leg is out only where its lab entry declares no user reached
+    through a proxy (test4).
+    """
+    from tests.conformance._entry import UNIX, proxied_leg
+    from tests.conformance.test_frame_login_contract import LOGIN_TERMS
+    from tests.conformance.test_frame_login_contract import applicable_cell as login_applies
+
+    space = [rc for rc in bed_space() if rc.family == UNIX and rc.cell.term in LOGIN_TERMS]
+    legs = [leg for leg in (proxied_leg(rc) for rc in space) if leg is not None]
+    out = sorted(cell_label(rc) for rc in [*space, *legs] if not login_applies(rc))
+    assert out == sorted(
+        [
+            *(
+                cell_label(rc)
+                for rc in space
+                if (rc.cell.element, rc.cell.term) == ("bb1350", "console")
+            ),
+            *(cell_label(leg) for leg in legs if leg.cell.element == "test4"),
+        ]
+    )
+    assert any(rc.cell.element == "bb1350" and rc.cell.term == "console" for rc in space)
+    assert any(leg.cell.element == "test4" for leg in legs)
+    assert any(
+        login_applies(rc) for rc in space if (rc.cell.element, rc.cell.term) == ("test2", "console")
+    )

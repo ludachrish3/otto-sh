@@ -34,29 +34,18 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from rich.text import Text
-
 from otto.console import CONSOLE
 from otto.host.host import _HostFilter
 from otto.logger import management
 from tests._fixtures.logger_state import preserved_logger_state
-from tests.conformance._framing import Finding, frame_hits
+from tests.conformance._framing import (
+    SINK_FILES,
+    Finding,
+    frame_hits,
+    plain_text,
+    unwrapped,
+)
 from tests.conformance._log import output_session, watching_records
-
-#: A line break and the indentation around it. Rich wraps a long message onto
-#: continuation lines indented to the message column; removing every break
-#: with its indentation joins a wrapped marker back together. Frame markers
-#: hold no whitespace, so the join cannot hide one. This holds while the
-#: console renders at INFO with no time column (``watched_sinks`` installs it
-#: so): a column added before the message would be joined into the text too.
-_WRAP = re.compile(r"[ \t]*\n[ \t]*")
-
-#: The two files the sinks write, as :meth:`Watch.leaks` names them.
-_FILES = ("console.log", "verbose.log")
-
-#: The places a person reads: the console stream and the two files, as
-#: :meth:`Watch.leaks` names them at the start of a line.
-PERSON_PLACES: "tuple[str, ...]" = ("console", *_FILES)
 
 
 def place_of(line: str) -> str:
@@ -137,8 +126,11 @@ class Watch:
         if not self._closed:
             raise RuntimeError("Watch.leaks() is read after the watched_sinks block, not inside it")
         ids = frozenset(ids)
-        texts = [("console", _WRAP.sub("", Text.from_ansi(self._console).plain))]
-        texts += [(name, self._files[name]) for name in _FILES]
+        # Rich wraps a long message onto continuation lines indented to the
+        # message column; joining them (``unwrapped``) holds while the console
+        # renders at INFO with no time column (``watched_sinks`` installs it so).
+        texts = [("console", unwrapped(plain_text(self._console)))]
+        texts += [(name, self._files[name]) for name in SINK_FILES]
         for record in self._records:
             output = output_session(record) is not None
             if not output and record.levelno < logging.INFO:
@@ -218,5 +210,5 @@ def watched_sinks(directory: Path) -> "Iterator[Watch]":
                 f"the captured files would be short"
             )
         watch._console = console.getvalue()
-        watch._files = {name: (directory / name).read_text() for name in _FILES}
+        watch._files = {name: (directory / name).read_text() for name in SINK_FILES}
         watch._closed = True

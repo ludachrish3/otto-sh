@@ -31,9 +31,9 @@ from tests.conformance._controls import (
     mark_users,
 )
 from tests.conformance._entry import RUN, Selection, selection_of, with_entry
-from tests.conformance._framing import Finding
+from tests.conformance._framing import PERSON_PLACES, Finding
+from tests.conformance._login_capture import LOGIN_PLACES
 from tests.conformance._sample import cell_label
-from tests.conformance._sinks import PERSON_PLACES
 
 pytest_plugins = ["pytester"]
 
@@ -67,6 +67,9 @@ _controls.FRAME_LEAK_INJECTORS = (
     "test_probes.py::test_marker_console_only",
     "test_probes.py::test_marker_and_another",
     "test_probes.py::test_marker_missing_with_another",
+    "test_probes.py::test_login_marker_in_both",
+    "test_probes.py::test_login_marker_on_the_terminal_only",
+    "test_probes.py::test_login_planted_but_never_printed",
     "test_green.py::test_marker_leak",
 )
 
@@ -116,7 +119,9 @@ from otto.result import CommandResult
 from otto.utils import Status
 from tests.conformance import _framing
 from tests.conformance._cells import hermetic_space
-from tests.conformance._sinks import PERSON_PLACES, KnownLeak
+from tests.conformance._framing import PERSON_PLACES, Finding
+from tests.conformance._login_capture import LOGIN_PLACES
+from tests.conformance._sinks import KnownLeak
 
 CELL = hermetic_space()[0]
 
@@ -131,6 +136,12 @@ def inject(session_id="f1f2f3f4f5f6"):
     _framing.declare_injection(markers)
     logging.getLogger("otto").warning("frame %s", markers.begin)
     return markers
+
+
+def child_leak(session_id="a7a7a7a7a7a7", places=("terminal",)):
+    marker = f"__OTTO_{session_id}_"
+    found = [Finding(place, marker, f"child {marker}BEGIN__") for place in places]
+    _framing.add_child_findings(found)
 
 
 def value_of(text):
@@ -353,6 +364,50 @@ def module_sizing():
 
 def test_sizing_fixture(module_sizing):
     pass
+
+
+@pytest.mark.xfail(reason="body defect", strict=True)
+def test_xfail_child_leak():
+    child_leak()
+    assert False, "body broke"
+
+
+def test_child_leak_after_the_body_raised():
+    try:
+        raise RuntimeError("body broke first")
+    finally:
+        child_leak()
+
+
+@pytest.mark.frame_leak_expected("injected on purpose")
+def test_login_marker_in_both():
+    markers = SessionMarkers.for_session(session_id="a6a6a6a6a6a6")
+    _framing.declare_injection(markers, places=LOGIN_PLACES)
+    child_leak("a6a6a6a6a6a6", LOGIN_PLACES)
+
+
+@pytest.mark.frame_leak_expected("injected on purpose")
+def test_login_marker_on_the_terminal_only():
+    markers = SessionMarkers.for_session(session_id="a5a5a5a5a5a5")
+    _framing.declare_injection(markers, places=LOGIN_PLACES)
+    child_leak("a5a5a5a5a5a5", ("terminal",))
+
+
+@pytest.mark.frame_leak_expected("injected on purpose")
+def test_login_planted_but_never_printed(tmp_path):
+    # The login control's shape through the real capture: the child records a
+    # planted id, as the login child does under --plant, and never prints it.
+    import sys
+
+    from tests.conformance._login_capture import LoginCapture
+
+    directory = tmp_path / "login"
+    script = f"open({str(directory / 'mints')!r}, 'a').write('a4a4a4a4a4a4\\\\n')"
+    child = [sys.executable, "-c", script]
+    with LoginCapture([], directory=directory, plant=True, _program=child) as capture:
+        capture.finish(10)
+    markers = SessionMarkers.for_session(session_id=capture.planted)
+    _framing.declare_injection(markers, places=LOGIN_PLACES)
 
 
 HELD = []
@@ -604,27 +659,38 @@ def test_a_frame_control_record_backs_its_cell_exactly_when_its_leak_reached_eve
 
 def test_a_control_whose_frame_reaches_every_place_misses_nothing(rows):
     assert rows["test_marker_leak"]["outcome"] == "passed"
-    assert not _conformance_conftest.frame_places_missing(_FOUND, {_INJECTED})
+    assert not _conformance_conftest.frame_places_missing(_FOUND, _DECLARED)
 
 
 _INJECTED = "__OTTO_f1f2f3f4f5f6_"
+_DECLARED = {_INJECTED: PERSON_PLACES}
 _FOUND = [Finding(place, _INJECTED, "frame") for place in ("console", "console.log", "verbose.log")]
 
 
 @pytest.mark.parametrize(
     ("found", "injected", "missing"),
     [
-        (_FOUND, {_INJECTED}, []),
-        (_FOUND[:1], {_INJECTED}, ["console.log", "verbose.log"]),
-        ([Finding("record otto WARN", _INJECTED, "frame")], {_INJECTED}, list(PERSON_PLACES)),
+        (_FOUND, _DECLARED, []),
+        (_FOUND[:1], _DECLARED, ["console.log", "verbose.log"]),
+        ([Finding("record otto WARN", _INJECTED, "frame")], _DECLARED, list(PERSON_PLACES)),
         (
             [Finding(f.place, "__OTTO_a1b2c3d4e5f6_", "frame") for f in _FOUND],
-            {_INJECTED},
+            _DECLARED,
             list(PERSON_PLACES),
         ),
-        ([], set(), list(PERSON_PLACES)),
+        ([], {}, list(PERSON_PLACES)),
+        ([Finding("terminal", _INJECTED, "frame")], {_INJECTED: LOGIN_PLACES}, ["session.log"]),
+        ([Finding(p, _INJECTED, "frame") for p in LOGIN_PLACES], {_INJECTED: LOGIN_PLACES}, []),
     ],
-    ids=["everywhere", "console only", "a record only", "another marker", "nothing declared"],
+    ids=[
+        "everywhere",
+        "console only",
+        "a record only",
+        "another marker",
+        "nothing declared",
+        "login places, terminal only",
+        "login places, both",
+    ],
 )
 def test_the_places_a_control_missed_are_those_its_own_marker_did_not_reach(
     found, injected, missing
@@ -813,3 +879,52 @@ def test_the_legs_marker_is_read_off_source_and_an_unknown_leg_is_refused():
         _entry._marked_names(unknown, _entry.LEGS_MARK, _entry.ALL_LEGS)
     with pytest.raises(ValueError, match="unknown leg"):
         _entry.leg_of(hermetic_space()[0], "tunnelled")
+
+
+def test_a_child_leak_fails_an_item_under_an_unrelated_strict_xfail(rows):
+    row = rows["test_xfail_child_leak"]
+    assert row["call"]["outcome"] == "skipped"
+    assert row["call"]["wasxfail"] == "body defect"
+    assert row["teardown"]["outcome"] == "failed"
+    assert row["teardown"]["wasxfail"] is None
+    assert "terminal: child __OTTO_a7a7a7a7a7a7_BEGIN__" in row["teardown"]["text"]
+    assert row["outcome"] == "failed"
+
+
+def test_a_child_leak_fails_an_item_whose_body_raised_first(rows):
+    row = rows["test_child_leak_after_the_body_raised"]
+    assert row["call"]["outcome"] == "failed"
+    assert "body broke first" in row["call"]["text"]
+    assert row["teardown"]["outcome"] == "failed"
+    assert "__OTTO_a7a7a7a7a7a7_" in row["teardown"]["text"]
+    assert row["outcome"] == "failed"
+
+
+def test_a_login_control_passes_when_its_marker_is_in_both_login_places(rows):
+    row = rows["test_login_marker_in_both"]
+    assert row["teardown"]["outcome"] == "passed"
+    assert row["outcome"] == "passed"
+
+
+def test_a_login_control_missing_a_login_place_fails_naming_it(rows):
+    row = rows["test_login_marker_on_the_terminal_only"]
+    assert row["teardown"]["outcome"] == "failed"
+    text = row["teardown"]["text"]
+    assert "expected the frame in session.log (injected on purpose)" in text
+    assert row["outcome"] == "failed"
+
+
+def test_a_login_control_whose_child_never_printed_its_marker_fails_naming_both_places(rows):
+    """The login control's other direction, through :class:`LoginCapture` itself.
+
+    The child records a planted id and prints nothing, so neither the terminal
+    nor ``session.log`` holds the marker the item declared: the verdict fails
+    and names both places.
+    """
+    row = rows["test_login_planted_but_never_printed"]
+    assert row["call"]["outcome"] == "passed"
+    assert row["teardown"]["outcome"] == "failed"
+    text = row["teardown"]["text"]
+    places = ", ".join(LOGIN_PLACES)
+    assert f"expected the frame in {places} (injected on purpose) and found it in none" in text
+    assert row["outcome"] == "failed"

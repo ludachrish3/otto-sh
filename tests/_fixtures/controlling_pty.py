@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import termios
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,7 +72,7 @@ class ControllingPty:
         """The terminal's foreground process group; 0 when there is none (no ctty, or no leader)."""
         return os.tcgetpgrp(self.controller)
 
-    def close(self) -> None:
+    def close(self, *, before_closing: "Callable[[], None] | None" = None) -> None:
         """Kill every group the program's session holds, reap the program, close the pty.
 
         A job-control shell runs each job in a group of its own, so the
@@ -82,8 +83,14 @@ class ControllingPty:
         (:func:`session_members`), and ``close`` returns only once none of
         them can run again: the program reaped, the rest gone or zombies.
         Where ``/proc`` is absent it is :meth:`hang_up`.
+
+        *before_closing*, when given, runs once the program is stopped and
+        before the controller is closed, whatever the stop raised: a caller
+        reads there what the program wrote before it died.
         """
-        self._stop(_groups_of(session_members(self.proc.pid)), drain=True)  # sid == pid
+        self._stop(
+            _groups_of(session_members(self.proc.pid)), drain=True, before_closing=before_closing
+        )  # sid == pid
 
     def hang_up(self) -> None:
         """Kill the program's group and its foreground job's, reap the program, close the pty.
@@ -94,7 +101,13 @@ class ControllingPty:
         """
         self._stop(set(), drain=False)
 
-    def _stop(self, groups: "set[int]", *, drain: bool) -> None:
+    def _stop(
+        self,
+        groups: "set[int]",
+        *,
+        drain: bool,
+        before_closing: "Callable[[], None] | None" = None,
+    ) -> None:
         """Kill *groups*, the program's and the foreground's, reap the program, close the pty.
 
         A group is signalled only when it is a real group other than this
@@ -138,9 +151,13 @@ class ControllingPty:
                     raise
         finally:
             if self._pty_open:
-                self._pty_open = False
-                with contextlib.suppress(OSError):
-                    os.close(self.controller)
+                try:
+                    if before_closing is not None:
+                        before_closing()
+                finally:
+                    self._pty_open = False
+                    with contextlib.suppress(OSError):
+                        os.close(self.controller)
 
 
 def spawn_on_controlling_pty(

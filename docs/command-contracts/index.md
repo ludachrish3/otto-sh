@@ -357,6 +357,7 @@ By promise id:
 - `frame-session`: `tests/conformance/test_frame_session_contract.py::test_a_named_session_keeps_the_frame_hidden`
 - `frame-identity`: `tests/conformance/test_frame_identity_contract.py::test_each_way_in_keeps_the_frame_hidden`
 - `frame-app-shell`: `tests/conformance/test_frame_app_shell_contract.py::test_an_application_shell_keeps_the_frame_hidden`
+- `login-frame`: `tests/conformance/test_frame_login_contract.py::test_a_login_shows_no_frame`
 - `exec-failure-in-sequence`: `tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success`
 - `exec-signal-exit`: `tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n`
 - `exec-isolated`: `tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none`

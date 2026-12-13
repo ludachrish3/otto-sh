@@ -16,13 +16,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.e2e._otto_subprocess import CHECKOUT_ROOT
+from tests.e2e._otto_subprocess import PROJECT1
 from tests.e2e.host._pty_driver import InteractiveOttoSession
 
 pytestmark = pytest.mark.hostless
-
-_PROJECT1 = CHECKOUT_ROOT / "tests" / "project1"
-"""The sample project that declares the ``unix`` lab."""
 
 _CTRL_C = b"\x03"
 _PROMPT_TIMEOUT = 30.0
@@ -78,7 +75,7 @@ def test_ctrl_c_at_tunnel_remove_all_confirm_exits_130_without_reaping(tmp_path:
     with InteractiveOttoSession(
         ["--lab", "unix", "tunnel", "remove", "--all"],
         xdir=tmp_path / "xdir",
-        roots=_PROJECT1,
+        roots=PROJECT1,
     ) as sess:
         code = _interrupt_at(sess, b"Reap ALL otto tunnels?")
     assert code == 130

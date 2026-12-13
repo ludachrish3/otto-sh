@@ -19,6 +19,11 @@ from otto.host.docker_cli import sweep_stale_scans  # noqa: F401 — re-exported
 from otto.host.host import exec_own
 from otto.logger.mode import LogMode
 
+#: The integration tree's session fixture that runs the orphan sweep
+#: (``tests/integration/conftest.py``). An item whose fixture closure holds it
+#: sweeps every ``-e2e-`` container.
+REAP_FIXTURE = "reap_orphan_docker_stacks"
+
 ORPHAN_FRAGMENTS = ("-e2e-", "-noexist-")
 """Compose-project name INFIXES that only ever appear in *disposable* test stacks.
 

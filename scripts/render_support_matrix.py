@@ -277,11 +277,24 @@ class Voice:
     branches: "tuple[Branch, ...]" = ()
     """The observables this surface can offer, when it offers more than one.
 
-    Empty for a surface with a single observable, which is twenty-one of the twenty-six today.
+    Empty for a surface with a single observable, which is twenty-one of the twenty-seven today.
     Non-empty means :attr:`capability` is never used for a MEASURED cell: the cell's
     own stored ``observable`` decides which arm ran, and an observable matching no arm
     -- or more than one -- publishes NO promise and fails the docs build.
     """
+    not_observable_here: "dict[str, str]" = dataclass_field(default_factory=dict)
+    """What a ``not-observable`` row says, by profile family (a :data:`FAMILY_BLURB`
+    key), in place of the shared sentence :func:`meaning` composes from :attr:`narrowed`.
+
+    For a family where the surface's promise is not merely unwatchable but has no
+    command behind it at all: the shared sentence says otto refuses nothing there,
+    which would be false. Each sentence is the whole of the row's explanation; the
+    never-drawn remainder still follows it."""
+    unpaged_not_checked: "tuple[str, ...]" = ()
+    """Where the promise is not checked through an entry that has no command page
+    (:func:`unpaged_entry_paragraphs`), in a reader's words: what the hosts the
+    suite reaches cannot show, beside the hosts it does check, which are read from
+    the suite. Each sentence names the reason and, where one is filed, its issue."""
 
 
 #: surface id -> how to say it in plain language. Keyed by the ids
@@ -432,6 +445,57 @@ VOICE: "dict[str, Voice]" = {
             "an application shell needs a session of its own or a named one, which on a "
             "console that serves one client would be a second connection; and the contract "
             "drives `sh -i`, which it asks only of a unix host or a BusyBox device"
+        ),
+    ),
+    "login-frame": Voice(
+        short="login frame hidden",
+        capability=(
+            "log in to a host with `otto host <id> login` and see none of otto's markers on "
+            "your terminal or in the run's `session.log`"
+        ),
+        # The contract notes which login its cell made: a direct one, or one as a
+        # user reached through a login proxy (`--user`), which only some hosts have.
+        branches=(
+            Branch(
+                marker="; logged in directly",
+                where="a host you log in to directly",
+                capability=(
+                    "log in to a host with `otto host <id> login` and see none of otto's "
+                    "markers on your terminal or in the run's `session.log`"
+                ),
+            ),
+            Branch(
+                marker="; logged in through a login proxy",
+                where="a host whose lab entry declares a user reached through a login proxy",
+                capability=(
+                    "log in to a host with `otto host <id> login`, also as a user reached "
+                    "through a login proxy (`--user`), and see none of otto's markers on your "
+                    "terminal or in the run's `session.log`"
+                ),
+            ),
+        ),
+        not_observable_here={
+            # The text otto raises: tests/unit/test_support_matrix.py holds it to
+            # otto.host.embedded_host's own message.
+            "zephyr-": (
+                "**Not available here yet.** otto has no `login` for an embedded board yet; "
+                'the command fails with "Interactive sessions for embedded hosts are not yet '
+                'implemented".'
+            ),
+        },
+        unpaged_not_checked=(
+            (
+                "Not checked on a console served by QEMU's raw telnet bridge, where a login "
+                "currently types stray bytes and drops your first keystroke (issue #2037)."
+            ),
+        ),
+        narrowed=(
+            "the contract declares a host that is neither a unix host (`UNIX`) reached over a "
+            "term a person logs in by (`LOGIN_TERMS`) nor a container (`CONTAINER`) outside "
+            "its own domain; also outside it are a proxied leg whose lab entry declares no "
+            "user reached through a proxy (`proxy_users`), and a console that declares "
+            "`UNESCAPED_IAC`, whose server passes the bridge's window-size frame to the guest "
+            "as typed bytes and loses the first keystroke (issue #2037)"
         ),
     ),
     "exec-failure-in-sequence": Voice(
@@ -1317,13 +1381,16 @@ def _scope(coverage: CellCoverage) -> str:
     return f"on all {_devices(len(coverage.elements))} in this profile"
 
 
-def meaning(surface_id: str, cell: dict, coverage: CellCoverage) -> str:
+def meaning(surface_id: str, cell: dict, coverage: CellCoverage, *, profile_id: str = "") -> str:
     """Compose the "What it means for you" column from the cell's own fields.
 
     ★ THE PROMISE FOLLOWS THE CELL'S OWN OBSERVABLE. Which sentence a measured cell
     gets is :func:`promise_of`'s answer, read from what the run said it watched, and
     not a constant belonging to the column heading. See :class:`Branch` for the defect
     that made this necessary.
+
+    *profile_id* is the cell's column: a ``not-observable`` cell of a family its
+    surface has its own sentence for (:attr:`Voice.not_observable_here`) says that.
     """
     voice = VOICE[surface_id]
     promise = promise_of(surface_id, cell)
@@ -1341,6 +1408,9 @@ def meaning(surface_id: str, cell: dict, coverage: CellCoverage) -> str:
         # also been excluded. A not-observable cell CAN still have undrawn devices --
         # `not_observable` need not exhaust the profile -- and that has to be said.
         never_drawn = remainder[-1:] if coverage.unaccounted else []
+        own = voice.not_observable_here.get(profile_family(profile_id) or "")
+        if own:
+            return own + _tail(never_drawn)
         return (
             f"**Cannot be measured here, and that is not the same as broken.** The "
             f"promise -- that you can {voice.capability} -- has nothing on such a device "
@@ -2311,14 +2381,26 @@ FAMILY_BLURB = {
 }
 
 
+def profile_family(profile_id: str) -> "str | None":
+    """Return the :data:`FAMILY_BLURB` key *profile_id* belongs to, or ``None`` for none."""
+    if profile_id in FAMILY_BLURB:
+        return profile_id
+    return next(
+        (
+            prefix
+            for prefix in FAMILY_BLURB
+            if prefix.endswith("-") and profile_id.startswith(prefix)
+        ),
+        None,
+    )
+
+
 def profile_blurb(profile_id: str) -> "str | None":
     """Describe this userland, or answer ``None`` if the tree grew an undescribed family."""
-    if profile_id in FAMILY_BLURB:
-        return FAMILY_BLURB[profile_id]
-    for prefix, blurb in FAMILY_BLURB.items():
-        if prefix.endswith("-") and profile_id.startswith(prefix):
-            return blurb.format(version=profile_id[len(prefix) :])
-    return None
+    family = profile_family(profile_id)
+    if family is None:
+        return None
+    return FAMILY_BLURB[family].format(version=profile_id[len(family) :])
 
 
 def _grid(matrix: dict) -> "list[str]":
@@ -2424,7 +2506,8 @@ def _profile_section(matrix: dict, profile: dict) -> "list[str]":
             # doctest builder over this page as well as the html one.
             verdict += f" · {_coverage_note(coverage)} · {cell['as_of']}"
         lines.append(
-            f"| {_esc(surface.title)} | {verdict} | {_esc(meaning(surface.id, cell, coverage))} |"
+            f"| {_esc(surface.title)} | {verdict} | "
+            f"{_esc(meaning(surface.id, cell, coverage, profile_id=profile_id))} |"
         )
     lines += ["", "**What each verdict rests on:**", ""]
     for surface in SURFACES:
@@ -2723,10 +2806,30 @@ def collected_cells(
     *,
     applies: "Callable[[ResolvedCell], bool] | None",
 ) -> "list[ResolvedCell]":
-    """Return the cells *contract* is collected on: crossed with its entries, then its domain."""
+    """Return the cells *contract* is collected on: crossed with its entries, then its domain.
+
+    Only from the venue it is collected in (:func:`venue_cells`).
+    """
     from tests.conformance._entry import space_for
 
-    return [cell for cell in space_for(contract, cells) if applies is None or applies(cell)]
+    venue = venue_cells(contract, cells)
+    return [cell for cell in space_for(contract, venue) if applies is None or applies(cell)]
+
+
+def venue_cells(contract: str, cells: "list[ResolvedCell]") -> "list[ResolvedCell]":
+    """Return the cells of *cells* that a venue *contract*'s module is collected in.
+
+    A module the conformance suite collects on the bed alone
+    (``tests/conformance/_venue.py``, ``BED_ONLY_MODULES``) reaches only the
+    kinds of host on the lab's test bed (:data:`HOST_KIND_GLOSS`); every other
+    module reaches every cell.
+    """
+    from tests.conformance._venue import BED_ONLY_MODULES
+
+    module = contract.split("::", maxsplit=1)[0].rsplit("/", maxsplit=1)[-1]
+    if module not in BED_ONLY_MODULES:
+        return list(cells)
+    return [cell for cell in cells if HOST_KIND_GLOSS[cell.kind][1]]
 
 
 def not_checked(
@@ -2759,6 +2862,7 @@ def not_checked_notes(
     """
     from tests.conformance._entry import ENTRY_REASON, project, space_for
 
+    cells = venue_cells(contract, cells)
     declared = entries_declared(contract)
     universe = project(cells)
     reachable = space_for(contract, cells)
@@ -3353,13 +3457,24 @@ def _check_page_mapping() -> None:
 
 
 def _narrowed(rows: "list[ContractRow]") -> "list[tuple[str, Branch]]":
-    """Every ``(surface id, arm)`` whose promise is narrower on some device than its row says."""
+    """Every ``(surface id, arm)`` whose promise is narrower on some device than its row says.
+
+    Only a row checked through some entry with a command page: the section speaks of
+    "a command's page", and an entry with none says its own arms in its paragraph
+    (:func:`unpaged_entry_paragraphs`).
+    """
     return [
         (row.surface_id, branch)
         for row in rows
+        if _paged(row)
         for branch in VOICE[row.surface_id].branches[1:]
         if branch.capability
     ]
+
+
+def _paged(row: "ContractRow") -> bool:
+    """Whether *row* is checked through some entry that has a command page."""
+    return any(entry in ENTRY_VOICE for entry in row.entries)
 
 
 def render_command_contracts(
@@ -3507,7 +3622,13 @@ def _not_checked_example(rows: "list[ContractRow]") -> str:
     An "only on" note is preferred, since it lists where the promise holds.
     """
     order = list(HOST_KIND_VOICE)
-    found = [(r, n) for r in rows for n in r.notes if n.hosts]
+    found = [
+        (r, n)
+        for r in rows
+        if _paged(r)
+        for n in r.notes
+        if n.hosts and (n.entry is None or n.entry in ENTRY_VOICE)
+    ]
     found.sort(key=lambda pair: not pair[1].only)
     if not found:
         return "a promise a command's page marks as not checked somewhere."
@@ -3518,6 +3639,87 @@ def _not_checked_example(rows: "list[ContractRow]") -> str:
     if note.only:
         return f"`{row.surface_id}` is checked{through} only on {where}."
     return f"`{row.surface_id}` is not checked{through} on {where}."
+
+
+#: The entries a contract may declare that have no command page, as the overview
+#: names them: a heading, and why the entry has no page.
+#: :func:`unpaged_entry_paragraphs` raises on such an entry with no line here.
+UNPAGED_ENTRY_VOICE = {
+    "login": (
+        "Login",
+        (
+            "`otto host <id> login` hands your terminal to the host's shell and runs no "
+            "command of otto's, so it has no page of its own"
+        ),
+    ),
+}
+
+
+def _hosts_by_terms(pairs: "set[tuple[str, str]]") -> str:
+    """Name ``(kind, term)`` *pairs* for a reader, kinds sharing their terms named together.
+
+    "a GNU/Linux machine and a BusyBox device over `ssh` and `telnet`, and on a
+    GNU/Linux machine over `console`": the widest group first.
+    """
+    order = list(HOST_KIND_VOICE)
+    kinds_by_term: "dict[str, set[str]]" = {}
+    for kind, term in pairs:
+        kinds_by_term.setdefault(term, set()).add(kind)
+    groups: "dict[tuple[str, ...], list[str]]" = {}
+    for term in sorted(kinds_by_term):
+        kinds = tuple(sorted(kinds_by_term[term], key=order.index))
+        groups.setdefault(kinds, []).append(term)
+    ranked = sorted(groups.items(), key=lambda group: (-len(group[0]), order.index(group[0][0])))
+    return ", and on ".join(
+        f"{_join([HOST_KIND_VOICE[kind] for kind in kinds])} over {_join(_code(terms))}"
+        for kinds, terms in ranked
+    )
+
+
+def unpaged_entry_paragraphs(rows: "list[ContractRow]", cells: "list[ResolvedCell]") -> "list[str]":
+    """Return the overview's lines for each declared entry that has no command page.
+
+    Per such entry, a heading (:data:`UNPAGED_ENTRY_VOICE`) and one paragraph per
+    promise checked through it: the promise, where it is checked through a direct
+    login and through a proxied one (read from the cells the contract is collected
+    on, :func:`collected_cells`), and where it is not (:attr:`Voice.unpaged_not_checked`).
+    """
+    from tests.conformance._entry import PROXIED
+
+    by_entry: "dict[str, list[ContractRow]]" = {}
+    for row in rows:
+        for entry in row.entries:
+            if entry not in ENTRY_VOICE:
+                by_entry.setdefault(entry, []).append(row)
+    missing = sorted(entry for entry in by_entry if entry not in UNPAGED_ENTRY_VOICE)
+    if missing:
+        raise ValueError(
+            f"entries with no command page and no line in UNPAGED_ENTRY_VOICE: {missing}"
+        )
+    lines: "list[str]" = []
+    for entry, own in by_entry.items():
+        heading, why = UNPAGED_ENTRY_VOICE[entry]
+        lines += [f"### {heading}", "", f"{_capitalise(why)}."]
+        for row in own:
+            collected = [
+                cell
+                for cell in collected_cells(row.contract, cells, applies=_domain_of(row.contract))
+                if cell.entry == entry
+            ]
+            direct = {(cell.kind, cell.cell.term) for cell in collected if cell.leg != PROXIED}
+            proxied = {(cell.kind, cell.cell.term) for cell in collected if cell.leg == PROXIED}
+            sentences = [f"`{row.surface_id}`: you can {row.capability}."]
+            if direct:
+                sentences.append(f"Checked on {_hosts_by_terms(direct)}.")
+            if proxied:
+                sentences.append(
+                    "A login as another user through a login proxy (`--user`) is checked "
+                    f"only on hosts that declare such a user: {_hosts_by_terms(proxied)}."
+                )
+            sentences += list(VOICE[row.surface_id].unpaged_not_checked)
+            lines += ["", " ".join(sentences)]
+        lines.append("")
+    return lines
 
 
 def render_contracts_overview(
@@ -3606,6 +3808,7 @@ def render_contracts_overview(
         *COMMAND_PAGES,
         "```",
         "",
+        *unpaged_entry_paragraphs(rows, cells),
         "(command-contracts-checked)=",
         "",
         "## How otto checks a contract",

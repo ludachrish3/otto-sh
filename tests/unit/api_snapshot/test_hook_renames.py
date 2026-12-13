@@ -99,8 +99,10 @@ TEXT_EXCEPTIONS = {
     # declare fictional underscore members to prove the checks fire.
     "tests/unit/scripts/test_api_teaching.py": {"_login", "_run_put"},
     "tests/unit/scripts/test_api_dump_child.py": {"_login", "_run_put"},
-    # The interactive e2e's ``<timestamp>_login`` output-directory suffix.
+    # The ``<timestamp>_login`` output-directory suffix: the interactive e2e, and
+    # the e2e helper that finds a login's run dirs by it.
     "tests/e2e/host/test_interact_e2e.py": {"_login"},
+    "tests/e2e/_otto_subprocess.py": {"_login"},
     # A tuple-unpacking loop variable over survey seams.
     "tests/unit/host/survey/test_engine.py": {"_login"},
 }

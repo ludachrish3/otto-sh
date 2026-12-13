@@ -39,9 +39,17 @@ from collections.abc import Callable
 
 import pytest
 
+from otto.host.errors import UnsupportedOptionError
 from otto.host.host import BaseHost, exec_own, run_own
 from otto.result import CommandResult
-from tests.conformance._entry import EXEC, has_terminal, issue, offers_no_terminal, opened
+from tests.conformance._entry import (
+    EXEC,
+    has_terminal,
+    issue,
+    offers_no_terminal,
+    opened,
+    refused_terminal,
+)
 from tests.conformance._frame_stimuli import (
     assert_a_spliced_marker_is_refused,
     assert_never_minted,
@@ -50,12 +58,16 @@ from tests.conformance._frame_stimuli import (
     minted_marker_case,
     shape_cases,
 )
-from tests.conformance._framing import clean, ids_since, mint_mark
+from tests.conformance._framing import clean, ids_since
+from tests.conformance._mints import mint_mark
 from tests.conformance._output_cases import mismatches
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
+
+# The bed's container cells are drawn here too (tests/conformance/_container_cells.py).
+CONTAINER_CELLS = True
 
 
 def terminal_modes(resolved: ResolvedCell) -> "list[bool | None]":
@@ -113,6 +125,11 @@ async def test_output_of_every_shape_keeps_the_frame_hidden(
     the commands it writes itself (a transfer's, a probe's), and they type
     the command inside the frame's own-command wrapper, a frame no user call
     reaches.
+
+    On a container cell, whose ``exec`` has no terminal and whose ``run`` has
+    only one, the other value of ``terminal`` on the cell's entry
+    (:func:`~tests.conformance._entry.refused_terminal`) must raise the
+    declared refusal; the item's frame verdict judges that it leaked nothing.
     """
     label = cell_label(resolved_cell)
     mark = mint_mark()
@@ -127,17 +144,22 @@ async def test_output_of_every_shape_keeps_the_frame_hidden(
             assert not wrong, f"{label}: with {_mode(terminal)}: {wrong}"
         one_line = by_shape["one line"]
         own = await own_call(host, resolved_cell, one_line.command)
+        refused = refused_terminal(resolved_cell)
+        if refused is not None:
+            with pytest.raises(UnsupportedOptionError):
+                await issue(host, resolved_cell, one_line.command, terminal=refused)
     assert mismatches([own], [one_line]) == [], (
         f"{label}: otto's own dispatcher for {resolved_cell.entry} returned "
         f"{own.output!r} ({own.retcode}) for `{one_line.command}`"
     )
     assert_never_minted(resolved_cell, mark)
     modes = ", ".join(_mode(terminal) for terminal in terminal_modes(resolved_cell))
+    refusal = "" if refused is None else f", and {_mode(refused)} refused"
     note_observable(
         f"the exact value of the first output case of each shape ({', '.join(by_shape)}) "
         f"and a lookalike marker under {modes}, and of the one-line case through otto's own "
-        f"dispatcher: none of otto's frame in a value or in the console, console.log or "
-        f"verbose.log"
+        f"dispatcher{refusal}: none of otto's frame in a value or in the console, console.log "
+        f"or verbose.log"
     )
 
 

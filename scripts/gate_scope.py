@@ -612,6 +612,15 @@ SPECIAL_TREES = [
         ["make conformance-bed"],
         ["make conformance-bed"],
     ),
+    # The login contract is collected in the bed venue only (`BED_ONLY_MODULES` in
+    # tests/conformance/_venue.py, which a unit test holds this row to): the bed lane is
+    # its only lane. Its helpers keep the tree's row below, whose tip runs the bed lane;
+    # `_container_cells.py` is imported by the conftest, so every venue reads it.
+    (
+        "tests/conformance/test_frame_login_contract.py",
+        ["make conformance-bed"],
+        ["make conformance-bed"],
+    ),
     ("tests/conformance/*", ["make conformance"], ["make conformance-bed"]),
     ("tests/busybox/*", ["make busybox"], ["make busybox"]),
     # The #386 bed proof (`release_proof`): its own lane, run when the file itself changes

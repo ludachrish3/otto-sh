@@ -43,6 +43,7 @@ from otto.host.login_proxy import (
     run_proxy,
 )
 from otto.host.secret_wire import reveal_bytes
+from otto.logger.formatters import display_text
 from otto.logger.mode import LogMode
 from tests._fixtures.fake_shell import probe_marker, replay
 
@@ -114,6 +115,22 @@ class TestLineBuffer:
         buf.flush()
         buf.flush()
         assert out == []
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason="#2046: a private-mode escape (ESC [ ? 2004 h/l) takes the text after it",
+    )
+    def test_a_private_mode_escape_keeps_the_text_after_it(self):
+        # Bash with bracketed paste on: ``ESC [ ? 2004 h`` before each prompt,
+        # ``ESC [ ? 2004 l`` and a carriage return before each command's output.
+        out: list[str] = []
+        buf = _LineBuffer(out.append)
+        buf.feed(b"\x1b[?2004hvagrant@test2:~$ printf '%s\\n' tok\r\n\x1b[?2004l\rtok\r\n")
+        assert [display_text(line) for line in out] == [
+            "vagrant@test2:~$ printf '%s\\n' tok",
+            "tok",
+        ]
 
 
 # ---------------------------------------------------------------------------

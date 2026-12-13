@@ -34,10 +34,10 @@ from tests.conformance._framing import (
     assert_single_line_answer,
     clean_each,
     ids_since,
-    mint_mark,
     polluted,
     refusal_of,
 )
+from tests.conformance._mints import mint_mark
 from tests.conformance._resolved import ResolvedCell
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]

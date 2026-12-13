@@ -36,7 +36,14 @@ from tests._fixtures.app_shells import InteractiveSh
 from tests._fixtures.labdata import make_host
 
 from ._cli import _PROJECT1_USE_CASE, _run_otto
-from ._containers import container_host, on_parent
+from ._containers import (
+    cleaned_up_by,
+    container_host,
+    on_docker_host,
+    on_parent,
+    remove_each,
+    start_container,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("docker_e2e")]
 
@@ -52,9 +59,8 @@ _CALL_TIMEOUT = 20.0
 _PROMPT_TIMEOUT = 15.0
 
 
-def _setup_script(name: str, *, user: str | None) -> str:
-    """The test3 shell line that starts container *name* and arms its traps."""
-    as_user = f" --user {user}" if user else ""
+def _arm_script(name: str) -> str:
+    """The test3 shell line that arms the traps in the running container *name*."""
     inner = (
         "adduser -D -u 1000 app 2>/dev/null; "
         "echo app:secret | chpasswd; echo root:rootpw | chpasswd; "
@@ -64,11 +70,7 @@ def _setup_script(name: str, *, user: str | None) -> str:
         "chmod 755 /usr/local/bin/sudo /bin/su"
     )
     inner = inner.replace("'", "'\\''")
-    return (
-        f"docker rm -f {name} >/dev/null 2>&1; "
-        f"docker run -d --name {name}{as_user} {_IMAGE} sleep 900 >/dev/null && "
-        f"docker exec -u root {name} sh -c '{inner}' && echo armed"
-    )
+    return f"docker exec -u root {name} sh -c '{inner}' && echo armed"
 
 
 @dataclass(frozen=True)
@@ -82,14 +84,27 @@ def containers() -> Iterator[_Containers]:
     """Lease test3 and start the ``root`` and ``app`` containers; remove them afterwards."""
     tag = uuid.uuid4().hex[:8]
     found = _Containers(root=f"otto-ident-e2e-root-{tag}", app=f"otto-ident-e2e-app-{tag}")
-    with docker_host_lease():
-        try:
-            for name, user in ((found.root, None), (found.app, "1000:1000")):
-                out = asyncio.run(on_parent(_setup_script(name, user=user)))
-                assert "armed" in out, f"could not start {name} on {DOCKER_HOST}:\n{out}"
-            yield found
-        finally:
-            asyncio.run(on_parent(f"docker rm -f {found.root} {found.app} >/dev/null 2>&1; true"))
+
+    async def remove_both(parent) -> None:
+        failed = await remove_each(parent, [found.root, found.app])
+        if failed:
+            raise RuntimeError(f"could not remove {failed} on {parent.id}")
+
+    def remove() -> None:
+        asyncio.run(on_docker_host(remove_both))
+
+    with docker_host_lease(), cleaned_up_by(remove):
+        for name, user in ((found.root, None), (found.app, "1000:1000")):
+            asyncio.run(
+                on_docker_host(
+                    lambda parent, name=name, user=user: start_container(
+                        parent, _IMAGE, name, user=user
+                    )
+                )
+            )
+            out = asyncio.run(on_parent(_arm_script(name)))
+            assert "armed" in out, f"could not arm {name} on {DOCKER_HOST}:\n{out}"
+        yield found
 
 
 async def _trapped(parent, container: str) -> str:

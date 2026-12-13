@@ -39,12 +39,12 @@ import re
 from pathlib import Path
 
 from otto.docker.compose import use_case_project
-from tests._fixtures.docker_reap import ORPHAN_FRAGMENTS
+from tests._fixtures.docker_reap import ORPHAN_FRAGMENTS, REAP_FIXTURE
 from tests._fixtures.paths import TESTS_ROOT
 
 _INTEGRATION = TESTS_ROOT / "integration"
 _CONFTEST = _INTEGRATION / "conftest.py"
-_FIXTURE = "reap_orphan_docker_stacks"
+_FIXTURE = REAP_FIXTURE
 _GROUP = "docker_e2e"
 
 # The modules that mint a disposable compose-project suffix, and the shape

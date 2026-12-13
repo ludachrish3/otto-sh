@@ -1735,10 +1735,11 @@ def test_the_hostless_catchall_collects_the_conformance_tree_and_deselects_it():
 
 
 def _selection_of(line: str) -> str:
-    """The ``entries=...`` word of a per-selection draw line, with its ``legs=...`` word if any."""
+    """The selection words of a per-selection draw line: ``entries=...``, then any ``legs=...``
+    and ``+containers``, which are each part of what the draw is memoised on."""
     words = line.split(" entries=", 1)[1].split()
-    legs = [word for word in words[1:2] if word.startswith("legs=")]
-    return " ".join([words[0], *legs])
+    rest = [word for word in words[1:3] if word.startswith("legs=") or word == "+containers"]
+    return " ".join([words[0], *rest])
 
 
 def _session_draws(output: str) -> "list[str]":

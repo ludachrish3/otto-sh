@@ -51,7 +51,6 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from otto.host.command_frame import SessionMarkers, build_command_frame
-from otto.host.shell_liveness import SESSION_ID_LEN
 from otto.testing import EXACT_OUTPUT_CASES, OutputCase
 from tests._fixtures import witness_shell
 from tests._fixtures.labdata import register_custom_hosts
@@ -60,6 +59,7 @@ from tests._fixtures.shell_transcripts import (
     recordings,
     zephyr_recorded_output,
 )
+from tests.conformance._mints import SIZING_ID
 
 #: The sentinel prefix every otto command frame builds its markers from
 #: (``otto.host.command_frame``: ``__OTTO_<session-id>_BEGIN__`` and friends).
@@ -69,10 +69,6 @@ from tests._fixtures.shell_transcripts import (
 #: ``TestMultilineOutputClean`` checks against these very guests.
 OTTO_SENTINEL_PREFIX = "__OTTO_"
 
-#: The id the product builds a frame from only to measure its length
-#: (``otto.host.session``); no command is ever framed with it, and the framing
-#: check never counts it (``tests/conformance/_framing.py``).
-SIZING_ID = "0" * SESSION_ID_LEN
 
 #: A command word no frame holds, rendered by :func:`frame_read_back`.
 _PROBE_COMMAND = "otto_conformance_status_probe"
