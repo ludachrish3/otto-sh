@@ -18,6 +18,7 @@ from _pytest.mark.expression import Expression
 from scripts import check_breaking_marks
 from scripts import gate_scope as gs
 from scripts import gate_tip as gt
+from tests._fixtures.cache_key import snapshot
 from tests._fixtures.gitrepo import git_env
 from tests._fixtures.make_recipes import makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -1080,14 +1081,14 @@ class _Tree:
     """Everything one classification of a tracked test module, changed alone, depends on.
 
     The tracked paths, every tracked test module's text (the only files such a
-    classification reads: :func:`_alone_in` refuses any other), and the identity of each
-    of gate_scope's module globals, so a test that patches a row gets a classification of
+    classification reads: :func:`_alone_in` refuses any other), and a snapshot of
+    gate_scope's routing tables and functions, so a test that patches a row gets a classification of
     its own rather than the unpatched one.
     """
 
     head: "frozenset[str]"
     texts: "tuple[tuple[str, str], ...]"
-    rows: "tuple[tuple[str, int], ...]"
+    rows: "tuple[tuple[str, object], ...]"
 
 
 def _live_tree() -> _Tree:
@@ -1096,7 +1097,7 @@ def _live_tree() -> _Tree:
     return _Tree(
         head,
         tuple((p, (CHECKOUT_ROOT / p).read_text(encoding="utf-8")) for p in modules),
-        tuple(sorted((name, id(value)) for name, value in vars(gs).items())),
+        tuple((k, snapshot(v)) for k, v in vars(gs).items() if not k.startswith("__")),
     )
 
 
@@ -1156,12 +1157,25 @@ _SAMPLED_TREES = ("tests/busybox/", "tests/conformance/", "tests/e2e/chaos/", "t
 """Trees a special row routes, sampled by name as well as by spread."""
 
 
-def test_the_shared_classification_is_keyed_on_what_it_reads(monkeypatch):
+@pytest.mark.parametrize("mutation", ["nested", "replacement"])
+def test_the_shared_classification_is_keyed_on_what_it_reads(monkeypatch, mutation):
     """A patched gate_scope row is another key, and the reader refuses a path the key does
     not hold rather than reading it from disk behind the key's back."""
+    # Keep this control small, but run the real quick-routing guard cold and warm.
+    path = next(p for p in _tracked("tests/busybox") if gs._is_test_module(p))
+    monkeypatch.setitem(globals(), "_head_paths", lambda: {path})
+    monkeypatch.setattr(gs, "SPECIAL_TREES", copy.deepcopy(gs.SPECIAL_TREES))
+    # Simulate address reuse deterministically, independent of the allocator.
+    monkeypatch.setitem(globals(), "id", lambda value: 1)
     tree = _live_tree()
     assert _live_tree() == tree
-    monkeypatch.setattr(gs, "SPECIAL_TREES", list(gs.SPECIAL_TREES))
+    test_no_special_tree_is_ever_handed_to_quick()
+    if mutation == "replacement":
+        monkeypatch.setattr(gs, "SPECIAL_TREES", copy.deepcopy(gs.SPECIAL_TREES))
+    row = next(x for x in gs.SPECIAL_TREES if x[0] == "tests/busybox/*")
+    row[1][:] = ['make quick PATHS="tests/busybox"']
+    with pytest.raises(AssertionError, match="make quick"):
+        test_no_special_tree_is_ever_handed_to_quick()
     assert _live_tree() != tree
 
     module = "tests/unit/test_a.py"
