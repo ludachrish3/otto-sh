@@ -1910,6 +1910,21 @@ def _collection_candidates(participation: "Participation") -> "list[Project]":
     return [p for p in participation.kept if _has_tests(p)]
 
 
+def _under(path: Path, test_dir: Path, real_dir: Path, real_test_dir: Path) -> Path | None:
+    """Return absolute file *path* relative to *test_dir*, or ``None`` when it is not in it.
+
+    As written first: a file in a symlinked directory under *test_dir* is
+    where pytest's walk reaches it. Otherwise by real directories
+    (*real_dir* is *path*'s directory resolved, *real_test_dir* the test
+    directory's), the file's own name kept, so a link stays the link.
+    """
+    if path.is_relative_to(test_dir.absolute()):
+        return path.relative_to(test_dir.absolute())
+    if real_dir.is_relative_to(real_test_dir):
+        return real_dir.relative_to(real_test_dir) / path.name
+    return None
+
+
 def _node_ids(
     names: list[str], projects: "list[Project]", not_searched: Sequence[str]
 ) -> tuple[list[str], dict[str, int]]:
@@ -1920,9 +1935,10 @@ def _node_ids(
     by :func:`run_tests` and :func:`selected_tests`. A relative file is read
     from the current directory. The file goes into the form a session reaches
     it in: the test directory as the project lists it, joined with the path
-    under it. Its project is the first of *projects* (the projects the run
-    searches, in order) with a test directory holding it; the returned map
-    gives its position.
+    under it (:func:`_under`; a symlinked file keeps the link's name, as
+    pytest's walk of the directory reaches it). Its project is the first of
+    *projects* (the projects the run searches, in order) with a test
+    directory holding it; the returned map gives its position.
 
     Raises:
         otto.suite.selection.UnknownSelectionError: a node id's file is not
@@ -1940,17 +1956,20 @@ def _node_ids(
         if head is None:
             words.append(word)
             continue
-        path = Path(head).resolve()
+        # The file keeps its own name (a symlink is reached by the link's
+        # name, as pytest reaches it); only its directory is resolved.
+        path = Path(os.path.abspath(head))  # noqa: PTH100 — lexical: resolve() follows the link
         if not path.is_file():
             what = "is a directory, not a test file" if path.is_dir() else "is not there"
             raise UnknownSelectionError(f"{head!r} {what}")
         if test_dirs is None:
             test_dirs = [(i, d, d.resolve()) for i, p in enumerate(projects) for d in p.tests]
+        real_dir = path.parent.resolve()
         place = next(
             (
-                (i, d / path.relative_to(real))
+                (i, d / under)
                 for i, d, real in test_dirs
-                if path.is_relative_to(real)
+                if (under := _under(path, d, real_dir, real)) is not None
             ),
             None,
         )
