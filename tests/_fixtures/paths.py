@@ -21,6 +21,8 @@ from pathlib import Path
 # tests/  (this file lives at tests/_fixtures/paths.py)
 TESTS_ROOT = Path(__file__).resolve().parents[1]
 CHECKOUT_ROOT = TESTS_ROOT.parent
+OTTO_BIN = Path(sys.executable).parent / "otto"
+"""The ``otto`` console script of the interpreter running the tests."""
 _TESTS_ROOT = TESTS_ROOT
 CUSTOM_HOSTS_DIR = _TESTS_ROOT / "custom_hosts"
 """The shared ``custom_hosts`` package: the frame and the login proxy the bed lab names."""

@@ -31,7 +31,8 @@ import pytest
 from otto.host.embedded_host import EmbeddedHost
 from otto.host.factory import create_host_from_dict
 from otto.utils import Status
-from tests.conformance._framing import framing_leak, watch_mints
+from tests.conformance._framing import framing_leak
+from tests.conformance._mints import watch_mints
 from tests.conftest import (
     _ZEPHYR_BACKEND_NE as _BACKEND_NE,
 )

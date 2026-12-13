@@ -470,10 +470,11 @@
           "type": "string",
           "enum": [
             "run",
-            "exec"
+            "exec",
+            "login"
           ],
           "title": "Entry",
-          "description": "How the command was issued (`tests/conformance/_entry.py`). Present exactly when the row's contract declares `@pytest.mark.entries(...)`; an entry-less contract's cell carries none. `tests/_fixtures/support_matrix.py` checks it agrees with the label's fourth field."
+          "description": "How the command was issued, or `login` for a person's interactive login (`tests/conformance/_entry.py`). Present exactly when the row's contract declares `@pytest.mark.entries(...)`; an entry-less contract's cell carries none. `tests/_fixtures/support_matrix.py` checks it agrees with the label's fourth field."
         },
         "positive_control": {
           "$ref": "#/$defs/NodeId",

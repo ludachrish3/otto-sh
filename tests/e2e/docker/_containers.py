@@ -1,47 +1,144 @@
-"""Throwaway containers on the bed's docker parent, and otto hosts of them.
+"""Throwaway containers on the bed's docker parents, and otto hosts of them.
 
 Shared by the docker e2e files that start a plain ``docker run`` container on
 test3 and drive it through :class:`~otto.host.docker_host.DockerContainerHost`,
-with no compose project: one way to run a line on the parent, one way to
-start and remove such a container, one way to build the container's host, and
-one way to drive it.
+with no compose project, and by the conformance suite's container cells
+(``tests/conformance/_container_cells.py``): one way to run a line on the
+parent, one way to start and remove such a container, one way to build the
+container's host, and one way to drive it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from typing import TypeVar
 
 from otto.host.docker_host import DockerContainerHost
+from otto.host.host import BaseHost
 from otto.logger.mode import LogMode
 from tests._fixtures._host_pool import DOCKER_HOST, docker_host_lease
 from tests._fixtures.labdata import make_host
 
 _T = TypeVar("_T")
 
+_LOG = logging.getLogger(__name__)
+
+_DOCKER_TIMEOUT_S = 120
+"""How long one ``docker`` command on the parent may take: a runaway bound, read by no assertion."""
+
+_ABSENT = "No such container"
+"""What docker says when asked to remove a container that does not exist."""
+
+
+async def on_docker_host(body: Callable[[BaseHost], Awaitable[_T]]) -> _T:
+    """Run *body(parent)* on a fresh host of the docker parent (test3); close it after."""
+    parent = make_host(DOCKER_HOST)
+    try:
+        return await body(parent)
+    finally:
+        await parent.close()
+
 
 async def on_parent(cmd: str) -> str:
     """Run *cmd* on the docker parent (test3) through a host of its own; return its output."""
-    parent = make_host(DOCKER_HOST)
-    try:
-        result = await parent.exec(cmd, timeout=120)
-    finally:
-        await parent.close()
-    return result.output
+
+    async def run(parent: BaseHost) -> str:
+        return (await parent.exec(cmd, timeout=_DOCKER_TIMEOUT_S)).output
+
+    return await on_docker_host(run)
 
 
-def container_host(parent, container: str, **kwargs) -> DockerContainerHost:
-    """The otto host of the container named *container* on *parent*, logging quietly."""
+async def start_container(
+    parent: BaseHost,
+    image: str,
+    name: str,
+    *,
+    sleep_s: int = 900,
+    user: "str | None" = None,
+) -> str:
+    """Start a container of *image* named *name* on *parent*, running ``sleep``; return its id.
+
+    *image* must already be on *parent* (the bed's warm-up pulls it; the
+    guests have no internet). *sleep_s* is how long the container lives if
+    nothing removes it. *user*, when given, is ``docker run --user``'s value
+    (``"1000:1000"``); otherwise the image's default user runs it.
+
+    Raises:
+        RuntimeError: ``docker run`` did not succeed; its output is in the message.
+    """
+    as_user = f" --user {user}" if user else ""
+    result = await parent.exec(
+        f"docker run -d --name {name}{as_user} {image} sleep {sleep_s}", timeout=_DOCKER_TIMEOUT_S
+    )
+    # The id is the last line docker prints; a warning may come before it.
+    lines = [line for line in result.output.splitlines() if line.strip()]
+    if not result.status.is_ok or not lines:
+        raise RuntimeError(f"could not start {name} from {image} on {parent.id}:\n{result.output}")
+    return lines[-1].strip()
+
+
+async def remove_container(parent: BaseHost, name: str) -> None:
+    """Remove the container *name* (or id) on *parent*, running or not.
+
+    A container that is not there counts as removed: a start can fail before
+    docker created anything, and the removal after it still runs. Newer docker
+    answers ``rm -f`` of an absent name with success; older docker fails it
+    with :data:`_ABSENT` in its output, which is taken as the same answer.
+
+    Raises:
+        RuntimeError: ``docker rm -f`` did not succeed; its output is in the message.
+    """
+    result = await parent.exec(f"docker rm -f {name}", timeout=_DOCKER_TIMEOUT_S)
+    if not result.status.is_ok and _ABSENT not in result.output:
+        raise RuntimeError(f"could not remove {name} on {parent.id}:\n{result.output}")
+
+
+async def remove_each(parent: BaseHost, names: "list[str]") -> "dict[str, str]":
+    """Remove each of *names* on *parent*, each tried whatever another's removal did.
+
+    A name no container carries counts as removed (:func:`remove_container`).
+    Returns the names whose removal failed, each with its failure.
+    """
+    failed: "dict[str, str]" = {}
+    for name in names:
+        # One try per name, inside the loop on purpose: every name is tried.
+        try:
+            await remove_container(parent, name)
+        except Exception as exc:  # noqa: BLE001, PERF203 -- try every name; all are returned
+            failed[name] = repr(exc)
+    return failed
+
+
+async def container_names(parent: BaseHost, prefix: str) -> "list[str]":
+    """The names of every container on *parent*, running or not, that start with *prefix*.
+
+    docker's ``name`` filter matches anywhere in the name, so it only narrows
+    the listing; the prefix is checked here.
+    """
+    result = await parent.exec(
+        f"docker ps -a --filter 'name={prefix}' --format '{{{{.Names}}}}'",
+        timeout=_DOCKER_TIMEOUT_S,
+    )
+    if not result.status.is_ok:
+        raise RuntimeError(f"could not list containers on {parent.id}:\n{result.output}")
+    return [line.strip() for line in result.output.splitlines() if line.strip().startswith(prefix)]
+
+
+def container_host(
+    parent, container: str, *, log: LogMode = LogMode.QUIET, **kwargs
+) -> DockerContainerHost:
+    """The otto host of the container named *container* on *parent*, logging at *log*."""
     return DockerContainerHost(
         parent=parent,
         container_id=container,
         project="project1",
         service="api",
         compose_project="otto-ident-e2e",
-        log=LogMode.QUIET,
+        log=log,
         **kwargs,
     )
 
@@ -54,15 +151,32 @@ def throwaway_container(prefix: str, image: str) -> Iterator[str]:
     warm-up pulls it; test3 has no internet).
     """
     name = f"{prefix}{uuid.uuid4().hex[:8]}"
-    with docker_host_lease():
+
+    def remove() -> None:
+        asyncio.run(on_docker_host(lambda parent: remove_container(parent, name)))
+
+    with docker_host_lease(), cleaned_up_by(remove):
+        asyncio.run(on_docker_host(lambda parent: start_container(parent, image, name)))
+        yield name
+
+
+@contextmanager
+def cleaned_up_by(remove: Callable[[], None]) -> Iterator[None]:
+    """Run *remove* after the block, keeping the block's own failure the one raised.
+
+    When the block raised, *remove* still runs; if it fails too, its failure is
+    logged and the block's is raised. When the block did not raise, a failing
+    *remove* raises.
+    """
+    try:
+        yield
+    except BaseException:
         try:
-            out = asyncio.run(
-                on_parent(f"docker run -d --name {name} {image} sleep 900 >/dev/null && echo up")
-            )
-            assert "up" in out, f"could not start {name} from {image} on {DOCKER_HOST}:\n{out}"
-            yield name
-        finally:
-            asyncio.run(on_parent(f"docker rm -f {name} >/dev/null 2>&1; true"))
+            remove()
+        except Exception:  # noqa: BLE001 - any cleanup failure is logged; the body's is raised
+            _LOG.exception("cleanup failed after an earlier error, which is the one raised")
+        raise
+    remove()
 
 
 async def on_container(container: str, body: Callable[[DockerContainerHost], Awaitable[_T]]) -> _T:

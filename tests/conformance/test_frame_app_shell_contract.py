@@ -53,7 +53,8 @@ from tests.conformance._frame_stimuli import (
     minted_marker_case,
     shape_cases,
 )
-from tests.conformance._framing import clean, ids_since, mint_mark
+from tests.conformance._framing import clean, ids_since
+from tests.conformance._mints import mint_mark
 from tests.conformance._options import fresh_token
 from tests.conformance._output_cases import mismatches
 from tests.conformance._resolved import ResolvedCell

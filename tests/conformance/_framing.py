@@ -24,23 +24,21 @@ pluggable BACKEND INTERFACES conform. This tree is about HOST CONTRACTS.
 """
 
 import dataclasses
-import functools
 import re
 from collections.abc import Iterable, Sequence
-from typing import Any, TypeVar
+from typing import TypeVar
+
+from rich.text import Text
 
 from otto.host._pty_relay import PID_MARK
 from otto.host.command_frame import SessionMarkers
 from otto.host.host import BaseHost
 from otto.result import CommandResult, NotRunResult, Results, ShellResult
 from tests._fixtures.profiles import Cell
+from tests.conformance._mints import ids_since, watching
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
-from tests.conformance._vocabulary import OTTO_SENTINEL_PREFIX, SIZING_ID, Vocabulary
-
-#: Every id ``SessionMarkers.for_session`` was called with in this process, in
-#: call order. A mark is an index into it.
-_MINTED: "list[str]" = []
+from tests.conformance._vocabulary import OTTO_SENTINEL_PREFIX, Vocabulary
 
 #: The mark the current test item began at, or None outside an item; set by
 #: :func:`set_item_mark`.
@@ -57,9 +55,23 @@ FIXED_TOKENS: "tuple[str, ...]" = (PID_MARK.strip(),)
 #: its siblings), kept until :func:`take_value_findings` reads them.
 _VALUE_FINDINGS: "list[Finding]" = []
 
-#: The markers the current item's control declared it injects
-#: (:func:`declare_injection`), kept until :func:`take_injections` reads them.
-_INJECTED: "set[str]" = set()
+#: Where a child process of the current item (an ``otto`` run on a pty) was
+#: found to carry the frame (:func:`add_child_findings`), kept until
+#: :func:`take_child_findings` reads them.
+_CHILD_FINDINGS: "list[Finding]" = []
+
+#: The two files otto's sinks write, as the sink findings name them.
+SINK_FILES: "tuple[str, ...]" = ("console.log", "verbose.log")
+
+#: The places a person reads in this process: the console stream and the two
+#: files. A control's own marker must reach each of them unless it declares
+#: other places (:func:`declare_injection`).
+PERSON_PLACES: "tuple[str, ...]" = ("console", *SINK_FILES)
+
+#: The markers the current item's control declared it injects, each with the
+#: places it must be found in (:func:`declare_injection`), kept until
+#: :func:`take_injections` reads them.
+_INJECTED: "dict[str, tuple[str, ...]]" = {}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -68,7 +80,8 @@ class Finding:
 
     place: str
     """Where: ``console``, ``console.log``, ``verbose.log``, ``record <logger> <level>``,
-    ``output record <logger> <level>``, or ``value`` for a command's value."""
+    ``output record <logger> <level>``, ``value`` for a command's value, or, for a
+    child ``login``, ``terminal`` and ``session.log``."""
 
     marker: "str | None"
     """The marker found (``__OTTO_<id>_`` or a :data:`FIXED_TOKENS` entry), or None for
@@ -90,53 +103,15 @@ _CONTEXT = 20
 _INTEGER_LINE = re.compile(r"-?\d+")
 
 
-def watch_mints() -> None:
-    """Record every id the product mints markers from, leaving what it returns untouched.
-
-    Idempotent, so a second call does not record each mint twice. The wrap
-    replaces the classmethod on the class, which every production path
-    reaches it through.
-    """
-    if watching():
-        return
-    product = SessionMarkers.__dict__["for_session"].__func__
-
-    @functools.wraps(product)
-    def for_session(cls: Any, *, session_id: str) -> SessionMarkers:
-        _MINTED.append(session_id)
-        return product(cls, session_id=session_id)
-
-    for_session._framing_watch = True  # type: ignore[attr-defined]
-    SessionMarkers.for_session = classmethod(for_session)  # type: ignore[method-assign,assignment]
-
-
-def watching() -> bool:
-    """Whether :func:`watch_mints` is installed in this process."""
-    return getattr(SessionMarkers.__dict__["for_session"].__func__, "_framing_watch", False)
-
-
-def mint_mark() -> int:
-    """A mark of how many ids were minted so far, for :func:`ids_since`."""
-    return len(_MINTED)
-
-
-def ids_since(mark: int) -> "frozenset[str]":
-    """The ids minted after *mark*, without the sizing id."""
-    return frozenset(_MINTED[mark:]) - {SIZING_ID}
-
-
-def ids_before(mark: int) -> "frozenset[str]":
-    """The ids minted before *mark* and not again after it, without the sizing id."""
-    return frozenset(_MINTED[:mark]) - ids_since(mark) - {SIZING_ID}
-
-
 def set_item_mark(mark: "int | None") -> None:
     """Set the mark the current test item began at; None when no item is running.
 
-    Either way the item state (value findings, declared injections) starts empty.
+    Either way the item state (value findings, child findings, declared
+    injections) starts empty.
     """
     _ITEM_MARK[0] = mark
     _VALUE_FINDINGS.clear()
+    _CHILD_FINDINGS.clear()
     _INJECTED.clear()
 
 
@@ -147,20 +122,63 @@ def take_value_findings() -> "list[Finding]":
     return found
 
 
-def declare_injection(markers: SessionMarkers) -> None:
+def add_child_findings(findings: "Iterable[Finding]") -> None:
+    """Keep what a child process of the current item was found to carry, for its frame verdict.
+
+    The child's ids are not this process's, so it is judged where it ran and
+    only its findings arrive here, while an item runs (:func:`set_item_mark`).
+    With no item running there is no verdict to deliver them to, so a finding
+    then raises rather than being dropped: a capture held outside an item
+    would lose a leak.
+    """
+    found = list(findings)
+    if _ITEM_MARK[0] is None:
+        assert not found, "a child carried otto's frame with no item running:\n" + "\n".join(
+            f"  {finding.line}" for finding in found
+        )
+        return
+    _CHILD_FINDINGS.extend(found)
+
+
+def take_child_findings() -> "list[Finding]":
+    """What the current item's child processes were found to carry, emptied as it is read."""
+    found = list(_CHILD_FINDINGS)
+    _CHILD_FINDINGS.clear()
+    return found
+
+
+def declare_injection(markers: SessionMarkers, *, places: "Sequence[str]" = PERSON_PLACES) -> None:
     """Say the current item's control injects frame text built from *markers*, and nothing else.
 
-    The control's verdict then requires exactly this marker in every place a
-    person reads, and fails on any other marker of otto's anywhere.
+    The control's verdict then requires exactly this marker in each of
+    *places* (by default every place a person reads in this process), and
+    fails on any other marker of otto's anywhere.
     """
-    _INJECTED.add(markers.prefix)
+    _INJECTED[markers.prefix] = tuple(places)
 
 
-def take_injections() -> "frozenset[str]":
-    """The markers the current item declared it injects, emptied as they are read."""
-    injected = frozenset(_INJECTED)
+def take_injections() -> "dict[str, tuple[str, ...]]":
+    """The markers the current item declared it injects, each with its places, emptied as read."""
+    injected = dict(_INJECTED)
     _INJECTED.clear()
     return injected
+
+
+#: A line break and the indentation around it. A terminal, or Rich, wraps a
+#: long line onto continuation lines; removing every break with its
+#: indentation joins a wrapped marker back together. Frame markers hold no
+#: whitespace, so the join cannot hide one.
+_WRAP = re.compile(r"[ \t]*\r*\n[ \t]*|[ \t]*\r+[ \t]*")
+
+
+def plain_text(text: str) -> str:
+    """*text* as a terminal shows its characters: ANSI escapes removed, as Rich decodes them."""
+    return Text.from_ansi(text).plain
+
+
+def unwrapped(text: str) -> str:
+    """*text* with every line break and carriage return removed, with the indentation around it."""
+    return _WRAP.sub("", text)
 
 
 def frame_hits(text: str, ids: "Iterable[str]") -> "list[tuple[str, str]]":

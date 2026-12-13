@@ -42,13 +42,13 @@ dependent while a ``pytestmark`` is attached at item construction and so is not
 NOT one about a stamp in this tree.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
 import pytest
 
-from tests.conformance import _controls, _entry
+from tests.conformance import _container_cells, _controls, _entry
 from tests.conformance._cells import resolve_space
 from tests.conformance._console_safety import (
     SharedCpuLock,
@@ -60,15 +60,16 @@ from tests.conformance._console_safety import (
 )
 from tests.conformance._controls import FRAME_LEAK_EXPECTED_MARK
 from tests.conformance._framing import (
+    PERSON_PLACES,
     Finding,
-    ids_before,
     ids_since,
-    mint_mark,
     set_item_mark,
+    take_child_findings,
     take_injections,
     take_value_findings,
-    watch_mints,
 )
+from tests.conformance._known_failure import KnownFailure
+from tests.conformance._mints import ids_before, mint_mark, watch_mints
 from tests.conformance._observable import note_observable as _note_observable
 from tests.conformance._observation import (
     FRAME_EXPECTED,
@@ -82,8 +83,14 @@ from tests.conformance._observation import (
 )
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label, draw, log_draw, root_seed
-from tests.conformance._sinks import PERSON_PLACES, KnownLeak, watched_sinks
-from tests.conformance._venue import cell_budget, current_venue
+from tests.conformance._sinks import KnownLeak, watched_sinks
+from tests.conformance._venue import BED, BED_ONLY_MODULES, cell_budget, current_venue
+
+# pytest reads this name from a conftest: paths, relative to this directory,
+# that collection skips. The bed-only modules (``_venue.BED_ONLY_MODULES``) are
+# skipped outside the bed: the empty-domain refusal in
+# :func:`pytest_generate_tests` stays as it is for every other module.
+collect_ignore: "list[str]" = [] if current_venue() == BED else list(BED_ONLY_MODULES)
 
 # Every marker id the product mints from here on is recorded, so the framing
 # check judges marker text by the ids otto really used (``_framing.py``).
@@ -160,8 +167,18 @@ def _drawn_cells(config) -> "list[ResolvedCell]":
 
 _DRAWN_FOR_SELECTION_KEY = pytest.StashKey["dict[_entry.Selection, list[ResolvedCell]]"]()
 
+#: The draws of the modules that opt in to the container cells, per selection:
+#: a memo of their own, so an opted-in module and an ordinary one with the same
+#: selection never share a draw, whichever is collected first.
+_DRAWN_WITH_CONTAINERS_KEY = pytest.StashKey["dict[_entry.Selection, list[ResolvedCell]]"]()
 
-def _drawn_for(config, contract: str) -> "list[ResolvedCell]":
+#: The name a contract module sets True to also draw the container cells
+#: (``tests/conformance/_container_cells.py``). Absent or False: the module
+#: draws exactly what it would if the container cells did not exist.
+_CONTAINER_HOOK = "CONTAINER_CELLS"
+
+
+def _drawn_for(config, contract: str, *, containers: bool = False) -> "list[ResolvedCell]":
     """The cells *contract* measures: the full draw, or its selection's projected one.
 
     An UNMARKED contract gets :func:`_drawn_cells` itself, so the draw every
@@ -176,21 +193,28 @@ def _drawn_for(config, contract: str) -> "list[ResolvedCell]":
     is logged once; an unmarked one returns before the memo is consulted
     (``_drawn_cells`` keeps its own). A contract with legs and no entries
     raises here, at collection (:func:`~tests.conformance._entry.selection_of`).
+
+    *containers* (a module's ``CONTAINER_CELLS``) draws from the venue's space
+    with the container cells added to a COPY of it, never to ``_SPACE``,
+    under a memo of its own; marked or not, such a draw is logged once per
+    selection, naming the container cells.
     """
     selection = _entry.selection_of(contract)
-    if not selection.entries:
+    if not selection.entries and not containers:
         return _drawn_cells(config)
-    memo = config.stash.setdefault(_DRAWN_FOR_SELECTION_KEY, {})
+    key = _DRAWN_WITH_CONTAINERS_KEY if containers else _DRAWN_FOR_SELECTION_KEY
+    memo = config.stash.setdefault(key, {})
     drawn = memo.get(selection)
     if drawn is None:
-        space = _entry.space_for(contract, _SPACE)
+        base = [*_SPACE, *_container_cells.container_space()] if containers else _SPACE
+        space = _entry.space_for(contract, base)
         seed = root_seed(config)
         drawn = draw(space, cell_budget(), seed)
         memo[selection] = drawn
+        entries = f" entries={','.join(selection.entries)}" if selection.entries else ""
         legs = f" legs={','.join(selection.legs)}" if selection.legs else ""
-        log_draw(
-            f"{current_venue()} entries={','.join(selection.entries)}{legs}", space, drawn, seed
-        )
+        with_containers = " +containers" if containers else ""
+        log_draw(f"{current_venue()}{entries}{legs}{with_containers}", space, drawn, seed)
     return drawn
 
 
@@ -239,6 +263,15 @@ _DOMAIN_HOOK = "applicable_cell"
 _XFAIL_HOOK = "expected_failure"
 
 #: The name a contract module gives a function ``(resolved, test_name)`` to
+#: declare that ONE ITEM on a cell is expected to fail with one exception,
+#: returning a :class:`~tests.conformance._known_failure.KnownFailure` or None.
+#: Applied as ``xfail(strict=True, raises=...)`` on that item alone, so a
+#: control drawn on the same cell is not marked, and a failure with any other
+#: exception is still a failure. Read by :func:`_expected_item_failure_marks`.
+#: The hook is optional, and NO MODULE DECLARES ONE TODAY.
+_ITEM_XFAIL_HOOK = "expected_item_failure"
+
+#: The name a contract module gives a function ``(resolved, test_name)`` to
 #: declare that an item is expected to leak frame text, returning a
 #: :class:`~tests.conformance._sinks.KnownLeak` (the defect, the places and the
 #: kind of text it leaks) or None. Read by :func:`frame_expectation`, the one
@@ -253,8 +286,9 @@ _FRAME_HOOK = "expected_frame_leak"
 #: :func:`deliver_frame_verdict`.
 FRAME_LEAKS = pytest.StashKey["list[Finding]"]()
 
-#: The markers a control declared it injects (``_framing.declare_injection``).
-_FRAME_INJECTED = pytest.StashKey["frozenset[str]"]()
+#: The markers a control declared it injects, each with the places it must
+#: reach (``_framing.declare_injection``).
+_FRAME_INJECTED = pytest.StashKey["dict[str, tuple[str, ...]]"]()
 
 #: Frame text built from ids minted before the item, one line per place.
 _FRAME_HELD = pytest.StashKey["list[str]"]()
@@ -315,6 +349,9 @@ def pytest_generate_tests(metafunc):
     over its entries' projected draw instead (:func:`_drawn_for`), and the
     domain and expected-failure hooks then receive each cell WITH its entry.
 
+    A module that sets :data:`_CONTAINER_HOOK` True also draws the bed's
+    container cells (:func:`_drawn_for`); any other module draws none.
+
     A domain that narrows the draw to NOTHING raises rather than
     parametrizing over an empty list. pytest's answer to an empty parameter
     set is to mark the item SKIPPED, which would put back exactly the silent
@@ -330,7 +367,11 @@ def pytest_generate_tests(metafunc):
     """
     if "resolved_cell" not in metafunc.fixturenames:
         return
-    drawn = _drawn_for(metafunc.config, metafunc.definition.nodeid)
+    drawn = _drawn_for(
+        metafunc.config,
+        metafunc.definition.nodeid,
+        containers=getattr(metafunc.module, _CONTAINER_HOOK, False) is True,
+    )
     applies = getattr(metafunc.module, _DOMAIN_HOOK, None)
     expected = getattr(metafunc.module, _XFAIL_HOOK, None)
     if applies is not None:
@@ -354,8 +395,15 @@ def pytest_generate_tests(metafunc):
                 f"(OTTO_CONFORMANCE_CELLS), or fix the domain."
             )
         drawn = within
+    expected_item = getattr(metafunc.module, _ITEM_XFAIL_HOOK, None)
     params = [
-        pytest.param(resolved, marks=_expected_failure_marks(expected, resolved))
+        pytest.param(
+            resolved,
+            marks=[
+                *_expected_failure_marks(expected, resolved),
+                *_expected_item_failure_marks(expected_item, resolved, metafunc.definition.name),
+            ],
+        )
         for resolved in drawn
     ]
     metafunc.parametrize("resolved_cell", params, ids=cell_label, indirect=True)
@@ -385,6 +433,26 @@ def _expected_failure_marks(
     return [pytest.mark.xfail(reason=reason, strict=True)]
 
 
+def _expected_item_failure_marks(
+    expected: "Callable[[ResolvedCell, str], KnownFailure | None] | None",
+    resolved: "ResolvedCell",
+    test_name: str,
+) -> "list[pytest.MarkDecorator]":
+    """``[xfail(strict=True, raises=...)]`` when the module declares this item on *resolved* a
+    known failure.
+
+    Strict for the reason :func:`_expected_failure_marks` gives, and bounded by
+    the declared exception: pytest reports a failure with any other exception
+    as a failure, not an expected one.
+    """
+    if expected is None:
+        return []
+    known = expected(resolved, test_name)
+    if known is None:
+        return []
+    return [pytest.mark.xfail(reason=known.reason, strict=True, raises=known.raises)]
+
+
 def pytest_collection_modifyitems(config, items):
     """Auto-apply the ``conformance`` marker to every item under this tree.
 
@@ -394,6 +462,15 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if _CONFORMANCE_ROOT in item.path.parents:
             item.add_marker("conformance")
+
+
+def pytest_collection_finish(session):
+    """Refuse a selection that would let another suite's sweep remove a live container.
+
+    Read here, not in ``pytest_collection_modifyitems``, because this is the
+    list left after ``-m`` and ``-k`` have deselected.
+    """
+    _container_cells.refuse_mixed_selection(session.items)
 
 
 def _cell_under_test(node) -> "ResolvedCell | None":
@@ -587,8 +664,10 @@ def _frame_capture(request: pytest.FixtureRequest, tmp_path: Path):
     The item's frame expectation (:func:`frame_expectation`) is decided here,
     at setup, so a wrong declaration is an error of that item and not of the
     run. Beside the sinks, what :func:`~tests.conformance._framing.clean` and
-    its siblings found in the item's values (``_framing.take_value_findings``)
-    and the markers a control declared it injects are read at the end.
+    its siblings found in the item's values (``_framing.take_value_findings``),
+    what a child ``otto`` of the item was found to carry
+    (``_framing.take_child_findings``) and the markers a control declared it
+    injects are read at the end.
 
     The capture lowers the ``otto`` logger to DEBUG for the item
     (``_log.watching_records``), so DEBUG records are built that a run at
@@ -612,7 +691,7 @@ def _frame_capture(request: pytest.FixtureRequest, tmp_path: Path):
     :func:`pytest_runtest_setup` and this fixture name it, and the item errors
     at once. Whenever such a session puts frame text in a sink during a later
     item, the sinks are also judged against every id minted before this item
-    (``_framing.ids_before``), and a hit fails the item as a session opened
+    (``_mints.ids_before``), and a hit fails the item as a session opened
     outside its capture. A value is still judged against the item's own ids.
     """
     item = request.node
@@ -630,10 +709,11 @@ def _frame_capture(request: pytest.FixtureRequest, tmp_path: Path):
         with watched_sinks(tmp_path / "sinks") as watch:
             yield
         values = take_value_findings()
+        children = take_child_findings()
         injected = take_injections()
     finally:
         set_item_mark(None)
-    item.stash[FRAME_LEAKS] = [*watch.findings(ids_since(mark)), *values]
+    item.stash[FRAME_LEAKS] = [*watch.findings(ids_since(mark)), *values, *children]
     item.stash[_FRAME_INJECTED] = injected
     item.stash[_FRAME_HELD] = watch.leaks(ids_before(mark))
 
@@ -704,22 +784,27 @@ def _body_ran(item: pytest.Item) -> bool:
 
 
 def frame_places_missing(
-    found: "list[Finding]", injected: "frozenset[str] | set[str]"
+    found: "list[Finding]", injected: "Mapping[str, Sequence[str]]"
 ) -> "list[str]":
-    """The places a person reads that a control's own marker did not reach.
+    """The places a control's own marker did not reach, of those it declared.
 
-    A control proves every sink can see the frame, so each marker it
-    declared (*injected*) must be found in each place; a finding of any other
-    marker does not stand in for it. With nothing declared, every place is
-    missing.
+    A control proves every place it names can see the frame, so each marker
+    it declared (*injected*, each marker with its places as
+    ``_framing.declare_injection`` keeps them) must be found in each of its
+    places; a finding of any other marker does not stand in for it. With
+    nothing declared, every place a person reads
+    (:data:`~tests.conformance._framing.PERSON_PLACES`) is missing.
     """
     if not injected:
         return list(PERSON_PLACES)
+    named = dict.fromkeys(place for places in injected.values() for place in places)
     return [
         place
-        for place in PERSON_PLACES
+        for place in named
         if not all(
-            any(f.place == place and f.marker == marker for f in found) for marker in injected
+            any(f.place == place and f.marker == marker for f in found)
+            for marker, places in injected.items()
+            if place in places
         )
     ]
 
@@ -734,9 +819,10 @@ def deliver_frame_verdict(
     """Turn *item*'s captured frame findings into its teardown report's outcome.
 
     Called on the report pytest has already settled, ``xfail`` included, so
-    nothing after it can absorb the verdict. The findings are the sinks' and
-    the item's values' together (:func:`_frame_capture`), so a leak that
-    reached only a value fails the item whatever the body did:
+    nothing after it can absorb the verdict. The findings are the sinks', the
+    item's values' and its child processes' together (:func:`_frame_capture`),
+    so a leak that reached only a value or a child's terminal fails the item
+    whatever the body did:
 
     - frame text of a session opened before the item: failed, whatever is
       expected;
@@ -751,10 +837,11 @@ def deliver_frame_verdict(
       raised on its own;
     - an expectation and nothing it covers, once the body ran: failed,
       because the expectation is strict;
-    - a control's own marker missing from one of the places a person reads:
-      failed, naming the places (:func:`frame_places_missing`), because a
-      control proves every sink can see the frame, not one of them;
-    - a control's own marker in every place, and nothing else: the report is
+    - a control's own marker missing from one of the places it declared
+      (every place a person reads, unless it named others): failed, naming
+      the places (:func:`frame_places_missing`), because a control proves
+      every such place can see the frame, not one of them;
+    - a control's own marker in every declared place, and nothing else: the report is
       untouched, so the control passes. Its leak is the control's own
       assertion holding, not a defect, and the collator counts only a
       control that passed as backing a cell.
@@ -800,6 +887,11 @@ def deliver_frame_verdict(
     if not covered:
         if _body_ran(item) and not unexpected:
             text = f"expected a frame leak ({reason}) and found none"
+            if control and injected:
+                # A control that declared its marker's places is told each one
+                # it reached none of, as a control missing only some is.
+                places = ", ".join(frame_places_missing([], injected))
+                text = f"expected the frame in {places} ({reason}) and found it in none"
             _fail_teardown(report, text, FRAME_MISSING, own=own)
         return
     if control:
@@ -861,8 +953,15 @@ def pytest_sessionfinish(session, exitstatus):
     was outside its domain*, and only the completed run knows the first half.
     See ``tests/conformance/_observation.py`` for why the excluded cells
     cannot be recovered from any report hook.
+
+    Then removes the containers this process started for the container
+    cells (``tests/conformance/_container_cells.py``); it starts none, and
+    removes none, unless an item opened one.
     """
-    write_domain_exclusions(session.config, current_venue())
+    try:
+        write_domain_exclusions(session.config, current_venue())
+    finally:
+        _container_cells.remove_started()
 
 
 @pytest.fixture

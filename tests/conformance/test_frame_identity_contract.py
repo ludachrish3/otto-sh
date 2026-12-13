@@ -65,9 +65,9 @@ from tests.conformance._framing import (
     clean,
     ids_since,
     judge_removals,
-    mint_mark,
     remove_keeping_value,
 )
+from tests.conformance._mints import mint_mark
 from tests.conformance._options import (
     Denied,
     OptionArm,

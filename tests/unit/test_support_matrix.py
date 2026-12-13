@@ -84,9 +84,11 @@ from scripts.render_support_matrix import (
     collected_cells,
     contract_rows,
     declared_limitations,
+    meaning,
     narrowing_mismatch,
     not_checked,
     not_checked_notes,
+    profile_family,
     promise_mismatch,
     promise_of,
     reader_narrowed,
@@ -107,6 +109,7 @@ from tests._fixtures.support_matrix import (
     MATRIX_PATH,
     SCHEMA_PATH,
     SURFACES,
+    CellCoverage,
     acceptable_controls,
     build_matrix,
     cell_coverage,
@@ -145,7 +148,14 @@ from tests.conformance._controls import (
     discover_controls,
     positive_control_for,
 )
-from tests.conformance._entry import ALL_ENTRIES, entries_declared, space_for, with_entry
+from tests.conformance._entry import (
+    ALL_ENTRIES,
+    DECLARABLE_ENTRIES,
+    LOGIN,
+    entries_declared,
+    space_for,
+    with_entry,
+)
 from tests.conformance._log import logged_lines
 from tests.conformance._observable import (
     OBSERVABLE_MARK,
@@ -3571,10 +3581,44 @@ def test_every_output_arm_holds_a_case_with_a_blank_line_for_the_log_control():
         assert any(_log_contract._has_blank_line(case) for case in chosen.cases), name
 
 
+#: The controls this harness cannot drive on a fake host, each with where both of
+#: its directions are proved instead. A ``login``'s control runs otto in a child
+#: process on a pseudo-terminal and passes only by the item's frame verdict
+#: finding its marker on that terminal and in that ``session.log``; no fake host
+#: stands in for either. Its failing direction is also driven through the real
+#: capture, on a child that records a planted id and never prints it.
+NOT_DRIVEN_HERE = {
+    "login-frame": (
+        "tests/unit/test_conformance_frame_protocol.py",
+        (
+            "test_a_login_control_passes_when_its_marker_is_in_both_login_places",
+            "test_a_login_control_missing_a_login_place_fails_naming_it",
+            "test_a_login_control_whose_child_never_printed_its_marker_fails_naming_both_places",
+        ),
+    ),
+}
+
+
+def test_every_control_not_driven_here_names_tests_that_exist():
+    """Each :data:`NOT_DRIVEN_HERE` entry's file holds the tests that prove its two directions."""
+    for surface, (path, names) in NOT_DRIVEN_HERE.items():
+        tree = ast.parse((CHECKOUT_ROOT / path).read_text())
+        defined = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+        missing = [name for name in names if name not in defined]
+        assert not missing, f"{surface}: {path} has no {missing}"
+
+
 def test_the_harness_drives_every_control_the_tree_declares():
-    """A control missing from :data:`CONTROLS` is a control nothing proves meaningful."""
-    assert sorted(CONTROLS) == sorted(control.surface for control in discover_controls())
+    """A control missing from :data:`CONTROLS` is a control nothing proves meaningful.
+
+    Unless :data:`NOT_DRIVEN_HERE` names it and where it is proved instead.
+    """
+    assert not set(CONTROLS) & set(NOT_DRIVEN_HERE)
+    assert sorted([*CONTROLS, *NOT_DRIVEN_HERE]) == sorted(
+        control.surface for control in discover_controls()
+    )
     named = {f"{fn.__module__.replace('.', '/')}.py::{fn.__name__}" for fn in CONTROLS.values()}
+    named |= {positive_control_for(surface) for surface in NOT_DRIVEN_HERE}
     assert named == {control.nodeid for control in discover_controls()}
     assert sorted({surface for _, surface, _, _, _ in HOST_CASES}) == sorted(CONTROLS)
     for surface in CONTROLS:
@@ -3704,7 +3748,7 @@ def test_every_control_is_reached_through_exactly_its_contracts_entries(surface)
 def test_the_schemas_entry_enum_is_every_entry_the_suite_knows():
     """``CellOutcome.entry`` admits exactly the entries the suite knows."""
     schema = json.loads(SCHEMA_PATH.read_text())
-    assert schema["$defs"]["CellOutcome"]["properties"]["entry"]["enum"] == ALL_ENTRIES
+    assert schema["$defs"]["CellOutcome"]["properties"]["entry"]["enum"] == DECLARABLE_ENTRIES
 
 
 # --------------------------------------------------------------------------
@@ -5397,9 +5441,31 @@ def test_no_committed_verdict_contradicts_this_machine_s_records():
     matrix = json.loads(MATRIX_PATH.read_text())
     records = [record for record in read_records(observations_dir()) if record.get("venue") == BED]
     reproduced = collate(matrix, records).matrix["cells"]
-    spoken_for = {(record["surface"], record["profile"]) for record in records}
-    contradicted = _contradicted_cells(matrix["cells"], reproduced, spoken_for)
+    contradicted = _contradicted_cells(matrix["cells"], reproduced, _spoken_for(records))
     assert contradicted == [], _contradiction_report(matrix["cells"], reproduced, contradicted)
+
+
+def _spoken_for(records):
+    """The matrix cells *records* speak about: one per (surface, profile) they name.
+
+    A record that names no profile column (an element the matrix does not
+    publish) speaks about no cell: the collator discards it, so there is no
+    verdict it could contradict.
+    """
+    return {
+        (record["surface"], record["profile"])
+        for record in records
+        if record.get("profile") is not None
+    }
+
+
+def test_a_record_that_names_no_profile_speaks_for_no_cell():
+    """An unpublished element's records cannot contradict a committed verdict."""
+    records = [
+        {"surface": "frame-output", "profile": None},
+        {"surface": "frame-output", "profile": "busybox-1.16.1"},
+    ]
+    assert _spoken_for(records) == {("frame-output", "busybox-1.16.1")}
 
 
 def test_newer_evidence_for_the_same_verdict_is_no_contradiction():
@@ -6854,6 +6920,7 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "frame-session",
         "frame-identity",
         "frame-app-shell",
+        "login-frame",
     }
     assert set(with_rules) == narrowing, (
         f"the set of narrowing surfaces moved: {sorted(with_rules)}. That is not a "
@@ -7296,7 +7363,7 @@ def test_a_cell_nothing_has_watched_yet_still_describes_the_promise(committed):
 
 
 def test_a_surface_with_one_observable_still_promises_it(committed):
-    """The accept-control for all of the above: twenty-one of twenty-six surfaces are unbranched.
+    """The accept-control for all of the above: twenty-one of twenty-seven surfaces are unbranched.
 
     Without it, a `promise_of` that answered "no promise" for everything would satisfy
     every refusal above and publish a page that promises nothing at all.
@@ -7956,10 +8023,17 @@ def test_a_narrowing_clause_is_written_for_one_device_or_for_four(committed):
         # the colon read past the very phrase that was wrong. So the segment starts at
         # whichever lead comes first and runs to the never-drawn sentence, which is the
         # only other prose in the row and is about a different set of devices.
+        # A family the surface has its own `not-observable` sentence for says the
+        # exclusion in that sentence instead (`Voice.not_observable_here`).
+        own = VOICE[surface_id].not_observable_here.get(profile_family(profile_id) or "")
         leads = [lead for lead in ("could not be measured:", "The promise --") if lead in row]
-        assert leads, f"{surface_id} x {profile_id} excludes a device and never says so: {row}"
-        segment = row[min(row.index(lead) for lead in leads) :]
-        segment = segment.split(" never been drawn")[0]
+        if own:
+            assert own in row, f"{surface_id} x {profile_id} drops its own sentence: {row}"
+            segment = own
+        else:
+            assert leads, f"{surface_id} x {profile_id} excludes a device and never says so: {row}"
+            segment = row[min(row.index(lead) for lead in leads) :]
+            segment = segment.split(" never been drawn")[0]
         read += 1
         for word in plural:
             assert word not in segment, (
@@ -8157,6 +8231,75 @@ def _contract_row_line(page: str, surface_id: str, entry: str) -> str:
     ]
     assert len(rows) == 1, page
     return rows[0]
+
+
+def _paged_entries(row) -> "list[str]":
+    """The entries of *row* that have a command page: ``ALL_ENTRIES``, never ``login``."""
+    return [entry for entry in row.entries if entry in ALL_ENTRIES]
+
+
+def test_login_is_the_one_entry_without_a_command_page_and_the_overview_lists_its_promise():
+    """``login`` is outside ``ALL_ENTRIES``, so it has no page; its promise is still listed.
+
+    The page tests read only :func:`_paged_entries`; this pins that what they
+    leave out is exactly the ``login-frame`` row's ``login``, and that the
+    overview still names that promise by its id.
+    """
+    unpaged = {
+        (row.surface_id, entry)
+        for row in contract_rows()
+        for entry in row.entries
+        if entry not in _paged_entries(row)
+    }
+    assert unpaged == {("login-frame", LOGIN)}
+    assert LOGIN not in ENTRY_VOICE
+    overview = render_command_contracts()["index.md"]
+    assert "- `login-frame`: `" in overview
+    # Where the login promise is and is not checked is published on the overview,
+    # since no page carries it: the hosts read from the suite, the rest from its voice.
+    login = overview.split("\n### Login\n", 1)[1].split("\n(command-contracts-checked)=", 1)[0]
+    assert f"`login-frame`: you can {VOICE['login-frame'].capability}." in login
+    assert (
+        "Checked on a GNU/Linux machine and a BusyBox device over `ssh` and `telnet`, and on "
+        "a GNU/Linux machine over `console`."
+    ) in login
+    assert (
+        "A login as another user through a login proxy (`--user`) is checked only on hosts "
+        "that declare such a user: a GNU/Linux machine over `ssh` and `telnet`."
+    ) in login
+    assert (
+        "Not checked on a console served by QEMU's raw telnet bridge, where a login currently "
+        "types stray bytes and drops your first keystroke (issue #2037)."
+    ) in login
+    assert "container" not in login
+    assert "0xFF" not in login
+
+
+def test_the_login_paragraph_names_hosts_only_the_bed_reaches():
+    """The login contract is collected on the bed alone, so no hermetic kind is named."""
+    login = render_command_contracts()["index.md"].split("\n### Login\n", 1)[1]
+    login = login.split("\n(command-contracts-checked)=", 1)[0]
+    for kind in ("local", "loopback-ssh", "busybox-artifact"):
+        assert HOST_KIND_VOICE[kind] not in login, kind
+
+
+def test_an_embedded_board_s_login_row_quotes_the_error_otto_raises():
+    """The ``login-frame`` sentence for a Zephyr board quotes otto's own refusal, not a guess."""
+    source = (CHECKOUT_ROOT / "src" / "otto" / "host" / "embedded_host.py").read_text()
+    sentence = VOICE["login-frame"].not_observable_here["zephyr-"]
+    quoted = sentence.split('"')[1]
+    assert f'"{quoted}"' in source or f"'{quoted}'" in source, quoted
+    assert "refuses nothing" not in sentence
+
+
+def test_a_not_observable_row_of_a_family_with_its_own_sentence_says_that_one():
+    """``meaning`` takes the surface's sentence for the profile's family, and only there."""
+    cell = {"status": "not-observable"}
+    coverage = CellCoverage(elements=["z1"], observed_on=[], not_observable=["z1"], unaccounted=[])
+    zephyr = meaning("login-frame", cell, coverage, profile_id="zephyr-3.7")
+    assert zephyr == VOICE["login-frame"].not_observable_here["zephyr-"]
+    other = meaning("login-frame", cell, coverage, profile_id="busybox-1.36")
+    assert "otto refuses nothing here" in other
 
 
 def test_the_timeout_row_says_it_is_not_checked_on_a_zephyr_board():
@@ -8473,7 +8616,7 @@ def test_the_not_checked_cell_says_each_place_in_words_beside_its_note():
                     and not (other.hosts & note.hosts)
                 ]
                 assert ruling, (row.surface_id, note)
-        for entry in row.entries:
+        for entry in _paged_entries(row):
             page = pages[f"{ENTRY_VOICE[entry].page}.md"]
             cell = _contract_row_line(page, row.surface_id, entry).split("|")[2].strip()
             own = row.notes_for(entry)
@@ -8633,7 +8776,7 @@ def test_a_per_entry_table_names_no_entry_and_drops_a_note_its_only_list_rules_o
     pages = render_command_contracts()
     rows = contract_rows()
     for row in rows:
-        for entry in row.entries:
+        for entry in _paged_entries(row):
             page = pages[f"{ENTRY_VOICE[entry].page}.md"]
             cell = _contract_row_line(page, row.surface_id, entry).split("|")[2]
             for other in _entry.ALL_ENTRIES:

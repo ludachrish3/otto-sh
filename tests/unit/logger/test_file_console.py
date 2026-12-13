@@ -147,3 +147,13 @@ def test_a_long_markup_record_is_one_line(rich: bool) -> None:
     record.markup = True
     rendered = _ANSI.sub("", fmt._stylize(copy.copy(record)).msg)
     assert rendered.rstrip("\n").splitlines() == ["m" * 300]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="#2046: a private-mode escape (ESC [ ? 2004 h/l) takes the text after it",
+)
+def test_a_private_mode_escape_keeps_the_text_after_it():
+    # Bash with bracketed paste on writes ``ESC [ ? 2004 h`` before each prompt.
+    assert formatters._ANSI.sub("", "\x1b[?2004hvagrant@test2 says hi") == "vagrant@test2 says hi"

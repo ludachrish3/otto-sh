@@ -66,6 +66,7 @@ from otto.host.connections import teardown_step
 from otto.host.embedded_host import EmbeddedHost
 from otto.host.factory import create_host_from_dict
 from otto.host.host import BaseHost
+from otto.host.limitation import Limitation
 from otto.host.remote_host import RemoteHost
 from tests._fixtures.labdata import element_for, host_data, host_data_as
 from tests._fixtures.profiles import Cell, _ensure_custom_frames, axes_for, axis_space
@@ -82,6 +83,7 @@ from tests.conformance._entry import (
     switch_user_on,
 )
 from tests.conformance._lab_context import bed_lab_context
+from tests.conformance._output_cases import declared_exact_output
 from tests.conformance._resolved import ResolvedCell, SudoFact
 from tests.conformance._vocabulary import Vocabulary, vocabulary_for
 
@@ -481,6 +483,51 @@ def _unpinned_bed_host(element: str) -> "BaseHost":
     return create_host_from_dict(
         dict(host_data(element, BED_TECH)), element=element_for(element, BED_TECH)
     )
+
+
+def bed_exact_output(cell: "Cell") -> "Limitation | None":
+    """The output limitation *cell*'s host declares (:func:`declared_exact_output`).
+
+    Read off the host otto builds from the lab entry pinned to *cell*'s pair,
+    which dials nothing: only a ``console`` cell can declare one.
+    """
+    return declared_exact_output(build_bed_host(cell))
+
+
+def bed_host_id(element: str) -> str:
+    """The id otto gives *element*'s host, the name a command line reaches it by.
+
+    Read off the host otto builds from the entry (:func:`_unpinned_bed_host`):
+    a BusyBox guest's id is not its element (``bb1161`` builds as
+    ``bb1161-qemu``).
+    """
+    return _unpinned_bed_host(element).id
+
+
+def bed_lab_of(element: str) -> str:
+    """The lab of :data:`BED_LABS` *element*'s cells are crossed under.
+
+    The first that holds it, as :func:`bed_topology` keeps an element's first
+    appearance (``test1`` is in both ``unix`` and ``busybox``).
+    """
+    for lab in BED_LABS:
+        if any(cell.element == element for cell in axis_space(lab, BED_TECH)):
+            return lab
+    raise ValueError(f"{element!r} is in none of the bed's labs {BED_LABS}")
+
+
+def ssh_default_cell(element: str) -> "Cell":
+    """*element*'s cell over ``ssh`` with the transfer its lab entry defaults to.
+
+    The transfer is read off the host otto builds from the entry unpinned
+    (:func:`_unpinned_bed_host`), never named here. Raises when *element*'s
+    term menu has no ``ssh``: the caller needs an ssh host, and another term
+    would build a host it cannot use.
+    """
+    host = _unpinned_bed_host(element)
+    if not isinstance(host, RemoteHost) or "ssh" not in host.valid_terms:
+        raise ValueError(f"{element!r} is not a host offering an ssh term")
+    return Cell(element, "ssh", host.transfer)
 
 
 def _scratch_for(dest: "Path | None") -> "Callable[[Path], Path] | None":

@@ -60,6 +60,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager
 from typing import Any
 
+from otto.host.docker_host import DockerContainerHost
 from otto.host.embedded_host import EmbeddedHost
 from otto.host.host import BaseHost, ShellCommand
 from otto.host.identity import ROOT_LOGIN
@@ -80,6 +81,17 @@ ENTRIES_MARK = "entries"
 
 ALL_ENTRIES: list[str] = [RUN, EXEC]
 
+LOGIN = "login"
+"""A person's interactive ``login`` to the host: an entry a contract may declare.
+
+Outside :data:`ALL_ENTRIES`, which are the ways a command is issued and each
+has a command contract page: a ``login`` issues no command of otto's.
+:func:`space_for` crosses it with every cell; a contract that declares it
+narrows the cells by its own applicable domain."""
+
+DECLARABLE_ENTRIES: "list[str]" = [*ALL_ENTRIES, LOGIN]
+"""Every entry a contract's ``@pytest.mark.entries(...)`` may name, in the published order."""
+
 LEGS_MARK = "legs"
 """``@pytest.mark.legs("proxied")`` on a command contract."""
 
@@ -88,7 +100,7 @@ PROXIED = "proxied"
 
 ALL_LEGS: list[str] = [PROXIED]
 
-UNIX, EMBEDDED, LOCAL_FAMILY = "unix", "embedded", "local"
+UNIX, EMBEDDED, LOCAL_FAMILY, CONTAINER = "unix", "embedded", "local", "container"
 """The values :attr:`ResolvedCell.family` takes."""
 
 MARKING_SETUP_HOOK = "conformance-hooked-ssh-mark"
@@ -164,7 +176,7 @@ def entries_declared(contract: str) -> "list[str]":
 
 def entries_of_node(node: "ast.FunctionDef | ast.AsyncFunctionDef") -> "list[str]":
     """The arguments of *node*'s ``@pytest.mark.entries(...)`` decorator, in order."""
-    return _marked_names(node, ENTRIES_MARK, ALL_ENTRIES)
+    return _marked_names(node, ENTRIES_MARK, DECLARABLE_ENTRIES)
 
 
 def legs_declared(contract: str) -> "list[str]":
@@ -233,13 +245,17 @@ def entries_of(resolved: ResolvedCell) -> "list[str]":
 def offers_no_terminal(resolved: ResolvedCell) -> bool:
     """Whether *resolved*'s host can open a session without a terminal, from the cell's facts.
 
-    The local host: always; every session it opens reads a pipe. A unix host
-    over ``ssh``: exactly when its login is not proxied and it is not
+    The local host: always; every session it opens reads a pipe. A container:
+    on its ``exec`` entry only, which runs without a terminal and has no other
+    mode; its ``run`` and its sessions have a terminal only. A unix host over
+    ``ssh``: exactly when its login is not proxied and it is not
     :attr:`~ResolvedCell.hooked`. Any other cell (``telnet``, a console, an
     embedded host) has one mode, a terminal.
     """
     if resolved.family == LOCAL_FAMILY:
         return True
+    if resolved.family == CONTAINER:
+        return resolved.entry == EXEC
     return (
         resolved.family == UNIX
         and resolved.cell.term == _SSH
@@ -255,10 +271,26 @@ def has_terminal(resolved: ResolvedCell) -> bool:
     docstring says why). The call here is a user's, with ``terminal`` unset:
 
     * the local host: never; every session it opens reads a pipe;
+    * a container: on ``run`` (and a session, which is reached as ``run``)
+      always, on ``exec`` never; each entry has that one mode;
     * any other host, ``run`` or ``exec``: always. An unset ``terminal`` is a
       terminal where the host offers one, and every other host offers one.
     """
+    if resolved.family == CONTAINER:
+        return resolved.entry != EXEC
     return resolved.family != LOCAL_FAMILY
+
+
+def refused_terminal(resolved: ResolvedCell) -> "bool | None":
+    """The ``terminal`` value *resolved*'s entry refuses, from the cell's facts; ``None`` if none.
+
+    Only a container refuses one by its entry: each of its entries has one
+    mode (:func:`has_terminal`), so the other value is refused. ``run``'s
+    value is also a session's, since a session is reached as ``run``.
+    """
+    if resolved.family != CONTAINER:
+        return None
+    return not has_terminal(resolved)
 
 
 def project(space: "list[ResolvedCell]") -> "list[ResolvedCell]":
@@ -486,6 +518,9 @@ def space_for(contract: str, space: "list[ResolvedCell]") -> "list[ResolvedCell]
     within a cell, its :func:`hooked_leg` right after its ``exec`` leg and each
     declared leg (:func:`leg_of`) right after the entry it derives from, so
     the order is a pure function of *space* and the :class:`Selection`.
+    :data:`LOGIN` is crossed with every cell here, whether or not otto has a
+    ``login`` for that host (an embedded board has none yet): the contract's
+    applicable domain says which cells it is about.
     """
     selection = selection_of(contract)
     if not selection.entries:
@@ -493,7 +528,7 @@ def space_for(contract: str, space: "list[ResolvedCell]") -> "list[ResolvedCell]
     crossed: "list[ResolvedCell]" = []
     for resolved in project(space):
         for entry in selection.entries:
-            if entry not in entries_of(resolved):
+            if entry != LOGIN and entry not in entries_of(resolved):
                 continue
             reached = with_entry(resolved, entry)
             crossed.append(reached)
@@ -577,6 +612,8 @@ def family_of(host: BaseHost) -> str:
     """The family *host* was BUILT as, from its class: the venues' one reading of it."""
     if isinstance(host, LocalHost):
         return LOCAL_FAMILY
+    if isinstance(host, DockerContainerHost):
+        return CONTAINER
     if isinstance(host, EmbeddedHost):
         return EMBEDDED
     return UNIX

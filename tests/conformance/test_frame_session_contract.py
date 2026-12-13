@@ -24,8 +24,9 @@ from collections.abc import Callable
 
 import pytest
 
+from otto.host.errors import UnsupportedOptionError
 from tests.conformance._console_safety import opens_a_single_client_console
-from tests.conformance._entry import opened
+from tests.conformance._entry import opened, refused_terminal
 from tests.conformance._frame_stimuli import (
     assert_a_spliced_marker_is_refused,
     assert_never_minted,
@@ -34,12 +35,16 @@ from tests.conformance._frame_stimuli import (
     minted_marker_case,
     shape_cases,
 )
-from tests.conformance._framing import clean, ids_since, mint_mark
+from tests.conformance._framing import clean, ids_since
+from tests.conformance._mints import mint_mark
 from tests.conformance._output_cases import mismatches
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
+
+# The bed's container cells are drawn here too (tests/conformance/_container_cells.py).
+CONTAINER_CELLS = True
 
 SESSION_NAME = "otto-cf-frame"
 """The name the contract opens its named session under."""
@@ -72,6 +77,11 @@ async def test_a_named_session_keeps_the_frame_hidden(
     Declared ``@pytest.mark.entries("run")`` for the projection only: a named
     session is not reached through ``run`` or ``exec``, so one entry gives
     one item per element and term.
+
+    On a container cell, whose sessions have a terminal only,
+    ``open_session(terminal=False)`` must raise the declared refusal
+    (:func:`~tests.conformance._entry.refused_terminal`); the item's frame
+    verdict judges that it leaked nothing.
     """
     label = cell_label(resolved_cell)
     mark = mint_mark()
@@ -84,6 +94,11 @@ async def test_a_named_session_keeps_the_frame_hidden(
                 clean((await session.run(case.command)).only, resolved_cell, case.command)
                 for case in cases
             ]
+        refused = refused_terminal(resolved_cell)
+        if refused is not None:
+            with pytest.raises(UnsupportedOptionError):
+                async with host.open_session(SESSION_NAME, terminal=refused):
+                    pass
     wrong = mismatches(got, cases)
     assert not wrong, f"{label}: through the named session {SESSION_NAME!r}: {wrong}"
     assert_never_minted(resolved_cell, mark)
