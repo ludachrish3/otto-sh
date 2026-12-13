@@ -2484,18 +2484,6 @@ async def test_phased_cleanup_lays_its_options_for_every_phase_s_uninstall(
 # ── the install-state questions ask hosts concurrently (#1870) ────────────────
 
 
-class _ConcurrentCtx(_FakeCtx):
-    """The double with the REAL fan-out: ``OttoContext.do_for_all_hosts``, borrowed.
-
-    The base double applies *method* host by host, which certifies call shapes
-    but can never show two hosts asked at once. Borrowing the production seam
-    (over this double's ``all_hosts``) is what lets these tests see the
-    concurrency the walks get in a run, without a second copy of it here.
-    """
-
-    do_for_all_hosts = OttoContext.do_for_all_hosts
-
-
 class _Gate:
     """A rendezvous: every caller waits until *n* have arrived, or fails after a bound.
 
@@ -2558,7 +2546,7 @@ def _gated_fleet(n_hosts=3, per_host=2, **item_kwargs):
         )
         for i in range(n_hosts)
     ]
-    return _ConcurrentCtx(hosts), hosts, in_flight
+    return _FakeCtx(hosts), hosts, in_flight
 
 
 @pytest.mark.asyncio
@@ -2621,13 +2609,13 @@ class _Raises(_FakeItem):
 
 @pytest.mark.asyncio
 async def test_is_clean_answers_as_the_host_by_host_walk_did():
-    # Asked at once, the hosts still decide in fleet order: a dirty host ahead
-    # of an unreachable one is False, an unreachable one ahead of a dirty one raises.
+    # Asked at once, the hosts still decide in fleet order: an unreachable
+    # host ahead of a dirty one raises, as the walk raised on reaching it.
     dirty = _FakeHost("h0", products=[_FakeItem("p", "acme", installed=True)])
     down = _FakeHost("h1", products=[_Raises("p", "acme")])
-    assert await _actions(_ConcurrentCtx([dirty, down])).is_clean() is False
+    assert await _actions(_FakeCtx([dirty, down])).is_clean() is False
     with pytest.raises(ConnectionError, match="h1 unreachable"):
-        await _actions(_ConcurrentCtx([down, dirty])).is_clean()
+        await _actions(_FakeCtx([down, dirty])).is_clean()
 
 
 @pytest.mark.asyncio
@@ -2638,4 +2626,68 @@ async def test_status_raises_the_first_host_in_fleet_order_that_could_not_be_ask
         _FakeHost("h2", products=[_Raises("p", "acme")]),
     ]
     with pytest.raises(ConnectionError, match="h1 unreachable"):
-        await _actions(_ConcurrentCtx(hosts)).status(StatusOptions())
+        await _actions(_FakeCtx(hosts)).status(StatusOptions())
+
+
+class _NeverAnswers(_FakeItem):
+    """A product on a host that never answers: its question hangs until cancelled."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.cancelled = asyncio.Event()
+
+    async def _hang(self):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled.set()
+            raise
+
+    async def is_installed(self, host):
+        await self._hang()
+
+    async def is_current(self, host):
+        await self._hang()
+
+
+@pytest.mark.asyncio
+async def test_is_clean_decided_at_a_dirty_first_host_waits_out_no_later_host():
+    # Kills: reading the answers only once every host has answered (#1948's
+    # review), which waits out an unreachable later host's whole timeout where
+    # the host-by-host walk returned False at the first host.
+    never = _NeverAnswers("p", "acme")
+    dirty = _FakeHost("h0", products=[_FakeItem("p", "acme", installed=True)])
+    hung = _FakeHost("h1", products=[never])
+    assert await asyncio.wait_for(_actions(_FakeCtx([dirty, hung])).is_clean(), timeout=5) is False
+    assert never.cancelled.is_set(), "the later host's question was left running"
+
+
+@pytest.mark.asyncio
+async def test_status_raises_a_first_host_failure_without_waiting_out_a_later_host():
+    never = _NeverAnswers("p", "acme")
+    hosts = [
+        _FakeHost("h0", products=[_Raises("p", "acme")]),
+        _FakeHost("h1", products=[never]),
+    ]
+    with pytest.raises(ConnectionError, match="h0 unreachable"):
+        await asyncio.wait_for(_actions(_FakeCtx(hosts)).status(StatusOptions()), timeout=5)
+    assert never.cancelled.is_set(), "the later host's question was left running"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answers", "state"),
+    [
+        ((2, "yes"), InstallState.INSTALLED),
+        ((None, 0), InstallState.UNINSTALLED),
+        ((1, None), InstallState.PARTIAL),
+    ],
+)
+async def test_status_counts_a_custom_products_answer_by_its_truth(answers, state):
+    # Kills: summing the answers, where None raises TypeError and 2 makes an
+    # installed host look PARTIAL. A custom product's answer is tested, as the
+    # stock walk always tested it.
+    host = _FakeHost(
+        "h0", products=[_FakeItem(f"p{i}", "acme", installed=a) for i, a in enumerate(answers)]
+    )
+    assert await _actions(_FakeCtx([host])).status(StatusOptions()) is state
