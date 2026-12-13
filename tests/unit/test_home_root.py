@@ -98,5 +98,6 @@ def test_home_dir_is_one_answer_through_both_entry_points(tmp_path, monkeypatch,
         monkeypatch.setenv("OTTO_HOME", environ["OTTO_HOME"])
 
     assert str(otto_home()) == home_dir(environ)
-    assert Path(locate_cache(environ)).parent.parent == Path(home_dir(environ))
+    # <home>/<workspace key>/<the install's directory>/completion_cache.json
+    assert Path(locate_cache(environ)).parents[2] == Path(home_dir(environ))
     assert "~" not in home_dir(environ)
