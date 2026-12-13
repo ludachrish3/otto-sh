@@ -11,12 +11,18 @@ tables below pin: :data:`EXPECTED` for each supported minor,
 3.15 today), and the two documented gaps in :data:`NO_WHEEL`,
 whose binary-only resolve must fail naming the binding the marker selects.
 
+``--published`` asks a different question, markers aside: for each target
+:data:`EXPECTED_315` leaves without a binding, which bindings publish a binary
+wheel that installs there on the canary Python? :data:`PUBLISHED_315` pins the
+answer, so the day an upstream release changes it the nightly canary says so,
+and the marker can follow (:func:`published`).
+
 The real resolutions reach the package index (PyPI), so they run here, in
 ``make check-jsonnet-markers`` and CI's ``lint-python`` job, never in a test
 suite: ``tests/unit/test_jsonnet_markers.py`` drives the same logic through a
 fake runner.
 
-Usage: python -m scripts.check_jsonnet_markers
+Usage: python -m scripts.check_jsonnet_markers [--published]
 """
 
 import re
@@ -51,6 +57,17 @@ EXPECTED: "dict[str, str]" = {
 EXPECTED_315: "dict[str, str | None]" = {
     "x86_64-manylinux_2_28": "jsonnet",
     "aarch64-manylinux2014": None,
+}
+#: For each architecture :data:`EXPECTED_315` leaves without a binding, the
+#: bindings PyPI publishes a binary wheel for there on the canary Python,
+#: whatever the markers say (:func:`published`). Keyed by a target on a current
+#: glibc (2.28), so a wheel tagged for any glibc up to it counts: the C++
+#: ``jsonnet``'s Linux wheels are ``manylinux_2_28``. None today: ``jsonnet``
+#: publishes no Linux aarch64 wheel, and gojsonnet no cp315 one. The day this
+#: changes, nightly's canary reds: point the aarch64 marker at that binding
+#: (#1210), then update EXPECTED_315 and this pin.
+PUBLISHED_315: "dict[str, tuple[str, ...]]" = {
+    "aarch64-manylinux_2_28": (),
 }
 #: The documented gaps: the marker selects a binding with no wheel for the
 #: target, so a binary-only resolve fails naming it, for every supported minor.
@@ -116,12 +133,15 @@ def uv_compile(argv: list[str]) -> Compiled:
     return Compiled(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
 
 
-def compile_argv(target: str, minor: str, pyproject: Path) -> list[str]:
-    """Spell the binary-only ``uv pip compile`` argv for *target* under Python *minor*."""
+def compile_argv(target: str, minor: str, source: Path) -> list[str]:
+    """Spell the binary-only ``uv pip compile`` argv for *target* under Python *minor*.
+
+    *source* is ``pyproject.toml`` or a requirements file.
+    """
     return [
         "pip",
         "compile",
-        str(pyproject),
+        str(source),
         "--python-platform",
         target,
         "--python-version",
@@ -155,6 +175,45 @@ def resolve(
         msg = f"{target} on Python {minor} resolves both bindings: {found}"
         raise ValueError(msg)
     return found[0] if found else None
+
+
+def published(
+    target: str, minor: str, workdir: Path, *, run: Runner = uv_compile
+) -> "tuple[str, ...]":
+    """Return the bindings with a binary wheel for *target* under Python *minor*, markers aside.
+
+    Each binding is resolved alone, from a one-line requirements file in
+    *workdir* (any version, binary wheels only), so the answer is what PyPI
+    publishes rather than what ``pyproject.toml`` selects. Only uv's "no
+    usable wheels" answer counts as unpublished; any other failure (the index
+    unreachable, the package gone, a usage error) raises
+    :class:`ResolveFailedError`, so a broken probe can never read as "none".
+    """
+    found = []
+    for name in BINDINGS:
+        requirements = workdir / f"{name}.in"
+        requirements.write_text(f"{name}\n")
+        compiled = run(compile_argv(target, minor, requirements))
+        if compiled.returncode == 0:
+            found.append(name)
+        elif f"all versions of {name} have no usable wheels" not in compiled.stderr:
+            raise ResolveFailedError(target, minor, compiled.stderr)
+    return tuple(found)
+
+
+def published_drift(next_minor: str, workdir: Path, *, run: Runner = uv_compile) -> list[str]:
+    """Return each :data:`PUBLISHED_315` target whose published bindings moved."""
+    problems = []
+    for target, pinned in PUBLISHED_315.items():
+        found = published(target, next_minor, workdir, run=run)
+        if found != pinned:
+            problems.append(
+                f"{target} on Python {next_minor}: PyPI now publishes a binary wheel for "
+                f"{', '.join(found) or 'no binding'} (PUBLISHED_315 pins "
+                f"{', '.join(pinned) or 'none'}): point the marker at it (#1210), then "
+                f"update EXPECTED_315 and PUBLISHED_315"
+            )
+    return problems
 
 
 def names_only(stderr: str, binding: str) -> bool:
@@ -216,9 +275,24 @@ def audit(
 
 def main(argv: list[str]) -> int:
     """Resolve every pinned case against PyPI; print each contradiction and return 1 on any."""
-    if argv:
+    if argv not in ([], ["--published"]):
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
+    if argv == ["--published"]:
+        import tempfile
+
+        next_minor = canary_python(NIGHTLY.read_text())
+        with tempfile.TemporaryDirectory() as workdir:
+            try:
+                drift = published_drift(next_minor, Path(workdir))
+            except ResolveFailedError as exc:
+                print(f"::error::the published-binding probe could not ask PyPI: {exc}")
+                return 2
+        for problem in drift:
+            print(f"::error::{problem}")
+        if not drift:
+            print(f"jsonnet published bindings: as pinned ({len(PUBLISHED_315)} targets)")
+        return 1 if drift else 0
     minors = [f"{major}.{minor}" for major, minor in supported_minors(PYPROJECT.read_text())]
     if not minors:
         print(f"no Python minor classifiers in {PYPROJECT}", file=sys.stderr)

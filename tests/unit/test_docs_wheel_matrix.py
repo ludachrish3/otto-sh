@@ -491,6 +491,51 @@ def test_minor_mode_refuses_a_malformed_minor():
         mod.main(["--minor", "3"])
 
 
+def test_minor_mode_checks_the_architecture_it_is_given(tmp_path, capsys):
+    # INJECTED: an x86_64-only abi3 package. Clean on the default target, a gap on
+    # aarch64: the canary's aarch64 leg must not borrow the x86_64 answer.
+    mod = _load_gate()
+    lock, _pyproject, _docs = _healthy_inputs(mod)
+    lock["package"].append(
+        {"name": "native", "wheels": _wheels("native-1.0-cp38-abi3-manylinux_2_28_x86_64.whl")}
+    )
+    lock["package"][0]["dependencies"].append({"name": "native"})
+    path = _write_lock(tmp_path, lock)
+    assert mod.main(["--minor", "3.15", str(path)]) == 0
+    assert "native" not in capsys.readouterr().out
+    assert mod.main(["--minor", "3.15", "--arch", "aarch64", str(path)]) == 1
+    assert "native: no wheel for Python 3.15 on aarch64" in capsys.readouterr().out
+
+
+def test_minor_mode_reads_the_architecture_marker_of_the_leg(tmp_path):
+    # gojsonnet's shape, but with no cp315 wheel: the aarch64 leg owes it one, x86_64 does not.
+    mod = _load_gate()
+    lock = _marked_lock(_AARCH64_ONLY, ["binding-1.0-cp314-cp314-manylinux2014_aarch64.whl"])
+    assert mod.closure_wheel_gaps(lock, [(3, 15)]) == []
+    gaps = mod.closure_wheel_gaps(lock, [(3, 15)], "aarch64")
+    assert gaps == [
+        (
+            "binding: no wheel for Python 3.15 on aarch64 -- an air-gap bundle built for "
+            "that interpreter would be incomplete"
+        )
+    ]
+
+
+def test_minor_mode_refuses_an_arch_flag_after_the_lock_path(tmp_path):
+    # Read as a lock path plus stray words, it would silently check x86_64.
+    mod = _load_gate()
+    lock, _pyproject, _docs = _healthy_inputs(mod)
+    path = _write_lock(tmp_path, lock)
+    with pytest.raises(SystemExit, match=r"in that order"):
+        mod.main(["--minor", "3.15", str(path), "--arch", "aarch64"])
+
+
+def test_minor_mode_refuses_an_arch_flag_with_no_value():
+    mod = _load_gate()
+    with pytest.raises(SystemExit, match=r"--arch wants a machine name"):
+        mod.main(["--minor", "3.15", "--arch"])
+
+
 # --------------------------------------------------------------------------
 # The live repository must satisfy its own gate.
 # --------------------------------------------------------------------------
