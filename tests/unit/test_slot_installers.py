@@ -435,93 +435,115 @@ class _TreeResolver:
         return done or names
 
 
-def references(tree: _TreeResolver, rel: str, slot: Slot) -> "list[Reference]":
-    """Every line where the file *rel* refers to *slot*'s privileged API, in line order.
+class _References:
+    """Resolve each expression once, then distribute the hits in slot and line order.
 
-    A reference's ``what`` is the privileged name, or, for a raw write to one of
-    the slot's tables, ``<table>.<method>`` (a write method's call),
-    ``<table>.<field> (a store)`` or ``<home>.<table> (a rebinding)``.
+    Index by qualified name so two homes may use the same spelling. Keep
+    table writes separate from API references: one table can have several
+    installers and can itself be a privileged name in a different check.
     """
-    home = rmg.module_of(slot.home)
-    resolver = tree.modules[tree.files[rel]]
-    privileged = {f"{home}.{name}": name for name in slot.privileged}
-    tables = {f"{home}.{table}": table for table in slot.tables}
-    found: set[Reference] = {
-        Reference(imported.line, privileged[target])
-        for imported in resolver.imported
-        for target in tree.canonical({imported.what})
-        if target in privileged
-    }
 
-    def named(owner: "ast.expr", attr: str) -> "list[str]":
-        resolved = resolver.resolve(owner)
-        dotted = tree.canonical({f"{q}.{attr}" for q in resolved})
-        hits = [privileged[q] for q in dotted if q in privileged]
-        if attr in TABLE_WRITES:
-            hits.extend(f"{tables[q]}.{attr}" for q in resolved if q in tables)
-        return hits
+    def __init__(self, tree: _TreeResolver, rel: str, slots: "list[Slot]") -> None:
+        self.tree = tree
+        self.resolver = self.tree.modules[self.tree.files[rel]]
+        self.privileged: dict[str, set[Reference]] = {}
+        self.tables: dict[str, set[Reference]] = {}
+        self.literals: dict[str, str] = {}
+        for slot in slots:
+            home = rmg.module_of(slot.home)
+            for name in slot.privileged:
+                target = f"{home}.{name}"
+                self.privileged[target] = set()
+                self.literals[target] = self.literals[f"{home}:{name}"] = target
+            for table in slot.tables:
+                self.tables[f"{home}.{table}"] = set()
 
-    def subscript_stored(node: ast.Subscript) -> "list[str]":
-        """A ``vars(x)[...]`` or ``x.__dict__[...]`` store: into a table, or rebinding one."""
-        resolved = resolver.resolve(node)
-        hits = [f"{q} (a rebinding)" for q in resolved if q in tables]
+        self._scan()
+
+    def read(self, line: int, targets: "set[str]") -> None:
+        for target in targets:
+            if target in self.privileged:
+                self.privileged[target].add(Reference(line, target.rpartition(".")[2]))
+
+    def rebound(self, line: int, target: str) -> None:
+        if target in self.tables:
+            self.tables[target].add(Reference(line, f"{target} (a rebinding)"))
+
+    def named(self, line: int, owner: ast.expr, attr: str, *, store: bool) -> None:
+        resolved = self.resolver.resolve(owner)
+        dotted = self.tree.canonical({f"{q}.{attr}" for q in resolved})
+        self.read(line, dotted)
         for q in resolved:
-            parent, _, field = q.rpartition(".")
-            if parent in tables:
-                hits.append(f"{tables[parent]}.{field} (a store)")
-        return hits
+            if q in self.tables:
+                field = f"{q.rpartition('.')[2]}.{attr}"
+                if attr in TABLE_WRITES:
+                    self.tables[q].add(Reference(line, field))
+                if store:
+                    self.tables[q].add(Reference(line, f"{field} (a store)"))
+        if store:
+            for target in dotted:
+                self.rebound(line, target)
 
-    def builtin(call: ast.Call) -> "str | None":
+    def builtin(self, call: ast.Call) -> "str | None":
         """The attribute builtin *call* calls, bare or qualified as ``builtins.<name>``."""
         if isinstance(call.func, ast.Name) and call.func.id in _NAMED_ATTRIBUTE_CALLS:
             return call.func.id
-        resolved = resolver.resolve(call.func)
+        resolved = self.resolver.resolve(call.func)
         return next(
             (name for name in sorted(_NAMED_ATTRIBUTE_CALLS) if f"builtins.{name}" in resolved),
             None,
         )
 
-    def stored(owner: "ast.expr", attr: str) -> "list[str]":
-        """A store of *attr* on *owner*: into one of the tables, or rebinding one."""
-        resolved = resolver.resolve(owner)
-        hits = [f"{tables[q]}.{attr} (a store)" for q in resolved if q in tables]
-        rebound = tree.canonical({f"{q}.{attr}" for q in resolved})
-        hits.extend(f"{q} (a rebinding)" for q in rebound if q in tables)
-        return hits
-
-    for node in ast.walk(resolver.tree):
-        if isinstance(node, (ast.Name, ast.Subscript)):
-            found.update(
-                Reference(node.lineno, privileged[q])
-                for q in resolver.resolve(node) & privileged.keys()
-            )
-            if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
-                found.update(Reference(node.lineno, hit) for hit in subscript_stored(node))
-        elif isinstance(node, ast.Attribute):
-            found.update(Reference(node.lineno, hit) for hit in named(node.value, node.attr))
-            if isinstance(node.ctx, (ast.Store, ast.Del)):
-                found.update(Reference(node.lineno, hit) for hit in stored(node.value, node.attr))
-        elif (
-            isinstance(node, ast.Call)
-            and (called := builtin(node)) is not None
-            and len(node.args) >= 2
-            and _literal(node.args[1]) is not None
-        ):
-            found.update(
-                Reference(node.lineno, hit)
-                for hit in named(node.args[0], str(_literal(node.args[1])))
-            )
-            if called in {"setattr", "delattr"}:
-                found.update(
-                    Reference(node.lineno, hit)
-                    for hit in stored(node.args[0], str(_literal(node.args[1])))
+    def _scan(self) -> None:
+        for imported in self.resolver.imported:
+            self.read(imported.line, self.tree.canonical({imported.what}))
+        for node in ast.walk(self.resolver.tree):
+            if isinstance(node, (ast.Name, ast.Subscript)):
+                targets = self.resolver.resolve(node)
+                self.read(node.lineno, targets)
+                if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                    for q in targets:
+                        self.rebound(node.lineno, q)
+                        parent, _, field = q.rpartition(".")
+                        if parent in self.tables:
+                            table = parent.rpartition(".")[2]
+                            self.tables[parent].add(
+                                Reference(node.lineno, f"{table}.{field} (a store)")
+                            )
+            elif isinstance(node, ast.Attribute):
+                self.named(
+                    node.lineno,
+                    node.value,
+                    node.attr,
+                    store=isinstance(node.ctx, (ast.Store, ast.Del)),
                 )
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            text = node.value.strip()
-            for target, name in privileged.items():
-                if text in {target, f"{home}:{name}"}:
-                    found.add(Reference(node.lineno, name))
-    return sorted(found)
+            elif (
+                isinstance(node, ast.Call)
+                and len(node.args) >= 2
+                and (attr := _literal(node.args[1])) is not None
+                and (called := self.builtin(node)) is not None
+            ):
+                self.named(node.lineno, node.args[0], attr, store=called in {"setattr", "delattr"})
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and (target := self.literals.get(node.value.strip()))
+            ):
+                self.read(node.lineno, {target})
+
+    def for_slot(self, slot: Slot) -> "list[Reference]":
+        home = rmg.module_of(slot.home)
+        found: set[Reference] = set()
+        for name in slot.privileged:
+            found.update(self.privileged[f"{home}.{name}"])
+        for table in slot.tables:
+            found.update(self.tables[f"{home}.{table}"])
+        return sorted(found)
+
+
+def references(tree: _TreeResolver, rel: str, slot: Slot) -> "list[Reference]":
+    """Every reference to one slot's API and every raw table write, in line order."""
+    return _References(tree, rel, [slot]).for_slot(slot)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -564,10 +586,11 @@ def misuses(tree: _TreeResolver, slots: "list[Slot]") -> "list[str]":
     problems: list[str] = []
     for rel in tree.files:
         raw: dict[RawWrite, list[Slot]] = {}
+        refs = _References(tree, rel, slots)
         for slot in slots:
             if rel == slot.home:
                 continue
-            for ref in references(tree, rel, slot):
+            for ref in refs.for_slot(slot):
                 if "." in ref.what:
                     raw.setdefault(RawWrite(ref, slot.home), []).append(slot)
                 elif rel != slot.installer:
