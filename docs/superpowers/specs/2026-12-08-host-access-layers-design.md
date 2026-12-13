@@ -3093,9 +3093,10 @@ Revision 18, not yet approved:
   the log loses text after a private-mode escape sequence (#2046, which
   also loses text from logged command output). Carried on the `login`
   surface it would have published that surface as broken on GNU/Linux,
-  which it is not, so the check is out of the frame contract and #2046
-  is pinned by two unit tests that are strict expected failures. It
-  belongs to "A failure says what failed"'s neighbour, the log contract,
+  which it is not, so the check is out of the frame contract. #2046 is
+  fixed since: one function answers "what is an escape sequence" for
+  every reader of host text, and the two unit tests that pinned the
+  defect pass. The completeness check belongs to "A failure says what failed"'s neighbour, the log contract,
   when that takes in `login`.
 - The item-by-item expected-failure support is built in this pull
   request, with its own tests, and nothing declares it yet. The path
