@@ -10,19 +10,29 @@ their modification times as they were, the copy is a project otto reads its
 product from, and a build in a watched tree is reported by the session guard.
 """
 
+import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 import tomli
 
+import otto.host.factory  # noqa: F401 — imported for its side effect: it registers the "shell" product kind
 from otto.config.project import Project
-from otto.host.product import scan_for_instrumentation
+from otto.coverage.capture import gitio
+from otto.coverage.capture.model import Capture
+from otto.coverage.capture.produce import produce_captures
+from otto.coverage.tree import ProductKey
+from otto.host.product import PRODUCT_KIND_BUILDER, scan_for_instrumentation
 from otto.models.settings import DeclaredEntrySpec
 from tests import conftest as root_conftest
 from tests._fixtures import product_tree
+from tests._fixtures.labdata import make_host
 from tests._fixtures.paths import BED_LAB_DIR, CUSTOM_HOSTS_DIR
 from tests._fixtures.product_tree import (
+    PRODUCT_NAME,
     SHARED_PRODUCT_DIR,
     SHARED_PRODUCT_PROJECT,
     declared_product,
@@ -90,10 +100,115 @@ def test_the_copy_is_project1_with_its_outside_paths_made_absolute(tmp_path):
     assert (project / "tests" / "test_coverage_product.py").is_file()
 
 
+def test_the_copy_has_the_commit_a_capture_is_anchored_to(tmp_path):
+    """What ``otto test --cov`` asks git of the project root before it captures.
+
+    The bed found this (lab ticket 359): a copy that was not a repository had
+    its counters fetched and no ``capture.json`` written, since the collector
+    could not resolve ``HEAD``.
+    """
+    project = private_product_project(tmp_path / "project1")
+
+    commit = gitio.head_commit(project)
+    assert gitio.rev_list_first_parent(project) == [commit]
+    # The repository is the copy's own, not one that happens to hold tmp_path.
+    assert (project / ".git").is_dir()
+    for source in ("main.c", "math_ops.c", "math_ops.h"):
+        relpath = product_build_dir(project).relative_to(project) / source
+        assert gitio.blob_sha(project, relpath) == gitio.hash_object(project, project / relpath)
+    assert gitio.blob_sha(project, Path(".otto/settings.toml")) is not None
+    assert not gitio.is_dirty(project)
+
+
+def test_a_built_and_run_copy_has_no_uncommitted_changes(tmp_path):
+    """As in otto's checkout, where the build's outputs and the counters are ignored."""
+    project = private_product_project(tmp_path / "project1")
+    artifact = make_product(project, "all")
+    # Run in place with no GCOV_PREFIX, so the counters land beside the notes files.
+    subprocess.run([str(artifact), "add", "2", "3"], check=True, capture_output=True)
+    assert list(product_build_dir(project).glob("*.gcda"))
+
+    assert not gitio.is_dirty(project)
+
+    (product_build_dir(project) / "math_ops.c").write_text("/* edited */\n")
+    assert gitio.is_dirty(project)
+
+
+@pytest.fixture
+def run_tree(tmp_path):
+    """A run tree holding counters the copy's own build wrote, as a host run leaves them.
+
+    The product is run where it was built, with the ``GCOV_PREFIX`` and strip
+    a host run gets, so the counters land flat in the product's directory of
+    the tree. Returns ``(project, product, cov_dir)``.
+    """
+    project = private_product_project(tmp_path / "project1")
+    artifact = make_product(project, "all")
+    entry = DeclaredEntrySpec.model_validate(declared_product(project)).to_runtime(
+        owner="project1", base_dir=project, seam="products"
+    )
+    (product,) = PRODUCT_KIND_BUILDER.build([entry], make_host("test1"))
+    cov_dir = tmp_path / "cov"
+    leaf = cov_dir / "test1" / PRODUCT_NAME
+    leaf.mkdir(parents=True)
+    subprocess.run(
+        [str(artifact), "add", "2", "3"],
+        check=True,
+        capture_output=True,
+        env={
+            **os.environ,
+            "GCOV_PREFIX": str(leaf),
+            "GCOV_PREFIX_STRIP": str(product.gcov_prefix_strip),
+        },
+    )
+    return project, product, cov_dir
+
+
+@pytest.mark.asyncio
+async def test_counters_from_the_copys_build_are_captured_at_the_copys_commit(run_tree):
+    """The collection's capture step, on counters the copy's own build wrote.
+
+    The bed half fetches the counters from a host; everything after the fetch
+    is here: the capture pairs them with the copy's notes files and anchors
+    them to the copy's commit. Lab ticket 359 failed at the first of those
+    steps, with no commit to read.
+    """
+    project, product, cov_dir = run_tree
+    leaf = cov_dir / "test1" / PRODUCT_NAME
+    assert sorted(p.name for p in leaf.iterdir()) == ["product-main.gcda", "product-math_ops.gcda"]
+    commit = gitio.head_commit(project)
+    (cov_dir / ".otto_cov_meta.json").write_text(
+        json.dumps(
+            {
+                "project_name": "project1",
+                "project_root": str(project),
+                "toolchains": {},
+                "source_roots": {},
+                "tier": "system",
+                "base_commit": commit,
+            }
+        )
+    )
+
+    result = await produce_captures(
+        cov_dir,
+        tier="system",
+        project_root=project,
+        labs=["unix"],
+        products={ProductKey("test1", PRODUCT_NAME): product},
+        base_commit=commit,
+    )
+
+    assert result.written == [leaf / "capture.json"]
+    assert Capture.load(leaf / "capture.json").base_commit == commit
+
+
 def test_the_copy_starts_unbuilt_when_its_source_carries_a_build(tmp_path, monkeypatch):
     """A binary copied across would name its counters by the tree it was built in."""
     built_source = private_product_project(tmp_path / "source" / "project1")
     make_product(built_source, "all")
+    # tests/project1 is a directory of otto's checkout, not a repository of its own.
+    shutil.rmtree(built_source / ".git")
     monkeypatch.setattr(product_tree, "SHARED_PRODUCT_PROJECT", built_source)
 
     project = private_product_project(tmp_path / "copy" / "project1")

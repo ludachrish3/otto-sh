@@ -33,6 +33,7 @@ from pathlib import Path
 
 import tomli
 
+from tests._fixtures.gitrepo import TmpGitRepo
 from tests._fixtures.paths import default_project_root
 from tests._fixtures.project_scaffold import copy_sample_project
 
@@ -98,10 +99,30 @@ def private_product_project(dst: Path) -> Path:
     checked-in tree's path, not the one otto counts ``GCOV_PREFIX_STRIP`` from
     for the copy. ``make clean`` is the Makefile's own list of what a build
     writes.
+
+    The copy is its own git repository with one commit, and clean after a
+    build. ``otto test --cov`` records the commit the counters were collected
+    at (``git rev-parse HEAD`` in the project root) before it writes any
+    ``capture.json``, and anchors each capture to the sources' blobs there;
+    ``tests/project1`` gets both from otto's own checkout, and a bare copy
+    under the temporary directory has neither, so its collection fails with
+    the counters fetched and nothing captured (lab ticket 359). The build's
+    outputs are excluded as the checkout's ``.gitignore`` excludes them
+    there, so a built copy is not a tree with uncommitted changes.
     """
     project = copy_sample_project(SHARED_PRODUCT_PROJECT, dst, absolute_outside_paths=True)
     make_product(project, "clean")
+    git_repo = TmpGitRepo(project)
+    artifact = product_artifact(project).relative_to(project).as_posix()
+    exclude = project / ".git" / "info" / "exclude"
+    exclude.write_text("".join(f"{line}\n" for line in (f"/{artifact}", *_UNTRACKED)))
+    git_repo.commit("project1, as checked in")
     return project
+
+
+_UNTRACKED = ("*.gcno", "*.gcda", "__pycache__/")
+"""What a build and a run leave in the copy besides the artifact: gcov's notes
+and counter files, and Python's bytecode. Ignored in otto's checkout too."""
 
 
 def tree_fingerprint(root: Path) -> dict[str, str]:

@@ -1899,8 +1899,10 @@ A test that needs the product built takes its own copy of the project with
 `private_product_project(tmp)` from `tests/_fixtures/product_tree.py` and
 builds it with `make_product(project, ...)`. The copy is the whole project,
 so the suite that deploys the product and the report that reads the build
-tree both use the copy when otto runs in it. `make_product` refuses the
-checked-in project.
+tree both use the copy when otto runs in it. The copy is also a git
+repository of its own with one commit, because a collection records the
+commit its counters were taken at and writes no capture without one.
+`make_product` refuses the checked-in project.
 
 A session fixture in `tests/conftest.py` compares the checked-in tree's
 files at each worker's start and end, and fails the worker when one was
