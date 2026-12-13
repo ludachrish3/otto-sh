@@ -66,6 +66,17 @@ otto test --list-tests tests/test_device.py         # what a file holds
 - **The path is the file's path from where you are**, relative or absolute,
   as your shell completes it. The file must be in a test directory of a
   project that takes part; its project runs it.
+- **The file must be a test file of its project**, one a whole run collects.
+  Unlike `pytest tests/helpers.py`, naming a file doesn't make it one: a
+  `conftest.py`, a file whose name matches none of the project's
+  `python_files` patterns (`test_*.py` and `*_test.py` by default), or one a
+  conftest's `collect_ignore` names selects nothing. The error says so, and
+  no test runs:
+
+  ```text
+  Invalid value for NAMES: no collected test matches: 'tests/helpers.py' (pytest collects no test module from it: a conftest.py, a file whose name matches none of the project's python_files patterns (test_*.py and *_test.py unless configured), or one a conftest's collect_ignore names)
+  ```
+
 - **Each part after the file is the next node down**, starting at the
   module, as in pytest: `tests/test_a.py::test_x` is the module-level
   `test_x`, not a `test_x` inside a class.
@@ -111,8 +122,8 @@ any other.
 Each project's pytest session both finds the names and runs what they select.
 
 **When every word is a node id**, a project's session collects only the files
-its node ids name, as `pytest tests/test_a.py` would: the conftest files
-above them load, and no other test file is imported. A project none of them
+its node ids name, as `pytest tests/test_a.py` would for a test file: the
+conftest files above them load, and no other test file is imported. A project none of them
 is in starts no session. `-m` beside them narrows what they select, as with
 names. pytest still decides what each named file holds; the cache below
 never does. With `-m` alone, or any name among the words, the session
