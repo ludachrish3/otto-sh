@@ -102,6 +102,9 @@ IMPORT_CONTRACTS: dict[str, list[str]] = {
     "import otto.env.preflight": ["uv"],
     "import otto.env\notto.env.UvNotFoundError\notto.env.create_env": ["uv"],
     # --- Shared modules every command imports. ---
+    # The root command tree imports the version accessor; only printing or
+    # stamping the version reads the distribution's metadata.
+    "import otto.version": ["importlib.metadata"],
     # The command tree imports otto.config for every `--help`; none reads a project.
     "import otto.config": ["otto.config.project", "otto.config.version"],
     # The project loader reads the settings types from the foundation module
