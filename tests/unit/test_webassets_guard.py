@@ -10,6 +10,8 @@ import ast
 import importlib
 import importlib.util
 import inspect
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -175,6 +177,46 @@ def test_a_test_that_creates_the_absent_path_is_failed_and_the_path_removed(tmp_
         next(body)
     assert not void.exists()
     assert getattr(module, attr) == before
+
+
+@pytest.mark.parametrize("left", ["file", "dangling link", "link to a directory"])
+def test_anything_left_at_the_absent_path_is_failed_and_removed(tmp_path, left):
+    """Not only a directory: whatever is at the path, a broken link included, is named."""
+    void = tmp_path / "void"
+    body = neutralized(void)
+    next(body)
+    if left == "file":
+        void.write_text("bundle")
+    elif left == "dangling link":
+        void.symlink_to(tmp_path / "nowhere")
+    else:
+        (tmp_path / "real").mkdir()
+        void.symlink_to(tmp_path / "real")
+    with pytest.raises(pytest.fail.Exception, match="this test created"):
+        next(body)
+    assert not os.path.lexists(void)
+    if left == "link to a directory":
+        assert (tmp_path / "real").is_dir()  # the link goes, never what it points at
+
+
+def test_a_consumer_not_yet_imported_is_imported_and_neutralized(tmp_path, monkeypatch):
+    """The ``sys.modules`` fast path must not skip a consumer nothing has loaded yet."""
+    from tests._fixtures import webassets
+
+    name = "zz_webassets_late_consumer"
+    (tmp_path / f"{name}.py").write_text("STATIC_DIR = 'the real bundle'\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(webassets, "CONSUMERS", ((name, "STATIC_DIR"),))
+    assert name not in sys.modules
+    try:
+        body = neutralized(tmp_path / "void")
+        next(body)
+        assert tmp_path / "void" / name == sys.modules[name].STATIC_DIR
+        with pytest.raises(StopIteration):
+            next(body)
+        assert sys.modules[name].STATIC_DIR == "the real bundle"
+    finally:
+        sys.modules.pop(name, None)
 
 
 def test_a_test_that_leaves_the_absent_path_alone_ends_quietly(tmp_path):
