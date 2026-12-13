@@ -79,10 +79,7 @@ record that carries it, so a file can tell "this exception again" from "a
 different one" without the record keeping the exception alive."""
 
 RENDERED_ATTR = "otto_rendered_traceback"
-"""The record attribute holding :func:`render_traceback`'s text, one entry per form (colour or not).
-
-So a record two file sinks format is rendered once, and the text dies with
-the record."""
+"""The record attribute holding the current trace's renderings, one per colour mode."""
 
 NO_LOCALS_ATTR = "otto_no_locals"
 """Record attribute a logger filter sets to keep the exception's locals out of every sink.
@@ -155,6 +152,20 @@ def format_log_time(dt: datetime) -> Text:
     return Text(f"[ {dt.strftime('%Y-%m-%d %H:%M:%S')}.{dt.microsecond // 1000:03d} ]")
 
 
+class _TracebackCache:
+    """Renderings of one captured trace, shared by the record's file sinks."""
+
+    def __init__(self, trace: Any) -> None:
+        self.trace = trace
+        self.text: dict[bool, str] = {}
+
+
+def _reset_traceback_cache(record: LogRecord, trace: Any) -> _TracebackCache:
+    cache = _TracebackCache(trace)
+    setattr(record, RENDERED_ATTR, cache)
+    return cache
+
+
 def capture_exception(record: LogRecord) -> None:
     """Replace *record*'s live ``exc_info`` with data, on the thread that logged it.
 
@@ -199,6 +210,9 @@ def capture_exception(record: LogRecord) -> None:
     except Exception:  # noqa: BLE001 — exc_text above stands in for a trace Rich could not take
         trace = None
     setattr(record, TRACE_ATTR, trace)
+    # A shallow copy can carry an earlier capture's locals, or a logger
+    # adapter's extra can supply a dictionary shared by unrelated records.
+    _reset_traceback_cache(record, trace)
 
 
 _STOP_CHAIN = BaseException("otto: stop Rich following the exception chain")
@@ -437,15 +451,13 @@ def render_traceback(record: LogRecord, *, color: bool) -> str:
     trace = getattr(record, TRACE_ATTR, None)
     if trace is None:
         return record.exc_text or ""
-    rendered = getattr(record, RENDERED_ATTR, None)
-    if not isinstance(rendered, dict):
-        rendered = {}
-        setattr(record, RENDERED_ATTR, rendered)
-    text = rendered.get(color)
-    if not isinstance(text, str):
-        text = _render_rich_trace(trace) if color else render_plain_trace(trace)
-        rendered[color] = text
-    return text
+    cache = getattr(record, RENDERED_ATTR, None)
+    # A handler filter may have replaced the trace since the first sink.
+    if not isinstance(cache, _TracebackCache) or cache.trace is not trace:
+        cache = _reset_traceback_cache(record, trace)
+    if color not in cache.text:
+        cache.text[color] = _render_rich_trace(trace) if color else render_plain_trace(trace)
+    return cache.text[color]
 
 
 def _render_rich_trace(trace: Any) -> str:

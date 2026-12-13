@@ -1,6 +1,6 @@
 """Tracebacks in otto's sinks: a traceback with locals, verbatim, once per file.
 
-Every assertion reads the real ``console.log`` / ``verbose.log`` an
+The file tests read the real ``console.log`` / ``verbose.log`` an
 :func:`otto.logger.install` fan-out wrote, after :func:`management.reset`
 drained the listener -- the same queue, listener and formatters the CLI uses.
 
@@ -11,6 +11,7 @@ LOCALS panel.
 """
 
 import builtins
+import copy
 import logging
 import pickle
 import re
@@ -551,6 +552,66 @@ def test_both_files_write_one_rendering_of_a_traceback(tmp_path, monkeypatch, ri
     assert len(renders) == 1, f"the traceback was rendered {len(renders)} times"
     for name, text in files.items():
         assert "the logged failure" in text, name
+
+
+def test_recapturing_a_copy_without_locals_discards_the_first_rendering():
+    exc = _caught()
+    record = logging.LogRecord(
+        "acme.product", logging.ERROR, __file__, 0, "one", None, (type(exc), exc, exc.__traceback__)
+    )
+    formatters.capture_exception(record)
+    first = formatters.render_traceback(record, color=False)
+    assert _MARKER in first
+
+    other = copy.copy(record)
+    second = _caught(_explode_with_brackets)
+    other.exc_info = (type(second), second, second.__traceback__)
+    setattr(other, formatters.NO_LOCALS_ATTR, True)
+    formatters.capture_exception(other)
+
+    text = formatters.render_traceback(other, color=False)
+    assert _MARKER not in text
+    assert "ValueError: bad [red]input[/red] here" in text
+    assert formatters.render_traceback(record, color=False) == first
+
+
+def test_an_adapters_shared_extra_cannot_supply_the_traceback_cache(tmp_path):
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+    shared = {}
+    log = logging.LoggerAdapter(
+        logging.getLogger("acme.product"), {formatters.RENDERED_ATTR: shared}
+    )
+    log.error("one", exc_info=ValueError("first"))
+    assert management.drain_log_queue()
+    log.error("two", exc_info=ValueError("second"))
+
+    for name, text in _log_files(out).items():
+        assert text.count("ValueError: first") == 1, name
+        assert text.count("ValueError: second") == 1, name
+    assert shared == {}
+
+
+def test_a_filter_replacing_the_trace_between_files_gets_a_fresh_rendering(tmp_path):
+    from rich.traceback import Traceback
+
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+    replacement = Traceback.extract(ValueError, ValueError("second"), None)
+
+    def replace_trace(record):
+        setattr(record, formatters.TRACE_ATTR, replacement)
+        return True
+
+    handler = management._state.verbose_handler
+    assert handler is not None
+    handler.addFilter(replace_trace)
+    logging.getLogger("acme.product").error("one", exc_info=ValueError("first"))
+
+    files = _log_files(out)
+    assert "ValueError: first" in files["console.log"]
+    assert "ValueError: second" in files["verbose.log"]
+    assert "ValueError: first" not in files["verbose.log"]
 
 
 def test_a_plain_log_file_shows_each_frames_source_and_locals_and_the_chain(tmp_path):

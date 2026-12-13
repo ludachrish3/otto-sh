@@ -321,9 +321,11 @@ traceback without the locals, and the files go through
 {func}`~otto.logger.formatters.render_traceback`, which lays the trace out as
 plain text ({func}`~otto.logger.formatters.render_plain_trace`) or, for
 `--rich-log-file`, as Rich's traceback, and keeps the text on the record so the
-second file writes what the first rendered. If Rich cannot take the trace, or
-rendering it fails, the sink falls back to the plain traceback captured with
-it.
+second file writes what the first rendered. Each capture starts with an empty
+cache, even on a copy of a record that already showed locals. If a handler
+filter replaces the trace, the next file renders the replacement. If Rich
+cannot take the trace, or rendering it fails, the sink falls back to the
+plain traceback captured with it.
 
 The command-ending paths call
 {func}`~otto.logger.management.record_command_failure` from the frame in
