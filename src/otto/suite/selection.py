@@ -18,7 +18,7 @@ import difflib
 from collections.abc import Sequence
 from pathlib import Path
 
-from typing_extensions import Self
+from typing_extensions import Self, override
 
 from ..errors import OttoError
 
@@ -139,6 +139,11 @@ class NodeId(str):
         self.file = str(file)
         self.parts = tuple(parts)
         return self
+
+    @override
+    def __reduce__(self) -> tuple[type[Self], tuple[str, Path]]:
+        """Rebuild it from its word and file (``copy``, ``pickle``, ``dataclasses.asdict``)."""
+        return (type(self), (str(self), Path(self.file)))
 
     def selects(self, file: str, classes: list[str], name: str) -> bool:
         """Whether this node id selects the test *name*, in *classes*, of the file *file*."""
