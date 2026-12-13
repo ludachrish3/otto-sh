@@ -16,6 +16,7 @@ from scripts import local_gate_status, source_mtimes
 from tests._fixtures import suite_caches
 from tests._fixtures.gha_matrix import expand_names as _expand
 from tests._fixtures.gha_matrix import matrix_rows, render
+from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_coverage_floors import makefile_variable
 from tests.unit.test_lane_invariants import _PRIMARY_CI_SESSIONS
@@ -467,7 +468,7 @@ def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_o
     )
 
 
-def test_the_rewrite_configuration_is_set_in_a_file_the_digest_reads_or_nowhere():
+def test_the_rewrite_configuration_is_set_in_a_file_the_digest_reads_or_nowhere(tmp_path):
     """``-o enable_assertion_pass_hook=...`` on a command line would escape the manifest.
 
     ``source_mtimes.rewrite_config`` reads pytest's configuration files. A
@@ -479,6 +480,7 @@ def test_the_rewrite_configuration_is_set_in_a_file_the_digest_reads_or_nowhere(
     spelled = subprocess.run(
         ["git", "grep", "-l", "-F", option, "--", "."],
         cwd=CHECKOUT_ROOT,
+        env=git_env(tmp_path),
         capture_output=True,
         text=True,
         check=False,
