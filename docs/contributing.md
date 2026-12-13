@@ -3414,6 +3414,9 @@ patches the shared answer's inputs computes its own.
   endings into one inner conformance session share that session.
 - The same module hands the page renderer one build of the conformance
   cells and profiles, which every page otherwise rebuilt.
+- `tests/unit/test_lazy_packages.py` walks and reads `src/otto` in each of
+  its three scans, and parses a text only once: the answer it keeps per
+  text's digest is whether it has a table, never the tree.
 - In `tests/unit/import_budget/test_import_budget.py`, every test that asks
   about an unmodified table surface reads `table_measurement(key)`, the
   measurement the budget gate takes. Those tests carry

@@ -14,6 +14,7 @@ forbidden module. This file keeps the package-shape checks.
 """
 
 import ast
+import hashlib
 import importlib
 import inspect
 import json
@@ -130,10 +131,28 @@ def _lazy_table_nodes(tree: ast.Module) -> list[ast.Dict]:
     return tables
 
 
+_DECLARES_BY_DIGEST: dict[bytes, bool] = {}
+
+
+def _declares_a_lazy_table(path: Path) -> bool:
+    """Whether *path* holds a module-level ``_LAZY_*`` dict, read now, parsed once per text.
+
+    Every scan below walks the tree and reads every file itself; only the parse
+    of a text already answered is shared (#1988: three full parses of src/otto
+    per module run, 0.55 s each). The memo is keyed on the text's digest, so an
+    edited file is parsed again, and keeps a bool per text, never the text.
+    """
+    text = path.read_text()
+    digest = hashlib.blake2b(text.encode(), digest_size=20).digest()
+    if digest not in _DECLARES_BY_DIGEST:
+        _DECLARES_BY_DIGEST[digest] = bool(_lazy_table_nodes(ast.parse(text)))
+    return _DECLARES_BY_DIGEST[digest]
+
+
 def _lazy_package_inits() -> list[Path]:
     """Every package ``__init__`` under src/otto holding a module-level ``_LAZY_*`` dict."""
     inits = sorted(SRC_OTTO.rglob("__init__.py"))
-    return [p for p in inits if _lazy_table_nodes(ast.parse(p.read_text()))]
+    return [p for p in inits if _declares_a_lazy_table(p)]
 
 
 def _package_of(path: Path) -> str:
@@ -143,7 +162,7 @@ def _package_of(path: Path) -> str:
 def _lazy_modules() -> list[Path]:
     """Every plain module under src/otto holding a module-level ``_LAZY_*`` dict."""
     plain = [p for p in sorted(SRC_OTTO.rglob("*.py")) if p.name != "__init__.py"]
-    return [p for p in plain if _lazy_table_nodes(ast.parse(p.read_text()))]
+    return [p for p in plain if _declares_a_lazy_table(p)]
 
 
 def _facade_of(path: Path) -> str:
