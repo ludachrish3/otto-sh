@@ -38,8 +38,8 @@ with `-` and normalized, cut to 40 characters.
 
 Each install of otto keeps its completion caches in its own `install-<hash8>/`
 directory, the hash taken over the directory otto is imported from, the venv
-(`sys.prefix`) and the Python version. Two worktrees with their own venvs, a
-pipx copy and another otto version can share one home: each completes from what
+(`sys.prefix`) and the Python version. Two checkouts with a virtual environment each,
+a copy installed with its own tool and another otto version can share one home: each completes from what
 it wrote itself, and none rebuilds the others' caches. An install's directory is
 written the first time that install completes in the workspace, and goes with its
 cache files under [`otto cache`](cache/index.md).

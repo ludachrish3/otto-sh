@@ -37,7 +37,8 @@ An otto imported from a zip archive has no module file to check, keeps no
 such cache, and every TAB with no project runs the full path.
 
 Each install of otto keeps its own caches, so installs that share a home
-(worktree venvs, a pipx copy, another otto version) never answer a TAB with
+(a virtual environment per checkout, a copy installed with its own tool, another
+otto version) never answer a TAB with
 another install's commands ([the workspace home](workspace-home.md)). A directory on `OTTOPATH` that does not
 exist is not this case: its TAB runs the full path, which reports the
 directory.
