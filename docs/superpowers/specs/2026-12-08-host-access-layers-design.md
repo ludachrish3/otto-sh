@@ -66,6 +66,23 @@ class were found by reading and are filed, not fixed: a traced shell
 the way are listed under "Calls I made", not yet approved. No review of
 this revision beyond the pull request's own.
 
+Revision 18, 2026-12-12, adds what a sweep of the open issues found, at
+Chris's request that day. Every open issue of the previous three weeks
+about a command or a transfer was read against the code and against this
+document: none was fixed, eleven pull requests already open close about
+thirty of them, and about thirty-five had no contract and no landing. The
+ones that are about what a command returns, how a failure is told, and
+what a path means group into three more contracts, written in "Three more
+contracts, from the open issues"; two existing subjects (a session's life,
+every verb on every host) take in the rest. Each contract lands before
+its fixes, with every reproduced break a strict expected failure naming
+its issue. Chris ruled the closures and #1944 the same day (ruling 12);
+the three contracts and where they land are not yet approved. Goals 12 to
+14 are new. Reviewed once by Astra and once by Fable, and rewritten from
+both: the contracts are arms of the contracts that exist, a rare or
+unreproduced failure is watched or claimed rather than marked, and the
+container cells are on a remote parent only.
+
 File and line citations are as the code stood on 2026-12-08, just before
 0.22.0, and they drift from there.
 
@@ -325,6 +342,26 @@ produced them.
     and without a terminal, telnet, a console, the local host, a container,
     a proxied login, a borrowed handle and an `as_user()` block. Where it
     cannot work, the refusal is declared and on the page.
+12. A command's answer is its own. Its value is the command's output, once
+    and exact, with nothing of otto's and nothing of an earlier command in
+    it (whether text the user asked the shell for, a trace or sudo's
+    prompt, is part of it is ruled case by case);
+    its exit code is the command's; and each answer belongs to the call
+    that asked, an `expects` pattern included. On every route and terminal
+    mode. This widens goal 10 from otto's frame to everything that is not
+    the command's.
+13. A failure says what failed. A command that ran and failed, one that
+    timed out, a connection that was lost, a credential or a means that
+    was refused, and a thing that is absent are different answers, and
+    each is the same answer on every route, for `run`, `exec`, the file
+    verbs and a container's `exec`. Transfers, `login` and application
+    shells are not in it yet.
+14. A path means the same on every transfer. A relative path, `~/`, a
+    name with a space, two sources with one name and a named user give
+    one result on every transfer backend, or a declared refusal on the
+    page. Where a ruling is still open (a pattern, a missing directory, a
+    relative path on an embedded mount) the page shows what each backend
+    does until it is made.
 
 ## Non-goals
 
@@ -414,8 +451,9 @@ Rulings that stand:
     bridge. A landing that adds code on one of those paths adds a tracked
     surface that reaches it, or says in its report that the path is not
     measured.
-- The bed is shared. The conformance lane's watchdog is 1,650 s
-  (`Makefile:1471`) against 1,499 s on its last run.
+- The bed is shared. The conformance lane's watchdog was 1,650 s against
+  1,499 s on its last run when this was written; since the frame
+  contract it is 2,250 s against a slowest measured run of 2,083 s.
 
 New here, not an earlier ruling: no container cell is published until
 identity and stopping hold inside a container. A container cell may exist in
@@ -425,7 +463,9 @@ container's fixes have a contract seen red first.
 Chris, 2026-12-09: Docker is a key part of this work. So container cells
 are no longer something that may exist: they enter the suite with the frame
 contract (see "Two contracts on every session"), unpublished, on a unix ssh
-parent and on the local parent. The paused container-cells design
+parent. (This said "and on the local parent" until Chris ruled on
+2026-12-12 that containers are supported only on a remote host; see "A
+container is on a remote host".) The paused container-cells design
 (`2026-11-19-container-cells-design.md`) waited for `exec` to be a
 short-lived `run` on every host family, which is done. Its cell definitions
 are reused where they still hold. Its ordering of a stop fix and an identity
@@ -1700,8 +1740,8 @@ name the item it misses:
    a declared fact of the cell with an asserted refusal, not a skipped
    check.
 2. They run as conformance cells, from the cell's facts, on each parent the
-   suite has (a unix ssh parent and the local parent), in each terminal
-   mode the container offers. Not as e2e tests against one leased host
+   suite has (a unix ssh parent; no local parent since the ruling of
+   2026-12-12), in each terminal mode the container offers. Not as e2e tests against one leased host
    only.
 3. Expectations are read from the cell's facts, never from the product
    function under test (`tests/conformance/_entry.py:9-15`).
@@ -1726,6 +1766,299 @@ name the item it misses:
 Where their pull request chooses differently and the choice is better, this
 section changes to match, in the same review; the two never disagree.
 
+## Three more contracts, from the open issues
+
+Revision 18, 2026-12-12. The suite already certifies part of each of
+these three subjects: the output contract asserts an exact value and
+exit code, the timeout and cancel contracts assert that a stopped
+command is gone and the host usable, the concurrency contract asserts
+that each concurrent answer goes to its caller, and the transfer
+contract asserts the round trip's bytes and what a missing directory
+gives. The sweep's finding is what they leave out, which is where users
+reported most: stimuli that put something other than the command's
+output on the line, failures that read as a different failure or as no
+failure, and path shapes no transfer item uses. So these are not three
+new suites. Each is a named guarantee made of new arms beside the
+contracts that exist, on their instruments except where the text says
+an instrument is new.
+
+**One rule for all three.** The contract lands first and changes no
+product code. A fix lands in its own pull request and is seen red before
+it is green. What a known break carries depends on what is known of it:
+
+- **Carries #N.** The break is reproduced and fails every time. On the
+  bed the item is a strict expected failure naming the issue, item by
+  item and failure by failure; in a unit test it is a strict expected
+  failure there; in the behaviour record it is an entry in the record's
+  list of breaks. The fix's pull request removes it.
+- **Watches #N.** The issue is a failure seen once or rarely (#1962). A
+  strict mark would turn the lane red on every run that passes, so the
+  item asserts plainly and carries no mark; the issue is named beside it
+  so that a red run is filed there with its evidence.
+- **Claims #N.** The break was found by reading the code, or reported
+  with no cause known, and never reproduced (#1986, #1987, #1284, #2000,
+  #1828). The item is written, and its first run decides: red, and it
+  becomes "carries"; green, and closing the issue with that run as the
+  evidence is proposed to Chris.
+- **Waits on #N.** The right outcome is not ruled. No item asserts
+  either side until it is.
+
+**Bed rows and double rows.** A row marked "bed" is a conformance item
+on every cell whose facts allow it. Each bed arm is a surface of its own
+in the support matrix with exactly one control, as the suite's control
+discovery requires, and that control plants the fault on the cell it
+vouches for. A stimulus whose result depends on timing (where a read
+ends, when a job finishes, which of two calls gets there first), or
+that needs a fault no guest can be made to produce, is marked "double".
+A double row is a unit test under `tests/unit/`, built on the session
+and transport doubles landing 1 made for the behaviour record
+(`tests/unit/host_record/`). It has no cell and no matrix row, its
+control is a second double in the same file that breaks the guarantee
+and must be refused, and the page lists it as "checked on a double, not
+on a host".
+
+Naming one item and one failure in a bed expected-failure mark needs
+support the suite does not have: today's hook marks a whole cell. That
+support lands with the first of these pull requests, and landing 2 uses
+it rather than building its own.
+
+A pull request already open that fixes one of these (#1721, #1763,
+#1830, #1831, #1882, #1919) is not held up. If it lands before its
+contract, the contract's pull request adds the item without a mark, and
+shows it red once against the commit before the fix.
+
+### A command's answer is its own
+
+Goal 12, tracked in #2030. For every stimulus on `run`, `exec` and a
+named session: the value is the exact expected output and the exit code
+is the command's. Then a follow-up call returns its own answer and
+nothing else. The follow-up is the cell's distinct-answer command from
+the suite's vocabulary, with a token new to the call: a `printf` on a
+POSIX shell, and on a Zephyr shell an unknown command the shell quotes
+back with its own status. For `run` and a named session the follow-up
+is on the same session. For `exec` it is the next `exec` on the host.
+On an `AppShell`'s `cmd`, which has no exit code, the value alone is
+asserted and the follow-up is a second `cmd` of the application's own
+distinct statement. The follow-up is what catches an answer left on the
+line or taken by the wrong call.
+
+In: the value, the exit code, and which call an answer goes to. Out:
+whether stderr is merged, line endings on a terminal, and a login
+banner, which the output and terminal contracts own.
+
+| Stimulus | Runs | What is asserted | Issue |
+|---|---|---|---|
+| A prior `run("set -x")` on the session, then a command; `run` and named sessions only, since `exec` keeps no shell state | bed, shells with `set -x` | The exit code is exact for that command and the next three, no line of otto's own frame is in any value, and the follow-up's token appears in its value. Whether the trace lines the user asked for belong in the value is not ruled, so the value is not compared whole | carries #1906 |
+| A session whose shell is already tracing when otto gets it (set through the setup hook) | bed, same cells | The same | claims #1986 |
+| `send` of a command, then `expect` of the prompt pattern, three rounds, on a session just opened | bed, every cell with a prompt | Each `expect` returns the text up to the prompt that followed its own `send`; the first does not return the handshake's prompt. `send` and `expect` give no exit code, so none is asserted | carries #1890 |
+| `sleep 0 &` then `wait`, on a session with a terminal | double, with bash's and ksh's notice formats | No job-control notice (`[1] 123`, `[1]+ Done`) in that value or the follow-up's; the double delivers the notice both before and after the next command is sent | carries #1668 |
+| A command on an embedded shell whose return value is -1 | double, until a bed guest is measured to produce -1 | That it reads as ran and failed, not as never ran. What "ran and failed" looks like there is one of the failure contract's shapes, and the item is written when that is ruled. The page says the bed does not cover it | waits on #1605 |
+| `expects` with a numbered backreference: pattern `(a)\1` against output `aa` | bed | The pattern compiles, matches `aa`, and its response is sent once | carries #1683 |
+| `expects` with a pattern that can match a lone `_`, against output with no underscore | double, fixing where the read ends | The pattern is not answered by otto's end record | waits on #1682 |
+| A command an embedded shell rejects | bed, embedded cells | Already asserted by the output contract's unknown-command case; here it gains the follow-up, which on that shell is itself a rejected command | claims #1987 |
+| `sudo=True` where sudo asks a password | bed | `run` and `exec` give the same value. Whether otto's prompt line may be in it waits on #1981; the identity contract goes on asserting what the bed gave, so the two never assert opposite values | waits on #1981 |
+
+An empty batch of commands (#1876) reaches no host. It is a unit test
+of `run([])`, `Results.collect([])` and a walk over no hosts, not a
+cell contract, and it is written when #1876 is ruled; the open fix
+(#1882) raises `ValueError`.
+
+The bed surfaces, each with its one control planted on the cell: an
+answer left on the line (the follow-up arm, on every stimulus); a
+traced shell; the first `expect`; a backreference in `expects`. The
+frame instrument already runs around every item, so a stimulus here
+that leaks the frame fails as a leak.
+
+### A failure says what failed
+
+Goal 13, tracked in #2031. Five outcomes: ran and failed; timed out;
+connection lost; refused; absent. The guarantee is that each is told
+apart from the others, and told the same way on every route, for the
+verbs named here: `run`, `exec`, the file verbs (`exists`, `ls`,
+`glob`), a container's `exec`, and the three paths of otto's own that
+report one of these outcomes (`otto host probe`, the session handshake,
+a container step's teardown). `put`, `get`, `login` and an application
+shell are not in it yet; the page says so.
+
+**The shapes are not decided here.** Today a lost connection is a result
+with an error status and exit code -1 on one route and an exception on
+another (#1285, which opens with that question), and -1 also means
+"never ran" (#1605). The contract's pull request first writes the
+table of what each verb gives today for each outcome (status, exit
+code, exception type, the command line's exit code), measured. Chris
+rules the one shape per outcome from that table. Until then the only
+assertion a row makes about shape is that two routes given the same
+fault agree, with today's disagreements carried. Stable refusal codes
+are landing 6's; until then two refusals are told apart by their
+exception type and the means or credential the message names. The
+programming-interface issues that touch the same shapes (#1965, #1996)
+are read with that table and stay on their own track.
+
+| Stimulus | Runs | What is asserted | Issue |
+|---|---|---|---|
+| The transport raises mid-command: connection reset, timed out, host unreachable, and ssh's own disconnect | double: a transport that raises each | `run` and `exec` report the same outcome, on each route. What the next call does (reconnect, a new session, a named session reported closed, a bounded failure while the route is down) is written when Chris rules it | claims #1284, carries #1285 |
+| A 4,000-character `exec` on the BusyBox ssh cell | bed, that cell | The command's own result, not a lost connection | carries #1223 |
+| `exists`, `ls` and `glob` on a session that times out, and on one that has died | double | None answers absent or an empty list. Whether they raise, as the open fix (#1721) has it, is part of the shape ruling | carries #1669 |
+| A user whose credential the host refuses, with `sudo=True` and with `user=` | the behaviour record (`unix-ssh-login-is-root`, `unix-ssh-su-only`); bed with landing 2's users | A refusal naming the credential, with no wait for the command's timeout between the refused step and the refusal: in the record, no call follows the refused one | carries #1852 |
+| A user for whom no means exists, beside one whose means is refused | the same | Two refusals, different in type and in what they name | carries #1834 |
+| `otto host probe` on a host whose login outlasts the login's own timeout | double: a login that never answers | The probe's row reports the login's timeout, and the probe returns before the survey's budget ends, on the double's clock | carries #1341 |
+| The session handshake's liveness probe, when its write blocks | double: a transport whose write never returns | The write ends at the deadline the read has | claims #2000 |
+| A command that times out or is cancelled, in a container | bed, the container cells | Already asserted on a host by the timeout and cancel contracts; here it gains the container: a witness process inside the container is gone before the follow-up. The fix is landing 8's, and the mark stays until then | carries #1200 |
+| `otto test` interrupted during a container step, with the parent's session closed first by the loop's sweep | double: a parent session closed before teardown | The teardown reads the dead session as no answer, not as a refused staging root | carries #1893 |
+
+#1717 is a unit test's rare failure (`tests/unit/host/test_exec_frame.py`),
+not a break of this contract. It gets no new item, and nightly's repeat
+lane is where it is watched.
+
+A lost connection on the bed is not in this contract. The chaos lane
+already drops ssh on the link between two guests with an impairment
+that expires by itself (`tests/e2e/chaos/test_connection_drop.py`), and
+refuses to cut the login port of a guest with one interface. A bed arm
+would be that one ssh cut on that one hop. Whether it joins the
+conformance lane or stays in the chaos lane, which is outside the
+release path, is Chris's; until then the page says a lost connection is
+checked on a double.
+
+The two bed rows are surfaces of their own, each with its one control:
+the long `exec` (a control that reports the lost connection it must
+not), and the container stop (a control that leaves the witness
+running).
+
+### A path means the same on every transfer
+
+Goal 14, tracked in #2032. New arms beside the transfer contract. A
+cell has one transfer backend, so "every backend" means every drawn
+cell: each path shape runs on every drawn cell of one element per host
+family, which is every backend that family has (`scp`, `sftp`, `ftp`,
+`nc` and `shell` on unix; `console` on an embedded host; the local
+copy), and on one cell of each other element. `tftp` is left out until
+it is built. First with no user and then, with landing 2, with `user=`.
+On container cells, and on hosts with no account database, the `~` row
+is landing 8's, as part 4 says.
+
+In: where on the remote side a path names, and that the bytes there are
+the source's. Out: local-side paths beyond `~`, recursion, links, and
+the landed mode and owner, which the transfer contract and landing 2's
+files-and-owners checks own.
+
+A round trip can pass with both halves wrong in the same way, so each
+half is checked alone, by a new instrument. A new vocabulary field gives
+the cell's file-checksum command: `md5sum <path>` on unix, and on a
+Zephyr shell `fs read <path>` decoded by the suite's own decoder, never
+otto's. For a `put`, the landed file is read on the host by that
+command and compared with the source's checksum. For a `get`, the
+source is placed on the host by a command (`printf` on unix, `fs write`
+on Zephyr) and the local file's checksum compared with it. On an
+embedded cell the read is the same shell command the console backend's
+own `get` uses, so there the halves are independent of otto's decoder
+only, and the page says so. The instrument's control: a byte changed on
+the host by a command after the put must be refused, and a source
+changed after it was placed must be refused on get.
+
+| Path shape | What is asserted | Issue |
+|---|---|---|
+| Relative, on put and on get, on unix | As part 4 rules. With no `default_dest_dir`: the put lands in the user's home and the get reads from it. With one set: the put lands under it and the get still reads from the home, which is ruled and is not a failure | none; #1835's first example is the ruled case |
+| Relative, on an embedded host with a mount | Part 4 has no rule for it: today the put writes under the mount and the get asks for a bare name. The item is written when Chris rules | waits on #1835 |
+| `~/` in a remote path | The home of the user the transfer is for, resolved by otto before the backend (part 4). `~name` is refused before any byte moves, as part 4 has it until it is ruled otherwise | carries #1722 on the backends the first run shows doing otherwise; no mark elsewhere |
+| A pattern in a `get`'s source | Part 4 says nothing of patterns. The open fix (#1830) also makes `~name` a home, which waits on the same ruling | waits on #1722 |
+| A space, and a `;`, in a remote name, on put and on get | One file of exactly that name; no file of either half; a canary file the text after `;` would create does not exist. A `;` is asserted on the unix backends that reach a shell; a space on every backend | carries #1671 on get |
+| A space in a path on an embedded filesystem | The file named, not another | carries #1907 |
+| Two sources with the same name in one batch, put and get, `concurrent` on and off | The later entry, in batch order, does not report success, and the earlier file's bytes are not replaced. Whether the earlier entry is refused too, as #1670 asks, is Chris's | carries #1670 |
+| A remote destination that exists on the machine running otto and is not readable there (`/root/`), through `otto host put` | The transfer is attempted; the local filesystem's answer about a remote path refuses nothing | carries #1635 |
+| A missing directory | Already asserted by the transfer contract, which accepts a refusal or the file inside it and never a file at the directory's path; here it gains the cells above and `user=`. Which of the two it should be is #1805's open ruling | waits on #1805 |
+| `user="root"` on a host that has only telnet (the BusyBox telnet cell) | Owned by landing 2's identity checks; named here so the path contract does not repeat it | carries #1790 |
+| Every put and get above | The half-by-half checksum | watches #1962 |
+
+The surfaces, each with its one control planted on the cell: the
+checksum instrument (above); a relative path (a file placed in the
+access account's home instead); a name with a space (a file of half the
+name); a `;` (the canary created); two sources with one name (the
+earlier file replaced by a command). The #1635 row is a unit test of
+the command line, since it never reaches a host.
+
+### What two existing subjects take in
+
+**A session's life** (landings 6 and 8). These four are binding on
+landing 6's own addition to this document. Added to its session
+contract: a `close()` beside an open in flight leaves no session open
+and unregistered (#1704, on a double that fixes the order); a user's
+session cannot take a name otto keeps for itself (#1706); on a console
+whose shell outlives the session, a close undoes every proxy hop and
+unscoped switch it made (#1388); a cancel during `as_user()`'s entry
+leaves the session as it was (#1696, on a double). The single-client
+console (#1802, #1980) is already there.
+
+**Every verb on every kind of host** (ruling 8). `login` on the local
+host and on an embedded host (#1836, #1837) was in no landing. It is
+added to landing 7's list, for Chris to order with the other gaps.
+
+Two `login` defects share the terminal capture the frame contract's
+second pull request builds, but are not frame leaks: a clean error and
+a clean prompt under the wrong user hold no scaffolding. Each is
+asserted on that capture, apart from the frame. A `login` to a
+container opens a shell that answers a command (claims #1828): in the
+second pull request this is the `login` item's own round trip on the
+container cells, which fails naming the runtime's refusal when the
+terminal holds it. Its first bed run was green on both cells, so the
+claim is not reproduced there; the issue stays open for Chris, since
+the reporting user's image and runtime are not the bed's. After leaving a `login` reached by
+`su`, the terminal reaches end of file and otto exits 0, rather than
+dropping to the login's user (carries #1995); it needs a cell that
+reaches its user by `su` from a login that is not root, which landing 2
+measures, so it lands with landing 2's `login` checks.
+
+One application inside another (#1999) and an embedded application
+(#2020) stay with "An application shell works everywhere".
+
+**A container is on a remote host.** Chris, 2026-12-12: a container host
+inherits from `RemoteHost`, because containers are supported only on a
+remote host (#1944). So the container cells the second pull request
+builds are on unix ssh parents only. The earlier text that asked for a
+cell on the local parent too (Chris, 2026-12-09, before this ruling) is
+amended where it stands; landing 1's record keeps its local-parent
+scenario, because the record shows what the code does today. Landing
+8's "containers on any parent" means a remote parent reached by ssh,
+telnet or a console, each where the suite has a cell. No cell is built
+on the local parent. What a container declared on the local host
+becomes (a refusal, or support kept and unpublished) is not ruled; it
+is Chris's, it is settled in landing 8's addition, and a refusal of
+what works today is a row in "Breaking changes".
+
+### Where they land
+
+| Order | What | Why there |
+|---|---|---|
+| 1 | The frame contract's second pull request: the `login` terminal capture and the container cells | Already ordered; the #1828 assertion and the container stop row (#1200) need its cells |
+| 2 | A path means the same on every transfer, with no user | The transfer contract and its cells exist, so the contract is in place when the open transfer fixes (#1721, #1830) are reviewed; none waits for it. It brings the item-by-item expected-failure support |
+| 3 | A command's answer is its own | It reuses the frame instrument and touches no identity code |
+| 4 | A failure says what failed: the double rows, the long `exec` and the container stop | Nothing in them needs landing 2 |
+| with landing 2 | The path contract with `user=`; the failure contract's two refusal rows on the bed | Landing 2 builds the users and the files-and-owners fixture |
+| landing 6 | The session additions | The session contract is built there |
+
+None of them waits for landing 4 or 5: a contract that is green before
+the planner moves the code and green after it is the check that the
+move changed nothing (goal 4).
+
+**What this costs.** The bed lane's slowest measured run is 2,083 s
+under a 2,250 s ceiling, so by the Makefile's rule a bed addition of
+any size may raise the ceiling, and Chris sees each rise with its
+measurement. (The second frame pull request did not: with the `login`
+contract and the container cells the lane measured 1,737 s and
+1,689 s.) Double rows cost the bed nothing. The command rows on the
+bed are one command and one follow-up per cell. The path rows are the
+expensive ones: eight shapes by put and get by the cells named above,
+and again with a user. The plan estimates them from the transfer
+contract's measured time per item before the pull request is opened,
+and each pull request brings its measured lane time.
+
+Issues the sweep left outside conformance, each on its own track: the
+shape of the programming interface (#1996, #1991, #1965), the log verbs
+(#1997, #1992, #1844), netcat's internals (#1352, #1324, #1318), a
+custom command frame on a restricted console (#1448, whose question is
+whether it is planned at all), and features (#1845, #1214, #1688,
+#1329). The two "decided twice" issues (#1697, #1784) are goal 4's
+subject and belong to landings 4 and 5; #1784 has an open fix (#1831).
+
 ## Landing 1 — identity: the record and the page
 
 ### Scenarios
@@ -1736,7 +2069,9 @@ Each has a stable id and a builder. The list is finite by choice.
 - unix over telnet; unix over a console;
 - the local host; embedded over telnet (a device has no users: its rows are
   refusals);
-- a container on a unix ssh parent and on a local parent.
+- a container on a unix ssh parent and on a local parent (the record
+  shows what the code does today; no conformance cell is built on the
+  local parent, see "A container is on a remote host").
 
 Kinds of user, where the family has them: the login; a user with a
 credential of their own; the same user with a credential scoped to telnet
@@ -2330,6 +2665,8 @@ Every later landing lists its own, each a difference in the record.
 
 ## What this costs
 
+- **The three contracts of revision 18** are costed where they are
+  written, under "Where they land".
 - **Landing 1** was estimated at three to four thousand lines beside the
   tests and measured at about twenty-four thousand (some fifteen thousand
   of harness and nine thousand of its own tests), with a committed record of
@@ -2492,6 +2829,20 @@ Ruling 8 he made the same day, on seeing the first record.
     that someone else is trying to run under for lab reservations. That's
     a separate mechanism. The tilde should always evaluate to the actual
     user's home that is running it." Written into part 4's local side.
+12. **The sweep of open issues, 2026-12-12.** Chris asked that every
+    command and transfer inconsistency filed in the previous weeks be
+    covered by the conformance work, "both in verification and in fixes",
+    then agreed to add the missing contract rows to this document, and
+    asked for "a more cohesive structure for what we want to support and
+    certify". Written as goals 12 to 14 and "Three more contracts, from
+    the open issues". He ruled the closures: #1408, #1461, #1348, #1817,
+    #1705, #1449 and #2009 closed as not planned; #1357, #1723, #1848,
+    #1577 and #2010 closed as duplicates; #1214 and #1329 stay open
+    ("still planned", and "you don't want a bunch of unnecessary stuff to
+    be created"). And: "a container host should inherit from remote host,
+    because we only want to support Docker containers on a remote host"
+    (#1944). Not yet ruled: whether #1448 is planned at all, the three
+    contracts themselves, and where each lands.
 
 Coming later, with evidence: each refused row's class; the one result of a
 put onto a file that exists, for root and for anyone else (part 4); the
@@ -2668,6 +3019,117 @@ Revision 17, not yet approved:
   a leak claimed by reading there and not reproduced.
 - The bed lane's ceiling is raised by the Makefile's own rule from the
   measured runs, which are in the pull request.
+
+Revision 18, not yet approved:
+
+- Three contracts, not one: what a command returns, how a failure is
+  told, and what a path means fail for different reasons and are fixed in
+  different code.
+- They are arms beside the output, frame, timeout, cancel and transfer
+  contracts, not new suites. Each bed arm is a surface of its own with
+  one control; a row that needs a double is a unit test on landing 1's
+  doubles, with no cell and no matrix row.
+- The path contract checks each half of a transfer alone, with a new
+  file-checksum command in the suite's vocabulary.
+- The order in "Where they land": the path contract with no user
+  before the command contract.
+- Each contract lands before its fixes and holds no fix up; the places in
+  "Where they land" are mine, and the order is Chris's (ruling 1). The
+  path contract's half with no user comes first, so the open transfer
+  fixes do not land with no contract.
+- Carries, watches, claims: only a reproduced break is a strict expected
+  failure. A rare failure is asserted plainly and watched. An
+  unreproduced claim is decided by the item's first run, and a green one
+  is a proposal to Chris to close the issue.
+- Timing-dependent stimuli run on a double in the hermetic suite, never
+  on the bed.
+- A follow-up call with the cell's distinct-answer command is the check
+  for an answer left on the line.
+- A put is read back by a command and a get's source placed by one, each
+  compared by checksum, never by a second transfer.
+- A lost connection is asserted on a transport double. A cut on the bed
+  is a later widening, of one error, only if it touches one cell.
+- Container cells are built on unix ssh parents only: the two the paused
+  design measured, `alpine:3.20` on test3 and `centos:7` on test1. In the
+  second frame pull request they are drawn by the frame contracts alone;
+  the timeout, cancel, output, log and dry-run contracts take them in
+  afterwards (#1794), and they stay out of the published matrix until
+  landing 8.
+- `login` runs as a child process on a pseudo-terminal, so the suite does
+  not see the marker ids it mints. A test-side wrapper around the child
+  records them to a file, and the frame check reads the terminal's bytes
+  and the child's `session.log` with the function the other frame
+  contracts use. A plain `login` mints no marker (only a proxied or a
+  hooked one does), so there the check finds otto's fixed tokens only.
+  Its control has the child mint one marker of its own, types it at the
+  prompt, and must find that marker in both places. A `login` to a
+  container is driven at `BaseHost.login`, one layer below the command
+  line, because a container reaches the command line only through a
+  project's compose file. No product code changes for any of it.
+- #1828 is the `login` item's round trip on the container cells in the
+  second frame pull request; #1995 lands with landing 2's `login`
+  checks.
+- What the `login` contract covers, and does not. It runs on every unix
+  cell over ssh, telnet and a console, and on the two container cells.
+  Its "proxied" leg is `login --user <a proxy user>` where the lab
+  declares one (three unix guests, over ssh and telnet), which is a
+  switch to a user reached through a proxy, not a host whose own login
+  is proxied as the other frame contracts' proxied leg is. No hooked
+  login is driven, though a hooked login mints. So goal 10's "every
+  way of getting in" is not yet met for `login`: a host whose own
+  login is proxied, and a session hook, are still to add.
+- A console whose server does not parse telnet is left out of the
+  `login` contract. The contract's first bed run found that a `login`
+  there types stray bytes and loses the first keystroke (#2037,
+  confirmed on the bed), and a failing login can leave that console
+  logged in for every later lane, so the cell is excluded with the
+  issue as its published reason rather than marked as an expected
+  failure. It comes back with the fix.
+- A `login` discards what is typed before its banner (#2038, low). The
+  contract waits for the banner and the shell's prompt, as a person
+  does, so it does not check that.
+- Whether `session.log` is complete is not the frame contract's subject.
+  Requiring the typed command's answer as a line of the log found that
+  the log loses text after a private-mode escape sequence (#2046, which
+  also loses text from logged command output). Carried on the `login`
+  surface it would have published that surface as broken on GNU/Linux,
+  which it is not, so the check is out of the frame contract and #2046
+  is pinned by two unit tests that are strict expected failures. It
+  belongs to "A failure says what failed"'s neighbour, the log contract,
+  when that takes in `login`.
+- The item-by-item expected-failure support is built in this pull
+  request, with its own tests, and nothing declares it yet. The path
+  contract uses it rather than bringing it.
+- When a device is measured over some routes and excluded over another,
+  the stored row reads as measured (#2044). For `login` a generated
+  paragraph on the command-contracts index says what is and is not
+  checked.
+- `login` on the local host and on an embedded host joins landing 7's
+  list rather than getting a landing of its own.
+- The issues listed as outside conformance stay open on their own tracks.
+
+Revision 18 leaves these to Chris, and writes no assertion that takes a
+side:
+
+- The one shape of each of the five failure outcomes, from the measured
+  table; whether `exists`, `ls` and `glob` raise; what the next call does
+  after a lost connection.
+- Whether trace lines a user turned on are part of a command's value.
+- #1981 (sudo's prompt line), #1876 (an empty batch), #1682 (an `expects`
+  pattern against otto's end record).
+- Patterns in a remote path, and whether `~name` becomes a home (#1722,
+  #1830); until then part 4's refusal of `~name` is what is asserted.
+- A relative path on an embedded host with a mount (#1835), a missing
+  directory (#1805), and what an embedded command returning -1 reads
+  as (#1605).
+- Whether one ssh cut on the bed joins the conformance lane or stays in
+  the chaos lane.
+- Two sources with one name: whether the earlier entry is refused too
+  (#1670). That the later one does not succeed is asserted either way.
+- What a container declared on the local host becomes.
+- Whether #1448 is planned.
+- The session additions' outcomes that are refusals: a reserved session
+  name (#1706), and a close that undoes proxy hops (#1388).
 
 ## Left to the builder
 
