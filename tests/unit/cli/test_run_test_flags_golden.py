@@ -124,6 +124,34 @@ def _command(
     }
 
 
+_TAILS: "dict[str, tuple[str, ...]]" = {}
+"""Each command's probed tails, from the first world of this process that asked (:func:`tails`)."""
+
+
+def tails(world: World, selections: "list[list[str]]") -> "dict[str, list[dict[str, Any]]]":
+    """Make sure :data:`_TAILS` holds every command's tails; return the rows *world* gave, if any.
+
+    The tails are those of the command's help with no selection
+    (:func:`probed_tails`), and the world's text is the same in every world,
+    so they are asked for once per process: by the first world, and again by
+    any world whose *selections* include none, which needs those rows as its
+    own help. Such a world must give the tails the process already holds.
+    A world that asks nothing returns ``{}``.
+
+    Each row costs an ``otto`` process, five per world. A command's
+    ``--help`` is ordinary dispatch, which neither reads nor writes the
+    completion cache (``tests/unit/cli/test_entry_cache_rebuild.py`` pins
+    it), so a world that skips them answers its TABs from the same cache.
+    """
+    if [] not in selections and _TAILS:
+        return {}
+    base = {name: _rows(world.env, [], words) for name, words in COMMANDS.items()}
+    for name, rows in base.items():
+        given = tuple(probed_tails(rows))
+        assert _TAILS.setdefault(name, given) == given, (name, "two worlds, two sets of tails")
+    return base
+
+
 def capture(world: World, selections: "list[list[str]]" = SELECTIONS) -> "dict[str, Any]":
     """Each of *selections*' commands: each one's help rows and its TAB answers.
 
@@ -131,20 +159,20 @@ def capture(world: World, selections: "list[list[str]]" = SELECTIONS) -> "dict[s
     order: the names cache by a first ``otto``, the test-names tables by the
     first TAB that reads them (a cold table blocks that TAB until it is
     written). Every selection probes the same tails, those of the command's
-    help with no selection (:func:`probed_tails`). The world's root is
+    help with no selection (:func:`tails`). The world's root is
     written as ``<world>``.
     """
     seeded = run_otto(world.env, "--help")
     assert seeded.returncode == 0, seeded.stderr
     typer_tab(world.env, "otto test --markers ")
-    base = {name: _rows(world.env, [], words) for name, words in COMMANDS.items()}
+    base = tails(world, selections)
     got = {
         key(selection): {
             name: _command(
                 world.env,
                 " ".join(["otto", *selection, *words]),
                 _rows(world.env, selection, words) if selection else base[name],
-                probed_tails(base[name]),
+                list(_TAILS[name]),
             )
             for name, words in COMMANDS.items()
         }
@@ -155,7 +183,10 @@ def capture(world: World, selections: "list[list[str]]" = SELECTIONS) -> "dict[s
 
 @pytest.mark.parametrize("selection", SELECTIONS, ids=key)
 def test_the_flags_of_run_and_test_match_the_golden(tmp_path, selection):
-    """One selection per test: each runs some forty ``otto`` subprocesses."""
+    """One selection per test: each runs some forty ``otto`` subprocesses.
+
+    Five fewer in a process where an earlier world gave the tails (:func:`tails`).
+    """
     got = capture(options_golden_world(tmp_path), [selection])
     assert got[key(selection)] == golden_data()[key(selection)]
 
@@ -241,7 +272,8 @@ def test_a_selection_removes_exactly_the_out_of_scope_projects_flags_from_comple
 def _generate() -> None:
     """Write the golden from the code as it stands; see the module docstring.
 
-    The test's own route: one fresh world per selection.
+    The test's own route: one fresh world per selection, the first of which
+    (no selection) gives the tails every selection is probed with.
     """
     got: "dict[str, Any]" = {}
     for selection in SELECTIONS:
