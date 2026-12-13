@@ -186,9 +186,8 @@ def test_fragment_drops_a_sentence_that_is_only_a_see_link(checkout, fragment, r
 
 def test_pointer(checkout):
     out = _skill(checkout, "<!-- skill:pointer otto.version:get_version -->\n")
-    assert (
-        out == _head() + '`grep -n "^def get_version(" <otto>/version.py` then read about 3 lines\n'
-    )
+    pointer = '`grep -n "^def get_version(" <otto>/version.py` then read about 23 lines\n'
+    assert out == _head() + pointer
 
 
 def test_pointer_span_and_class(checkout):
