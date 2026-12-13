@@ -20,7 +20,6 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NoReturn, Protocol, cast, get_type_hints
 
 import typer
-from rich.markup import escape
 from typing_extensions import assert_never, override
 
 from ..config._typer import (
@@ -1381,6 +1380,8 @@ def _build_lab_run(ctx: typer.Context) -> _LabRun:
 
     identity = reservation_gate.identity
     if identity is not None and identity.source == "--holder":
+        from rich.markup import escape
+
         getLogger(__name__).info(
             rf"[bold magenta]\[reservations] acting as {escape(repr(identity.username))}"
             rf" (--holder)[/bold magenta]",

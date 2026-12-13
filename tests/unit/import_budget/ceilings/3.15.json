@@ -3,15 +3,15 @@
   "surfaces": {
     "bootstrap_project": {
       "by_bucket": {
-        "fd": 92,
-        "other": 318,
-        "otto:*": 22,
+        "fd": 90,
+        "other": 320,
+        "otto:*": 23,
         "otto:__init__": 2,
-        "otto:__init__.abi3-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3.so": 1,
-        "otto:__init__.abi3t-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3t-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3t.so": 1,
-        "otto:__init__.cpython-315-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-315-x86_64-linux-gnu.so": 1,
         "otto:__init__.cpython-315.pyc": 1,
         "otto:__init__.so": 1,
         "otto:bootstrap": 2,
@@ -35,7 +35,9 @@
         "otto:monitor": 20,
         "otto:params": 2,
         "otto:params.cpython-315.pyc": 1,
-        "otto:project": 32,
+        "otto:pre_lab_scope": 2,
+        "otto:pre_lab_scope.cpython-315.pyc": 1,
+        "otto:project": 28,
         "otto:registry": 2,
         "otto:registry.cpython-315.pyc": 1,
         "otto:result": 2,
@@ -53,19 +55,19 @@
         "site:pydantic": 214,
         "site:pydantic_core": 28,
         "site:pydantic_settings": 114,
-        "site:rich": 129,
+        "site:rich": 16,
         "site:shellingham": 16,
         "site:tomli": 2,
         "site:typer": 125,
         "site:typing_extensions": 3,
         "site:typing_inspection": 20,
-        "stdlib": 775,
+        "stdlib": 763,
         "workspace": 12
       },
       "by_process": {
-        "python": 2251
+        "python": 2126
       },
-      "file_ops": 2251,
+      "file_ops": 2126,
       "workspace": 12
     },
     "completion_docker_observed_warm": {
@@ -526,15 +528,15 @@
     },
     "cov": {
       "by_bucket": {
-        "fd": 62,
-        "other": 293,
-        "otto:*": 10,
+        "fd": 58,
+        "other": 292,
+        "otto:*": 11,
         "otto:__init__": 2,
-        "otto:__init__.abi3-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3.so": 1,
-        "otto:__init__.abi3t-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3t-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3t.so": 1,
-        "otto:__init__.cpython-315-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-315-x86_64-linux-gnu.so": 1,
         "otto:__init__.cpython-315.pyc": 1,
         "otto:__init__.so": 1,
         "otto:cli": 36,
@@ -546,25 +548,26 @@
         "otto:params.cpython-315.pyc": 1,
         "otto:registry": 2,
         "otto:registry.cpython-315.pyc": 1,
+        "otto:utils": 2,
+        "otto:utils.cpython-315.pyc": 1,
         "otto:version": 2,
         "otto:version.cpython-315.pyc": 1,
-        "site:*": 28,
+        "site:*": 27,
         "site:annotated_doc": 16,
         "site:annotated_types": 9,
         "site:otto_sh": 2,
         "site:pydantic": 194,
         "site:pydantic_core": 28,
-        "site:rich": 129,
         "site:shellingham": 16,
         "site:typer": 125,
         "site:typing_extensions": 3,
         "site:typing_inspection": 20,
-        "stdlib": 561
+        "stdlib": 547
       },
       "by_process": {
-        "python": 1589
+        "python": 1444
       },
-      "file_ops": 1589,
+      "file_ops": 1444,
       "workspace": 0
     },
     "dispatch_local_warm": {
@@ -788,45 +791,48 @@
     },
     "help": {
       "by_bucket": {
-        "fd": 62,
-        "other": 293,
-        "otto:*": 10,
+        "fd": 58,
+        "other": 292,
+        "otto:*": 12,
         "otto:__init__": 2,
-        "otto:__init__.abi3-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3.so": 1,
-        "otto:__init__.abi3t-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3t-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3t.so": 1,
-        "otto:__init__.cpython-315-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-315-x86_64-linux-gnu.so": 1,
         "otto:__init__.cpython-315.pyc": 1,
         "otto:__init__.so": 1,
         "otto:cli": 32,
-        "otto:config": 20,
+        "otto:config": 24,
         "otto:errors": 2,
         "otto:errors.cpython-315.pyc": 1,
         "otto:logger": 16,
         "otto:params": 2,
         "otto:params.cpython-315.pyc": 1,
+        "otto:pre_lab_scope": 2,
+        "otto:pre_lab_scope.cpython-315.pyc": 1,
         "otto:registry": 2,
         "otto:registry.cpython-315.pyc": 1,
+        "otto:utils": 2,
+        "otto:utils.cpython-315.pyc": 1,
         "otto:version": 2,
         "otto:version.cpython-315.pyc": 1,
-        "site:*": 28,
+        "site:*": 27,
         "site:annotated_doc": 16,
         "site:annotated_types": 9,
         "site:otto_sh": 2,
         "site:pydantic": 194,
         "site:pydantic_core": 28,
-        "site:rich": 129,
         "site:shellingham": 16,
         "site:typer": 125,
         "site:typing_extensions": 3,
         "site:typing_inspection": 20,
-        "stdlib": 561
+        "stdlib": 547
       },
       "by_process": {
-        "python": 1585
+        "python": 1448
       },
-      "file_ops": 1585,
+      "file_ops": 1448,
       "workspace": 0
     },
     "help_project": {
@@ -991,18 +997,18 @@
     },
     "host": {
       "by_bucket": {
-        "fd": 62,
-        "other": 293,
-        "otto:*": 10,
+        "fd": 60,
+        "other": 295,
+        "otto:*": 11,
         "otto:__init__": 2,
-        "otto:__init__.abi3-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3.so": 1,
-        "otto:__init__.abi3t-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3t-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3t.so": 1,
-        "otto:__init__.cpython-315-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-315-x86_64-linux-gnu.so": 1,
         "otto:__init__.cpython-315.pyc": 1,
         "otto:__init__.so": 1,
-        "otto:cli": 44,
+        "otto:cli": 40,
         "otto:config": 20,
         "otto:errors": 2,
         "otto:errors.cpython-315.pyc": 1,
@@ -1011,6 +1017,8 @@
         "otto:params.cpython-315.pyc": 1,
         "otto:registry": 2,
         "otto:registry.cpython-315.pyc": 1,
+        "otto:utils": 2,
+        "otto:utils.cpython-315.pyc": 1,
         "otto:version": 2,
         "otto:version.cpython-315.pyc": 1,
         "site:*": 28,
@@ -1019,17 +1027,17 @@
         "site:otto_sh": 2,
         "site:pydantic": 194,
         "site:pydantic_core": 28,
-        "site:rich": 129,
+        "site:rich": 16,
         "site:shellingham": 16,
         "site:typer": 125,
         "site:typing_extensions": 3,
         "site:typing_inspection": 20,
-        "stdlib": 561
+        "stdlib": 549
       },
       "by_process": {
-        "python": 1597
+        "python": 1472
       },
-      "file_ops": 1597,
+      "file_ops": 1472,
       "workspace": 0
     },
     "host_local_exec": {
@@ -1512,15 +1520,15 @@
     },
     "monitor": {
       "by_bucket": {
-        "fd": 62,
-        "other": 293,
+        "fd": 58,
+        "other": 292,
         "otto:*": 11,
         "otto:__init__": 2,
-        "otto:__init__.abi3-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3.so": 1,
-        "otto:__init__.abi3t-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3t-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3t.so": 1,
-        "otto:__init__.cpython-315-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-315-x86_64-linux-gnu.so": 1,
         "otto:__init__.cpython-315.pyc": 1,
         "otto:__init__.so": 1,
         "otto:cli": 36,
@@ -1536,23 +1544,22 @@
         "otto:utils.cpython-315.pyc": 1,
         "otto:version": 2,
         "otto:version.cpython-315.pyc": 1,
-        "site:*": 28,
+        "site:*": 27,
         "site:annotated_doc": 16,
         "site:annotated_types": 9,
         "site:otto_sh": 2,
         "site:pydantic": 194,
         "site:pydantic_core": 28,
-        "site:rich": 129,
         "site:shellingham": 16,
         "site:typer": 125,
         "site:typing_extensions": 3,
         "site:typing_inspection": 20,
-        "stdlib": 561
+        "stdlib": 547
       },
       "by_process": {
-        "python": 1593
+        "python": 1444
       },
-      "file_ops": 1593,
+      "file_ops": 1444,
       "workspace": 0
     },
     "reservation": {
@@ -1601,15 +1608,15 @@
     },
     "run": {
       "by_bucket": {
-        "fd": 62,
-        "other": 293,
-        "otto:*": 11,
+        "fd": 60,
+        "other": 295,
+        "otto:*": 12,
         "otto:__init__": 2,
-        "otto:__init__.abi3-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3.so": 1,
-        "otto:__init__.abi3t-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3t-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3t.so": 1,
-        "otto:__init__.cpython-315-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-315-x86_64-linux-gnu.so": 1,
         "otto:__init__.cpython-315.pyc": 1,
         "otto:__init__.so": 1,
         "otto:cli": 36,
@@ -1623,6 +1630,8 @@
         "otto:params.cpython-315.pyc": 1,
         "otto:registry": 2,
         "otto:registry.cpython-315.pyc": 1,
+        "otto:utils": 2,
+        "otto:utils.cpython-315.pyc": 1,
         "otto:version": 2,
         "otto:version.cpython-315.pyc": 1,
         "site:*": 28,
@@ -1631,30 +1640,30 @@
         "site:otto_sh": 2,
         "site:pydantic": 194,
         "site:pydantic_core": 28,
-        "site:rich": 129,
+        "site:rich": 16,
         "site:shellingham": 16,
         "site:typer": 125,
         "site:typing_extensions": 3,
         "site:typing_inspection": 20,
-        "stdlib": 561
+        "stdlib": 549
       },
       "by_process": {
-        "python": 1593
+        "python": 1472
       },
-      "file_ops": 1593,
+      "file_ops": 1472,
       "workspace": 0
     },
     "run_bootstrapped": {
       "by_bucket": {
-        "fd": 86,
-        "other": 311,
+        "fd": 84,
+        "other": 313,
         "otto:*": 19,
         "otto:__init__": 2,
-        "otto:__init__.abi3-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3.so": 1,
-        "otto:__init__.abi3t-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3t-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3t.so": 1,
-        "otto:__init__.cpython-315-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-315-x86_64-linux-gnu.so": 1,
         "otto:__init__.cpython-315.pyc": 1,
         "otto:__init__.so": 1,
         "otto:bootstrap": 2,
@@ -1674,7 +1683,7 @@
         "otto:models": 28,
         "otto:params": 2,
         "otto:params.cpython-315.pyc": 1,
-        "otto:project": 32,
+        "otto:project": 28,
         "otto:registry": 2,
         "otto:registry.cpython-315.pyc": 1,
         "otto:result": 2,
@@ -1691,30 +1700,30 @@
         "site:pydantic": 210,
         "site:pydantic_core": 28,
         "site:pydantic_settings": 114,
-        "site:rich": 129,
+        "site:rich": 16,
         "site:shellingham": 16,
         "site:typer": 125,
         "site:typing_extensions": 3,
         "site:typing_inspection": 20,
-        "stdlib": 769
+        "stdlib": 757
       },
       "by_process": {
-        "python": 2155
+        "python": 2026
       },
-      "file_ops": 2155,
+      "file_ops": 2026,
       "workspace": 0
     },
     "schema": {
       "by_bucket": {
-        "fd": 62,
-        "other": 293,
-        "otto:*": 10,
+        "fd": 58,
+        "other": 292,
+        "otto:*": 11,
         "otto:__init__": 2,
-        "otto:__init__.abi3-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3.so": 1,
-        "otto:__init__.abi3t-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3t-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3t.so": 1,
-        "otto:__init__.cpython-315-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-315-x86_64-linux-gnu.so": 1,
         "otto:__init__.cpython-315.pyc": 1,
         "otto:__init__.so": 1,
         "otto:cli": 36,
@@ -1726,38 +1735,39 @@
         "otto:params.cpython-315.pyc": 1,
         "otto:registry": 2,
         "otto:registry.cpython-315.pyc": 1,
+        "otto:utils": 2,
+        "otto:utils.cpython-315.pyc": 1,
         "otto:version": 2,
         "otto:version.cpython-315.pyc": 1,
-        "site:*": 28,
+        "site:*": 27,
         "site:annotated_doc": 16,
         "site:annotated_types": 9,
         "site:otto_sh": 2,
         "site:pydantic": 194,
         "site:pydantic_core": 28,
-        "site:rich": 129,
         "site:shellingham": 16,
         "site:typer": 125,
         "site:typing_extensions": 3,
         "site:typing_inspection": 20,
-        "stdlib": 561
+        "stdlib": 547
       },
       "by_process": {
-        "python": 1589
+        "python": 1444
       },
-      "file_ops": 1589,
+      "file_ops": 1444,
       "workspace": 0
     },
     "test": {
       "by_bucket": {
-        "fd": 62,
-        "other": 293,
+        "fd": 60,
+        "other": 295,
         "otto:*": 11,
         "otto:__init__": 2,
-        "otto:__init__.abi3-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3.so": 1,
-        "otto:__init__.abi3t-aarch64-linux-gnu.so": 1,
+        "otto:__init__.abi3t-x86_64-linux-gnu.so": 1,
         "otto:__init__.abi3t.so": 1,
-        "otto:__init__.cpython-315-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-315-x86_64-linux-gnu.so": 1,
         "otto:__init__.cpython-315.pyc": 1,
         "otto:__init__.so": 1,
         "otto:cli": 36,
@@ -1779,17 +1789,17 @@
         "site:otto_sh": 2,
         "site:pydantic": 194,
         "site:pydantic_core": 28,
-        "site:rich": 129,
+        "site:rich": 16,
         "site:shellingham": 16,
         "site:typer": 125,
         "site:typing_extensions": 3,
         "site:typing_inspection": 20,
-        "stdlib": 561
+        "stdlib": 549
       },
       "by_process": {
-        "python": 1593
+        "python": 1468
       },
-      "file_ops": 1593,
+      "file_ops": 1468,
       "workspace": 0
     },
     "test_project": {
