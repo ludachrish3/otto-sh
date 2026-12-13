@@ -1,149 +1,21 @@
 {
-  "base": "v0.22.0",
+  "base": "v0.23.0",
   "entries": [
     {
       "surface": "completion_hosts_past_sep_handover",
+      "minor": "3.10",
       "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
+        "workspace": 1
       },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
+      "why": "One more stat of the generated project's library directory (genproject/pylib 4 -> 5), on CPython 3.10 and 3.11 only. The stat is the failed import probe `from org.python.core import PyStringMap` at the top of 3.10's and 3.11's pickle.py (3.12 removed it): a top-level name found nowhere walks every sys.path entry, and the path finder stats each entry's directory to check its cache. pickle is first imported by rich.style. Before #455, otto.cli.invoke imported rich.markup at module level, which loads rich.style and so pickle while the CLI starts, before the project appends pylib to sys.path (Project.add_libs_to_pythonpath). #455 defers that import into _build_lab_run; on this TAB nothing loads Rich until the host-summary enumeration imports otto.host.unix_host and otto.host.embedded_host (through otto.logger.formatters and otto.host.transfer.progress), after pylib is on sys.path, so the probe now crosses one more entry. Measured locally: with only that deferral reverted the count is back at 4; with only the DEFAULT_COMMAND_TIMEOUT move reverted it stays at 5, so the move plays no part. Loading Rich before the project would remove this stat but give back the deferral's 127 to 157 file operations on ten other surfaces, so the stat is approved rather than avoided."
     },
     {
-      "surface": "completion_project_handover",
+      "surface": "completion_hosts_past_sep_handover",
+      "minor": "3.11",
       "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
+        "workspace": 1
       },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "completion_remote_path_hit",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "completion_remote_path_hit_reserved",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "dispatch_local_warm",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "dispatch_project_warm",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "help_project",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "help_project_warm",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "host_local_exec",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "host_local_get",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "host_local_put",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "host_ssh_exec",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "host_ssh_login",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "test_project",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "tracked_host_power",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "tracked_host_probe",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "tracked_init",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
-    },
-    {
-      "surface": "tracked_tunnel",
-      "buckets": {
-        "otto:*": 1,
-        "otto:cancel_safe": 2
-      },
-      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
+      "why": "One more stat of the generated project's library directory (genproject/pylib 4 -> 5), on CPython 3.10 and 3.11 only. The stat is the failed import probe `from org.python.core import PyStringMap` at the top of 3.10's and 3.11's pickle.py (3.12 removed it): a top-level name found nowhere walks every sys.path entry, and the path finder stats each entry's directory to check its cache. pickle is first imported by rich.style. Before #455, otto.cli.invoke imported rich.markup at module level, which loads rich.style and so pickle while the CLI starts, before the project appends pylib to sys.path (Project.add_libs_to_pythonpath). #455 defers that import into _build_lab_run; on this TAB nothing loads Rich until the host-summary enumeration imports otto.host.unix_host and otto.host.embedded_host (through otto.logger.formatters and otto.host.transfer.progress), after pylib is on sys.path, so the probe now crosses one more entry. Measured locally: with only that deferral reverted the count is back at 4; with only the DEFAULT_COMMAND_TIMEOUT move reverted it stays at 5, so the move plays no part. Loading Rich before the project would remove this stat but give back the deferral's 127 to 157 file operations on ten other surfaces, so the stat is approved rather than avoided."
     }
   ]
 }
