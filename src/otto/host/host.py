@@ -81,6 +81,7 @@ from .identity import ROOT_LOGIN
 from .inventory_ref import InventoryRef
 from .lab_info import LabInfo
 from .log_haul import haul_globs
+from .options import DEFAULT_COMMAND_TIMEOUT as _DEFAULT_COMMAND_TIMEOUT
 from .options import DEPTH_OPT, RebootOptions, _validate_timeout
 from .toolchain import Toolchain, toolchain_removal_command
 
@@ -352,7 +353,7 @@ class ElevatedCommand:
     """
 
 
-DEFAULT_COMMAND_TIMEOUT = 30.0
+DEFAULT_COMMAND_TIMEOUT = _DEFAULT_COMMAND_TIMEOUT
 """Seconds a single command may run before otto gives up on it.
 
 Applies to :meth:`Host.run`, :meth:`Host.exec` and

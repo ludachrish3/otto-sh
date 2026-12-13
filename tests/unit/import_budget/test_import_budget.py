@@ -69,6 +69,7 @@ def test_surfaces_table_well_formed():
         "help_project",
         "help_project_warm",
         "bootstrap_project",
+        "run_help_project",
         "dispatch_project_warm",
         "completion_project_warm",
         "completion_project_handover",
@@ -218,6 +219,8 @@ def test_import_budget(surface, request):
         violations = harness.check_surface(surface, result, floor_file_ops=floor)
     assert not violations, "\n".join(violations)
     assert result["file_ops"]["total"] > 0, result["file_ops"]
+    if surface.key == "run_help_project":
+        assert "otto.host.host" not in result["modules"]
     if surface.key in ("host_local_put", "host_local_get"):
         dest = "put-dest" if surface.key == "host_local_put" else "get-dest"
         assert (harness.fixture_root(surface) / dest / "payload.txt").is_file()

@@ -9,7 +9,7 @@ from typing import (
     TypeVar,
 )
 
-from .host.host import DEFAULT_COMMAND_TIMEOUT
+from .host.options import DEFAULT_COMMAND_TIMEOUT
 
 if TYPE_CHECKING:
     from typing_extensions import Unpack
