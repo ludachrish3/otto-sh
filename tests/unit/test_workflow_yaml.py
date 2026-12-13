@@ -5,13 +5,12 @@ changes what it read cannot change what the next test reads, an edited file is
 parsed again, and another session parses for itself.
 """
 
-import hashlib
 from pathlib import Path
 
 import pytest
 import yaml
 
-from tests._fixtures import session_memo, workflow_yaml
+from tests._fixtures import workflow_yaml
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -21,7 +20,7 @@ _TEXT = "jobs:\n  build:\n    steps:\n      - run: make all\n"
 def test_each_caller_gets_its_own_copy(tmp_path: Path) -> None:
     path = tmp_path / "ci.yml"
     path.write_text(_TEXT, encoding="utf-8")
-    session = tmp_path / "session"
+    session = pytest.Stash()
 
     first = workflow_yaml.load(path, session)
     first["jobs"]["build"]["steps"].append({"run": "rm -rf /"})
@@ -33,7 +32,7 @@ def test_each_caller_gets_its_own_copy(tmp_path: Path) -> None:
 def test_an_edited_file_is_parsed_again(tmp_path: Path) -> None:
     path = tmp_path / "ci.yml"
     path.write_text(_TEXT, encoding="utf-8")
-    session = tmp_path / "session"
+    session = pytest.Stash()
     workflow_yaml.load(path, session)
 
     path.write_text(_TEXT.replace("make all", "make other"), encoding="utf-8")
@@ -52,14 +51,9 @@ def test_a_session_parses_a_text_once(tmp_path: Path, monkeypatch: pytest.Monkey
         return real(text)
 
     monkeypatch.setattr(workflow_yaml.yaml, "safe_load", counting)
-    one, other = tmp_path / "one", tmp_path / "other"
-    try:
-        for _ in range(3):
-            workflow_yaml.load(path, one)
-        workflow_yaml.load(path, other)
-        workflow_yaml.load(path, None)  # at collection: parsed, nothing kept
-        assert len(parses) == 3
-    finally:
-        digest = hashlib.blake2b(_TEXT.encode(), digest_size=20).hexdigest()
-        for session in (one, other):
-            session_memo.forget(f"workflow_yaml:{digest}", session)
+    one, other = pytest.Stash(), pytest.Stash()
+    for _ in range(3):
+        workflow_yaml.load(path, one)
+    workflow_yaml.load(path, other)
+    workflow_yaml.load(path, None)  # at collection: parsed, nothing kept
+    assert len(parses) == 3

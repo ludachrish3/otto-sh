@@ -3274,7 +3274,8 @@ user roles once per batch of recipes. Each new batch reads its own scenario.
 Keep `--dist loadgroup` so tests sharing an `xdist_group` stay on one worker.
 The guards that read a real collection of the whole tree take it from the
 `collect_marker_sets` fixture in `tests/unit/test_lane_invariants.py`. It
-spawns one child collection per session, however many modules bind it. Its
+keeps one collector on the pytest config, however many modules bind it.
+Reusing a temporary directory in a new session starts a fresh collector. Its
 consumers share the `lane_leg_membership` group. So do the gate-scope tests
 that classify every tracked test module, because they share one
 classification of the tree.
@@ -3415,7 +3416,7 @@ patches the shared answer's inputs computes its own.
 - The same module hands the page renderer one build of the conformance
   cells and profiles, which every page otherwise rebuilt.
 - A test that reads a GitHub workflow or a local action's YAML reads it with
-  `tests._fixtures.workflow_yaml.load(path, basetemp)`. It reads the file
+  `tests._fixtures.workflow_yaml.load(path, pytestconfig.stash)`. It reads the file
   every time, parses a text once per session (`per_session`, keyed on the
   text's digest, so an edited file is parsed again) and hands each caller a
   deep copy: half a millisecond for `ci.yml` against 65 ms to parse it.

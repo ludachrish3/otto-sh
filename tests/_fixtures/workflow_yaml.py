@@ -14,21 +14,21 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from tests._fixtures.session_memo import per_session
 
 
-def load(path: Path, basetemp: "Path | None") -> Any:
+def load(path: Path, stash: "pytest.Stash | None") -> Any:
     """*path* as ``yaml.safe_load`` gives it, a copy of the session's one parse of its text.
 
-    *basetemp* names the session (``tmp_path_factory.getbasetemp()``). ``None`` is for
-    a module-level read at collection, before the session has one: the text is parsed
-    and nothing is kept.
+    Pass ``pytestconfig.stash`` or ``None`` for a module-level read at collection,
+    when the text is parsed and nothing is kept.
     """
     text = path.read_text(encoding="utf-8")
-    if basetemp is None:
+    if stash is None:
         return yaml.safe_load(text)
     digest = hashlib.blake2b(text.encode(), digest_size=20).hexdigest()
-    parsed = per_session(f"workflow_yaml:{digest}", basetemp, lambda: yaml.safe_load(text))
+    parsed = per_session(f"workflow_yaml:{digest}", stash, lambda: yaml.safe_load(text))
     return copy.deepcopy(parsed)

@@ -1149,7 +1149,7 @@ def test_the_source_policy_is_a_declared_harness_opt_in():
     assert _SOURCE_ENV in AMBIENT_OPT_INS
 
 
-def test_upstream_drift_detection_is_a_nightly_job_and_never_a_push_gate(tmp_path_factory):
+def test_upstream_drift_detection_is_a_nightly_job_and_never_a_push_gate(pytestconfig):
     """The detector reads upstream, nightly. No push gate may. Pinned three ways.
 
     The three assertions are one rule seen from three sides: reading upstream's
@@ -1164,8 +1164,8 @@ def test_upstream_drift_detection_is_a_nightly_job_and_never_a_push_gate(tmp_pat
     that SOME nightly job forces upstream and reports its failure, so renaming
     or restructuring that job moves the guard instead of breaking it.
     """
-    basetemp = tmp_path_factory.getbasetemp()
-    ci = workflow_yaml.load(_WORKFLOWS / "ci.yml", basetemp)
+    stash = pytestconfig.stash
+    ci = workflow_yaml.load(_WORKFLOWS / "ci.yml", stash)
     for name, job in ci["jobs"].items():
         job_env = job.get("env", {}) or {}
         assert _SOURCE_ENV not in job_env, (
@@ -1176,7 +1176,7 @@ def test_upstream_drift_detection_is_a_nightly_job_and_never_a_push_gate(tmp_pat
             f"nightly.yml, where it opens an issue instead of blocking main."
         )
 
-    nightly = workflow_yaml.load(_WORKFLOWS / "nightly.yml", basetemp)
+    nightly = workflow_yaml.load(_WORKFLOWS / "nightly.yml", stash)
     detectors = [
         name
         for name, job in nightly["jobs"].items()
@@ -1195,14 +1195,14 @@ def test_upstream_drift_detection_is_a_nightly_job_and_never_a_push_gate(tmp_pat
         f"the Actions tab — which is the whole reason it was safe to move off the gate"
     )
 
-    for key in _unit_tree_jobs(basetemp):
-        workflow = workflow_yaml.load(_WORKFLOWS / key[0], basetemp)
+    for key in _unit_tree_jobs(stash):
+        workflow = workflow_yaml.load(_WORKFLOWS / key[0], stash)
         job_env = workflow["jobs"][key[1]].get("env", {}) or {}
         assert _SOURCE_ENV not in job_env, (
             f"{key[0]} `{key[1]}` only consumes the artifacts; forcing {_SOURCE_ENV} there "
             f"puts busybox.net back on a default lane's critical path"
         )
-    assert _unit_tree_jobs(basetemp), "premise: the allowlist no longer names a live consuming lane"
+    assert _unit_tree_jobs(stash), "premise: the allowlist no longer names a live consuming lane"
 
 
 # ─── the drift sweep: every pin, and an outage is not a mismatch ───────────
@@ -1507,7 +1507,7 @@ def test_an_unreachable_upstream_is_annotated_where_a_green_run_would_hide_it(mo
     )
 
 
-def test_the_drift_job_runs_the_sweep_and_not_the_reachability_probe(tmp_path_factory):
+def test_the_drift_job_runs_the_sweep_and_not_the_reachability_probe(pytestconfig):
     """Pinned against the workflow, because that is where the defect actually lived.
 
     The fixture can grow the most thorough sweep in the world and the job will
@@ -1515,7 +1515,7 @@ def test_the_drift_job_runs_the_sweep_and_not_the_reachability_probe(tmp_path_fa
     `make busybox-preflight`. Read from the step, not restated, so rewiring the
     job to any other target reddens here.
     """
-    nightly = workflow_yaml.load(_WORKFLOWS / "nightly.yml", tmp_path_factory.getbasetemp())
+    nightly = workflow_yaml.load(_WORKFLOWS / "nightly.yml", pytestconfig.stash)
     steps = nightly["jobs"]["busybox-upstream-drift"]["steps"]
     runs = " ".join(step.get("run", "") for step in steps)
 
@@ -1540,7 +1540,7 @@ def test_the_drift_job_runs_the_sweep_and_not_the_reachability_probe(tmp_path_fa
 
 
 @pytest.mark.parametrize("workflow", ["ci.yml", "nightly.yml"])
-def test_every_job_in_a_workflow_is_one_its_failure_report_waits_on(workflow, tmp_path_factory):
+def test_every_job_in_a_workflow_is_one_its_failure_report_waits_on(workflow, pytestconfig):
     """A job missing from `report-failure.needs` fails silently: no issue is opened.
 
     The test-isolation repeat moved from ci.yml to nightly.yml (#795) and left
@@ -1549,14 +1549,14 @@ def test_every_job_in_a_workflow_is_one_its_failure_report_waits_on(workflow, tm
     below could not see it, since it reads `needs`. Every job but the reporter
     itself is in `needs`, in both workflows.
     """
-    spec = workflow_yaml.load(_WORKFLOWS / workflow, tmp_path_factory.getbasetemp())
+    spec = workflow_yaml.load(_WORKFLOWS / workflow, pytestconfig.stash)
     jobs = set(spec["jobs"]) - {"report-failure"}
     needs = set(spec["jobs"]["report-failure"]["needs"])
     assert jobs <= needs, f"{workflow}: {sorted(jobs - needs)} can fail without opening an issue"
 
 
 @pytest.mark.parametrize("workflow", ["ci.yml", "nightly.yml"])
-def test_the_issue_names_the_jobs_that_failed_from_the_run_itself(workflow, tmp_path_factory):
+def test_the_issue_names_the_jobs_that_failed_from_the_run_itself(workflow, pytestconfig):
     """An auto-filed issue that omits the job that failed sends the reader to green logs.
 
     Issue #267 listed six jobs to check and every one of them had passed;
@@ -1568,7 +1568,7 @@ def test_the_issue_names_the_jobs_that_failed_from_the_run_itself(workflow, tmp_
     the wiring: each reporter runs that script for its own workflow and files
     the title it wrote.
     """
-    spec = workflow_yaml.load(_WORKFLOWS / workflow, tmp_path_factory.getbasetemp())
+    spec = workflow_yaml.load(_WORKFLOWS / workflow, pytestconfig.stash)
     report = spec["jobs"]["report-failure"]
     [write] = [step for step in report["steps"] if step.get("id") == "report"]
     assert "python3 scripts/ci_failure_report.py" in write["run"]
@@ -1596,11 +1596,11 @@ def test_the_issue_names_the_jobs_that_failed_from_the_run_itself(workflow, tmp_
     assert not listed, f"{workflow}: the reporter spells a job list by hand: {listed}"
 
 
-def test_only_a_landing_is_attributed_to_its_diff(tmp_path_factory):
+def test_only_a_landing_is_attributed_to_its_diff(pytestconfig):
     """A push has one landing before it; a nightly has however many landed that day."""
     runs = {}
     for workflow in ("ci.yml", "nightly.yml"):
-        spec = workflow_yaml.load(_WORKFLOWS / workflow, tmp_path_factory.getbasetemp())
+        spec = workflow_yaml.load(_WORKFLOWS / workflow, pytestconfig.stash)
         [write] = [s for s in spec["jobs"]["report-failure"]["steps"] if s.get("id") == "report"]
         runs[workflow] = write
     assert '--before "$BEFORE"' in runs["ci.yml"]["run"]
@@ -1777,7 +1777,7 @@ _UNIT_TREE_ENTRYPOINTS = (
 )
 
 
-def _flatten(steps: "list[dict]", basetemp: "Path | None") -> "list[dict]":
+def _flatten(steps: "list[dict]", stash: "pytest.Stash | None") -> "list[dict]":
     """``steps`` with each local ``uses: ./<dir>`` action's steps inlined at its position.
 
     Only ``<dir>/action.yml`` is resolved; an ``action.yaml`` fails loud (FileNotFoundError).
@@ -1786,14 +1786,14 @@ def _flatten(steps: "list[dict]", basetemp: "Path | None") -> "list[dict]":
     for step in steps:
         uses = str(step.get("uses", ""))
         if uses.startswith("./"):
-            action = workflow_yaml.load(CHECKOUT_ROOT / uses / "action.yml", basetemp)
-            flat.extend(_flatten(action["runs"]["steps"], basetemp))
+            action = workflow_yaml.load(CHECKOUT_ROOT / uses / "action.yml", stash)
+            flat.extend(_flatten(action["runs"]["steps"], stash))
         else:
             flat.append(step)
     return flat
 
 
-def _workflow_jobs(basetemp: "Path | None") -> "dict[tuple[str, str], list[dict]]":
+def _workflow_jobs(stash: "pytest.Stash | None") -> "dict[tuple[str, str], list[dict]]":
     """Every job in every workflow file -> its steps, keyed by (workflow, job).
 
     Local actions are flattened into the job's steps, and each step's ``run``
@@ -1802,14 +1802,14 @@ def _workflow_jobs(basetemp: "Path | None") -> "dict[tuple[str, str], list[dict]
     """
     jobs: "dict[tuple[str, str], list[dict]]" = {}
     for path in sorted(_WORKFLOWS.glob("*.yml")):
-        workflow = workflow_yaml.load(path, basetemp)
+        workflow = workflow_yaml.load(path, stash)
         for job, spec in workflow["jobs"].items():
             rows = matrix_rows(spec) or [{}]
             jobs[(path.name, job)] = [
                 {**s, "run": "\n".join(render(str(s["run"]), row) for row in rows)}
                 if "run" in s
                 else s
-                for s in _flatten(spec.get("steps", []), basetemp)
+                for s in _flatten(spec.get("steps", []), stash)
             ]
     return jobs
 
@@ -1831,30 +1831,30 @@ def _cache_steps(steps: "list[dict]") -> "list[dict]":
     return [s for s in steps if "cache" in str(s.get("uses", ""))]
 
 
-def _unit_tree_jobs(basetemp: "Path | None") -> "list[tuple[str, str]]":
+def _unit_tree_jobs(stash: "pytest.Stash | None") -> "list[tuple[str, str]]":
     return sorted(
         key
-        for key, steps in _workflow_jobs(basetemp).items()
+        for key, steps in _workflow_jobs(stash).items()
         if any(entry in _runs(steps) for entry in _UNIT_TREE_ENTRYPOINTS)
     )
 
 
-def test_every_entrypoint_spelling_still_names_a_live_job(tmp_path_factory):
+def test_every_entrypoint_spelling_still_names_a_live_job(pytestconfig):
     """Premise for the rule below, per entry: a spelling that matches no job
     makes the rule quiet on the consumer it used to cover. Renaming
     `tests_unit_repeat` would drop `unit-repeat` from the parametrization and
     leave every remaining row green — the exact silent loss this file exists
     to refuse — so each spelling must find at least one job, and the two
     known consumers must be among them."""
-    basetemp = tmp_path_factory.getbasetemp()
-    jobs = _workflow_jobs(basetemp)
+    stash = pytestconfig.stash
+    jobs = _workflow_jobs(stash)
     for entry in _UNIT_TREE_ENTRYPOINTS:
         matched = sorted(key for key, steps in jobs.items() if entry in _runs(steps))
         assert matched, (
             f"entrypoint {entry!r} matches no job in any workflow — the lane it covered "
             f"was renamed or removed; update _UNIT_TREE_ENTRYPOINTS in the same diff"
         )
-    consumers = _unit_tree_jobs(basetemp)
+    consumers = _unit_tree_jobs(stash)
     assert ("ci.yml", "tests-primary") in consumers, consumers
     assert ("ci.yml", "tests-canary") in consumers, consumers
     assert ("ci.yml", "tests") in consumers, consumers
@@ -1867,7 +1867,7 @@ def test_every_entrypoint_spelling_still_names_a_live_job(tmp_path_factory):
 
 @pytest.mark.parametrize("workflow_job", _unit_tree_jobs(None), ids="/".join)
 def test_every_lane_that_runs_the_unit_tree_caches_the_artifacts_it_only_consumes(
-    workflow_job, tmp_path_factory
+    workflow_job, pytestconfig
 ):
     """A lane that only CONSUMES the artifacts must not depend on their source being up.
 
@@ -1889,7 +1889,7 @@ def test_every_lane_that_runs_the_unit_tree_caches_the_artifacts_it_only_consume
     the tuple does not carry is not (the tuple's comment says so).
     """
     workflow, job = workflow_job
-    steps = _workflow_jobs(tmp_path_factory.getbasetemp())[workflow_job]
+    steps = _workflow_jobs(pytestconfig.stash)[workflow_job]
     # The suite's bytecode cache is another cache of these lanes (restored by
     # the same setup action, pinned in tests/unit/test_ci_gate_admission.py);
     # every cache step that is not that one must be the artifacts'.
@@ -1929,7 +1929,7 @@ def test_every_lane_that_runs_the_unit_tree_caches_the_artifacts_it_only_consume
     )
 
 
-def test_the_busybox_lane_never_caches_the_artifacts_it_verifies(tmp_path_factory):
+def test_the_busybox_lane_never_caches_the_artifacts_it_verifies(pytestconfig):
     """The load-bearing half. Caching HERE would delete the event the pin exists to catch.
 
     That job re-fetches cold so an upstream in-place rebuild reddens on the
@@ -1939,7 +1939,7 @@ def test_the_busybox_lane_never_caches_the_artifacts_it_verifies(tmp_path_factor
     lanes may cache precisely because this one does not, so this assertion is
     what makes those safe.
     """
-    jobs = _workflow_jobs(tmp_path_factory.getbasetemp())
+    jobs = _workflow_jobs(pytestconfig.stash)
     assert _cache_steps(jobs[("ci.yml", "busybox")]) == [], (
         "the busybox job caches its artifacts; it must re-fetch cold every run, because "
         "detection of an upstream in-place rebuild lives there and nowhere else"

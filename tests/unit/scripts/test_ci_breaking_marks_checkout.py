@@ -28,7 +28,6 @@ real git runs.
 
 import os
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -48,8 +47,8 @@ INLINE_TEXT = "# a header that merely mentions # api-snapshot v2 inline\notto:Al
 CHECK = f"uv run python scripts/check_breaking_marks.py {BASE_SHA}..HEAD"
 
 
-def _marking_step_script(basetemp: Path) -> str:
-    ci = workflow_yaml.load(CHECKOUT_ROOT / ".github" / "workflows" / "ci.yml", basetemp)
+def _marking_step_script(stash: pytest.Stash) -> str:
+    ci = workflow_yaml.load(CHECKOUT_ROOT / ".github" / "workflows" / "ci.yml", stash)
     (step,) = [
         s for s in ci["jobs"]["lint-python"]["steps"] if "check-breaking-marks" in s.get("name", "")
     ]
@@ -58,7 +57,7 @@ def _marking_step_script(basetemp: Path) -> str:
 
 def _run_marking_step(
     tmp_path,
-    tmp_path_factory,
+    pytestconfig,
     *,
     event: str,
     base_text: "str | None" = None,
@@ -93,7 +92,7 @@ def _run_marking_step(
     for stub in ("git", "uv"):
         (bin_dir / stub).chmod(0o755)
     script = (
-        _marking_step_script(tmp_path_factory.getbasetemp())
+        _marking_step_script(pytestconfig.stash)
         .replace("${{ github.event_name }}", event)
         .replace("${{ github.event.pull_request.head.sha }}", HEAD_SHA)
         .replace("${{ github.event.pull_request.base.sha }}", BASE_SHA)
@@ -121,11 +120,11 @@ def _run_marking_step(
 
 
 def _run_pr_step(
-    tmp_path, tmp_path_factory, base_text: "str | None", head_text: "str | None"
+    tmp_path, pytestconfig, base_text: "str | None", head_text: "str | None"
 ) -> "list[str]":
     """Run the marking step as a pull_request; return the stubs' logged argv lines."""
     proc, calls = _run_marking_step(
-        tmp_path, tmp_path_factory, event="pull_request", base_text=base_text, head_text=head_text
+        tmp_path, pytestconfig, event="pull_request", base_text=base_text, head_text=head_text
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     return calls
@@ -153,9 +152,9 @@ def _run_pr_step(
     ],
 )
 def test_a_v2_era_pr_is_detached_to_its_head_before_the_check(
-    tmp_path, tmp_path_factory, base_text, head_text
+    tmp_path, pytestconfig, base_text, head_text
 ):
-    calls = _run_pr_step(tmp_path, tmp_path_factory, base_text, head_text)
+    calls = _run_pr_step(tmp_path, pytestconfig, base_text, head_text)
     checkout = f"git checkout -q --detach {HEAD_SHA}"
     assert checkout in calls, calls
     assert calls.index(checkout) < calls.index(CHECK)
@@ -172,14 +171,14 @@ def test_a_v2_era_pr_is_detached_to_its_head_before_the_check(
     ],
     ids=["v1-both", "v2-marker-not-a-whole-line", "v1-base-no-head", "no-base-v1-head", "neither"],
 )
-def test_a_v1_pr_keeps_the_merged_tree_checkout(tmp_path, tmp_path_factory, base_text, head_text):
-    calls = _run_pr_step(tmp_path, tmp_path_factory, base_text, head_text)
+def test_a_v1_pr_keeps_the_merged_tree_checkout(tmp_path, pytestconfig, base_text, head_text):
+    calls = _run_pr_step(tmp_path, pytestconfig, base_text, head_text)
     assert not [c for c in calls if c.startswith("git checkout")], calls
     assert calls[-1] == CHECK
 
 
-def test_both_endpoint_gates_precede_the_detach_in_the_script(tmp_path_factory):
-    script = _marking_step_script(tmp_path_factory.getbasetemp())
+def test_both_endpoint_gates_precede_the_detach_in_the_script(pytestconfig):
+    script = _marking_step_script(pytestconfig.stash)
     checkout_at = script.index("git checkout")
     for sha in ("base.sha", "head.sha"):
         gate = f'git show "${{{{ github.event.pull_request.{sha} }}}}:{GOLDEN}"'
@@ -211,11 +210,11 @@ CHECKER = "uv run python scripts/check_breaking_marks.py "
     ],
 )
 def test_a_v2_golden_without_its_two_header_lines_fails_before_the_check(
-    tmp_path, tmp_path_factory, event, checked_out
+    tmp_path, pytestconfig, event, checked_out
 ):
     proc, calls = _run_marking_step(
         tmp_path,
-        tmp_path_factory,
+        pytestconfig,
         event=event,
         base_text=V2_TEXT,
         head_text=checked_out,
@@ -229,11 +228,11 @@ def test_a_v2_golden_without_its_two_header_lines_fails_before_the_check(
 @pytest.mark.parametrize("event", ["pull_request", "push"])
 @pytest.mark.parametrize("checked_out", [V2_TEXT, V1_TEXT, None], ids=["v2", "v1", "absent"])
 def test_a_well_headed_v1_or_absent_golden_reaches_the_check(
-    tmp_path, tmp_path_factory, event, checked_out
+    tmp_path, pytestconfig, event, checked_out
 ):
     proc, calls = _run_marking_step(
         tmp_path,
-        tmp_path_factory,
+        pytestconfig,
         event=event,
         base_text=V2_TEXT,
         head_text=checked_out,

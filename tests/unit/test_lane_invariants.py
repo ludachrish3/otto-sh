@@ -956,7 +956,7 @@ _COLLECTOR_MEMO = "lane-leg-collector"
 
 
 @pytest.fixture(scope="session")
-def collect_marker_sets(tmp_path_factory: pytest.TempPathFactory):
+def collect_marker_sets(pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory):
     """Memoised real collection, keyed by path set (:func:`_marker_set_collector`).
 
     The collection runs lazily, inside the first test that asks, so it counts
@@ -972,13 +972,14 @@ def collect_marker_sets(tmp_path_factory: pytest.TempPathFactory):
     collection per session, whichever binding asks first, where each binding
     used to spawn its own.
     """
-    return _session_marker_collector(tmp_path_factory.getbasetemp())
+    return _session_marker_collector(pytestconfig.stash, tmp_path_factory.getbasetemp())
 
 
 def _session_marker_collector(
+    stash: pytest.Stash,
     basetemp: Path,
 ) -> "Callable[[tuple[str, ...]], tuple[_Item, ...]]":
-    """The collector of the session whose base temp directory is *basetemp*, made once.
+    """Keep one collector on the session config and its dump plugin under *basetemp*.
 
     Making it spawns nothing: the collector collects when it is first asked.
     """
@@ -992,7 +993,7 @@ def _session_marker_collector(
             tuple(pyproject_testpaths(_REPO)),
         )
 
-    return session_memo.per_session(_COLLECTOR_MEMO, basetemp, make)
+    return session_memo.per_session(_COLLECTOR_MEMO, stash, make)
 
 
 def test_every_binding_of_the_collection_fixture_shares_the_session_s_collector(
@@ -1001,20 +1002,30 @@ def test_every_binding_of_the_collection_fixture_shares_the_session_s_collector(
     """Each module that binds `collect_marker_sets` gets its own fixture cache from pytest,
     and this module is loaded under two names; the session still has one collector, which
     every copy of the fixture hands out: three bindings used to spawn three whole-tree
-    children. Another session (another base temp directory) gets a collector of its own."""
+    children. Another session gets a collector of its own."""
     from tests.unit import test_lane_invariants as dotted
 
-    one, two = tmp_path / "one", tmp_path / "two"
-    one.mkdir()
-    two.mkdir()
-    try:
-        first = _session_marker_collector(one)
-        assert dotted._session_marker_collector(one) is first
-        assert _session_marker_collector(two) is not first
-        assert (one / "lane_leg_collect" / f"{_DUMP_PLUGIN_MODULE}.py").is_file()
-    finally:
-        session_memo.forget(_COLLECTOR_MEMO, one)
-        session_memo.forget(_COLLECTOR_MEMO, two)
+    one, two = pytest.Stash(), pytest.Stash()
+    first = _session_marker_collector(one, tmp_path)
+    assert dotted._session_marker_collector(one, tmp_path) is first
+    assert _session_marker_collector(two, tmp_path) is not first
+    assert (tmp_path / "lane_leg_collect" / f"{_DUMP_PLUGIN_MODULE}.py").is_file()
+
+
+def test_reused_basetemp_gets_a_new_collector(tmp_path: Path) -> None:
+    """A second pytest.main clears even a reused directory and needs a fresh plugin."""
+    from tests.unit.suite._inner import INNER_ARGS
+
+    probe = tmp_path / "test_collector.py"
+    probe.write_text(
+        "from tests.unit.test_lane_invariants import collect_marker_sets, _DUMP_PLUGIN_MODULE\n"
+        "def test_plugin(collect_marker_sets, tmp_path_factory):\n"
+        "    root = tmp_path_factory.getbasetemp() / 'lane_leg_collect'\n"
+        "    assert (root / f'{_DUMP_PLUGIN_MODULE}.py').is_file()\n"
+    )
+    args = [*INNER_ARGS, "--import-mode=importlib", "--basetemp", str(tmp_path / "same")]
+    for _ in range(2):
+        assert pytest.main([*args, str(probe)]) == 0
 
 
 def test_every_lane_root_is_answered_by_one_child_collection() -> None:
