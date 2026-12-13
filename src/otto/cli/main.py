@@ -1572,28 +1572,15 @@ def _builtin_marker_names() -> list[str]:
 
 
 def _set_startup_heap_aside() -> None:
-    """Keep what startup built out of the command's full collections; give it back at exit.
+    """Keep CLI imports out of full collections until interpreter shutdown.
 
-    A full collection walks every object the collector tracks, and by the
-    time a command is dispatched that is everything startup built: the
-    imported modules, the composed projects, the command tree. Almost none of
-    it becomes garbage while the command runs, so each full collection a command
-    makes (pytest makes two as a session ends) walks it for nothing.
-    ``gc.freeze`` moves those objects where no collection looks; reference
-    counting still frees one whose last reference goes.
+    Freeze before project initialization so a command can still collect a
+    cycle containing an object its init module created. Reference counting
+    still works, but even an explicit collection skips cycles through frozen
+    objects. Those cycles can retain resources until the exit handler runs.
 
-    ``gc.unfreeze`` at exit is what keeps this unobservable. The interpreter
-    finalizes objects that are still alive at exit by collecting them, and
-    an object left frozen is never collected: an unclosed file a module still
-    holds would lose its buffered data, and no ``__del__`` or weak-reference
-    callback of such an object would run. So the freeze never outlives the
-    command, although keeping it would end the process sooner. An ``atexit``
-    handler, registered here and nowhere else, so it runs however the command
-    ends: a return, a ``SystemExit``, an uncaught error, Ctrl-C.
-
-    A frozen object that becomes part of an unreachable cycle during the
-    command is collected at exit instead of during it. No collector setting
-    is read or changed (enabled state, thresholds).
+    Give the heap back before interpreter finalization. Leaving it frozen
+    can cost an unclosed file its buffered data.
     """
     import atexit
     import gc
@@ -1684,6 +1671,11 @@ def entry(cache_stale: bool = False, *, owns_process: bool = False) -> None:
 
                 stamp_collect_cooldown(f"{type(exc).__name__}: {exc}")
         raise SystemExit(code)
+
+    # Freeze before bootstrap imports any project init module. Objects
+    # created there must stay collectible throughout the command.
+    if owns_process:
+        _set_startup_heap_aside()
 
     completion = is_completion_mode()
     # A TAB's stdout is the shell's: from here to exit, what user code prints
@@ -1817,8 +1809,6 @@ def entry(cache_stale: bool = False, *, owns_process: bool = False) -> None:
         from .invoke import print_error, record_entered_argv, render_instrumentation_refusal
 
         record_entered_argv(sys.argv)
-        if owns_process:
-            _set_startup_heap_aside()
         try:
             with contextlib.redirect_stdout(shell) if shell else contextlib.nullcontext():
                 app()

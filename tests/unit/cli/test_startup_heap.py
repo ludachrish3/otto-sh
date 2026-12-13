@@ -1,6 +1,6 @@
 """The console script keeps the startup heap out of a command's full collections (#2006).
 
-Every test here runs ``otto`` in a subprocess against a generated project. The
+The process tests run ``otto`` in a subprocess against a generated project. The
 subject is the garbage collector's state in a process the command owns, and
 this worker's collector must stay as it is. The child registers its report as
 the first ``atexit`` handler, so the report runs after every handler otto
@@ -87,26 +87,59 @@ def heap() -> None:
         raise RuntimeError("crashed on purpose")
     if ending == "interrupt":
         raise KeyboardInterrupt
+
+
+class Holder:
+    pass
+
+
+obj = Holder()
+
+
+@otto.cli_command(name="lock-cycle", help="Collect an init object's cycle.", lab_free=True)
+def lock_cycle() -> None:
+    import atexit
+    import fcntl
+
+    global obj
+    path = os.environ["HEAP_LOG"] + ".lock"
+    exclusive = fcntl.LOCK_EX | fcntl.LOCK_NB
+    observations = []
+
+    def probe():
+        with open(path) as other:
+            try:
+                fcntl.flock(other, exclusive)
+            except BlockingIOError:
+                observations.append("busy")
+            else:
+                observations.append("available")
+        with open(os.environ["HEAP_COMMAND"], "w") as out:
+            json.dump(observations, out)
+
+    obj.self = obj
+    obj.resource = open(path, "w")
+    fcntl.flock(obj.resource, exclusive)
+    del obj
+    gc.collect()
+    probe()
+    atexit.register(probe)
 '''
 
 STARTUP_HEAP_FLOOR = 20_000
 """Fewer tracked objects than otto's startup builds, on every Python.
 
-Over 50,000 tracked objects exist when a command is dispatched, so a frozen
-count above this floor means the startup heap was set aside. A count below
-it means it was not: zero, or the few hundred immortal objects Python 3.12
-keeps frozen for itself.
+A frozen count above this floor means the CLI imports were set aside before
+project initialization. Without a freeze the count is zero or, on some
+interpreters, a few hundred objects the interpreter keeps frozen itself.
 """
 
 FULL_COLLECTIONS_CEILING = 10
 """The full collections one hostless ``otto test`` of one test may make.
 
-A guard against a collection loop, and no golden. The run makes 5 on Python
-3.10, 3 on 3.12 and 2 on 3.14 with bytecode cached, the last two of them
-pytest's own as its session ends, and up to 8 while it compiles its imports.
-The count barely moves when the startup heap is set aside (5, 4 and 2
-before): what falls is what each collection walks, which
-:data:`STARTUP_HEAP_FLOOR` pins.
+This guards against a collection loop. The count can vary with the
+interpreter and its bytecode cache. The frozen count at each collection
+shows how much of the heap it skips.
 """
 
 
@@ -157,9 +190,8 @@ def test_the_startup_heap_is_set_aside_for_the_command_and_given_back_at_exit(
 ):
     """However the command ends, it ran with the startup heap frozen, and exit finds none frozen.
 
-    The second half is what keeps the first unobservable: an object still
-    frozen when the interpreter finalizes is never collected, so the file the
-    init module holds open would lose what the command wrote to it.
+    An init module can leave a file open and rely on interpreter shutdown
+    to flush the command's buffered write.
     """
     result = _run(_CONSOLE_SCRIPT, {**heap_project, "HEAP_ENDING": ending}, tmp_path, "heap")
 
@@ -230,13 +262,22 @@ def test_a_process_that_only_calls_entry_keeps_its_collector(heap_project, tmp_p
     assert result["settings_kept"]
 
 
+@pytest.mark.parametrize("child", [_EMBEDDED, _CONSOLE_SCRIPT], ids=["embedded", "console"])
+def test_collect_releases_a_lock_in_a_project_init_cycle(child, heap_project, tmp_path):
+    """An init object can acquire a resource later and release it before command exit."""
+    result = _run(child, heap_project, tmp_path, "lock-cycle")
+
+    assert result["returncode"] == 0, result["output"]
+    assert result["command"] == ["available", "available"]
+
+
 def test_a_test_runs_full_collections_skip_the_startup_heap(tmp_path):
     """The full collections of a hostless ``otto test`` stay within budget and skip startup's heap.
 
     pytest collects fully twice as a session ends, so that a test's garbage
-    is finalized inside the session. Those two walk what the session built,
-    never what otto built before it dispatched the command. Each entry of the
-    child's ``full`` is the frozen count one full collection started with.
+    is finalized inside the session. Those two skip the CLI imports made
+    before project initialization. Each entry of the child's ``full`` is the
+    frozen count one full collection started with.
     """
     project = generate_project(tmp_path, files=2, dirs=1, realistic=True)
     env = {**cli_env(project, tmp_path / "home"), "OTTO_LAB": "unix"}
