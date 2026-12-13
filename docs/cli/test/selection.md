@@ -63,8 +63,9 @@ otto test --list-tests tests/test_device.py         # what a file holds
 - **A word is a node id when** the part before its first `::` ends in `.py`
   or holds a `/`. A test or class name never does, so every name above
   still means what it did.
-- **The path is the file's path from where you are**, relative or absolute,
-  as your shell completes it. The file must be in a test directory of a
+- **The path is the file's path from where you are**, relative or absolute.
+  TAB completes it as a file name: otto offers no test name for a path, so
+  bash's own file-name completion answers. The file must be in a test directory of a
   project that takes part; that project runs it. A file in the test
   directories of two projects runs in both, as it does by name.
 - **The file must be a test file of its project**, one a whole run collects.
