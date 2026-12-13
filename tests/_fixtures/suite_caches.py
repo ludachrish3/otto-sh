@@ -245,7 +245,14 @@ def status_lines(environ: "Mapping[str, str] | None" = None) -> "list[str]":
 
 
 def clear(names: "Sequence[str]", environ: "Mapping[str, str] | None" = None) -> "list[Path]":
-    """Remove the state of each cache in *names* (``all`` for every one); the paths removed."""
+    """Remove the state of each cache in *names* (``all`` for every one); the paths removed.
+
+    A location is shared by every run on the machine, so another run may be
+    writing into it meanwhile, and a directory that gained a file during its
+    removal cannot be removed. That is not an error here: everything that can
+    go is removed, the location is left out of the result, and :func:`left`
+    names it.
+    """
     environ = os.environ if environ is None else environ
     removed = []
     for name in _resolved(names, "clear"):
@@ -253,11 +260,24 @@ def clear(names: "Sequence[str]", environ: "Mapping[str, str] | None" = None) ->
             if path.is_symlink() or path.is_file():
                 path.unlink()
             elif path.is_dir():
-                shutil.rmtree(path)
+                shutil.rmtree(path, ignore_errors=True)
+                if path.exists():
+                    continue
             else:
                 continue
             removed.append(path)
     return removed
+
+
+def left(names: "Sequence[str]", environ: "Mapping[str, str] | None" = None) -> "list[Path]":
+    """The locations of the caches in *names* that hold state: after :func:`clear`, what it left."""
+    environ = os.environ if environ is None else environ
+    return [
+        path
+        for name in _resolved(names, "left")
+        for path in CACHES[name].locations(environ)
+        if path.is_symlink() or path.exists()
+    ]
 
 
 def main(argv: "Sequence[str] | None" = None) -> int:
@@ -282,11 +302,21 @@ def main(argv: "Sequence[str] | None" = None) -> int:
             print(kept)  # noqa: T201 — a command's output
             return 0
         removed = clear(args.names)
+        remaining = left(args.names)
     except UnknownCacheError as error:
         print(error, file=sys.stderr)  # noqa: T201 — a command's output
         return 2
     for path in removed:
         print(f"removed {path}")  # noqa: T201 — a command's output
+    for path in remaining:
+        print(  # noqa: T201 — a command's output
+            f"could not remove {path}: {_size(path)[0]} files left. They were written "
+            "during the clear (another run is compiling there) or are not yours to "
+            "delete; clear again when no test run is going.",
+            file=sys.stderr,
+        )
+    if remaining:
+        return 1
     if not removed:
         print("nothing to remove")  # noqa: T201 — a command's output
     return 0

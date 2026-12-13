@@ -81,6 +81,65 @@ def test_clear_removes_exactly_the_named_caches_locations(tmp_path):
     assert sc.clear(["bytecode"], environ) == [], "clearing an absent cache removes nothing"
 
 
+def _a_run_compiling_during_the_clear(monkeypatch, prefix: Path) -> Path:
+    """Another process writes one more file into *prefix* while it is being removed.
+
+    The write happens inside the removal's first ``os.unlink``, after the
+    directory was listed: the place a concurrent compile lands, without a
+    second process or a sleep.
+    """
+    late = prefix / "late.cpython-310.pyc"
+    unlink = os.unlink
+
+    def unlink_while_another_run_writes(path, *args, **kwargs):
+        if not late.exists():
+            late.write_bytes(b"compiled meanwhile")
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink_while_another_run_writes)
+    return late
+
+
+def test_clear_finishes_when_another_run_compiles_into_the_cache_meanwhile(tmp_path, monkeypatch):
+    """The prefix is shared by every run on the machine: one may be compiling during a clear.
+
+    The directory then cannot be removed ("Directory not empty"). The clear
+    removes what it can, does not count the directory as removed, and
+    ``left`` names it.
+    """
+    environ = {"XDG_CACHE_HOME": str(tmp_path)}
+    prefix = sc.bytecode_prefix(environ)
+    old = prefix / "a" / "b.cpython-310.pyc"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"x" * 10)
+    late = _a_run_compiling_during_the_clear(monkeypatch, prefix)
+
+    assert sc.clear(["bytecode"], environ) == []
+
+    assert not old.exists()
+    assert late.exists()
+    assert sc.left(["bytecode"], environ) == [prefix]
+    monkeypatch.undo()
+    assert sc.clear(["bytecode"], environ) == [prefix]
+    assert sc.left(["bytecode"], environ) == []
+
+
+def test_the_command_says_what_a_clear_left_and_fails(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
+    prefix = sc.bytecode_prefix({"XDG_CACHE_HOME": str(tmp_path)})
+    (prefix / "a").mkdir(parents=True)
+    (prefix / "a" / "b.cpython-310.pyc").write_bytes(b"x" * 10)
+    _a_run_compiling_during_the_clear(monkeypatch, prefix)
+
+    assert sc.main(["clear", "bytecode"]) == 1
+
+    said = capsys.readouterr()
+    assert "removed" not in said.out
+    assert f"could not remove {prefix}: 1 files left" in said.err
+    assert "another run" in said.err
+
+
 def test_clear_refuses_a_name_that_is_no_cache(tmp_path):
     with pytest.raises(sc.UnknownCacheError):
         sc.clear(["everything"], {"XDG_CACHE_HOME": str(tmp_path)})

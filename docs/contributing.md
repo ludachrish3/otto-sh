@@ -273,7 +273,10 @@ and the import budget's base records are that script's.)
   The variable is a declared harness opt-in (`tests/_ambient_env.py`), so it
   reaches every xdist worker and every test.
 - `make test-cache-clear CACHE=<name>` (or `CACHE=all`) removes that cache's
-  state; the next run rebuilds it.
+  state; the next run rebuilds it. The bytecode directory is shared by every
+  run on the machine: clear it while a test run is compiling and the command
+  removes what it can, names the directory and the number of files left, and
+  exits 1. Run it again when no test run is going.
 - `uv run python -m tests._fixtures.suite_caches path bytecode` prints the
   directory runs compile into under the current environment (your
   `PYTHONPYCACHEPREFIX` when you set one). CI's cache steps ask it and do not
