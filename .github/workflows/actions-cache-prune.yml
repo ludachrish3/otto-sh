@@ -1,0 +1,44 @@
+name: Actions cache prune
+
+# Deletes the Actions caches of merged and closed pull requests
+# (scripts/prune_actions_caches.py). A pull request's caches are readable by
+# that pull request alone, so once it closes they only take room in the
+# repository's 10 GB cache until GitHub evicts them a week after their last
+# use. Pull requests no longer save uv's cache (every setup-uv step saves on
+# main only, tests/unit/test_ci_uv_version.py), but other caches a pull
+# request's run saves still land under its ref.
+#
+# Daily on main rather than on each pull request's `closed` event: a fork's
+# or Dependabot's pull_request run gets a read-only token, and
+# pull_request_target is blocked by default in public repositories (the
+# reason owner-approval runs in two steps). A daily sweep also picks up a
+# run that saved after its pull request closed. Offset from nightly.yml's
+# 06:00 UTC slot.
+on:
+  schedule:
+    - cron: '30 5 * * *'
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: actions-cache-prune
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Delete the caches of closed pull requests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Delete the caches of closed pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prune_actions_caches.py --repo-slug "$GITHUB_REPOSITORY"
