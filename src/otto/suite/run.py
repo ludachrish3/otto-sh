@@ -1074,6 +1074,7 @@ def _run_pytest_session(
     selection: _Selection,
     run: "_RunSetup | None" = None,
     *,
+    plugins: Sequence[str],
     home: Path | None = None,
 ) -> _SessionOutcome:
     """Collect *project*'s tests in one inner pytest session, and write what it read into its table.
@@ -1082,8 +1083,10 @@ def _run_pytest_session(
     cold table, a refresh, a run and a listing all come through here. The
     session covers *project*'s test directories as *selection* says
     (:class:`_Selection`), and *run* says how it runs the tests the names
-    select. *home* is the workspace home, when the caller has it
-    (:func:`_outside_the_project_root`: no session writes into the project root).
+    select. *plugins* are the installed plugins the session loads besides
+    otto's own (:func:`_project_pytest_plugins`). *home* is the workspace
+    home, when the caller has it (:func:`_outside_the_project_root`: no
+    session writes into the project root).
 
     With *run* ``None`` the session is ``--collect-only``, in collection
     order: it runs nothing, prints nothing and writes no JUnit. A project with
@@ -1114,7 +1117,7 @@ def _run_pytest_session(
 
     targets = [str(d) for d in project.tests if d.exists()]
     if targets:
-        outcome = _pytest_session(project, targets, selection, run, home)
+        outcome = _pytest_session(project, targets, selection, run, home, plugins)
     else:
         outcome = _SessionOutcome(
             rc=pytest.ExitCode.NO_TESTS_COLLECTED,
@@ -1153,8 +1156,45 @@ _RUNTIME_PLUGINS = ("asyncio", "timeout")
 The session's arguments rely on them (``asyncio_mode``, the loop scope,
 ``timeout_method``): without one, an argument is a usage error or an ini
 option silently ignored. pytest-randomly, the third, is loaded only for a
-random-order session (:func:`_session_plugin_args`).
+random-order session (:data:`_ORDER_PLUGIN`).
 """
+
+_ORDER_PLUGIN = "randomly"
+"""pytest-randomly's entry-point name: loaded for a random-order session, blocked otherwise."""
+
+
+def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ...]]:
+    """Return what each of *projects* adds to otto's plugins: its ``pytest_plugins``, resolved.
+
+    An entry is what pytest's ``-p`` takes: a ``pytest11`` entry-point name or
+    a module. Two entries that name one plugin, one by its entry point and
+    one by the module that entry point loads, are one plugin: pytest
+    registers each ``-p`` under the name it was given, and pluggy refuses a
+    module already registered under another name. So an entry naming one of
+    otto's own plugins (:data:`_RUNTIME_PLUGINS`, :data:`_ORDER_PLUGIN`) is
+    dropped, as otto loads it (or, for a session in file order, blocks it)
+    under its entry-point name, and an entry naming a plugin an earlier entry
+    named is dropped too: the first spelling stays.
+
+    The installed entry points are read only when a project names a plugin.
+    """
+    if not any(project.pytest_plugins for project in projects):
+        return [() for _ in projects]
+    from importlib.metadata import entry_points
+
+    modules = {ep.name: ep.module for ep in entry_points(group="pytest11")}
+    ottos = {modules.get(name, name) for name in (*_RUNTIME_PLUGINS, _ORDER_PLUGIN)}
+    resolved: list[tuple[str, ...]] = []
+    for project in projects:
+        seen = set(ottos)
+        kept: list[str] = []
+        for name in project.pytest_plugins:
+            module = modules.get(name, name)
+            if module not in seen:
+                seen.add(module)
+                kept.append(name)
+        resolved.append(tuple(kept))
+    return resolved
 
 
 def _session_plugin_args(project_plugins: Sequence[str], *, random_order: bool) -> list[str]:
@@ -1166,8 +1206,8 @@ def _session_plugin_args(project_plugins: Sequence[str], *, random_order: bool) 
     session, at a cost that grows with the environment rather than the
     project (#2007). The session loads otto's runtime plugins
     (:data:`_RUNTIME_PLUGINS`, and pytest-randomly when *random_order*) and
-    the project's own (*project_plugins*, its ``pytest_plugins`` setting, as
-    ``-p`` takes them), and no other installed plugin. ``PYTEST_PLUGINS``
+    the project's own (*project_plugins*, its ``pytest_plugins`` setting as
+    :func:`_project_pytest_plugins` resolved it), and no other installed plugin. ``PYTEST_PLUGINS``
     and a conftest's ``pytest_plugins`` still load what they name, as pytest
     documents.
 
@@ -1179,7 +1219,7 @@ def _session_plugin_args(project_plugins: Sequence[str], *, random_order: bool) 
         args += ["-p", name]
     for name in _RUNTIME_PLUGINS:
         args += ["-p", name]
-    args += ["-p", "randomly" if random_order else "no:randomly"]
+    args += ["-p", _ORDER_PLUGIN if random_order else f"no:{_ORDER_PLUGIN}"]
     # pytest-cov is a development dependency, blocked with pytest's own `-p no:`
     # (which parses with or without the plugin) rather than pytest-cov's
     # `--no-cov` (which does not, #593). tach's plugin installs a C-level SIGINT
@@ -1201,6 +1241,7 @@ def _pytest_session(
     selection: _Selection,
     run: "_RunSetup | None",
     home: Path | None,
+    plugins: Sequence[str],
 ) -> _SessionOutcome:
     """Run the pytest session of :func:`_run_pytest_session` over *targets*; return its outcome."""
     from .layout import ArtifactLayout
@@ -1212,7 +1253,7 @@ def _pytest_session(
     base_args: list[str] = [
         *targets,
         "-s",
-        *_session_plugin_args(project.pytest_plugins, random_order=opts.random_order),
+        *_session_plugin_args(plugins, random_order=opts.random_order),
         "-o",
         "asyncio_mode=auto",
         *ASYNCIO_LOOP_ARGS,
@@ -1579,6 +1620,8 @@ class _ProjectRun:
     broken: bool = False
     """A search of this project that stopped read a file that did not collect: should no
     later session of the project run, the run still exits 1 for it, as pytest would."""
+    plugins: tuple[str, ...] = ()
+    """The installed plugins its sessions load besides otto's own: set by :class:`_Sessions`."""
 
 
 class _Sessions:
@@ -1612,6 +1655,9 @@ class _Sessions:
         not_searched: Sequence[str] = (),
     ) -> None:
         self.projects = projects
+        resolved = _project_pytest_plugins([run.project for run in runs])
+        for run, plugins in zip(runs, resolved, strict=True):
+            run.plugins = plugins
         self.not_searched = list(not_searched)
         """The notices for the projects this run does not search, carried by its errors."""
         self.runs = runs
@@ -1735,7 +1781,7 @@ class _Sessions:
         sets :attr:`failed`: a run session's own exit code already fails the run.
         """
         outcome, self.interrupted = _guarded_pytest_session(
-            run.project, selection, setup, home=self.home
+            run.project, selection, setup, home=self.home, plugins=run.plugins
         )
         if self._clean_error is not None:
             raise self._clean_error

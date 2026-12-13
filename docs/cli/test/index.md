@@ -99,6 +99,11 @@ as pytest's `-p` takes it, the plugin's entry-point name or its module:
 pytest_plugins = ["pytest_mock"]
 ```
 
+A plugin loads once however often, and in whichever spelling, the list names
+it. That holds for otto's own plugins too, which need no entry: in a run in
+file order (`--no-random`), pytest-randomly stays off even when the list
+names it.
+
 A test that uses a plugin the project does not name fails the way pytest
 fails without it: `fixture 'mocker' not found` for a fixture the plugin
 provides. A marker the plugin provides draws pytest's unknown-marker warning
