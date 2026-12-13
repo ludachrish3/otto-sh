@@ -9,6 +9,8 @@ is compiled afresh. The times it hands out are one per content and none a
 clock writes, which the copy and rewrite tests below hold it to.
 """
 
+import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -115,6 +117,30 @@ def test_no_recorded_time_is_one_the_clock_writes(repo, tmp_path):
     assert max(_times(repo).values()) < time.time_ns() - sm.CLOCK_MARGIN_NS
 
 
+_SOUND = {
+    "version": sm.VERSION,
+    sm.CONFIG: hashlib.sha256().hexdigest(),  # the fixture repository tracks no configuration
+    sm.HIGH_WATER: sm.EPOCH_NS,
+    "files": {},
+}
+"""A manifest the fixture repository's sync trusts: each case below spoils one thing."""
+
+
+def test_a_sound_manifest_is_trusted(repo, tmp_path):
+    """The control for the cases below: unspoiled, the manifest keeps its bytecode."""
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / sm.MANIFEST_NAME).write_text(json.dumps(_SOUND))
+    assert _SOUND[sm.CONFIG] == sm.rewrite_config(repo)
+    kept = _mirror(cache, repo / "b.py")
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(_COMPILED)
+
+    sm.sync(repo, cache, now_ns=_T0)
+
+    assert kept.exists()
+
+
 @pytest.mark.parametrize(
     "content",
     [
@@ -122,12 +148,17 @@ def test_no_recorded_time_is_one_the_clock_writes(repo, tmp_path):
         "",
         "not json",
         "[]",
-        '{"version": 99, "files": {}, "high_water_ns": 0}',
-        '{"version": 2}',
-        '{"version": 2, "files": {}, "high_water_ns": 5}',
-        json.dumps({"version": 2, "files": {}, "high_water_ns": _T0 - 3600 * 10**9}),
+        json.dumps({**_SOUND, "version": 99}),
+        json.dumps({"version": sm.VERSION}),
+        json.dumps({**_SOUND, sm.HIGH_WATER: 5}),
+        json.dumps({**_SOUND, sm.HIGH_WATER: _T0 - 3600 * 10**9}),
+        json.dumps({**_SOUND, sm.CONFIG: "another configuration's digest"}),
+        json.dumps({key: value for key, value in _SOUND.items() if key != sm.CONFIG}),
     ],
-    ids=["missing", "empty", "not-json", "a-list", "version", "keys", "below-epoch", "near-clock"],
+    ids=[
+        *["missing", "empty", "not-json", "a-list", "version", "keys", "below-epoch"],
+        *["near-clock", "other-config", "no-config"],
+    ],
 )
 def test_a_manifest_that_cannot_be_trusted_takes_its_bytecode_with_it(repo, tmp_path, content):
     """Bytecode with no manifest to stand under was stamped with times nobody can account for."""
@@ -562,6 +593,112 @@ def test_pytest_never_passes_an_edited_test_on_restored_rewritten_bytecode(repo,
 
     sm.sync(repo, cache, now_ns=_T0)
     assert outcome() == 1
+
+
+_PASS_HOOK = """
+def pytest_assertion_pass(item, lineno, orig, expl):
+    raise RuntimeError("the assertion pass hook ran")
+"""
+
+
+def test_pytest_never_runs_bytecode_rewritten_under_another_configuration(repo, tmp_path):
+    """Warm must be cold: what pytest's rewriter emits depends on its configuration.
+
+    ``enable_assertion_pass_hook`` makes the rewriter call a hook after every
+    passing assertion, and nothing in a rewritten module's name or header
+    says which way it was written. A change that leaves the test alone,
+    turns the option on and adds a hook that raises is red on a cold cache;
+    on bytecode restored from before the change the hook was never called.
+    """
+    cache = tmp_path / "cache"
+    test = repo / "test_case.py"
+    test.write_text("def test_it():\n    assert 1 == 1\n")
+    config = repo / "pyproject.toml"
+    config.write_text("[tool.pytest.ini_options]\nminversion = '7'\n")
+    env = git_env(tmp_path)
+    subprocess.run(["git", "add", "test_case.py", "pyproject.toml"], cwd=repo, env=env, check=True)
+
+    def outcome(prefix: Path) -> int:
+        return subprocess.run(
+            [
+                *[sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],
+                *["-p", "no:randomly", "-o", "addopts=", "--rootdir", str(repo), str(test)],
+            ],
+            cwd=repo,
+            env={"PYTHONPYCACHEPREFIX": str(prefix), "PATH": os.environ.get("PATH", "")},
+            capture_output=True,
+            check=False,
+        ).returncode
+
+    sm.sync(repo, cache, now_ns=_T0)
+    assert outcome(cache) == 0
+    assert list(cache.rglob("test_case.*-pytest-*.pyc")), "pytest kept no rewritten module"
+
+    config.write_text(
+        "[tool.pytest.ini_options]\nminversion = '7'\nenable_assertion_pass_hook = true\n"
+    )
+    (repo / "conftest.py").write_text(_PASS_HOOK)
+    subprocess.run(["git", "add", "conftest.py"], cwd=repo, env=env, check=True)
+    _fresh_checkout(repo, _T0 + 500 * 10**9)
+    assert outcome(tmp_path / "cold") == 1, "control: on no cache at all, the hook fails the test"
+
+    counts = sm.sync(repo, cache, now_ns=_T0 + 600 * 10**9)
+
+    assert outcome(cache) == 1
+    assert counts == (0, 4), "the manifest of another configuration is not trusted at all"
+
+
+def test_the_rewrite_configuration_is_every_tracked_pytest_configuration_file(repo, tmp_path):
+    """One digest over whatever pytest could read its options from, wherever it lies."""
+    env = git_env(tmp_path)
+    seen = [sm.rewrite_config(repo)]
+
+    def tracked(name: str, text: str) -> None:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        subprocess.run(["git", "add", name], cwd=repo, env=env, check=True)
+        seen.append(sm.rewrite_config(repo))
+
+    tracked("pyproject.toml", "[tool.pytest.ini_options]\nminversion = '7'\n")
+    tracked("pkg/pytest.ini", "[pytest]\n")
+    tracked("pkg/pytest.ini", "[pytest]\nenable_assertion_pass_hook = true\n")
+    tracked("tox.ini", "[pytest]\n")
+    tracked("setup.cfg", "[tool:pytest]\n")
+    tracked("pkg/deep/.pytest.ini", "[pytest]\n")
+    tracked("pytest.toml", "[pytest]\n")
+    assert len(set(seen)) == len(seen), "every one of these changes the configuration"
+
+    (repo / "untracked" / "pytest.ini").parent.mkdir()
+    (repo / "untracked" / "pytest.ini").write_text("[pytest]\n")
+    (repo / "b.py").write_text("OTHER = 2\n")
+    assert sm.rewrite_config(repo) == seen[-1], "a source, or a file git does not track, is not"
+
+
+def test_a_pyproject_counts_by_its_pytest_table_where_the_interpreter_can_read_it(repo, tmp_path):
+    """A dependency bump or a version in ``pyproject.toml`` does not cost a cold cache.
+
+    Before Python 3.11 there is no ``tomllib`` to find the table with, and the
+    whole file counts: more than pytest reads, never less.
+    """
+    reads_tables = importlib.util.find_spec("tomllib") is not None
+    config = repo / "pyproject.toml"
+    config.write_text("[project]\nversion = '1'\n[tool.pytest.ini_options]\nminversion = '7'\n")
+    subprocess.run(["git", "add", "pyproject.toml"], cwd=repo, env=git_env(tmp_path), check=True)
+    before = sm.rewrite_config(repo)
+
+    config.write_text("[project]\nversion = '2'\n[tool.pytest.ini_options]\nminversion = '7'\n")
+    assert (sm.rewrite_config(repo) == before) is reads_tables
+
+    config.write_text("[project]\nversion = '2'\n[tool.pytest.ini_options]\nminversion = '8'\n")
+    assert sm.rewrite_config(repo) != before
+    config.write_text("[project\n")
+    assert sm.rewrite_config(repo) not in (before, ""), "unreadable: the whole file counts"
+
+
+def test_the_command_prints_the_rewrite_configuration(repo, capsys):
+    assert sm.main(["config", "--root", str(repo)]) == 0
+    assert capsys.readouterr().out.strip() == sm.rewrite_config(repo)
 
 
 def test_the_command_syncs_the_named_cache(repo, tmp_path, capsys):

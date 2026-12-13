@@ -291,10 +291,28 @@ deleted (`.pyc`, and the `.pyo` pytest writes under `python -O`), and so is the 
 (generated files, scratch copies, installed packages): the sync cannot
 answer for those. A hash-based `.pyc` (PEP 552, checked or unchecked) is
 deleted as well, a tracked source's included, because Python compares no time
-for it and a new time therefore cannot retire it. The step reads no `.pyc`; the freshness check stays Python's and
-pytest's own. The cache is keyed by leg, exact interpreter build, lockfile and
-ISO week: `main` saves one per leg per week (a cache per landing would fill
-the repository's cache quota), and pull requests only restore it.
+for it and a new time therefore cannot retire it. The step reads a cache
+file's header to find those and nothing else of it; the freshness check stays
+Python's and pytest's own.
+
+What pytest's rewriter writes also depends on pytest's configuration
+(`enable_assertion_pass_hook` adds a hook call after every passing
+assertion), and neither the cache file's name nor its header says which
+configuration wrote it. The manifest therefore records a digest of every
+tracked file pytest reads options from (`pytest.ini`, `pytest.toml`,
+`tox.ini`, `setup.cfg` and their dotted forms at any depth, and each
+`pyproject.toml` by its `[tool.pytest]` table), and a manifest written under
+another digest is not trusted: all its bytecode is deleted and the run is
+cold. An option given on a command line (`-o`) is not in the digest, so
+`enable_assertion_pass_hook` is set in a configuration file or not at all;
+`tests/unit/test_ci_gate_admission.py` holds the tree to that.
+
+The cache is keyed by leg, exact interpreter build, lockfile, that same
+digest and ISO week, and pull requests only restore it. `main` saves one per
+saving leg per week for each state of the rest of the key, not one per
+landing: eight in a week in which the lockfile, the interpreter builds and
+the pytest configuration stand still, and eight more for each change of one
+of them (a week with three dependency bumps saves 32).
 
 A test run compiles more than the tracked sources into that directory: the
 standard library, the session's installed packages and the tests' scratch

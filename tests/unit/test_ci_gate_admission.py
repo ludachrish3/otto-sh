@@ -6,6 +6,7 @@ other job ``needs:`` it, so no validation runs for a head nobody gated.
 """
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -408,14 +409,21 @@ def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_o
     The restore prefix is what admits an older cache, so everything that
     decides whether bytecode is usable at all must be in it. The sources are
     in no key, because source_mtimes decides per file; the week ends the full
-    key, so `main` saves one cache per leg per week and not one per landing.
+    key, so `main` saves one cache per saving leg per week for each state of
+    the rest of the key, and not one per landing. The pytest configuration is
+    in the prefix too, as the digest source_mtimes trusts a manifest under.
     Pull requests restore and never save, so they cannot fill the cache quota.
     """
     steps = {step["name"]: step for step in ACTION["runs"]["steps"]}
     naming = steps["Name the bytecode cache (leg, exact interpreter, lockfile, week)"]
     prefix_line = next(line for line in naming["run"].splitlines() if 'prefix="' in line)
-    for part in ("runner.os", "runner.arch", "inputs.bytecode-scope", "$interpreter", "$lock"):
+    for part in (
+        *("runner.os", "runner.arch", "inputs.bytecode-scope"),
+        *("$interpreter", "$lock", "$config"),
+    ):
         assert part in prefix_line, part
+    # The tool that distrusts a manifest of another configuration names it.
+    assert "config=$(python3 scripts/source_mtimes.py config | cut -c1-16)" in naming["run"]
     assert "$week" not in prefix_line
     assert '"key=$prefix$week"' in naming["run"]
     assert "week=$(date -u +%G-W%V)" in naming["run"]
@@ -457,6 +465,37 @@ def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_o
         " && steps.bytecode-restore.outputs.cache-hit != 'true'"
         " && steps.bytecode.outputs.key || '' }}"
     )
+
+
+def test_the_rewrite_configuration_is_set_in_a_file_the_digest_reads_or_nowhere():
+    """``-o enable_assertion_pass_hook=...`` on a command line would escape the manifest.
+
+    ``source_mtimes.rewrite_config`` reads pytest's configuration files. A
+    lane that set the option on its command line would write bytecode under
+    a configuration the manifest does not record, into the cache every other
+    run restores.
+    """
+    option = "enable_assertion_pass_hook"
+    spelled = subprocess.run(
+        ["git", "grep", "-l", "-F", option, "--", "."],
+        cwd=CHECKOUT_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()
+    explains = {
+        "docs/contributing.md",
+        "scripts/source_mtimes.py",
+        "tests/unit/scripts/test_source_mtimes.py",
+        "tests/unit/test_ci_gate_admission.py",
+    }
+    elsewhere = [
+        path
+        for path in spelled
+        if path not in explains and Path(path).name not in source_mtimes.CONFIG_FILES
+    ]
+    assert elsewhere == []
+    assert explains <= set(spelled), "git grep found none of the files that name the option"
 
 
 _SAVING_JOBS = ("tests-primary", "tests-canary", "tests")

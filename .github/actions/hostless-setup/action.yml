@@ -56,11 +56,18 @@ runs:
     # library, the installed packages and the tests' scratch files compiled
     # into it, which the next sync deletes.
     # One key and one directory, computed once: the leg, the exact interpreter
-    # build and the lockfile (which pins pytest) decide which cache may be
-    # restored at all. The ISO week ends the key, so `main` saves one cache
-    # per leg per week and not one per landing (a cache is hundreds of
-    # megabytes and the repository's quota is shared with every other cache);
-    # within the week the sources `main` has changed since are compiled
+    # build, the lockfile (which pins pytest) and the pytest configuration
+    # decide which cache may be restored at all. The configuration is in the
+    # prefix for economy only: source_mtimes.py records it in the manifest
+    # and distrusts a cache written under another one, whatever its key; in
+    # the key as well, a change of configuration starts a cache of its own
+    # and does not leave the week's cache deleted on every restore. The ISO
+    # week ends the key, so `main` saves one cache per saving leg per week
+    # for each state of the rest of the key, and not one per landing: eight
+    # in a week in which the lockfile, the interpreter builds and the pytest
+    # configuration stand still, and eight more for each change of one of
+    # them (the repository's cache quota is shared with every other cache).
+    # Within the week the sources `main` has changed since are compiled
     # afresh in each run, which the sync below decides file by file. The
     # directory is tests/_fixtures/suite_caches.py's `bytecode_prefix`.
     - name: Name the bytecode cache (leg, exact interpreter, lockfile, week)
@@ -71,8 +78,9 @@ runs:
         python=$(uv python find "${{ inputs.python }}")
         interpreter=$("$python" -VV | sha256sum | cut -c1-16)
         lock=$(sha256sum uv.lock | cut -c1-16)
+        config=$(python3 scripts/source_mtimes.py config | cut -c1-16)
         week=$(date -u +%G-W%V)
-        prefix="pycache-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.bytecode-scope }}-$interpreter-$lock-"
+        prefix="pycache-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.bytecode-scope }}-$interpreter-$lock-$config-"
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
         echo "key=$prefix$week" >> "$GITHUB_OUTPUT"
         echo "dir=${XDG_CACHE_HOME:-$HOME/.cache}/otto/pytest-pycache" >> "$GITHUB_OUTPUT"

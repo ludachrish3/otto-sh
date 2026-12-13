@@ -43,7 +43,8 @@ ever served to a source whose time is *t*, and:
   is set, so a sync that dies part-way leaves files with the clock's time
   and a counter that has already moved on; no time is handed out twice.
 * *Bytecode stands only under its manifest.* A manifest that is missing,
-  unreadable, of another :data:`VERSION` or too close to the clock is not
+  unreadable, of another :data:`VERSION`, written under another pytest
+  configuration (:func:`rewrite_config`) or too close to the clock is not
   trusted: every bytecode file in the cache directory (``.pyc``, and the
   ``.pyo`` pytest writes under ``python -O``) is deleted and the counter
   starts again. Under a trusted one, every such file that is not the bytecode
@@ -78,11 +79,25 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-VERSION = 2
+VERSION = 3
 """The manifest's layout; a manifest of another version is not trusted."""
 
 MANIFEST_NAME = "source-mtimes.json"
 """The manifest's file name, directly under the bytecode cache directory."""
+
+CONFIG = "config"
+"""The manifest key holding :func:`rewrite_config` as the cache's bytecode was written under."""
+
+CONFIG_FILES = (
+    "pytest.ini",
+    ".pytest.ini",
+    "pytest.toml",
+    ".pytest.toml",
+    "pyproject.toml",
+    "tox.ini",
+    "setup.cfg",
+)
+"""The file names pytest reads its configuration from."""
 
 HIGH_WATER = "high_water_ns"
 """The manifest key holding the counter: the latest time this cache has handed out."""
@@ -103,10 +118,10 @@ BYTECODE_SUFFIXES = (".pyc", ".pyo")
 module it rewrote under ``python -O`` (it names those ``.pyo``)."""
 
 
-def tracked_sources(root: Path) -> "list[str]":
-    """Return the Python sources git tracks under *root*, relative to it."""
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "--", "*.py"],  # noqa: S607 -- `git` via PATH
+def _tracked(root: Path, *pathspecs: str) -> "list[str]":
+    """Return the files git tracks under *root* that match *pathspecs*, relative to it."""
+    listed = subprocess.run(  # noqa: S603 -- this module's own pathspecs
+        ["git", "ls-files", "-z", "--", *pathspecs],  # noqa: S607 -- `git` via PATH
         cwd=root,
         capture_output=True,
         check=True,
@@ -114,11 +129,62 @@ def tracked_sources(root: Path) -> "list[str]":
     return sorted(os.fsdecode(name) for name in listed.split(b"\0") if name)
 
 
-def _read(manifest: Path) -> "tuple[dict[str, list], int] | None":
-    """Return the manifest's file records and counter; ``None`` when it cannot be trusted."""
+def tracked_sources(root: Path) -> "list[str]":
+    """Return the Python sources git tracks under *root*, relative to it."""
+    return _tracked(root, "*.py")
+
+
+def _pytest_table(pyproject: bytes) -> bytes:
+    """Return what of a ``pyproject.toml`` configures pytest: its ``[tool.pytest]`` table.
+
+    The whole file where that cannot be told (no ``tomllib`` before Python
+    3.11, or a file that does not parse): more than pytest reads, never less.
+    """
+    try:
+        import tomllib
+
+        table = tomllib.loads(pyproject.decode()).get("tool", {}).get("pytest", {})
+        return json.dumps(table, sort_keys=True, default=str).encode()
+    except (ImportError, ValueError, AttributeError):
+        return pyproject
+
+
+def rewrite_config(root: Path) -> str:
+    """Return a digest of the pytest configuration bytecode under *root* is rewritten by.
+
+    pytest caches each test module as its assertion rewriter left it, and
+    what the rewriter emits depends on configuration that neither the cache
+    file's name nor its header records (``enable_assertion_pass_hook`` adds a
+    hook call after every passing assertion). So the configuration is part of
+    what a cache's bytecode stands under: every tracked file pytest could
+    read options from (:data:`CONFIG_FILES`, at any depth, since the nearest
+    one to the arguments wins), a ``pyproject.toml`` by its pytest table.
+    Wider than the options that reach the rewriter today, on purpose: a
+    wider digest costs a cold run, a narrower one runs stale bytecode.
+    An option given on a command line (``-o``) is not seen here.
+    """
+    digest = hashlib.sha256()
+    for name in _tracked(root, *(f":(glob)**/{config}" for config in CONFIG_FILES)):
+        try:
+            content = (root / name).read_bytes()
+        except OSError:
+            continue  # tracked but absent from the work tree
+        if Path(name).name == "pyproject.toml":
+            content = _pytest_table(content)
+        digest.update(f"{name}\0{len(content)}\0".encode())
+        digest.update(content)
+    return digest.hexdigest()
+
+
+def _read(manifest: Path, config: str) -> "tuple[dict[str, list], int] | None":
+    """Return the manifest's file records and counter; ``None`` when it cannot be trusted.
+
+    *config* is the checkout's :func:`rewrite_config`: a manifest written
+    under another one answers for bytecode this configuration did not write.
+    """
     try:
         data = json.loads(manifest.read_text())
-        if data["version"] != VERSION:
+        if data["version"] != VERSION or data[CONFIG] != config:
             return None
         files, high_water = data["files"], data[HIGH_WATER]
         if not isinstance(files, dict) or not isinstance(high_water, int):
@@ -198,7 +264,7 @@ def _prune(cache: Path, governed: "set[Path]") -> int:
 
 
 def _carry_on(
-    root: Path, cache: Path, names: "list[str]", now_ns: int
+    root: Path, cache: Path, names: "list[str]", config: str, now_ns: int
 ) -> "tuple[tuple[dict[str, list], int] | None, int]":
     """Leave in *cache* only the bytecode its manifest accounts for.
 
@@ -208,7 +274,7 @@ def _carry_on(
     many bytecode files were deleted. :func:`sync` and :func:`prune` both
     decide here, so what one keeps the other keeps.
     """
-    trusted = _read(cache / MANIFEST_NAME)
+    trusted = _read(cache / MANIFEST_NAME, config)
     # Every tracked source may need a new time: the counter must be able to
     # hand them all out and still be a clear margin behind the clock.
     room_ns = SYNC_GAP_NS + len(names) * _SECOND_NS
@@ -228,7 +294,7 @@ def prune(root: Path, cache: Path, now_ns: "int | None" = None) -> int:
     they are.
     """
     now_ns = time.time_ns() if now_ns is None else now_ns
-    return _carry_on(root, cache, tracked_sources(root), now_ns)[1]
+    return _carry_on(root, cache, tracked_sources(root), rewrite_config(root), now_ns)[1]
 
 
 def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, int]":
@@ -242,7 +308,8 @@ def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, in
     manifest = cache / MANIFEST_NAME
     now_ns = time.time_ns() if now_ns is None else now_ns
     names = tracked_sources(root)
-    trusted, _ = _carry_on(root, cache, names, now_ns)
+    config = rewrite_config(root)
+    trusted, _ = _carry_on(root, cache, names, config, now_ns)
     if trusted is None:
         trusted = {}, EPOCH_NS
     recorded, high_water = trusted
@@ -276,7 +343,10 @@ def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, in
     cache.mkdir(parents=True, exist_ok=True)
     scratch = manifest.with_name(manifest.name + ".tmp")
     scratch.write_text(
-        json.dumps({"version": VERSION, HIGH_WATER: high_water, "files": files}, sort_keys=True)
+        json.dumps(
+            {"version": VERSION, CONFIG: config, HIGH_WATER: high_water, "files": files},
+            sort_keys=True,
+        )
     )
     scratch.replace(manifest)
     for name, (_, mtime_ns) in files.items():
@@ -285,25 +355,33 @@ def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, in
 
 
 def main(argv: "Sequence[str] | None" = None) -> int:
-    """``sync --cache DIR`` before a run, ``prune --cache DIR`` before the cache is saved."""
+    """``sync --cache DIR`` before a run, ``prune --cache DIR`` before the cache is saved.
+
+    ``config`` prints :func:`rewrite_config`, for a cache key to carry.
+    """
     parser = argparse.ArgumentParser(prog="scripts/source_mtimes.py")
     parser.add_argument(
         "command",
-        choices=["sync", "prune"],
+        choices=["sync", "prune", "config"],
         help="sync: apply the cache's manifest to the checkout and rewrite it; "
-        "prune: delete the bytecode the next sync would delete, and nothing else",
+        "prune: delete the bytecode the next sync would delete, and nothing else; "
+        "config: print the digest of the pytest configuration a manifest is trusted under",
     )
     parser.add_argument(
         "--cache",
         type=Path,
-        required=True,
         help=f"the bytecode cache directory; its manifest is {MANIFEST_NAME}, and "
         "its bytecode files are deleted when that manifest cannot be trusted",
     )
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="the checkout")
     args = parser.parse_args(argv)
-    cache = args.cache.expanduser()
     root = args.root.resolve()
+    if args.command == "config":
+        print(rewrite_config(root))
+        return 0
+    if args.cache is None:
+        parser.error(f"{args.command} needs --cache")
+    cache = args.cache.expanduser()
     if args.command == "prune":
         print(f"{prune(root, cache)} bytecode files of no tracked source deleted from {cache}")
         return 0
