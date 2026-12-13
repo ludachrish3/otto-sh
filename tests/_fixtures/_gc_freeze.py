@@ -84,7 +84,9 @@ what collection drops: 680 thousand of the 700 thousand, so the peak memory is
 unchanged), and one full collection runs as the block ends, before the first
 test. That one is not optional: with the threshold back in place the next
 young collection would become the full one, inside whichever test was running.
-Measured on Python 3.10 to 3.15: one full collection in place of 9 to 13.
+Where the third threshold is operative this replaces 9 to 13 full
+collections with one. Incremental collectors ignore that threshold and
+keep their automatic schedule.
 
 Kept as an importable helper, not inlined in ``conftest.py``, so
 ``tests/unit/test_gc_freeze.py`` can drive it with a recording double.
@@ -137,9 +139,25 @@ class GcSchedule(Protocol):
         ...
 
 
+def has_full_threshold(collector: GcSchedule = gc) -> bool:
+    """Does the collector honour the third threshold, even if currently set to zero?
+
+    Incremental collectors always read back zero. Probe the ambiguous case
+    and restore the exact settings, including a deliberately configured zero.
+    """
+    before = collector.get_threshold()
+    if before[2]:
+        return True
+    try:
+        collector.set_threshold(before[0], before[1], NO_FULL_COLLECTION)
+        return collector.get_threshold()[2] == NO_FULL_COLLECTION
+    finally:
+        collector.set_threshold(*before)
+
+
 @contextlib.contextmanager
 def full_collections_postponed(collector: GcSchedule = gc) -> Iterator[None]:
-    """Run the block with no automatic full collection, then run one.
+    """Postpone automatic full collections where supported, then run one.
 
     The two young generations keep the thresholds they had, so what the
     block drops is still reclaimed as it goes. The thresholds found on entry
@@ -148,12 +166,15 @@ def full_collections_postponed(collector: GcSchedule = gc) -> Iterator[None]:
     after a block that ended cleanly: a block that raised is on its way out
     of the session, and its exception is the one that propagates.
     """
-    before = collector.get_threshold()
-    collector.set_threshold(before[0], before[1], NO_FULL_COLLECTION)
-    try:
+    if has_full_threshold(collector):
+        before = collector.get_threshold()
+        collector.set_threshold(before[0], before[1], NO_FULL_COLLECTION)
+        try:
+            yield
+        finally:
+            collector.set_threshold(*before)
+    else:
         yield
-    finally:
-        collector.set_threshold(*before)
     collector.collect()
 
 

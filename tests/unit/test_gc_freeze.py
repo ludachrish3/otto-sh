@@ -22,6 +22,7 @@ from tests._fixtures._gc_freeze import (
     FrozenWindow,
     frozen_outer_heap,
     full_collections_postponed,
+    has_full_threshold,
     install,
     window_open,
 )
@@ -390,10 +391,26 @@ def test_a_postponing_block_that_raises_restores_the_thresholds_and_raises_it():
     assert "collect" not in recording.calls
 
 
+def test_an_incremental_collector_keeps_its_schedule():
+    class Incremental(_RecordingSchedule):
+        def set_threshold(self, threshold0: int, threshold1: int, threshold2: int, /) -> None:
+            super().set_threshold(threshold0, threshold1, 0)
+
+    recording = Incremental((2000, 25, 0))
+    with full_collections_postponed(recording):
+        assert recording.get_threshold() == (2000, 25, 0)
+        assert not has_full_threshold(recording)
+    assert recording.get_threshold() == (2000, 25, 0)
+    assert recording.calls[-1] == "collect"
+    # A zero setting alone does not mean the collector ignores that threshold.
+    assert has_full_threshold(_RecordingSchedule((2000, 25, 0)))
+
+
 def test_the_real_collector_accepts_the_postponing_threshold():
     before = gc.get_threshold()
+    expected = (before[0], before[1], NO_FULL_COLLECTION) if has_full_threshold() else before
     with full_collections_postponed():
-        assert gc.get_threshold() == (before[0], before[1], NO_FULL_COLLECTION)
+        assert gc.get_threshold() == expected
     assert gc.get_threshold() == before
 
 
@@ -465,7 +482,11 @@ def test_a_growing_heap_is_walked_once_at_the_end_and_its_garbage_is_still_recla
         int(words[3]),
         int(words[5]),
     )
-    assert unpostponed > 1, "the plain heap was not walked repeatedly: the probe proves nothing"
+    if has_full_threshold():
+        assert unpostponed > 1, "the plain heap was not walked repeatedly: the probe proves nothing"
+    else:
+        assert unpostponed == 0, "the incremental collector made a full automatic pass"
+        assert gc.get_threshold()[2] == 0
     assert inside == 0, "a full collection ran inside the block"
     assert closing == 1, "the block did not end with exactly one full collection"
     assert young_inside >= 90_000, "the young generations stopped reclaiming inside the block"

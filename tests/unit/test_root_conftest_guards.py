@@ -706,15 +706,19 @@ def _teardown_error_sections(stdout: str) -> dict[str, str]:
 PROBE_POSTPONED_COLLECTIONS = """\
 import gc
 
-from tests._fixtures._gc_freeze import NO_FULL_COLLECTION
+from tests._fixtures._gc_freeze import NO_FULL_COLLECTION, has_full_threshold
 
 # Read while pytest collects this module, and again inside the test.
 WHILE_COLLECTING = gc.get_threshold()
 
 
 def test_collection_ran_postponed_and_the_test_does_not():
-    assert WHILE_COLLECTING[2] == NO_FULL_COLLECTION
     now = gc.get_threshold()
+    if has_full_threshold():
+        assert WHILE_COLLECTING[2] == NO_FULL_COLLECTION
+    else:
+        assert WHILE_COLLECTING == now
+        assert now[2] == 0
     assert now[:2] == WHILE_COLLECTING[:2]
     assert now[2] != NO_FULL_COLLECTION
 """

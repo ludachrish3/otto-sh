@@ -3285,7 +3285,8 @@ collector ran 13 of them while collecting, 2.6 s of a 21 s collection in
 every worker. The root conftest's `pytest_collection` wrapper postpones them
 and runs one as collection ends, before the first test
 (`full_collections_postponed` in `tests/_fixtures/_gc_freeze.py`). The young
-generations still run, so memory is unchanged. Once the tests run, full
+generations still run, so memory is unchanged. Incremental collectors that
+ignore the third threshold keep their automatic schedule. Once the tests run, full
 collections are rare on a heap that size: 3 in 2,468 tests, measured with
 two million objects of ballast.
 
