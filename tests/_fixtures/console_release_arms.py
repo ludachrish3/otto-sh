@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from otto.logger.mode import LogMode
+from otto.utils import strip_escape_sequences
 
 ARMS = ("A", "B", "C", "D", "E")
 
@@ -66,7 +67,6 @@ FAULT_PATTERNS: dict[str, str] = {
     "fatal": r"Telnet fatal error|failed to restart server|FATAL|ASSERT",
 }
 ASSERTED_FAULTS = ("failed_to_send", "socket_error", "backend_init")
-_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 # A built-in that exits 0 on every Zephyr LTS (see
 # tests/integration/host/test_embedded_host_integration.py).
@@ -148,7 +148,8 @@ def parse_journal_json(out: str) -> list[JournalEntry]:
             msg = bytes(msg).decode(errors="replace")
         entries.append(
             JournalEntry(
-                unit=str(rec.get("_SYSTEMD_UNIT", "?")), text=_ANSI.sub("", str(msg)).rstrip()
+                unit=str(rec.get("_SYSTEMD_UNIT", "?")),
+                text=strip_escape_sequences(str(msg)).rstrip(),
             )
         )
     return entries

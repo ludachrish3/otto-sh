@@ -44,7 +44,6 @@ from ..errors import OttoError
 from ..models.base import Cred
 from . import login_proxy
 from .command_frame import (
-    _ANSI_RE,
     AshFrame,
     BashFrame,
     CommandFrame,
@@ -151,7 +150,7 @@ from typing_extensions import final
 from ..logger.mode import ExecLogContext, LogMode
 from ..logger.relay import log_lines
 from ..result import CommandNotRunError, CommandResult, Results
-from ..utils import Status
+from ..utils import ESCAPE_SEQUENCE, Status, strip_escape_sequences
 from . import process_stop
 from .host import (
     DEFAULT_COMMAND_TIMEOUT,
@@ -437,7 +436,7 @@ def ready_pattern(m: SessionMarkers, *, line_ending: bool = False) -> re.Pattern
     the shape can be pinned directly against what the dialects render.
     """
     tail = r"\r*\n" if line_ending else ""
-    return re.compile(r"(?:^|\r|\n)(?:\x1b\[[0-9;]*m)*" + re.escape(m.ready) + tail)
+    return re.compile(rf"(?:^|\r|\n)(?:{ESCAPE_SEQUENCE})*" + re.escape(m.ready) + tail)
 
 
 def _drop_output(_line: str) -> None:
@@ -542,7 +541,7 @@ def _echo_length(line: str, echo: str | None) -> int:
     """
     if echo is None or not line:
         return 0
-    return len(line) if _ANSI_RE.sub("", line.removesuffix("\n")).rstrip("\r") == echo else 0
+    return len(line) if strip_escape_sequences(line.removesuffix("\n")).rstrip("\r") == echo else 0
 
 
 def resolve_exec_log(
@@ -4143,7 +4142,7 @@ class ShellSession(ABC, _ReadHookGuard):
                         # the end.
                         line = read.tail()
                         before_prompt = line[: len(line) - (len(data) - match_at)]
-                        if not _ANSI_RE.sub("", before_prompt):
+                        if not strip_escape_sequences(before_prompt):
                             # Only a coloured prompt's leading sequences:
                             # nothing of the line is output to log.
                             before_prompt = ""

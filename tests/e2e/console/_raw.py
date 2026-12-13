@@ -24,10 +24,10 @@ import telnetlib3
 from pydantic import SecretStr
 
 from otto.host.login_proxy import Cred
+from otto.utils import strip_escape_sequences
 from tests._fixtures.labdata import host_data
 
 _CONNECT_TIMEOUT = 20.0
-_ANSI = re.compile(rb"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _SHELL_PROMPT = re.compile(rb"[$#] ?$")
 
 
@@ -37,7 +37,7 @@ def _at_shell_prompt(out: bytes) -> bool:
 
 def strip_ansi_bytes(out: bytes) -> bytes:
     """*out* without ANSI CSI sequences (a getty may colour its issue banner)."""
-    return _ANSI.sub(b"", out)
+    return strip_escape_sequences(out)
 
 
 @dataclass

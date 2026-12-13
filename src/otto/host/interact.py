@@ -51,6 +51,7 @@ from ..logger.formatters import display_text
 from ..logger.mode import LogMode
 from ..logger.relay import host_command_prefix, host_output_prefix
 from ..models.base import Cred
+from ..utils import strip_escape_sequences
 from .command_frame import CommandFrame
 from .exit_status import exit_status_of
 from .host import DEFAULT_COMMAND_TIMEOUT
@@ -89,31 +90,6 @@ def _secret_line(secret: SecretStr, newline: bytes) -> SecretBytes:
 # Ctrl+] — the classic telnet(1) escape character. Single byte, no common
 # shell/editor binding, leaves Ctrl+D free to act as the normal remote EOT.
 _ESCAPE_BYTE = 0x1D
-
-# CSI (``\x1b[...``), OSC (``\x1b]...\x07`` or ``\x1b]...\x1b\\``) and
-# two-byte ``\x1b<char>`` escape sequences. Mirrors
-# ``otto.logger.formatters._ANSI`` so log output renders the same way
-# whether it came from the normal logger path or from this module.
-_ANSI_ESCAPE_RE = re.compile(
-    rb"\x1b"
-    rb"(?:"
-    rb"\[[0-9;]*[a-zA-Z]"
-    rb"|\][^\x07\x1b]*"
-    rb"(?:\x07|\x1b\\)"
-    rb"|[@-_][^@-_]*"
-    rb")"
-)
-
-
-def _strip_ansi(data: bytes) -> bytes:
-    r"""Remove ANSI escape sequences from ``data``.
-
-    >>> _strip_ansi(b"\x1b[31mred\x1b[0m")
-    b'red'
-    >>> _strip_ansi(b"plain text")
-    b'plain text'
-    """
-    return _ANSI_ESCAPE_RE.sub(b"", data)
 
 
 class _LineBuffer:
@@ -160,7 +136,7 @@ class _LineBuffer:
         self._scanned = 0
 
     def _emit(self, line: bytes) -> None:
-        cleaned = _strip_ansi(line).decode(OUTPUT_ENCODING, OUTPUT_ERRORS).rstrip("\r")
+        cleaned = strip_escape_sequences(line).decode(OUTPUT_ENCODING, OUTPUT_ERRORS).rstrip("\r")
         if cleaned:
             self._on_line(cleaned)
 

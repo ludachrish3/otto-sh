@@ -1,6 +1,6 @@
 """Unit tests for the interactive session bridge module.
 
-These tests exercise the pure helpers (``_strip_ansi``, ``_LineBuffer``)
+These tests exercise the pure helpers (``_LineBuffer``)
 directly, and the two pump coroutines plus the shared ``_run_bridge``
 via protocol-agnostic fake write/read callables. The asyncssh and
 telnetlib3 back-ends are not touched — the bridge is protocol-free by
@@ -32,7 +32,6 @@ from otto.host.interact import (
     _replay_proxy_hops,
     _run_bridge,
     _SessionLogFile,
-    _strip_ansi,
 )
 from otto.host.login_proxy import (
     LOGIN_PROXIES,
@@ -46,31 +45,6 @@ from otto.host.secret_wire import reveal_bytes
 from otto.logger.formatters import display_text
 from otto.logger.mode import LogMode
 from tests._fixtures.fake_shell import probe_marker, replay
-
-# ---------------------------------------------------------------------------
-# _strip_ansi
-# ---------------------------------------------------------------------------
-
-
-class TestStripAnsi:
-    def test_csi_sequences_removed(self):
-        assert _strip_ansi(b"\x1b[31mred\x1b[0m") == b"red"
-
-    def test_osc_sequence_bel_terminated(self):
-        assert _strip_ansi(b"before\x1b]0;title\x07after") == b"beforeafter"
-
-    def test_osc_sequence_st_terminated(self):
-        assert _strip_ansi(b"a\x1b]0;title\x1b\\b") == b"ab"
-
-    def test_plain_text_unchanged(self):
-        assert _strip_ansi(b"plain text\n") == b"plain text\n"
-
-    def test_two_byte_escape_removed(self):
-        # ESC followed by a char in [@-_] is stripped. The trailing char must
-        # also be in [@-_] (or be EOF) for the tail to stop matching — here
-        # `B` (0x42) qualifies, so only ESC+M is consumed.
-        assert _strip_ansi(b"a\x1bMBC") == b"aBC"
-
 
 # ---------------------------------------------------------------------------
 # _LineBuffer
@@ -116,11 +90,6 @@ class TestLineBuffer:
         buf.flush()
         assert out == []
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="#2046: a private-mode escape (ESC [ ? 2004 h/l) takes the text after it",
-    )
     def test_a_private_mode_escape_keeps_the_text_after_it(self):
         # Bash with bracketed paste on: ``ESC [ ? 2004 h`` before each prompt,
         # ``ESC [ ? 2004 l`` and a carriage return before each command's output.

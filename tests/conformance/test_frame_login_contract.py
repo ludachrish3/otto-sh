@@ -64,7 +64,7 @@ import pytest
 
 from otto.host.command_frame import SessionMarkers
 from otto.host.options import UNESCAPED_IAC
-from otto.utils import wait_for
+from otto.utils import ESCAPE_SEQUENCE, wait_for
 from tests.conformance import _login_child
 from tests.conformance._bed import bed_exact_output, bed_host_id, bed_lab_of
 from tests.conformance._container_cells import ensure_running
@@ -108,9 +108,7 @@ BANNER_LINE = re.compile(re.escape(BANNER) + rb"[^\n]*\n")
 # redrawn prompt by (``[$#>%] ?``); here it must end what was read, allowing
 # only terminal escape sequences after it (BusyBox's ash asks for the cursor
 # position, ``ESC [ 6 n``, right after its prompt).
-PROMPT_DRAWN = re.compile(
-    rb"[$#>%] ?(?:\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))*\Z"
-)
+PROMPT_DRAWN = re.compile(rb"[$#>%] ?(?:" + ESCAPE_SEQUENCE.encode("ascii") + rb")*\Z")
 """A prompt at the end of what the terminal has shown: the shell waits for the person."""
 
 RUNTIME_REFUSED = b"OCI runtime exec failed"
