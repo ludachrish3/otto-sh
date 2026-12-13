@@ -101,10 +101,17 @@ session:
   plain value imported from another module), so a cache-pruned collection
   could run fewer tests than the names select and pass (#592). Pruning to
   *candidate* files (the ones that changed, and directories whose stat
-  moved) is kept for tab completion's background refresh only, where a
-  stale answer costs a suggestion, not a verdict.
-- **Matching.** Every collected item is matched against the names
-  ({func}`~otto.suite.selection.matches_name`) as pytest reports it, and the
+  moved) is kept for tab completion's background refresh, where a stale
+  answer costs a suggestion, not a verdict, and for a selection made only
+  of node ids ({class}`~otto.suite.selection.NodeId`, #2003): there the
+  candidates are the files the user named, not the cache's guess, so the
+  session reads exactly the files a test it selects can be in, with the
+  test directories still its arguments (an explicit file argument would
+  bypass `collect_ignore` and move pytest's rootdir, and with it every
+  node ID). Such a session lists no directory, and a cold table stays
+  unwritten: it read too little to vouch for the tree.
+- **Matching.** Every collected item is matched against the names and node
+  ids ({func}`~otto.suite.selection.selects`) as pytest reports it, and the
   ones no name selects are deselected before `-m` or `-k` apply, so a name
   the marker expression excludes is still a known name that selects nothing.
 - **Recording.** What each file held (its tests, markers, or the error that

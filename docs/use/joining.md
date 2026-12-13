@@ -95,12 +95,14 @@ under `[[docker.images]]`, is built on the product's host with
 
 ```bash
 otto test --list-tests                   # every pytest test the project collects
-otto --lab my_lab test TestDevice       # a class or a test, by name — not a file
+otto --lab my_lab test TestDevice       # a class or a test, by name
 otto --lab my_lab test -m smoke          # every test with a marker
 otto --lab my_lab test --all            # every test
 ```
 
-Names are the class and test names `--list-tests` prints, not file paths.
+Names are the class and test names `--list-tests` prints. A test file, or a
+pytest node id in one (`tests/test_device.py::TestDevice`), selects too, and
+collects only that file ({doc}`../cli/test/selection`).
 `otto test` needs a name, a marker expression or `--all`, which runs every
 test ({ref}`run-every-test`).
 

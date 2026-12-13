@@ -26,8 +26,8 @@ Selecting tests by name happens inside the same session, in four steps:
     (:attr:`OttoPlugin.records`, in the collected-tests table's own
     ``otto.config.collected_tests.FileRecord`` shape): its classes and base
     name, and the other files its test is defined in (its dependencies), and
-    notes whether a requested name selects it
-    (:func:`~otto.suite.selection.matches_name`).
+    notes whether a requested name or node id selects it
+    (:func:`~otto.suite.selection.selects`).
 
 ``pytest_collection_modifyitems``
     Before any plain implementation deselects, keeps the selected items and
@@ -308,7 +308,8 @@ class OttoPlugin:
         library first met here keeps that stat for the rest of the process
         (:attr:`dep_stats`). ``None`` knows nothing.
     names :
-        Test, class or ``Class::test`` names to select. After collection only
+        Test, class or ``Class::test`` names, or node ids
+        (:class:`~otto.suite.selection.NodeId`), to select. After collection only
         the items one of them selects run; the rest are reported deselected.
         ``None`` or empty selects everything collected.
     must_match :
@@ -806,7 +807,7 @@ class OttoPlugin:
         """
         from ..config.collected_tests import RecordedTest
         from ..config.project import classes_from_nodeid
-        from .selection import base_test_name, matches_name
+        from .selection import base_test_name, selects
 
         classes = classes_from_nodeid(item.nodeid, item.name)
         module = item.getparent(pytest.Module)
@@ -820,7 +821,8 @@ class OttoPlugin:
                 )
             self._module_items.setdefault(key, []).append(item)
             self._deps.setdefault(key, set()).update(self._sources(item) - {key})
-        hits = [wanted for wanted in self._names if matches_name(wanted, classes, item.name)]
+        file = str(item.path)
+        hits = [wanted for wanted in self._names if selects(wanted, file, classes, item.name)]
         if hits:
             self._matched.update(hits)
             self._selected.add(item.nodeid)
