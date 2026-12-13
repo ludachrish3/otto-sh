@@ -255,3 +255,17 @@ def test_the_fingerprint_of_a_declared_inventory_loads_the_builder(tmp_path):
     assert result["loaded"] == _BUILDER_MODULES
     assert result["text"] not in ("none", "")
     assert result["cacheable"] is True
+
+
+@pytest.mark.parametrize("name", ["InventoryDeclaration", "inventory_declaration"])
+def test_the_moved_declaration_names_still_import_from_the_builder_module(name):
+    """``otto.inventory.config`` still answers the names it exported before the move.
+
+    The declaration reader moved to :mod:`otto.inventory.declarations`; a
+    ``from otto.inventory.config import inventory_declaration`` written
+    against the earlier layout must keep working, and get the same object.
+    """
+    import otto.inventory.config as builder
+    from otto.inventory import declarations
+
+    assert getattr(builder, name) is getattr(declarations, name)
