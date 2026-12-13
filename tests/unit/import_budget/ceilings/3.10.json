@@ -200,8 +200,8 @@
     },
     "completion_project_handover": {
       "by_bucket": {
-        "fd": 94,
-        "other": 170,
+        "fd": 92,
+        "other": 169,
         "otto:*": 30,
         "otto:__init__": 2,
         "otto:__init__.abi3.so": 1,
@@ -252,7 +252,7 @@
         "otto:utils.cpython-310.pyc": 1,
         "otto:version": 2,
         "otto:version.cpython-310.pyc": 1,
-        "site:*": 30,
+        "site:*": 29,
         "site:annotated_doc": 13,
         "site:annotated_types": 6,
         "site:dotenv": 21,
@@ -260,19 +260,19 @@
         "site:pydantic": 205,
         "site:pydantic_core": 22,
         "site:pydantic_settings": 105,
-        "site:rich": 123,
+        "site:rich": 13,
         "site:shellingham": 13,
         "site:tomli": 17,
         "site:typer": 119,
         "site:typing_extensions": 3,
         "site:typing_inspection": 17,
-        "stdlib": 741,
+        "stdlib": 727,
         "workspace": 35
       },
       "by_process": {
-        "python": 2161
+        "python": 2033
       },
-      "file_ops": 2161,
+      "file_ops": 2033,
       "workspace": 35
     },
     "completion_project_warm": {
