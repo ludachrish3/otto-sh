@@ -2623,6 +2623,15 @@ def _restore_tables(
     a check is not guaranteed pure once it can depend on state a test changed,
     so a restore must never be the trigger that runs one.
 
+    A table that still holds its snapshot itself (``_holds``: the same stored
+    records, in order; every write stores a new one) is not rewritten: nothing
+    was registered, unregistered, replaced or resolved there, so there is
+    nothing to restore and no origin to evict. Its revision is still bumped, as
+    a restore bumps it, so a cache derived from it rebuilds after every test
+    exactly as before. Only the generation renewal is skipped for it, and that
+    was its whole cost (#1988: 0.44 ms of every test's setup and teardown at
+    31 tables, about 17 CPU-seconds of a whole unit run).
+
     Tables that did not EXIST at snapshot time (built by an ``otto.*`` module the
     test itself imported) have no snapshot. Their baseline cannot be recovered
     by re-import, so the rule there is by ORIGIN: an entry otto's own module
@@ -2634,6 +2643,9 @@ def _restore_tables(
     evict: set[str] = set()
     taken = {id(t) for t, _ in snapshots}
     for table, state in snapshots:
+        if table._holds(state):
+            table._bump()
+            continue
         evict.update(o for o in table._origins_added_since(state) if _evictable(o, modules_before))
         table._restore(state)
     for table in instances():  # tables that did not exist at snapshot time

@@ -3390,6 +3390,15 @@ no single test shows them (#1988 found each of these in the unit tree):
   path of a hop nobody is asked a password for, with that path's own settle.
   Patching the wait's constant instead leaves the test on a timing no shipped
   run has. A wait that is the test's subject keeps its shipped value.
+- **A per-test restore does work in proportion to what the test changed.**
+  `_isolate_registries` snapshots every engine table before each test and,
+  after it, rewrites only the tables whose stored records are no longer the
+  snapshot's own (`_holds` in `otto.registry`: every register, unregister,
+  restore and first-`get` resolution stores a new record). An untouched
+  table keeps its records and only has its revision bumped, so a cache
+  derived from it still rebuilds after every test. Rewriting all 31 tables a
+  worker holds cost 0.44 ms of every test; skipping the untouched ones leaves
+  0.10 ms.
 
 To find the first kind, time a file of no-op tests under the tree's conftests
 with `-n0 --no-cov` and profile it (`python -m cProfile -m pytest ...`): the

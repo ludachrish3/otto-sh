@@ -1443,6 +1443,19 @@ class Registry(Generic[E]):
             )
         )
 
+    def _holds(self, state: "list[_SnapshotRow]") -> bool:
+        """Whether the table still holds *state* itself: the same stored entries, in order.
+
+        Every write (a register, an unregister, a restore, the publish of a first
+        :meth:`get`) stores a new record, so an identical table is one nothing wrote
+        to since *state* was taken (test support).
+        """
+        entries = self._entries
+        return len(entries) == len(state) and all(
+            stored is row.stored and name == row.name
+            for (name, stored), row in zip(entries.items(), state, strict=True)
+        )
+
     def _origins_added_since(self, state: "list[_SnapshotRow]") -> set[str]:
         """Origins of entries registered (or replaced) since *state* (test support)."""
         before = {(row.name, row.stored.generation) for row in state}
@@ -1611,6 +1624,13 @@ class Subscription(Generic[T]):
                 write=write,
                 bump_revision=self._bump,
             )
+        )
+
+    def _holds(self, state: "list[_Occurrence]") -> bool:
+        """Whether the subscription still holds *state*'s occurrences, in order (test support)."""
+        occurrences = self._occurrences
+        return len(occurrences) == len(state) and all(
+            now is then for now, then in zip(occurrences, state, strict=True)
         )
 
     def _origins_added_since(self, state: "list[_Occurrence]") -> set[str]:
@@ -2003,6 +2023,12 @@ class BackendRegistry(Generic[Env, T, M]):
 
     def _restore(self, state: "list[_SnapshotRow]") -> None:
         self._table._restore(state)  # noqa: SLF001 — the owned inner table
+
+    def _holds(self, state: "list[_SnapshotRow]") -> bool:
+        return self._table._holds(state)  # noqa: SLF001 — the owned inner table
+
+    def _bump(self) -> None:
+        self._table._bump()  # noqa: SLF001 — the owned inner table
 
     def _origins_added_since(self, state: "list[_SnapshotRow]") -> set[str]:
         return self._table._origins_added_since(state)  # noqa: SLF001 — the owned inner table
