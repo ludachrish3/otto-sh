@@ -31,9 +31,12 @@ import os
 import posixpath
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
+from stat import S_ISREG
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, Protocol, TypeVar
 
 from typing_extensions import Self, TypeIs, final, override
@@ -1611,6 +1614,80 @@ def _scan_file(path: Path) -> bool | None:
         return None
 
 
+_ScanKey = tuple[str, int, int, int, int, int]
+"""A file and the state its bytes were read in: path, device, inode, size, mtime and ctime (ns)."""
+
+_shared_scans: ContextVar["dict[_ScanKey, bool] | None"] = ContextVar(
+    "otto_shared_scans", default=None
+)
+"""The answers of the :func:`sharing_scans` in progress, or ``None`` outside one."""
+
+
+@contextmanager
+def sharing_scans() -> Generator[None]:
+    """Read each file once for every :func:`scan_for_instrumentation` inside the block.
+
+    For a caller that asks one question of many items at one moment
+    (:func:`otto.coverage.instrumentation.detect`: every product of every
+    coverage host). Each host builds its own instance of a shared product, so
+    without this an artifact is read once per host that carries it.
+
+    An answer is shared only for the state the file was read in: every scan
+    still stats the file, and a different size, mtime, ctime, inode or device
+    reads it again. An unreadable file is not an answer and is tried again.
+    Nothing outlives the block, so a later call sees a rebuilt artifact, and a
+    scan outside any block reads as it always did. A nested block joins the
+    outer one.
+    """
+    if _shared_scans.get() is not None:
+        yield
+        return
+    token = _shared_scans.set({})
+    try:
+        yield
+    finally:
+        _shared_scans.reset(token)
+
+
+def _regular_file_state(path: Path) -> "os.stat_result | bool":
+    """Answer ``path.is_file()``, as the stat behind a yes.
+
+    One ``stat`` serves both the question and :func:`_scan_regular_file`'s
+    sharing. When it fails, ``is_file`` itself answers, so a path that cannot
+    be statted means what it always meant; ``True`` is then a file that
+    appeared between the two calls, whose state is not known.
+    """
+    try:
+        st = path.stat()
+    except (OSError, ValueError):
+        return path.is_file()
+    return st if S_ISREG(st.st_mode) else False
+
+
+def _scan_regular_file(path: Path, state: "os.stat_result | bool") -> bool | None:
+    """Return :func:`_scan_file` of *path*, shared inside a :func:`sharing_scans`.
+
+    *state* is :func:`_regular_file_state`'s yes for *path*.
+    """
+    shared = _shared_scans.get()
+    if shared is None or isinstance(state, bool):
+        return _scan_file(path)
+    key = (
+        os.fspath(path),
+        state.st_dev,
+        state.st_ino,
+        state.st_size,
+        state.st_mtime_ns,
+        state.st_ctime_ns,
+    )
+    found = shared.get(key)
+    if found is None:
+        found = _scan_file(path)
+        if found is not None:
+            shared[key] = found
+    return found
+
+
 def scan_for_instrumentation(path: Path) -> bool | None:
     """Scan *path* for :data:`INSTRUMENTATION_MARKERS`.
 
@@ -1622,14 +1699,19 @@ def scan_for_instrumentation(path: Path) -> bool | None:
     ``None`` — an unreadable member is skipped rather than raised, so a clean
     directory is unknown, not clean.
     A missing path is ``None``.
+
+    Inside a :func:`sharing_scans` block a file already read in its present
+    state is not read again; the answer is the same either way.
     """
-    if path.is_file():
+    state = _regular_file_state(path)
+    if state is not False:
         if path.name.lower().endswith(ARCHIVE_SUFFIXES):
             return None
-        return _scan_file(path)
+        return _scan_regular_file(path, state)
     if path.is_dir():
         for candidate in sorted(path.rglob("*")):
-            if candidate.is_file() and _scan_file(candidate) is True:
+            state = _regular_file_state(candidate)
+            if state is not False and _scan_regular_file(candidate, state) is True:
                 return True
         return None
     return None

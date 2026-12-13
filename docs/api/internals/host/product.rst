@@ -83,6 +83,8 @@ and the reference can link them. The public names are on :doc:`/api/host/product
 
 .. autofunction:: otto.host.product.scan_for_instrumentation
 
+.. autofunction:: otto.host.product.sharing_scans
+
 .. autodata:: otto.host.product.PRODUCT_PROVIDERS
 
 .. autodata:: otto.host.product.PRODUCT_KINDS
