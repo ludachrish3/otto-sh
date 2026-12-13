@@ -321,11 +321,9 @@ weak-reference callback until shutdown. A forked child inherits the freeze.
 - **Only the console script does it.** `otto._shim.main` passes
   `owns_process=True` to `entry()`. A program that calls `entry()` itself,
   or uses otto as a library, keeps its collector as it was.
-- **No collector setting changes.** A higher generation-0 threshold, and
-  collection switched off until dispatch, were both measured: neither gave
-  a gain that could be told from noise. So the thresholds and the enabled
-  state are never touched, and a long-running command (`otto monitor`, a
-  long `otto test`) collects on the schedule it always did.
+- **The enabled state and configured thresholds stay the same.** Freezing
+  can reset the allocation counters that trigger collections. The timing
+  and number of collections can therefore change.
 
 `tests/unit/cli/test_startup_heap.py` checks the console and embedded paths
 with a generated project. It checks the file lock after collection and at
