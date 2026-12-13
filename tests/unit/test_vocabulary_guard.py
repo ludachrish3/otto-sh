@@ -73,11 +73,14 @@ def offences(root: Path, files: list[str]) -> list[str]:
             continue
         in_scope = rel.startswith(WORD_SCOPE) and not _exempt(rel, WORD_ONLY_EXEMPT)
         for lineno, line in enumerate(text.splitlines(), 1):
-            found.extend(f"{rel}:{lineno}: {m.group(0)}" for m in OLD_VARIABLE.finditer(line))
-            if not in_scope or allowed(rel, line):
-                continue
-            words = OLD_WORD.finditer(searchable(line))
-            found.extend(f"{rel}:{lineno}: {m.group(0)}" for m in words)
+            if variables := OLD_VARIABLE.findall(line):
+                found.extend(f"{rel}:{lineno}: {word}" for word in variables)
+            if (
+                in_scope
+                and (words := OLD_WORD.findall(searchable(line)))
+                and not allowed(rel, line)
+            ):
+                found.extend(f"{rel}:{lineno}: {word}" for word in words)
     return found
 
 
@@ -229,6 +232,7 @@ def test_a_planted_old_word_turns_the_guard_red(tmp_path):
         ("see 2026-10-06-repo-and-scope-inputs-design.md", []),
         ("Report, Repository, MockReporter", []),
         ("git_repo and the repo", ["repo"]),
+        ("éTmpGitRepo_2.repo", ["repo"]),
     ],
     ids=[
         "snake",
@@ -244,6 +248,7 @@ def test_a_planted_old_word_turns_the_guard_red(tmp_path):
         "cited-spec",
         "report-lookalikes",
         "git-token-stripped-first",
+        "ascii-boundary",
     ],
 )
 def test_the_word_pattern_fires_on_a_component_and_not_on_a_lookalike(tmp_path, text, words):

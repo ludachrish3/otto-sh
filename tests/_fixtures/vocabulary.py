@@ -30,7 +30,9 @@ kebab (``repo-a``), dotted, or CamelCase (``MockRepo``, ``RepoActions``); and
 ``sut_dir`` / ``sut_dirs`` as a component, numbered too (``sut_dir1``). Never
 ``repository``, ``report``, ``repo1``, ``project1`` or upper case."""
 
-GIT_TOKEN = re.compile(r"[A-Za-z0-9_]*(?:[Gg]it_?[Rr]epos?|GIT_?REPOS?)[A-Za-z0-9_]*")
+# The token consumes every ASCII word character on either side, so a
+# failed search need never try again at each suffix of a long identifier.
+GIT_TOKEN = re.compile(r"\b\w*(?:[Gg]it_?[Rr]epos?|GIT_?REPOS?)\w*", re.ASCII)
 """A name in git's sense (``git_repo``, ``TmpGitRepo``, ``NotAGitRepoError``),
 removed from a line before the line is searched."""
 
