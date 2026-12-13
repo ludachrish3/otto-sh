@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from ..run_context import OttoContext
     from .layout import ArtifactLayout
     from .plugin import SelectedTest, StabilityCollector
+    from .selection import NodeId
 
 import logging
 
@@ -1498,7 +1499,7 @@ def _decide(
     names: list[str],
     projects: list[_Known],
     markers: str = "",
-    owners: "Mapping[str, int] | None" = None,
+    owners: "Mapping[str, Mapping[int, NodeId]] | None" = None,
 ) -> _Decision:
     """Decide which projects run a session for *names*, and which names each must find.
 
@@ -1508,9 +1509,11 @@ def _decide(
     sessions, and how early a name no project holds is refused.
 
     *owners* maps each node id among *names*
-    (:class:`~otto.suite.selection.NodeId`) to the one project, by position,
-    whose test directories hold its file (:func:`_node_ids`): no other project
-    can hold it. When every name is a node id, each session collects only
+    (:class:`~otto.suite.selection.NodeId`) to the projects, by position,
+    whose test directories hold its file, each with the node id bound to the
+    file as that project's session reaches it (:func:`_node_ids`): no other
+    project can hold it, and each of them gets the node id as it reaches it.
+    When every name is a node id, each session collects only
     the files its project's node ids name (pytest's own narrowing: what is
     collected is still pytest's, from the named files, never the table's),
     and a project that holds none of them runs no session.
@@ -1531,15 +1534,17 @@ def _decide(
     (should it lack one, it says so before its tests run), and *markers*
     narrows what it selects.
     """
-    from .selection import NodeId
-
     owner = owners or {}
 
     def may_hold(i: int, name: str) -> bool:
-        return owner.get(name, i) == i
+        return name not in owner or i in owner[name]
+
+    def held_as(i: int, name: str) -> str:
+        """*name* as project *i* holds it: a node id bound to its file there."""
+        return owner[name][i] if name in owner and i in owner[name] else name
 
     holding = [
-        {name: may_hold(i, name) and known.holds(name) for name in names}
+        {name: may_hold(i, name) and known.holds(held_as(i, name)) for name in names}
         for i, known in enumerate(projects)
     ]
     unplaced = [name for name in names if not any(held[name] for held in holding)]
@@ -1570,16 +1575,16 @@ def _decide(
         # not: one it cannot hold stops it before any test, and the next
         # decision sends the search on to that name's project.
         must_match = [
-            n
+            held_as(i, n)
             for n in names
             if (may_hold(i, n) and not elsewhere(i, n)) or (i == searching and n in unplaced)
         ]
-        files = [Path(n.file) for n in names if isinstance(n, NodeId) and owner[n] == i]
+        files = [Path(owner[n][i].file) for n in names if n in owner and i in owner[n]]
         sessions[i] = _Selection(
             table=projects[i].table,
             classification=projects[i].classification,
             candidates=sorted(set(files)) if named else None,
-            names=names,
+            names=[held_as(i, n) for n in names],
             must_match=must_match,
             markers=markers,
             named=named,
@@ -1649,12 +1654,13 @@ class _Sessions:
         home: Path,
         ctx: "OttoContext | None" = None,
         not_searched: Sequence[str] = (),
-        owners: Mapping[str, int] | None = None,
+        owners: "Mapping[str, Mapping[int, NodeId]] | None" = None,
     ) -> None:
         self.projects = projects
-        self.owners: Mapping[str, int] = owners or {}
-        """Each node id among the names -> the position in *runs* of the one project holding
-        its file (:func:`_node_ids`)."""
+        self.owners: Mapping[str, Mapping[int, NodeId]] = owners or {}
+        """Each node id among the names -> the position in *runs* of each project holding
+        its file -> the node id bound to the file as that project reaches it
+        (:func:`_node_ids`)."""
         self.not_searched = list(not_searched)
         """The notices for the projects this run does not search, carried by its errors."""
         self.runs = runs
@@ -1841,7 +1847,7 @@ class _Sessions:
 
         known: set[str] = set()
         broken: list[str] = []
-        for run in self.runs:
+        for i, run in enumerate(self.runs):
             table = run.known.table
             if table is None:
                 continue
@@ -1849,16 +1855,17 @@ class _Sessions:
             for key, record in table.files.items():
                 if record.error is not None:
                     broken.append(f"{_shown(run.project, key)} did not collect: {record.error}")
-            for node in unknown:
-                record = table.files.get(node.file) if isinstance(node, NodeId) else None
-                if record is not None and isinstance(node, NodeId):
+            for name in unknown:
+                node = self.owners.get(name, {}).get(i)
+                record = None if node is None else table.files.get(node.file)
+                if node is not None and record is not None:
                     known.update(node.spelled(t.classes, t.name) for t in record.tests)
         if not (known or broken or any(isinstance(n, NodeId) for n in unknown)):
             return _no_tests(self.not_searched)
         why: dict[str, str] = {
             n: _NOT_A_TEST_MODULE
             for n in unknown
-            if isinstance(n, NodeId) and n.file in self._not_modules
+            if any(node.file in self._not_modules for node in self.owners.get(n, {}).values())
         }
         return UnknownSelectionError(
             unknown_names_message(unknown, known, broken=broken, why=why),
@@ -1949,8 +1956,8 @@ def _under(path: Path, test_dir: Path, real_dir: Path, real_test_dir: Path) -> P
 
 def _node_ids(
     names: list[str], projects: "list[Project]", not_searched: Sequence[str]
-) -> tuple[list[str], dict[str, int]]:
-    """Return *names* with each word that names a file made a node id, and each node id's project.
+) -> "tuple[list[str], dict[str, dict[int, NodeId]]]":
+    """Return *names* with each word that names a file made a node id, and each node id's projects.
 
     THE one place a word is read as a node id
     (:func:`~otto.suite.selection.node_id_file`) and its file placed, shared
@@ -1958,9 +1965,12 @@ def _node_ids(
     from the current directory. The file goes into the form a session reaches
     it in: the test directory as the project lists it, joined with the path
     under it (:func:`_under`; a symlinked file keeps the link's name, as
-    pytest's walk of the directory reaches it). Its project is the first of
-    *projects* (the projects the run searches, in order) with a test
-    directory holding it; the returned map gives its position.
+    pytest's walk of the directory reaches it). Its projects are every one
+    of *projects* (the projects the run searches, in order) with a test
+    directory holding it, as a whole-tree run of each would collect it
+    there; the returned map gives, by each one's position, the node id bound
+    to the file as that project reaches it (through its first test
+    directory holding it). The returned word is the first's.
 
     Raises:
         otto.suite.selection.UnknownSelectionError: a node id's file is not
@@ -1971,7 +1981,7 @@ def _node_ids(
     from .selection import NodeId, UnknownSelectionError, node_id_file
 
     words: list[str] = []
-    owners: dict[str, int] = {}
+    owners: dict[str, dict[int, NodeId]] = {}
     test_dirs: list[tuple[int, Path, Path]] | None = None
     for word in names:
         head = node_id_file(word)
@@ -1987,21 +1997,18 @@ def _node_ids(
         if test_dirs is None:
             test_dirs = [(i, d, d.resolve()) for i, p in enumerate(projects) for d in p.tests]
         real_dir = path.parent.resolve()
-        place = next(
-            (
-                (i, d / under)
-                for i, d, real in test_dirs
-                if (under := _under(path, d, real_dir, real)) is not None
-            ),
-            None,
-        )
-        if place is None:
+        held: dict[int, NodeId] = {}
+        for i, d, real in test_dirs:
+            under = None if i in held else _under(path, d, real_dir, real)
+            if under is not None:
+                held[i] = NodeId(word, d / under)
+        if not held:
             raise UnknownSelectionError(
                 f"{head!r} is in no test directory of a project taking part",
                 not_searched=not_searched,
             )
-        node = NodeId(word, place[1])
-        owners[node] = place[0]
+        node = next(iter(held.values()))
+        owners[node] = held
         words.append(node)
     return words, owners
 

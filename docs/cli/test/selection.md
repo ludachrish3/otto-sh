@@ -65,7 +65,8 @@ otto test --list-tests tests/test_device.py         # what a file holds
   still means what it did.
 - **The path is the file's path from where you are**, relative or absolute,
   as your shell completes it. The file must be in a test directory of a
-  project that takes part; its project runs it.
+  project that takes part; that project runs it. A file in the test
+  directories of two projects runs in both, as it does by name.
 - **The file must be a test file of its project**, one a whole run collects.
   Unlike `pytest tests/helpers.py`, naming a file doesn't make it one: a
   `conftest.py`, a file whose name matches none of the project's

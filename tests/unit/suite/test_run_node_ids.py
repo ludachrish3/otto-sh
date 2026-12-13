@@ -445,6 +445,52 @@ def test_node_ids_in_two_projects_each_run_where_they_live(two, tmp_path):
     assert two[1].ran_tests() == ["test_in_b"]
 
 
+@pytest.fixture
+def shared(tmp_path, monkeypatch, _generated_modules_evicted) -> ImportLogProject:
+    """``project_b`` lists ``project_a``'s test directory as its own: one file, two projects."""
+    from tests._fixtures.project_scaffold import make_project
+    from tests._fixtures.run_projects import _wire_projects
+
+    shell = ImportLogProject(tmp_path / "project_a")
+    a = make_project(
+        tmp_path / "project_a",
+        name="project_a",
+        tests=["tests"],
+        files={"tests/test_s.py": shell.module("test_s", logged_test("test_shared"))},
+    )
+    b = make_project(tmp_path / "project_b", name="project_b", tests=[str(a / "tests")])
+    _wire_projects(monkeypatch, [a, b])
+    monkeypatch.chdir(tmp_path)
+    return shell
+
+
+def _sessions(monkeypatch) -> list[str]:
+    import otto.suite.run as run_module
+
+    started: list[str] = []
+    real = run_module._run_pytest_session
+
+    def spy(project, selection, run=None, **kwargs):
+        started.append(project.name)
+        return real(project, selection, run, **kwargs)
+
+    monkeypatch.setattr(run_module, "_run_pytest_session", spy)
+    return started
+
+
+def test_a_file_two_projects_share_runs_in_each_as_a_name_run_does(shared, tmp_path, monkeypatch):
+    started = _sessions(monkeypatch)
+    by_name = _run(tmp_path, "test_shared")
+    name_runs = (sorted(p.name for p in by_name.junit_paths), shared.ran_tests())
+    shared.next_run()
+    started.clear()
+
+    by_node_id = _run(tmp_path / "again", "project_a/tests/test_s.py")
+
+    assert by_node_id.exit_code == by_name.exit_code == 0
+    assert (sorted(p.name for p in by_node_id.junit_paths), shared.ran_tests()) == name_runs
+
+
 def test_an_unknown_node_id_in_one_project_runs_nothing_in_either(two, tmp_path):
     with pytest.raises(UnknownSelectionError, match=r"test_rb\.py::test_nope"):
         _run(tmp_path, "project_a/tests/test_ra.py", "project_b/tests/test_rb.py::test_nope")
@@ -467,7 +513,7 @@ def test_only_the_project_holding_a_node_ids_file_runs_and_reads_only_that_file(
     node = _node(b, "test_b.py", "test_y")
     known = [_known(a, {"test_a.py": ["test_y"]}), _known(b, {"test_b.py": ["test_y"]})]
 
-    decision = _decide([node], known, owners={node: 1})
+    decision = _decide([node], known, owners={node: {1: node}})
 
     assert decision.searching is None
     [(i, selection)] = decision.sessions.items()
@@ -483,7 +529,7 @@ def test_a_plain_name_beside_a_node_id_keeps_every_whole_tree_session(tmp_path):
     node = _node(b, "test_b.py")
     known = [_known(a, {"test_a.py": ["test_x"]}), _known(b, {"test_b.py": ["test_y"]})]
 
-    decision = _decide(["test_x", node], known, owners={node: 1})
+    decision = _decide(["test_x", node], known, owners={node: {1: node}})
 
     assert [(i, s.candidates, s.must_match) for i, s in decision.sessions.items()] == [
         (0, None, []),
@@ -497,7 +543,7 @@ def test_unplaced_node_ids_in_two_projects_are_each_searched_before_any_test(tmp
 
     a, b = tmp_path / "a", tmp_path / "b"
     in_a, in_b = _node(a, "test_a.py", "test_new"), _node(b, "test_b.py", "test_new")
-    owners = {in_a: 0, in_b: 1}
+    owners = {in_a: {0: in_a}, in_b: {1: in_b}}
     known = [_known(a, {"test_a.py": ["test_x"]}), _known(b, {"test_b.py": ["test_y"]})]
 
     first = _decide([in_a, in_b], known, owners=owners)
@@ -519,4 +565,4 @@ def test_a_node_id_its_own_project_searched_for_is_unknown_whatever_else_is_unse
     node = _node(a, "test_a.py", "test_gone")
     known = [_known(a, {"test_a.py": ["test_x"]}, found=()), _known(b, {"test_b.py": ["test_y"]})]
 
-    assert _decide([node], known, owners={node: 0}).unknown == [node]
+    assert _decide([node], known, owners={node: {0: node}}).unknown == [node]
