@@ -29,8 +29,6 @@ from otto.config.collected_tests import classify, read_table, write_tables
 from otto.suite import NoTestsMatchedError, RunOptions, UnknownSelectionError, run_tests
 from tests._fixtures.import_log_project import ImportLogProject, logged_lines, logged_test
 
-pytestmark = pytest.mark.usefixtures("explicit_inner_plugins")
-
 _Project = ImportLogProject
 _test = logged_test
 

@@ -3171,11 +3171,6 @@ it).
 Keep class and registry edits outside that block. A temporary edit undone
 inside it could escape the closing check.
 
-The generated projects in `test_run_sessions.py` and `test_run_tests.py`
-use the `explicit_inner_plugins` fixture. It disables pytest plugin autoload
-only for the duration of each test. Otto still loads its runtime plugins
-with `-p`. Keep tests of third-party plugin discovery outside these modules.
-
 Coverage runs measure branches throughout. The dashboard and intermediate
 Python legs keep their data and leave reporting to the final append leg.
 In CI the three primary sessions upload their data and `coverage-hostless`

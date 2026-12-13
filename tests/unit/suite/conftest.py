@@ -124,13 +124,3 @@ def real_shell_bytecode(monkeypatch):
     monkeypatch.setattr(sys, "pycache_prefix", None)
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
     monkeypatch.setattr(run, "_outside_the_project_root", writing_inside_the_session)
-
-
-@pytest.fixture
-def explicit_inner_plugins(monkeypatch):
-    """Run generated suites with the runtime plugins Otto requests via -p.
-
-    These projects need no third-party entry points beyond those. Leave
-    autoload alone in tests of plugin discovery and in the outer session.
-    """
-    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")

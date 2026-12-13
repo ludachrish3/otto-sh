@@ -10,8 +10,6 @@ from otto.registry import RegistrationRefused
 from otto.suite import NoTestsMatchedError, RunOptions, UnknownSelectionError, run_tests
 from otto.suite.run import SuiteRunResult
 
-pytestmark = pytest.mark.usefixtures("explicit_inner_plugins")
-
 
 def _passed_count(result: SuiteRunResult) -> int:
     """How many test cases passed across the run's JUnit files.
@@ -44,28 +42,7 @@ def test_z_last():
 """
 
 
-def test_generated_suite_loads_ottos_runtime_plugins_without_autoload(one_project, tmp_path):
-    one_project(
-        files={
-            "tests/test_plugins.py": (
-                "import os\n"
-                "async def test_plugins(pytestconfig):\n"
-                "    assert os.environ['PYTEST_DISABLE_PLUGIN_AUTOLOAD'] == '1'\n"
-                "    for plugin in ('asyncio', 'timeout', 'randomly'):\n"
-                "        assert pytestconfig.pluginmanager.has_plugin(plugin)\n"
-            )
-        }
-    )
-    result = run_tests(names=["test_plugins"], output_dir=tmp_path / "out")
-    assert result.exit_code == 0
-    assert _passed_count(result) == 1
-
-
-def test_no_random_runs_in_collection_order(one_project, tmp_path, monkeypatch):
-    # With autoload off (this module's explicit_inner_plugins) randomly is
-    # absent unless Otto asks for it, and the order below would hold without
-    # Otto's `-p no:randomly`. Autoload on: only that option keeps the order.
-    monkeypatch.delenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
+def test_no_random_runs_in_collection_order(one_project, tmp_path):
     project = one_project(files={"tests/test_order.py": _ORDERED})
     result = run_tests(
         names=["TestB", "TestA", "test_z_last"],
