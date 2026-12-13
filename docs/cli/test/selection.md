@@ -76,8 +76,9 @@ otto test --list-tests tests/test_device.py         # what a file holds
   Invalid value for NAMES: no collected test matches: 'tests/test_a.py::test_rebot' (did you mean: tests/test_a.py::test_reboot?)
   ```
 
-  So is a file that isn't there, a directory, or a file outside every
-  participating project's test directories, before anything is collected.
+  So is a file that isn't there, a directory, a file outside every
+  participating project's test directories, or a node id with an empty part
+  (`tests/test_a.py::`, cut short at its `::`), before anything is collected.
 - **A named file that fails to import fails the run**: its node ids match
   nothing, and the error names the file and why it didn't collect.
 

@@ -2080,9 +2080,10 @@ def run_tests(
             message carries did-you-mean suggestions and names each file
             that did not collect. Also a node id whose file is not there, is a
             directory or is in no test directory of a project taking part,
-            before anything is collected. No test has run, except when a table's
-            record said a name was there and an edit its file's stat did
-            not show took it away: then the error comes after the run.
+            or with an empty part after ``::``, before anything is collected.
+            No test has run, except when a table's record said a name was
+            there and an edit its file's stat did not show took it away:
+            then the error comes after the run.
         NoTestsMatchedError: no project had a test to run — no projects, no project
             carrying the marker, named tests the marker expression excludes,
             or no test universe to search at all, or every project was left out by

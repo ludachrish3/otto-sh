@@ -122,6 +122,25 @@ def test_a_node_id_survives_copy_pickle_and_asdict():
         assert (twin, twin.file, twin.parts) == (node, node.file, node.parts)
 
 
+@pytest.mark.parametrize(
+    "word", ["tests/test_a.py::", "tests/test_a.py::::test_x", "tests/test_a.py::TestA::"]
+)
+def test_a_node_id_with_an_empty_part_is_refused(word):
+    with pytest.raises(UnknownSelectionError, match=r"empty node"):
+        NodeId(word, Path(_FILE))
+
+
+def test_an_empty_part_is_refused_before_any_session(project, tmp_path, monkeypatch):
+    import otto.suite.run as run_module
+
+    def no_session(*_args, **_kwargs):
+        raise AssertionError("no session may start")
+
+    monkeypatch.setattr(run_module, "_run_pytest_session", no_session)
+    with pytest.raises(UnknownSelectionError, match=r"'tests/test_beta\.py::' .*empty node"):
+        _run(tmp_path, "tests/test_beta.py::")
+
+
 # ── the project every session test below collects ─────────────────────────────
 
 _CONFTEST = "import pytest\n\n@pytest.fixture\ndef base():\n    return 1\n"

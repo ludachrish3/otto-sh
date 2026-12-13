@@ -128,14 +128,23 @@ class NodeId(str):
     """The node names after the file, outermost first; empty for the whole file."""
 
     def __new__(cls, word: str, file: Path) -> Self:
-        """Make the node id *word*, whose file part the caller resolved to *file*."""
+        """Make the node id *word*, whose file part the caller resolved to *file*.
+
+        Raises:
+            UnknownSelectionError: a part after ``::`` is empty
+                (``tests/test_a.py::``, ``tests/test_a.py::::test_x``).
+        """
         self = super().__new__(cls, word)
-        rest = word.partition("::")[2]
+        _, sep, rest = word.partition("::")
         # A parametrization id may itself hold "::": it belongs to the last part.
         nodes, bracket, param = rest.partition("[")
-        parts = nodes.split("::") if nodes or bracket else []
+        parts = nodes.split("::") if sep else []
         if bracket:
             parts[-1] += bracket + param
+        if "" in parts:
+            # pytest refuses it too; reading it as the file would run every
+            # test in it for a word cut short at its "::".
+            raise UnknownSelectionError(f"{word!r} has an empty node after '::'")
         self.file = str(file)
         self.parts = tuple(parts)
         return self
