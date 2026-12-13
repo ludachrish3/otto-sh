@@ -313,6 +313,38 @@ def test_a_listing_narrows_as_a_run_does(project):
     assert project.imported() == ["test_alpha"]
 
 
+# ── a symlinked test file ───────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def linked(project) -> ImportLogProject:
+    """``tests/test_link.py`` links outside ``tests/``; ``tests/test_inlink.py`` to test_beta.
+
+    pytest reaches each link by its own name, so its node ids are the link's.
+    """
+    real = project.write(
+        "shared/test_real.py", project.module("test_real", "def test_r():\n    pass\n")
+    )
+    (project.root / "tests" / "test_link.py").symlink_to(real)
+    (project.root / "tests" / "test_inlink.py").symlink_to(project.root / "tests" / "test_beta.py")
+    return project
+
+
+def _ids(listing) -> set[tuple[Path, tuple[str, ...], str]]:
+    return {(t.path, tuple(t.classes), t.name) for t in listing.tests["sut"]}
+
+
+@pytest.mark.parametrize("link", ["tests/test_link.py", "tests/test_inlink.py"])
+def test_a_symlinked_file_selects_what_a_whole_tree_run_collects_for_it(linked, link):
+    whole = {t for t in _ids(selected_tests([])) if t[0].name == Path(link).name}
+    linked.next_run()
+
+    by_node_id = _ids(selected_tests([link]))
+
+    assert whole, "a whole-tree run collects the link under its own name"
+    assert by_node_id == whole
+
+
 # ── several projects ────────────────────────────────────────────────────────────
 
 
