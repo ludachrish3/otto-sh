@@ -872,15 +872,17 @@ def _env(project: Path, home: Path) -> dict[str, str]:
     return env
 
 
-def _real_tab(env: dict[str, str]) -> list[str]:
+def _real_tab(env: dict[str, str], word: str = "", cwd: Path | None = None) -> list[str]:
+    """A bash TAB on ``otto test <word>`` through the console script."""
     done = subprocess.run(
         [str(_OTTO)],
         env={
             **env,
             "_OTTO_COMPLETE": "complete_bash",
-            "COMP_WORDS": "otto test ",
+            "COMP_WORDS": f"otto test {word}",
             "COMP_CWORD": "2",
         },
+        cwd=cwd,
         capture_output=True,
         text=True,
         check=False,
@@ -931,3 +933,29 @@ def test_the_console_script_seeds_once_then_checks_behind_the_answer(tmp_path):
 
     _wait_for(refreshed)
     assert "test_saved" in _real_tab(env)
+
+
+def test_a_node_ids_path_is_left_to_bashs_file_name_completion(tmp_path):
+    """``otto test tests/te<TAB>`` completes the file name, as the docs promise.
+
+    The script ``otto --install-completion`` installs registers with
+    ``-o default``: bash completes file names when otto offers nothing, and
+    otto offers nothing for a path, whose words no test or class name starts.
+    """
+    from tests._fixtures.generated_project import generate_project
+
+    project = generate_project(tmp_path, files=2, dirs=1)
+    env = _env(project, tmp_path / "home")
+    shown = subprocess.run(
+        [str(_OTTO), "--show-completion"],
+        env={**env, "SHELL": "/bin/bash"},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    assert "complete -o default -F _otto_completion otto" in shown.stdout
+    assert _real_tab(env), "seeded: names are offered"
+    test_file = next(project.rglob("test_*.py")).relative_to(project)
+
+    assert _real_tab(env, str(test_file)[:-4], cwd=project) == []
