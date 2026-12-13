@@ -537,7 +537,10 @@ def _plain_stack_lines(stack: Any, suppress: list[str]) -> list[str]:
             lines.append(f"  {syntax_error.filename}:{syntax_error.lineno}")
         source = syntax_error.line.rstrip()
         offset = max(0, min(syntax_error.offset - 1, len(source)))
-        lines += [f"    {source}", "    " + " " * offset + "▲"]
+        # Python counts characters. Expand tabs from the same indented
+        # column on both lines, then count the cells before the error.
+        column = _syntax_line(source[:offset]).cell_len
+        lines += [_syntax_line(source).plain, " " * column + "▲"]
         lines.append(f"{stack.exc_type}: {syntax_error.msg}")
     elif stack.exc_value:
         lines.append(f"{stack.exc_type}: {stack.exc_value}")
@@ -550,6 +553,13 @@ def _plain_stack_lines(stack: Any, suppress: list[str]) -> list[str]:
             member_text = "\n".join(_plain_trace_lines(member, suppress))
             lines += [f"    {line}" if line else line for line in member_text.split("\n")]
     return lines
+
+
+def _syntax_line(source: str) -> Text:
+    """Lay out a syntax error's source or its prefix at the same tab stops."""
+    line = Text(f"    {source}")
+    line.expand_tabs()
+    return line
 
 
 def _plain_frame_lines(frames: list[Any], suppress: list[str]) -> list[str]:

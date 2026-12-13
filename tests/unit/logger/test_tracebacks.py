@@ -657,6 +657,48 @@ def test_a_plain_log_file_elides_the_middle_of_a_deep_stack(tmp_path):
         assert "ValueError: the deep failure" in body, name
 
 
+def test_rich_exposes_the_syntax_error_fields_used_by_the_plain_renderer():
+    """Check the private syntax detail fields before the fallback can hide a change."""
+    from rich.traceback import Traceback
+
+    with pytest.raises(SyntaxError) as caught:
+        compile("if True:\n    x = 1 + * 2\n", "example.py", "exec")
+    exc = caught.value
+    syntax = Traceback.extract(type(exc), exc, None).stacks[0].syntax_error
+    assert syntax is not None
+    assert syntax.filename == exc.filename
+    assert syntax.lineno == exc.lineno
+    assert syntax.line == exc.text
+    assert syntax.offset == exc.offset
+    assert syntax.msg == exc.msg
+
+
+@pytest.mark.parametrize(
+    ("source", "column"),
+    [
+        ("if True:\n\tvalue = 1 + * 2\n", 20),
+        ("变量 = 1 + * 2\n", 15),
+        ("界字\t= 1 + * 2\n", 22),
+    ],
+    ids=["tab", "wide", "wide-before-tab"],
+)
+def test_a_plain_syntax_error_marks_the_offending_display_column(tmp_path, source, column):
+    from rich.cells import cell_len
+
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+    exc = _caught_any(compile, source, "example.py", "exec")
+    management.record_command_failure(exc, "error: bad source")
+
+    for name, body in _bodies(_log_files(out)).items():
+        lines = body.splitlines()
+        index = next(i for i, line in enumerate(lines) if line.strip() == "▲")
+        code, marker = lines[index - 1], lines[index]
+        assert marker == " " * column + "▲", name
+        assert "\t" not in code, name
+        assert cell_len(code[: code.index("*")]) == column, name
+
+
 def test_a_plain_log_file_shows_a_syntax_errors_line_and_offset(tmp_path):
     out = tmp_path / "out"
     install(log_level="INFO", output_dir=out)

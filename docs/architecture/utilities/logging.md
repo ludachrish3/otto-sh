@@ -221,7 +221,11 @@ Traceback (most recent call last)
 OSError: the board refused the upload
 ```
 
-The source lines are read as they are, never syntax-highlighted: highlighting
+For a syntax error, the plain traceback marks the offending column with
+`▲` below the source line. It expands tabs to eight-column stops and counts
+wide characters as two columns.
+
+Frame source lines are read as they are, never syntax-highlighted: highlighting
 is the slow part of a Rich traceback (seconds for a failed host verb, whose
 frames sit deep in long modules) and a plain file has no colour to show. Lines
 are never folded or cut short. With `--rich-log-file` the files carry Rich's
