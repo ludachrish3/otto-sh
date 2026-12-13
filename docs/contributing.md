@@ -327,8 +327,9 @@ The cache is keyed by leg, exact interpreter build, lockfile, that same
 digest and ISO week, and pull requests only restore it. `main` saves one per
 saving leg per week for each state of the rest of the key, not one per
 landing: eight in a week in which the lockfile, the interpreter builds and
-the pytest configuration stand still, and eight more for each change of one
-of them (a week with three dependency bumps saves 32).
+the pytest configuration stand still, eight more for each change of the
+lockfile or the configuration (a week with three dependency bumps saves 32),
+and one more per leg of a Python whose build changes.
 
 A test run compiles more than the tracked sources into that directory: the
 standard library, the session's installed packages and the tests' scratch

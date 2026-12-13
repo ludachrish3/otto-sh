@@ -65,8 +65,9 @@ runs:
     # week ends the key, so `main` saves one cache per saving leg per week
     # for each state of the rest of the key, and not one per landing: eight
     # in a week in which the lockfile, the interpreter builds and the pytest
-    # configuration stand still, and eight more for each change of one of
-    # them (the repository's cache quota is shared with every other cache).
+    # configuration stand still, eight more for each change of the lockfile
+    # or the configuration, and one more per leg of a Python whose build
+    # changes (the repository's cache quota is shared with every other cache).
     # Within the week the sources `main` has changed since are compiled
     # afresh in each run, which the sync below decides file by file. The
     # directory is asked of tests/_fixtures/suite_caches.py, which decides
