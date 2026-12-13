@@ -32,7 +32,7 @@ import posixpath
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Generator, Iterable, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -1617,10 +1617,36 @@ def _scan_file(path: Path) -> bool | None:
 _ScanKey = tuple[str, int, int, int, int, int]
 """A file and the state its bytes were read in: path, device, inode, size, mtime and ctime (ns)."""
 
-_shared_scans: ContextVar["dict[_ScanKey, bool] | None"] = ContextVar(
-    "otto_shared_scans", default=None
-)
-"""The answers of the :func:`sharing_scans` in progress, or ``None`` outside one."""
+
+class _ScanShare:
+    """The answers of one :func:`sharing_scans` block, and whether it has ended.
+
+    The context variable holds the holder, not the answers: a task created
+    inside the block copies the context and so keeps a reference after the
+    block ends. The block's exit marks the holder ended and empties it, so
+    that reference neither serves nor stores an answer.
+    """
+
+    __slots__ = ("answers", "ended")
+
+    def __init__(self) -> None:
+        self.answers: dict[_ScanKey, bool] = {}
+        self.ended = False
+
+    def end(self) -> None:
+        """End the block: serve and store nothing from now on."""
+        self.ended = True
+        self.answers.clear()
+
+
+_shared_scans: ContextVar["_ScanShare | None"] = ContextVar("otto_shared_scans", default=None)
+"""The holder of the :func:`sharing_scans` block this context runs in, or ``None``."""
+
+
+def _open_share() -> "_ScanShare | None":
+    """Return the holder of the block open here: ``None`` outside one or under an ended one."""
+    share = _shared_scans.get()
+    return None if share is None or share.ended else share
 
 
 @contextmanager
@@ -1635,18 +1661,27 @@ def sharing_scans() -> Generator[None]:
     An answer is shared only for the state the file was read in: every scan
     still stats the file, and a different size, mtime, ctime, inode or device
     reads it again. An unreadable file is not an answer and is tried again.
-    Nothing outlives the block, so a later call sees a rebuilt artifact, and a
-    scan outside any block reads as it always did. A nested block joins the
-    outer one.
+    A nested block joins the open one.
+
+    Nothing outlives the block. A task created inside it inherits the block
+    while it is open; once the block ends, a scan in that task reads as it
+    would outside any block, and a block the task opens is a fresh one.
+    Leaving the block never raises, even from a context other than the one
+    it was entered in (a block held across a ``yield``).
     """
-    if _shared_scans.get() is not None:
+    if _open_share() is not None:
         yield
         return
-    token = _shared_scans.set({})
+    share = _ScanShare()
+    token = _shared_scans.set(share)
     try:
         yield
     finally:
-        _shared_scans.reset(token)
+        share.end()
+        # Left from another context the token cannot be reset; the holder is
+        # already ended, so what that context still references is inert.
+        with suppress(ValueError):
+            _shared_scans.reset(token)
 
 
 def _regular_file_state(path: Path) -> "os.stat_result | bool":
@@ -1669,9 +1704,10 @@ def _scan_regular_file(path: Path, state: "os.stat_result | bool") -> bool | Non
 
     *state* is :func:`_regular_file_state`'s yes for *path*.
     """
-    shared = _shared_scans.get()
-    if shared is None or isinstance(state, bool):
+    share = _open_share()
+    if share is None or isinstance(state, bool):
         return _scan_file(path)
+    shared = share.answers
     key = (
         os.fspath(path),
         state.st_dev,

@@ -6,6 +6,8 @@ product's bytes once, not N times. The answer: a scan inside
 on every input, and a file that changes between two hosts is read again.
 """
 
+import asyncio
+import contextvars
 import hashlib
 import os
 from pathlib import Path
@@ -123,6 +125,68 @@ def test_a_nested_sharing_joins_the_outer_one(tmp_path, reads):
             scan_for_instrumentation(binary)
         scan_for_instrumentation(binary)  # the inner exit did not end the sharing
     assert reads == [binary]
+
+
+# ---------------------------------------------------------------------------
+# The block's end: a task born inside it does not keep it
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_task_born_inside_a_sharing_reads_again_once_the_block_ends(tmp_path, reads):
+    # A task copies the context it is created in, so it holds the block's
+    # answers after the block has ended; they must serve no scan there.
+    binary = tmp_path / "app.bin"
+    binary.write_bytes(b"plain")
+    ended = asyncio.Event()
+
+    async def late_scans() -> "list[bool | None]":
+        await ended.wait()
+        return [scan_for_instrumentation(binary), scan_for_instrumentation(binary)]
+
+    with product_mod.sharing_scans():
+        assert scan_for_instrumentation(binary) is False
+        task = asyncio.create_task(late_scans())
+    ended.set()
+    assert await task == [False, False]
+    assert reads == [binary, binary, binary]
+
+
+@pytest.mark.asyncio
+async def test_a_sharing_opened_in_a_task_that_outlived_its_block_is_a_fresh_one(tmp_path, reads):
+    # A nested block normally joins the outer one; under an ended block it
+    # opens its own, which shares inside and ends with it.
+    binary = tmp_path / "app.bin"
+    binary.write_bytes(b"plain")
+    ended = asyncio.Event()
+
+    async def late_block() -> None:
+        await ended.wait()
+        with product_mod.sharing_scans():
+            scan_for_instrumentation(binary)
+            scan_for_instrumentation(binary)
+        scan_for_instrumentation(binary)
+
+    with product_mod.sharing_scans():
+        scan_for_instrumentation(binary)
+        task = asyncio.create_task(late_block())
+    ended.set()
+    await task
+    assert reads == [binary, binary, binary]
+
+
+def test_a_sharing_left_from_another_context_ends_without_raising(tmp_path, reads):
+    # A block held across a yield (an async generator, a fixture) may be left
+    # in a context other than the one it was entered in.
+    binary = tmp_path / "app.bin"
+    binary.write_bytes(b"plain")
+    block = product_mod.sharing_scans()
+    entered = contextvars.copy_context()
+    entered.run(block.__enter__)
+    entered.run(scan_for_instrumentation, binary)
+    contextvars.copy_context().run(block.__exit__, None, None, None)
+    entered.run(scan_for_instrumentation, binary)  # the ended block serves nothing
+    assert reads == [binary, binary]
 
 
 # ---------------------------------------------------------------------------
