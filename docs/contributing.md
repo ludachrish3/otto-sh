@@ -1886,6 +1886,28 @@ first time a patch reaches further. The module docstring records the two
 incidents that made this the rule; `tests/unit/test_fake_project_fixture.py` pins
 the factory against a parsed `Project`.
 
+### Building a sample project's product
+
+No test builds in `tests/project1/product`. Every xdist worker reads that one
+directory, and `otto test` decides from its built file whether the product is
+instrumented, so a rebuild there is seen half done by a run in another group:
+that run's counter clear then refuses a product it has just collected from
+([#1924](https://github.com/ludachrish3/otto-sh/issues/1924)). A group mark
+does not help, because the readers are in other groups.
+
+A test that needs the product built takes its own copy of the project with
+`private_product_project(tmp)` from `tests/_fixtures/product_tree.py` and
+builds it with `make_product(project, ...)`. The copy is the whole project,
+so the suite that deploys the product and the report that reads the build
+tree both use the copy when otto runs in it. `make_product` refuses the
+checked-in project.
+
+A session fixture in `tests/conftest.py` compares the checked-in tree's
+files at each worker's start and end, and fails the worker when one was
+added, removed or rewritten. The test that wrote may be on another worker;
+the message names the files. `tests/unit/test_product_tree.py` holds both
+halves without a lab.
+
 (embedded-coverage-bed)=
 ### Embedded coverage bed
 

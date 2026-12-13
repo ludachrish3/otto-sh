@@ -43,49 +43,61 @@ from otto import _webassets, layout
 from otto.coverage.capture.model import Capture
 from otto.coverage.store.model import CoverageStore, FileRecord
 from tests._fixtures.labdata import tech1_lab_source
+from tests._fixtures.product_tree import (
+    make_product,
+    private_product_project,
+    product_build_dir,
+)
 from tests._fixtures.project_scaffold import make_project
 from tests.e2e._otto_subprocess import (
     PREPARATION_TIMEOUT,
-    PROJECT1,
     SHARED_BED_CLEANUP,
     output_dirs,
     run_otto,
 )
-
-PRODUCT_DIR = PROJECT1 / "product"
 
 # project1's `[[products]]` entry — the `<product>` segment of every run tree
 # below, and the name each capture.json records.
 PRODUCT = "product"
 
 # Every otto invocation in this module targets the unix lab (test1 /
-# test2 / test3) against the project1 fixture project.
+# test2 / test3) against a private copy of the project1 fixture project.
 _LAB = "unix"
 
 
-@pytest.fixture(scope="module", autouse=True)
-def built_product():
-    """Build ``tests/project1/product/product`` before any otto invocation.
+def _built_project(dst: Path) -> Path:
+    """A private copy of project1 at *dst* with its product built, and nothing else.
 
-    ``product/product`` is git-ignored and normally built by the suite's own
-    class fixture — i.e. INSIDE the run. That is too late now: whether
+    The copy, never ``tests/project1`` itself: every xdist worker reads the
+    checked-in product tree, and a build there changes what another group's
+    ``otto test`` scans (:mod:`tests._fixtures.product_tree`, #1924).
+
+    The product is built before any otto invocation. The suite's own class
+    fixture builds it too, but INSIDE the run, and that is too late: whether
     coverage retrieval runs at all is decided by a local scan of the declared
     artifact (``Product.instrumented()`` reads the binary's ``.gcda`` strings)
-    before a single host is contacted, so on a clean checkout the first
-    invocation would find no artifact, score "unknown", and refuse ``--cov``.
+    before a single host is contacted, so the first invocation on an unbuilt
+    tree would find no artifact, score "unknown", and refuse ``--cov``.
 
-    Building here — the same incremental ``make`` the suite runs, so unchanged
-    sources are a no-op — means the artifact scan decides on the REAL binary,
-    which is the property these tests exist to certify. It is deliberately not
-    papered over with ``instrumented = true`` in settings: that would assert
-    the verdict instead of measuring it.
+    Building here means the artifact scan decides on the REAL binary, which is
+    the property these tests exist to certify (the suite's incremental
+    ``make`` is then a no-op). It is deliberately not papered over with
+    ``instrumented = true`` in settings: that would assert the verdict instead
+    of measuring it.
     """
-    subprocess.run(
-        ["make", "-C", str(PRODUCT_DIR), "all"],
-        check=True,
-        capture_output=True,
-    )
-    assert (PRODUCT_DIR / "product").is_file()
+    project = private_product_project(dst)
+    assert make_product(project, "all").is_file()
+    return project
+
+
+@pytest.fixture(scope="module")
+def product_project(tmp_path_factory) -> Path:
+    """The module's project: one built private copy of project1, shared by its runs.
+
+    ``polluted_run`` rebuilds a product tree, so it takes a copy of its own
+    and leaves this one's build as the other classes found it.
+    """
+    return _built_project(tmp_path_factory.mktemp("product_project") / "project1")
 
 
 # ---------------------------------------------------------------------------
@@ -96,11 +108,12 @@ def built_product():
 def _run_otto(
     argv: list[str],
     *,
+    project: Path,
     xdir: Path,
     timeout: int,
 ) -> subprocess.CompletedProcess[str]:
-    """Run ``otto --lab unix ARGV`` and fail loudly if it exits non-zero."""
-    result = run_otto(argv, xdir=xdir, roots=PROJECT1, lab=_LAB, timeout=timeout)
+    """Run ``otto --lab unix ARGV`` in *project* and fail loudly if it exits non-zero."""
+    result = run_otto(argv, xdir=xdir, roots=project, lab=_LAB, timeout=timeout)
     if result.returncode != 0:
         raise AssertionError(
             f"otto --lab {_LAB} {' '.join(argv)} exited {result.returncode}\n"
@@ -164,7 +177,7 @@ def _file_chunk(chunk_path: Path) -> dict:
 
 
 @pytest.fixture(scope="module")
-def coverage_run(tmp_path_factory):
+def coverage_run(tmp_path_factory, product_project):
     """Run the real ``otto test --cov`` + ``otto cov`` pipeline.
 
     Returns ``(store, report_dir, cov_dir)``:
@@ -182,6 +195,7 @@ def coverage_run(tmp_path_factory):
     # Stage 1 — run the suite and fetch .gcda files from the remotes.
     _run_otto(
         ["test", "--cov", "TestCoverageProduct"],
+        project=product_project,
         xdir=xdir,
         timeout=PREPARATION_TIMEOUT,
     )
@@ -203,6 +217,7 @@ def coverage_run(tmp_path_factory):
     # Stage 2 — render the HTML report and persist the store JSON.
     _run_otto(
         ["cov", "report", str(log_dir), "--dir", str(report_dir)],
+        project=product_project,
         xdir=xdir,
         timeout=120,
     )
@@ -288,14 +303,15 @@ class TestSpaReportStructure:
         # Store should agree the system coverage is non-zero.
         assert store.overall_pct(tier="system") > 0
 
-    def test_file_chunk_source_has_all_lines(self, coverage_run):
+    def test_file_chunk_source_has_all_lines(self, coverage_run, product_project):
         store, report_dir, *_ = coverage_run
         rec = _find_file_record(store, "math_ops.c")
         chunk = _file_chunk(report_dir / _file_chunk_link(str(rec.path)))
         # The chunk's full source text is what the SPA renders one code row
         # per line of — the JSON analog of the old `<tr class="line ...">`
         # count (which counted rendered rows, one per source line).
-        source_line_count = len(PRODUCT_DIR.joinpath("math_ops.c").read_text().splitlines())
+        source = product_build_dir(product_project) / "math_ops.c"
+        source_line_count = len(source.read_text().splitlines())
         chunk_line_count = len(chunk["source"].splitlines())
         assert chunk_line_count == source_line_count, (
             f"Expected {source_line_count} source lines in the chunk, found {chunk_line_count}"
@@ -663,7 +679,7 @@ class TestGcdaFetchStructure:
 
 
 @pytest.fixture(scope="module")
-def auto_cov_run(tmp_path_factory):
+def auto_cov_run(tmp_path_factory, product_project):
     """Run ``otto test TestCoverageProduct`` as a subprocess — NO ``--cov``.
 
     Verifies the real ``otto test`` invocation path (``run_tests``),
@@ -683,7 +699,7 @@ def auto_cov_run(tmp_path_factory):
     result = run_otto(
         ["test", "TestCoverageProduct"],
         xdir=xdir,
-        roots=PROJECT1,
+        roots=product_project,
         lab=_LAB,
         timeout=PREPARATION_TIMEOUT,
     )
@@ -770,7 +786,7 @@ class TestCoverageSwitchesItselfOn:
 
 
 @pytest.fixture(scope="module")
-def refusal(tmp_path_factory):
+def refusal(tmp_path_factory, product_project):
     """``otto --lab embedded test --cov`` from project1: a forced-on refusal.
 
     project1 declares its product only for the unix bed (``test[1-3]``), so the
@@ -784,7 +800,7 @@ def refusal(tmp_path_factory):
     result = run_otto(
         ["test", "--cov", "TestCoverageProduct"],
         xdir=xdir,
-        roots=PROJECT1,
+        roots=product_project,
         lab="embedded",
         timeout=120,
     )
@@ -826,26 +842,30 @@ def polluted_run(tmp_path_factory):
 
     Runs ``otto test --cov`` against the current build, then forces a full
     product rebuild so the tree's fresh .gcno stamps no longer match the
-    fetched .gcda. (The next suite run redeploys this build, so nothing is
-    left inconsistent behind.) Returns ``(xdir, log_dir)``.
+    fetched .gcda. Returns ``(project, xdir, log_dir)``.
+
+    The project is a copy of project1 that only these tests use: the run
+    deploys the copy's build (the suite finds the tree beside itself), and the
+    reports below run in the copy, so the rebuilt tree is the one otto pairs
+    the counters against (the ``[[products]]`` entry is relative to the
+    project root). No other test, on this worker or another, reads a tree
+    that was cleaned under it or deploys the rebuilt product (#1924).
     """
     tmp_dir = tmp_path_factory.mktemp("polluted_tree")
+    project = _built_project(tmp_dir / "project1")
     xdir = tmp_dir / "xdir"
     xdir.mkdir()
 
     _run_otto(
         ["test", "--cov", "TestCoverageProduct"],
+        project=project,
         xdir=xdir,
         timeout=PREPARATION_TIMEOUT,
     )
     log_dir = _find_test_log_dir(xdir)
 
-    subprocess.run(
-        ["make", "-C", str(PRODUCT_DIR), "clean", "all"],
-        check=True,
-        capture_output=True,
-    )
-    return xdir, log_dir
+    make_product(project, "clean", "all")
+    return project, xdir, log_dir
 
 
 @pytest.mark.integration
@@ -864,13 +884,14 @@ class TestPollutedBuildTree:
     """
 
     def test_report_after_rebuild_succeeds_from_captures(
-        self, polluted_run: tuple[Path, Path], tmp_path: Path
+        self, polluted_run: tuple[Path, Path, Path], tmp_path: Path
     ) -> None:
-        xdir, log_dir = polluted_run
+        project, xdir, log_dir = polluted_run
         report_dir = tmp_path / "report"
 
         result = _run_otto(
             ["cov", "report", str(log_dir), "--dir", str(report_dir)],
+            project=project,
             xdir=xdir,
             timeout=120,
         )
@@ -879,9 +900,9 @@ class TestPollutedBuildTree:
         assert "Traceback" not in result.stdout + result.stderr
 
     def test_report_after_rebuild_fails_helpfully_without_captures(
-        self, polluted_run: tuple[Path, Path], tmp_path: Path
+        self, polluted_run: tuple[Path, Path, Path], tmp_path: Path
     ) -> None:
-        xdir, log_dir = polluted_run
+        project, xdir, log_dir = polluted_run
 
         # Emulate a run dir whose products are not yet captured: same fetched
         # .gcda, no capture.json, so the report captures them against the
@@ -895,7 +916,7 @@ class TestPollutedBuildTree:
         result = run_otto(
             ["cov", "report", str(legacy_dir), "--dir", str(tmp_path / "report")],
             xdir=xdir,
-            roots=PROJECT1,
+            roots=project,
             lab=_LAB,
             timeout=120,
         )
@@ -944,7 +965,9 @@ class TestCleanupRemovesCoverage:
     (``TestCleanupRemovesTheStagedFile`` is).
     """
 
-    def test_cleanup_removes_every_cov_dir_and_the_host_is_clean(self, coverage_run, tmp_path):
+    def test_cleanup_removes_every_cov_dir_and_the_host_is_clean(
+        self, coverage_run, product_project, tmp_path
+    ):
         xdir = tmp_path / "xdir"
         xdir.mkdir()
         planted = f"{PRODUCT_COV_DIR}/otto-bed-777"
@@ -955,7 +978,7 @@ class TestCleanupRemovesCoverage:
         )
 
         def otto(argv: list[str], timeout: int = 300) -> subprocess.CompletedProcess[str]:
-            return run_otto(argv, xdir=xdir, roots=PROJECT1, lab=_LAB, timeout=timeout)
+            return run_otto(argv, xdir=xdir, roots=product_project, lab=_LAB, timeout=timeout)
 
         def said(result: subprocess.CompletedProcess[str]) -> str:
             return f"exited {result.returncode}\n{result.stdout}\n{result.stderr}"

@@ -143,8 +143,25 @@ _INSTALL_ARTIFACTS = ("*.egg-info", "*.dist-info", "__pycache__", "*.pyc")
 """What an editable install and a run of the interpreter leave behind."""
 
 
-def copy_sample_project(src: Path, dst: Path) -> Path:
+_PATH_LEAVING_THE_PROJECT = re.compile(r'"(\.\./[^"\n]*)"')
+"""A quoted settings value that names a path outside the project (``"../custom_hosts"``)."""
+
+
+def copy_sample_project(src: Path, dst: Path, *, absolute_outside_paths: bool = False) -> Path:
     """Copy the checked-in sample project at *src* to *dst* and return *dst*.
+
+    FOR ANY TEST THAT BUILDS IN A SAMPLE REPO TOO.  A build writes its outputs
+    beside the sources, and every xdist worker reads the one checked-in tree:
+    a rebuild in place is seen half done by another worker (#1924;
+    :func:`tests._fixtures.product_tree.private_product_project` is the copy
+    of ``tests/project1`` that its product is built in).
+
+    *absolute_outside_paths* is for a project whose settings name a sibling
+    of the project by relative path (``tests/project1`` reads
+    ``"../custom_hosts"`` and ``"../_fixtures/lab_data/tech1"``): each quoted
+    ``"../..."`` value in the copy's ``settings.toml`` is rewritten to the
+    absolute path it names from *src*, so the copy reads the same library and
+    lab from wherever it lands.  A value that names nothing on disk raises.
 
     FOR ANY TEST THAT INSTALLS A SAMPLE REPO.  ``pip install -e`` /
     ``uv pip install -e`` writes an ``.egg-info`` into the directory it
@@ -166,4 +183,19 @@ def copy_sample_project(src: Path, dst: Path) -> Path:
     same answer it would from the original.
     """
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*_INSTALL_ARTIFACTS))
+    if absolute_outside_paths:
+        settings = dst / ".otto" / "settings.toml"
+        settings.write_text(_with_absolute_outside_paths(settings.read_text(), src))
     return dst
+
+
+def _with_absolute_outside_paths(settings_text: str, src: Path) -> str:
+    """*settings_text* with each quoted ``"../..."`` value made absolute from *src*."""
+
+    def absolute(match: re.Match[str]) -> str:
+        target = (src / match.group(1)).resolve()
+        if not target.exists():
+            raise ValueError(f"{src}'s settings name {match.group(1)!r}, which is not on disk")
+        return f'"{target}"'
+
+    return _PATH_LEAVING_THE_PROJECT.sub(absolute, settings_text)
