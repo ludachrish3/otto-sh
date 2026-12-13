@@ -3295,12 +3295,15 @@ no single test shows them (#1988 found each of these in the unit tree):
   default, so a test that stops its own server waits out the rest of that half
   second. The helper passes the documented `poll_interval` and is the one
   place the thread is built.
-- **A wait the test is not about is not sat out.** A product wait that the
-  test's stand-in can never end (the five-second watch for a password prompt,
-  after a stand-in `su` that asks nothing) is cut in a fixture that says why
-  nothing can arrive, as `unprompted_switch` in
-  `tests/unit/host/test_local_host.py` does. A wait that is the test's
-  subject keeps its shipped value.
+- **A wait the test is not about is not sat out, and is not shortened.** A
+  product wait that the test's stand-in can never end (the five-second watch
+  for a password prompt, after a stand-in `su` that asks nothing) is avoided
+  the way a user avoids it: the test declares what makes the product skip the
+  wait. `unprompted_switch` in `tests/unit/host/test_local_host.py` hands its
+  hosts a cred with `expect_prompt: False`, so the switch takes the shipped
+  path of a hop nobody is asked a password for, with that path's own settle.
+  Patching the wait's constant instead leaves the test on a timing no shipped
+  run has. A wait that is the test's subject keeps its shipped value.
 
 To find the first kind, time a file of no-op tests under the tree's conftests
 with `-n0 --no-cov` and profile it (`python -m cProfile -m pytest ...`): the
