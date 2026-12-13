@@ -712,8 +712,18 @@ SURFACES: list[Surface] = [
         project_files=50,
         project_dirs_count=5,
     ),
+    # Resolving the run group stops before Typer builds its instruction menu.
+    # Render real help with standalone instructions too: inspecting their
+    # context annotations should not load the host implementation.
+    Surface(
+        "run_help_project",
+        ["otto", "run", "--help"],
+        project_files=50,
+        project_dirs_count=5,
+        real_entry=True,
+    ),
     # THE COMMON CASE: a real command, dispatched through the real entry with
-    # a warm cache. Every other real-entry surface above is `--version`, root
+    # a warm cache. Every other real-entry surface above is `--version`,
     # help or a TAB, so until this existed nothing measured what `otto run Y`
     # pays before its own work starts — which is where a completion-cache
     # check and every project's test-file import were hiding. `-R` skips the

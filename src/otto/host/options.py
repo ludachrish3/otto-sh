@@ -35,6 +35,11 @@ from ..models.base import as_secret
 from ..utils import Opt, unwrap_optional
 from .limitation import Limitation
 
+# Instruction modules can name the fleet and run context without importing
+# the host implementation just to bind the default on their command methods.
+DEFAULT_COMMAND_TIMEOUT = 30.0
+"""Default command timeout in seconds, shared with :mod:`otto.host.host`."""
+
 DEPTH_OPT = Opt(
     help=(
         "How many levels open: 1 = id and kind; 2 = also address, transports "

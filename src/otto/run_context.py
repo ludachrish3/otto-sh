@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, TypeVar, cast
 
 from typing_extensions import Unpack, final, override
 
-from .host.host import DEFAULT_COMMAND_TIMEOUT
+from .host.options import DEFAULT_COMMAND_TIMEOUT
 from .host.targeting import HostScope, ScopeVerdicts
 from .invocation import LIBRARY_LAB_NAME, ContextBinding, RunPolicy, Variant
 

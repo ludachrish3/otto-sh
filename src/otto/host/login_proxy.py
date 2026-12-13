@@ -33,8 +33,8 @@ from .command_frame import (
     led,
     whole_line_echo,
 )
-from .host import DEFAULT_COMMAND_TIMEOUT
 from .identity import ROOT_LOGIN, is_root
+from .options import DEFAULT_COMMAND_TIMEOUT
 from .secret_wire import scrubbed, settle_before_password
 from .shell_liveness import PROBE_LOG, Liveness, confirm_live, probe_markers
 from .terminal_mapping import establish_exec_state

@@ -271,7 +271,11 @@ IMPORT_CONTRACTS: dict[str, list[str]] = {
     "import otto.context": ["otto.bootstrap", "otto.invocation", "otto.run_context"],
     "from otto.context import get_context": ["otto.bootstrap"],
     "from otto import get_context": ["otto.bootstrap"],
-    "import otto.run_context": ["otto.bootstrap"],
+    # Instruction modules use these facades and proxy declarations at registration.
+    # Their command timeout default must not pull in the host implementation.
+    "import otto.run_context": ["otto.bootstrap", "otto.host.host"],
+    "import otto.fleet": ["otto.host.host"],
+    "import otto.host.login_proxy": ["otto.host.host"],
     "from otto.session import install_logging": ["otto.bootstrap"],
 }
 
