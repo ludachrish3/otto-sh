@@ -1041,6 +1041,37 @@ def instrumented_products(host: Any, products: Iterable[Product] | None = None) 
     return [p for p in (host.products if products is None else products) if is_instrumented(p)]
 
 
+def instrumented_by_host(hosts: Iterable[Any]) -> "list[tuple[Any, list[Product]]]":
+    """Each of *hosts* with its :func:`instrumented_products`, in one walk.
+
+    Every host builds its own instance of a product the fleet shares, so the
+    walk runs inside one :func:`sharing_scans` block: an artifact is read
+    once for the walk, not once per host that carries it. The block is the
+    walk's alone, so the next call reads again and sees a rebuilt artifact.
+    """
+    with sharing_scans():
+        return [(host, instrumented_products(host)) for host in hosts]
+
+
+def any_instrumented(hosts: Iterable[Any]) -> bool:
+    """Whether any product of any of *hosts* :func:`is_instrumented`, in one walk.
+
+    :func:`instrumented_by_host`'s walk and reads, stopping at the first yes.
+    """
+    with sharing_scans():
+        return any(is_instrumented(p) for host in hosts for p in host.products)
+
+
+def product_verdicts(hosts: Iterable[Any]) -> "list[tuple[Any, Product, bool | None]]":
+    """Every product of every one of *hosts* with its ``instrumented()`` verdict, in one walk.
+
+    Host then declaration order, the verdict as the product gives it
+    (``None`` included). :func:`instrumented_by_host`'s walk and reads.
+    """
+    with sharing_scans():
+        return [(host, p, p.instrumented()) for host in hosts for p in host.products]
+
+
 def cov_dir_products(host: Any, products: Iterable[Product]) -> list[Product]:
     """Those of *products* that have a ``cov_dir`` on *host* for coverage to probe or sweep.
 

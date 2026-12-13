@@ -36,7 +36,14 @@ from ..declared import (
 )
 from ..utils import anchor_path
 from .dev_tool import registered_dev_tool_providers
-from .product import LOGIN_HOME, registered_product_providers, scan_for_instrumentation
+from .product import (
+    LOGIN_HOME,
+    ArtifactProduct,
+    hook_owner,
+    registered_product_providers,
+    scan_for_instrumentation,
+    sharing_scans,
+)
 
 _SEAMS = {
     "products": {
@@ -436,6 +443,18 @@ def _unused_providers(seam: str, hosts: list[Any], names: set[str]) -> list[Unus
     return out
 
 
+def _verdict_is_a_scan(item: Any) -> bool:
+    """Whether :func:`instrumented_cell`'s verdict for *item* is the artifact scan.
+
+    It is for an item with no ``instrumented()`` (the cell scans its artifact)
+    and for an :class:`~otto.host.product.ArtifactProduct` whose
+    ``instrumented()`` is the kind's own (a declared value, else the scan).
+    """
+    if not callable(getattr(item, "instrumented", None)):
+        return True
+    return isinstance(item, ArtifactProduct) and hook_owner(item, "instrumented") is ArtifactProduct
+
+
 def lab_rows(lab: Any, projects: list[Any], seam: str) -> LabListing:
     """Describe what ingest attached to *lab*'s hosts for *seam*, and what it left out.
 
@@ -453,58 +472,65 @@ def lab_rows(lab: Any, projects: list[Any], seam: str) -> LabListing:
     names = {p.name for p in projects}
     roots = {r.name: Path(r.root) for r in projects if getattr(r, "root", None) is not None}
     by_key: dict[tuple[str, ...], LabRow] = {}
-    # Each host builds its own instance of a shared definition; scan an artifact
-    # once per listing, not once per host that carries it. A definition is the
-    # entry that built it, or — for a provider instance — its class, name and
-    # artifact together: two products of one class are not one definition.
+    # Each host builds its own instance of a shared definition. An artifact's
+    # scan is shared for the file's state by the walk's sharing_scans block, as
+    # every other walk shares it. A verdict a product's own ``instrumented()``
+    # gives (a code product's, which may do any work) is asked once per
+    # definition instead: the entry that built it, or — for a provider instance
+    # — its class, name and artifact together, since two products of one class
+    # are not one definition.
     instrumented_memo: dict[Any, str] = {}
-    for host in hosts:
-        for item in getattr(host, _SEAMS[seam]["attached"], []):
-            if not _participates(item, names):
-                continue
-            project = getattr(item, "owner", None) or ""
-            kind = _kind_cell(item)
-            artifact = _artifact_cell(item, roots)
-            stage = _stage_cell(item, host)
-            variant = _variant_of(item)
-            entry = getattr(item, "source_entry", None)
-            memo_key = (
-                id(entry)
-                if entry is not None
-                else (type(item), item.name, str(getattr(item, "artifact", "")))
-            )
-            if memo_key not in instrumented_memo:
-                instrumented_memo[memo_key] = instrumented_cell(item)
-            instrumented = instrumented_memo[memo_key]
-            install_dir = _install_dir_cell(getattr(item, "install_dir", None))
-            wave = _built_wave(item, seam)
-            key = (
-                project,
-                item.name,
-                kind,
-                variant,
-                instrumented,
-                artifact,
-                stage,
-                install_dir,
-                wave,
-            )
-            row = by_key.get(key)
-            if row is None:
-                by_key[key] = LabRow(
+    with sharing_scans():
+        for host in hosts:
+            for item in getattr(host, _SEAMS[seam]["attached"], []):
+                if not _participates(item, names):
+                    continue
+                project = getattr(item, "owner", None) or ""
+                kind = _kind_cell(item)
+                artifact = _artifact_cell(item, roots)
+                stage = _stage_cell(item, host)
+                variant = _variant_of(item)
+                entry = getattr(item, "source_entry", None)
+                if _verdict_is_a_scan(item):
+                    instrumented = instrumented_cell(item)
+                else:
+                    memo_key = (
+                        id(entry)
+                        if entry is not None
+                        else (type(item), item.name, str(getattr(item, "artifact", "")))
+                    )
+                    if memo_key not in instrumented_memo:
+                        instrumented_memo[memo_key] = instrumented_cell(item)
+                    instrumented = instrumented_memo[memo_key]
+                install_dir = _install_dir_cell(getattr(item, "install_dir", None))
+                wave = _built_wave(item, seam)
+                key = (
+                    project,
                     item.name,
                     kind,
                     variant,
                     instrumented,
-                    project,
-                    [host.id],
                     artifact,
                     stage,
-                    install_dir=install_dir,
-                    wave=wave,
+                    install_dir,
+                    wave,
                 )
-            elif host.id not in row.hosts:
-                row.hosts.append(host.id)
+                row = by_key.get(key)
+                if row is None:
+                    by_key[key] = LabRow(
+                        item.name,
+                        kind,
+                        variant,
+                        instrumented,
+                        project,
+                        [host.id],
+                        artifact,
+                        stage,
+                        install_dir=install_dir,
+                        wave=wave,
+                    )
+                elif host.id not in row.hosts:
+                    row.hosts.append(host.id)
     return LabListing(
         rows=list(by_key.values()),
         unused=_unused_declared(projects, seam, hosts) + _unused_providers(seam, hosts, names),

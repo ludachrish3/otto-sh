@@ -567,6 +567,52 @@ def test_cov_asks_the_one_instrumented_predicate(cov_detection, monkeypatch):
     assert len(asked) == 1
 
 
+def _shared_artifact_fleet(monkeypatch, tmp_path):
+    """Three hosts, each with its own instance of one product over one artifact.
+
+    Returns the artifact and the list of paths ``_scan_file`` opens.
+    """
+    from types import SimpleNamespace
+
+    import otto.host.product as product_mod
+
+    artifact = tmp_path / "app.bin"
+    artifact.write_bytes(b"\x7fELF plain build")
+    opened: list[Path] = []
+    real = product_mod._scan_file
+    monkeypatch.setattr(product_mod, "_scan_file", lambda p: opened.append(p) or real(p))
+
+    def _all_hosts(_self, pattern=None, **_kw):
+        return [
+            SimpleNamespace(
+                id=f"h{i}",
+                products=[
+                    SimpleNamespace(
+                        instrumented=lambda: product_mod.scan_for_instrumentation(artifact)
+                    )
+                ],
+            )
+            for i in range(3)
+        ]
+
+    monkeypatch.setattr(OttoContext, "all_hosts", _all_hosts)
+    return artifact, opened
+
+
+def test_cov_reads_an_artifact_three_hosts_share_once(cov_detection, monkeypatch, tmp_path):
+    artifact, opened = _shared_artifact_fleet(monkeypatch, tmp_path)
+    assert OttoContext(lab=_lab_with("test1")).cov is False
+    assert opened == [artifact]
+
+
+def test_cov_in_a_later_context_sees_a_rebuilt_artifact(cov_detection, monkeypatch, tmp_path):
+    artifact, opened = _shared_artifact_fleet(monkeypatch, tmp_path)
+    assert OttoContext(lab=_lab_with("test1")).cov is False
+    artifact.write_bytes(b"\x7fELF __gcov_init\0")
+    assert OttoContext(lab=_lab_with("test1")).cov is True
+    assert opened == [artifact, artifact]
+
+
 def test_cov_without_a_coverage_table_is_false_and_never_scans(cov_detection):
     """otto test's auto rule: no [coverage] table means off, whatever is built."""
     cov_detection["projects"] = [_CovProject(None)]

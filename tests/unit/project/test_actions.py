@@ -1566,6 +1566,63 @@ async def test_a_dry_run_cleanup_does_not_warn_or_claim_the_latch(caplog):
     assert len(_cleanup_warnings(caplog)) == 1
 
 
+class _ScannedCovItem(_CovItem):
+    """A :class:`_CovItem` whose verdict is the scan of a real artifact."""
+
+    def __init__(self, name, owner, artifact):
+        super().__init__(name, owner)
+        self.artifact = artifact
+
+    def instrumented(self):
+        from otto.host.product import scan_for_instrumentation
+
+        return scan_for_instrumentation(self.artifact)
+
+
+def _counting_scans(monkeypatch) -> list:
+    """Every path ``_scan_file`` opens, in order."""
+    import otto.host.product as product_mod
+
+    opened: list = []
+    real = product_mod._scan_file
+    monkeypatch.setattr(product_mod, "_scan_file", lambda p: opened.append(p) or real(p))
+    return opened
+
+
+def _sweeping_fleet(artifact):
+    return _collecting_ctx(
+        *(_FakeHost(f"h{i}", products=[_ScannedCovItem("app", "acme", artifact)]) for i in range(3))
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_cleanup_sweep_reads_an_artifact_three_hosts_share_once(
+    monkeypatch, tmp_path, caplog
+):
+    # Uninstrumented, so the warning's walk asks every host (a yes ends it early).
+    artifact = tmp_path / "app.bin"
+    artifact.write_bytes(b"\x7fELF plain build")
+    opened = _counting_scans(monkeypatch)
+    with caplog.at_level(logging.WARNING):
+        await _actions(_sweeping_fleet(artifact)).cleanup(CleanupOptions())
+    assert _cleanup_warnings(caplog) == []
+    assert opened == [artifact]
+
+
+@pytest.mark.asyncio
+async def test_a_later_cleanup_sweep_sees_a_rebuilt_artifact(monkeypatch, tmp_path, caplog):
+    artifact = tmp_path / "app.bin"
+    artifact.write_bytes(b"\x7fELF plain build")
+    opened = _counting_scans(monkeypatch)
+    with caplog.at_level(logging.WARNING):
+        await _actions(_sweeping_fleet(artifact)).cleanup(CleanupOptions())
+        assert _cleanup_warnings(caplog) == []
+        artifact.write_bytes(b"\x7fELF __gcov_init\0")
+        await _actions(_sweeping_fleet(artifact)).cleanup(CleanupOptions())
+    assert len(_cleanup_warnings(caplog)) == 1
+    assert opened == [artifact, artifact]
+
+
 class _SwitchableContainer(_FakeHost):
     """A container whose stack is down until a test starts it."""
 

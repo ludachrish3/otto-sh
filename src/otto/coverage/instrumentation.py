@@ -114,19 +114,17 @@ class InstrumentationReport:
 def detect(hosts: Iterable[Any]) -> InstrumentationReport:
     """One row per product per host, in host then declaration order.
 
-    Every host builds its own instance of a product the fleet shares, so the
-    walk runs inside :func:`otto.host.product.sharing_scans`: an artifact file
+    The walk is :func:`otto.host.product.product_verdicts`: an artifact file
     is read once for the whole report, not once per host that carries it.
     """
-    from ..host.product import sharing_scans
+    from ..host.product import product_verdicts
 
-    with sharing_scans():
-        rows = [
-            InstrumentationRow(host.id, product.name, product.instrumented())
-            for host in hosts
-            for product in host.products
+    return InstrumentationReport(
+        [
+            InstrumentationRow(host.id, product.name, verdict)
+            for host, product, verdict in product_verdicts(hosts)
         ]
-    return InstrumentationReport(rows)
+    )
 
 
 def detect_for_lab(projects: "list[Project] | None" = None) -> InstrumentationReport:

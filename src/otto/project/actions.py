@@ -981,17 +981,22 @@ class ProjectActions:
             else:
                 uninstalled = await self._uninstall_split(inst, split)
         from ..host.cov_sweep import warn_if_counters_discarded  # lazy: import-light
+        from ..host.product import sharing_scans  # lazy: import-light
 
-        swept = await self.ctx.do_for_all_hosts(_dispatch_remove_coverage_dirs, filter=walk)
+        # One block over the sweep's fan-out and the warning's walk: both ask
+        # which products are instrumented, so a product the fleet shares is
+        # read once for this sweep, not once per host and walk.
+        with sharing_scans():
+            swept = await self.ctx.do_for_all_hosts(_dispatch_remove_coverage_dirs, filter=walk)
+            warn_if_counters_discarded(
+                self.ctx.policy,
+                [
+                    (host, _owned_by(host.products, self.project.name), swept[host.id])
+                    for host in self.ctx.all_hosts()
+                    if host.id in swept
+                ],
+            )
         coverage = _reduce_results(swept)
-        warn_if_counters_discarded(
-            self.ctx.policy,
-            [
-                (host, _owned_by(host.products, self.project.name), swept[host.id])
-                for host in self.ctx.all_hosts()
-                if host.id in swept
-            ],
-        )
         tools = _reduce_results(
             await self.ctx.do_for_all_hosts(_dispatch_uninstall_dev_tools, filter=walk)
         )

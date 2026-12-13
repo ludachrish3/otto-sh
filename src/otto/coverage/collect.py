@@ -151,7 +151,7 @@ async def clean_coverage(
     from ..declared import unscoped_projects
     from ..errors import is_containable
     from ..fleet import all_hosts, do_for_all_hosts
-    from ..host.product import instrumented_products
+    from ..host.product import instrumented_products, sharing_scans
     from ..result import Result
     from ..utils import Status
     from .errors import NoCoverageHostsError
@@ -204,46 +204,49 @@ async def clean_coverage(
             )
 
     scoped = re.compile("^(?:" + "|".join(re.escape(h.id) for h in hosts) + ")$")
-    outcomes = await do_for_all_hosts(
-        _reset_products, named, record_presence, pattern=scoped, include_containers=True
-    )
-
-    def _all_failed(host: "Any", reason: str) -> "dict[str, Result]":
-        """Every product on *host* this clean covers, reported failed with *reason*.
-
-        That is every instrumented product, or just the ones *pairs* named.
-
-        The shape a host-level failure (a raised exception, or no outcome at
-        all) takes: Chris's ruling leaves no room for a silent "ok" default,
-        so a host this walk could not get a real per-product answer from is
-        reported as fully failed rather than dropped or left empty.
-        """
-        names = (
-            sorted(named[host.id])
-            if named is not None
-            else [p.name for p in instrumented_products(host)]
+    # One block over the fan-out and the outcomes: each per-host task is born
+    # inside it, so a product the fleet shares is read once for this clean.
+    with sharing_scans():
+        outcomes = await do_for_all_hosts(
+            _reset_products, named, record_presence, pattern=scoped, include_containers=True
         )
-        return {name: Result(status=Status.Error, msg=reason) for name in names} or {
-            "(host)": Result(status=Status.Error, msg=reason)
-        }
 
-    by_host: dict[str, dict[str, Result]] = {}
-    present: set[tuple[str, str]] = set()
-    for host in hosts:
-        if host.id not in outcomes:
-            # A gap between this scoped re-derivation and the walk
-            # `do_for_all_hosts` just ran — the host was supposed to be
-            # dispatched to but reported nothing back at all.
-            by_host[host.id] = _all_failed(host, f"no result returned for host {host.id!r}")
-            continue
-        outcome = outcomes[host.id]
-        if isinstance(outcome, BaseException):
-            if not is_containable(outcome):
-                raise outcome
-            by_host[host.id] = _all_failed(host, f"{type(outcome).__name__}: {outcome}")
-        else:
-            by_host[host.id], evidence = outcome
-            present.update((host.id, name) for name in evidence)
+        def _all_failed(host: "Any", reason: str) -> "dict[str, Result]":
+            """Every product on *host* this clean covers, reported failed with *reason*.
+
+            That is every instrumented product, or just the ones *pairs* named.
+
+            The shape a host-level failure (a raised exception, or no outcome at
+            all) takes: Chris's ruling leaves no room for a silent "ok" default,
+            so a host this walk could not get a real per-product answer from is
+            reported as fully failed rather than dropped or left empty.
+            """
+            names = (
+                sorted(named[host.id])
+                if named is not None
+                else [p.name for p in instrumented_products(host)]
+            )
+            return {name: Result(status=Status.Error, msg=reason) for name in names} or {
+                "(host)": Result(status=Status.Error, msg=reason)
+            }
+
+        by_host: dict[str, dict[str, Result]] = {}
+        present: set[tuple[str, str]] = set()
+        for host in hosts:
+            if host.id not in outcomes:
+                # A gap between this scoped re-derivation and the walk
+                # `do_for_all_hosts` just ran — the host was supposed to be
+                # dispatched to but reported nothing back at all.
+                by_host[host.id] = _all_failed(host, f"no result returned for host {host.id!r}")
+                continue
+            outcome = outcomes[host.id]
+            if isinstance(outcome, BaseException):
+                if not is_containable(outcome):
+                    raise outcome
+                by_host[host.id] = _all_failed(host, f"{type(outcome).__name__}: {outcome}")
+            else:
+                by_host[host.id], evidence = outcome
+                present.update((host.id, name) for name in evidence)
     return CleanReport(hosts=by_host, present_at_reset=frozenset(present))
 
 
@@ -391,7 +394,7 @@ async def collect_coverage(
     from ..fleet import all_hosts
     from ..host.embedded_host import EmbeddedHost
     from ..host.local_host import LocalHost
-    from ..host.product import instrumented_products
+    from ..host.product import instrumented_by_host
     from .capture import gitio
     from .capture.produce import ProduceResult, ProductCapture, produce_captures
     from .errors import CoverageCaptureError
@@ -475,8 +478,8 @@ async def collect_coverage(
     if not product_dirs:
         searched = [
             f"{h.id}:{p.name}:{_searched_where(h, p)}"
-            for h in searched_hosts
-            for p in instrumented_products(h)
+            for h, products in instrumented_by_host(searched_hosts)
+            for p in products
         ]
         if searched:
             where = "searched: " + ", ".join(searched)
