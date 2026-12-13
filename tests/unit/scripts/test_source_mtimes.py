@@ -135,6 +135,8 @@ def test_a_manifest_that_cannot_be_trusted_takes_its_bytecode_with_it(repo, tmp_
     orphan = cache / "deep" / "tree" / "a.cpython-310.pyc"
     orphan.parent.mkdir(parents=True)
     orphan.write_bytes(b"stale")
+    optimized = orphan.with_name("test_a.cpython-310-pytest-9.1.1.pyo")
+    optimized.write_bytes(b"stale")
     kept = cache / "deep" / "notes.txt"
     kept.write_text("not bytecode")
     if content is not None:
@@ -143,15 +145,16 @@ def test_a_manifest_that_cannot_be_trusted_takes_its_bytecode_with_it(repo, tmp_
     assert sm.sync(repo, cache, now_ns=_T0) == (0, 2)
 
     assert not orphan.exists()
-    assert kept.exists(), "only .pyc files are the cache's to delete"
+    assert not optimized.exists(), "pytest's .pyo is bytecode too"
+    assert kept.exists(), "only bytecode is the cache's to delete"
     manifest = json.loads((cache / sm.MANIFEST_NAME).read_text())
     assert manifest["version"] == sm.VERSION
     assert manifest[sm.HIGH_WATER] == _FIRST + 2 * 10**9
 
 
-def _mirror(cache: Path, source: Path, tag: str = "cpython-310") -> Path:
+def _mirror(cache: Path, source: Path, tag: str = "cpython-310", suffix: str = ".pyc") -> Path:
     """Where a cache directory keeps the bytecode of *source*."""
-    return cache / source.parent.relative_to("/") / f"{source.stem}.{tag}.pyc"
+    return cache / source.parent.relative_to("/") / f"{source.stem}.{tag}{suffix}"
 
 
 def test_a_trusted_manifest_keeps_the_bytecode_of_tracked_sources_only(repo, tmp_path):
@@ -161,9 +164,11 @@ def test_a_trusted_manifest_keeps_the_bytecode_of_tracked_sources_only(repo, tmp
     kept = [
         _mirror(cache, repo / "pkg" / "a.py"),
         _mirror(cache, repo / "b.py", "cpython-310-pytest-9.1.1"),
+        _mirror(cache, repo / "b.py", "cpython-310-pytest-9.1.1", ".pyo"),
     ]
     dropped = [
         _mirror(cache, repo / "c.py"),
+        _mirror(cache, repo / "c.py", "cpython-310-pytest-9.1.1", ".pyo"),
         _mirror(cache, repo / "pkg" / "generated.py"),
         _mirror(cache, tmp_path / "elsewhere" / "a.py"),
     ]
@@ -173,12 +178,12 @@ def test_a_trusted_manifest_keeps_the_bytecode_of_tracked_sources_only(repo, tmp
 
     assert sm.sync(repo, cache, now_ns=_T0) == (2, 0)
 
-    assert [pyc.exists() for pyc in kept] == [True, True]
-    assert [pyc.exists() for pyc in dropped] == [False, False, False]
+    assert [pyc.exists() for pyc in kept] == [True, True, True]
+    assert [pyc.exists() for pyc in dropped] == [False, False, False, False]
 
 
 def _bytecode(cache: Path) -> "list[str]":
-    return sorted(str(pyc.relative_to(cache)) for pyc in cache.rglob("*.pyc"))
+    return sorted(str(pyc.relative_to(cache)) for pyc in cache.rglob("*.py[co]"))
 
 
 def test_a_prune_leaves_exactly_what_the_next_sync_would_keep(repo, tmp_path):
@@ -200,12 +205,14 @@ def test_a_prune_leaves_exactly_what_the_next_sync_would_keep(repo, tmp_path):
         pyc = _mirror(cache, source, tag)
         pyc.parent.mkdir(parents=True, exist_ok=True)
         pyc.write_bytes(b"compiled in the job")
+    optimized = _mirror(cache, repo / "c.py", "cpython-310-pytest-9.1.1", ".pyo")
+    optimized.write_bytes(b"compiled in the job")
     synced = tmp_path / "synced"
     shutil.copytree(cache, synced)
     manifest = (cache / sm.MANIFEST_NAME).read_bytes()
     times = _times(repo)
 
-    assert sm.prune(repo, cache, now_ns=_T0) == 3
+    assert sm.prune(repo, cache, now_ns=_T0) == 4
 
     sm.sync(repo, synced, now_ns=_T0)
     assert _bytecode(cache) == _bytecode(synced)
@@ -241,20 +248,28 @@ def test_the_command_prunes_the_named_cache(repo, tmp_path, capsys):
 
     assert sm.main(["prune", "--cache", str(cache), "--root", str(repo)]) == 0
 
-    assert "1 .pyc" in capsys.readouterr().out
+    assert "1 bytecode files of no tracked source" in capsys.readouterr().out
     assert kept.exists()
     assert not dropped.exists()
 
 
-def test_pytest_never_passes_a_regenerated_untracked_test_on_restored_bytecode(repo, tmp_path):
+@pytest.mark.parametrize("optimize", [None, "1"], ids=["debug", "optimized"])
+def test_pytest_never_passes_a_regenerated_untracked_test_on_restored_bytecode(
+    repo, tmp_path, optimize
+):
     """A generated test file: same path, size and time in two runs, another content.
 
     The sync cannot give an untracked file a time, so it carries none of its
     bytecode over; the control shows pytest passing the red file without it.
+    Under ``PYTHONOPTIMIZE`` pytest keeps its rewritten modules as ``.pyo``,
+    and those are bytecode like any other.
     """
     cache = tmp_path / "cache"
     test = repo / "test_generated.py"
     stamp = 1_800_000_020 * 10**9
+    env = {"PYTHONPYCACHEPREFIX": str(cache), "PATH": os.environ.get("PATH", "")}
+    if optimize:
+        env["PYTHONOPTIMIZE"] = optimize
 
     def outcome(body: str, *, synced: bool) -> int:
         test.write_text(f"def test_it():\n    assert {body}\n")
@@ -267,12 +282,14 @@ def test_pytest_never_passes_a_regenerated_untracked_test_on_restored_bytecode(r
                 *["-p", "no:randomly", "-o", "addopts=", "--rootdir", str(repo), str(test)],
             ],
             cwd=repo,
-            env={"PYTHONPYCACHEPREFIX": str(cache), "PATH": os.environ.get("PATH", "")},
+            env=env,
             capture_output=True,
             check=False,
         ).returncode
 
     assert outcome("1 == 1", synced=True) == 0
+    kept = "*.pyo" if optimize else "*.pyc"
+    assert list(cache.rglob(f"test_generated.*-pytest-{kept}")), "pytest kept no rewritten module"
     assert outcome("1 == 2", synced=False) == 0, "control: the stale rewritten module runs"
     assert outcome("1 == 1", synced=True) == 0
     assert outcome("1 == 2", synced=True) == 1

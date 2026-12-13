@@ -44,8 +44,9 @@ ever served to a source whose time is *t*, and:
   and a counter that has already moved on; no time is handed out twice.
 * *Bytecode stands only under its manifest.* A manifest that is missing,
   unreadable, of another :data:`VERSION` or too close to the clock is not
-  trusted: every ``.pyc`` in the cache directory is deleted and the counter
-  starts again. Under a trusted one, every ``.pyc`` that is not the bytecode
+  trusted: every bytecode file in the cache directory (``.pyc``, and the
+  ``.pyo`` pytest writes under ``python -O``) is deleted and the counter
+  starts again. Under a trusted one, every such file that is not the bytecode
   of a tracked source is deleted too: a generated or untracked file, a test's
   scratch copy and an installed package get their times from elsewhere, and
   nothing here can answer for them. The cache directory travels as one unit (manifest and
@@ -92,6 +93,10 @@ CLOCK_MARGIN_NS = 24 * 60 * 60 * _SECOND_NS
 SYNC_GAP_NS = 60 * 60 * _SECOND_NS
 """What the counter skips before a sync's first new time, out of reach of a small sum."""
 
+BYTECODE_SUFFIXES = (".pyc", ".pyo")
+"""What a cached module's file ends in: the interpreter's, and pytest's for a
+module it rewrote under ``python -O`` (it names those ``.pyo``)."""
+
 
 def tracked_sources(root: Path) -> "list[str]":
     """Return the Python sources git tracks under *root*, relative to it."""
@@ -121,17 +126,21 @@ def _read(manifest: Path) -> "tuple[dict[str, list], int] | None":
 
 
 def _prune(cache: Path, governed: "set[Path]") -> int:
-    """Delete every ``.pyc`` under *cache* that is not the bytecode of a source in *governed*.
+    """Delete every bytecode file under *cache* that is not of a source in *governed*.
 
     A cache directory mirrors absolute source paths: ``<cache>/a/b/m.<tag>.pyc``
     is the bytecode of ``/a/b/m.py``, whatever the tag (the interpreter's, or
-    pytest's for a rewritten test module). Returns how many were deleted.
+    pytest's for a rewritten test module) and whichever of
+    :data:`BYTECODE_SUFFIXES` it ends in. Returns how many were deleted.
     """
     deleted = 0
     for dirpath, _, names in os.walk(cache):
         mirrored = Path(os.sep) / Path(dirpath).relative_to(cache)
         for name in names:
-            if name.endswith(".pyc") and mirrored / (name.split(".", 1)[0] + ".py") not in governed:
+            if (
+                name.endswith(BYTECODE_SUFFIXES)
+                and mirrored / (name.split(".", 1)[0] + ".py") not in governed
+            ):
                 Path(dirpath, name).unlink(missing_ok=True)
                 deleted += 1
     return deleted
@@ -145,7 +154,7 @@ def _carry_on(
     That is none when the manifest is not trusted, and otherwise the bytecode
     of the tracked sources *names* under *root*. Returns the trusted
     manifest's records and counter (``None`` when it is not trusted) and how
-    many ``.pyc`` files were deleted. :func:`sync` and :func:`prune` both
+    many bytecode files were deleted. :func:`sync` and :func:`prune` both
     decide here, so what one keeps the other keeps.
     """
     trusted = _read(cache / MANIFEST_NAME)
@@ -238,14 +247,14 @@ def main(argv: "Sequence[str] | None" = None) -> int:
         type=Path,
         required=True,
         help=f"the bytecode cache directory; its manifest is {MANIFEST_NAME}, and "
-        "its .pyc files are deleted when that manifest cannot be trusted",
+        "its bytecode files are deleted when that manifest cannot be trusted",
     )
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="the checkout")
     args = parser.parse_args(argv)
     cache = args.cache.expanduser()
     root = args.root.resolve()
     if args.command == "prune":
-        print(f"{prune(root, cache)} .pyc of no tracked source deleted from {cache}")
+        print(f"{prune(root, cache)} bytecode files of no tracked source deleted from {cache}")
         return 0
     restored, renewed = sync(root, cache)
     print(

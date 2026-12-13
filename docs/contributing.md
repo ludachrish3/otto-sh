@@ -287,7 +287,7 @@ two contents of one file ever get the same time, and the counter runs in
 written during the job (the clock's time) nor a recorded time a test nudges
 by a second ever lands on one the counter gives that file. The manifest is
 written before any time is set, so an interrupted sync hands no time out twice. Bytecode restored without a manifest it can stand under is
-deleted, and so is the bytecode of anything that is not a tracked source
+deleted (`.pyc`, and the `.pyo` pytest writes under `python -O`), and so is the bytecode of anything that is not a tracked source
 (generated files, scratch copies, installed packages): the sync cannot
 answer for those. The step reads no `.pyc`; the freshness check stays Python's and
 pytest's own. The cache is keyed by leg, exact interpreter build, lockfile and
