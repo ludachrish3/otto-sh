@@ -1598,8 +1598,9 @@ def _set_startup_heap_aside() -> None:
     import atexit
     import gc
 
-    gc.freeze()
+    # Arm cleanup first. Ctrl-C can arrive immediately after the freeze.
     atexit.register(gc.unfreeze)
+    gc.freeze()
 
 
 def entry(cache_stale: bool = False, *, owns_process: bool = False) -> None:

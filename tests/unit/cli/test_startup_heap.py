@@ -9,6 +9,7 @@ registers and sees the collector as the interpreter's finalization will.
 
 import ast
 import json
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -170,6 +171,51 @@ def test_the_startup_heap_is_set_aside_for_the_command_and_given_back_at_exit(
     assert held_open == "buffered, never flushed by the command"
 
 
+_INTERRUPT_AFTER_FREEZE = """
+import linecache, os, signal, sys
+
+# A startup module holds this file even when the freeze precedes project init.
+sys.path.insert(0, os.path.dirname(os.environ["HEAP_LOG"]))
+import startup_log
+
+
+def interrupt(frame, event, arg):
+    if frame.f_code.co_name != "_set_startup_heap_aside":
+        return None
+    if event == "line":
+        statement = linecache.getline(frame.f_code.co_filename, frame.f_lineno).strip()
+        if statement == "gc.freeze()":
+            return after_freeze
+    return interrupt
+
+
+def after_freeze(frame, event, arg):
+    # The next statement, or the return if freeze is the last statement.
+    if event in ("line", "return"):
+        sys.settrace(None)
+        signal.raise_signal(signal.SIGINT)
+    return after_freeze
+
+
+sys.settrace(interrupt)
+"""
+
+
+def test_interrupt_immediately_after_freeze_preserves_buffered_data(heap_project, tmp_path):
+    """Even a Ctrl-C at the first opportunity after freezing leaves cleanup armed."""
+    (tmp_path / "startup_log.py").write_text(
+        "import os\n"
+        'LOG = open(os.environ["HEAP_LOG"] + ".startup", "w")\n'
+        'LOG.write("startup|")\n'
+        "def log(message): LOG.write(message)\n"
+    )
+    result = _run(_INTERRUPT_AFTER_FREEZE + _CONSOLE_SCRIPT, heap_project, tmp_path, "heap")
+
+    assert result["returncode"] == -signal.SIGINT, result["output"]
+    assert (tmp_path / "held-open.log.startup").read_text() == "startup|"
+    assert result["frozen_at_exit"] < STARTUP_HEAP_FLOOR
+
+
 def test_a_process_that_only_calls_entry_keeps_its_collector(heap_project, tmp_path):
     """``entry()`` driven by another program's process freezes nothing.
 
@@ -246,7 +292,7 @@ def test_only_the_console_scripts_one_function_changes_the_collector():
 
     assert changes == {
         "cli/main.py": [
-            ("_set_startup_heap_aside", "freeze"),
             ("_set_startup_heap_aside", "unfreeze"),
+            ("_set_startup_heap_aside", "freeze"),
         ]
     }
