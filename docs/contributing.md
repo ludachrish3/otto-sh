@@ -3392,13 +3392,12 @@ no single test shows them (#1988 found each of these in the unit tree):
   run has. A wait that is the test's subject keeps its shipped value.
 - **A per-test restore does work in proportion to what the test changed.**
   `_isolate_registries` snapshots every engine table before each test and,
-  after it, rewrites only the tables whose stored records are no longer the
-  snapshot's own (`_holds` in `otto.registry`: every register, unregister,
-  restore and first-`get` resolution stores a new record). An untouched
-  table keeps its records and only has its revision bumped, so a cache
-  derived from it still rebuilds after every test. Rewriting all 31 tables a
-  worker holds cost 0.44 ms of every test; skipping the untouched ones leaves
-  0.10 ms.
+  after it, renews every backend registration so a preparation from an
+  earlier test is stale. For other tables it compares the stored records
+  with the snapshot (`_holds` in `otto.registry`). Every register, unregister,
+  restore and first-`get` resolution stores a new record. A table that still
+  holds the same records in order keeps them and bumps its revision so a
+  cache derived from it still rebuilds after every test.
 
 To find the first kind, time a file of no-op tests under the tree's conftests
 with `-n0 --no-cov` and profile it (`python -m cProfile -m pytest ...`): the

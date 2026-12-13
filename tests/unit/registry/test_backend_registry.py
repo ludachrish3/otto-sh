@@ -178,10 +178,29 @@ def test_a_stale_prepared_is_refused_after_unregister_and_reinsert(table, spy):
     assert spy.builds == 0
 
 
-def test_a_stale_prepared_is_refused_after_a_test_restore(table, spy):
-    state = table._snapshot()
+@pytest.mark.parametrize("change", ["direct", "untouched", "added", "undone", "new"])
+def test_a_stale_prepared_is_refused_after_a_test_restore(table, spy, change):
+    from tests.conftest import _restore_tables, _snapshot_tables
+
+    state = _snapshot_tables()
+    if change == "new":
+        table = _backends()
+        _from_module(
+            "otto.example",
+            table.register,
+            name="thing",
+            entry=configured_backend(config=SpyConfig, factory=_built, metadata=None),
+        )
     prepared = table.prepare(name="thing", raw={}, env={"spy": spy})
-    table._restore(state)
+    if change in {"added", "undone"}:
+        table.register(name="other", entry=table.peek(name="thing"))
+        if change == "undone":
+            table.unregister(name="other")
+    if change == "direct":
+        table._restore(table._snapshot())
+    else:
+        _restore_tables(state, frozenset(sys.modules))
+    assert "thing" in table.names()
     with pytest.raises(SeamConstructionError, match="stale preparation failed"):
         table.build(prepared=prepared)
     assert spy.builds == 0

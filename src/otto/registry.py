@@ -1417,9 +1417,9 @@ class Registry(Generic[E]):
     def _restore(self, state: "list[_SnapshotRow]") -> None:
         """Reinstall *state* exactly, running no check (test support).
 
-        Every entry gets a new generation, so a :class:`Prepared` held across
-        tests (by a module- or session-scoped fixture) is stale from the next
-        test on, once the per-test isolation restores the tables.
+        Every entry gets a new generation. Test isolation always restores
+        backend registries, even unchanged ones, so a :class:`Prepared`
+        from a previous test is stale.
         """
 
         def write(bump_generation: bool) -> None:
@@ -1461,11 +1461,11 @@ class Registry(Generic[E]):
         before = {(row.name, row.stored.generation) for row in state}
         return {s.origin for n, s in self._entries.items() if (n, s.generation) not in before}
 
-    def _drop_non_otto(self) -> set[str]:
+    def _drop_non_otto(self, *, renew: bool = False) -> set[str]:
         """Drop every entry not registered by an otto module; return their origins."""
         state = self._snapshot()
         dropped = {row.stored.origin for row in state if not _is_otto_origin(row.stored.origin)}
-        if dropped:
+        if dropped or renew:
             self._restore([row for row in state if _is_otto_origin(row.stored.origin)])
         return dropped
 
@@ -2034,7 +2034,7 @@ class BackendRegistry(Generic[Env, T, M]):
         return self._table._origins_added_since(state)  # noqa: SLF001 — the owned inner table
 
     def _drop_non_otto(self) -> set[str]:
-        return self._table._drop_non_otto()  # noqa: SLF001 — the owned inner table
+        return self._table._drop_non_otto(renew=True)  # noqa: SLF001 — the owned inner table
 
     # -- preparation and construction --------------------------------------
 
