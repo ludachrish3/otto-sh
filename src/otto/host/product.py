@@ -1684,15 +1684,28 @@ def _open_share() -> "_ScanShare | None":
 def sharing_scans() -> Generator[None]:
     """Read each file once for every :func:`scan_for_instrumentation` inside the block.
 
-    For a caller that asks one question of many items at one moment
-    (:func:`otto.coverage.instrumentation.detect`: every product of every
-    coverage host). Each host builds its own instance of a shared product, so
-    without this an artifact is read once per host that carries it.
+    For one walk that asks one question of many items
+    (:func:`product_verdicts`, :func:`instrumented_by_host`,
+    :func:`any_instrumented`, or a per-host fan-out opened inside the
+    block). Each host builds its own instance of a shared product, so
+    without this an artifact is read once per host that carries it. Scope a
+    block to one walk, never to a run: a product rebuilt between two walks
+    must be read again.
 
-    An answer is shared only for the state the file was read in: every scan
-    still stats the file, and a different size, mtime, ctime, inode or device
-    reads it again. An unreadable file is not an answer and is tried again.
-    A nested block joins the open one.
+    What is shared is exactly this: a file's answer, for the state ``stat``
+    reported when it was read — path, device, inode, size, mtime and ctime.
+    Every scan still stats the file, and a different value of any of them
+    reads it again. A change ``stat`` does not report is not seen: bytes
+    written through a shared ``mmap`` after the page's first write fault
+    (the kernel stamps the times once per dirtying, not once per write), and
+    a same-size rewrite, or a delete and recreate that reuses the inode,
+    within one tick of the timestamp clock (a coarse-timestamp filesystem
+    such as NFS or FAT, or a kernel that stamps times from its coarse clock
+    without multigrain timestamps). Such a file answers, for the rest of
+    the block, as it did at its first read: the answer one read at that
+    moment gives, not the one a read at the later moment would. An
+    unreadable file is not an answer and is tried again. A nested block
+    joins the open one.
 
     Nothing outlives the block. A task created inside it inherits the block
     while it is open; once the block ends, a scan in that task reads as it
@@ -1767,8 +1780,11 @@ def scan_for_instrumentation(path: Path) -> bool | None:
     directory is unknown, not clean.
     A missing path is ``None``.
 
-    Inside a :func:`sharing_scans` block a file already read in its present
-    state is not read again; the answer is the same either way.
+    Inside a :func:`sharing_scans` block a file ``stat`` reports unchanged
+    since it was read in the block is not read again, and answers as at that
+    read. A change ``stat`` cannot see (a write through a shared ``mmap``, a
+    same-size rewrite within one timestamp tick) is therefore not seen until
+    the block ends: :func:`sharing_scans` states the limit exactly.
     """
     state = _regular_file_state(path)
     if state is not False:

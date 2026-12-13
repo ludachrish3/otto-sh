@@ -363,6 +363,31 @@ def test_a_replaced_file_is_read_again(tmp_path):
         assert scan_for_instrumentation(binary) is True
 
 
+def test_a_change_the_stat_does_not_show_is_answered_from_the_first_read(tmp_path, monkeypatch):
+    # The stated limit of the key. A change stat does not report -- bytes
+    # written through a shared mmap after the page's first write fault, or a
+    # same-size rewrite (or a recreate reusing the inode) within one tick of
+    # the timestamp clock -- leaves device, inode, size, mtime and ctime
+    # equal. Simulated exactly by holding the stat still: a real rewrite would
+    # show or hide its ctime by the kernel's timestamp granularity, a test
+    # that passed or failed by the machine. Inside a block the file answers
+    # as at its first read; the next walk reads it afresh.
+    binary = tmp_path / "app.bin"
+    binary.write_bytes(b"\0" * len(_MARKER))
+    frozen = binary.stat()
+    real = product_mod._regular_file_state
+    monkeypatch.setattr(
+        product_mod,
+        "_regular_file_state",
+        lambda path: frozen if path == binary else real(path),
+    )
+    with product_mod.sharing_scans():
+        assert scan_for_instrumentation(binary) is False
+        binary.write_bytes(_MARKER)
+        assert scan_for_instrumentation(binary) is False  # the first read's answer
+    assert scan_for_instrumentation(binary) is True  # the next walk reads it
+
+
 def test_an_unreadable_answer_is_never_shared(tmp_path, monkeypatch):
     binary = tmp_path / "app.bin"
     binary.write_bytes(b"plain")
