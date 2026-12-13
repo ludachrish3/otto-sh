@@ -36,53 +36,167 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useToastStore } from "@/ui/Toast";
-import { groupContexts } from "./contexts";
+import { contextLabels } from "./contexts";
 import { getIndex } from "./data";
+import { selectionFor, type TierSelection, tierLabels } from "./tiers";
 import type { IndexPayload } from "./types";
 
-const CTX_PARAM = "ctx";
-// The ticket-context (denominator) filter's own hash-query param and
-// storage key — a SECOND, entirely independent pinned value sharing
-// this module's hash-query/localStorage machinery (boot precedence,
-// Back/Forward stamping, "unknown value treated as cleared") rather than a
-// parallel implementation, but never sharing STATE with `focus`/CTX_PARAM:
-// `ctx` narrows the numerator (only that run's hits count, all code stays
-// visible), `ticket` narrows the denominator (only that ticket's lines are
-// in scope at all) — opposite axes that must compose, so setting/clearing
-// one must never read or write the other's param/storage key.
-const TICKET_PARAM = "ticket";
+/** One pinned value's whole definition — everything that differs between
+ * pins. `FocusProvider`'s boot read, boot reconcile, Back/Forward adopt and
+ * toasting setter (`usePin`, below) are spelled ONCE over this, so a pin is
+ * an instance, never a fifth hand-copied set of branches.
+ *
+ * `null` is always "no pin": `read` returns it when the URL carries no
+ * value for the pin, `write(params, null)` deletes the parameter, `parse`
+ * returns it for a stored string it cannot read, and `resolve` returns it
+ * for a value the report does not carry (a stale deep link or storage entry
+ * — the report was regenerated with a different run set, or storage was
+ * hand-edited), so callers always get back either a value the report can
+ * resolve or `null`, never a dangling pointer. `read`/`write` take the whole
+ * query, so a pin whose value spans several parameters (a repeated one)
+ * needs no change to the shared code. */
+export interface PinDescriptor<T> {
+  /** The hash-query parameter (`#/coverage/path?<param>=...`). */
+  param: string;
+  /** The localStorage key, namespaced by the report stamp so two reports
+   * served from one shared CI/artifacts origin don't stomp each other. */
+  storageKey: (stamp: string) => string;
+  read: (params: URLSearchParams) => T | null;
+  /** Replaces this pin's parameter(s) in `params`, touching no other. */
+  write: (params: URLSearchParams, v: T | null) => void;
+  serialise: (v: T) => string;
+  parse: (stored: string) => T | null;
+  resolve: (v: T | null, index: IndexPayload | null) => T | null;
+  /** The setter's toast. `resolved` is the value it just set (`null`:
+   * cleared); `requested` is what the caller asked for before `resolve`,
+   * so a pin whose `resolve` collapses a value to no pin can still say
+   * why; `index` is there for display names. */
+  toast: (resolved: T | null, requested: T | null, index: IndexPayload | null) => string;
+}
 
-// Manual-overrides spec §6: a THIRD independent pinned value —
-// "hide asserted coverage" — sharing this module's hash-query/localStorage
-// machinery (boot precedence, Back/Forward stamping) exactly like `ticket`
-// above, but a plain boolean rather than an id resolved against report data,
-// so it needs no `resolveXxx`/"unknown value" degradation: the param is
-// either present (serialized `"1"`) or absent, never a third "unknown"
-// state. Composes with BOTH `focus`/`ticket` the same way they compose with
-// each other — its own param/storage key, touched by nothing else.
-const ASSERTED_PARAM = "asserted";
+/** The shared shape of a pin whose value is one string parameter. */
+function stringPin(
+  param: string,
+  storageName: string,
+  known: (v: string, index: IndexPayload) => boolean,
+  toast: (v: string | null) => string,
+): PinDescriptor<string> {
+  return {
+    param,
+    storageKey: (stamp) => `otto-cov:${stamp}:${storageName}`,
+    read: (params) => params.get(param),
+    write: (params, v) => {
+      if (v === null) params.delete(param);
+      else params.set(param, v);
+    },
+    serialise: (v) => v,
+    parse: (stored) => stored,
+    resolve: (v, index) => (v !== null && index !== null && known(v, index) ? v : null),
+    toast,
+  };
+}
+
+/** The context focus: a single pinned run label, resolved against
+ * `contextLabels(index)` (whether the label exists, whatever the tier pin
+ * would empty). Narrows the NUMERATOR (only that run's hits count, all code
+ * stays visible). */
+export const CTX_PIN = stringPin(
+  "ctx",
+  "focus",
+  (label, index) => contextLabels(index).has(label),
+  (label) => (label === null ? "Focus cleared" : `Focused ${label}`),
+);
+
+// The ticket-context (denominator) filter: a SECOND, entirely independent
+// pinned value sharing this module's hash-query/localStorage machinery
+// (boot precedence, Back/Forward stamping, "unknown value treated as
+// cleared") rather than a parallel implementation, but never sharing STATE
+// with the context focus: `ctx` narrows the numerator, `ticket` narrows the
+// denominator (only that ticket's lines are in scope at all) — opposite
+// axes that must compose, so setting/clearing one must never read or write
+// the other's param/storage key. Resolved against `index.tickets` (the
+// report's per-ticket rollups).
+export const TICKET_PIN = stringPin(
+  "ticket",
+  "ticket",
+  (id, index) => index.tickets.some((t) => t.id === id),
+  (id) => (id === null ? "Ticket pin cleared" : `Pinned ticket ${id}`),
+);
+
+// Manual-overrides spec §6: a THIRD independent pinned value — "hide
+// asserted coverage" — a plain flag rather than an id resolved against
+// report data, so it has no "unknown value" degradation: the param is
+// either `"1"` (pinned) or anything else (no pin), and ANY stored value
+// reads as pinned. Composes with the other pins the same way they compose
+// with each other — its own param/storage key, touched by nothing else.
+export const ASSERTED_PIN: PinDescriptor<true> = {
+  param: "asserted",
+  storageKey: (stamp) => `otto-cov:${stamp}:asserted`,
+  read: (params) => (params.get(ASSERTED_PIN.param) === "1" ? true : null),
+  write: (params, v) => {
+    if (v === null) params.delete(ASSERTED_PIN.param);
+    else params.set(ASSERTED_PIN.param, "1");
+  },
+  serialise: () => "1",
+  parse: () => true,
+  resolve: (v) => v,
+  toast: (v) => (v === null ? "Asserted coverage shown" : "Asserted coverage hidden"),
+};
 
 // The product filter (spec 2026-09-16 §10): a FOURTH independent pinned
 // value — narrows the NUMERATOR to runs tagged with one product, exactly the
-// axis `ctx` narrows (by run label). Its own param/storage key, resolved
-// against `index.products`, never sharing state with the other three.
-const PRODUCT_PARAM = "product";
+// axis `ctx` narrows (by run label). Resolved against `index.products` — the
+// report's sorted, distinct, NON-EMPTY run products: a run whose `product`
+// is `""` (a `--tier` tracefile run) is absent from that list and can never
+// be pinned, so `""` resolves to no pin like any other unknown value.
+export const PRODUCT_PIN = stringPin(
+  "product",
+  "product",
+  (name, index) => index.products.includes(name),
+  (name) => (name === null ? "Product pin cleared" : `Pinned product ${name}`),
+);
 
-function productStorageKey(stamp: string): string {
-  return `otto-cov:${stamp}:product`;
-}
-
-function storageKey(stamp: string): string {
-  return `otto-cov:${stamp}:focus`;
-}
-
-function ticketStorageKey(stamp: string): string {
-  return `otto-cov:${stamp}:ticket`;
-}
-
-function assertedStorageKey(stamp: string): string {
-  return `otto-cov:${stamp}:asserted`;
-}
+// The tier pin (spec 2026-12-12): a FIFTH independent pinned value — the set
+// of tiers (by NAME, in `tier_order` order) the report's figures count, a
+// repeated `?tiers=<name>` in the URL and a JSON array in storage. `null` is
+// no pin, which is also what a selection of EVERY tier collapses to, so a
+// pin always narrows. `resolve` is the one place that drops names the report
+// lacks, orders and dedupes.
+export const TIERS_PIN: PinDescriptor<string[]> = {
+  param: "tiers",
+  storageKey: (stamp) => `otto-cov:${stamp}:tiers`,
+  read: (params) => {
+    const names = params.getAll(TIERS_PIN.param);
+    return names.length > 0 ? names : null;
+  },
+  write: (params, v) => {
+    params.delete(TIERS_PIN.param);
+    for (const name of v ?? []) params.append(TIERS_PIN.param, name);
+  },
+  serialise: (v) => JSON.stringify(v),
+  parse: (stored) => {
+    try {
+      const parsed: unknown = JSON.parse(stored);
+      const isNames = Array.isArray(parsed) && parsed.every((n) => typeof n === "string");
+      return isNames ? (parsed as string[]) : null;
+    } catch {
+      return null;
+    }
+  },
+  resolve: (v, index) => {
+    if (v === null || index === null) return null;
+    const kept = index.tier_order.filter((name) => v.includes(name));
+    return kept.length === 0 || kept.length === index.tier_order.length ? null : kept;
+  },
+  toast: (resolved, requested, index) => {
+    if (resolved === null) {
+      return requested !== null && requested.length > 0
+        ? "All tiers selected: tier pin cleared"
+        : "Tier pin cleared";
+    }
+    return `Tier pin: ${tierLabels(index, resolved).join(", ")}`;
+  },
+};
 
 function rawHash(): string {
   const { hash } = window.location;
@@ -286,7 +400,7 @@ export interface UseFocusResult {
   /** The pinned ticket id (`?ticket=<id>`), or `null` — resolved/
    * persisted exactly like `focus` above (same boot precedence, same
    * Back/Forward stamping), just against `index.tickets` instead of
-   * `groupContexts(index)`, and via its own, entirely independent param/
+   * `contextLabels(index)`, and via its own, entirely independent param/
    * storage key so it can never clear (or be cleared by) `focus`. */
   ticket: string | null;
   setTicket: (id: string | null) => void;
@@ -304,165 +418,152 @@ export interface UseFocusResult {
    * clear (or be cleared by) any of the other three. */
   product: string | null;
   setProduct: (name: string | null) => void;
+  /** The pinned tier NAMES in `tier_order` order (`?tiers=<name>`, repeated);
+   * `[]` is no pin. Independent of the other pins like each of them is. */
+  tiers: string[];
+  addTier: (name: string) => void;
+  removeTier: (name: string) => void;
+  /** `selectionFor(index, tiers, hideAsserted)` — the one value every page
+   * reads to count under the tier pin and hide-asserted; never rebuilt. */
+  selection: TierSelection;
 }
 
 const FocusContext = createContext<UseFocusResult | null>(null);
 
-/** `null` for an unknown label (a stale deep link or localStorage entry —
- * e.g. the report was regenerated with a different run set, or storage was
- * hand-edited) as well as for `null` itself — callers always get back
- * either a label `groupContexts(index)` can resolve, or `null`, never a
- * dangling pointer. */
-function resolveLabel(label: string | null, index: IndexPayload | null): string | null {
-  if (label === null || index === null) return null;
-  const known = groupContexts(index).some((ctx) => ctx.label === label);
-  return known ? label : null;
-}
-
-/** `resolveLabel`'s ticket counterpart — same "unknown/stale value degrades
- * to cleared, never a crash" contract, checked against `index.tickets` (the
- * report's per-ticket rollups) instead of `groupContexts(index)`. */
-function resolveTicket(id: string | null, index: IndexPayload | null): string | null {
-  if (id === null || index === null) return null;
-  const known = index.tickets.some((t) => t.id === id);
-  return known ? id : null;
-}
-
-/** `resolveTicket`'s product counterpart, checked against `index.products` —
- * the report's sorted, distinct, NON-EMPTY run products. A run whose
- * `product` is `""` (a `--tier` tracefile run) is therefore absent from that list
- * and can never be pinned: `""` resolves to `null`, i.e. cleared, like any
- * other unknown value. */
-function resolveProduct(name: string | null, index: IndexPayload | null): string | null {
-  if (name === null || index === null) return null;
-  return index.products.includes(name) ? name : null;
-}
-
-/** Boot precedence (spec-pinned): the hash query wins; else localStorage. */
-function initialFocus(index: IndexPayload | null): string | null {
-  const fromQuery = parseHashQuery().get(CTX_PARAM);
-  if (fromQuery !== null) return resolveLabel(fromQuery, index);
+/** Boot precedence (spec-pinned): the hash query wins — even when its value
+ * does not resolve — else localStorage, else no pin. */
+function bootValue<T>(desc: PinDescriptor<T>, index: IndexPayload | null): T | null {
+  const params = parseHashQuery();
+  if (params.has(desc.param)) return desc.resolve(desc.read(params), index);
   if (index !== null) {
-    const stored = localStorage.getItem(storageKey(index.stamp));
-    if (stored !== null) return resolveLabel(stored, index);
+    const stored = localStorage.getItem(desc.storageKey(index.stamp));
+    if (stored !== null) return desc.resolve(desc.parse(stored), index);
   }
   return null;
 }
 
-/** `initialFocus`'s ticket counterpart — same query>storage precedence. */
-function initialTicket(index: IndexPayload | null): string | null {
-  const fromQuery = parseHashQuery().get(TICKET_PARAM);
-  if (fromQuery !== null) return resolveTicket(fromQuery, index);
-  if (index !== null) {
-    const stored = localStorage.getItem(ticketStorageKey(index.stamp));
-    if (stored !== null) return resolveTicket(stored, index);
-  }
-  return null;
+/** Mirrors `v` into the pin's storage key (removed for `null`). */
+function storeValue<T>(desc: PinDescriptor<T>, index: IndexPayload | null, v: T | null): void {
+  if (index === null) return;
+  if (v === null) localStorage.removeItem(desc.storageKey(index.stamp));
+  else localStorage.setItem(desc.storageKey(index.stamp), desc.serialise(v));
 }
 
-/** `initialTicket`'s product counterpart — same query>storage precedence. */
-function initialProduct(index: IndexPayload | null): string | null {
-  const fromQuery = parseHashQuery().get(PRODUCT_PARAM);
-  if (fromQuery !== null) return resolveProduct(fromQuery, index);
-  if (index !== null) {
-    const stored = localStorage.getItem(productStorageKey(index.stamp));
-    if (stored !== null) return resolveProduct(stored, index);
-  }
-  return null;
+/** Pin equality, by the stored form (identity for a string pin; the
+ * canonical string for a pin whose value is not a primitive). */
+function samePin<T>(desc: PinDescriptor<T>, a: T | null, b: T | null): boolean {
+  if (a === null || b === null) return a === b;
+  return desc.serialise(a) === desc.serialise(b);
 }
 
-/** `initialFocus`/`initialTicket`'s boolean counterpart — same query>storage
- * precedence, but a bare presence test (`"1"` in the query, or ANY
- * non-`null` stored value) rather than a lookup against report data: unlike
- * a label/id, a boolean has no "unknown value" case to degrade. */
-function initialHideAsserted(index: IndexPayload | null): boolean {
-  const fromQuery = parseHashQuery().get(ASSERTED_PARAM);
-  if (fromQuery !== null) return fromQuery === "1";
-  if (index !== null) {
-    return localStorage.getItem(assertedStorageKey(index.stamp)) !== null;
-  }
-  return false;
+/** One pin's live state as `FocusProvider` drives it. The type parameter
+ * only reaches `value`/`set`, so the provider loops over its pins'
+ * `reconcile`/`adopt`/`reassert` without knowing their value types. */
+interface Pin<T> {
+  value: T | null;
+  /** The user action: resolve, push a history entry, store, toast. */
+  set: (v: T | null) => void;
+  /** Boot: make the precedence winner the sole source in both channels. */
+  reconcile: () => void;
+  /** Back/Forward: adopt the landed entry's value, silently. */
+  adopt: (params: URLSearchParams) => void;
+  /** In-app navigation: write the pinned value back into `params`. */
+  reassert: (params: URLSearchParams) => void;
+}
+
+/** One pin's state and setter over its descriptor. Exported for tests. */
+export function usePin<T>(
+  desc: PinDescriptor<T>,
+  index: IndexPayload | null,
+  show: (message: string) => void,
+): Pin<T> {
+  const [value, setValue] = useState<T | null>(() => bootValue(desc, index));
+
+  // The pin's own `setHashQuery`/`localStorage` calls only ever touch its
+  // own param/storage key, so setting or clearing one pin can never clear
+  // (or be cleared by) another — the compose guarantee the descriptors'
+  // comments describe.
+  const set = useCallback(
+    (next: T | null) => {
+      const resolved = desc.resolve(next, index);
+      setHashQuery((p) => desc.write(p, resolved));
+      storeValue(desc, index, resolved);
+      setValue(resolved);
+      show(desc.toast(resolved, next, index));
+    },
+    [desc, index, show],
+  );
+
+  return useMemo<Pin<T>>(
+    () => ({
+      value,
+      set,
+      reconcile: () => {
+        if (value !== null || parseHashQuery().has(desc.param)) {
+          replaceHashQuery((p) => desc.write(p, value));
+        }
+        storeValue(desc, index, value);
+      },
+      adopt: (params) => {
+        const landed = desc.resolve(desc.read(params), index);
+        if (!samePin(desc, landed, value)) {
+          setValue(landed);
+          storeValue(desc, index, landed);
+        }
+      },
+      reassert: (params) => {
+        if (value !== null) desc.write(params, value);
+      },
+    }),
+    [desc, index, value, set],
+  );
 }
 
 /** Mounted once at App.tsx's root, (this provider
  * calls `showToast` itself, to fire the pin/clear toast from the ONE
- * place `focus` actually changes, rather than duplicating that call at
+ * place a pin actually changes, rather than duplicating that call at
  * every `setFocus` call site). */
 export function FocusProvider({ children }: { children: ReactNode }) {
   const index = getIndex();
   const show = useToastStore((s) => s.showToast);
-  const [focus, setFocusState] = useState<string | null>(() => initialFocus(index));
-  // A second, independent piece of state — never derived from or combined
-  // with `focus` above (see this module's header comment on why ctx/ticket
-  // must compose rather than share a slot).
-  const [ticket, setTicketState] = useState<string | null>(() => initialTicket(index));
-  // A THIRD, independent piece of state — never derived from or
-  // combined with `focus`/`ticket` above (see this module's header comment
-  // and `ASSERTED_PARAM`'s doc comment on why hide-asserted must compose
-  // with both rather than share a slot).
-  const [hideAsserted, setHideAssertedState] = useState<boolean>(() => initialHideAsserted(index));
-  // A FOURTH, independent piece of state — never derived from or combined
-  // with any of the three above (see `PRODUCT_PARAM`'s doc comment on why
-  // the product filter must compose with all of them rather than share a
-  // slot with `focus`, whose axis it most resembles).
-  const [product, setProductState] = useState<string | null>(() => initialProduct(index));
+  // Independent pieces of state — never derived from or combined with each
+  // other (see the descriptors' comments on why the pins must compose
+  // rather than share a slot). Their order is the order every loop below
+  // visits them in.
+  const ctxPin = usePin(CTX_PIN, index, show);
+  const ticketPin = usePin(TICKET_PIN, index, show);
+  const assertedPin = usePin(ASSERTED_PIN, index, show);
+  const productPin = usePin(PRODUCT_PIN, index, show);
+  const tiersPin = usePin(TIERS_PIN, index, show);
 
   // Boot reconciliation (runs once, at mount): whichever source won the
-  // query>storage precedence above becomes the sole source going forward —
+  // query>storage precedence becomes the sole source going forward —
   // write it into both channels (a no-op if already in agreement), or
   // clear both if boot resolved to null. That last branch is what makes an
-  // unknown/stale label "no crash, treated as cleared" rather than a
+  // unknown/stale value "no crash, treated as cleared" rather than a
   // dangling ?ctx= or storage entry the user can never escape. Not a user
-  // action, so no toast here — only explicit `setFocus`/`setTicket` calls
-  // below toast. `replaceHashQuery`, NOT `setHashQuery`: this fires on
-  // every page load (including a bare reload with a pre-existing history),
-  // so pushing here would grow session history by one entry per load with
-  // no corresponding user action — see `replaceHashQuery`'s doc comment.
+  // action, so no toast here — only explicit setter calls toast.
+  // `replaceHashQuery`, NOT `setHashQuery`: this fires on every page load
+  // (including a bare reload with a pre-existing history), so pushing here
+  // would grow session history by one entry per load with no corresponding
+  // user action — see `replaceHashQuery`'s doc comment.
   //
-  // Ticket reconciliation runs the SAME shape as ctx's, as its own
-  // `replaceHashQuery` call — each call independently re-reads the
-  // CURRENT hash (see `setHashQuery`/`replaceHashQuery`'s "read, mutate,
-  // write" contract) and only ever touches its own param, so doing ctx
-  // then ticket sequentially composes correctly (whichever ran first is
-  // still present in the hash when the second one reads it) rather than one
-  // clobbering the other.
+  // Each pin reconciles as its own `replaceHashQuery` call — each call
+  // independently re-reads the CURRENT hash (see `setHashQuery`/
+  // `replaceHashQuery`'s "read, mutate, write" contract) and only ever
+  // touches its own param, so running them sequentially composes correctly
+  // (whichever ran first is still present in the hash when the next one
+  // reads it) rather than one clobbering another.
   //
-  // `stampCurrentEntry()` at the end (unconditionally, either branch): the
-  // entry the app BOOTED on needs to be marked "known" too, same as every
-  // entry the "survive navigation" effect below settles — otherwise the
-  // very first Back press (with no in-app navigation in between) would
-  // land on an unstamped boot entry and get misread as a fresh push
-  // rather than the real traversal it is.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: boot-only effect (see comment above) — deliberately `[]`, not re-run on `focus`/`ticket`/`hideAsserted`/`product`/`index` changes (each setter keeps both channels in sync for its own value directly)
+  // `stampCurrentEntry()` at the end (unconditionally): the entry the app
+  // BOOTED on needs to be marked "known" too, same as every entry the
+  // "survive navigation" effect below settles — otherwise the very first
+  // Back press (with no in-app navigation in between) would land on an
+  // unstamped boot entry and get misread as a fresh push rather than the
+  // real traversal it is.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: boot-only effect (see comment above) — deliberately `[]`, not re-run on any pin's change (each setter keeps both channels in sync for its own value directly)
   useEffect(() => {
-    if (focus === null) {
-      if (parseHashQuery().has(CTX_PARAM)) replaceHashQuery((p) => p.delete(CTX_PARAM));
-      if (index !== null) localStorage.removeItem(storageKey(index.stamp));
-    } else {
-      replaceHashQuery((p) => p.set(CTX_PARAM, focus));
-      if (index !== null) localStorage.setItem(storageKey(index.stamp), focus);
-    }
-    if (ticket === null) {
-      if (parseHashQuery().has(TICKET_PARAM)) replaceHashQuery((p) => p.delete(TICKET_PARAM));
-      if (index !== null) localStorage.removeItem(ticketStorageKey(index.stamp));
-    } else {
-      replaceHashQuery((p) => p.set(TICKET_PARAM, ticket));
-      if (index !== null) localStorage.setItem(ticketStorageKey(index.stamp), ticket);
-    }
-    if (!hideAsserted) {
-      if (parseHashQuery().has(ASSERTED_PARAM)) replaceHashQuery((p) => p.delete(ASSERTED_PARAM));
-      if (index !== null) localStorage.removeItem(assertedStorageKey(index.stamp));
-    } else {
-      replaceHashQuery((p) => p.set(ASSERTED_PARAM, "1"));
-      if (index !== null) localStorage.setItem(assertedStorageKey(index.stamp), "1");
-    }
-    if (product === null) {
-      if (parseHashQuery().has(PRODUCT_PARAM)) replaceHashQuery((p) => p.delete(PRODUCT_PARAM));
-      if (index !== null) localStorage.removeItem(productStorageKey(index.stamp));
-    } else {
-      replaceHashQuery((p) => p.set(PRODUCT_PARAM, product));
-      if (index !== null) localStorage.setItem(productStorageKey(index.stamp), product);
-    }
+    for (const pin of [ctxPin, ticketPin, assertedPin, productPin, tiersPin]) pin.reconcile();
     stampCurrentEntry();
   }, []);
 
@@ -472,8 +573,8 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   // pinned across pages (the reassert branch below). A real Back/Forward
   // is the opposite case: the landed entry's OWN `?ctx=` (or lack of one)
   // is exactly what was true at that point in history, so this ADOPTS it
-  // into `focus` instead of reasserting — otherwise Back could never
-  // actually leave a focused page.
+  // into the pin's state instead of reasserting — otherwise Back could
+  // never actually leave a focused page.
   //
   // Discriminating the two: `isKnownEntry()` (see its doc comment) —
   // `history.state` carries our own stamp iff this module has already
@@ -505,11 +606,13 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   // it one entry too eagerly just costs an extra Back press, which the
   // (unambiguous, stamped) entries below it will still honor correctly.
   //
-  // `resolveLabel`, not the raw param, in the adopt branch so a Back to a
-  // stamped-but-now-stale/unknown label still degrades to "cleared"
-  // rather than crashing (same contract as boot). Explicit `setFocus`
-  // calls update `focus` state synchronously, so neither branch here ever
-  // fights it.
+  // The adopt branch runs the landed value through the descriptor's
+  // `resolve`, not the raw param, so a Back to a stamped-but-now-stale/
+  // unknown value still degrades to "cleared" rather than crashing (same
+  // contract as boot). Each pin adopts independently, compared against its
+  // own state, so a landing that changes one pin but not another only
+  // touches the one that actually changed. Explicit setter calls update
+  // state synchronously, so neither branch here ever fights them.
   //
   // `replaceHashQuery`, NOT `setHashQuery`, in the reassert branch: the
   // navigation that triggered this handler ALREADY pushed its own history
@@ -518,171 +621,92 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   // every single in-app navigation while focused, which is the push-based
   // version of the same trap. Rewriting the CURRENT (just-pushed) entry in
   // place instead means every navigation while focused costs exactly one
-  // Back-button stop, and it always already carries the right `?ctx=`.
-  //
-  // The pinned ticket mirrors every branch below independently — its own
-  // `resolveTicket`/`ticketStorageKey`/`TICKET_PARAM`, compared against its
-  // own `ticket` state — so a landing that changes ctx but not ticket (or
-  // vice versa) only touches the one that actually changed, and the
-  // reassert branch's single `replaceHashQuery` call composes both params
-  // in one rewrite (each `p.set` call only touches its own key, per
-  // `URLSearchParams`'s ordinary contract) rather than two separate writes
-  // racing each other.
+  // Back-button stop, and it always already carries the right `?ctx=`. The
+  // single `replaceHashQuery` call composes every pin's params in one
+  // rewrite (each pin only touches its own key) rather than separate
+  // writes racing each other.
   //
   // `replaceHashQuery` itself is guarded internally (a no-op mutate never
   // actually writes — see its own doc comment), so calling it
   // unconditionally here was never a CORRECTNESS bug, only pointless work
-  // (constructing a `URLSearchParams`, running both `if` checks,
-  // serializing back to a string) on every navigation while NEITHER filter
-  // is pinned — the overwhelmingly common case. The outer guard here skips
-  // that work entirely rather than relying on the callee to no-op it.
+  // (constructing a `URLSearchParams`, running every pin's check,
+  // serializing back to a string) on every navigation while NO pin is set
+  // — the overwhelmingly common case. The outer guard here skips that work
+  // entirely rather than relying on the callee to no-op it.
   useEffect(() => {
+    const pins = [ctxPin, ticketPin, assertedPin, productPin, tiersPin];
     function onHashChange() {
       if (isKnownEntry()) {
         const params = parseHashQuery();
-        const landedFocus = resolveLabel(params.get(CTX_PARAM), index);
-        if (landedFocus !== focus) {
-          setFocusState(landedFocus);
-          if (index !== null) {
-            if (landedFocus === null) localStorage.removeItem(storageKey(index.stamp));
-            else localStorage.setItem(storageKey(index.stamp), landedFocus);
-          }
-        }
-        const landedTicket = resolveTicket(params.get(TICKET_PARAM), index);
-        if (landedTicket !== ticket) {
-          setTicketState(landedTicket);
-          if (index !== null) {
-            if (landedTicket === null) localStorage.removeItem(ticketStorageKey(index.stamp));
-            else localStorage.setItem(ticketStorageKey(index.stamp), landedTicket);
-          }
-        }
-        const landedHideAsserted = params.get(ASSERTED_PARAM) === "1";
-        if (landedHideAsserted !== hideAsserted) {
-          setHideAssertedState(landedHideAsserted);
-          if (index !== null) {
-            if (!landedHideAsserted) localStorage.removeItem(assertedStorageKey(index.stamp));
-            else localStorage.setItem(assertedStorageKey(index.stamp), "1");
-          }
-        }
-        const landedProduct = resolveProduct(params.get(PRODUCT_PARAM), index);
-        if (landedProduct !== product) {
-          setProductState(landedProduct);
-          if (index !== null) {
-            if (landedProduct === null) localStorage.removeItem(productStorageKey(index.stamp));
-            else localStorage.setItem(productStorageKey(index.stamp), landedProduct);
-          }
-        }
+        for (const pin of pins) pin.adopt(params);
         return;
       }
-      if (focus !== null || ticket !== null || hideAsserted || product !== null) {
+      if (pins.some((pin) => pin.value !== null)) {
         replaceHashQuery((p) => {
-          if (focus !== null) p.set(CTX_PARAM, focus);
-          if (ticket !== null) p.set(TICKET_PARAM, ticket);
-          if (hideAsserted) p.set(ASSERTED_PARAM, "1");
-          if (product !== null) p.set(PRODUCT_PARAM, product);
+          for (const pin of pins) pin.reassert(p);
         });
       }
       stampCurrentEntry();
     }
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, [focus, ticket, hideAsserted, product, index]);
+  }, [ctxPin, ticketPin, assertedPin, productPin, tiersPin]);
 
-  const setFocus = useCallback(
-    (label: string | null) => {
-      const resolved = resolveLabel(label, index);
-      if (resolved === null) {
-        setHashQuery((p) => p.delete(CTX_PARAM));
-        if (index !== null) localStorage.removeItem(storageKey(index.stamp));
-        setFocusState(null);
-        show("Focus cleared");
-        return;
-      }
-      setHashQuery((p) => p.set(CTX_PARAM, resolved));
-      if (index !== null) localStorage.setItem(storageKey(index.stamp), resolved);
-      setFocusState(resolved);
-      show(`Focused ${resolved}`);
-    },
-    [index, show],
-  );
-
-  // `setTicket`'s own `setHashQuery`/`localStorage` calls only ever touch
-  // `TICKET_PARAM`/`ticketStorageKey` — never `CTX_PARAM`/`storageKey` — so
-  // pinning/clearing a ticket can never clear (or be cleared by) `focus` —
-  // the compose guarantee this module's header comment describes.
-  const setTicket = useCallback(
-    (id: string | null) => {
-      const resolved = resolveTicket(id, index);
-      if (resolved === null) {
-        setHashQuery((p) => p.delete(TICKET_PARAM));
-        if (index !== null) localStorage.removeItem(ticketStorageKey(index.stamp));
-        setTicketState(null);
-        show("Ticket pin cleared");
-        return;
-      }
-      setHashQuery((p) => p.set(TICKET_PARAM, resolved));
-      if (index !== null) localStorage.setItem(ticketStorageKey(index.stamp), resolved);
-      setTicketState(resolved);
-      show(`Pinned ticket ${resolved}`);
-    },
-    [index, show],
-  );
-
-  // Mirrors `setTicket`'s shape exactly — its own `setHashQuery`/
-  // `localStorage` calls only ever touch `ASSERTED_PARAM`/`assertedStorageKey`,
-  // never `focus`'s or `ticket`'s, so toggling hide-asserted can never clear
-  // (or be cleared by) either.
+  const setAssertedPin = assertedPin.set;
   const setHideAsserted = useCallback(
-    (v: boolean) => {
-      if (!v) {
-        setHashQuery((p) => p.delete(ASSERTED_PARAM));
-        if (index !== null) localStorage.removeItem(assertedStorageKey(index.stamp));
-        setHideAssertedState(false);
-        show("Asserted coverage shown");
-        return;
-      }
-      setHashQuery((p) => p.set(ASSERTED_PARAM, "1"));
-      if (index !== null) localStorage.setItem(assertedStorageKey(index.stamp), "1");
-      setHideAssertedState(true);
-      show("Asserted coverage hidden");
-    },
-    [index, show],
+    (v: boolean) => setAssertedPin(v ? true : null),
+    [setAssertedPin],
   );
 
-  // Mirrors `setTicket`'s shape exactly — its own `setHashQuery`/
-  // `localStorage` calls only ever touch `PRODUCT_PARAM`/`productStorageKey`,
-  // never any of the other three's, so pinning/clearing a product can never
-  // clear (or be cleared by) `focus`, `ticket` or `hideAsserted`.
-  const setProduct = useCallback(
-    (name: string | null) => {
-      const resolved = resolveProduct(name, index);
-      if (resolved === null) {
-        setHashQuery((p) => p.delete(PRODUCT_PARAM));
-        if (index !== null) localStorage.removeItem(productStorageKey(index.stamp));
-        setProductState(null);
-        show("Product pin cleared");
-        return;
-      }
-      setHashQuery((p) => p.set(PRODUCT_PARAM, resolved));
-      if (index !== null) localStorage.setItem(productStorageKey(index.stamp), resolved);
-      setProductState(resolved);
-      show(`Pinned product ${resolved}`);
+  const tiers = useMemo(() => tiersPin.value ?? [], [tiersPin.value]);
+  const setTiersPin = tiersPin.set;
+  const addTier = useCallback(
+    (name: string) => {
+      // A no-op (a name the report lacks, or one already pinned) neither
+      // pushes a history entry nor toasts.
+      if (index === null || !index.tier_order.includes(name) || tiers.includes(name)) return;
+      setTiersPin([...tiers, name]);
     },
-    [index, show],
+    [index, setTiersPin, tiers],
+  );
+  const removeTier = useCallback(
+    (name: string) => {
+      if (!tiers.includes(name)) return;
+      setTiersPin(tiers.filter((t) => t !== name));
+    },
+    [setTiersPin, tiers],
+  );
+  const selection = useMemo(
+    () => selectionFor(index, tiers, assertedPin.value !== null),
+    [index, tiers, assertedPin.value],
   );
 
   const value = useMemo<UseFocusResult>(
     () => ({
-      focus,
-      setFocus,
-      ticket,
-      setTicket,
-      hideAsserted,
+      focus: ctxPin.value,
+      setFocus: ctxPin.set,
+      ticket: ticketPin.value,
+      setTicket: ticketPin.set,
+      hideAsserted: assertedPin.value !== null,
       setHideAsserted,
-      product,
-      setProduct,
+      product: productPin.value,
+      setProduct: productPin.set,
+      tiers,
+      addTier,
+      removeTier,
+      selection,
     }),
-    [focus, setFocus, ticket, setTicket, hideAsserted, setHideAsserted, product, setProduct],
+    [
+      ctxPin,
+      ticketPin,
+      assertedPin,
+      productPin,
+      setHideAsserted,
+      tiers,
+      addTier,
+      removeTier,
+      selection,
+    ],
   );
   return <FocusContext.Provider value={value}>{children}</FocusContext.Provider>;
 }

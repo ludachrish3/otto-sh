@@ -88,6 +88,7 @@ ARTIFACTS = [
     "coverage-runs.png",
     "coverage-context-focus.png",
     "coverage-product-focus.png",
+    "coverage-tier-pin.png",
     "coverage-legend.png",
     "coverage-asserted.png",
     "coverage-tickets.png",
@@ -352,6 +353,15 @@ def _capture_coverage_report(browser) -> None:  # noqa: ANN001 — playwright im
         _wait_toasts_gone(page)
         _clip_shot(
             page, "coverage-product-focus.png", _tid(page, "app-bar"), _tid(page, "directory-tree")
+        )
+
+        # Tier pin — System alone, opened from the link (a load is silent, no
+        # toast): the app bar's pin chip, the stats card's "Selected tiers"
+        # row and the tree's other tier columns dimmed, each keeping its count.
+        page = _open("/coverage?tiers=system", "tree-row-dir:product")
+        _tid(page, "tier-pin-chip").first.wait_for()
+        _clip_shot(
+            page, "coverage-tier-pin.png", _tid(page, "app-bar"), _tid(page, "directory-tree")
         )
 
         # Tickets page — five tickets from 0% to fully covered, sorted

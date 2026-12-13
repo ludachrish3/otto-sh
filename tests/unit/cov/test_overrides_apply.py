@@ -67,6 +67,22 @@ def test_hit_in_another_tier_still_gets_asserted_in_its_own(tmp_path):
     assert _line(store, tmp_path, 1).asserted == {"bench": [0]}
 
 
+def test_an_asserted_tier_always_carries_a_positive_hit(tmp_path):
+    """The invariant the covapp's signature counts rely on: a line's `asserted` tier is
+    always one with real hits, so `tier in asserted` and "starred in the signature" agree."""
+    store = _store(tmp_path, {1: [], 2: ["unit"], 3: ["bench"]})
+    store.register_tier("unit")
+    entries = [
+        AssertedEntry(id=0, tier="bench", reason="r", commit=SHA_MID),
+        AssertedEntry(id=1, tier="bench", reason="r", commit=SHA_NEW),
+    ]
+    _apply(store, tmp_path, entries, {"a.c": {1: SHA_MID, 2: SHA_NEW, 3: SHA_MID}})
+    asserted_lines = [lr for rec in store.files() for lr in rec.lines.values() if lr.asserted]
+    assert len(asserted_lines) == 2
+    for lr in asserted_lines:
+        assert all(lr.hits.for_tier(tier) > 0 for tier in lr.asserted)
+
+
 def test_ticket_entry_respects_as_of_bound(tmp_path):
     store = _store(tmp_path, {1: [], 2: []})
     entry = AssertedEntry(id=0, tier="bench", reason="r", ticket="#1", as_of=SHA_MID)

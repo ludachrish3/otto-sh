@@ -300,3 +300,9 @@ id = "lab-host-list"
 ask = "Which hosts are in my lab, and what kind is each one?"
 answers = ["cli/lab/index", "cli/selecting-a-lab"]
 source = "#1982"
+
+[[task]]
+id = "coverage-without-manual-tests"
+ask = "My coverage report counts manual and unit test runs. How do I see coverage from system tests only?"
+answers = ["cli/cov/report"]
+source = "#2027"

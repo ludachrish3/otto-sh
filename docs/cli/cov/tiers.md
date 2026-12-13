@@ -5,7 +5,9 @@
 
 The kinds of coverage tier, how each is collected and stored, and how tiers
 are declared, aged and traced back to runs. To collect and report three tiers
-step by step, see {doc}`three-tiers`.
+step by step, see {doc}`three-tiers`. To see the report's coverage from some
+tiers only (system tests without manual or unit runs), pin them in the report
+with {ref}`the tier pin <coverage-tier-pin>`.
 
 ![The report's directory tree with one coverage column per tier — System,
 Unit, Manual, Bench — beside each directory's and file's combined line and

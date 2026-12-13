@@ -21,12 +21,21 @@ import { EXPECTED_DATA_FORMAT } from "./types";
 
 function emptyStats() {
   return {
-    lines: { total: 0, hit: 0, per_tier: {}, asserted_per_tier: {}, asserted_only: 0 },
-    branches: { total: 0, hit: 0, per_tier: {} },
+    lines: {
+      tier_sets: {},
+      total: 0,
+      hit: 0,
+      per_tier: {},
+      asserted_per_tier: {},
+      asserted_only: 0,
+    },
+    branches: { tier_sets: {}, total: 0, hit: 0, per_tier: {} },
     flags: { stale: 0, aging: 0, excluded: 0 },
     ctx_lines: {},
     product_lines: {},
-    ctx_product_lines: {},
+    ctx_product_tier_sets: {},
+    ctx_tier_sets: {},
+    product_tier_sets: {},
   };
 }
 
@@ -50,7 +59,14 @@ function makeIndex(overrides: Partial<IndexPayload> = {}): IndexPayload {
     total_lines: 0,
     tree: { name: "otto example product", dirs: [], files: [], stats: emptyStats() },
     tickets: [],
-    tickets_totals: { owned: 0, covered: 0, uncovered: 0, per_tier: {}, asserted: {} },
+    tickets_totals: {
+      owned: 0,
+      covered: 0,
+      uncovered: 0,
+      per_tier: {},
+      asserted: {},
+      tier_sets: {},
+    },
     ...overrides,
   };
 }

@@ -13,13 +13,13 @@
 // Two callers, two precision levels, because of where each one's data comes
 // from:
 //   - DirectoryPage scopes a whole subtree using a loaded `TicketChunk`
-//     (cov_data/tickets/<chunk>.js) — which carries only per-file OWNED/
-//     COVERED *counts* (plus the real line numbers of the "missing"
-//     uncovered-owned subset, unused here), never the full real owned/hit
-//     line-number identities. `ticketChunkToFileLines` converts those counts
-//     into the length-only line-number-array shape `scopeTreeToTicket`
-//     consumes — loading every file's own chunk just to scope a directory
-//     listing isn't reasonable, so this is the coarsest precision level.
+//     (cov_data/tickets/<chunk>.js) — which carries only per-file OWNED
+//     counts and the covered lines as tier-signature counts (`tier_sets`),
+//     plus the owned ranges per signature (`owned_by_signature`, read by
+//     `ticketMissingRanges`), never the real hit line identities.
+//     `ticketChunkScope` hands those counts to `scopeTreeToTicket` —
+//     loading every file's own chunk just to scope a directory listing
+//     isn't reasonable, so this is the coarsest precision level.
 //   - FilePage already has ONE file's full `FileChunk` loaded (per-line
 //     `LineJson.ticket`/`hits`/`run`) once the user is looking at it, so
 //     `ticketFileRow` computes an EXACT owned/hit count directly from real
@@ -27,166 +27,116 @@
 
 import type { TierStatRow } from "./chrome/StatsCard";
 import type { FocusScope } from "./contexts";
-import { cardCount, lineHasMemberHit, rowCounts } from "./format";
-import type { DirNode, FileChunk, FileNode, IndexPayload, Stats, TicketChunk } from "./types";
+import {
+  type Count,
+  cardCount,
+  lineHasMemberHit,
+  rowCounts,
+  type TierFigure,
+  tierFigureRows,
+} from "./format";
+import {
+  coalesceRanges,
+  isTierSelected,
+  lineCovered,
+  selectedHits,
+  signatureCounts,
+  type TierSelection,
+  tierHits,
+} from "./tiers";
+import type {
+  DirNode,
+  FileChunk,
+  FileNode,
+  IndexPayload,
+  Stats,
+  TicketChunk,
+  TicketSummary,
+  TicketTotals,
+} from "./types";
 
-/** Per-file scoping overrides for `lines.per_tier`/`asserted_per_tier`/
- * `asserted_only`, bundled into one object (rather than three positional
- * params, which would push `scopeFileStats`/`scopeFile`/`scopeTreeToTicket`
- * past the 5-param lint cap) — keyed by `FileNode.path`, matching
- * `ticketLines`/`ticketHits`. */
-interface TicketFileScope {
-  tiers?: Record<string, Record<string, number>>;
-  asserted?: Record<string, Record<string, number>>;
-  assertedOnly?: Record<string, number>;
-}
-
-/** One file's `Stats["lines"]` recomputed against the ticket's OWN line set:
- * `total`/`hit` become the LENGTH of `owned`/`hit` (never the file's
- * whole-project counts) — the entire point of a denominator filter is that a
- * file where the ticket touched 12 of 400 coverable lines reports coverage
- * of those 12, not of the 400.
+/** One file's `Stats["lines"]` recomputed against the ticket's OWN lines: `total` is the
+ * ticket's owned-line count (never the file's whole-project count) — the entire point of a
+ * denominator filter is that a file where the ticket touched 12 of 400 coverable lines
+ * reports coverage of those 12, not of the 400 — and `tier_sets` is the chunk's own map.
+ * Those two are the whole scoping: every ticket-scoped figure (the tree's columns, the
+ * stats card, `ticketTreeRow`) is read off `tier_sets` through the predicate
+ * (`rowCounts`), so nothing derives a second copy. There is no whole-file fallback: a
+ * whole-file numerator over a ticket denominator is the anti-goal, so a file the chunk
+ * carries no `tier_sets` for reads as unhit, never as the project's numbers.
  *
- * `lines.per_tier` is scoped too when `tiers` is supplied — the emitter now
- * carries a per-file per-tier breakdown of the ticket's own lines
- * (`TicketChunk.files[].per_tier`), so a ticket-scoped row can show a real
- * number per tier rather than declining. Without it (a chunk from an older
- * report) the whole-file counts carry over and callers should keep treating
- * per-tier as "no data".
- *
- * `lines.asserted_per_tier`/`asserted_only` are scoped the SAME way, from
- * `TicketChunk.files[].asserted`/`asserted_only` (format 2) — without this a
- * scoped stats bag would otherwise carry the file's WHOLE-project override
- * provenance (spread from `...stats.lines` below) against a ticket-scoped
- * denominator, which is a lie the moment the ticket owns a strict subset of
- * the file's asserted lines. `asserted`/`assertedOnly` default to the
- * whole-file values for the same "older report" fallback `tiers` gets.
- *
- * The remaining `Stats` fields (branches/flags/ctx_lines/product_lines/
- * ctx_product_lines) still carry over from the file's ORIGINAL whole-file
- * stats verbatim: none of that data exists in a per-ticket-scoped form — a
- * known, documented limitation, so callers rendering a Branch % for a
- * ticket-scoped row should treat it as "no data" (mirroring how run-focus
- * rows already treat Branch %, for the identical reason: v4 doesn't store
- * that granularity per-run either). The three run-scoped maps carry over
- * UNSCOPED for that same reason — there is no per-line ticket × run (or
- * ticket × product) cross-tab at tree granularity to narrow them with — and
- * that is safe here only because every caller that has both a ticket and a
- * scope pinned DECLINES the composed number outright rather than reading
- * them against the ticket-scoped denominator (`ticketTreeRow`'s `scope`
- * branch below, and `DirectoryPage`'s matching all-`NaCell` branch). */
-function scopeFileStats(
-  stats: Stats,
-  owned: number[],
-  hit: number[],
-  fileScope?: {
-    tiers: Record<string, number> | undefined;
-    asserted: Record<string, number> | undefined;
-    assertedOnly: number | undefined;
-  },
-): Stats {
-  return {
-    ...stats,
-    lines: {
-      ...stats.lines,
-      total: owned.length,
-      hit: hit.length,
-      per_tier: fileScope?.tiers ?? stats.lines.per_tier,
-      asserted_per_tier: fileScope?.asserted ?? stats.lines.asserted_per_tier,
-      asserted_only: fileScope?.assertedOnly ?? stats.lines.asserted_only,
-    },
-  };
+ * Every other `Stats` field carries over from the file's ORIGINAL whole-file stats
+ * verbatim and is never read under a ticket: `lines.hit`, `per_tier`,
+ * `asserted_per_tier` and `asserted_only` (the signatures determine those figures, and
+ * the readers take them from there), and branches/flags/`ctx_lines`/`product_lines`/
+ * the run- and product-scoped signature maps, none of which exists in a per-ticket
+ * form. Branch % declines under a ticket (not tracked per ticket, as it is not per run),
+ * and every caller that has both a ticket and a scope pinned DECLINES the composed
+ * number outright rather than reading a run-scoped map against the ticket-scoped
+ * denominator (`ticketTreeRow`'s `scope` branch below, and `rowCounts`). */
+function scopeFileStats(stats: Stats, owned: number, tierSets: Record<string, number>): Stats {
+  return { ...stats, lines: { ...stats.lines, total: owned, tier_sets: tierSets } };
 }
 
 function scopeFile(
   file: FileNode,
-  ticketLines: Record<string, number[]>,
-  ticketHits: Record<string, number[]>,
-  scope?: TicketFileScope,
+  owned: Record<string, number>,
+  tierSets: Record<string, Record<string, number>>,
 ): FileNode | null {
-  const owned = ticketLines[file.path];
-  if (owned === undefined) return null; // the ticket never touched this file
-  const hit = ticketHits[file.path] ?? [];
+  const count = owned[file.path];
+  if (count === undefined) return null; // the ticket never touched this file
   return {
     ...file,
-    stats: scopeFileStats(file.stats, owned, hit, {
-      tiers: scope?.tiers?.[file.path],
-      asserted: scope?.asserted?.[file.path],
-      assertedOnly: scope?.assertedOnly?.[file.path],
-    }),
+    stats: scopeFileStats(file.stats, count, tierSets[file.path] ?? {}),
   };
 }
 
 /** A directory's OWN rollup, recomputed as the sum of its (already-scoped)
- * children's `lines.total`/`lines.hit` — the same "denominator = the
- * ticket's lines only" contract `scopeFileStats` applies to one file,
- * aggregated one level up so a directory row (`DirectoryPage`'s tree, or its
- * top StatsCard for "this node and below") reports the scoped total too,
- * never the original whole-subtree one. `asserted_per_tier`/`asserted_only`
- * sum the same way — each child is already scoped (by `scopeFile` or a
- * nested `aggregateDirStats` call), so summing here never reintroduces
- * whole-project counts. */
+ * children's `total` and `tier_sets` — the same "denominator = the ticket's lines
+ * only" contract `scopeFileStats` applies to one file, aggregated one level up so a
+ * directory row (`DirectoryPage`'s tree, or its top StatsCard for "this node and
+ * below") reports the scoped figures too, never the original whole-subtree ones. Each
+ * child is already scoped (by `scopeFile` or a nested `aggregateDirStats` call), so
+ * summing here never reintroduces whole-project counts. */
 function aggregateDirStats(stats: Stats, dirs: DirNode[], files: FileNode[]): Stats {
   let total = 0;
-  let hit = 0;
-  let assertedOnly = 0;
-  // Summed the same way as total/hit so a directory row's per-tier numbers
-  // describe the scoped subtree, not the original whole one.
-  const per_tier: Record<string, number> = {};
-  const asserted_per_tier: Record<string, number> = {};
+  const tier_sets: Record<string, number> = {};
   for (const child of [...dirs, ...files]) {
     total += child.stats.lines.total;
-    hit += child.stats.lines.hit;
-    assertedOnly += child.stats.lines.asserted_only;
-    for (const [tier, count] of Object.entries(child.stats.lines.per_tier)) {
-      per_tier[tier] = (per_tier[tier] ?? 0) + count;
-    }
-    for (const [tier, count] of Object.entries(child.stats.lines.asserted_per_tier)) {
-      asserted_per_tier[tier] = (asserted_per_tier[tier] ?? 0) + count;
+    for (const [sig, count] of Object.entries(child.stats.lines.tier_sets)) {
+      tier_sets[sig] = (tier_sets[sig] ?? 0) + count;
     }
   }
-  return {
-    ...stats,
-    lines: {
-      ...stats.lines,
-      total,
-      hit,
-      per_tier,
-      asserted_per_tier,
-      asserted_only: assertedOnly,
-    },
-  };
+  return { ...stats, lines: { ...stats.lines, total, tier_sets } };
 }
 
 /** Pure recursive filter: keeps only the files/directories a
  * pinned ticket actually touched, recomputing each surviving file's
- * `stats.lines` denominator (total) AND numerator (hit) against the
- * ticket's OWN line set (`scopeFileStats`) and each surviving directory's
- * rollup as the sum of its scoped children (`aggregateDirStats`) — never a
- * passthrough of the original, whole-project numbers. A directory left with no
- * surviving files or subdirectories is DROPPED rather than rendered as a
- * hollow row (design §6.3: hide non-participating files and the
- * directories they empty, rather than dimming — the deliberate divergence
- * from run focus, which dims instead of hiding because it narrows the
- * numerator only, leaving all code on screen). The whole call returns
- * `null` when the ticket touched nothing anywhere in this subtree — the
- * caller (`DirectoryPage`) treats that as "nothing to show here", not a
- * crash.
+ * `stats.lines` denominator (total) AND numerator (from the ticket's own
+ * `tier_sets`, `scopeFileStats`) and each surviving directory's rollup as the
+ * sum of its scoped children (`aggregateDirStats`) — never a passthrough of
+ * the original, whole-project numbers. A directory left with no surviving files
+ * or subdirectories is DROPPED rather than rendered as a hollow row (design
+ * §6.3: hide non-participating files and the directories they empty, rather
+ * than dimming — the deliberate divergence from run focus, which dims instead
+ * of hiding because it narrows the numerator only, leaving all code on
+ * screen). The whole call returns `null` when the ticket touched nothing
+ * anywhere in this subtree — the caller (`DirectoryPage`) treats that as
+ * "nothing to show here", not a crash.
  *
- * `ticketLines`/`ticketHits` are keyed by `FileNode.path` (display-relative,
- * matching `TicketChunk.files[].path`) — see `ticketChunkToFileLines` for
- * how `DirectoryPage` builds them from a loaded `TicketChunk`. */
+ * `owned`/`tierSets` are keyed by `FileNode.path` (display-relative, matching
+ * `TicketChunk.files[].path`) — see `ticketChunkScope` for how
+ * `DirectoryPage` builds them from a loaded `TicketChunk`. */
 export function scopeTreeToTicket(
   node: DirNode,
-  ticketLines: Record<string, number[]>,
-  ticketHits: Record<string, number[]>,
-  scope?: TicketFileScope,
+  owned: Record<string, number>,
+  tierSets: Record<string, Record<string, number>>,
 ): DirNode | null {
   const files = node.files
-    .map((f) => scopeFile(f, ticketLines, ticketHits, scope))
+    .map((f) => scopeFile(f, owned, tierSets))
     .filter((f): f is FileNode => f !== null);
   const dirs = node.dirs
-    .map((d) => scopeTreeToTicket(d, ticketLines, ticketHits, scope))
+    .map((d) => scopeTreeToTicket(d, owned, tierSets))
     .filter((d): d is DirNode => d !== null);
 
   if (files.length === 0 && dirs.length === 0) return null;
@@ -194,42 +144,70 @@ export function scopeTreeToTicket(
   return { ...node, dirs, files, stats: aggregateDirStats(node.stats, dirs, files) };
 }
 
-/** Converts a loaded `TicketChunk` into the `{lines, hits}` per-file
- * line-number-array shape `scopeTreeToTicket` consumes. A `TicketChunk`
- * carries only per-file OWNED/COVERED *counts* (plus the real line numbers
- * of the "missing" — owned-but-uncovered — subset; see
- * `TicketChunk.files[].missing` in types.ts, used by TicketsPage's
- * missing-line links) — never the full set of real owned/hit line-number
- * IDENTITIES (that granularity lives in each file's own `FileChunk`, not
- * loaded for a whole tree at once just to pin a ticket). `scopeTreeToTicket`
- * only ever reads array LENGTH to recompute a node's denominator/numerator,
- * so these are placeholder arrays sized to match the real counts — the
- * values themselves are never read by anything. */
-export function ticketChunkToFileLines(chunk: TicketChunk): {
-  lines: Record<string, number[]>;
-  hits: Record<string, number[]>;
-  tiers: Record<string, Record<string, number>>;
-  asserted: Record<string, Record<string, number>>;
-  assertedOnly: Record<string, number>;
+/** Converts a loaded `TicketChunk` into the per-file `{owned, tierSets}` maps
+ * `scopeTreeToTicket` consumes. A `TicketChunk` carries each file's OWNED count
+ * and its covered lines as signature counts (`tier_sets`) — never the real
+ * line identities of what is hit (that granularity lives in each file's own
+ * `FileChunk`, not loaded for a whole tree at once just to pin a ticket). */
+export function ticketChunkScope(chunk: TicketChunk): {
+  owned: Record<string, number>;
+  tierSets: Record<string, Record<string, number>>;
 } {
-  const lines: Record<string, number[]> = {};
-  const hits: Record<string, number[]> = {};
-  // Real counts, unlike `lines`/`hits` above — the emitter breaks each
-  // file's covered total down per tier, so these pass through as-is.
-  const tiers: Record<string, Record<string, number>> = {};
-  // Same: real per-file override-provenance counts (format 2), so the
-  // ticket-scoped tree reports the SUBSET of asserted lines this ticket
-  // actually owns in each file, not the file's whole-project counts.
-  const asserted: Record<string, Record<string, number>> = {};
-  const assertedOnly: Record<string, number> = {};
+  const owned: Record<string, number> = {};
+  const tierSets: Record<string, Record<string, number>> = {};
   for (const file of chunk.files) {
-    lines[file.path] = Array.from({ length: file.owned });
-    hits[file.path] = Array.from({ length: file.covered });
-    tiers[file.path] = file.per_tier ?? {};
-    asserted[file.path] = file.asserted ?? {};
-    assertedOnly[file.path] = file.asserted_only ?? 0;
+    owned[file.path] = file.owned;
+    tierSets[file.path] = file.tier_sets;
   }
-  return { lines, hits, tiers, asserted, assertedOnly };
+  return { owned, tierSets };
+}
+
+/** What the tickets page shows for one ticket (or the deduped totals) under `sel`: the
+ * ONE decision behind the row's cells, the column sort and the card's rows. `covered` is
+ * the exact union over the ticket's `tier_sets` (`selectedHits`), `uncovered` is
+ * `owned - covered`, `line` is `[covered, owned]`, and each tier's own figure is its hits
+ * over the same `owned`, `excluded` when the pin leaves the tier out (it keeps its real
+ * count). Tickets carry no branch data, so every tier's `branch` is `"na"`. */
+export interface TicketFigures {
+  owned: number;
+  covered: number;
+  uncovered: number;
+  line: Count;
+  tiers: Record<string, TierFigure>;
+}
+
+export function ticketFigures(
+  t: TicketSummary | TicketTotals,
+  index: IndexPayload,
+  sel: TierSelection,
+): TicketFigures {
+  const covered = selectedHits(t.tier_sets, sel);
+  const tiers: Record<string, TierFigure> = {};
+  index.tier_order.forEach((tier, i) => {
+    tiers[tier] = {
+      line: [tierHits(t.tier_sets, i, sel.hideAsserted), t.owned],
+      branch: "na",
+      excluded: !isTierSelected(sel, i),
+    };
+  });
+  return { owned: t.owned, covered, uncovered: t.owned - covered, line: [covered, t.owned], tiers };
+}
+
+/** The ticket's own lines in one chunk file that the selection does NOT count as covered:
+ * the owned ranges whose signature `sel` does not count, plus the lines no tier hit
+ * (`""`), coalesced into ranges. The tickets page's missing-line links read this. */
+export function ticketMissingRanges(
+  file: TicketChunk["files"][number],
+  sel: TierSelection,
+): [number, number][] {
+  const lines: number[] = [];
+  for (const [sig, ranges] of Object.entries(file.owned_by_signature)) {
+    if (sig !== "" && signatureCounts(sig, sel)) continue;
+    for (const [first, last] of ranges) {
+      for (let n = first; n <= last; n++) lines.push(n);
+    }
+  }
+  return coalesceRanges(lines);
 }
 
 /** `DirectoryPage`'s ticket-only StatsCard rows: one row per tier followed
@@ -237,13 +215,15 @@ export function ticketChunkToFileLines(chunk: TicketChunk): {
  * — because neither is tracked per-ticket (same as `focusedTreeRow`'s
  * branch is `null` because it isn't tracked per-run).
  *
- * The per-tier rows exist because the emitter carries a per-file per-tier
- * breakdown of a ticket's lines (`TicketChunk.files[].per_tier`, summed up
- * the scoped tree by `aggregateDirStats`); before that the only honest
- * option was the summary row alone. The numerator is the ticket's lines
- * that THIS tier hit and the denominator is the ticket's line total, so the
- * rows share the summary's denominator and each answers "how much of this
- * ticket did this tier prove?".
+ * The per-tier rows exist because the emitter carries each ticket file's
+ * covered lines as signature counts (`TicketChunk.files[].tier_sets`),
+ * summed up the scoped tree by `aggregateDirStats`; `rowCounts` reads every
+ * figure off them under `selection` (the tier pin, which carries
+ * hide-asserted). The numerator is the ticket's lines that THIS tier hit and
+ * the denominator is the ticket's line total, so the rows share the
+ * summary's denominator and each answers "how much of this ticket did this
+ * tier prove?". A tier the pin leaves out keeps its count, marked
+ * `excluded`; the summary row counts the selected tiers only.
  *
  * `node` must already be the SCOPED node (`scopeTreeToTicket`'s return
  * value) — this reads its `stats.lines` directly, verbatim, doing no
@@ -253,7 +233,7 @@ export function ticketChunkToFileLines(chunk: TicketChunk): {
  *
  * Optional `scope`: when a context and/or a product is ALSO pinned, `line`
  * declines to `null` ("no data", same treatment `branch`/`decision` already
- * get) rather than dividing `scopeTreeLines(stats, scope)` (a whole-file
+ * get) rather than dividing the scope's hits in `scopeTreeSets(stats, scope)` (a whole-file
  * numerator) by `node.stats.lines.total` (the ticket-scoped denominator) —
  * the two aren't commensurable at tree granularity (no per-line ticket+run
  * cross-tab exists without loading every scoped file's own `FileChunk`), so the
@@ -267,12 +247,12 @@ export function ticketTreeRow(
   index: IndexPayload,
   node: DirNode,
   ticketId: string,
+  selection: TierSelection,
   scope?: FocusScope,
-  hideAsserted = false,
 ): TierStatRow[] {
   // The figures are `rowCounts`'s, the same ones the directory tree shows for
   // this node: `node.stats` is the ticket-scoped bag (`scopeTreeToTicket`).
-  const counts = rowCounts(index, node.stats, { scope, ticketActive: true, hideAsserted });
+  const counts = rowCounts(index, node.stats, { scope, ticketActive: true, selection });
   const summary: TierStatRow = {
     key: "ticket",
     label: scope ? `${ticketId} · ${scope.label}` : ticketId,
@@ -285,15 +265,7 @@ export function ticketTreeRow(
   // Composed with a run/product scope there is nothing honest to say per
   // tier (see this function's doc comment): the declining row is the answer.
   if (scope) return [summary];
-  const tiers: TierStatRow[] = index.tier_order.map((tier) => ({
-    key: tier,
-    label: index.tier_labels[tier] ?? tier,
-    dotColor: index.tier_colors[tier],
-    line: cardCount(counts.tiers[tier]?.line ?? "na"),
-    branch: cardCount(counts.tiers[tier]?.branch ?? "na"),
-    decision: null,
-  }));
-  return [...tiers, summary];
+  return [...tierFigureRows(index, counts), summary];
 }
 
 /** `FilePage`'s ticket-scoped StatsCard row — unlike `ticketTreeRow` (which
@@ -307,24 +279,21 @@ export function ticketTreeRow(
  * manual run") — a line counts toward `hit` only if BOTH the ticket owns it
  * AND a member run of `scope` hit it (`lineHasMemberHit`, the same per-run
  * membership test `FilePage.tsx`'s own row tinting and `format.ts`'s
- * `focusedFileRow` use); without `scope`, "any tier recorded a hit" (mirrors
- * `chunkTierRows`'s "hit if any tier count > 0") is enough. A product (or
+ * `focusedFileRow` use); without `scope`, `lineCovered` under `selection`
+ * (the tier pin, which carries hide-asserted) — the file page's one "is this
+ * line covered" decision, the one `chunkTierRows` asks. A product (or
  * ctx ∧ product) scope needs no extra handling: `resolveScope` already
- * reduced it to the member runs this reads.
- *
- * `hideAsserted` (default `false` — byte-identical when omitted)
- * only narrows the NON-`scope` "any tier hit" test — mirroring
- * `chunkTierRows`'s per-line recompute (a tier counts only if its hit isn't
- * override-sourced, per `LineJson.asserted`). The `scope` branch needs no
- * such narrowing: `lineHasMemberHit` already reads `line.run` (a run
- * actually recording hits), which an override never populates — real
- * per-run evidence is never asserted-only by construction. */
+ * reduced it to the member runs this reads, cut to the selected tiers (a
+ * scope the selection emptied has no member run, so it reads 0). The `scope`
+ * branch needs no hide-asserted narrowing: `lineHasMemberHit` reads
+ * `line.run` (a run actually recording hits), which an override never
+ * populates — real per-run evidence is never asserted-only by construction. */
 export function ticketFileRow(
   index: IndexPayload,
   chunk: FileChunk,
   ticketId: string,
+  selection: TierSelection,
   scope?: FocusScope,
-  hideAsserted = false,
 ): TierStatRow[] {
   const memberIds = scope ? new Set(scope.runs.map((r) => r.id)) : null;
   let owned = 0;
@@ -332,10 +301,9 @@ export function ticketFileRow(
   for (const line of Object.values(chunk.lines)) {
     if (!line.ticket?.includes(ticketId)) continue;
     owned++;
-    const assertedTiers = hideAsserted ? Object.keys(line.asserted ?? {}) : [];
     const isHit = memberIds
       ? lineHasMemberHit(line, memberIds)
-      : Object.entries(line.hits).some(([tier, n]) => n > 0 && !assertedTiers.includes(tier));
+      : lineCovered(line, index, selection);
     if (isHit) hit++;
   }
   return [

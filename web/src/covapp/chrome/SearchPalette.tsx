@@ -160,7 +160,7 @@ export function SearchPalette({
   const [uncovered, setUncovered] = useState(() => readPref(UNCOVERED_PREF_KEY));
   const [data, setData] = useState<DataState>({ status: "idle" });
   const [allowedPaths, setAllowedPaths] = useState<Set<string> | null>(null);
-  const { ticket } = useFocus();
+  const { ticket, tiers } = useFocus();
   const hash = useHash();
   const debounced = useDebounced(query, debounceMs);
 
@@ -504,6 +504,17 @@ export function SearchPalette({
                   </ButtonGroup>
                 )}
               </div>
+              {tiers.length > 0 && (
+                // Spec, non-goals: the palette's line states are all-tier (as
+                // they already ignore hide-asserted), so under a tier pin it
+                // says so rather than silently disagreeing with the pages.
+                <p
+                  data-testid="search-tier-note"
+                  className="border-b border-secondary px-4 py-1.5 text-xs text-quaternary"
+                >
+                  Uncovered states count every tier.
+                </p>
+              )}
               <Dropdown.Menu
                 aria-label="Search results"
                 className="max-h-[60vh]"

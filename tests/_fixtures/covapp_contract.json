@@ -13,9 +13,12 @@
     "web/src/covapp/contract.test.ts (against `Record<keyof X, true>`, so the",
     "compiler catches a drifting interface before the runtime check does).",
     "A drift on either side fails exactly one suite and names the divergent",
-    "language. Same shape as the format_outage_cases.json precedent."
+    "language. Same shape as the format_outage_cases.json precedent.",
+    "Value note, not a key list: a ticket chunk file's owned_by_signature",
+    "groups the ticket's owned lines by tier signature as [first, last]",
+    "ranges, and the key \"\" (empty string) holds the owned lines no tier hit."
   ],
-  "data_format": 3,
+  "data_format": 4,
   "sentinel_ticket_ids": [
     "(no ticket)",
     "(uncommitted)"
@@ -34,6 +37,7 @@
     "id",
     "owned",
     "per_tier",
+    "tier_sets",
     "uncovered",
     "url"
   ],
@@ -42,6 +46,7 @@
     "covered",
     "owned",
     "per_tier",
+    "tier_sets",
     "uncovered"
   ],
   "ticket_chunk_keys": [
@@ -50,13 +55,10 @@
     "stamp"
   ],
   "ticket_chunk_file_keys": [
-    "asserted",
-    "asserted_only",
-    "covered",
-    "missing",
     "owned",
+    "owned_by_signature",
     "path",
-    "per_tier"
+    "tier_sets"
   ],
   "coverage_states": [
     "aging",
@@ -119,21 +121,25 @@
   "stats_keys": [
     "branches",
     "ctx_lines",
-    "ctx_product_lines",
+    "ctx_product_tier_sets",
+    "ctx_tier_sets",
     "flags",
     "lines",
-    "product_lines"
+    "product_lines",
+    "product_tier_sets"
   ],
   "line_stat_bucket_keys": [
     "asserted_only",
     "asserted_per_tier",
     "hit",
     "per_tier",
+    "tier_sets",
     "total"
   ],
   "stat_bucket_keys": [
     "hit",
     "per_tier",
+    "tier_sets",
     "total"
   ],
   "dir_node_keys": [

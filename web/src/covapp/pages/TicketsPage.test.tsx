@@ -53,6 +53,7 @@ const TICKETS_TOTALS = {
   uncovered: 40,
   per_tier: { unit: 80 },
   asserted: { unit: 0 },
+  tier_sets: { "1": 80 },
 };
 
 const INDEX = makeIndex({
@@ -65,6 +66,7 @@ const INDEX = makeIndex({
       uncovered: 10,
       per_tier: { unit: 90 },
       asserted: { unit: 0 },
+      tier_sets: { "1": 90 },
       chunk: "PROJ-1",
     },
     {
@@ -75,6 +77,7 @@ const INDEX = makeIndex({
       uncovered: 45,
       per_tier: { unit: 5 },
       asserted: { unit: 0 },
+      tier_sets: { "1": 5 },
       chunk: "PROJ-2",
     },
   ],
@@ -99,6 +102,7 @@ const TIER_SORT_INDEX = makeIndex({
       uncovered: 45,
       per_tier: { unit: 5 },
       asserted: { unit: 0 },
+      tier_sets: { "1": 5 },
       chunk: "PROJ-2",
     },
     {
@@ -109,6 +113,7 @@ const TIER_SORT_INDEX = makeIndex({
       uncovered: 10,
       per_tier: { unit: 90 },
       asserted: { unit: 0 },
+      tier_sets: { "1": 90 },
       chunk: "PROJ-1",
     },
   ],
@@ -131,6 +136,7 @@ const SENTINEL_INDEX = makeIndex({
       uncovered: 8,
       per_tier: { unit: 2 },
       asserted: { unit: 0 },
+      tier_sets: { "1": 2 },
       chunk: "no-ticket",
     },
     {
@@ -141,6 +147,7 @@ const SENTINEL_INDEX = makeIndex({
       uncovered: 0,
       per_tier: { unit: 5 },
       asserted: { unit: 0 },
+      tier_sets: { "1": 5 },
       chunk: "PROJ-1",
     },
   ],
@@ -150,6 +157,7 @@ const SENTINEL_INDEX = makeIndex({
     uncovered: 8,
     per_tier: { unit: 7 },
     asserted: { unit: 0 },
+    tier_sets: { "1": 7 },
   },
 });
 
@@ -238,11 +246,14 @@ describe("TicketsPage", () => {
         {
           path: "src/a.c",
           owned: 4,
-          covered: 2,
-          missing: [[2, 3]],
-          per_tier: {},
-          asserted: {},
-          asserted_only: 0,
+          tier_sets: { "0": 2 },
+          owned_by_signature: {
+            "": [[2, 3]],
+            "0": [
+              [1, 1],
+              [4, 4],
+            ],
+          },
         },
       ],
     });
@@ -311,11 +322,14 @@ describe("TicketsPage", () => {
           {
             path: "src/a.c",
             owned: 4,
-            covered: 2,
-            missing: [[2, 3]],
-            per_tier: {},
-            asserted: {},
-            asserted_only: 0,
+            tier_sets: { "0": 2 },
+            owned_by_signature: {
+              "": [[2, 3]],
+              "0": [
+                [1, 1],
+                [4, 4],
+              ],
+            },
           },
         ],
       }),
@@ -344,6 +358,7 @@ describe("TicketsPage", () => {
           uncovered: 3,
           per_tier: { unit: 1 },
           asserted: { unit: 0 },
+          tier_sets: { "1": 1 },
           chunk: "(no ticket)",
         },
       ],
@@ -353,6 +368,7 @@ describe("TicketsPage", () => {
         uncovered: 3,
         per_tier: { unit: 1 },
         asserted: { unit: 0 },
+        tier_sets: { "1": 1 },
       },
     });
     window.__OTTO_COV__ = sentinelChunkIndex;
@@ -377,11 +393,8 @@ describe("TicketsPage", () => {
           {
             path: "src/a.c",
             owned: 4,
-            covered: 1,
-            missing: [[2, 4]],
-            per_tier: {},
-            asserted: {},
-            asserted_only: 0,
+            tier_sets: { "0": 1 },
+            owned_by_signature: { "": [[2, 4]], "0": [[1, 1]] },
           },
         ],
       }),
@@ -408,6 +421,7 @@ describe("line % column", () => {
         uncovered: 80,
         per_tier: { unit: 20 },
         asserted: { unit: 0 },
+        tier_sets: { "1": 20 },
         chunk: "big",
       },
       // 90% of 10 owned — least owned, least uncovered, BEST ratio.
@@ -419,6 +433,7 @@ describe("line % column", () => {
         uncovered: 1,
         per_tier: { unit: 9 },
         asserted: { unit: 0 },
+        tier_sets: { "1": 9 },
         chunk: "small",
       },
     ],
@@ -465,6 +480,7 @@ describe("row pin control", () => {
         uncovered: 5,
         per_tier: {},
         asserted: {},
+        tier_sets: { "1": 5 },
         chunk: "PROJ-1",
       },
     ],
@@ -511,14 +527,10 @@ describe("row pin control", () => {
   });
 });
 
-// Task 11: "hide asserted coverage" narrows the aggregate StatsCard's
-// per-tier rows (`tickets_totals.asserted`) and each ticket row's own
-// per-tier cell (`TicketSummary.asserted`) — booted from `?asserted=1`,
-// FocusProvider's boot precedence (focus.test.tsx covers the mechanism
-// directly). The aggregate row's "all tiers" `covered`/`owned` numbers and
-// each row's covered/uncovered counts are DELIBERATELY untouched — see
-// `ticketStatsRows`'s doc comment for why `tickets_totals` carries no
-// deduped "asserted-only" total to subtract honestly.
+// "Hide asserted coverage" (`?asserted=1`, FocusProvider's boot precedence;
+// focus.test.tsx covers the mechanism) drops the starred signatures from every
+// figure on the page, exactly: the card's rows, each ticket row's cells and
+// the expanded ticket's missing-line links, all through `ticketFigures`.
 describe("TicketsPage: hideAsserted (Task 11)", () => {
   function buildAssertedIndex(): IndexPayload {
     return makeIndex({
@@ -532,6 +544,7 @@ describe("TicketsPage: hideAsserted (Task 11)", () => {
           uncovered: 2,
           per_tier: { unit: 8 },
           asserted: { unit: 3 },
+          tier_sets: { "0": 5, "0*": 3 },
           chunk: "PROJ-1",
         },
       ],
@@ -541,6 +554,7 @@ describe("TicketsPage: hideAsserted (Task 11)", () => {
         uncovered: 2,
         per_tier: { unit: 8 },
         asserted: { unit: 3 },
+        tier_sets: { "0": 5, "0*": 3 },
       },
     });
   }
@@ -558,12 +572,10 @@ describe("TicketsPage: hideAsserted (Task 11)", () => {
     expect(row.children[3]?.textContent).toBe("8"); // covered
     expect(row.children[4]?.textContent).toBe("2"); // uncovered
     expect(screen.getByTestId("ticket-line-pct").textContent).toContain("80.0%");
-    expect(screen.queryByTestId("ticket-covered-na")).toBeNull();
-    expect(screen.queryByTestId("ticket-uncovered-na")).toBeNull();
     expect(screen.getByTestId("stats-card").textContent).not.toContain("asserted hidden");
   });
 
-  it("hideAsserted subtracts tickets_totals.asserted/ticket.asserted from the per-tier cells (honest — same denominator, no cross-tier double-count risk)", () => {
+  it("hideAsserted subtracts the starred signatures from the per-tier cells over the UNCHANGED denominator", () => {
     window.location.hash = "#/tickets?asserted=1";
     renderPage(buildAssertedIndex());
     // 8 - 3 = 5, over the UNCHANGED denominator (10).
@@ -571,37 +583,188 @@ describe("TicketsPage: hideAsserted (Task 11)", () => {
     expect(screen.getByTestId("stats-card").textContent).toContain("asserted hidden");
   });
 
-  it("hideAsserted declines (never fakes) the aggregate all-tiers row's line stat — 'no data', not a guessed subtraction", () => {
+  it("hideAsserted with no tier pin is exact on the card's summary row", () => {
     window.location.hash = "#/tickets?asserted=1";
     renderPage(buildAssertedIndex());
     const allRow = screen.getByTestId("stats-row-all");
-    expect(allRow.textContent).toContain("no data");
-    expect(allRow.textContent).not.toContain("8/10");
+    expect(allRow.textContent).toContain("5/10");
+    expect(allRow.textContent).toContain("All tiers");
   });
 
-  it("hideAsserted declines (never fakes) a ticket row's own covered/uncovered/line% — no deduped per-ticket asserted-only count exists", () => {
+  it("hideAsserted with no tier pin is exact on a ticket row's covered/uncovered/line%", () => {
     window.location.hash = "#/tickets?asserted=1";
     renderPage(buildAssertedIndex());
     const row = screen.getByTestId("ticket-row");
-    expect(screen.getByTestId("ticket-covered-na")).toBeTruthy();
-    expect(screen.getByTestId("ticket-uncovered-na")).toBeTruthy();
-    // Neither the raw 8/2 numbers nor a guessed subtraction (e.g. 5, from
-    // naively reusing the per-tier `asserted` count) appear anywhere in the
-    // row — declined entirely, not silently wrong.
-    expect(row.textContent).not.toMatch(/\b8\b/u);
-    expect(row.textContent).not.toMatch(/\b2\b/u);
-    expect(screen.getByTestId("ticket-line-pct").textContent).toBe("—");
+    expect(row.children[3]?.textContent).toBe("5"); // covered
+    expect(row.children[4]?.textContent).toBe("5"); // uncovered
+    expect(screen.getByTestId("ticket-line-pct").textContent).toContain("50.0%");
   });
 
-  it("toggle off (default) renders identically to before this feature — no na markers, no suffix", () => {
+  it("hideAsserted reaches the expanded ticket's missing-line links (an asserted-only owned line is missing)", async () => {
+    window.location.hash = "#/tickets?asserted=1";
+    vi.spyOn(dataModule, "loadTicketChunk").mockResolvedValue(
+      makeTicketChunk({
+        files: [
+          {
+            path: "src/a.c",
+            owned: 3,
+            tier_sets: { "0": 1, "0*": 1 },
+            owned_by_signature: { "0": [[1, 1]], "0*": [[2, 2]], "": [[3, 3]] },
+          },
+        ],
+      }),
+    );
     renderPage(buildAssertedIndex());
-    expect(screen.queryByTestId("ticket-covered-na")).toBeNull();
-    expect(screen.queryByTestId("ticket-uncovered-na")).toBeNull();
+    await userEvent.click(screen.getByTestId("ticket-toggle-PROJ-1"));
+    await screen.findByText("src/a.c");
+    expect(screen.getAllByTestId("missing-range-link").map((n) => n.textContent)).toEqual(["2-3"]);
+  });
+
+  it("toggle off (default) renders identically to before this feature, no suffix", () => {
+    renderPage(buildAssertedIndex());
     // The all-tiers row's Line cell keeps its real fraction (branch/decision
     // are ALWAYS "no data" here regardless of hideAsserted — see
     // `ticketStatsRows`'s doc comment — so this checks the Line number
     // itself, not absence of "no data" text anywhere in the row).
     expect(screen.getByTestId("stats-row-all").textContent).toContain("8/10");
     expect(screen.getByTestId("stats-card").textContent).not.toContain("asserted hidden");
+  });
+});
+
+// A tier pin (`?tiers=`) narrows every figure the page shows to the selected tiers,
+// through `ticketFigures`: cells, sort, the card and the detail's missing links.
+describe("TicketsPage: tier pin", () => {
+  // Tiers: system (0), unit (1). PROJ-A: 10 owned, 6 covered by system only, 2 by unit
+  // only. PROJ-B: 10 owned, 3 covered by unit only. Both tickets own one line also
+  // covered by both tiers ("0+1"): PROJ-A 1, PROJ-B 1 (counted once in the totals).
+  const PIN_INDEX = makeIndex({
+    tickets: [
+      {
+        id: "PROJ-A",
+        url: null,
+        owned: 10,
+        covered: 9,
+        uncovered: 1,
+        per_tier: { system: 7, unit: 3 },
+        asserted: {},
+        tier_sets: { "0": 6, "1": 2, "0+1": 1 },
+        chunk: "A",
+      },
+      {
+        id: "PROJ-B",
+        url: null,
+        owned: 10,
+        covered: 4,
+        uncovered: 6,
+        per_tier: { unit: 4 },
+        asserted: {},
+        tier_sets: { "1": 3, "0+1": 1 },
+        chunk: "B",
+      },
+    ],
+    tickets_totals: {
+      owned: 19,
+      covered: 12,
+      uncovered: 7,
+      per_tier: { system: 7, unit: 6 },
+      asserted: {},
+      tier_sets: { "0": 6, "1": 5, "0+1": 1 },
+    },
+  });
+
+  beforeEach(() => {
+    window.__OTTO_COV__ = PIN_INDEX;
+    window.location.hash = "#/tickets?tiers=unit";
+  });
+
+  it("covered, uncovered and Line % follow the pin; an unselected tier's cell is dimmed with its real count", () => {
+    renderPage(PIN_INDEX);
+    const rowA = screen.getAllByTestId("ticket-row").find((r) => r.textContent?.includes("PROJ-A"));
+    expect(rowA?.children[3]?.textContent).toBe("3"); // unit hits: "1" + "0+1"
+    expect(rowA?.children[4]?.textContent).toBe("7"); // 10 - 3
+    // toggle, id, owned, covered, uncovered, line %, then system, unit
+    const system = rowA?.children[6];
+    expect(system?.textContent).toBe("7");
+    expect(system?.getAttribute("title")).toBe("excluded by tier pin: not counted in Line %");
+    expect(rowA?.children[7]?.getAttribute("title")).toBeNull();
+  });
+
+  it("the card's rows and summary read the selection, one deduped union", () => {
+    renderPage(PIN_INDEX);
+    const all = screen.getByTestId("stats-row-all");
+    expect(all.textContent).toContain("Selected tiers");
+    expect(all.textContent).toContain("6/19"); // the shared line counts once
+    expect(screen.getByTestId("stats-row-system").textContent).toContain("7/19");
+  });
+
+  it("sorting by Line % follows the shown (pinned) value", async () => {
+    const user = userEvent.setup();
+    renderPage(PIN_INDEX);
+    await user.click(screen.getByRole("button", { name: /Line %/u }));
+    // Pinned to unit: A = 3/10, B = 4/10. Unpinned A = 90% would lead.
+    expect(screen.getAllByTestId("ticket-id").map((n) => n.textContent)).toEqual([
+      "PROJ-B",
+      "PROJ-A",
+    ]);
+  });
+
+  it("the detail's missing-line links follow the pin", async () => {
+    vi.spyOn(dataModule, "loadTicketChunk").mockResolvedValue(
+      makeTicketChunk({
+        files: [
+          {
+            path: "src/a.c",
+            owned: 3,
+            tier_sets: { "0": 1, "1": 1 },
+            owned_by_signature: { "0": [[1, 1]], "1": [[2, 2]], "": [[3, 3]] },
+          },
+        ],
+      }),
+    );
+    renderPage(PIN_INDEX);
+    await userEvent.click(screen.getByTestId("ticket-toggle-PROJ-A"));
+    await screen.findByText("src/a.c");
+    // Line 1 is hit only by the unselected system tier: missing under the pin.
+    expect(screen.getAllByTestId("missing-range-link").map((n) => n.textContent)).toEqual([
+      "1",
+      "3",
+    ]);
+  });
+
+  it("a tier pin together with hide-asserted counts only the selected tiers' real hits", () => {
+    // Tiers: system (0), unit (1). Unit hit 4 lines for real, 3 only by assertion, and
+    // shares 1 asserted line with system (system is unselected, so it adds nothing).
+    const both = makeIndex({
+      tickets: [
+        {
+          id: "PROJ-C",
+          url: null,
+          owned: 12,
+          covered: 9,
+          uncovered: 3,
+          per_tier: { system: 1, unit: 8 },
+          asserted: { unit: 4 },
+          tier_sets: { "1": 4, "1*": 3, "0+1*": 1 },
+          chunk: "C",
+        },
+      ],
+      tickets_totals: {
+        owned: 12,
+        covered: 9,
+        uncovered: 3,
+        per_tier: { system: 1, unit: 8 },
+        asserted: { unit: 4 },
+        tier_sets: { "1": 4, "1*": 3, "0+1*": 1 },
+      },
+    });
+    window.__OTTO_COV__ = both;
+    window.location.hash = "#/tickets?tiers=unit&asserted=1";
+    renderPage(both);
+    const row = screen.getByTestId("ticket-row");
+    expect(row.children[3]?.textContent).toBe("4"); // covered
+    expect(row.children[4]?.textContent).toBe("8"); // uncovered
+    expect(screen.getByTestId("ticket-line-pct").textContent).toContain("33.3%");
+    expect(screen.getByTestId("stats-card").textContent).toContain("tiers: ");
+    expect(screen.getByTestId("stats-card").textContent).toContain("asserted hidden");
   });
 });

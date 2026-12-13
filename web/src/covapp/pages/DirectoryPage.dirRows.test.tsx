@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as dataModule from "../data";
 import { _resetForTests } from "../data";
-import { emptyStats, makeIndex, Providers } from "../testUtils";
+import { emptyStats, makeIndex, Providers, tierSetsFor } from "../testUtils";
 import type { DirNode, IndexPayload, RunJson, Stats, TicketChunk } from "../types";
 import { DirectoryPage } from "./DirectoryPage";
 
@@ -41,6 +41,13 @@ function run(id: number, label: string, tier: string, product: string): RunJson 
 
 const RUNS: RunJson[] = [run(1, CTX_A, "system", "app"), run(2, CTX_B, "unit", "")];
 
+/** A file's stats. `asserted` lines are system-only lines whose sole evidence
+ * is an assertion (signature `0*`); the rest of the signatures follow from
+ * `hit`, `system` and `unit`. CTX_A's captures are system (`0`), CTX_B's unit
+ * (`1`). The `app` count is set independently of CTX_A's (a store would make
+ * them equal, CTX_A being the only `app` context) so a row reading the wrong
+ * map cannot coincidentally pass; a context ∧ product pin reads CTX_A's own
+ * count, a label determining its product. */
 function fileStats(s: {
   total: number;
   hit: number;
@@ -49,28 +56,51 @@ function fileStats(s: {
   asserted?: number;
   ctx: Record<string, number>;
   app: number;
-  ctxApp: number;
 }): Stats {
+  const both = s.system + s.unit - s.hit;
+  const asserted = s.asserted ?? 0;
+  const lineSets: Record<string, number> = {
+    "0*": asserted,
+    "0": s.system - both - asserted,
+    "1": s.unit - both,
+    "0+1": both,
+  };
+  const ctxA = s.ctx[CTX_A] ?? 0;
+  const ctxB = s.ctx[CTX_B] ?? 0;
   return emptyStats({
     lines: {
+      tier_sets: Object.fromEntries(Object.entries(lineSets).filter(([, n]) => n > 0)),
       total: s.total,
       hit: s.hit,
       per_tier: { system: s.system, unit: s.unit },
       asserted_per_tier: s.asserted ? { system: s.asserted } : {},
-      asserted_only: s.asserted ?? 0,
+      asserted_only: asserted,
     },
-    branches: { total: 4, hit: 2, per_tier: { system: 2, unit: 1 } },
+    branches: {
+      tier_sets: { "0": 1, "0+1": 1 },
+      total: 4,
+      hit: 2,
+      per_tier: { system: 2, unit: 1 },
+    },
     ctx_lines: s.ctx,
     product_lines: s.app ? { app: s.app } : {},
-    ctx_product_lines: s.ctxApp ? { [CTX_A]: { app: s.ctxApp } } : {},
+    ctx_tier_sets: { ...tierSetsFor({ [CTX_A]: ctxA }, 0), ...tierSetsFor({ [CTX_B]: ctxB }, 1) },
+    product_tier_sets: tierSetsFor({ app: s.app }),
   });
 }
 
 /** spa_data._add_stats: a directory's stats are the sum of its children's. */
 function rollup(children: Stats[]): Stats {
   const out = emptyStats({
-    lines: { total: 0, hit: 0, per_tier: {}, asserted_per_tier: {}, asserted_only: 0 },
-    branches: { total: 0, hit: 0, per_tier: {} },
+    lines: {
+      tier_sets: {},
+      total: 0,
+      hit: 0,
+      per_tier: {},
+      asserted_per_tier: {},
+      asserted_only: 0,
+    },
+    branches: { tier_sets: {}, total: 0, hit: 0, per_tier: {} },
   });
   const add = (target: Record<string, number>, source: Record<string, number>) => {
     for (const [k, n] of Object.entries(source)) target[k] = (target[k] ?? 0) + n;
@@ -84,11 +114,17 @@ function rollup(children: Stats[]): Stats {
     out.branches.total += c.branches.total;
     out.branches.hit += c.branches.hit;
     add(out.branches.per_tier, c.branches.per_tier);
+    add(out.lines.tier_sets, c.lines.tier_sets);
+    add(out.branches.tier_sets, c.branches.tier_sets);
     add(out.ctx_lines, c.ctx_lines);
     add(out.product_lines, c.product_lines);
-    for (const [label, per] of Object.entries(c.ctx_product_lines)) {
-      out.ctx_product_lines[label] ??= {};
-      add(out.ctx_product_lines[label], per);
+    for (const [label, sets] of Object.entries(c.ctx_tier_sets)) {
+      out.ctx_tier_sets[label] ??= {};
+      add(out.ctx_tier_sets[label], sets);
+    }
+    for (const [product, sets] of Object.entries(c.product_tier_sets)) {
+      out.product_tier_sets[product] ??= {};
+      add(out.product_tier_sets[product], sets);
     }
   }
   return out;
@@ -104,7 +140,6 @@ const A = fileStats({
   asserted: 2,
   ctx: { [CTX_A]: 3, [CTX_B]: 7 },
   app: 5,
-  ctxApp: 2,
 });
 const B = fileStats({
   total: 10,
@@ -113,7 +148,6 @@ const B = fileStats({
   unit: 0,
   ctx: { [CTX_A]: 1 },
   app: 1,
-  ctxApp: 1,
 });
 const MAIN = fileStats({
   total: 20,
@@ -122,7 +156,6 @@ const MAIN = fileStats({
   unit: 10,
   ctx: { [CTX_A]: 20 },
   app: 0,
-  ctxApp: 0,
 });
 
 function buildTree(): DirNode {
@@ -163,6 +196,7 @@ function buildIndex(): IndexPayload {
         uncovered: 4,
         per_tier: {},
         asserted: {},
+        tier_sets: {},
         chunk: "PROJ-7",
       },
     ],
@@ -174,20 +208,14 @@ function buildIndex(): IndexPayload {
 const TICKET_A_FILE: TicketChunk["files"][number] = {
   path: "src/net/a.c",
   owned: 4,
-  covered: 3,
-  missing: [[9, 9]],
-  per_tier: {},
-  asserted: {},
-  asserted_only: 0,
+  tier_sets: { "0": 3 },
+  owned_by_signature: { "": [[9, 9]], "0": [[1, 4]] },
 };
 const TICKET_MAIN_FILE: TicketChunk["files"][number] = {
   path: "src/main.c",
   owned: 3,
-  covered: 0,
-  missing: [[1, 3]],
-  per_tier: {},
-  asserted: {},
-  asserted_only: 0,
+  tier_sets: {},
+  owned_by_signature: { "": [[1, 3]] },
 };
 const TICKET: TicketChunk = {
   stamp: "stamp-1",
@@ -252,10 +280,10 @@ describe("DirectoryPage: directory rows follow the active filter", () => {
     expect(linesOf("dir:src/net").lines).toBe("6/20");
   });
 
-  it("a context and a product together: every directory row reads the pair's lines", () => {
+  it("a context and a product together: every directory row reads the context's lines", () => {
     renderAt(`ctx=${encodeURIComponent(CTX_A)}&product=app`);
-    expect(linesOf("dir:src").lines).toBe("3/40");
-    expect(linesOf("dir:src/net").lines).toBe("3/20");
+    expect(linesOf("dir:src").lines).toBe("24/40");
+    expect(linesOf("dir:src/net").lines).toBe("4/20");
   });
 
   it("hide asserted: every directory row drops the asserted-only lines", () => {
@@ -285,18 +313,17 @@ describe("DirectoryPage: directory rows follow the active filter", () => {
 });
 
 /** TICKET with a per-tier breakdown of each file's covered lines; one of
- * a.c's covered lines is asserted only (system), so hiding asserted
+ * a.c's covered lines is asserted only (both tiers), so hiding asserted
  * coverage reads src/net 2/4. */
 const TICKET_WITH_TIERS: TicketChunk = {
   ...TICKET,
   files: [
     {
       ...TICKET_A_FILE,
-      per_tier: { system: 2, unit: 3 },
-      asserted: { system: 1 },
-      asserted_only: 1,
+      tier_sets: { "0*+1*": 1, "0+1": 1, "1": 1 },
+      owned_by_signature: { "0*+1*": [[1, 1]], "0+1": [[2, 2]], "1": [[3, 3]], "": [[9, 9]] },
     },
-    { ...TICKET_MAIN_FILE, per_tier: { system: 0, unit: 0 } },
+    TICKET_MAIN_FILE,
   ],
 };
 
@@ -314,8 +341,22 @@ const PINS: [string, string, string, string, boolean][] = [
   ["context", `ctx=${encodeURIComponent(CTX_A)}`, "4/20", "ctx", false],
   ["context, hide asserted", `ctx=${encodeURIComponent(CTX_A)}&asserted=1`, "4/20", "ctx", false],
   ["product", "product=app", "6/20", "ctx", false],
-  ["context and product", `ctx=${encodeURIComponent(CTX_A)}&product=app`, "3/20", "ctx", false],
+  ["context and product", `ctx=${encodeURIComponent(CTX_A)}&product=app`, "4/20", "ctx", false],
   ["hide asserted", "asserted=1", "8/20", "all", true],
+  // a.c: unit hit 4 of its lines, b.c none.
+  ["tier unit", "tiers=unit", "4/20", "all", true],
+  // CTX_A is a system context: the unit pin empties it, so it reads 0.
+  ["tier unit, context A", `tiers=unit&ctx=${encodeURIComponent(CTX_A)}`, "0/20", "ctx", false],
+  // Every one of the ticket's covered a.c lines has a unit hit.
+  ["tier unit, ticket", "tiers=unit&ticket=PROJ-7", "3/4", "ticket", true],
+  // A ticket with a context stays declined on both sides under a tier pin.
+  [
+    "tier unit, ticket and context",
+    `tiers=unit&ticket=PROJ-7&ctx=${encodeURIComponent(CTX_A)}`,
+    "—",
+    "ticket",
+    false,
+  ],
 ];
 
 const TIERS = ["system", "unit"] as const;
@@ -365,6 +406,33 @@ describe("DirectoryPage: a directory's tree row agrees with its own page's stats
   });
 });
 
+describe("DirectoryPage: a tier the pin leaves out is dimmed, never hidden", () => {
+  const EXCLUDED = "excluded by tier pin: not counted in Line %";
+
+  it("an unselected tier's cell and card row keep their real value under the excluded title", () => {
+    renderAt("tiers=unit");
+    const cells = screen.getByTestId("tree-row-dir:src/net").children;
+    // System is not selected: its column still reads its own 8 of 20 lines.
+    const system = cells[4]?.querySelector(`[title="${EXCLUDED}"]`);
+    expect(system?.textContent).toContain("40.0%");
+    expect(cells[5]?.querySelector("[title]")).toBeNull();
+    const card = screen.getByTestId("stats-row-system");
+    expect(card.getAttribute("title")).toBe(EXCLUDED);
+    expect(screen.getByTestId("stats-row-unit").getAttribute("title")).toBeNull();
+    expect(screen.getByTestId("stats-row-all").textContent).toContain("Selected tiers");
+  });
+
+  it("an excluded column still sorts by its real value", () => {
+    // Under {unit}, System % reads main.c 100% and src/net 40%: ascending
+    // puts src/net first, as it would unpinned.
+    renderAt("tiers=unit");
+    fireEvent.click(screen.getByTestId("tree-col-tier:system"));
+    expect(childOrder("dir:src", 2)).toEqual(["tree-row-dir:src/net", "tree-row-file:src/main.c"]);
+    fireEvent.click(screen.getByTestId("tree-col-tier:system"));
+    expect(childOrder("dir:src", 2)).toEqual(["tree-row-file:src/main.c", "tree-row-dir:src/net"]);
+  });
+});
+
 /** The aria-level-`level` rows under `parentRowId`, in display order. */
 function childOrder(parentRowId: string, level: number): (string | null)[] {
   const group = screen
@@ -394,9 +462,8 @@ describe("DirectoryPage: every column sorts by the value its cells show", () => 
       asserted: 6,
       ctx: {},
       app: 0,
-      ctxApp: 0,
     });
-    b.stats = fileStats({ total: 10, hit: 5, system: 5, unit: 0, ctx: {}, app: 0, ctxApp: 0 });
+    b.stats = fileStats({ total: 10, hit: 5, system: 5, unit: 0, ctx: {}, app: 0 });
     window.__OTTO_COV__ = index;
     window.location.hash = "#/coverage?asserted=1";
     render(<DirectoryPage index={index} segments={[]} />, { wrapper: Providers });

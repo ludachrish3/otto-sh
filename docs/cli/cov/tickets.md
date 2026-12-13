@@ -177,6 +177,7 @@ commit — and drops out of the entry's line set automatically. Whitespace-only
 edits do not re-attribute (the same `-w -M` as the rest of the walk), so
 they don't shed asserted coverage either.
 
+(coverage-asserted-shown)=
 ### How asserted coverage is shown
 
 ![main.c's first rows: line 1's solid bench hit count, and on the next
@@ -195,8 +196,15 @@ Asserted coverage is never indistinguishable from a recorded run:
   percentage, bar, and tier column with override-sourced hits excluded, so
   a reader can flip to proven-only numbers. It's never silent: while
   active, the stats-card scope line says so (`· asserted hidden`). The
-  tickets page's own aggregate/row stats show a dash (`—`, no data) under
-  the toggle instead of a recomputed number.
+  tickets page's figures are exact under the toggle and under a
+  {ref}`tier pin <coverage-tier-pin>`: a ticket's **Covered** counts its
+  owned lines that a counted hit reached (from a selected tier when tiers are
+  pinned, and not an asserted one while the toggle is on), **Uncovered** is
+  its owned lines minus Covered, and **Line %** is Covered over owned. Each
+  tier's column counts the owned lines that tier hit (its real hits only
+  while the toggle is on); a tier the pin leaves out keeps its count,
+  dimmed. The stats card above the table counts each line once, however
+  many tickets own it.
 - Once a real recorded run covers a line in a tier, the mark disappears —
   the line is now proven, and the report says so. Two overrides (same or
   different tiers) can cover the same line; each is independently listed

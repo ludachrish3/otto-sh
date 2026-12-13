@@ -11,7 +11,20 @@
 // cover cleanly.
 import type { Crumb } from "../ui/Breadcrumbs";
 import type { TierStatRow } from "./chrome/StatsCard";
-import { type FocusScope, scopeTreeLines } from "./contexts";
+import { type FocusScope, scopeTreeSets } from "./contexts";
+import { pct } from "./stats";
+import {
+  branchParts,
+  EVERY_TIER,
+  isTierSelected,
+  lineParts,
+  partsCount,
+  selectedHits,
+  type TierSelection,
+  tierCounts,
+  tierHits,
+  tierLabel,
+} from "./tiers";
 import type { FileChunk, IndexPayload, LineJson, Stats } from "./types";
 
 /** Plain digit string — no thousands separators, no rounding. Counts here
@@ -69,67 +82,90 @@ export type Count = [hit: number, total: number] | "na";
 export interface RowFilter {
   scope: FocusScope | undefined;
   ticketActive: boolean;
-  hideAsserted: boolean;
+  /** The tier pin (`useFocus().selection`), which carries hide-asserted too. */
+  selection: TierSelection;
+}
+
+/** One tier's figures in a row: its line and branch counts and whether the
+ * tier pin leaves it out (`excluded`: the tier is not selected; with no pin
+ * nothing is). An excluded tier still carries its real count — the adapters
+ * dim it and sort by it, never hide it. */
+export interface TierFigure {
+  line: Count;
+  branch: Count;
+  excluded: boolean;
 }
 
 /** What one tree node shows under `filter`: its Lines, Branch and each
- * tier's line and branch counts. The ONE decision behind the directory tree's
- * cells, its column sort and the stats card's rows (`tierRows`,
- * `focusedTreeRow`, `ticketTreeRow`), so a directory's row in its parent's
- * tree and the card on its own page can never disagree, and a column can
- * never sort by a number other than the one it shows.
+ * tier's figures. The ONE decision behind the directory tree's cells, its
+ * column sort and the stats card's rows (`tierRows`, `focusedTreeRow`,
+ * `ticketTreeRow`), so a directory's row in its parent's tree and the card on
+ * its own page can never disagree, and a column can never sort by a number
+ * other than the one it shows. Every count is read off a signature map
+ * (`tier_sets`) through `selectedHits`/`tierHits`; percentages are the
+ * adapters' business.
  *
  * - Scope (a context and/or a product) AND a ticket: everything declines.
- *   `scopeTreeLines` is a whole-file numerator with no ticket cross-tab, so
- *   dividing it by the ticket-scoped total would print an out-of-range
+ *   The scope's map (`scopeTreeSets`) is a whole-file numerator with no
+ *   ticket cross-tab, so dividing it by the ticket-scoped total would print
+ *   an out-of-range
  *   percentage (a real fixture read "333.3%"). FilePage's `ticketFileRow`
  *   recomputes this compose exactly from per-line data instead.
- * - Scope alone: line = `scopeTreeLines` over the node's total. The scope's
- *   own tier mirrors it and every other tier reads 0 of total (a context
- *   belongs to one tier); a tier-spanning scope (a bare product, `tier: ""`)
- *   declines every tier. Branches decline (not tracked per run). The scoped
- *   numerator is per-run evidence, never override-sourced, so hide-asserted
- *   leaves it alone.
- * - Otherwise (a ticket alone, or nothing): line = `hit` and each tier
- *   `per_tier`, minus `asserted_only`/`asserted_per_tier` when
- *   `hideAsserted`. Under a ticket these are the ticket-scoped subsets the
- *   ticket chunk carries, and branches decline (not tracked per ticket). */
+ * - Scope alone: line = the selection's hits in the scope's map
+ *   (`scopeTreeSets`) over the node's total (0 for a scope the selection
+ *   emptied: its map holds only its member runs' tiers, none of them kept). A single-tier
+ *   scope's own column is that tier's count in the scope's map
+ *   (`scopeTreeSets`) — Line % itself while the tier is selected, its real
+ *   value (excluded) when the pin empties the scope — and every other tier
+ *   reads 0 of total; a tier-spanning scope (a bare product, `tier: ""`)
+ *   declines every tier. Branches decline (not tracked per run).
+ * - Otherwise (a ticket alone, or nothing): line = the selection's hits over
+ *   `lines.tier_sets`, each tier its own hits there, branch likewise over
+ *   `branches.tier_sets`. Under a ticket `tier_sets` is the ticket-scoped
+ *   map from the chunk (`scopeTreeToTicket`), and branches decline (not
+ *   tracked per ticket). */
 export interface RowCounts {
   line: Count;
   branch: Count;
-  tiers: Record<string, { line: Count; branch: Count }>;
+  tiers: Record<string, TierFigure>;
 }
 
 export function rowCounts(index: IndexPayload, stats: Stats, filter: RowFilter): RowCounts {
+  const { scope, ticketActive, selection } = filter;
   const total = stats.lines.total;
   const tiers: RowCounts["tiers"] = {};
-  if (filter.scope !== undefined) {
-    if (filter.ticketActive) {
-      for (const tier of index.tier_order) tiers[tier] = { line: "na", branch: "na" };
+  const excluded = (i: number) => !isTierSelected(selection, i);
+  if (scope !== undefined) {
+    if (ticketActive) {
+      index.tier_order.forEach((tier, i) => {
+        tiers[tier] = { line: "na", branch: "na", excluded: excluded(i) };
+      });
       return { line: "na", branch: "na", tiers };
     }
-    const own = filter.scope.tier;
-    const line: Count = [scopeTreeLines(stats, filter.scope), total];
-    for (const tier of index.tier_order) {
-      tiers[tier] = { line: own === "" ? "na" : tier === own ? line : [0, total], branch: "na" };
-    }
-    return { line, branch: "na", tiers };
+    const sets = scopeTreeSets(stats, scope);
+    index.tier_order.forEach((tier, i) => {
+      const line: Count =
+        scope.tier === ""
+          ? "na"
+          : tier === scope.tier
+            ? [tierHits(sets, i, selection.hideAsserted), total]
+            : [0, total];
+      tiers[tier] = { line, branch: "na", excluded: excluded(i) };
+    });
+    return { line: [selectedHits(sets, selection), total], branch: "na", tiers };
   }
-  const lines = stats.lines;
+  const lineSets = stats.lines.tier_sets;
   const branches = stats.branches;
-  for (const tier of index.tier_order) {
+  index.tier_order.forEach((tier, i) => {
     tiers[tier] = {
-      line: [
-        (lines.per_tier[tier] ?? 0) -
-          (filter.hideAsserted ? (lines.asserted_per_tier[tier] ?? 0) : 0),
-        total,
-      ],
-      branch: filter.ticketActive ? "na" : [branches.per_tier[tier] ?? 0, branches.total],
+      line: [tierHits(lineSets, i, selection.hideAsserted), total],
+      branch: ticketActive ? "na" : [tierHits(branches.tier_sets, i, false), branches.total],
+      excluded: excluded(i),
     };
-  }
+  });
   return {
-    line: [lines.hit - (filter.hideAsserted ? lines.asserted_only : 0), total],
-    branch: filter.ticketActive ? "na" : [branches.hit, branches.total],
+    line: [selectedHits(lineSets, selection), total],
+    branch: ticketActive ? "na" : [selectedHits(branches.tier_sets, selection), branches.total],
     tiers,
   };
 }
@@ -139,38 +175,38 @@ export function cardCount(count: Count): [number, number] | null {
   return count === "na" ? null : count;
 }
 
+/** A count as a percentage: `"na"` when declined ("—"), `null` for a zero
+ * denominator ("no lines"). The one conversion the tree's cells and sort and
+ * the tickets table's Line % column read. */
+export function pctOf(count: Count): number | null | "na" {
+  return count === "na" ? "na" : pct(count[0], count[1]);
+}
+
 /** Every tier row's decision cell is `null` ("no data"): `Stats` (types.ts)
  * carries no per-tier decision bucket, and nothing in covapp derives one.
  * Decision coverage (paired branch blocks) would be a file-view concept, but
  * `chunkTierRows` below declines it too even with a loaded `FileChunk`'s real
  * per-line data in hand — so a decision cell reads "no data" everywhere in
- * this app, not just on tree nodes. Always appends the "all tiers" summary
- * row (key "all") — StatsCard's implicit contract: that row is
- * caller-supplied, not synthesized inside StatsCard itself.
+ * this app, not just on tree nodes. Always appends the summary row (key
+ * "all") — StatsCard's implicit contract: that row is caller-supplied, not
+ * synthesized inside StatsCard itself.
  *
- * `hideAsserted` (default `false` — every existing call site stays
- * byte-identical): subtracts each tier's own override-sourced count
- * (`stats.lines.asserted_per_tier[tier]`) from that tier's numerator, and
- * `stats.lines.asserted_only` (lines with NO real, non-override evidence at
- * all) from the all-tiers row's numerator — the tree has no per-line
- * granularity to recompute "hit in a tier not asserted for that line" the
- * way `chunkTierRows` does, so the rollup fields `Stats` already carries are
- * the honest tree-level equivalent. Denominators (`stats.lines.total`)
- * never change — hiding asserted coverage narrows what counts as PROVEN,
- * never what's coverable. */
-export function tierRows(index: IndexPayload, stats: Stats, hideAsserted = false): TierStatRow[] {
-  const counts = rowCounts(index, stats, { scope: undefined, ticketActive: false, hideAsserted });
-  const rows: TierStatRow[] = index.tier_order.map((tier) => ({
-    key: tier,
-    label: index.tier_labels[tier] ?? tier,
-    dotColor: index.tier_colors[tier],
-    line: cardCount(counts.tiers[tier]?.line ?? "na"),
-    branch: cardCount(counts.tiers[tier]?.branch ?? "na"),
-    decision: null,
-  }));
+ * The figures are `rowCounts`'s under `selection` (the tier pin, which
+ * carries hide-asserted): a tier the pin leaves out keeps its real count,
+ * marked `excluded`, and the summary row reads "Selected tiers" under a pin
+ * ("All tiers" without). Denominators (`stats.lines.total`) never change —
+ * the pin and hide-asserted narrow what counts as PROVEN, never what's
+ * coverable. */
+export function tierRows(
+  index: IndexPayload,
+  stats: Stats,
+  selection: TierSelection,
+): TierStatRow[] {
+  const counts = rowCounts(index, stats, { scope: undefined, ticketActive: false, selection });
+  const rows: TierStatRow[] = tierFigureRows(index, counts);
   rows.push({
     key: "all",
-    label: "All tiers",
+    label: summaryRowLabel(selection),
     line: cardCount(counts.line),
     branch: cardCount(counts.branch),
     decision: null,
@@ -178,10 +214,34 @@ export function tierRows(index: IndexPayload, stats: Stats, hideAsserted = false
   return rows;
 }
 
+/** The stats card's per-tier rows for one `rowCounts` result: each tier's
+ * line and branch, dimmed (`excluded`) where the pin leaves the tier out.
+ * Shared by `tierRows` and `ticketTreeRow`. */
+export function tierFigureRows(index: IndexPayload, counts: RowCounts): TierStatRow[] {
+  return index.tier_order.map((tier) => {
+    const figure = counts.tiers[tier];
+    return {
+      key: tier,
+      label: tierLabel(index, tier),
+      dotColor: index.tier_colors[tier],
+      line: cardCount(figure?.line ?? "na"),
+      branch: cardCount(figure?.branch ?? "na"),
+      decision: null,
+      excluded: figure?.excluded ?? false,
+    };
+  });
+}
+
+/** The summary row's label: "Selected tiers" under a tier pin, "All tiers" without. */
+export function summaryRowLabel(selection: TierSelection): string {
+  return selection.indices === null ? "All tiers" : "Selected tiers";
+}
+
 /** StatsCard's focused-scope variant (spec §4, per-product §10): a single
  * `{key: "ctx"}` row in place of `tierRows`'s per-tier matrix — line =
- * `scopeTreeLines` (hit lines credited to this scope — a context, a
- * product, or both — within whatever tree node `stats` came from) over that
+ * `rowCounts`' scoped line (hit lines credited to this scope — a context, a
+ * product, or both — under `selection`, within whatever tree node `stats`
+ * came from) over that
  * node's line total; branch/decision both `null` ("no data" — v4 doesn't
  * store per-run branch contribution, Global Constraints' documented data
  * limitation). Used by DirectoryPage.tsx and RunsPage.tsx (both read a tree
@@ -194,8 +254,9 @@ export function focusedTreeRow(
   index: IndexPayload,
   stats: Stats,
   scope: FocusScope,
+  selection: TierSelection,
 ): TierStatRow[] {
-  const counts = rowCounts(index, stats, { scope, ticketActive: false, hideAsserted: false });
+  const counts = rowCounts(index, stats, { scope, ticketActive: false, selection });
   return [
     {
       key: "ctx",
@@ -228,7 +289,9 @@ export function lineHasMemberHit(line: LineJson | undefined, memberRunIds: Set<n
  * including past-EOF ones — the report emitter pins that those still
  * count). Because the numerator is the scope's MEMBER RUNS, the composed
  * ctx ∧ product case needs nothing extra here — `resolveScope` already
- * intersected the run sets. Same tier-dot rule as `focusedTreeRow`. */
+ * intersected the run sets, and already cut them to the selected tiers (a
+ * scope the selection emptied has no member run, so it reads 0): the tier
+ * pin needs nothing here. Same tier-dot rule as `focusedTreeRow`. */
 export function focusedFileRow(
   index: IndexPayload,
   chunk: FileChunk,
@@ -254,79 +317,68 @@ export function focusedFileRow(
 
 /** File-page counterpart to `tierRows`: the tree's rolled-up
  * `Stats` has no per-file granularity to read a StatsCard from, so this
- * computes the same Line/Branch/"All tiers" matrix directly from a loaded
+ * computes the same Line/Branch/summary matrix directly from a loaded
  * `FileChunk` instead — hit-vs-total over every key in `chunk.lines`
  * (INCLUDING out-of-range keys past the source's actual EOF; the report
  * emitter pins that those still count, and this mirrors it rather than
  * filtering them out), decision always `null` (branch-pair "decision"
- * coverage isn't derived here, same as `tierRows`). A line counts as "hit"
- * if ANY tier recorded a hit on it; a branch counts as "hit" the same way
- * (mirrors `spa_data.py`'s "branch hit = any tier count > 0"). Appends the
- * {key:"all", label:"All tiers"} row itself — StatsCard's implicit
- * contract (see `tierRows`) that row is always caller-supplied.
+ * coverage isn't derived here, same as `tierRows`). Appends the summary row
+ * (key "all") itself — StatsCard's implicit contract (see `tierRows`) that
+ * row is always caller-supplied.
  *
- * `hideAsserted` (default `false` — byte-identical to before this
- * feature when omitted): a line counts as "hit" for a tier only if that
- * tier REALLY hit it — recorded evidence, not just an override
- * (`line.asserted` carries the tier iff its sole hits are override-sourced,
- * per `LineJson.asserted`'s doc comment) — and the all-tiers row counts a
- * line only if SOME tier really hit it. Branch counting is untouched:
- * overrides never carry branch provenance, so hiding asserted lines can
- * never change a branch count. */
+ * Under `selection` (the tier pin, which carries hide-asserted; default
+ * `EVERY_TIER`, the file's overall coverage the meta line reads): the
+ * summary counts a line `lineCovered` keeps and a branch `branchTaken`
+ * keeps (the same predicate, `partsCount`, over each line's and branch's
+ * parts built once), labelled "Selected tiers" under a pin ("All tiers"
+ * without); each tier's row is that tier's own figure (`tierCounts`), its
+ * real count kept and marked `excluded` when the
+ * pin leaves it out. Denominators never change. Branches carry no
+ * assertion, so hide-asserted never changes a branch count. */
 export function chunkTierRows(
   index: IndexPayload,
   chunk: FileChunk,
-  hideAsserted = false,
+  selection: TierSelection = EVERY_TIER,
 ): TierStatRow[] {
   const lineTotal = Object.keys(chunk.lines).length;
-  let lineHitAll = 0;
-  const lineHitByTier: Record<string, number> = {};
+  const order = index.tier_order;
+  const perTier = order.map(() => ({ line: 0, branch: 0 }));
+  let lineHit = 0;
   let branchTotal = 0;
-  let branchHitAll = 0;
-  const branchHitByTier: Record<string, number> = {};
+  let branchHit = 0;
 
+  // Each line's and branch's signature is built once and asked every
+  // selection: the summary's, then each tier's own.
   for (const line of Object.values(chunk.lines)) {
-    // `assertedTiers` stays `[]` when `hideAsserted` is `false`, so `really`
-    // degrades to the original "hits[tier] > 0" test in both loops below —
-    // the byte-identical-by-default contract this function's doc comment
-    // promises.
-    const assertedTiers = hideAsserted ? Object.keys(line.asserted ?? {}) : [];
-    const really = (tier: string) => (line.hits[tier] ?? 0) > 0 && !assertedTiers.includes(tier);
-    // Matches the all-tiers test this function used before `hideAsserted`
-    // existed (`Object.values(line.hits).some(n => n > 0)`) exactly: every
-    // key `line.hits` actually carries, NOT
-    // narrowed to `index.tier_order` — a hit under a tier the report no
-    // longer displays a column for still counts toward "some tier hit this
-    // line", same as before.
-    if (Object.keys(line.hits).some(really)) lineHitAll++;
-    for (const tier of index.tier_order) {
-      if (really(tier)) lineHitByTier[tier] = (lineHitByTier[tier] ?? 0) + 1;
-    }
+    const parts = lineParts(line, order);
+    if (partsCount(parts, selection)) lineHit++;
+    perTier.forEach((tier, i) => {
+      if (tierCounts(parts, i, selection.hideAsserted)) tier.line++;
+    });
     for (const branch of line.branches) {
       branchTotal++;
-      const branchHitValues = Object.values(branch.hits);
-      if (branchHitValues.some((n) => n > 0)) branchHitAll++;
-      for (const tier of index.tier_order) {
-        if ((branch.hits[tier] ?? 0) > 0) {
-          branchHitByTier[tier] = (branchHitByTier[tier] ?? 0) + 1;
-        }
-      }
+      const taken = branchParts(branch, order);
+      if (partsCount(taken, selection)) branchHit++;
+      perTier.forEach((tier, i) => {
+        if (tierCounts(taken, i, false)) tier.branch++;
+      });
     }
   }
 
-  const rows: TierStatRow[] = index.tier_order.map((tier) => ({
+  const rows: TierStatRow[] = index.tier_order.map((tier, i) => ({
     key: tier,
-    label: index.tier_labels[tier] ?? tier,
+    label: tierLabel(index, tier),
     dotColor: index.tier_colors[tier],
-    line: [lineHitByTier[tier] ?? 0, lineTotal],
-    branch: [branchHitByTier[tier] ?? 0, branchTotal],
+    line: [perTier[i]?.line ?? 0, lineTotal],
+    branch: [perTier[i]?.branch ?? 0, branchTotal],
     decision: null,
+    excluded: !isTierSelected(selection, i),
   }));
   rows.push({
     key: "all",
-    label: "All tiers",
-    line: [lineHitAll, lineTotal],
-    branch: [branchHitAll, branchTotal],
+    label: summaryRowLabel(selection),
+    line: [lineHit, lineTotal],
+    branch: [branchHit, branchTotal],
     decision: null,
   });
   return rows;
@@ -361,13 +413,17 @@ export function keyColumnLabel({
   return parts.length > 0 ? parts.join(" · ") : "Tier";
 }
 
-/** Appends " · asserted hidden" to a StatsCard's `scope` string while
- * `hideAsserted` is active — the ONE place every page's scope-line
- * construction routes through (manual-overrides spec §6: a
- * denominator/numerator narrowing must never be silent, the same standing
- * requirement `DirectoryPage.tsx`'s ticket-scope banner already honors for
- * the ticket filter). A no-op when `hideAsserted` is `false` — every scope
- * string stays byte-identical to before this feature exists. */
-export function withHideAssertedSuffix(scope: string, hideAsserted: boolean): string {
-  return hideAsserted ? `${scope} · asserted hidden` : scope;
+/** A StatsCard's scope line: `scope`, then every active numerator pin the
+ * page does not already name, so a narrowing is never silent — the tier
+ * selection by label (`· tiers: System, Unit`), then hide-asserted
+ * (`· asserted hidden`). The ONE scope-line builder every page routes
+ * through; with no such pin the scope comes back unchanged. */
+export function scopeLine(
+  scope: string,
+  pins: { hideAsserted: boolean; tierLabels: readonly string[] },
+): string {
+  const parts = [scope];
+  if (pins.tierLabels.length > 0) parts.push(`tiers: ${pins.tierLabels.join(", ")}`);
+  if (pins.hideAsserted) parts.push("asserted hidden");
+  return parts.join(" · ");
 }

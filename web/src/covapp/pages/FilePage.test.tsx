@@ -17,10 +17,10 @@ import { _resetForTests, StampMismatchError } from "../data";
 import { MATCH_HIGHLIGHT_NAME } from "../matchHighlight";
 import { useSourceColumns } from "../sourceColumns";
 import { emptyStats, makeIndex, makeRun, Providers } from "../testUtils";
+import { EVERY_TIER, type TierSelection } from "../tiers";
 import type { FileChunk, FileNode, IndexPayload, RunJson } from "../types";
 import {
   FilePage,
-  lineAssertedIn,
   parseLinesRange,
   rowClassFor,
   rowClassForFocus,
@@ -42,8 +42,19 @@ afterEach(() => {
   localStorage.clear();
 });
 
+const HIDE_ASSERTED: TierSelection = { indices: null, hideAsserted: true };
+
 describe("rowClassFor", () => {
   const tierOrder = ["system", "unit"];
+
+  it("tints by the highest-precedence SELECTED tier; a line only an unselected tier hit is uncovered", () => {
+    const unit: TierSelection = { indices: new Set([1]), hideAsserted: false };
+    const both = { hits: { system: 1, unit: 1 }, branches: [], state: null };
+    expect(rowClassFor(both, false, tierOrder, unit)).toBe("t-unit");
+    expect(
+      rowClassFor({ hits: { system: 1 }, branches: [], state: null }, false, tierOrder, unit),
+    ).toBe("s-unc");
+  });
 
   it("excluded beats a tier hit", () => {
     expect(rowClassFor({ hits: { system: 4 }, branches: [], state: null }, true, tierOrder)).toBe(
@@ -148,70 +159,60 @@ describe("rowClassForFocus", () => {
   });
 });
 
-describe("lineAssertedIn", () => {
-  it("true when the tier's override-entry list is non-empty", () => {
-    expect(
-      lineAssertedIn({ hits: {}, branches: [], state: null, asserted: { system: [0] } }, "system"),
-    ).toBe(true);
-  });
-
-  it("false for a tier with no asserted entries", () => {
-    expect(
-      lineAssertedIn({ hits: {}, branches: [], state: null, asserted: { system: [0] } }, "unit"),
-    ).toBe(false);
-  });
-
-  it("false when the line has no `asserted` field at all, or no line", () => {
-    expect(lineAssertedIn({ hits: {}, branches: [], state: null }, "system")).toBe(false);
-    expect(lineAssertedIn(undefined, "system")).toBe(false);
-  });
-});
-
 describe("totalEntry", () => {
   it("every value null is a null total", () => {
     expect(
       totalEntry([
-        { value: null, asserted: false },
-        { value: null, asserted: false },
+        { value: null, asserted: false, excluded: false },
+        { value: null, asserted: false, excluded: false },
       ]),
-    ).toEqual({ value: null, asserted: false });
+    ).toEqual({ value: null, asserted: false, excluded: false });
   });
 
   it("counts null entries as 0 once any entry has a value", () => {
     expect(
       totalEntry([
-        { value: null, asserted: false },
-        { value: 3, asserted: false },
-        { value: null, asserted: false },
+        { value: null, asserted: false, excluded: false },
+        { value: 3, asserted: false, excluded: false },
+        { value: null, asserted: false, excluded: false },
       ]),
-    ).toEqual({ value: 3, asserted: false });
+    ).toEqual({ value: 3, asserted: false, excluded: false });
   });
 
   it("all-zero entries total a real 0, not null", () => {
     expect(
       totalEntry([
-        { value: 0, asserted: false },
-        { value: 0, asserted: false },
+        { value: 0, asserted: false, excluded: false },
+        { value: 0, asserted: false, excluded: false },
       ]),
-    ).toEqual({ value: 0, asserted: false });
+    ).toEqual({ value: 0, asserted: false, excluded: false });
   });
 
   it("is asserted when every entry with hits is asserted", () => {
     expect(
       totalEntry([
-        { value: 5, asserted: true },
-        { value: 0, asserted: false },
+        { value: 5, asserted: true, excluded: false },
+        { value: 0, asserted: false, excluded: false },
       ]),
-    ).toEqual({ value: 5, asserted: true });
+    ).toEqual({ value: 5, asserted: true, excluded: false });
+  });
+
+  it("leaves out the entries the tier pin excludes", () => {
+    expect(
+      totalEntry([
+        { value: 5, asserted: false, excluded: true },
+        { value: 2, asserted: false, excluded: false },
+      ]),
+    ).toEqual({ value: 2, asserted: false, excluded: false });
   });
 
   it("a total that includes real hits is plain", () => {
     expect(
       totalEntry([
-        { value: 5, asserted: true },
-        { value: 2, asserted: false },
+        { value: 5, asserted: true, excluded: false },
+        { value: 2, asserted: false, excluded: false },
       ]),
-    ).toEqual({ value: 7, asserted: false });
+    ).toEqual({ value: 7, asserted: false, excluded: false });
   });
 });
 
@@ -225,23 +226,23 @@ describe("tierEntries", () => {
   };
 
   it("hideAsserted zeroes an asserted tier and keeps its flag", () => {
-    expect(tierEntries(line, index, true)).toEqual([
-      { value: 0, asserted: true },
-      { value: 2, asserted: false },
+    expect(tierEntries(line, index, HIDE_ASSERTED)).toEqual([
+      { value: 0, asserted: true, excluded: false },
+      { value: 2, asserted: false, excluded: false },
     ]);
   });
 
   it("without hideAsserted, the line's real counts and the asserted flag", () => {
-    expect(tierEntries(line, index, false)).toEqual([
-      { value: 4, asserted: true },
-      { value: 2, asserted: false },
+    expect(tierEntries(line, index, EVERY_TIER)).toEqual([
+      { value: 4, asserted: true, excluded: false },
+      { value: 2, asserted: false, excluded: false },
     ]);
   });
 
   it("no line record is null in every tier", () => {
-    expect(tierEntries(undefined, index, false)).toEqual([
-      { value: null, asserted: false },
-      { value: null, asserted: false },
+    expect(tierEntries(undefined, index, EVERY_TIER)).toEqual([
+      { value: null, asserted: false, excluded: false },
+      { value: null, asserted: false, excluded: false },
     ]);
   });
 });
@@ -264,15 +265,35 @@ describe("tierEntriesFocused", () => {
       label: "h1/app",
       tier: "",
       runs: members,
+      memberRuns: members,
       ctxLabel: "h1/app",
       product: null,
+      emptiedBySelection: false,
     };
     // system: run 11 (4); unit: run 12 (3) — run 21's 9 is not a member;
     // bench: no member capture, so null.
-    expect(tierEntriesFocused(line, index, scope)).toEqual([
-      { value: 4, asserted: false },
-      { value: 3, asserted: false },
-      { value: null, asserted: false },
+    expect(tierEntriesFocused(line, index, scope, EVERY_TIER)).toEqual([
+      { value: 4, asserted: false, excluded: false },
+      { value: 3, asserted: false, excluded: false },
+      { value: null, asserted: false, excluded: false },
+    ]);
+  });
+
+  it("a tier the pin leaves out keeps its member-run hits, excluded", () => {
+    const scope: FocusScope = {
+      label: "h1/app",
+      tier: "",
+      runs: members,
+      memberRuns: members,
+      ctxLabel: "h1/app",
+      product: null,
+      emptiedBySelection: false,
+    };
+    const unit: TierSelection = { indices: new Set([1]), hideAsserted: false };
+    expect(tierEntriesFocused(line, index, scope, unit)).toEqual([
+      { value: 4, asserted: false, excluded: true },
+      { value: 3, asserted: false, excluded: false },
+      { value: null, asserted: false, excluded: true },
     ]);
   });
 
@@ -281,10 +302,16 @@ describe("tierEntriesFocused", () => {
       label: "app",
       tier: "",
       runs: members,
+      memberRuns: members,
       ctxLabel: null,
       product: "app",
+      emptiedBySelection: false,
     };
-    expect(tierEntriesFocused(line, index, scope).map((e) => e.value)).toEqual([null, null, null]);
+    expect(tierEntriesFocused(line, index, scope, EVERY_TIER).map((e) => e.value)).toEqual([
+      null,
+      null,
+      null,
+    ]);
   });
 });
 
@@ -1065,6 +1092,142 @@ describe("FilePage", () => {
     });
   });
 
+  // The tier pin (`?tiers=`): a line or branch counts only when a SELECTED
+  // tier hit it; an unselected tier's own numbers stay on screen, dimmed.
+  describe("under a tier pin", () => {
+    const EXCLUDED = "excluded by tier pin: not counted in Line %";
+    const EXCLUDED_BRANCH = "excluded by tier pin: not counted in Branch %";
+
+    /** Line 1: system only. Line 2: system and unit. Line 4: both, with one
+     * branch only system took and one only unit took. */
+    function pinChunk(): FileChunk {
+      return makeChunk({
+        lines: {
+          "1": { hits: { system: 5, unit: 0 }, branches: [], state: null, run: { "1": 5 } },
+          "2": {
+            hits: { system: 2, unit: 3 },
+            branches: [],
+            state: null,
+            run: { "1": 2, "3": 3 },
+          },
+          "4": {
+            hits: { system: 1, unit: 1 },
+            branches: [
+              {
+                block: 0,
+                branch: 0,
+                hits: { system: 1, unit: 0 },
+                reachable: { system: true, unit: true },
+              },
+              {
+                block: 0,
+                branch: 1,
+                hits: { system: 0, unit: 2 },
+                reachable: { system: true, unit: true },
+              },
+            ],
+            state: null,
+            run: { "1": 1, "3": 1 },
+          },
+        },
+        excluded: [],
+      });
+    }
+
+    function renderPinned(query: string) {
+      const index = makeFileIndex();
+      window.__OTTO_COV__ = index;
+      window.location.hash = `#/coverage/src/net/tcp.c${query ? `?${query}` : ""}`;
+      mockChunkLoad({ resolve: pinChunk() });
+      return render(
+        <>
+          <FilePage index={index} segments={["src", "net", "tcp.c"]} node={NODE} />
+          <ColumnsProbe />
+        </>,
+        { wrapper: Providers },
+      );
+    }
+
+    it("a line only an unselected tier hit renders uncovered, its hit cell dimmed", async () => {
+      renderPinned("tiers=unit");
+      const row1 = await screen.findByTestId("code-row-1");
+      expect(row1.className).toContain("s-unc");
+      expect(row1.className).not.toMatch(/\bt-/u);
+      const system = row1.children[2]?.querySelector(`[title="${EXCLUDED}"]`);
+      expect(system?.textContent).toBe("5");
+    });
+
+    it("a line two tiers hit tints by the selected one", async () => {
+      renderPinned("tiers=unit");
+      const row2 = await screen.findByTestId("code-row-2");
+      expect(row2.className).toContain("t-unit");
+      // The selected tier's cell is plain.
+      expect(row2.children[3]?.querySelector("[title]")).toBeNull();
+      expect(row2.children[3]?.textContent).toBe("3");
+    });
+
+    it("a branch only an unselected tier took reads not-taken, its title marking the tier", async () => {
+      renderPinned("tiers=unit");
+      const row4 = await screen.findByTestId("code-row-4");
+      const [b0, b1] = within(row4).getAllByTestId("branch-pill");
+      expect(b0?.getAttribute("title")).toBe(
+        `block 0 · B0 — not-taken — System (e2e)×1 (${EXCLUDED_BRANCH}), Unit×0`,
+      );
+      expect(b0?.className).toContain("text-error-primary");
+      expect(b1?.getAttribute("title")).toBe(
+        `block 0 · B1 — taken — System (e2e)×0 (${EXCLUDED_BRANCH}), Unit×2`,
+      );
+    });
+
+    it("the card counts the selected tiers, keeping the unselected tier's real figures dimmed", async () => {
+      renderPinned("tiers=unit");
+      await screen.findByTestId("code-row-1");
+      const all = screen.getByTestId("stats-row-all");
+      expect(all.textContent).toContain("Selected tiers");
+      expect(all.textContent).toContain("2/3"); // lines 2 and 4
+      expect(all.textContent).toContain("1/2"); // B1 only; the denominator keeps B0
+      const system = screen.getByTestId("stats-row-system");
+      expect(system.getAttribute("title")).toBe(EXCLUDED);
+      expect(system.textContent).toContain("3/3");
+      expect(screen.getByTestId("stats-row-unit").getAttribute("title")).toBeNull();
+    });
+
+    it("the Total column counts only the selected tiers", async () => {
+      renderPinned("tiers=unit");
+      await screen.findByTestId("code-row-2");
+      act(() => columnsApi?.choose({ hitMode: "total" }));
+      expect(screen.getByTestId("code-row-2").children[2]?.textContent).toBe("3");
+      // Line 1: no selected tier hit it (a zero total draws the muted "·").
+      expect(screen.getByTestId("code-row-1").children[2]?.textContent).toBe("·");
+    });
+
+    it("the meta line is identical with and without the pin", async () => {
+      const unpinned = renderPinned("");
+      await screen.findByTestId("code-row-1");
+      const before = screen.getByTestId("page-meta").textContent;
+      unpinned.unmount();
+      renderPinned("tiers=unit");
+      await screen.findByTestId("code-row-1");
+      expect(screen.getByTestId("page-meta").textContent).toBe(before);
+      expect(before).toContain("3 lines · 3 covered");
+    });
+
+    it("a context the selection empties reads 0, tints nothing and stays pinned", async () => {
+      // nightly-full is run 1, a system run: the unit pin leaves it no member.
+      renderPinned("ctx=nightly-full&tiers=unit");
+      const row1 = await screen.findByTestId("code-row-1");
+      const card = screen.getByTestId("stats-row-ctx");
+      expect(card.textContent).toContain("0/3");
+      for (const n of [1, 2, 4]) {
+        expect(screen.getByTestId(`code-row-${n}`).className).not.toMatch(/\bt-/u);
+      }
+      expect(screen.getByTestId("focus-chip").textContent).toContain("nightly-full");
+      // The context's own system hits stay on screen, dimmed.
+      const system = row1.children[2]?.querySelector(`[title="${EXCLUDED}"]`);
+      expect(system?.textContent).toBe("5");
+    });
+  });
+
   describe("ticket gutter (Task 11)", () => {
     it("keeps the code-columns grid template byte-identical to before ticket gutters existed, when no line carries a ticket", async () => {
       mockChunkLoad({ resolve: makeChunk() });
@@ -1136,6 +1299,7 @@ describe("FilePage", () => {
             uncovered: 0,
             per_tier: {},
             asserted: {},
+            tier_sets: {},
             chunk: "PROJ-1",
           },
         ],
@@ -1258,6 +1422,7 @@ describe("FilePage", () => {
               uncovered: 0,
               per_tier: {},
               asserted: {},
+              tier_sets: {},
               chunk: ticketId,
             },
           ],

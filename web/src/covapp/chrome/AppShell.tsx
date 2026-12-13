@@ -11,7 +11,7 @@
 // dataGuard() === "ok", so a non-null payload is always available here, and
 // every page gluing AppShell in would otherwise have to thread the same
 // getIndex() read through as props for no benefit.
-import { Check, Command, DotsVertical, Moon01, Sun, XClose } from "@untitledui/icons";
+import { Command, DotsVertical, Moon01, Sun, XClose } from "@untitledui/icons";
 import { type ReactNode, useLayoutEffect, useState } from "react";
 
 import { ButtonUtility } from "@/components/base/buttons/button-utility";
@@ -21,14 +21,23 @@ import { cx } from "@/utils/cx";
 import { Breadcrumbs, type Crumb } from "../../ui/Breadcrumbs";
 import { SearchTrigger } from "../../ui/SearchTrigger";
 import { matchesBinding, PALETTE_BINDING } from "../../ui/shortcuts";
-import { groupContexts } from "../contexts";
+import {
+  groupContexts,
+  NO_SELECTED_TIER_HIT_CONTEXT,
+  NO_SELECTED_TIER_HIT_PRODUCT,
+  productEmptiedBySelection,
+} from "../contexts";
 import { getIndex } from "../data";
 import { setHashQuery, useFocus } from "../focus";
+import { EXCLUDED_TIER_CLASS, EXCLUDED_TIER_TITLE } from "../stats";
+import { tierLabel } from "../tiers";
 import type { IndexPayload } from "../types";
+import { FocusMenuItem } from "./FocusMenuItem";
 import { SearchPalette } from "./SearchPalette";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { StatsCard, type StatsCardProps } from "./StatsCard";
 import { TicketSearch } from "./TicketSearch";
+import { TierPicker } from "./TierPicker";
 
 export interface AppShellProps {
   crumbs: Crumb[];
@@ -93,12 +102,6 @@ function KeyRow({
   );
 }
 
-/** App-bar pin (spec §4, `contexts-page.html`'s `.focus-chip`
- * anatomy): tier dot + label + ✕. Brand-tinted (`bg-brand-primary_alt`/
- * `border-fg-brand-primary_alt`/`text-brand-secondary`) — the same violet
- * tokens `RunsPage.tsx`'s active tier chip and "Focus this context" button
- * already use, so this reads as one consistent "brand pin" treatment
- * rather than a one-off. */
 /** The one look every header pin/search chip shares: a single line (never
  * wraps), with a long name truncated at `max-w-48` — each chip's label span
  * carries the full name in `title`. */
@@ -108,126 +111,52 @@ const PIN_CHIP_CLASS = cx(
   "text-brand-secondary",
 );
 
-function FocusChip({
+/** App-bar pin (spec §4, `contexts-page.html`'s `.focus-chip` anatomy): dot
+ * + label + ✕, the one chip every pin (context, ticket, product, each
+ * selected tier) renders. Brand-tinted (`PIN_CHIP_CLASS`) — the same violet
+ * tokens `RunsPage.tsx`'s active tier chip and "Focus this context" button
+ * already use, so this reads as one consistent "brand pin" treatment. A chip
+ * with no `dotColor` gets the neutral `bg-fg-quaternary` dot (a ticket or a
+ * product spans every tier, so has no tier colour of its own). `mono` sets
+ * an identifier (a ticket id, a product name) in the monospace face. */
+function PinChip({
+  testId,
+  clearTestId,
+  clearLabel,
   label,
-  tierColor,
+  dotColor,
+  mono = false,
   onClear,
 }: {
+  testId: string;
+  clearTestId: string;
+  clearLabel: string;
   label: string;
-  tierColor?: string;
+  dotColor?: string | undefined;
+  mono?: boolean;
   onClear: () => void;
 }) {
   return (
-    <span data-testid="focus-chip" className={PIN_CHIP_CLASS}>
+    <span data-testid={testId} className={PIN_CHIP_CLASS}>
       <span
         aria-hidden
-        className={cx("size-2 shrink-0 rounded-sm", !tierColor && "bg-fg-quaternary")}
-        style={tierColor ? { backgroundColor: tierColor } : undefined}
+        className={cx("size-2 shrink-0 rounded-sm", !dotColor && "bg-fg-quaternary")}
+        style={dotColor ? { backgroundColor: dotColor } : undefined}
       />
-      <span title={label} className="truncate">
+      <span title={label} className={cx("truncate", mono && "font-mono")}>
         {label}
       </span>
       <button
         type="button"
-        data-testid="focus-clear"
-        aria-label="Clear focus"
-        title="Clear focus"
+        data-testid={clearTestId}
+        aria-label={clearLabel}
+        title={clearLabel}
         onClick={onClear}
         className="shrink-0 opacity-70 outline-none hover:opacity-100"
       >
         ✕
       </button>
     </span>
-  );
-}
-
-/** `FocusChip`'s ticket-context counterpart — same tier-dot + label + ✕
- * anatomy, but never tier-colored: a ticket has no single tier of
- * its own (its lines can span every tier), so its dot is always the neutral
- * `bg-fg-quaternary` swatch `FocusChip` only falls back to when a context's
- * OWN tier color is unavailable. */
-function TicketChip({ id, onClear }: { id: string; onClear: () => void }) {
-  return (
-    <span data-testid="ticket-chip" className={PIN_CHIP_CLASS}>
-      <span aria-hidden className="size-2 shrink-0 rounded-sm bg-fg-quaternary" />
-      <span title={id} className="truncate font-mono">
-        {id}
-      </span>
-      <button
-        type="button"
-        data-testid="ticket-clear"
-        aria-label="Clear ticket pin"
-        title="Clear ticket pin"
-        onClick={onClear}
-        className="shrink-0 opacity-70 outline-none hover:opacity-100"
-      >
-        ✕
-      </button>
-    </span>
-  );
-}
-
-/** `TicketChip`'s product counterpart — same anatomy, and neutral-dotted for
- * the same reason: a product spans every tier, so it has no tier colour of
- * its own. */
-function ProductChip({ name, onClear }: { name: string; onClear: () => void }) {
-  return (
-    <span data-testid="product-chip" className={PIN_CHIP_CLASS}>
-      <span aria-hidden className="size-2 shrink-0 rounded-sm bg-fg-quaternary" />
-      <span title={name} className="truncate font-mono">
-        {name}
-      </span>
-      <button
-        type="button"
-        data-testid="product-clear"
-        aria-label="Clear product pin"
-        title="Clear product pin"
-        onClick={onClear}
-        className="shrink-0 opacity-70 outline-none hover:opacity-100"
-      >
-        ✕
-      </button>
-    </span>
-  );
-}
-
-/** One row of the ⋮ menu's "Focus context" section — "All contexts" (no
- * `dotColor`, per `contexts-page.html`'s `buildMenuFocus`: even that row
- * gets a (neutral) dot, mirrored here via `bg-fg-quaternary`) or a
- * per-context row, ✓ marking whichever is active. A real `onAction`
- * (Dropdown.Item's activation handler), not a raw `onClick` — same as
- * every other actionable item in this menu. Reused as-is for the "Pin
- * ticket" section below — the shape (active/dotColor/label/
- * testId/onAction) is generic; a ticket row just never supplies a
- * `dotColor`. */
-function FocusMenuItem({
-  active,
-  dotColor,
-  label,
-  testId,
-  onAction,
-}: {
-  active: boolean;
-  /** `| undefined` explicitly — see TierStatRow.dotColor. A tier with no
-   * wire colour renders the neutral `bg-fg-quaternary` dot below, which is
-   * this component already treating `undefined` as a value it understands. */
-  dotColor?: string | undefined;
-  label: string;
-  testId: string;
-  onAction: () => void;
-}) {
-  return (
-    <Dropdown.Item id={testId} textValue={label} onAction={onAction} data-testid={testId}>
-      <span className="flex w-full min-w-0 items-center gap-2">
-        <span
-          aria-hidden
-          className={cx("size-2 shrink-0 rounded-sm", !dotColor && "bg-fg-quaternary")}
-          style={dotColor ? { backgroundColor: dotColor } : undefined}
-        />
-        <span className="truncate text-sm font-medium text-secondary">{label}</span>
-        {active && <Check aria-hidden className="ml-auto size-4 shrink-0 text-fg-brand-primary" />}
-      </span>
-    </Dropdown.Item>
   );
 }
 
@@ -284,8 +213,20 @@ function BranchPill({ tone }: { tone: "high" | "low" | "na" }) {
 
 export function AppShell({ crumbs, title, meta, stats, searchHit, children }: AppShellProps) {
   const index = getIndex();
-  const { focus, setFocus, ticket, setTicket, hideAsserted, setHideAsserted, product, setProduct } =
-    useFocus();
+  const {
+    focus,
+    setFocus,
+    ticket,
+    setTicket,
+    hideAsserted,
+    setHideAsserted,
+    product,
+    setProduct,
+    tiers,
+    addTier,
+    removeTier,
+    selection,
+  } = useFocus();
   const [theme, setTheme] = useState<Theme>(() => loadTheme());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -327,7 +268,6 @@ export function AppShell({ crumbs, title, meta, stats, searchHit, children }: Ap
   }
 
   const tierOrder = index?.tier_order ?? [];
-  const tierLabels = index?.tier_labels ?? {};
   const tierColors = index?.tier_colors ?? {};
   // Partial, unlike IndexPayload's own (closed, always-populated) field: with
   // no index loaded there is no palette, and colors are never hard-coded
@@ -338,7 +278,7 @@ export function AppShell({ crumbs, title, meta, stats, searchHit, children }: Ap
   // Contexts for the chip's tier dot + the ⋮ menu's "Focus context"
   // switcher — derived here (not read off `focus`, which is only ever a
   // label string) via the same `groupContexts` every other page uses.
-  const contexts = index ? groupContexts(index) : [];
+  const contexts = index ? groupContexts(index, selection) : [];
   const focusedContext = contexts.find((ctx) => ctx.label === focus) ?? null;
   // The ticket pin switcher lives in its own app-bar search box
   // (TicketSearch) rather than the ⋮ menu — an empty `tickets.json` (no
@@ -358,6 +298,10 @@ export function AppShell({ crumbs, title, meta, stats, searchHit, children }: Ap
   // pin and the section stays absent rather than offering "All products"
   // alone.
   const products = index?.products ?? [];
+  // Tier-pin spec, "The UI": a selection needs at least two tiers to choose
+  // between, so a single-tier report gets neither the picker nor the key
+  // row explaining dimmed columns ("no data, no control").
+  const tiersPinnable = tierOrder.length > 1;
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -442,16 +386,48 @@ export function AppShell({ crumbs, title, meta, stats, searchHit, children }: Ap
             </span>
           )}
           {focus !== null && (
-            <FocusChip
+            <PinChip
+              testId="focus-chip"
+              clearTestId="focus-clear"
+              clearLabel="Clear focus"
               label={focus}
-              {...(focusedContext && {
-                tierColor: tierColors[focusedContext.tier],
-              })}
+              dotColor={focusedContext ? tierColors[focusedContext.tier] : undefined}
               onClear={() => setFocus(null)}
             />
           )}
-          {ticket !== null && <TicketChip id={ticket} onClear={() => setTicket(null)} />}
-          {product !== null && <ProductChip name={product} onClear={() => setProduct(null)} />}
+          {ticket !== null && (
+            // A ticket spans every tier, so it has no tier colour: neutral dot.
+            <PinChip
+              testId="ticket-chip"
+              clearTestId="ticket-clear"
+              clearLabel="Clear ticket pin"
+              label={ticket}
+              mono
+              onClear={() => setTicket(null)}
+            />
+          )}
+          {product !== null && (
+            // A product spans every tier too: neutral dot.
+            <PinChip
+              testId="product-chip"
+              clearTestId="product-clear"
+              clearLabel="Clear product pin"
+              label={product}
+              mono
+              onClear={() => setProduct(null)}
+            />
+          )}
+          {tiers.map((name) => (
+            <PinChip
+              key={name}
+              testId="tier-pin-chip"
+              clearTestId={`tier-pin-clear-${name}`}
+              clearLabel={`Remove tier ${tierLabel(index, name)}`}
+              label={tierLabel(index, name)}
+              dotColor={tierColors[name]}
+              onClear={() => removeTier(name)}
+            />
+          ))}
           <ButtonUtility
             aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             tooltip={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
@@ -464,6 +440,9 @@ export function AppShell({ crumbs, title, meta, stats, searchHit, children }: Ap
           <SearchTrigger onOpen={() => setPaletteOpen(true)} />
           {tickets.length > 0 && (
             <TicketSearch tickets={tickets} ticket={ticket} onPin={setTicket} />
+          )}
+          {index && tiersPinnable && (
+            <TierPicker index={index} tiers={tiers} onAdd={addTier} onRemove={removeTier} />
           )}
           <Dropdown.Root>
             <ButtonUtility
@@ -503,6 +482,8 @@ export function AppShell({ crumbs, title, meta, stats, searchHit, children }: Ap
                       label={ctx.label}
                       testId={`menu-focus-${ctx.label}`}
                       onAction={() => setFocus(ctx.label)}
+                      disabled={ctx.emptiedBySelection}
+                      reason={NO_SELECTED_TIER_HIT_CONTEXT}
                     />
                   ))}
                 </Dropdown.Section>
@@ -524,6 +505,10 @@ export function AppShell({ crumbs, title, meta, stats, searchHit, children }: Ap
                         label={name}
                         testId={`product-menu-${name}`}
                         onAction={() => setProduct(name)}
+                        disabled={
+                          index !== null && productEmptiedBySelection(index, name, selection)
+                        }
+                        reason={NO_SELECTED_TIER_HIT_PRODUCT}
                       />
                     ))}
                   </Dropdown.Section>
@@ -573,9 +558,25 @@ export function AppShell({ crumbs, title, meta, stats, searchHit, children }: Ap
                     </Dropdown.SectionHeader>
                     {tierOrder.map((tier) => (
                       <KeyRow key={tier} id={`key-tier-${tier}`} color={tierColors[tier]}>
-                        {tierLabels[tier] ?? tier}
+                        {tierLabel(index, tier)}
                       </KeyRow>
                     ))}
+                    {tiersPinnable && (
+                      // A dimmed column: the tier pin leaves it out. Same class
+                      // and wording the dimmed columns themselves carry; the
+                      // sample is a number, since a dimmed cell keeps its real
+                      // count ("—" is reserved for a figure that cannot be computed).
+                      <KeyRow id="key-tier-excluded">
+                        <span
+                          data-testid="key-dimmed-sample"
+                          title={EXCLUDED_TIER_TITLE}
+                          className={cx("tabular-nums", EXCLUDED_TIER_CLASS)}
+                        >
+                          12
+                        </span>{" "}
+                        {EXCLUDED_TIER_TITLE}
+                      </KeyRow>
+                    )}
                   </Dropdown.Section>
                 )}
                 <Dropdown.Section>

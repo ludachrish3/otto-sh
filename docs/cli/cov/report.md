@@ -399,6 +399,54 @@ configure.
   ticket, and the line under the tree counts what was
   hidden](../../_static/generated/coverage-ticket-context.png)
 
+- (coverage-tier-pin)=
+  **Tier pin** — narrow every number to the tiers you choose. A report that
+  holds manual or unit captures beside system ones counts them all by
+  default; to see coverage from system tests only, open the **Tiers** picker
+  in the app bar and choose **System**. The picker
+  lists the report's own tiers, custom tiers included, and is absent when the
+  report has a single tier.
+
+  Build the selection one tier at a time: each tier you choose adds one
+  removable chip, and a tier you leave out is excluded. Coverage then counts
+  only the lines and branches that a selected tier hit. Removing the last
+  chip, or selecting every tier, clears the pin (the second case toasts
+  `All tiers selected: tier pin cleared`). The selection rides in the link as
+  a repeated `tiers=<name>` parameter in tier order, for example
+  `?tiers=system&tiers=unit`, and persists per report in `localStorage` like
+  the other pins. A name the report does not carry is dropped; if none
+  remain, there is no pin.
+
+  Every figure stays exact. The stats card's summary row reads **Selected
+  tiers** instead of **All tiers**, and the scope line under the title names
+  the selection (`… · tiers: System, Unit`). A tier you left out still shows
+  its own count in the tree, but its column is dimmed and titled "excluded by
+  tier pin: not counted in Line %" (on the file page, a branch pill names
+  such a tier "…not counted in Branch %"); the coverage key from the **⋮**
+  menu explains the dimming. In the **⋮** menu a
+  context or product that none of the selected tiers hit is disabled with
+  "No selected tier hit this context" (or "product"), and so are the runs
+  page's **Focus this context** button and product chips. On the runs page
+  the chips that filter the listed contexts are labelled **Captured in:**
+  with an **Any tier** choice; they are independent of the pin, which decides
+  what each listed context's numbers count.
+
+  ![The directory page pinned to System alone: the app bar's tier pin chip,
+  the stats card's Selected tiers row, and the tree's Unit, Manual and Bench
+  columns dimmed, each still showing its own
+  count](../../_static/generated/coverage-tier-pin.png)
+
+  The tier pin composes with the context, product and hide-asserted pins.
+  The pairs that already decline with "—" (a ticket with a context, with a
+  product, or with both, in the tree and the stats card) stay declined, with
+  or without a tier pin; the file page stays exact for them. Two things do
+  not follow the pin. The file page's meta line (`N lines · M covered`) is
+  always the file's overall coverage, as under every other pin. The search
+  palette's uncovered states count every tier, and the palette says so while
+  a tier pin is active. The tickets page follows the pin and **Hide asserted
+  coverage** with exact figures: see {ref}`how asserted coverage is shown
+  <coverage-asserted-shown>`.
+
 `store.json` is written alongside the report with the same data —
 validity states, colors, runs, tickets, each file's excluded lines, and
 its functions with per-tier hits included — as the explicit data contract

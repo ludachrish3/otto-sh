@@ -337,11 +337,8 @@ describe("SearchPalette", () => {
         {
           path: "product/utils.c",
           owned: 1,
-          covered: 0,
-          missing: [[2, 2]],
-          per_tier: {},
-          asserted: {},
-          asserted_only: 0,
+          tier_sets: {},
+          owned_by_signature: { "": [[2, 2]], "0": [[1, 1]] },
         },
       ],
     };
@@ -356,6 +353,7 @@ describe("SearchPalette", () => {
           uncovered: 1,
           per_tier: {},
           asserted: {},
+          tier_sets: {},
           chunk: "PROJ-9",
         },
       ],
@@ -378,11 +376,8 @@ describe("SearchPalette", () => {
         {
           path: "product/utils.c",
           owned: 1,
-          covered: 0,
-          missing: [[2, 2]],
-          per_tier: {},
-          asserted: {},
-          asserted_only: 0,
+          tier_sets: {},
+          owned_by_signature: { "": [[2, 2]], "0": [[1, 1]] },
         },
       ],
     };
@@ -397,6 +392,7 @@ describe("SearchPalette", () => {
           uncovered: 1,
           per_tier: {},
           asserted: {},
+          tier_sets: {},
           chunk: "PROJ-9",
         },
       ],
@@ -471,5 +467,29 @@ describe("SearchPalette", () => {
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(input.value).toBe("ch");
+  });
+});
+
+// Spec, non-goals: the palette's line states count every tier, so while a
+// tier pin narrows the pages it says so in one line rather than silently
+// disagreeing with them.
+describe("tier pin note", () => {
+  afterEach(() => {
+    window.location.hash = "";
+  });
+
+  it("shows the note while a tier pin is active", async () => {
+    window.location.hash = "#/coverage?tiers=unit";
+    renderPalette();
+    expect((await screen.findByTestId("search-tier-note")).textContent).toBe(
+      "Uncovered states count every tier.",
+    );
+  });
+
+  it("shows no note without a tier pin", async () => {
+    window.location.hash = "#/coverage";
+    renderPalette();
+    await field();
+    expect(screen.queryByTestId("search-tier-note")).toBeNull();
   });
 });

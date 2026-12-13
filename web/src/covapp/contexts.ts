@@ -14,10 +14,18 @@
 // callers list `ctx.runs`, never read one run as the context's.
 //
 // Line counts are never computed here. A context's total and per-file
-// counts are the tree's `Stats.ctx_lines` rollup (spa_data.py's
-// `_file_stats`, the one place that decides "lines this label hit"), which
-// counts a line once however many of the label's captures hit it. Summing
-// per-run `run_contrib` counts would credit such a line once per capture.
+// counts are read off the tree's `Stats.ctx_tier_sets` rollup (spa_data.py's
+// `_file_stats`, the one place that decides "lines this label hit") through
+// the tier pin's predicate (`selectedHits`), which counts a line once however
+// many of the label's captures hit it. Summing per-run `run_contrib` counts
+// would credit such a line once per capture.
+//
+// The tier pin narrows a scope here, in ONE place (`resolveScope`): its
+// member runs are cut to the selected tiers. Two kinds of empty stay apart:
+// a context and product that do not match are no scope at all (`undefined`),
+// decided before any narrowing; a scope the selection empties is a live
+// scope (`emptiedBySelection`) that reads 0 everywhere.
+import { EVERY_TIER, isTierSelected, selectedHits, type TierSelection } from "./tiers";
 import type { DirNode, IndexPayload, RunJson, Stats } from "./types";
 
 /** What the numerator is narrowed to: a context (run label), a product, or
@@ -32,10 +40,18 @@ export interface FocusScope {
    * captures in several tiers) — callers must treat `""` as "no tier
    * dot/column", never look it up in `tier_colors`. */
   tier: string;
-  /** Member runs — the file-page numerator (`lineHasMemberHit`). */
+  /** Member runs whose tier the selection keeps — the file-page numerator
+   * (`lineHasMemberHit`). Empty only when `emptiedBySelection`. */
   runs: RunJson[];
+  /** Every member run BEFORE the tier narrowing: the file page's hit cells
+   * show an unselected tier's real member-run hits, dimmed. Equal to `runs`
+   * when the selection cut nothing. */
+  memberRuns: RunJson[];
   ctxLabel: string | null;
   product: string | null;
+  /** The tier selection left this scope no member run: it is still the
+   * pinned scope (never "no scope") and reads 0 everywhere. */
+  emptiedBySelection: boolean;
 }
 
 export interface Context {
@@ -46,27 +62,41 @@ export interface Context {
   /** The one tier when `tiers` has exactly one, else `""` — the
    * `FocusScope` "spans tiers" value. */
   tier: string;
+  /** EVERY member run, whatever the selection: the runs page lists them all.
+   * `resolveScope` returns the `Context` itself as a scope only when the
+   * selection keeps every one of them. */
   runs: RunJson[];
+  /** The same array as `runs`: a context's members are never narrowed, so
+   * the `FocusScope` half of a `Context` needs no conversion. */
+  memberRuns: RunJson[];
   /** Always the context's own `label` — the `FocusScope` half of a
    * `Context`, so a ctx-only scope needs no conversion. */
   ctxLabel: string;
   /** Always `null`: a context is a run LABEL grouping, never a product
    * one (`resolveScope` builds the composed scope instead). */
   product: null;
-  /** `[hostDisplay, lines]` — one entry PER MEMBER RUN, each that run's own
-   * `run_contrib` count, even when two runs report the same host display
-   * (e.g. the same product captured in two tiers). Never deduplicated. */
-  hosts: [string, number][];
-  /** Distinct lines any member hit: the tree root's `ctx_lines[label]`. */
+  /** `[hostDisplay, lines, excluded]` — one entry PER MEMBER RUN, each that
+   * run's own `run_contrib` count, even when two runs report the same host
+   * display (e.g. the same product captured in two tiers). Never
+   * deduplicated. `excluded` is true when the selection leaves that run's
+   * tier out (its count is still the real one). */
+  hosts: [string, number, boolean][];
+  /** Distinct lines a member hit, counted under the selection: the tree
+   * root's `ctx_tier_sets[label]` through `selectedHits`. */
   lines: number;
   /** Revoked CREDITS, summed over member runs (a credit is one run's hit on
    * one line, so two runs' revoked credits on one line are two). */
   revoked: number;
-  /** `[displayPath, count]` from each file node's `ctx_lines[label]`,
-   * sorted desc by count then asc by path (ties broken deterministically). */
+  /** `[displayPath, count]` from each file node's `ctx_tier_sets[label]`
+   * under the selection (files counting 0 are left out), sorted desc by
+   * count then asc by path (ties broken deterministically). */
   files: [string, number][];
+  /** From the UNFILTERED line count, so the tier pin never turns a context
+   * stale. */
   status: "ok" | "aging" | "stale";
   remapped: boolean;
+  /** The selection keeps none of this context's member runs (`lines` is 0). */
+  emptiedBySelection: boolean;
 }
 
 /** Host pill text. A run captured under `cov/<host>/<product>/` names its
@@ -80,14 +110,15 @@ function hostDisplay(run: RunJson): string {
 }
 
 /** Each label's `[displayPath, count]` list, read off every file node's
- * `stats.ctx_lines` in one walk of the tree. Desc by count; ties broken asc
- * by path so output is deterministic. */
-function filesByLabel(tree: DirNode): Map<string, [string, number][]> {
+ * `stats.ctx_tier_sets` under `selection` in one walk of the tree. Desc by
+ * count; ties broken asc by path so output is deterministic. */
+function filesByLabel(tree: DirNode, selection: TierSelection): Map<string, [string, number][]> {
   const out = new Map<string, [string, number][]>();
   const walk = (node: DirNode) => {
     for (const child of node.dirs) walk(child);
     for (const file of node.files) {
-      for (const [label, count] of Object.entries(file.stats.ctx_lines)) {
+      for (const [label, sets] of Object.entries(file.stats.ctx_tier_sets)) {
+        const count = selectedHits(sets, selection);
         if (count <= 0) continue;
         const list = out.get(label) ?? [];
         list.push([file.path, count]);
@@ -115,50 +146,88 @@ function tiersOf(runs: RunJson[], tierOrder: string[]): string[] {
   ];
 }
 
+/** Whether `selection` keeps `run`'s tier: the one per-run decision. A run
+ * whose tier is missing from `tierOrder` is kept only under no pin. */
+function runSelected(
+  run: RunJson,
+  tierOrder: readonly string[],
+  selection: TierSelection,
+): boolean {
+  return isTierSelected(selection, tierOrder.indexOf(run.tier));
+}
+
+/** The runs whose tier `selection` keeps (`runs` itself under no pin). */
+function selectedRuns(
+  runs: RunJson[],
+  tierOrder: readonly string[],
+  selection: TierSelection,
+): RunJson[] {
+  if (selection.indices === null) return runs;
+  return runs.filter((run) => runSelected(run, tierOrder, selection));
+}
+
+/** `runs` grouped by `label`, in order of first appearance (both the map's
+ * key order and each label's own member order): the one decision of which
+ * contexts exist. */
+function membersByLabel(runs: RunJson[]): Map<string, RunJson[]> {
+  const members = new Map<string, RunJson[]>();
+  for (const run of runs) {
+    const list = members.get(run.label);
+    if (list) list.push(run);
+    else members.set(run.label, [run]);
+  }
+  return members;
+}
+
+/** Every context label the report carries, whatever a selection would empty:
+ * the selection-free answer to "does this label exist" (the `?ctx=` pin's
+ * validation). Same grouping as `groupContexts`. */
+export function contextLabels(index: IndexPayload): Set<string> {
+  return new Set(membersByLabel(index.runs).keys());
+}
+
 /** Groups `payload.runs` by `label`, insertion order of first appearance
  * (both for the returned `Context[]` order and each context's own `runs`
  * member order). Line totals and per-file counts come from the tree's
- * `ctx_lines` rollup; the per-host rows and revoked credits from
+ * `ctx_tier_sets` rollup under `selection`; the status from the same rollup
+ * UNFILTERED; the per-host rows and revoked credits from
  * `payload.run_contrib[String(run.id)]`, defensively defaulted (`?? 0`) — a
  * run with no matching entry (the data contract doesn't guarantee one)
  * contributes zero rather than throwing. */
-export function groupContexts(payload: IndexPayload): Context[] {
-  const order: string[] = [];
-  const members = new Map<string, RunJson[]>();
-  for (const run of payload.runs) {
-    if (!members.has(run.label)) {
-      order.push(run.label);
-      members.set(run.label, []);
-    }
-    members.get(run.label)?.push(run);
-  }
-  const files = filesByLabel(payload.tree);
+export function groupContexts(payload: IndexPayload, selection: TierSelection): Context[] {
+  const files = filesByLabel(payload.tree, selection);
+  const rootSets = payload.tree.stats.ctx_tier_sets;
 
-  return order.map((label) => {
-    const runs = members.get(label) ?? [];
-    const hosts: [string, number][] = [];
+  return [...membersByLabel(payload.runs)].map(([label, runs]) => {
+    const hosts: [string, number, boolean][] = [];
     let revoked = 0;
     let anyAging = false;
     let anyRemapped = false;
 
     for (const run of runs) {
       const contrib = payload.run_contrib[String(run.id)];
-      hosts.push([hostDisplay(run), contrib?.lines ?? 0]);
+      hosts.push([
+        hostDisplay(run),
+        contrib?.lines ?? 0,
+        !runSelected(run, payload.tier_order, selection),
+      ]);
       revoked += contrib?.revoked ?? 0;
       if (run.aging) anyAging = true;
       if (run.dirty_remap) anyRemapped = true;
     }
-    const lines = payload.tree.stats.ctx_lines[label] ?? 0;
+    const lines = selectedHits(rootSets[label], selection);
+    const unfiltered = selectedHits(rootSets[label], EVERY_TIER);
     const tiers = tiersOf(runs, payload.tier_order);
 
     const status: Context["status"] =
-      lines === 0 && revoked > 0 ? "stale" : anyAging ? "aging" : "ok";
+      unfiltered === 0 && revoked > 0 ? "stale" : anyAging ? "aging" : "ok";
 
     return {
       label,
       tiers,
       tier: tiers.length === 1 ? (tiers[0] ?? "") : "",
       runs,
+      memberRuns: runs,
       ctxLabel: label,
       product: null,
       hosts,
@@ -167,69 +236,120 @@ export function groupContexts(payload: IndexPayload): Context[] {
       files: files.get(label) ?? [],
       status,
       remapped: anyRemapped,
+      emptiedBySelection: selectedRuns(runs, payload.tier_order, selection).length === 0,
     };
   });
 }
 
 /** Resolves the two independent pins into the ONE scope every page's
- * numerator narrows to (per-product spec §10). Four cases:
+ * numerator narrows to (per-product spec §10), under the tier `selection`.
+ * Four cases:
  *   - neither pinned -> `undefined` (no narrowing at all);
- *   - ctx only -> that `Context` itself (a `Context` IS a `FocusScope`);
+ *   - ctx only -> that `Context` itself (a `Context` IS a `FocusScope`) when
+ *     the selection keeps all its runs;
  *   - product only -> every run of that product, across contexts AND tiers
  *     (hence `tier: ""`);
  *   - both -> the INTERSECTION, i.e. the context's own runs of that product.
  * `undefined` for an unresolvable focus label (same defensive re-resolution
  * every page already did inline) and for an intersection that is empty — a
- * scope with no member runs would credit nothing anywhere, so callers treat
- * it as "no scope" rather than "everything at zero".
+ * context and product that do not match are no scope at all, so callers
+ * treat it as "no scope" rather than "everything at zero".
  *
- * A product NOT in `index.products` is ignored (falls back to the ctx
- * scope): `FocusProvider`/`resolveProduct` already validates `?product=`
+ * Then, and only then, the tier narrowing: the member runs are cut to those
+ * whose tier `selection` keeps. A scope that narrowing empties is RETURNED,
+ * `runs: []` and `emptiedBySelection: true` — the pins still stand, and it
+ * reads 0 everywhere (`rowCounts` over `scopeTreeSets`), never "no scope". The narrowed scope
+ * keeps its label and `tier`, and carries the members before the cut as
+ * `memberRuns`.
+ *
+ * A product NOT in `index.products` is ignored (falls back to the ctx scope):
+ * `FocusProvider` (`PRODUCT_PIN.resolve`) already validates `?product=`
  * against that same list, so this is the defensive half. A run with
  * `product: ""` (a `--tier` tracefile run) matches no product pin — `""` is
  * never a member of `index.products`, which carries non-empty names only.
  *
- * Optional `contexts`: a caller that already holds `groupContexts(index)`
- * (RunsPage renders off that same list) passes it so the grouping runs ONCE
- * per render instead of twice. It must be `groupContexts` of this same
- * `index` — it is used only to look the focus label up. Omitted, the
- * grouping is computed here, and only when a focus is actually pinned. */
+ * Optional `contexts`: a caller that already holds
+ * `groupContexts(index, selection)` (RunsPage renders off that same list)
+ * passes it so the grouping runs ONCE per render instead of twice. It must
+ * be `groupContexts` of this same `index` and `selection` — it is used only
+ * to look the focus label up. Omitted, the grouping is computed here, and
+ * only when a focus is actually pinned. */
 export function resolveScope(
   index: IndexPayload,
   focus: string | null,
   product: string | null,
+  selection: TierSelection,
   contexts?: Context[],
 ): FocusScope | undefined {
   const ctx =
-    focus === null ? undefined : (contexts ?? groupContexts(index)).find((c) => c.label === focus);
+    focus === null
+      ? undefined
+      : (contexts ?? groupContexts(index, selection)).find((c) => c.label === focus);
   if (focus !== null && ctx === undefined) return undefined;
-  if (product === null) return ctx;
-  if (!index.products.includes(product)) return ctx;
-  const pool = ctx ? ctx.runs : index.runs;
-  const runs = pool.filter((r) => r.product === product);
-  if (runs.length === 0) return undefined;
+  let scope: FocusScope;
+  if (product === null || !index.products.includes(product)) {
+    if (ctx === undefined) return undefined;
+    scope = ctx;
+  } else {
+    const runs = (ctx ? ctx.runs : index.runs).filter((r) => r.product === product);
+    if (runs.length === 0) return undefined;
+    scope = {
+      label: ctx ? `${ctx.label} · ${product}` : product,
+      tier: ctx ? ctx.tier : "",
+      runs,
+      memberRuns: runs,
+      ctxLabel: ctx ? ctx.label : null,
+      product,
+      emptiedBySelection: false,
+    };
+  }
+  const runs = selectedRuns(scope.runs, index.tier_order, selection);
+  if (runs.length === scope.runs.length) return scope;
   return {
-    label: ctx ? `${ctx.label} · ${product}` : product,
-    tier: ctx ? ctx.tier : "",
+    label: scope.label,
+    tier: scope.tier,
     runs,
-    ctxLabel: ctx ? ctx.label : null,
-    product,
+    memberRuns: scope.memberRuns,
+    ctxLabel: scope.ctxLabel,
+    product: scope.product,
+    emptiedBySelection: runs.length === 0,
   };
 }
 
-/** Hit lines credited to `scope` within whatever tree node `stats` came
- * from — the tree-level numerator behind every scoped row/cell. Reads the
- * one rollup map that matches the scope's shape: the (ctx, product) pair
- * count when both are pinned, `product_lines` for a bare product,
- * `ctx_lines` otherwise. Never multiplies or intersects two maps: the
- * emitter already carries the pair breakdown precisely because the
- * intersection cannot be derived from the two one-dimensional maps. */
-export function scopeTreeLines(stats: Stats, scope: FocusScope): number {
-  if (scope.ctxLabel !== null && scope.product !== null) {
-    return stats.ctx_product_lines[scope.ctxLabel]?.[scope.product] ?? 0;
+/** Why a picker shows a context the tier selection empties as disabled
+ * (`Context.emptiedBySelection`): the ⋮ menu row and the runs page's "Focus
+ * this context" button. */
+export const NO_SELECTED_TIER_HIT_CONTEXT = "No selected tier hit this context";
+/** The same reason for a product (`productEmptiedBySelection`). */
+export const NO_SELECTED_TIER_HIT_PRODUCT = "No selected tier hit this product";
+
+/** Whether pinning `product` under `selection` would leave it no member run:
+ * the pickers show such a product disabled. `resolveScope`'s own answer for
+ * the bare product, so the two can never disagree. */
+export function productEmptiedBySelection(
+  index: IndexPayload,
+  product: string,
+  selection: TierSelection,
+): boolean {
+  return resolveScope(index, null, product, selection)?.emptiedBySelection === true;
+}
+
+/** The signature map of the lines credited to `scope` within whatever tree
+ * node `stats` came from, whatever the selection: `product_tier_sets` for a
+ * bare product, `ctx_tier_sets` for a bare context. A context with a product
+ * reads the label's `ctx_product_tier_sets` entry when the node has one (a
+ * label whose runs carry more than one product: a free-form `--tier` name
+ * can share a `<host>/<product>` label), and the label's own `ctx_tier_sets`
+ * otherwise: such a label carries one product, which `resolveScope` has
+ * already proved is the pinned one (a mismatch is no scope at all). */
+export function scopeTreeSets(stats: Stats, scope: FocusScope): Record<string, number> | undefined {
+  const { ctxLabel, product } = scope;
+  if (ctxLabel === null) {
+    return product !== null ? stats.product_tier_sets[product] : stats.ctx_tier_sets[scope.label];
   }
-  if (scope.product !== null) return stats.product_lines[scope.product] ?? 0;
-  return stats.ctx_lines[scope.label] ?? 0;
+  if (product === null) return stats.ctx_tier_sets[ctxLabel];
+  const perProduct = stats.ctx_product_tier_sets[ctxLabel];
+  return perProduct !== undefined ? perProduct[product] : stats.ctx_tier_sets[ctxLabel];
 }
 
 /** Lowercase, space-joined haystack for the free-text search filter — label,

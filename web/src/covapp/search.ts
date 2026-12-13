@@ -3,7 +3,8 @@
 // `?q=` matches. Plain `RegExp` on purpose — the report's CSP forbids WASM
 // and the covapp bundle has no room for a search library; a 1 MB C tree is a
 // single synchronous pass well under a frame.
-import type { FileChunk, FunctionEntry, SearchFile } from "./types";
+import { EVERY_TIER, lineCovered } from "./tiers";
+import type { FileChunk, FunctionEntry, IndexPayload, SearchFile } from "./types";
 
 /** One char per source line in `SearchFile.states`; mirrors
  * `SEARCH_STATE_CHARS` in spa_data.py (pinned by the covapp contract). */
@@ -152,8 +153,10 @@ export function searchFunctions(
 }
 
 /** FilePage's stand-in for `SearchFile.states` when only the file chunk is
- * loaded — the same rule `line_states` applies in spa_data.py. */
-export function statesFromChunk(chunk: FileChunk): string {
+ * loaded — the same rule `line_states` applies in spa_data.py. Stale and
+ * aging win over covered; covered is `lineCovered` over every tier (the
+ * palette's states stay all-tier under any pin). */
+export function statesFromChunk(chunk: FileChunk, index: IndexPayload): string {
   const excluded = new Set(chunk.excluded);
   const lineCount = chunk.source.split("\n").length;
   let out = "";
@@ -166,7 +169,7 @@ export function statesFromChunk(chunk: FileChunk): string {
     if (line === undefined) out += "-";
     else if (line.state === "stale") out += "s";
     else if (line.state === "aging") out += "a";
-    else if (Object.values(line.hits).some((n) => n > 0)) out += "c";
+    else if (lineCovered(line, index, EVERY_TIER)) out += "c";
     else out += "u";
   }
   return out;

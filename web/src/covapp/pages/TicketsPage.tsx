@@ -24,19 +24,29 @@
 // caption under the table says so explicitly rather than leaving it
 // implied.
 import { Bookmark, ChevronRight } from "@untitledui/icons";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Input } from "@/components/base/input/input";
 import { SearchIcon } from "@/ui/icons";
 import { cx } from "@/utils/cx";
 
 import { AppShell } from "../chrome/AppShell";
+import { HitCell } from "../chrome/HitCell";
 import { PctCell } from "../chrome/PctCell";
 import type { TierStatRow } from "../chrome/StatsCard";
 import { loadTicketChunk, StampMismatchError } from "../data";
 import { useFocus } from "../focus";
-import { encodePath, fmtCount, withHideAssertedSuffix } from "../format";
-import { pct } from "../stats";
+import {
+  cardCount,
+  encodePath,
+  fmtCount,
+  pctOf,
+  scopeLine,
+  summaryRowLabel,
+  tierFigureRows,
+} from "../format";
+import { type TicketFigures, ticketFigures, ticketMissingRanges } from "../tickets";
+import { type TierSelection, tierLabel, tierLabels } from "../tiers";
 import type { IndexPayload, TicketChunk, TicketSummary } from "../types";
 import { GuardScreen } from "./GuardScreen";
 
@@ -54,70 +64,58 @@ function buildRowGrid(tierOrder: string[]): string {
 }
 
 /** Aggregate StatsCard rows scoped to "all attributed lines" (design
- * §6.1) — reads the DEDUPED `index.tickets_totals`, sharing ONE
- * denominator (`tickets_totals.owned`) across every tier row, exactly the
- * shape `format.ts`'s `tierRows` uses for the tree-wide card elsewhere in
- * covapp. Branch/decision are always "no data" — `tickets_totals` carries
- * line counts only (no per-ticket branch data exists to dedupe).
- *
- * `hideAsserted` (default `false` — byte-identical when omitted):
- * subtracts `tickets_totals.asserted[tier]` (the DEDUPED per-tier
- * override-sourced count, mirroring `total_asserted` alongside
- * `total_per_tier` in `spa_data.py`) from each tier row's numerator — that
- * subtraction is honest because it's per-tier, same denominator, no
- * cross-tier double-counting risk.
- *
- * The "all tiers" row's `line` DECLINES to `null` ("no data", the same
- * `ticketTreeRow` precedent for a composed row with nothing honest to say)
- * instead of subtracting anything: `tickets_totals` carries no DEDUPED
- * "lines with NO real evidence in ANY tier" count — summing the per-tier
- * `asserted` values would double-count a line asserted in more than one
- * tier, which is the normal case here (§2: a commit can name several
- * tickets, and by the same token a line can be asserted in more than one
- * tier). Only the per-tier rows above are honest without that deduped
- * total; the StatsCard's scope line still says " · asserted hidden" (never
- * silent) so "no data" here isn't mistaken for "nothing changed". */
-function ticketStatsRows(index: IndexPayload, hideAsserted = false): TierStatRow[] {
-  const totals = index.tickets_totals;
-  const rows: TierStatRow[] = index.tier_order.map((tier) => ({
-    key: tier,
-    label: index.tier_labels[tier] ?? tier,
-    dotColor: index.tier_colors[tier],
-    line: [
-      (totals.per_tier[tier] ?? 0) - (hideAsserted ? (totals.asserted[tier] ?? 0) : 0),
-      totals.owned,
-    ],
-    branch: null,
-    decision: null,
-  }));
+ * §6.1): the DEDUPED `index.tickets_totals` read through `ticketFigures`
+ * under the tier selection, so the card shows the same figures a ticket row
+ * does — one denominator (`tickets_totals.owned`) across every tier row, the
+ * summary row the exact union of the selected tiers (hide-asserted
+ * included: `tier_sets` carries the starred signatures, so nothing
+ * declines). An unselected tier keeps its real count, dimmed. Branch and
+ * decision are always "no data": tickets carry line counts only. */
+function ticketStatsRows(index: IndexPayload, selection: TierSelection): TierStatRow[] {
+  const figures = ticketFigures(index.tickets_totals, index, selection);
+  const rows = tierFigureRows(index, { line: figures.line, branch: "na", tiers: figures.tiers });
   rows.push({
     key: "all",
-    label: "All tiers",
-    line: hideAsserted ? null : [totals.covered, totals.owned],
+    label: summaryRowLabel(selection),
+    line: cardCount(figures.line),
     branch: null,
     decision: null,
   });
   return rows;
 }
 
-/** Every column's sort value, including the per-tier ones (`tier:<tier>`,
- * spec §6.1: "All columns sortable") — reads `TicketSummary.per_tier`,
- * which (unlike `tickets_totals`) is intentionally NOT deduped; sorting by
- * a tier column ranks tickets by their OWN hit count for that tier. */
-function sortValue(ticket: TicketSummary, key: SortKey): number | string {
-  if (key === "id") return ticket.id;
-  if (key === "owned" || key === "covered" || key === "uncovered") return ticket[key];
-  // A ratio, not a count: a ticket owning 10 lines with 9 covered outranks
-  // one owning 100 with 20, which no count column orders the same way.
-  // `pct` is null for a zero denominator, which sorts as 0.
-  if (key === "line") return pct(ticket.covered, ticket.owned) ?? 0;
-  return ticket.per_tier[key.slice("tier:".length)] ?? 0;
+/** The ticket's Line %: `pctOf`, with a declined or zero-denominator figure as
+ * `null` (the cell's "no data", sorting as 0). A ticket's own line count is never
+ * declined; the fold only narrows the type. */
+function linePct(figures: TicketFigures): number | null {
+  const p = pctOf(figures.line);
+  return p === "na" ? null : p;
 }
 
-function sortTickets(tickets: TicketSummary[], key: SortKey, dir: "asc" | "desc"): TicketSummary[] {
+/** Every column's sort value, including the per-tier ones (`tier:<tier>`,
+ * spec §6.1: "All columns sortable") — read off the ticket's `ticketFigures`,
+ * the same ones its cells show (a tier the pin leaves out sorts by its real
+ * count). Unlike `tickets_totals`, a ticket's own counts are intentionally NOT
+ * deduped; sorting by a tier column ranks tickets by their OWN hit count. */
+function sortValue(ticket: TicketSummary, figures: TicketFigures, key: SortKey): number | string {
+  if (key === "id") return ticket.id;
+  if (key === "owned" || key === "covered" || key === "uncovered") return figures[key];
+  // A ratio, not a count: a ticket owning 10 lines with 9 covered outranks
+  // one owning 100 with 20, which no count column orders the same way.
+  if (key === "line") return linePct(figures) ?? 0;
+  const count = figures.tiers[key.slice("tier:".length)]?.line ?? "na";
+  return count === "na" ? 0 : count[0];
+}
+
+function sortTickets(
+  tickets: TicketSummary[],
+  figuresOf: (ticket: TicketSummary) => TicketFigures,
+  key: SortKey,
+  dir: "asc" | "desc",
+): TicketSummary[] {
   return [...tickets].sort((a, b) => {
-    const va = sortValue(a, key);
-    const vb = sortValue(b, key);
+    const va = sortValue(a, figuresOf(a), key);
+    const vb = sortValue(b, figuresOf(b), key);
     const cmp = typeof va === "string" ? va.localeCompare(vb as string) : va - (vb as number);
     return dir === "asc" ? cmp : -cmp;
   });
@@ -170,30 +168,12 @@ function TicketIdCell({ ticket }: { ticket: TicketSummary }) {
   );
 }
 
-/** One per-tier column's cell — mirrors `FilePage.tsx`'s `HitCell` glyph
- * convention (muted "·" for zero, a plain tabular-nums count otherwise),
- * recreated locally since `HitCell` isn't exported from that page. Each
- * tier gets its OWN column here (spec §6.1's mockup: "unit / system /
- * manual" as separate columns), not one blended cell — that's also what
- * makes per-tier sorting (`sortValue`, above) a well-defined single scalar
- * per column instead of an ambiguous multi-value one. */
-function TierHitCell({ value }: { value: number }) {
-  if (value === 0) {
-    return (
-      <span aria-hidden className="text-quaternary opacity-45 tabular-nums">
-        ·
-      </span>
-    );
-  }
-  return <span className="tabular-nums text-tertiary">{value}</span>;
-}
-
 type ChunkState =
   | { status: "loading" }
   | { status: "error"; reason: "stamp" | "other" }
   | { status: "ready"; chunk: TicketChunk };
 
-function TicketDetail({ state }: { state: ChunkState }) {
+function TicketDetail({ state, sel }: { state: ChunkState; sel: TierSelection }) {
   if (state.status === "loading") {
     return (
       <div
@@ -224,37 +204,40 @@ function TicketDetail({ state }: { state: ChunkState }) {
         Missing lines by file
       </h5>
       <div className="flex flex-col gap-1.5">
-        {chunk.files.map((file) => (
-          <div
-            key={file.path}
-            className="grid grid-cols-[minmax(160px,1fr)_2fr] items-start gap-2.5 text-xs"
-          >
-            <span className="truncate font-mono text-secondary">{file.path}</span>
-            {file.missing.length === 0 ? (
-              <span className="text-quaternary">fully covered</span>
-            ) : (
-              <div className="flex flex-wrap gap-1">
-                {file.missing.map((range) => (
-                  // Each range links into the code (spec §6.1/§12.1): the
-                  // file page's `?lines=A-B` (bare `?lines=A` for a single
-                  // line, same shape `fmtLineRange` already produces)
-                  // consumer scrolls to and highlights the span
-                  // (FilePage.tsx's `parseLinesRange`, as committed — read,
-                  // not edited, per this round's instructions).
-                  <a
-                    key={`${range[0]}-${range[1]}`}
-                    href={`#/coverage/${encodePath(file.path)}?lines=${fmtLineRange(range)}`}
-                    data-testid="missing-range-link"
-                    className="rounded border border-secondary bg-primary px-1.5 font-mono text-[10.5px]
+        {chunk.files.map((file) => {
+          const missing = ticketMissingRanges(file, sel);
+          return (
+            <div
+              key={file.path}
+              className="grid grid-cols-[minmax(160px,1fr)_2fr] items-start gap-2.5 text-xs"
+            >
+              <span className="truncate font-mono text-secondary">{file.path}</span>
+              {missing.length === 0 ? (
+                <span className="text-quaternary">fully covered</span>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {missing.map((range) => (
+                    // Each range links into the code (spec §6.1/§12.1): the
+                    // file page's `?lines=A-B` (bare `?lines=A` for a single
+                    // line, same shape `fmtLineRange` already produces)
+                    // consumer scrolls to and highlights the span
+                    // (FilePage.tsx's `parseLinesRange`, as committed — read,
+                    // not edited, per this round's instructions).
+                    <a
+                      key={`${range[0]}-${range[1]}`}
+                      href={`#/coverage/${encodePath(file.path)}?lines=${fmtLineRange(range)}`}
+                      data-testid="missing-range-link"
+                      className="rounded border border-secondary bg-primary px-1.5 font-mono text-[10.5px]
                       text-tertiary hover:border-fg-brand-primary_alt hover:text-brand-secondary"
-                  >
-                    {fmtLineRange(range)}
-                  </a>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
+                    >
+                      {fmtLineRange(range)}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -300,7 +283,8 @@ function TicketRow({
   onToggle,
   pinned,
   onPin,
-  hideAsserted = false,
+  figures,
+  selection,
 }: {
   ticket: TicketSummary;
   index: IndexPayload;
@@ -309,7 +293,8 @@ function TicketRow({
   onToggle: () => void;
   pinned: boolean;
   onPin: () => void;
-  hideAsserted?: boolean;
+  figures: TicketFigures;
+  selection: TierSelection;
 }) {
   return (
     <div>
@@ -334,46 +319,24 @@ function TicketRow({
         </button>
         <TicketIdCell ticket={ticket} />
         <span className="tabular-nums text-tertiary">{fmtCount(ticket.owned)}</span>
-        {/* Fix round (review I2): `covered`/`uncovered`/Line % decline to
-            "no data" under `hideAsserted`, the same `ticketTreeRow`
-            precedent `ticketStatsRows`' "all tiers" row above follows — no
-            per-ticket DEDUPED asserted-only count exists (only the
-            per-tier `ticket.asserted` breakdown below, which sums to a
-            double-count for a line asserted in more than one tier), so a
-            row that narrowed its per-tier cells but kept a raw `covered`
-            would contradict itself (e.g. "8 covered" beside "unit: 5").
-            Declining here, not guessing, keeps the row internally
-            consistent; the StatsCard's scope-line suffix (never silent)
-            still says the toggle is active. */}
-        {hideAsserted ? (
-          <>
-            <span data-testid="ticket-covered-na" className="text-quaternary">
-              —
-            </span>
-            <span data-testid="ticket-uncovered-na" className="text-quaternary">
-              —
-            </span>
-            <PctCell p={null} thresholds={index.thresholds} testId="ticket-line-pct" />
-          </>
-        ) : (
-          <>
-            <span className="tabular-nums text-tertiary">{fmtCount(ticket.covered)}</span>
-            <span className="font-semibold tabular-nums text-primary">
-              {fmtCount(ticket.uncovered)}
-            </span>
-            <PctCell
-              p={pct(ticket.covered, ticket.owned)}
-              thresholds={index.thresholds}
-              testId="ticket-line-pct"
+        <span className="tabular-nums text-tertiary">{fmtCount(figures.covered)}</span>
+        <span className="font-semibold tabular-nums text-primary">
+          {fmtCount(figures.uncovered)}
+        </span>
+        <PctCell p={linePct(figures)} thresholds={index.thresholds} testId="ticket-line-pct" />
+        {index.tier_order.map((tier) => {
+          const figure = figures.tiers[tier];
+          const count = figure?.line ?? "na";
+          return (
+            // Each tier gets its OWN column (spec §6.1's mockup), not one blended
+            // cell, which keeps per-tier sorting (`sortValue`) a single scalar.
+            <HitCell
+              key={tier}
+              value={count === "na" ? 0 : count[0]}
+              excluded={figure?.excluded === true}
             />
-          </>
-        )}
-        {index.tier_order.map((tier) => (
-          <TierHitCell
-            key={tier}
-            value={(ticket.per_tier[tier] ?? 0) - (hideAsserted ? (ticket.asserted[tier] ?? 0) : 0)}
-          />
-        ))}
+          );
+        })}
         <button
           type="button"
           data-testid={`ticket-pin-${ticket.id}`}
@@ -389,7 +352,7 @@ function TicketRow({
           <Bookmark aria-hidden className="size-3.5" />
         </button>
       </div>
-      {expanded && <TicketDetail state={chunkState ?? { status: "loading" }} />}
+      {expanded && <TicketDetail state={chunkState ?? { status: "loading" }} sel={selection} />}
     </div>
   );
 }
@@ -402,7 +365,7 @@ export function TicketsPage({ index }: TicketsPageProps) {
   // Pinning from a row is the same denominator filter the app-bar search
   // sets, so it goes through the SAME focus state — never a second source of
   // truth for "which ticket is pinned".
-  const { ticket: pinnedTicket, setTicket, hideAsserted } = useFocus();
+  const { ticket: pinnedTicket, setTicket, hideAsserted, selection, tiers } = useFocus();
   const [query, setQuery] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("uncovered");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
@@ -457,8 +420,16 @@ export function TicketsPage({ index }: TicketsPageProps) {
   }
 
   const q = query.trim().toLowerCase();
+  // One figures call per ticket, read by the row's cells AND the sort. `tickets` is the
+  // only list that is filtered, sorted and rendered, so every lookup hits.
+  const figuresById = useMemo(
+    () => new Map(tickets.map((t) => [t.id, ticketFigures(t, index, selection)])),
+    [tickets, index, selection],
+  );
+  const figuresOf = (t: TicketSummary): TicketFigures => figuresById.get(t.id) as TicketFigures;
   const visible = sortTickets(
     tickets.filter((t) => q === "" || t.id.toLowerCase().includes(q)),
+    figuresOf,
     sortKey,
     sortDir,
   );
@@ -488,9 +459,12 @@ export function TicketsPage({ index }: TicketsPageProps) {
       stats={
         tickets.length > 0
           ? {
-              scope: withHideAssertedSuffix("all attributed lines", hideAsserted),
+              scope: scopeLine("all attributed lines", {
+                hideAsserted,
+                tierLabels: tierLabels(index, tiers),
+              }),
               title: "Coverage — attributed to a ticket",
-              rows: ticketStatsRows(index, hideAsserted),
+              rows: ticketStatsRows(index, selection),
               thresholds: index.thresholds,
             }
           : null
@@ -560,7 +534,7 @@ export function TicketsPage({ index }: TicketsPageProps) {
                 return (
                   <SortHeader
                     key={tier}
-                    label={index.tier_labels[tier] ?? tier}
+                    label={tierLabel(index, tier)}
                     active={sortKey === tierKey}
                     dir={sortDir}
                     onClick={() => onSort(tierKey)}
@@ -579,7 +553,8 @@ export function TicketsPage({ index }: TicketsPageProps) {
                 onToggle={() => onToggle(ticket.id)}
                 pinned={pinnedTicket === ticket.id}
                 onPin={() => setTicket(pinnedTicket === ticket.id ? null : ticket.id)}
-                hideAsserted={hideAsserted}
+                figures={figuresOf(ticket)}
+                selection={selection}
               />
             ))}
           </div>

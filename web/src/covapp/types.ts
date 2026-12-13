@@ -7,7 +7,7 @@
 /** `IndexPayload["format"]` / `FileChunk["stamp"]`-adjacent format marker.
  * Mirrors `OTTO_COV_DATA_FORMAT` in spa_data.py — bump both together or
  * never (Global Constraints). */
-export const EXPECTED_DATA_FORMAT = 3;
+export const EXPECTED_DATA_FORMAT = 4;
 
 export interface Thresholds {
   high: number;
@@ -71,6 +71,11 @@ export interface StatBucket {
   total: number;
   hit: number;
   per_tier: Record<string, number>;
+  /** Per tier-signature count of the hit lines (branches, for `Stats.branches`):
+   * `{"0+1": n}` — `tier_order` indices ascending, `+`-joined, an asserted tier
+   * suffixed `*` (lines only). The signatures partition the hit lines, so the
+   * values sum to `hit`. */
+  tier_sets: Record<string, number>;
 }
 
 /** `Stats["lines"]` — a `StatBucket` plus manual-override provenance
@@ -101,8 +106,16 @@ export interface Stats {
   ctx_lines: Record<string, number>;
   /** Hit-line counts per product, within this node — powers the product filter. */
   product_lines: Record<string, number>;
-  /** Hit-line counts per (run label, product) pair — the ctx ∧ product composition. */
-  ctx_product_lines: Record<string, Record<string, number>>;
+  /** Per run label: tier-signature counts built from THAT label's runs' hits only. */
+  ctx_tier_sets: Record<string, Record<string, number>>;
+  /** Per product: tier-signature counts built from that product's runs' hits only. */
+  product_tier_sets: Record<string, Record<string, number>>;
+  /** Per run label whose runs carry more than one product (a free-form `--tier` name
+   * can share a `<host>/<product>` label), per product: the signature counts of that
+   * (label, product) pair's runs alone. Present (possibly empty) wherever such a label
+   * hit a line; absent for every other label, whose `ctx_tier_sets` map IS the pair's.
+   * Read by `scopeTreeSets` alone. */
+  ctx_product_tier_sets: Record<string, Record<string, Record<string, number>>>;
 }
 
 export interface FileNode {
@@ -175,6 +188,8 @@ export interface TicketSummary {
   /** Per-tier count of this ticket's lines whose hits in that tier are
    * override-sourced (format 2). */
   asserted: Record<string, number>;
+  /** The ticket's covered lines as signature counts (see `Stats.lines.tier_sets`). */
+  tier_sets: Record<string, number>;
   /** Chunk id — key into `cov_data/tickets/<chunk>.js`. */
   chunk: string;
 }
@@ -188,6 +203,8 @@ export interface TicketTotals {
   per_tier: Record<string, number>;
   /** DEDUPED per-tier count of asserted lines, mirroring `per_tier` (format 2). */
   asserted: Record<string, number>;
+  /** DEDUPED covered lines as signature counts, each line once. */
+  tier_sets: Record<string, number>;
 }
 
 /** One ticket's deferred detail chunk. */
@@ -200,21 +217,13 @@ export interface TicketChunk {
   files: {
     path: string;
     owned: number;
-    covered: number;
-    missing: [number, number][];
-    /** Per-tier count of THIS ticket's lines in THIS file that the tier
-     * hit — the breakdown `TicketSummary.per_tier` rolls up across files
-     * and therefore cannot be split back apart. Lets a ticket-scoped
-     * subtree render real tier rows instead of one aggregate row. */
-    per_tier: Record<string, number>;
-    /** Per-tier count of THIS ticket's lines in THIS file that are
-     * override-sourced in that tier (format 2) — the ticket-scoped subset
-     * of `Stats.lines.asserted_per_tier`, mirroring `per_tier` above. */
-    asserted: Record<string, number>;
-    /** Count of THIS ticket's lines in THIS file whose every hitting tier
-     * is asserted (format 2) — the ticket-scoped subset of
-     * `Stats.lines.asserted_only`. */
-    asserted_only: number;
+    /** The ticket's covered lines in this file as signature counts (see
+     * `Stats.lines.tier_sets`); the scoped `Stats` and every figure under a
+     * tier pin derive from it. */
+    tier_sets: Record<string, number>;
+    /** The ticket's OWNED lines in this file grouped by signature as inclusive
+     * `[first, last]` ranges; the key `""` holds the owned lines no tier hit. */
+    owned_by_signature: Record<string, [number, number][]>;
   }[];
 }
 

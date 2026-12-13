@@ -32,6 +32,7 @@ function makeIndex(): IndexPayload {
           chunk: "x.c",
           stats: emptyStats({
             lines: {
+              tier_sets: { "0": 1 },
               total: 3,
               hit: 1,
               per_tier: { unit: 1 },
@@ -43,13 +44,14 @@ function makeIndex(): IndexPayload {
       ],
       stats: emptyStats({
         lines: {
+          tier_sets: { "0": 7 },
           total: 10,
           hit: 7,
           per_tier: { unit: 7 },
           asserted_per_tier: {},
           asserted_only: 0,
         },
-        branches: { total: 4, hit: 2, per_tier: { unit: 2 } },
+        branches: { tier_sets: { "0": 2 }, total: 4, hit: 2, per_tier: { unit: 2 } },
       }),
     },
   });
@@ -137,6 +139,7 @@ describe("App (Task 3 chrome wiring)", () => {
           uncovered: 6,
           per_tier: { unit: 4 },
           asserted: { unit: 0 },
+          tier_sets: {},
           chunk: "PROJ-1",
         },
       ],
@@ -204,6 +207,7 @@ describe("App (Task 3 chrome wiring)", () => {
             chunk: "100_.c",
             stats: emptyStats({
               lines: {
+                tier_sets: { "0": 1 },
                 total: 3,
                 hit: 1,
                 per_tier: { unit: 1 },
@@ -215,6 +219,7 @@ describe("App (Task 3 chrome wiring)", () => {
         ],
         stats: emptyStats({
           lines: {
+            tier_sets: { "0": 1 },
             total: 3,
             hit: 1,
             per_tier: { unit: 1 },
