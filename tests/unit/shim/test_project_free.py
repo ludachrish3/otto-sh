@@ -149,11 +149,11 @@ def test_a_bytecode_only_install_is_keyed_on_its_module_files(tmp_path):
     for rel in ("__init__.pyc", "cli/main.pyc", "_speedups.abi3.so", "__pycache__/x.pyc"):
         (package / rel).write_bytes(b"\0")
     (package / "py.typed").write_text("")
-    assert cache_sections.module_files(package) == (
+    assert cache_sections.module_files(package) == [
         package / "__init__.pyc",
         package / "_speedups.abi3.so",
         package / "cli" / "main.pyc",
-    )
+    ]
 
 
 def test_an_install_with_no_module_file_to_key_on_keeps_no_project_free_entry(

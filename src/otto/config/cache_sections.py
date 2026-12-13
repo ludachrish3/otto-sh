@@ -207,10 +207,10 @@ def otto_source_paths() -> list[Path]:
 
 @functools.lru_cache(maxsize=1)
 def _listed_otto_sources() -> "tuple[Path, ...]":
-    return module_files(Path(__file__).resolve().parent.parent)
+    return tuple(module_files(Path(__file__).resolve().parent.parent))
 
 
-def module_files(package: Path) -> "tuple[Path, ...]":
+def module_files(package: Path) -> list[Path]:
     """Every file under *package* Python can import a module from, sorted.
 
     A source (``.py``), a sourceless bytecode file (``.pyc`` beside the
@@ -227,7 +227,7 @@ def module_files(package: Path) -> "tuple[Path, ...]":
     for directory, subdirs, files in os.walk(package):
         subdirs[:] = [name for name in subdirs if name != "__pycache__"]
         found.extend(Path(directory) / name for name in files if name.endswith(suffixes))
-    return tuple(sorted(found))
+    return sorted(found)
 
 
 def lab_key_paths(projects: list[Project]) -> list[Path]:
