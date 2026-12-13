@@ -11,7 +11,8 @@ with no extra wiring (the same first/third-party symmetry otto's own verbs use).
 import copy
 import inspect
 import sys
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Generator, Iterable
+from contextlib import contextmanager
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -25,17 +26,63 @@ if TYPE_CHECKING:
     from typer.core import TyperCommand, TyperGroup
 
 
+_HELD_DISCOVERIES: "list[dict[type, dict[str, str]]]" = []
+"""The discoveries of the :func:`one_discovery_per_class` block in progress, if any.
+
+At most one entry: a block entered inside another shares the outer one's."""
+
+
 def collect_exposed_methods(cls: type) -> dict[str, str]:
     """Return ``{cli_name: python_attr_name}`` for *cls*'s ``@cli_exposed`` coroutine methods.
 
     As resolved on *cls* — overrides that drop the marker are
     excluded, which is how per-class scoping by definedness falls out.
+
+    Discovered on every call, so a method exposed since the last call is
+    found, except inside :func:`one_discovery_per_class`. Each call returns a
+    dict of its own.
     """
+    if not _HELD_DISCOVERIES:
+        return _discover_exposed_methods(cls)
+    held = _HELD_DISCOVERIES[0]
+    if cls not in held:
+        held[cls] = _discover_exposed_methods(cls)
+    return dict(held[cls])
+
+
+def _discover_exposed_methods(cls: type) -> dict[str, str]:
+    """Walk *cls*'s members for :func:`collect_exposed_methods`: the discovery itself."""
     out: dict[str, str] = {}
     for attr_name, fn in inspect.getmembers(cls, predicate=inspect.iscoroutinefunction):
         if getattr(fn, "__cli_exposed__", False):
             out[getattr(fn, "__cli_name__", attr_name)] = attr_name
     return out
+
+
+@contextmanager
+def one_discovery_per_class() -> Generator[None, None, None]:
+    """Discover each class's exposed methods once for the length of the block.
+
+    For a caller that asks about the same fixed classes many times over, as
+    the completion cache's writer does: it builds every host class's verb
+    menu, and each verb of each menu asks every registered class again
+    (``HostGroup.verbs_discovered_once``). Walking a class's members is the
+    cost: without the block the writer walked some eight hundred times for
+    a handful of classes, about a quarter of a cold ``otto --help``.
+
+    A class is discovered when it is first asked about, so one registered
+    inside the block is still found. A method exposed on a class after that
+    first question is not seen until the block ends: keep class edits outside
+    it. The block is for one synchronous piece of work on one thread.
+    """
+    if _HELD_DISCOVERIES:
+        yield
+        return
+    _HELD_DISCOVERIES.append({})
+    try:
+        yield
+    finally:
+        _HELD_DISCOVERIES.clear()
 
 
 def _is_unreachable_host_error(exc: Exception) -> bool:
@@ -739,6 +786,11 @@ def _make_host_group() -> "type[TyperGroup]":
         def builtin_provider(self, cls: type, verb: str) -> str | None:
             """Return which built-in class gave *cls* its *verb* (:func:`builtin_verb_provider`)."""
             return builtin_verb_provider(cls, verb)
+
+        # The block a walk over every class's menu runs in: each class's
+        # verbs are discovered once for all of it (the completion cache's
+        # writer, which may not import this module, reaches it here).
+        verbs_discovered_once = staticmethod(one_discovery_per_class)
 
         @override
         def list_commands(self, ctx: Any) -> list[str]:
