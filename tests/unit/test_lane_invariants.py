@@ -947,6 +947,10 @@ def _write_marker_dump_plugin(plugin_dir: Path) -> None:
     (plugin_dir / f"{_DUMP_PLUGIN_MODULE}.py").write_text(_MARKER_DUMP_PLUGIN, encoding="utf-8")
 
 
+lane_leg_membership = pytest.mark.xdist_group("lane_leg_membership")
+"""Keep the shared child collection and the routing censuses on one worker."""
+
+
 _COLLECTOR_MEMO = "lane-leg-collector"
 """The :mod:`tests._fixtures.session_memo` name of the session's one collector."""
 
@@ -1059,7 +1063,7 @@ def test_every_lane_root_is_answered_by_one_child_collection() -> None:
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_filtered_collection_is_what_a_dedicated_child_collects(
     collect_marker_sets, tmp_path: Path
 ) -> None:
@@ -1081,8 +1085,8 @@ def test_the_filtered_collection_is_what_a_dedicated_child_collects(
 
 def test_every_collection_consumer_carries_the_lane_leg_budget() -> None:
     """A test that takes `collect_marker_sets` may be the one that pays for the
-    collection, so each carries `LANE_LEG_TIMEOUT_S`, never the 180 s default (#753)."""
-    expected = "pytest.mark.timeout(LANE_LEG_TIMEOUT_S)"
+    collection, so each carries the shared group and `LANE_LEG_TIMEOUT_S` (#753)."""
+    expected = {"pytest.mark.timeout(LANE_LEG_TIMEOUT_S)", "lane_leg_membership"}
     consumers: "list[str]" = []
     offenders: "list[str]" = []
     for path in sorted((_REPO / "tests").rglob("test_*.py")):
@@ -1098,10 +1102,10 @@ def test_every_collection_consumer_carries_the_lane_leg_budget() -> None:
                 continue
             name = f"{path.relative_to(_REPO)}::{node.name}"
             consumers.append(name)
-            if expected not in {ast.unparse(dec) for dec in node.decorator_list}:
+            if not expected <= {ast.unparse(dec) for dec in node.decorator_list}:
                 offenders.append(name)
     assert len(consumers) > 1, "the scan must find the consumers, or this pins nothing"
-    assert offenders == [], f"missing `@{expected}`:\n  " + "\n  ".join(offenders)
+    assert offenders == [], f"each consumer needs {sorted(expected)}:\n  " + "\n  ".join(offenders)
 
 
 def _lane_leg_offenders(legs: "list[_Leg]", collect) -> "list[str]":
@@ -1138,7 +1142,7 @@ def _lane_leg_offenders(legs: "list[_Leg]", collect) -> "list[str]":
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_every_lane_leg_selects_at_least_one_test(collect_marker_sets) -> None:
     """An empty lane leg is a red suite, not a quiet one — issue #229.
 
@@ -1203,7 +1207,7 @@ def test_every_lane_leg_selects_at_least_one_test(collect_marker_sets) -> None:
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_lane_leg_gate_reddens_on_the_issue_229_leg(collect_marker_sets) -> None:
     """Positive control: the incident itself, replayed against today's tree.
 
@@ -1284,7 +1288,7 @@ def test_an_unexpanded_variable_where_a_path_goes_is_refused() -> None:
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_a_fixed_lane_with_an_empty_root_still_fails_the_pin(collect_marker_sets) -> None:
     """Only the parametric legs are exempt from the nonempty pin: a fixed lane over a root
     that holds no test is reported, while the parametric leg beside it is still compiled."""
@@ -1344,7 +1348,7 @@ def _count_leg_offenders(legs: "list[_Leg]", collect) -> "list[str]":
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_every_count_leg_names_the_files_holding_its_selection(collect_marker_sets) -> None:
     """A `--count` soak names its paths, and a file list misses no marked test — issue #429.
 
@@ -1365,7 +1369,7 @@ def test_every_count_leg_names_the_files_holding_its_selection(collect_marker_se
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_count_leg_gate_reddens_on_both_rules(collect_marker_sets) -> None:
     """Positive control: the issue #429 leg itself, a file list short one file, and a pass.
 
@@ -2441,7 +2445,7 @@ def test_a_reached_leg_selects_by_roots_and_marker_only() -> None:
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_every_collected_test_is_selected_by_a_release_stage(collect_marker_sets) -> None:
     """The census.
 
@@ -2460,7 +2464,7 @@ def test_every_collected_test_is_selected_by_a_release_stage(collect_marker_sets
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_exemptions_are_live_and_not_in_the_release(collect_marker_sets) -> None:
     """Each exempt row covers tests the release rows do not, and no release stage reaches it.
 
@@ -2483,7 +2487,7 @@ def test_the_exemptions_are_live_and_not_in_the_release(collect_marker_sets) -> 
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_exempt_rows_are_exactly_the_chaos_and_cut_sweep_targets_legs(
     collect_marker_sets,
 ) -> None:
@@ -2518,7 +2522,7 @@ def test_the_exempt_rows_are_exactly_the_chaos_and_cut_sweep_targets_legs(
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_release_census_reddens_on_a_dropped_lane(collect_marker_sets) -> None:
     """Positive control: without the tunnel soak's row its tests are gaps; with every row, none."""
     every_row = RELEASE_LANES + _RELEASE_EXEMPT_LANES
@@ -2532,7 +2536,7 @@ def test_the_release_census_reddens_on_a_dropped_lane(collect_marker_sets) -> No
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_family_runs_on_the_primary_interpreter_only_in_the_release_rows(
     collect_marker_sets,
 ) -> None:
@@ -2988,7 +2992,7 @@ def test_the_bed_clauses_are_the_makefile_s_coverage_bed_selection() -> None:
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_canary_s_hostless_sessions_and_the_bed_leg_partition_tests_all(
     collect_marker_sets,
 ) -> None:
@@ -3133,7 +3137,7 @@ _FORMER_PRIMARY_LEGS = (
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_three_primary_legs_select_what_the_former_primary_pair_did(
     collect_marker_sets,
 ) -> None:

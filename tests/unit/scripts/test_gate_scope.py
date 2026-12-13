@@ -32,6 +32,7 @@ from tests.unit.test_lane_invariants import (
     _marker_matcher,
     _selected_node_ids,
     _within,
+    lane_leg_membership,
     make_legs,
     make_reachable,
     primary_ci_legs,
@@ -47,11 +48,6 @@ pytestmark = pytest.mark.interpreter_agnostic
 # name, so binding it here gives this module its own fixture cache; the collector behind
 # it is the session's one (`session_memo`), so the child collection is not repeated.
 collect_marker_sets = _lane_invariants.collect_marker_sets
-
-_TREE_WALKS = pytest.mark.xdist_group("lane_leg_membership")
-"""The census's group, for every test that walks each tracked test module: they share one
-classification of the tree (`_alone_in`) and gate_scope's kept routing views, which a
-distributed run only reuses on one worker."""
 
 
 @pytest.mark.parametrize(
@@ -1135,7 +1131,7 @@ def _every_module_alone() -> "Iterator[tuple[str, gs.Scope]]":
         yield path, copy.deepcopy(scope)
 
 
-@_TREE_WALKS
+@lane_leg_membership
 def test_the_shared_classification_is_the_live_one():
     """The memo answers what a live classification of each module answers (a sample of
     the tree, spread over it), and hands out copies."""
@@ -1298,7 +1294,7 @@ def test_a_cli_change_runs_its_direct_tests():
     )
 
 
-@_TREE_WALKS
+@lane_leg_membership
 def test_every_tracked_test_module_classifies_to_a_runnable_scope():
     """Every test module, changed alone: a class, and either quick roots that hold a test
     at head, guard files, a special lane, or a stated full-gate reason — never nothing.
@@ -1947,7 +1943,7 @@ def _uncovered(
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_every_collected_item_is_selected_by_the_oracles_commit_lanes(collect_marker_sets):
     """THE CENSUS. For every tracked test module changed alone, the commit column's
     legs — the full gate's included — or the pull request's hostless CI legs (the venue of
@@ -1966,7 +1962,7 @@ def test_every_collected_item_is_selected_by_the_oracles_commit_lanes(collect_ma
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_census_reddens_when_a_lane_row_is_removed(collect_marker_sets, monkeypatch):
     """Negative control through the SAME checker: without the busybox row (the tree row AND the
     `busybox` mark route that would otherwise still reach the lane) the module routes to
@@ -1990,7 +1986,7 @@ def test_the_census_reddens_when_a_lane_row_is_removed(collect_marker_sets, monk
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_busybox_tree_row_and_the_mark_route_are_redundant_on_purpose(
     collect_marker_sets, monkeypatch
 ):
@@ -2010,7 +2006,7 @@ def test_the_busybox_tree_row_and_the_mark_route_are_redundant_on_purpose(
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_census_reddens_when_a_full_column_hides_a_lane(collect_marker_sets, monkeypatch):
     """Second control: without the chaos row a chaos module is a stray mark → the FULL
     column. The console chaos module carries `stability` (test_console_chaos.py:90-93), which
@@ -2046,7 +2042,7 @@ _PARALLEL_SELECTOR = '-m "$(M_QUICK) and not serial_timing" --no-cov'
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_census_reads_quicks_recipe_not_a_copy_of_it(collect_marker_sets):
     """Negative controls through the SAME checker: quick's legs come from its recipe, so an
     edit to the recipe's selection reaches the census. A selector that matches nothing
@@ -2139,7 +2135,7 @@ def coverage_census(collect_marker_sets) -> "tuple[str, list, set[str]]":
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 @pytest.mark.parametrize("package", _SRC_ROWS)
 def test_every_row_item_the_tip_does_not_run_is_in_ci_s_hostless_selection(
     coverage_census, package
@@ -2159,7 +2155,7 @@ def test_every_row_item_the_tip_does_not_run_is_in_ci_s_hostless_selection(
     )
 
 
-@_TREE_WALKS
+@lane_leg_membership
 def test_no_tip_list_runs_the_hostless_matrix_locally():
     """The hostless sessions, docs and TypeScript are the pull request's CI (#795): every
     tip line over the real tracked modules names only static, bed or live goals. (The commit
@@ -2218,7 +2214,7 @@ def test_the_full_gate_runs_every_static_lane_before_any_test_suite():
     assert gs.FULL_GATE[:2] == ["make check-python", "make check-ts"], "together: `make check`"
 
 
-@_TREE_WALKS
+@lane_leg_membership
 def test_no_special_tree_is_ever_handed_to_quick():
     """Both quick legs deselect the busybox, conformance and stability trees by marker (and
     browser items by `not browser`): a `quick` over such a tree runs and selects nothing, and
@@ -2998,7 +2994,7 @@ def _bed_reached_scripts(root: Path, recipe: "set[str]") -> "set[str]":
     return {rel for rel in rels if rel.startswith("scripts/")}
 
 
-@_TREE_WALKS
+@lane_leg_membership
 def test_bed_scripts_are_exactly_what_the_bed_half_runs_on():
     """BED_SCRIPTS against the live tree: the lease and the reap the bed lanes' recipes run,
     and every script a bed-half test module or a conftest above one imports."""
