@@ -410,6 +410,7 @@ WORKFLOW_READERS = [
     "tests/unit/scripts/test_ci_breaking_marks_checkout.py",
     "tests/unit/scripts/test_ci_failure_report.py",
     "tests/unit/scripts/test_owner_approval.py",
+    "tests/unit/scripts/test_prune_actions_caches.py",
     "tests/unit/test_changed_repeat_lanes.py",
     "tests/unit/test_ci_color_env.py",
     "tests/unit/test_ci_gate_admission.py",
@@ -431,6 +432,7 @@ enumerate every workflow and are outside the `interpreter_agnostic` family, so e
 :data:`WORKFLOW_ROWS` names the whole list: the family readers route to `make quick-guards`,
 the others to `make quick`."""
 WORKFLOW_ROWS = {
+    ".github/workflows/actions-cache-prune.yml": WORKFLOW_READERS,
     ".github/workflows/dependabot-local-gate.yml": WORKFLOW_READERS,
     ".github/workflows/nightly.yml": WORKFLOW_READERS,
     ".github/workflows/owner-approval.yml": WORKFLOW_READERS,

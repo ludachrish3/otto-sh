@@ -75,12 +75,15 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+      # No uv cache: this job runs only `uv run --no-project` with a package or two
+      # (playwright-version's comment says why a near-empty cache must not save).
       - name: Set up uv
         if: env.AWAIT_LOCAL_GATE == 'true'
         uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
-          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: false
       - name: Set up Python 3.10
         if: env.AWAIT_LOCAL_GATE == 'true'
         run: uv python install 3.10
@@ -318,6 +321,7 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: true
 
       - name: Set up Python 3.10
@@ -426,9 +430,15 @@ jobs:
       image: ${{ steps.lock.outputs.image }}
     steps:
       - uses: actions/checkout@v7.0.1
+      # No uv cache: this job installs only tomli, and setup-uv keys its cache by
+      # runner image and lockfile, not by job. Saved first, its near-empty cache
+      # took the key every other job on the image restores, and they never saved
+      # theirs (main's ubuntu-26.04 entries were all under 1 MB, 2026-12-13).
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: false
       - id: lock
         run: uv run --no-project --with tomli python scripts/playwright_version.py uv.lock
 
@@ -472,6 +482,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: true
       - run: uv python install 3.10
       # The image ships git and the browsers (PLAYWRIGHT_BROWSERS_PATH) but
@@ -684,6 +695,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: true
       - run: uv python install 3.10
       # The system row (BusyBox 1.36.1) resolves `busybox` via shutil.which and
@@ -765,6 +777,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: true
       - run: uv python install 3.10
       # Before the first command that syncs an environment: a stale lock is
@@ -833,6 +846,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: true
       - run: uv python install 3.10
       - run: uv run nox -s typecheck
@@ -852,6 +866,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: true
       # graphviz `dot` renders the architecture-docs diagrams. ubuntu-latest
       # images currently preinstall it, but that set is not contractual —
@@ -909,6 +924,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: true
       - run: uv python install 3.10
       - run: make wheel-smoke
@@ -933,6 +949,7 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: true
       - name: Set up Python ${{ matrix.python }}
         run: uv python install ${{ matrix.python }}
@@ -953,6 +970,7 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: true
       - name: Set up Python 3.10
         run: uv python install 3.10
@@ -984,11 +1002,14 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+      # No uv cache: this job runs only `uv run --no-project` with a package or two
+      # (playwright-version's comment says why a near-empty cache must not save).
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
-          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: false
       - run: uv python install 3.10
       - name: Ask gate_scope whether the diff can move the budget, and the delta which tag is the base
         id: scope

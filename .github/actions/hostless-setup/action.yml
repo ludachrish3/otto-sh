@@ -13,6 +13,7 @@ runs:
       uses: astral-sh/setup-uv@v10.3.3
       with:
         version-file: uv.lock
+        save-cache: ${{ github.ref == 'refs/heads/main' }}
         enable-cache: true
 
     - name: Set up Python ${{ inputs.python }}
