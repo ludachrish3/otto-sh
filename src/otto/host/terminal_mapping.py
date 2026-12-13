@@ -107,6 +107,8 @@ measures again.
 import re
 from dataclasses import dataclass
 
+from ..utils import ESCAPE_SEQUENCE
+
 __all__ = [
     "BASELINE_VAR",
     "CALIBRATION_COMMAND",
@@ -367,7 +369,7 @@ _KNOWN = {_AS_WRITTEN: IDENTITY, _AS_WRITTEN.replace("\n", "\r\n"): ONLCR}
 _CALIBRATION = re.compile(
     rf"(?P<echo>{ECHO_ON}?)X[\r\n]*Y[\r\n]*Z[\r\n]*W(?P<tab>[\t ]*)T[\r\n]*\Z"
 )
-_TRAILING_SGR = re.compile(r"(?:\x1b\[[0-9;]*m)+\Z")
+_TRAILING_SEQUENCES = re.compile(rf"(?:{ESCAPE_SEQUENCE})+\Z")
 _OBSERVED_TAIL = 32
 """How much of what preceded READY an ``unknown(...)`` quotes when no calibration line came back."""
 
@@ -406,7 +408,7 @@ def measure(reply: str, ready: str) -> Measurement:
     """
     at = reply.rfind(ready)
     head = reply[:at] if at != -1 else reply
-    head = _TRAILING_SGR.sub("", head)
+    head = _TRAILING_SEQUENCES.sub("", head)
     found = _CALIBRATION.search(head)
     if found is None:
         return Measurement(f"unknown({head[-_OBSERVED_TAIL:]!r})", calibrated=False)

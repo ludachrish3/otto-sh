@@ -565,6 +565,60 @@ def ellipsize(text: str, cap: int) -> str:
     return text if len(text) <= cap else text[:cap] + "…"
 
 
+ESCAPE_SEQUENCE = (
+    r"\x1b(?:"
+    r"\[[0-?]*[ -/]*[@-~]"  # control sequence: parameters, intermediates, a final byte
+    r"|\][^\x07\x1b\x18\x1a\n]*(?:\x07|\x1b\\)"  # operating system command, to BEL or ST
+    r"|[ -/]+[0-~]"  # intermediates and a final byte (a character-set choice)
+    r"|[0-Z\\^-~]"  # any other two-byte escape
+    r")"
+)
+"""One terminal escape sequence in its 7-bit form, after ECMA-48 and ECMA-35.
+
+A control sequence's parameter bytes are ``0x30`` to ``0x3F``, which takes in
+the private markers (``?`` in ``ESC [ ? 2004 h``) with the digits.
+
+Where a sequence is cut short or never ends, the text after it is kept. The
+two-byte arm leaves ``[`` and ``]`` out, so a control sequence or a title cut
+short loses nothing after it. A
+title that CAN or SUB cancels, or that a line end interrupts, is not a title.
+A device control string, and the
+other strings that run to ST, lose their two-byte opener only: what they carry
+stays, because a string that never ends would otherwise take a line with it.
+The 8-bit forms (a lone ``0x9B``) are not read: that byte is also half of a
+UTF-8 character. A stray ESC is still the start of a two-byte escape, and
+takes the character after it.
+
+A regular expression's source, with no group of its own to count: a pattern
+that must allow sequences beside its own text embeds it
+(:func:`strip_escape_sequences` is the reader for everything else).
+"""
+_ESCAPE_SEQUENCE_TEXT = re.compile(ESCAPE_SEQUENCE)
+_ESCAPE_SEQUENCE_BYTES = re.compile(ESCAPE_SEQUENCE.encode("ascii"))
+
+
+@overload
+def strip_escape_sequences(text: str) -> str: ...
+@overload
+def strip_escape_sequences(text: bytes) -> bytes: ...
+def strip_escape_sequences(text: str | bytes) -> str | bytes:
+    r"""Return *text* without its terminal escape sequences, and with nothing else gone.
+
+    The one answer to "what is an escape sequence" for a log line, a console's
+    prompt and an echo: colours, cursor moves, mode switches, titles.
+
+    >>> strip_escape_sequences("\x1b[31mred\x1b[0m")
+    'red'
+    >>> strip_escape_sequences(b"\x1b[?2004hvagrant@host:~$ ")
+    b'vagrant@host:~$ '
+    >>> strip_escape_sequences("\x1b]0;title\x07\x1b(Bplain \x1b=text")
+    'plain text'
+    """
+    if isinstance(text, bytes):
+        return _ESCAPE_SEQUENCE_BYTES.sub(b"", text)
+    return _ESCAPE_SEQUENCE_TEXT.sub("", text)
+
+
 def name_by_reason(reasons: dict[str, str]) -> str:
     """Name ids grouped by the reason each was left out: ``"a, b (R); c (Q)"``.
 

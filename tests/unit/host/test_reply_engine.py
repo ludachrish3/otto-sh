@@ -207,6 +207,30 @@ async def test_a_prompt_ends_the_read_and_what_follows_stays_unread():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "lead",
+    ["\x1b[1;32m", "\x1b[?2004h", "\x1b]0;title\x07\x1b[?2004h\x1b(B"],
+    ids=["colour", "private-mode", "title-mode-charset"],
+)
+async def test_only_escape_sequences_before_a_prompt_are_not_output(lead: str):
+    s = await opened_stream_session()
+    s.feed(f"banner\r\n{lead}app> ")
+    sink: list[str] = []
+    reply, _ = await _read_to_prompt(s, sink, _app_end(r"app> \Z"))
+    assert reply.tail == ""
+    assert sink == ["banner"]
+
+
+@pytest.mark.asyncio
+async def test_text_before_a_prompt_behind_a_sequence_is_still_output():
+    s = await opened_stream_session()
+    s.feed("banner\r\nreal \x1b[?2004happ> ")
+    sink: list[str] = []
+    reply, _ = await _read_to_prompt(s, sink, _app_end(r"app> \Z"))
+    assert reply.tail.startswith("real ")
+
+
+@pytest.mark.asyncio
 async def test_prompt_text_inside_a_finished_line_is_output():
     s = await opened_stream_session()
     s.feed("x >>> y\n>>> ")

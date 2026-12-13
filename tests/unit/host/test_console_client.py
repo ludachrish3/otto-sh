@@ -13,8 +13,9 @@ import re
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 
-from otto.host.console import ConsoleClient, ConsoleState, classify_tail, strip_ansi
+from otto.host.console import ConsoleClient, ConsoleState, _shown, classify_tail, strip_ansi
 from otto.host.errors import ConsoleError
 from otto.host.options import ConsoleOptions
 from otto.host.telnet import ReadGateClosed, _live_console_transports, _register_console_transport
@@ -950,6 +951,14 @@ class TestRefusedAfterLogin:
     async def test_a_silent_line_returns_nothing_to_quote(self):
         c = self._logged_in([], login_timeout=0.1)
         assert await c.refused_after_login() == ""
+
+    async def test_a_password_behind_a_stray_escape_is_scrubbed_from_the_quote(self):
+        shown = _shown("login failed: \x1bhunter2 again", SecretStr("hunter2"))
+        # The escape takes the scrub's mark with it; what matters is that no
+        # part of the password is quoted.
+        assert "unter2" not in shown
+        assert shown.startswith("login failed: ")
+        assert "unter2" not in _shown("\x1bhun\x00ter2", SecretStr("hunter2"))
 
     async def test_a_password_echoed_back_is_scrubbed_from_the_quote(self):
         """A line that echoes what was typed must not carry the password into any message."""

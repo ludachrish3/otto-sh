@@ -190,18 +190,20 @@ class TestHostLoginSession:
         assert "Interactive session ended" in content, (
             f"session.log missing exit marker:\n{content}"
         )
-        assert ROUND_TRIP_TOKEN in content, (
-            f"session.log missing round-trip token {ROUND_TRIP_TOKEN!r}:\n{content}"
+        # The answer as a line of its own: the echoed command holds the token
+        # too, after ``echo``, and must not stand in for it.
+        assert any(line.endswith(f"| {ROUND_TRIP_TOKEN}") for line in content.splitlines()), (
+            f"session.log has no output line that is {ROUND_TRIP_TOKEN!r}:\n{content}"
         )
         # Marker lines use the '@host   |' preamble; output lines use '@host > |'.
         assert f"@{HOST_NAME}   |" in content, "Missing marker preamble '@host   |'"
         assert f"@{HOST_NAME} > |" in content, "Missing output preamble '@host > |'"
 
     def test_log_has_no_raw_ansi_escapes(self, login_session):
-        # _LineBuffer._emit runs every line through _strip_ansi before
-        # writing, so the transcript should contain no raw CSI sequences.
-        assert "\x1b[" not in login_session["log_content"], (
-            "session.log contains un-stripped ANSI CSI escapes"
+        # _LineBuffer._emit runs every line through strip_escape_sequences before
+        # writing, so the transcript holds no escape character at all.
+        assert "\x1b" not in login_session["log_content"], (
+            "session.log contains an un-stripped escape sequence"
         )
 
     def test_log_lines_match_rich_formatter_layout(self, login_session):

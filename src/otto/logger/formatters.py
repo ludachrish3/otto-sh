@@ -5,7 +5,6 @@ import contextlib
 import functools
 import io
 import itertools
-import re
 from collections.abc import Iterator
 from datetime import datetime
 from logging import (
@@ -26,6 +25,7 @@ from rich.text import Text
 from typing_extensions import override
 
 from ..console import CONSOLE
+from ..utils import strip_escape_sequences
 
 ExcInfo = tuple[type[BaseException], BaseException, TracebackType | None] | tuple[None, None, None]
 """A record's ``exc_info``: what ``sys.exc_info()`` returns."""
@@ -128,17 +128,6 @@ def _capture_console(rich: bool) -> Console:
     ``_InProcessQueueHandler.prepare`` before a file formatter sees it.
     """
     return _file_console(rich)
-
-
-_ANSI = re.compile(
-    r"\x1b"  # ESC
-    r"(?:"
-    r"\[[0-9;]*[a-zA-Z]"  # CSI sequences (covers SGR and cursor/erase codes)
-    r"|\][^\x07\x1b]*"  # OSC sequences
-    r"(?:\x07|\x1b\\)"  # OSC terminator (BEL or ST)
-    r"|[@-_][^@-_]*"  # other two-character escape sequences
-    r")"
-)
 
 
 def format_log_time(dt: datetime) -> Text:
@@ -704,7 +693,7 @@ class RichFormatter(MultilineFormatter):
 
         # Remove all ANSI characters if rich logging is disabled
         if not self.rich:
-            msg = _ANSI.sub("", msg)
+            msg = strip_escape_sequences(msg)
 
         return msg
 

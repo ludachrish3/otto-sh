@@ -1821,11 +1821,6 @@ class AshFrame(BashFrame):
     type_name = "ash"
 
 
-# Terminal control sequences (colored prompt, cursor moves). An application
-# shell's parser strips them; a Zephyr frame keeps every one inside a
-# command's output.
-_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
-
 ZEPHYR_LEVEL_SEQUENCES = ["\x1b[1;31m", "\x1b[1;33m", "\x1b[m"]
 r"""The colouring the Zephyr shell's message-level API adds, measured on 2.7, 3.7 and 4.4.
 

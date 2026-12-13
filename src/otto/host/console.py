@@ -25,6 +25,7 @@ from pydantic import SecretBytes, SecretStr
 from typing_extensions import override
 
 from ..models.base import as_secret
+from ..utils import strip_escape_sequences
 from .errors import ConsoleError, ConsoleLoggedInError
 from .options import ConsoleOptions
 from .output_codec import OUTPUT_ENCODING, OUTPUT_ERRORS
@@ -46,12 +47,6 @@ from .telnet import (
 
 logger = logging.getLogger(__name__)
 
-_ANSI_RE = re.compile(
-    r"\x1b\[[0-?]*[ -/]*[@-~]"  # CSI: ESC [ params (0x30-0x3F) intermediates final
-    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"  # OSC: ESC ] ... BEL or ST (e.g. a terminal title)
-    r"|\x1b[()][0-9A-Za-z]"  # charset select: ESC ( B / ESC ) 0 / etc.
-    r"|\x1b[@-Z\\-_]"  # other two-byte escapes
-)
 _QUOTE_BYTES = 200
 """How much of the line's tail an "already logged in" error quotes."""
 
@@ -96,7 +91,7 @@ def console_prefix(name: str, server: str, options: ConsoleOptions) -> str:
 
 def strip_ansi(text: str) -> str:
     """Drop CSI, OSC and other escapes so prompt regexes see the characters a human sees."""
-    return _ANSI_RE.sub("", text)
+    return strip_escape_sequences(text)
 
 
 def _shown(text: str, password: SecretStr | None) -> str:
@@ -107,7 +102,10 @@ def _shown(text: str, password: SecretStr | None) -> str:
     echoes such a character as ``^X``, so the scrub cannot be proven and
     every quote of the line shows nothing (:func:`~otto.host.secret_wire.scrubbed`).
     """
-    return scrubbed(strip_ansi(text).replace("\x00", ""), password)
+    # Scrubbed first as well: a stray ESC in front of the password would
+    # otherwise take its first character, and the scrub would miss the rest.
+    text = text.replace("\x00", "")
+    return scrubbed(strip_ansi(scrubbed(text, password)), password)
 
 
 def _quote(text: str, password: SecretStr | None) -> str:

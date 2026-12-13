@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ... import layout
-from ...utils import Status
+from ...utils import Status, strip_escape_sequences
 from ..tree import ProductKey
 from .failures import (
     FetchFailures,
@@ -50,7 +50,6 @@ logger = logging.getLogger(__name__)
 #: emitted one printk-per-character); keep the timeout generous.
 _DUMP_TIMEOUT = 120.0
 
-_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _EMIT_RE = re.compile(r"^Emitting\b")
 _HEXDUMP_RE = re.compile(r"^[0-9a-fA-F]{8}:\s*(.*)$")
 _HEXBYTE_RE = re.compile(r"^[0-9a-fA-F]{2}$")
@@ -74,7 +73,7 @@ def decode_cov_dump(text: str) -> dict[str, bytes]:
     buf = bytearray()
 
     for raw in text.splitlines():
-        line = _ANSI_RE.sub("", raw)
+        line = strip_escape_sequences(raw)
 
         # `Emitting ... <path>.gcda` opens a block; it also ends in `.gcda`, so
         # it must be matched before the closing-filename rule below.
