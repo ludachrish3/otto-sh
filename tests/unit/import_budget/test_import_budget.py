@@ -622,6 +622,26 @@ def test_name_only_surfaces_execute_no_test_modules():
         assert test_mods == [], f"{key} executed test modules: {test_mods}"
 
 
+def test_warm_help_of_a_project_without_an_inventory_loads_no_inventory_builder():
+    """Root help keys its cached names on the inventory; declaring none must cost nothing.
+
+    The generated project declares no inventory, which is the common case.
+    Its warm ``otto --help`` used to import :mod:`otto.inventory.config`, and
+    with it the inventory records and the host specifications, only to learn
+    that the view is empty (#455): about a fifth of the command's time. The
+    answer comes from :mod:`otto.inventory.declarations` now, which must be
+    what was loaded, or this run never asked.
+    """
+    mods = harness.measure_surface(harness.surface_by_key("help_project_warm"))["modules"]
+    assert "otto.inventory.declarations" in mods
+    builders = [
+        m
+        for m in mods
+        if m in ("otto.inventory.config", "otto.models.inventory", "otto.host.specs")
+    ]
+    assert builders == [], f"warm help loaded the inventory builder: {builders}"
+
+
 def test_help_io_does_not_scale_with_corpus_size():
     """The cached help path must be O(1) in corpus size, not merely under a ceiling.
 

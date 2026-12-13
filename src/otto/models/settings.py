@@ -583,7 +583,7 @@ def bound_table(raw: "Mapping[str, Any] | None") -> "Mapping[str, Any] | None":
     """Return *raw*, or ``None`` when the table is absent or empty.
 
     Raw tables (``InventoryDeclaration.table`` and ``creds_table``, as
-    :func:`~otto.inventory.config.inventory_declaration` reads them) spell an
+    :func:`~otto.inventory.declarations.inventory_declaration` reads them) spell an
     absent table as ``{}``. :func:`binds_default` takes a table or
     ``None``, so every raw caller normalizes through here first: an empty
     table never binds ``default``.

@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from ..host.element import Element
     from ..host.inventory_ref import InventoryReference
     from ..host.os_profile import ProfileContext
-    from ..inventory.config import InventoryDeclaration
+    from ..inventory.declarations import InventoryDeclaration
     from ..inventory.protocol import Inventory
     from ..inventory.resolve import ResolvedEntry
     from ..inventory.view import InventoryView
@@ -414,13 +414,13 @@ def _declaration_of(root: Path) -> "InventoryDeclaration | None":
     """Return the inventory tables *root*'s own settings file declares, or ``None``.
 
     The one declaration reader bootstrap uses too
-    (:func:`~otto.inventory.config.inventory_declaration`).
+    (:func:`~otto.inventory.declarations.inventory_declaration`).
 
     Raises:
         ValueError: A malformed table, naming the file and key; the doctor
             reports it as a problem.
     """
-    from ..inventory.config import inventory_declaration
+    from ..inventory.declarations import inventory_declaration
 
     return inventory_declaration(
         data=settings_data(root) or {}, root=root, origin=str(settings_path(root))
