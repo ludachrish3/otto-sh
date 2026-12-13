@@ -15,7 +15,7 @@ adapter in ``otto.cli.test`` owns the translation to ``typer.BadParameter``.
 """
 
 import difflib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from typing_extensions import Self, override
@@ -183,18 +183,26 @@ def selects(wanted: str, file: str, classes: list[str], name: str) -> bool:
 
 
 def unknown_names_message(
-    unknown: list[str], known: "set[str]", *, broken: list[str] | None = None
+    unknown: list[str],
+    known: "set[str]",
+    *,
+    broken: list[str] | None = None,
+    why: "Mapping[str, str] | None" = None,
 ) -> str:
     """Say which of *unknown* matched no collected test, each with its did-you-mean.
 
     *known* is every name the collected tests answer to
     (:func:`otto.config.project.selectable_names`). *broken* says, one line per
     file, which files did not collect (a name in one of them is unknown
-    until it does). One sentence for a run and for ``--list-tests`` alike.
+    until it does). *why* gives, for a word in it, the reason it can match
+    nothing, said in place of its did-you-mean. One sentence for a run and
+    for ``--list-tests`` alike.
     """
     hints = []
     for n in unknown:
         close = difflib.get_close_matches(n, sorted(known), n=3)
         hint = f" (did you mean: {', '.join(close)}?)" if close else ""
+        if why and n in why:
+            hint = f" ({why[n]})"
         hints.append(f"{n!r}{hint}")
     return "; ".join([f"no collected test matches: {'; '.join(hints)}", *(broken or [])])

@@ -320,6 +320,26 @@ def test_a_file_outside_every_test_directory_is_refused(project, tmp_path):
         _run(tmp_path, "helper.py")
 
 
+@pytest.mark.parametrize("warm", [False, True], ids=["cold table", "warm table"])
+@pytest.mark.parametrize("rel", ["tests/helpers.py", "tests/conftest.py"])
+def test_a_named_file_pytest_collects_no_module_from_is_refused_saying_why(
+    project, tmp_path, rel, warm
+):
+    """A whole-tree run never collects it, so a node id may not either: the error says why."""
+    project.write("tests/helpers.py", project.module("helpers", "def test_h():\n    _ran('h')\n"))
+    if warm:
+        _run(tmp_path, "test_g")
+        project.next_run()
+
+    with pytest.raises(UnknownSelectionError) as caught:
+        _run(tmp_path, rel, "tests/test_beta.py")
+
+    message = str(caught.value)
+    assert f"{rel!r} (pytest collects no test module from it" in message
+    assert "python_files" in message
+    assert project.ran_tests() == []
+
+
 def test_a_cold_table_is_not_seeded_by_a_narrowed_session(project, tmp_path):
     """Only the named files were read: the table must still say it vouches for nothing."""
     assert _run(tmp_path, "tests/test_beta.py").exit_code == 0

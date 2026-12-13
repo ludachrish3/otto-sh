@@ -330,6 +330,7 @@ class _SessionOutcome:
     collection did not finish (it vouches for nothing)."""
     collection_finished: bool = False
     unmatched_names: list[str] = dataclasses.field(default_factory=list)
+    not_modules: list[str] = dataclasses.field(default_factory=list)
     selected: "list[SelectedTest]" = dataclasses.field(default_factory=list)
     records: "dict[str, FileRecord]" = dataclasses.field(default_factory=dict)
     dirs: dict[str, list[int] | None] = dataclasses.field(default_factory=dict)
@@ -1371,6 +1372,7 @@ def _pytest_session(
         iteration_failures_only=otto_plugin.iteration_failures_only,
         collection_finished=otto_plugin.collection_finished,
         unmatched_names=list(otto_plugin.unmatched_names),
+        not_modules=list(otto_plugin.not_modules),
         selected=list(otto_plugin.selected),
         records=dict(otto_plugin.records),
         dirs=dict(otto_plugin.dirs),
@@ -1670,6 +1672,9 @@ class _Sessions:
         """This invocation's pre-run reset, the one owner of its presence evidence."""
         self._logged: set[tuple[str, str]] = set()
         """(project, file) pairs whose collection failure this run already logged."""
+        self._not_modules: set[str] = set()
+        """Every named file a session of this run made no test module of
+        (:attr:`_SessionOutcome.not_modules`): a node id naming one is told why."""
 
     def run(self) -> None:
         """Run every project's session; stop at an interrupt or an unfinished search."""
@@ -1746,6 +1751,7 @@ class _Sessions:
         if outcome is None or (outcome.table is None and searching):
             return False
         if outcome.table is not None:
+            self._not_modules.update(outcome.not_modules)
             run.known = dataclasses.replace(run.known, table=outcome.table)
             run.matched |= {n for n in self.names if n not in outcome.unmatched_names}
             missing = [n for n in selection.must_match if n in outcome.unmatched_names]
@@ -1828,7 +1834,8 @@ class _Sessions:
         :class:`NoTestsMatchedError` when no table knows a single name and no
         file failed to collect (no test universe to suggest from), and no
         unknown is a node id. A node id is offered the node ids of its file's
-        tests, spelled with the file as written.
+        tests, spelled with the file as written; one naming a file pytest made
+        no test module of is told so instead.
         """
         from .selection import NodeId, UnknownSelectionError, unknown_names_message
 
@@ -1848,8 +1855,14 @@ class _Sessions:
                     known.update(node.spelled(t.classes, t.name) for t in record.tests)
         if not (known or broken or any(isinstance(n, NodeId) for n in unknown)):
             return _no_tests(self.not_searched)
+        why: dict[str, str] = {
+            n: _NOT_A_TEST_MODULE
+            for n in unknown
+            if isinstance(n, NodeId) and n.file in self._not_modules
+        }
         return UnknownSelectionError(
-            unknown_names_message(unknown, known, broken=broken), not_searched=self.not_searched
+            unknown_names_message(unknown, known, broken=broken, why=why),
+            not_searched=self.not_searched,
         )
 
     def _log_broken(self, run: _ProjectRun, outcome: _SessionOutcome) -> None:
@@ -1863,6 +1876,15 @@ class _Sessions:
                     run.project.name,
                     record.error,
                 )
+
+
+_NOT_A_TEST_MODULE = (
+    "pytest collects no test module from it: a conftest.py, a file whose name matches "
+    "none of the project's python_files patterns (test_*.py and *_test.py unless "
+    "configured), or one a conftest's collect_ignore names"
+)
+"""Why a node id naming a file pytest makes no test module of selects nothing: a whole-tree
+run never collects that file either."""
 
 
 def _shown(project: "Project", key: str) -> Path:

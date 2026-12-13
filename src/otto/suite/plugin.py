@@ -439,6 +439,12 @@ class OttoPlugin:
         ``None`` when its listing did not complete (a conftest at or under it
         failed). See ``otto.config.collected_tests.updated_table`` for what the
         table does with each. Filled once collection finishes."""
+        self.not_modules: list[str] = []
+        """The candidates pytest made no test module of, in sorted order.
+
+        A ``conftest.py``, a file whose name matches none of ``python_files``, or one a
+        conftest ignores. pytest decides; otto applies no rule of its own. Filled once
+        collection finishes."""
         self.unmatched_names: list[str] = list(self._names)
         """The requested names no collected item answers to, in request order.
 
@@ -1053,8 +1059,10 @@ class OttoPlugin:
         }
         for key in sorted((self._candidates or set()) - set(records)):
             path = Path(key)
-            unreached = any(path.is_relative_to(d) for d in self._failed_dirs)
-            if path.name != CONFTEST_FILENAME and not unreached:
+            if any(path.is_relative_to(d) for d in self._failed_dirs):
+                continue
+            self.not_modules.append(key)
+            if path.name != CONFTEST_FILENAME:
                 records[key] = FileRecord(stat=None, collected_at=now)
         for key, stat in self._conftests.items():
             records.setdefault(key, FileRecord(stat=stat, collected_at=now))
