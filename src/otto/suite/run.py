@@ -72,6 +72,17 @@ class NoTestsMatchedError(OttoError, ValueError):
     """One line per project left out, already appended to the message; set by ``_no_tests``."""
 
 
+class PytestPluginsError(OttoError, ValueError):
+    """A project's ``pytest_plugins`` setting names a plugin that is not installed.
+
+    Raised before any pytest session starts, by a run, a listing or a
+    refresh of the test-names cache alike, so a run of several projects
+    never stops partway for it. The message has one line per entry that is
+    not installed, in every project the call searches, each naming the
+    project, its settings file and the entry.
+    """
+
+
 def _lexical_path(path: Path) -> Path:
     """*path* made absolute and normalised without touching the filesystem."""
     # absolute(), not resolve(): resolve() reads symlinks; normpath folds ".."
@@ -1176,7 +1187,17 @@ def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ..
     under its entry-point name, and an entry naming a plugin an earlier entry
     named is dropped too: the first spelling stays.
 
-    The installed entry points are read only when a project names a plugin.
+    An entry that is neither an installed entry point nor an importable
+    module is refused here, before any session starts: pytest would raise
+    its ``ImportError`` from inside the project's session, naming neither the
+    project nor the setting, after the sessions before it had run. Telling a
+    module from a missing one imports the packages above it, as pytest's
+    ``-p`` would. The installed entry points are read only when a project
+    names a plugin.
+
+    Raises:
+        PytestPluginsError: an entry of any of *projects* is not installed;
+            one line for each.
     """
     if not any(project.pytest_plugins for project in projects):
         return [() for _ in projects]
@@ -1185,16 +1206,44 @@ def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ..
     modules = {ep.name: ep.module for ep in entry_points(group="pytest11")}
     ottos = {modules.get(name, name) for name in (*_RUNTIME_PLUGINS, _ORDER_PLUGIN)}
     resolved: list[tuple[str, ...]] = []
+    missing: list[str] = []
     for project in projects:
         seen = set(ottos)
         kept: list[str] = []
         for name in project.pytest_plugins:
             module = modules.get(name, name)
-            if module not in seen:
-                seen.add(module)
-                kept.append(name)
+            if module in seen:
+                continue
+            if name not in modules and not _importable(name):
+                missing.append(_missing_plugin(project, name))
+                continue
+            seen.add(module)
+            kept.append(name)
         resolved.append(tuple(kept))
+    if missing:
+        raise PytestPluginsError("\n".join(missing))
     return resolved
+
+
+def _importable(module: str) -> bool:
+    """Return whether *module* can be imported, importing only the packages above it."""
+    from importlib.util import find_spec
+
+    try:
+        return find_spec(module) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _missing_plugin(project: "Project", name: str) -> str:
+    """Return the line of :class:`PytestPluginsError` for *project*'s entry *name*."""
+    from ..config.scope import TOML_SETTINGS_PATH
+
+    return (
+        f"project {project.name!r}: pytest_plugins in {project.root / TOML_SETTINGS_PATH} "
+        f"names {name!r}, which is not an installed pytest plugin: no pytest11 entry "
+        "point and no importable module has that name"
+    )
 
 
 def _session_plugin_args(project_plugins: Sequence[str], *, random_order: bool) -> list[str]:
@@ -1611,6 +1660,9 @@ class _ProjectRun:
 
     project: "Project"
     known: _Known
+    plugins: tuple[str, ...]
+    """The installed plugins its sessions load besides otto's own (:func:`_project_pytest_plugins`),
+    resolved before any session of the call starts."""
     setup: _RunSetup | None = None
     """Where its session writes and how it runs the tests; ``None``: it only collects."""
     matched: set[str] = dataclasses.field(default_factory=set)
@@ -1620,8 +1672,6 @@ class _ProjectRun:
     broken: bool = False
     """A search of this project that stopped read a file that did not collect: should no
     later session of the project run, the run still exits 1 for it, as pytest would."""
-    plugins: tuple[str, ...] = ()
-    """The installed plugins its sessions load besides otto's own: set by :class:`_Sessions`."""
 
 
 class _Sessions:
@@ -1655,9 +1705,6 @@ class _Sessions:
         not_searched: Sequence[str] = (),
     ) -> None:
         self.projects = projects
-        resolved = _project_pytest_plugins([run.project for run in runs])
-        for run, plugins in zip(runs, resolved, strict=True):
-            run.plugins = plugins
         self.not_searched = list(not_searched)
         """The notices for the projects this run does not search, carried by its errors."""
         self.runs = runs
@@ -2015,6 +2062,8 @@ def run_tests(
             cannot be written, or is not empty without ``overwrite_*``.
         otto.params.OptionsValidationError: :func:`prepare_run` found ``cov_tickets_json``
             set with no ``[coverage.tickets]`` table configured.
+        PytestPluginsError: a searched project's ``pytest_plugins`` names a
+            plugin that is not installed; no session has started.
     """
     names = [n.strip() for n in names or [] if n.strip()]
     if all_tests and (names or run_options.markers):
@@ -2056,6 +2105,8 @@ def run_tests(
         searched = _collection_candidates(participation)
         if not searched:
             raise _no_tests(not_searched)
+        # Before the preflight below, which may clear a destination.
+        plugins = _project_pytest_plugins(searched)
 
         # Destination and tickets preflight: local checks only, so they fail
         # before the instrumentation scan. Check-only here: an overwrite
@@ -2080,7 +2131,9 @@ def run_tests(
         home = workspace_home()
         project_test_dirs = [p for r in projects for p in r.tests]
         runs: list[_ProjectRun] = []
-        for project, known in zip(searched, _read_known(searched, home), strict=True):
+        for project, known, project_plugins in zip(
+            searched, _read_known(searched, home), plugins, strict=True
+        ):
             default_junit = log_dir / (f"junit_{project.name}.xml" if multi else "junit.xml")
             if opts.results and multi:
                 # A single explicit --results path would otherwise have every
@@ -2102,7 +2155,9 @@ def run_tests(
                 log_dir=log_dir,
                 project_test_dirs=project_test_dirs,
             )
-            runs.append(_ProjectRun(project=project, known=known, setup=setup))
+            runs.append(
+                _ProjectRun(project=project, known=known, plugins=project_plugins, setup=setup)
+            )
         sessions = _Sessions(
             projects, runs, names, opts, home, session_ctx, not_searched=not_searched
         )
@@ -2187,13 +2242,16 @@ def _refresh_tables(
         SystemExit: ``128 + signum`` when a session was interrupted.
         otto.registry.RegistrationRefused: a test file or conftest
             registered something while loading.
+        PytestPluginsError: a project's ``pytest_plugins`` names a plugin
+            that is not installed; no session has started.
     """
     from ..config.home import workspace_home
 
+    plugins = _project_pytest_plugins(projects)
     home = workspace_home()
     runs = [
-        _ProjectRun(project=r, known=k)
-        for r, k in zip(projects, _read_known(projects, home), strict=True)
+        _ProjectRun(project=r, known=k, plugins=p)
+        for r, k, p in zip(projects, _read_known(projects, home), plugins, strict=True)
     ]
     sessions = _Sessions(projects, runs, [], _COLLECTING, home)
     tables: list[ProjectTable | None] = []
@@ -2263,6 +2321,8 @@ def selected_tests(
             part. The error carries the not-searched lines.
         otto.registry.RegistrationRefused: a test file or conftest
             registered something while loading.
+        PytestPluginsError: a project that takes part names a plugin in its
+            ``pytest_plugins`` that is not installed; no session has started.
     """
     # The composition root: importing it installs the initiator that composes
     # the run's projects when no run is installed (spec 2026-10-11
@@ -2296,9 +2356,13 @@ def _collect_listing(names: list[str], markers: str) -> Listing:
     participation = participating(projects, ctx=ctx)
     not_searched = _not_searched(participation)
     searched = _collection_candidates(participation)
+    plugins = _project_pytest_plugins(searched)
     home = workspace_home()
     known = _read_known(searched, home)
-    runs = [_ProjectRun(project=r, known=k) for r, k in zip(searched, known, strict=True)]
+    runs = [
+        _ProjectRun(project=r, known=k, plugins=p)
+        for r, k, p in zip(searched, known, plugins, strict=True)
+    ]
     sessions = _Sessions(
         projects, runs, names, RunOptions(markers=markers), home, not_searched=not_searched
     )

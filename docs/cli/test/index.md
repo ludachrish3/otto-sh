@@ -104,6 +104,12 @@ it. That holds for otto's own plugins too, which need no entry: in a run in
 file order (`--no-random`), pytest-randomly stays off even when the list
 names it.
 
+A name that is neither an installed plugin's entry point nor a module that
+imports stops the command before any project's tests are collected, with an
+error that names the project, its settings file and the entry. The same
+error stops a listing and the background collection behind TAB completion
+(`otto cache info` shows it).
+
 A test that uses a plugin the project does not name fails the way pytest
 fails without it: `fixture 'mocker' not found` for a fixture the plugin
 provides. A marker the plugin provides draws pytest's unknown-marker warning

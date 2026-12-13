@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from otto.suite.run import RunOptions, run_tests, selected_tests
+from otto.suite.run import PytestPluginsError, RunOptions, run_tests, selected_tests
 
 _MODULE = "otto_probe_pytest_plugin"
 _ENTRY_POINT = "ottoprobe"
@@ -156,3 +156,102 @@ def test_a_plugin_named_by_its_entry_point_and_its_module_loads_once(
         extra=f'pytest_plugins = ["{probe_plugin}", "{_MODULE}"]',
     )
     assert _run(["test_with_the_plugin"], tmp_path / "out") == 0
+
+
+# ── a plugin that is not installed ───────────────────────────────────────────
+
+_PASSES = "def test_passes():\n    pass\n"
+
+
+@pytest.fixture
+def sessions(monkeypatch) -> list[str]:
+    """The project of every pytest session started, by name."""
+    import otto.suite.run as run_module
+
+    seen: list[str] = []
+    real = run_module._run_pytest_session
+
+    def spy(project, *args, **kwargs):
+        seen.append(project.name)
+        return real(project, *args, **kwargs)
+
+    monkeypatch.setattr(run_module, "_run_pytest_session", spy)
+    return seen
+
+
+def _refresh(_names: list[str], _output_dir: Path) -> object:
+    from otto.bootstrap import get_projects
+    from otto.suite.run import _refresh_tables
+
+    return _refresh_tables(get_projects())
+
+
+_EVERY_ENTRY = pytest.mark.parametrize(
+    "entry", [_run, _listing, _refresh], ids=["run", "listing", "refresh"]
+)
+
+
+@_EVERY_ENTRY
+def test_a_plugin_that_is_not_installed_is_a_settings_error_before_any_session(
+    entry, one_project, sessions, tmp_path
+):
+    one_project(files={"tests/test_passes.py": _PASSES}, extra='pytest_plugins = ["pytest_mok"]')
+    with pytest.raises(PytestPluginsError) as raised:
+        entry(["test_passes"], tmp_path / "out")
+    message = str(raised.value)
+    assert "project 'sut'" in message
+    assert "pytest_plugins" in message
+    assert "'pytest_mok'" in message
+    assert sessions == []
+
+
+@_EVERY_ENTRY
+def test_one_project_s_missing_plugin_stops_the_run_before_any_project_s_session(
+    entry, two_projects, sessions, tmp_path
+):
+    """A run of several projects is not aborted partway: none of them starts."""
+    two_projects(
+        a={"tests/test_a.py": _PASSES},
+        b={"tests/test_b.py": _PASSES},
+        b_extra='pytest_plugins = ["pytest_mok"]',
+    )
+    with pytest.raises(PytestPluginsError, match="project 'project_b'"):
+        entry(["test_passes"], tmp_path / "out")
+    assert sessions == []
+
+
+def test_every_missing_plugin_of_every_project_is_named_at_once(two_projects, tmp_path):
+    two_projects(
+        a={"tests/test_a.py": _PASSES},
+        b={"tests/test_b.py": _PASSES},
+        a_extra='pytest_plugins = ["pytest_mok"]',
+        b_extra='pytest_plugins = ["xdist", "pytest_mokk"]',
+    )
+    with pytest.raises(PytestPluginsError) as raised:
+        _run(["test_passes"], tmp_path / "out")
+    message = str(raised.value)
+    assert "project 'project_a'" in message
+    assert "'pytest_mok'" in message
+    assert "project 'project_b'" in message
+    assert "'pytest_mokk'" in message
+    assert "'xdist'" not in message
+
+
+def test_the_completion_child_stamps_the_missing_plugin_as_its_reason(
+    one_project, sessions, tmp_path, monkeypatch
+):
+    """TAB completion's collect child fails naming the project and the key, not silently."""
+    from otto.bootstrap import get_projects
+    from otto.config import collected_tests as tr
+    from otto.config import completion_cache as cc
+    from otto.suite.run import _refresh_tables
+
+    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
+    one_project(files={"tests/test_passes.py": _PASSES}, extra='pytest_plugins = ["pytest_mok"]')
+
+    assert tr.collect_child_main(get_projects, _refresh_tables) == 1
+    reason = (cc._cache_path().parent / cc.COLLECT_COOLDOWN_FILENAME).read_text()
+    assert "project 'sut'" in reason
+    assert "pytest_plugins" in reason
+    assert "'pytest_mok'" in reason
+    assert sessions == []

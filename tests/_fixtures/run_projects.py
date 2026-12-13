@@ -215,13 +215,17 @@ def two_projects(tmp_path, monkeypatch, _generated_modules_evicted):
     """Build two projects, ``project_a`` and ``project_b``, and make them the lab's projects.
 
     Called as ``two_projects(a={...}, b={...})``; returns both directories.
+    *a_extra* and *b_extra* are more of each project's ``.otto/settings.toml``,
+    as :func:`make_project` takes it.
     """
     from tests._fixtures.project_scaffold import make_project
 
-    def build(*, a: dict[str, str], b: dict[str, str]) -> list[Path]:
+    def build(
+        *, a: dict[str, str], b: dict[str, str], a_extra: str = "", b_extra: str = ""
+    ) -> list[Path]:
         dirs = [
-            make_project(tmp_path / name, name=name, tests=["tests"], files=files)
-            for name, files in (("project_a", a), ("project_b", b))
+            make_project(tmp_path / name, name=name, tests=["tests"], files=files, extra=extra)
+            for name, files, extra in (("project_a", a, a_extra), ("project_b", b, b_extra))
         ]
         _wire_projects(monkeypatch, dirs)
         return dirs
