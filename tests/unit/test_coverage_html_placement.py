@@ -27,23 +27,17 @@ import shlex
 
 import pytest
 
-from scripts.coverage_data_only import data_only_override
+from scripts.coverage_data_only import data_only_override, suite_addopts
 from tests._fixtures.make_recipes import makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_tier_marker_invariants import _makefile_pytest_invocations
-
-try:
-    import tomllib  # Python 3.11+
-except ModuleNotFoundError:  # pragma: no cover - 3.10 only, otto's floor
-    import tomli as tomllib
 
 pytestmark = pytest.mark.interpreter_agnostic
 
 
 def addopts_report_kinds(pyproject_text: str) -> "list[str]":
     """The ``--cov-report`` kinds ``addopts`` carries, in order."""
-    ini = tomllib.loads(pyproject_text)
-    tokens = shlex.split(ini["tool"]["pytest"]["ini_options"]["addopts"])
+    tokens = suite_addopts(pyproject_text)
     kinds: "list[str]" = []
     for i, token in enumerate(tokens):
         if token == "--cov-report" and i + 1 < len(tokens):
@@ -99,14 +93,57 @@ def test_addopts_prints_the_console_report_and_writes_no_html() -> None:
 
 
 def test_data_only_changes_just_the_report() -> None:
-    config = tomllib.loads((CHECKOUT_ROOT / "pyproject.toml").read_text())
-    defaults = shlex.split(config["tool"]["pytest"]["ini_options"]["addopts"])
+    defaults = suite_addopts()
     index = defaults.index("--cov-report")
     assert defaults[index + 1] == "term-missing"
-    defaults[index : index + 2] = ["--cov-report="]
+    del defaults[index : index + 2]
     key, value = data_only_override().split("=", 1)
     assert key == "addopts"
-    assert shlex.split(value) == defaults
+    assert shlex.split(value) == [*defaults, "--cov-report="]
+
+
+@pytest.mark.parametrize(
+    "addopts",
+    [
+        "--cov=otto --cov-report term-missing -n auto",
+        "--cov=otto --cov-report=term-missing -n auto",
+        "--cov=otto  --cov-report  term-missing:skip-covered -n auto --cov-report=xml",
+        "--cov=otto -n auto",
+    ],
+    ids=["separate", "joined", "spaced-and-twice", "none"],
+)
+def test_data_only_drops_every_report_however_addopts_spells_it(addopts: str) -> None:
+    """The override works on the options, so no spelling of a report gets past it.
+
+    pytest-cov adds reports together and prints the terminal one when none is
+    named, so a data-only leg needs every report gone and the empty one set.
+    """
+    text = f'[tool.pytest.ini_options]\naddopts = "{addopts}"\n'
+    key, value = data_only_override(text).split("=", 1)
+    assert key == "addopts"
+    assert shlex.split(value) == ["--cov=otto", "-n", "auto", "--cov-report="]
+
+
+def test_the_addopts_reader_returns_the_options_pytest_would_split() -> None:
+    text = "[tool.pytest.ini_options]\naddopts = \"-k 'a b' --cov=otto -n auto\"\n"
+    assert suite_addopts(text) == ["-k", "a b", "--cov=otto", "-n", "auto"]
+    assert suite_addopts() == suite_addopts((CHECKOUT_ROOT / "pyproject.toml").read_text())
+    assert "--cov=otto" in suite_addopts()
+
+
+def test_the_suites_addopts_is_read_in_one_place() -> None:
+    """Every reader calls ``suite_addopts``: a second parse is a second tokeniser to keep right."""
+    home = CHECKOUT_ROOT / "scripts" / "coverage_data_only.py"
+    spelled = re.compile(r"""\[\s*["']addopts["']\s*\]""")
+    sources = [CHECKOUT_ROOT / "noxfile.py"]
+    for tree in ("scripts", "tests"):
+        sources += sorted((CHECKOUT_ROOT / tree).rglob("*.py"))
+    readers = [
+        str(path.relative_to(CHECKOUT_ROOT))
+        for path in sources
+        if spelled.search(path.read_text(encoding="utf-8"))
+    ]
+    assert readers == [str(home.relative_to(CHECKOUT_ROOT))]
 
 
 def test_only_intermediate_legs_suppress_the_report() -> None:

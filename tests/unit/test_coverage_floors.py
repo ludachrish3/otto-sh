@@ -44,11 +44,7 @@ import re
 
 import pytest
 
-try:
-    import tomllib  # Python 3.11+
-except ModuleNotFoundError:  # pragma: no cover - 3.10 only, otto's floor
-    import tomli as tomllib
-
+from scripts.coverage_data_only import suite_addopts
 from tests._fixtures.make_recipes import makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -171,10 +167,8 @@ def test_no_run_records_per_test_coverage_contexts() -> None:
     assert not coveragerc_show_contexts("[html]\ndirectory = x\n")
     assert not coveragerc_show_contexts("[html]\n; show_contexts = True\n")
     assert coveragerc_show_contexts("[run]\nbranch = true\n[html]\nshow_contexts = True\n[paths]\n")
-    addopts = tomllib.loads((CHECKOUT_ROOT / "pyproject.toml").read_text())["tool"]["pytest"][
-        "ini_options"
-    ]["addopts"]
-    assert "--cov-context" not in addopts, "addopts records per-test coverage contexts"
+    recorded = [option for option in suite_addopts() if option.startswith("--cov-context")]
+    assert not recorded, "addopts records per-test coverage contexts"
 
 
 def test_the_full_fold_floor_holds_at_its_codified_minimum() -> None:

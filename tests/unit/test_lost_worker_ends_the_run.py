@@ -20,19 +20,14 @@ nowhere else, so every lane and every ad-hoc run has it.
 """
 
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from scripts.coverage_data_only import suite_addopts
 from tests._fixtures.paths import CHECKOUT_ROOT
-
-try:
-    import tomllib  # Python 3.11+
-except ModuleNotFoundError:  # pragma: no cover - 3.10 only, otto's floor
-    import tomli as tomllib
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -62,8 +57,7 @@ def test_after(i):
 
 def xdist_scheduling_options(pyproject_text: str) -> "list[str]":
     """The ``addopts`` tokens that decide how xdist distributes work and treats a dead worker."""
-    ini = tomllib.loads(pyproject_text)
-    tokens = shlex.split(ini["tool"]["pytest"]["ini_options"]["addopts"])
+    tokens = suite_addopts(pyproject_text)
     kept: "list[str]" = []
     for i, token in enumerate(tokens):
         if token in ("--dist", "--max-worker-restart") and i + 1 < len(tokens):
