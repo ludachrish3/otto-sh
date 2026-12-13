@@ -3272,6 +3272,10 @@ lists together when they share an input. For example, the lazy package
 checks scan for facades once during collection, and the host record resolves
 user roles once per batch of recipes. Each new batch reads its own scenario.
 Keep `--dist loadgroup` so tests sharing an `xdist_group` stay on one worker.
+The guards that read a real collection of the whole tree take it from the
+`collect_marker_sets` fixture in `tests/unit/test_lane_invariants.py`. It
+spawns one child collection per session, however many modules bind it. Its
+consumers share the `lane_leg_membership` group.
 
 About fifty guard modules parse every tracked test source, and a guard that
 walks a tree again for each thing it looks for pays for the tree several

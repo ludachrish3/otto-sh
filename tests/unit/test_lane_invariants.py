@@ -75,6 +75,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -93,6 +94,7 @@ from noxfile import (
 )
 from scripts import gate_scope as gs
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
+from tests._fixtures import session_memo
 from tests._fixtures.make_recipes import (
     is_commented_recipe,
     makefile_live_recipe,
@@ -919,20 +921,22 @@ def _marker_set_collector(collect_child, reached: "tuple[str, ...]"):
     whole: one with a root outside *reached* (`tests/_fixtures`, or `tests`,
     which reaches the fixture projects testpaths leaves out), or a root with
     no item under it (a file pytest only collects when it is named).
-    """
-    collected: "dict[tuple[str, ...], list[_Item]]" = {}
 
-    def collect(roots: "tuple[str, ...]") -> "list[_Item]":
+    Each answer is a tuple: one session's consumers all read the same one.
+    """
+    collected: "dict[tuple[str, ...], tuple[_Item, ...]]" = {}
+
+    def collect(roots: "tuple[str, ...]") -> "tuple[_Item, ...]":
         if () not in collected:
-            collected[()] = collect_child(())
+            collected[()] = tuple(collect_child(()))
         if roots not in collected:
-            within = [item for item in collected[()] if _within(item.path, roots)]
+            within = tuple(item for item in collected[()] if _within(item.path, roots))
             answerable = all(
                 any(_within(root, (path,)) for path in reached)
                 and any(_within(item.path, (root,)) for item in within)
                 for root in roots
             )
-            collected[roots] = within if answerable else collect_child(roots)
+            collected[roots] = within if answerable else tuple(collect_child(roots))
         return collected[roots]
 
     return collect
@@ -941,6 +945,10 @@ def _marker_set_collector(collect_child, reached: "tuple[str, ...]"):
 def _write_marker_dump_plugin(plugin_dir: Path) -> None:
     """Write the plugin a collection child loads to dump each item's markers."""
     (plugin_dir / f"{_DUMP_PLUGIN_MODULE}.py").write_text(_MARKER_DUMP_PLUGIN, encoding="utf-8")
+
+
+_COLLECTOR_MEMO = "lane-leg-collector"
+"""The :mod:`tests._fixtures.session_memo` name of the session's one collector."""
 
 
 @pytest.fixture(scope="session")
@@ -952,12 +960,57 @@ def collect_marker_sets(tmp_path_factory: pytest.TempPathFactory):
     ``@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)``. The consumers share one
     ``xdist_group`` so a distributed run pays for one worker's collection,
     not several workers' duplicates.
+
+    Other modules bind this fixture under the same name (`test_gate_scope`,
+    `test_make_quick`), pytest keeps one cache per binding, and this module is
+    loaded twice (by pytest, and under its dotted name by those modules). The
+    collector is therefore kept by :func:`session_memo.per_session`: one child
+    collection per session, whichever binding asks first, where each binding
+    used to spawn its own.
     """
-    plugin_dir = tmp_path_factory.mktemp("lane_leg_collect")
-    _write_marker_dump_plugin(plugin_dir)
-    return _marker_set_collector(
-        lambda roots: _collect_marker_sets(plugin_dir, roots), tuple(pyproject_testpaths(_REPO))
-    )
+    return _session_marker_collector(tmp_path_factory.getbasetemp())
+
+
+def _session_marker_collector(
+    basetemp: Path,
+) -> "Callable[[tuple[str, ...]], tuple[_Item, ...]]":
+    """The collector of the session whose base temp directory is *basetemp*, made once.
+
+    Making it spawns nothing: the collector collects when it is first asked.
+    """
+
+    def make() -> "Callable[[tuple[str, ...]], tuple[_Item, ...]]":
+        plugin_dir = basetemp / "lane_leg_collect"
+        plugin_dir.mkdir(exist_ok=True)
+        _write_marker_dump_plugin(plugin_dir)
+        return _marker_set_collector(
+            lambda roots: _collect_marker_sets(plugin_dir, roots),
+            tuple(pyproject_testpaths(_REPO)),
+        )
+
+    return session_memo.per_session(_COLLECTOR_MEMO, basetemp, make)
+
+
+def test_every_binding_of_the_collection_fixture_shares_the_session_s_collector(
+    tmp_path: Path,
+) -> None:
+    """Each module that binds `collect_marker_sets` gets its own fixture cache from pytest,
+    and this module is loaded under two names; the session still has one collector, which
+    every copy of the fixture hands out: three bindings used to spawn three whole-tree
+    children. Another session (another base temp directory) gets a collector of its own."""
+    from tests.unit import test_lane_invariants as dotted
+
+    one, two = tmp_path / "one", tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+    try:
+        first = _session_marker_collector(one)
+        assert dotted._session_marker_collector(one) is first
+        assert _session_marker_collector(two) is not first
+        assert (one / "lane_leg_collect" / f"{_DUMP_PLUGIN_MODULE}.py").is_file()
+    finally:
+        session_memo.forget(_COLLECTOR_MEMO, one)
+        session_memo.forget(_COLLECTOR_MEMO, two)
 
 
 def test_every_lane_root_is_answered_by_one_child_collection() -> None:
@@ -987,8 +1040,8 @@ def test_every_lane_root_is_answered_by_one_child_collection() -> None:
     for root in sorted(roots - {()}):
         expected = [item for item in everything if _within(item.path, root)]
         assert expected, f"the fake tree must hold items under {root}"
-        assert collect(root) == expected, root
-    assert collect(()) == everything
+        assert collect(root) == tuple(expected), root
+    assert collect(()) == tuple(everything)
     # One answer spelled out rather than derived, so `_within` is not judging itself.
     file_roots = next(root for root in roots if "tests/unit/host/test_unix_host.py" in root)
     assert "tests/unit/host/test_unix_host.py::t" in {item.nodeid for item in collect(file_roots)}
@@ -1000,7 +1053,7 @@ def test_every_lane_root_is_answered_by_one_child_collection() -> None:
         ("tests",),  # a root wider than testpaths
         ("tests/elsewhere", "tests/unit/test_named_only.py"),  # a root nothing reached
     ):
-        assert collect(unanswerable) == [_Item(f"{unanswerable[0]}::own", frozenset())]
+        assert collect(unanswerable) == (_Item(f"{unanswerable[0]}::own", frozenset()),)
         assert children[-1] == unanswerable, "the whole set is collected for real"
     assert len(children) == 4
 

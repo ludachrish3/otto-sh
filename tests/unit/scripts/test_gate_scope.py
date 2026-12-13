@@ -40,7 +40,8 @@ from tests.unit.test_tier_marker_invariants import (
 pytestmark = pytest.mark.interpreter_agnostic
 
 # The memoised real-collection fixture: pytest registers a fixture per module by attribute
-# name, so binding it here gives this module its own cache (and its own single collection).
+# name, so binding it here gives this module its own fixture cache; the collector behind
+# it is the session's one (`session_memo`), so the child collection is not repeated.
 collect_marker_sets = _lane_invariants.collect_marker_sets
 
 
@@ -1764,7 +1765,7 @@ def _ci_hostless_legs() -> "list[_Leg]":
 
 
 @functools.cache
-def _items_by_path(collect) -> "dict[str, list]":
+def _items_by_path(collect) -> "types.MappingProxyType[str, tuple]":
     """The collection's items grouped by file, built once per collection (#1253).
 
     The commit census asks for one file's items for every tracked test module; scanning the
@@ -1773,7 +1774,7 @@ def _items_by_path(collect) -> "dict[str, list]":
     grouped: "dict[str, list]" = {}
     for item in collect(()):
         grouped.setdefault(item.path, []).append(item)
-    return grouped
+    return types.MappingProxyType({path: tuple(items) for path, items in grouped.items()})
 
 
 def _uncovered(
@@ -1785,7 +1786,7 @@ def _uncovered(
     hostless suite locally, CI does.
     """
     legs = [*_oracle_legs(lines, makefile), *(ci or [])]
-    items = _items_by_path(collect).get(path, [])
+    items = _items_by_path(collect).get(path, ())
     selected = _selected_node_ids(legs, items)
     return [item.nodeid for item in items if item.nodeid not in selected]
 
