@@ -76,6 +76,12 @@ run
 exec
 ```
 
+### Login
+
+`otto host <id> login` hands your terminal to the host's shell and runs no command of otto's, so it has no page of its own.
+
+`login-frame`: you can log in to a host with `otto host <id> login` and see none of otto's markers on your terminal or in the run's `session.log`. Checked on a GNU/Linux machine and a BusyBox device over `ssh` and `telnet`, and on a GNU/Linux machine over `console`. A login as another user through a login proxy (`--user`) is checked only on hosts that declare such a user: a GNU/Linux machine over `ssh` and `telnet`. Not checked on a console served by QEMU's raw telnet bridge, where a login currently types stray bytes and drops your first keystroke (issue #2037).
+
 (command-contracts-checked)=
 
 ## How otto checks a contract
