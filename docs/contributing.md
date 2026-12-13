@@ -315,6 +315,14 @@ cold. An option given on a command line (`-o`) is not in the digest, so
 `enable_assertion_pass_hook` is set in a configuration file or not at all;
 `tests/unit/test_ci_gate_admission.py` holds the tree to that.
 
+`scripts/source_mtimes.py` is CI's tool, for a directory one checkout owns.
+On your machine the suite's bytecode directory is shared by every checkout
+and holds no manifest, and a sync there would delete every other checkout's
+bytecode, so the command refuses a directory that holds bytecode and no
+manifest (exit 2). To try it locally, give it a directory of its own
+(`--cache`, and the same directory as `PYTHONPYCACHEPREFIX` for the runs);
+`--take-over` deletes what is there and proceeds.
+
 The cache is keyed by leg, exact interpreter build, lockfile, that same
 digest and ISO week, and pull requests only restore it. `main` saves one per
 saving leg per week for each state of the rest of the key, not one per

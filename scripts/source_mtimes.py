@@ -65,6 +65,12 @@ no sync in between, and then put back. Every job syncs before it compiles.
 saved: it deletes what the next :func:`sync` would delete, by the same rule,
 so a saved cache holds no bytecode that is thrown away on arrival.
 
+The command refuses a directory that holds bytecode and no manifest
+(:func:`unrecorded`) unless told ``--take-over``: on a developer's machine the
+suite's bytecode directory is shared by every checkout, and a sync from one
+would delete all the others' bytecode. CI's directory is empty or restored
+with its manifest, so nothing there is refused.
+
 Standard library only, so CI can run it before anything is installed.
 """
 
@@ -354,6 +360,21 @@ def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, in
     return restored, renewed
 
 
+def unrecorded(cache: Path) -> bool:
+    """Whether *cache* holds bytecode and no manifest: a directory this tool never wrote.
+
+    A cache this tool keeps always holds its manifest, whether or not it can
+    still be trusted: every sync writes it before anything compiles. Bytecode
+    with no manifest beside it was put there by something else, and the
+    suite's bytecode directory on a developer's machine is exactly that: one
+    directory for every checkout, where a sync from one checkout would delete
+    every other's.
+    """
+    if (cache / MANIFEST_NAME).exists():
+        return False
+    return any(name.endswith(BYTECODE_SUFFIXES) for _, _, names in os.walk(cache) for name in names)
+
+
 def main(argv: "Sequence[str] | None" = None) -> int:
     """``sync --cache DIR`` before a run, ``prune --cache DIR`` before the cache is saved.
 
@@ -374,6 +395,12 @@ def main(argv: "Sequence[str] | None" = None) -> int:
         "its bytecode files are deleted when that manifest cannot be trusted",
     )
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="the checkout")
+    parser.add_argument(
+        "--take-over",
+        action="store_true",
+        help="sync or prune a directory that holds bytecode and no manifest: all of that "
+        "bytecode is deleted, other checkouts' included",
+    )
     args = parser.parse_args(argv)
     root = args.root.resolve()
     if args.command == "config":
@@ -382,6 +409,16 @@ def main(argv: "Sequence[str] | None" = None) -> int:
     if args.cache is None:
         parser.error(f"{args.command} needs --cache")
     cache = args.cache.expanduser()
+    if unrecorded(cache) and not args.take_over:
+        print(
+            f"{cache} holds bytecode and no manifest ({MANIFEST_NAME}): it is not a cache "
+            f"this tool keeps, and a {args.command} would delete all of it, the bytecode of "
+            "every other checkout that compiles there included. Name a directory of this "
+            "checkout's own (PYTHONPYCACHEPREFIX for the runs, --cache here), or pass "
+            "--take-over to delete it.",
+            file=sys.stderr,
+        )
+        return 2
     if args.command == "prune":
         print(f"{prune(root, cache)} bytecode files of no tracked source deleted from {cache}")
         return 0

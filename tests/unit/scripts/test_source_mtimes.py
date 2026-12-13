@@ -711,3 +711,50 @@ def test_the_command_syncs_the_named_cache(repo, tmp_path, capsys):
         "b.py",
         "pkg/a.py",
     ]
+
+
+@pytest.mark.parametrize("command", ["sync", "prune"])
+def test_the_command_refuses_a_directory_of_bytecode_it_never_recorded(
+    repo, tmp_path, capsys, command
+):
+    """Pointed at a cache it did not make, the command deletes nothing.
+
+    The suite's local bytecode directory is shared by every checkout on the
+    machine and holds no manifest: a sync there would find no bytecode of
+    this checkout's it can trust and delete every other checkout's. In CI
+    the directory is empty or was saved with its manifest, so this never
+    stops a job.
+    """
+    cache = tmp_path / "shared"
+    others = _mirror(cache, tmp_path / "another-checkout" / "pkg" / "a.py")
+    others.parent.mkdir(parents=True)
+    others.write_bytes(_COMPILED)
+    times = _times(repo)
+
+    assert sm.main([command, "--cache", str(cache), "--root", str(repo)]) == 2
+
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert "holds bytecode and no manifest" in said.err
+    assert "--take-over" in said.err
+    assert others.exists()
+    assert not (cache / sm.MANIFEST_NAME).exists()
+    assert _times(repo) == times
+
+    assert sm.main([command, "--cache", str(cache), "--root", str(repo), "--take-over"]) == 0
+    assert not others.exists()
+
+
+def test_the_command_takes_an_empty_directory_and_one_with_a_manifest_unasked(repo, tmp_path):
+    """What CI gives it: no cache yet, or a restored one, whose manifest came with it."""
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "notes.txt").write_text("no bytecode")
+    assert sm.main(["sync", "--cache", str(cache), "--root", str(repo)]) == 0
+
+    stray = _mirror(cache, tmp_path / "elsewhere" / "a.py")
+    stray.parent.mkdir(parents=True)
+    stray.write_bytes(_COMPILED)
+    (cache / sm.MANIFEST_NAME).write_text("a manifest of a layout long gone")
+    assert sm.main(["sync", "--cache", str(cache), "--root", str(repo)]) == 0
+    assert not stray.exists(), "an untrusted manifest still takes its bytecode with it"
