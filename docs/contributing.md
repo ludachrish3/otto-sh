@@ -3228,6 +3228,13 @@ it).
 Keep class and registry edits outside that block. A temporary edit undone
 inside it could escape the closing check.
 
+A test in `test_run_sessions.py` can run several pytest sessions. It uses
+`frozen_worker_heap` so those sessions share one freeze of the outer heap.
+Python can still collect objects the test creates. The fixture thaws the
+older objects and collects them at teardown so leak reports name the test
+that ran the sessions. Keep tests that need an older object's finalizer
+to run between sessions outside this module.
+
 Coverage runs measure branches throughout. The dashboard and intermediate
 Python legs keep their data and leave reporting to the final append leg.
 In CI the three primary sessions upload their data and `coverage-hostless`
