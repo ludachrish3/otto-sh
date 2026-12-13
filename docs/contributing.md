@@ -3403,6 +3403,15 @@ patches the shared answer's inputs computes its own.
 
 - The four tests in `tests/unit/test_support_matrix.py` that inject four
   endings into one inner conformance session share that session.
+- The same module hands the page renderer one build of the conformance
+  cells and profiles, which every page otherwise rebuilt.
+
+An expensive answer that several tests read is computed once and handed to
+each as a copy. Share only what no test in the module changes: a test that
+patches the shared answer's inputs computes its own.
+
+- The four tests in `tests/unit/test_support_matrix.py` that inject four
+  endings into one inner conformance session share that session.
 
 ### What a gate costs
 

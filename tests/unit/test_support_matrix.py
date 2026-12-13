@@ -416,6 +416,34 @@ COMPLETE_MEASURED_BROKEN = {
 }
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _renderer_reads_the_tree_once():
+    """Give the page renderer this module's one build of the cells and profiles it reads.
+
+    ``render_support_matrix._suite_cells`` (every hermetic and bed cell) and
+    ``discover_profiles`` (the bed labs' userlands) each build hosts through
+    otto's factory, and the renderer asks again for every page, about a
+    hundred times in this module. Both answer from the bed lab data, the
+    recordings and otto's own host classes, which no test here changes: the
+    tests that patch the renderer patch its words (``VOICE``, the gap and form
+    tables, a declared limitation), never its cells. So the renderer is
+    handed one build, as copies no page can alter for the next. A test that
+    calls either function itself still gets a fresh build.
+    """
+    import scripts.render_support_matrix as rsm
+
+    cells = tuple(_suite_cells())
+    profiles = tuple(discover_profiles())
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(rsm, "_suite_cells", lambda: list(cells))
+        patch.setattr(
+            rsm,
+            "discover_profiles",
+            lambda: [dataclasses.replace(p, elements=list(p.elements)) for p in profiles],
+        )
+        yield
+
+
 @pytest.fixture(scope="module")
 def validator() -> Draft202012Validator:
     """The schema, checked for well-formedness before it is trusted to judge."""
@@ -5675,7 +5703,7 @@ def test_a_skipped_observation_is_not_evidence(committed):
     assert any("statement about the RUN" in bucket.reason for bucket in result.discarded)
 
 
-def test_a_collated_artifact_passes_every_offline_guard(validator, committed):
+def test_a_collated_artifact_passes_every_offline_guard(validator, committed, bed_nodeids):
     """The end-to-end claim: what collation writes survives the guards, together.
 
     Not a restatement of the per-field tests above. Those inject one defect at a
@@ -5688,7 +5716,7 @@ def test_a_collated_artifact_passes_every_offline_guard(validator, committed):
     assert _messages(validator, matrix) == []
     assert element_accounting_errors(matrix) == []
     assert cell_outcome_errors(matrix) == []
-    assert positive_control_errors(matrix, collect_conformance_nodeids(bed=True)) == []
+    assert positive_control_errors(matrix, bed_nodeids) == []
 
 
 # --------------------------------------------------------------------------
