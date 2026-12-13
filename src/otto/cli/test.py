@@ -1,4 +1,4 @@
-"""Run tests by name or by marker expression.
+"""Run tests by name, by node id or by marker expression.
 
 ``otto test`` is one command::
 
@@ -13,8 +13,11 @@ in a ``not searched`` line, and ``-I <project>`` brings it back).
 ``test_reboot`` selects every test of that name, in any class,
 module or project (every parametrization of it); ``TestDevice`` selects every
 test in every class of that name; ``TestDevice::test_reboot`` selects that
-test in every such class. ``-m EXPR`` narrows the named tests, or, with no
-names, selects on its own. ``--all`` runs every test, and takes no names
+test in every such class. A word naming a test file, alone or followed by
+``::`` and nodes in it (``tests/test_device.py::TestDevice::test_reboot``),
+is a pytest node id; when every word is one, each project collects only the
+files they name (:doc:`/cli/test/selection`). ``-m EXPR`` narrows the named
+tests, or, with no names, selects on its own. ``--all`` runs every test, and takes no names
 and no ``-m``. A run needs a name, ``-m`` or ``--all``: a bare ``otto test``
 is refused rather than starting a whole run by accident. An unknown name is
 a usage error with did-you-mean suggestions.
@@ -982,7 +985,10 @@ def _build_test_app() -> typer.Typer:
             Optional[list[str]],  # noqa: UP045 — Typer asserts on X | None
             typer.Argument(
                 metavar="NAMES...",
-                help="Tests to run: test_x, TestClass, or TestClass::test_x. Any number.",
+                help=(
+                    "Tests to run: test_x, TestClass, TestClass::test_x, or a test file or "
+                    "node id (tests/test_a.py::test_x). Any number."
+                ),
                 autocompletion=_names_completer,
                 show_default=False,
             ),
