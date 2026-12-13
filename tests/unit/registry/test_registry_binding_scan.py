@@ -14,6 +14,7 @@ surface beside an engine table: no ``Any``, no ``Callable[..., Any]``, no bare
 
 import ast
 
+from tests._fixtures.import_walk import imported_members
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 ENGINE = {"Registry", "BackendRegistry", "Subscription", "RegistryView"}
@@ -21,58 +22,21 @@ ENGINE_MODULE = "otto.registry"
 SRC = CHECKOUT_ROOT / "src" / "otto"
 
 
-def _absolute(node: ast.ImportFrom, module: str, is_package: bool) -> str:
-    """The absolute module an ImportFrom names, resolving ``from .. import x`` (module is None)."""
-    if node.level == 0:
-        return node.module or ""
-    parts = module.split(".")
-    base = parts if is_package else parts[:-1]
-    base = base[: len(base) - (node.level - 1)]
-    return ".".join([*base, node.module] if node.module else base)
-
-
-def _engine_aliases(tree: ast.Module, module: str, is_package: bool) -> "list[set[str]]":
-    """``[names, modules]``: local names bound to an engine type, and to the engine module."""
-    names: set[str] = set()
-    modules: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            source = _absolute(node, module, is_package)
-            for alias in node.names:
-                if source == ENGINE_MODULE and alias.name in ENGINE:
-                    names.add(alias.asname or alias.name)
-                elif f"{source}.{alias.name}" == ENGINE_MODULE:
-                    # from otto import registry / from .. import registry
-                    modules.add(alias.asname or alias.name)
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == ENGINE_MODULE:
-                    # bound as "otto.registry" when not aliased
-                    modules.add(alias.asname or alias.name)
-    return [names, modules]
-
-
-def _is_engine_ref(expr: ast.expr, names: set[str], modules: set[str]) -> bool:
+def _is_engine_ref(expr: ast.expr, bindings: dict[str, str]) -> bool:
     if isinstance(expr, ast.Subscript):
         expr = expr.value
-    if isinstance(expr, ast.Name):
-        return expr.id in names
-    return (
-        isinstance(expr, ast.Attribute)
-        and expr.attr in ENGINE
-        and ast.unparse(expr.value) in modules
-    )
+    return isinstance(expr, (ast.Name, ast.Attribute)) and ast.unparse(expr) in bindings
 
 
 def scan(source: str, module: str = "otto.host.sample", is_package: bool = False) -> "list[str]":
     """Every class in *source* that subclasses an engine type, however the type is imported."""
     tree = ast.parse(source)
-    names, modules = _engine_aliases(tree, module, is_package)
+    package = module if is_package else module.rpartition(".")[0]
+    bindings = imported_members(tree, package, ENGINE_MODULE, ENGINE)
     return [
         f"subclass {node.name}"
         for node in ast.walk(tree)
-        if isinstance(node, ast.ClassDef)
-        and any(_is_engine_ref(b, names, modules) for b in node.bases)
+        if isinstance(node, ast.ClassDef) and any(_is_engine_ref(b, bindings) for b in node.bases)
     ]
 
 

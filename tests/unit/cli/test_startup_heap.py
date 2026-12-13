@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from tests._fixtures.generated_project import generate_project
+from tests._fixtures.import_walk import imported_members, package_of
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.warm_tab import TYPER_ENTRY, cli_env
 
@@ -297,25 +298,41 @@ _COLLECTOR_SETTERS = {"freeze", "unfreeze", "disable", "enable", "set_threshold"
 """The ``gc`` functions that change the collector for the whole process."""
 
 
-def _collector_changes(path: Path) -> "list[tuple[str, str]]":
-    """Each (enclosing function, ``gc`` attribute) in *path* that changes the collector."""
+def _collector_changes(source: str, package: str) -> "list[tuple[str, str]]":
+    """Each enclosing function and collector setter referenced in *source*."""
+    if "gc" not in source:
+        return []
+    tree = ast.parse(source)
+    bindings = imported_members(tree, package, "gc", _COLLECTOR_SETTERS)
     found: list[tuple[str, str]] = []
 
     def visit(node: ast.AST, scope: str) -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             scope = node.name
         if (
-            isinstance(node, ast.Attribute)
-            and node.attr in _COLLECTOR_SETTERS
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "gc"
+            isinstance(node, (ast.Name, ast.Attribute))
+            and isinstance(node.ctx, ast.Load)
+            and (setter := bindings.get(ast.unparse(node)))
         ):
-            found.append((scope, node.attr))
+            found.append((scope, setter))
         for child in ast.iter_child_nodes(node):
             visit(child, scope)
 
-    visit(ast.parse(path.read_text(encoding="utf-8")), "<module>")
+    if bindings:
+        visit(tree, "<module>")
     return found
+
+
+@pytest.mark.parametrize(
+    ("source", "setter"),
+    [
+        ("from gc import disable\ndisable()", "disable"),
+        ("import gc as collector\ncollector.freeze()", "freeze"),
+        ("from gc import set_debug as debug\ndebug(0)", "set_debug"),
+    ],
+)
+def test_collector_guard_resolves_imports(source, setter):
+    assert _collector_changes(source, "otto.cli") == [("<module>", setter)]
 
 
 def test_only_the_console_scripts_one_function_changes_the_collector():
@@ -328,7 +345,7 @@ def test_only_the_console_scripts_one_function_changes_the_collector():
     changes = {
         str(path.relative_to(src)): found
         for path in sorted(src.rglob("*.py"))
-        if "gc." in path.read_text(encoding="utf-8") and (found := _collector_changes(path))
+        if (found := _collector_changes(path.read_text(encoding="utf-8"), package_of(path)))
     }
 
     assert changes == {

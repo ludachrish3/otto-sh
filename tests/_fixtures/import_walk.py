@@ -43,6 +43,36 @@ def resolve_import(package: str, node: ast.ImportFrom) -> str:
     return ".".join([*base, *([node.module] if node.module else [])])
 
 
+def imported_members(
+    tree: ast.Module, package: str, target: str, members: set[str]
+) -> "dict[str, str]":
+    """Map each spelling imported from *target* to its original member name.
+
+    Include imports inside functions. Both guards scan a whole file for
+    possible uses, without trying to follow assignments or shadowing.
+    """
+    bindings: dict[str, str] = {}
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            source = resolve_import(package, node)
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if source == target and alias.name in members:
+                    bindings[local] = alias.name
+                elif f"{source}.{alias.name}" == target:
+                    # from otto import registry / from .. import registry
+                    modules.add(local)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == target:
+                    local = alias.asname or alias.name
+                    modules.add(local)
+    for local in modules:
+        bindings.update({f"{local}.{name}": name for name in members})
+    return bindings
+
+
 class ImportWalk(ast.NodeVisitor):
     """Collect every import statement in a source, as tach counts them.
 
