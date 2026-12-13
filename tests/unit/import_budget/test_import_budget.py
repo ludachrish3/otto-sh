@@ -16,15 +16,16 @@ from pathlib import Path
 import pytest
 
 from tests._fixtures.budget_harness import load_harness
+from tests._fixtures.cache_key import snapshot
 
 harness = load_harness()
 
-_TABLE_MEASUREMENTS: "dict[tuple[str, str], dict]" = {}
-"""``(measured interpreter, surface key)`` -> its measurement (:func:`table_measurement`)."""
+_TABLE_MEASUREMENTS: "dict[tuple[str, object], dict]" = {}
+"""Measurements by interpreter and surface configuration."""
 
 
-def table_measurement(key: str) -> dict:
-    """Table surface *key*'s :func:`measure_surface` result, measured once per test process.
+def table_measurement(surface) -> dict:
+    """Table *surface*'s :func:`measure_surface` result, measured once per test process.
 
     The budget gate (:func:`test_import_budget`) measures every table surface,
     and several other tests ask their own question of the same unmodified
@@ -40,9 +41,9 @@ def table_measurement(key: str) -> dict:
     that share a key run on one xdist worker (:func:`shares_measurement`), so
     the sharing holds under ``-n``.
     """
-    memo_key = (harness.measured_python(), key)
+    memo_key = (harness.measured_python(), snapshot(vars(surface)))
     if memo_key not in _TABLE_MEASUREMENTS:
-        _TABLE_MEASUREMENTS[memo_key] = harness.measure_surface(harness.surface_by_key(key))
+        _TABLE_MEASUREMENTS[memo_key] = harness.measure_surface(surface)
     return copy.deepcopy(_TABLE_MEASUREMENTS[memo_key])
 
 
@@ -197,7 +198,7 @@ def test_exactly_two_surfaces_cover_the_composition_root():
     assert harness.surface_by_key("bootstrap_project").project_files == 50
     # And the flag has to reach the child, or the surface measures its twin.
     assert (
-        table_measurement(bootstrapped[0].key)["otto_modules"]
+        table_measurement(bootstrapped[0])["otto_modules"]
         != harness.measure(bootstrapped[0].argv)["otto_modules"]
     )
 
@@ -214,7 +215,7 @@ def test_check_surface_flags_a_real_entry_failure_exit():
     failure path is exercised on a real measurement.
     """
     surface = harness.surface_by_key("version_project")
-    result = table_measurement(surface.key)
+    result = table_measurement(surface)
     failed = dict(result, exit_code=1)
     violations = harness.check_surface(surface, failed)
     assert any("measured a failure path" in v for v in violations), violations
@@ -252,7 +253,7 @@ def test_import_budget(surface, request):
     The measurement is :func:`table_measurement`'s, which every other test
     that asks about this unmodified surface shares.
     """
-    result = table_measurement(surface.key)
+    result = table_measurement(surface)
     if surface.tracked:
         violations = harness.check_exit(surface, result)
     else:
@@ -526,7 +527,7 @@ def test_version_does_not_read_the_corpus():
 
     base = harness.surface_by_key("version_project")
     large = dataclasses.replace(base, key="version_project_large", project_files=200)
-    small_ops = table_measurement(base.key)["file_ops"]
+    small_ops = table_measurement(base)["file_ops"]
     large_ops = harness.measure_surface(large)["file_ops"]
     delta = large_ops["workspace"] - small_ops["workspace"]
     assert delta == 0, f"--version still scales with the corpus: {small_ops} -> {large_ops}"
@@ -555,7 +556,7 @@ def test_project_bearing_surfaces_actually_find_the_generated_project():
     from otto.config.project import Project
 
     surface = harness.surface_by_key("help_project")
-    live = table_measurement(surface.key)["file_ops"]["workspace"]
+    live = table_measurement(surface)["file_ops"]["workspace"]
 
     env = harness.surface_env(surface)
     project_root = Path(env["OTTOPATH"])
@@ -603,7 +604,7 @@ def test_project_bearing_surface_does_not_grow_sys_path():
     ``help_project_warm`` reports 0. Asserting the pair belongs to the surface
     that measures the cached path, not to this counter's own liveness pin.
     """
-    result = table_measurement("version_project")
+    result = table_measurement(harness.surface_by_key("version_project"))
     entries = result["fixture_path_entries"]
     assert entries == 0, f"{entries} sys.path entries came from the project under measurement"
 
@@ -611,7 +612,7 @@ def test_project_bearing_surface_does_not_grow_sys_path():
 @shares_measurement("run")
 def test_non_project_surfaces_report_no_fixture_path_entries():
     """The other end of the counter: 0 where there is no fixture at all."""
-    assert table_measurement("run")["fixture_path_entries"] == 0
+    assert table_measurement(harness.surface_by_key("run"))["fixture_path_entries"] == 0
 
 
 def test_fixture_path_entries_counts_the_paths_it_is_given(monkeypatch):
@@ -665,7 +666,7 @@ def test_name_only_surfaces_execute_no_test_modules():
     CACHED path — the one a second and every later ``otto --help`` takes.
     """
     for key in ("version_project", "help_project_warm"):
-        mods = table_measurement(key)["modules"]
+        mods = table_measurement(harness.surface_by_key(key))["modules"]
         test_mods = [m for m in mods if m.rpartition(".")[2].startswith("test_")]
         assert test_mods == [], f"{key} executed test modules: {test_mods}"
 
@@ -761,7 +762,7 @@ def test_a_warm_surface_is_seeded_and_repeats_identically(tmp_path):
     # The cold twin is measured WITHOUT the redirect, as every other test
     # measures it: this arm compares `workspace`, which counts otto's reads of
     # the corpus and which no bytecode cache outside the tree can move.
-    cold = table_measurement("help_project")["file_ops"]
+    cold = table_measurement(harness.surface_by_key("help_project"))["file_ops"]
     assert first["workspace"] < cold["workspace"], (
         f"the seed run left nothing behind: warm {first} vs cold {cold}"
     )
@@ -897,10 +898,10 @@ def test_bootstrap_project_is_the_project_bearing_sibling():
     the project's settings, putting its lib dirs on the path, importing its init
     tree); no test file is imported outside a pytest session.
     """
-    empty = table_measurement("run_bootstrapped")["file_ops"]
+    empty = table_measurement(harness.surface_by_key("run_bootstrapped"))["file_ops"]
     assert empty["workspace"] == 0, empty
 
-    with_project = table_measurement("bootstrap_project")["file_ops"]
+    with_project = table_measurement(harness.surface_by_key("bootstrap_project"))["file_ops"]
     assert with_project["workspace"] > 0, with_project
 
 
@@ -977,7 +978,7 @@ def test_completion_env_reaches_the_child():
     import dataclasses
 
     plain = dataclasses.replace(surface, key="completion_no_env", env_extra=())
-    completing = table_measurement(surface.key)["non_stdlib_modules"]
+    completing = table_measurement(surface)["non_stdlib_modules"]
     full = harness.measure_surface(plain)["non_stdlib_modules"]
     assert len(completing) < len(full), (len(completing), len(full))
 
@@ -1108,7 +1109,7 @@ def _small_corpus_measurement(base) -> dict:
         f"`{base.key}` is generated at {base.project_files} files in "
         f"{base.project_dirs_count} dirs, not the scaling pins' small corpus"
     )
-    return table_measurement(base.key)
+    return table_measurement(base)
 
 
 def _tab_does_not_scale(key: str, label: str) -> None:
@@ -2146,3 +2147,35 @@ def test_check_exit_reads_the_tab_answer_a_result_file_child_printed():
         "print('init')\nprint('run')\n"
     )
     assert json.loads(harness._run_child(code)) == {"a": 1, "stdout": "init\nrun\n"}
+
+
+def test_the_gate_measures_the_actual_surface(monkeypatch, request):
+    from dataclasses import replace
+
+    surface = replace(
+        harness.surface_by_key("help_project_warm"), argv=["--help"], seed_argv=["--help"]
+    )
+    calls = []
+
+    def measure(actual):
+        calls.append(actual)
+        return {"file_ops": {"total": 1}, "argv": list(actual.argv)}
+
+    monkeypatch.setattr(harness, "measure_surface", measure)
+    monkeypatch.setattr(harness, "measured_python", lambda: "test-interpreter")
+    monkeypatch.setattr(
+        harness,
+        "check_surface",
+        lambda s, result, **kw: [] if result["argv"] == s.argv else ["stale command"],
+    )
+    test_import_budget(surface, request)
+    table_measurement(surface)["argv"].clear()
+    test_import_budget(surface, request)
+    surface.argv[:] = ["no-such-command"]
+    test_import_budget(surface, request)
+    surface.seed_argv[:] = ["--version"]
+    test_import_budget(surface, request)
+    monkeypatch.setattr(harness, "measured_python", lambda: "other-interpreter")
+    test_import_budget(surface, request)
+    assert len(calls) == 4
+    assert all(actual is surface for actual in calls)

@@ -3423,8 +3423,9 @@ patches the shared answer's inputs computes its own.
   its three scans, and parses a text only once: the answer it keeps per
   text's digest is whether it has a table, never the tree.
 - In `tests/unit/import_budget/test_import_budget.py`, every test that asks
-  about an unmodified table surface reads `table_measurement(key)`, the
-  measurement the budget gate takes. Those tests carry
+  about an unmodified table surface reads `table_measurement(surface)`, the
+  measurement the budget gate takes. It keys the result on the interpreter
+  and the full surface configuration, including both argument lists. Those tests carry
   `shares_measurement(key)`, an `xdist_group` that puts them on one worker
   under `-n`. A test that varies a surface, or measures one twice on purpose,
   still calls `measure_surface` itself.
