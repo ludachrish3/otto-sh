@@ -153,6 +153,49 @@ def test_the_command_clears_by_name_and_fails_on_an_unknown_one(tmp_path):
     assert status.stdout.startswith("bytecode: off\n")
 
 
+@pytest.mark.parametrize(
+    "environ",
+    [
+        {},
+        {"PYTHONPYCACHEPREFIX": "/chosen"},
+        {"PYTHONPYCACHEPREFIX": "/chosen", sc.OFF_VARIABLE: "bytecode"},
+    ],
+    ids=["kept", "inherited", "inherited-and-off"],
+)
+def test_the_path_of_the_bytecode_cache_is_the_directory_a_session_compiles_into(tmp_path, environ):
+    """One answer for the session and for whoever saves the directory (CI's cache steps).
+
+    An inherited ``PYTHONPYCACHEPREFIX`` wins for both: a job that sets one
+    must restore and save that directory, not one the suite never uses.
+    """
+    environ = {"XDG_CACHE_HOME": str(tmp_path), **environ}
+    prefix, private = sc.session_bytecode_prefix(environ)
+    assert not private
+    assert sc.kept_at("bytecode", environ) == Path(prefix)
+
+
+def test_a_cache_kept_in_memory_has_no_path(tmp_path):
+    assert sc.kept_at("verb-menu", {"XDG_CACHE_HOME": str(tmp_path)}) is None
+    with pytest.raises(sc.UnknownCacheError):
+        sc.kept_at("bytecod", {})
+
+
+def test_the_command_prints_the_path_and_nothing_else(tmp_path):
+    """The command CI's setup action asks, so the directory is decided here alone."""
+    kept = _command(tmp_path, "path", "bytecode")
+    assert (kept.returncode, kept.stdout) == (
+        0,
+        f"{sc.bytecode_prefix({'XDG_CACHE_HOME': str(tmp_path)})}\n",
+    ), kept.stderr
+
+    in_memory = _command(tmp_path, "path", "verb-menu")
+    assert (in_memory.returncode, in_memory.stdout) == (1, "")
+    assert "verb-menu keeps nothing on disk" in in_memory.stderr
+
+    unknown = _command(tmp_path, "path", "bytecod")
+    assert (unknown.returncode, unknown.stdout) == (2, "")
+
+
 def test_every_entry_is_filed_under_its_own_name():
     assert all(name == cache.name for name, cache in sc.CACHES.items())
 

@@ -547,29 +547,29 @@ def test_the_bytecode_cache_is_pruned_under_its_manifest_and_then_saved_after_th
     )
 
 
-def test_the_bytecode_cache_directory_is_named_once_and_is_the_suites():
-    """The steps cache and sync the directory the suite compiles into, whatever the cache home.
+def test_the_bytecode_cache_directory_is_asked_of_the_suite_and_named_once():
+    """The steps cache and sync the directory the suite compiles into, whatever the environment.
 
-    One step spells it, the others take its output, and the spelling is
-    ``bytecode_prefix``'s: under ``$XDG_CACHE_HOME`` when set, else ``~/.cache``.
+    One step asks ``suite_caches`` for it, by the command the make targets
+    use, and the others take that step's output. No step restates the path:
+    a copy would miss the rule that a job's own ``PYTHONPYCACHEPREFIX`` wins,
+    and restore and save a directory the suite never uses.
     """
     steps = {step["name"]: step for step in ACTION["runs"]["steps"]}
     naming = steps["Name the bytecode cache (leg, exact interpreter, lockfile, week)"]
-    home = Path("/cache-home")
-    below = suite_caches.bytecode_prefix({"XDG_CACHE_HOME": str(home)}).relative_to(home)
-    assert suite_caches.bytecode_prefix({}) == Path("~/.cache").expanduser() / below
-    assert (
-        f'echo "dir=${{XDG_CACHE_HOME:-$HOME/.cache}}/{below.as_posix()}" >> "$GITHUB_OUTPUT"'
-        in naming["run"]
-    )
+    asked = makefile_variable(_MAKEFILE, "SUITE_CACHES") + " path bytecode"
+    assert asked == "uv run python -m tests._fixtures.suite_caches path bytecode"
+    assert f"dir=$({asked})\n" in naming["run"]
+    assert 'echo "dir=$dir" >> "$GITHUB_OUTPUT"' in naming["run"]
+    for action in (ACTION, SAVE_ACTION):
+        restated = suite_caches.bytecode_prefix({}).name
+        assert restated not in json.dumps(action), "the action restates the directory"
+        assert "XDG_CACHE_HOME" not in json.dumps(action)
 
     taken = "${{ steps.bytecode.outputs.dir }}"
     assert steps["Restore the bytecode cache"]["with"]["path"] == taken
     sync = steps["Give unchanged sources the times the restored bytecode was written under"]
     assert sync["run"] == f'python3 scripts/source_mtimes.py sync --cache "{taken}"'
-    spelled = [step["name"] for step in ACTION["runs"]["steps"] if below.name in json.dumps(step)]
-    assert spelled == [naming["name"]], "the directory is spelled in one step only"
-    assert below.name not in json.dumps(SAVE_ACTION), "the save takes the directory as an input"
     for action in (ACTION, SAVE_ACTION):
         assert source_mtimes.MANIFEST_NAME not in json.dumps(action), "the tool names its manifest"
 

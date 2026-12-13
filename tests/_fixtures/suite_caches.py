@@ -1,8 +1,9 @@
 """The test suite's caches: one named entry each, switched off and cleared by name.
 
-Every mechanism that lets one test run reuse what an earlier one computed is
-an entry of :data:`CACHES`. The entry says what the cache holds, where all of
-its state lives and what a run does without it, so that each one can be
+The caches this module names are the entries of :data:`CACHES`: the ones the
+suite itself fills and serves from between or within runs. An entry says what
+the cache holds, where all of its state lives and what a run does without it,
+so that each one can be
 
 * **switched off for a run**: ``OTTO_TEST_CACHE_OFF=bytecode,<name>`` (or
   ``all``) in the environment. :func:`enabled` is the one reader of that
@@ -12,11 +13,19 @@ its state lives and what a run does without it, so that each one can be
 * **cleared**: ``make test-cache-clear CACHE=<name>`` (or ``CACHE=all``)
   removes exactly the entry's :attr:`SuiteCache.locations`;
 * **inspected**: ``make test-cache-status`` prints each entry's state, size
-  and location.
+  and location;
+* **located**: ``python -m tests._fixtures.suite_caches path <name>`` prints
+  the directory a run keeps the entry in under this environment
+  (:func:`kept_at`). CI's cache steps ask it, so the directory they restore
+  and save is decided here and nowhere else.
 
-The BusyBox artifact cache (``tests/_fixtures/busybox.py``) is not an entry:
-it holds downloaded, hash-verified inputs, not something a run computed, and
-keeps its own ``OTTO_BUSYBOX_CACHE``.
+Not every mechanism by which a run reuses an earlier one's work is an entry.
+The BusyBox artifact cache (``tests/_fixtures/busybox.py``) holds downloaded,
+hash-verified inputs, not something a run computed, and keeps its own
+``OTTO_BUSYBOX_CACHE``; pytest's ``.pytest_cache`` is pytest's, with its own
+``-p no:cacheprovider`` and ``--cache-clear``; the import budget's base
+records (``scripts/import_budget_delta.py``) are validated and keyed by that
+script.
 
 A cache is added by adding its entry here and asking :func:`enabled` at the
 site that serves from it, never by a switch of its own.
@@ -156,6 +165,22 @@ def enabled(name: str, environ: "Mapping[str, str] | None" = None) -> bool:
     return name not in switched_off(environ)
 
 
+def kept_at(name: str, environ: "Mapping[str, str] | None" = None) -> "Path | None":
+    """The directory a run keeps the cache called *name* in; ``None`` for one kept in memory.
+
+    Where *environ* redirects the cache (an inherited ``PYTHONPYCACHEPREFIX``
+    for ``bytecode``), that is the directory: it is the one runs use.
+    """
+    if name not in CACHES:
+        raise UnknownCacheError([name], "kept_at()")
+    environ = os.environ if environ is None else environ
+    cache = CACHES[name]
+    redirected = cache.redirect(environ)
+    if redirected:
+        return Path(redirected)
+    return next(iter(cache.locations(environ)), None)
+
+
 def session_bytecode_prefix(
     environ: "Mapping[str, str] | None" = None,
 ) -> "tuple[str, bool]":
@@ -173,9 +198,12 @@ def session_bytecode_prefix(
     off = switched_off(environ)  # first: a misspelt name stops the run in either case
     inherited = environ.get("PYTHONPYCACHEPREFIX")
     if inherited:
+        # Before any home lookup, which kept_at needs to tell a redirect from
+        # the suite's own directory: a session with no home still honours it.
+        # kept_at gives the same directory (tests/unit/test_cache_registry.py).
         return inherited, False
     if BYTECODE.name not in off:
-        return str(bytecode_prefix(environ)), False
+        return str(kept_at(BYTECODE.name, environ)), False
     return tempfile.mkdtemp(prefix="otto-pytest-pycache-off-"), True
 
 
@@ -233,16 +261,25 @@ def clear(names: "Sequence[str]", environ: "Mapping[str, str] | None" = None) ->
 
 
 def main(argv: "Sequence[str] | None" = None) -> int:
-    """``status``, or ``clear NAME...``: the commands behind the two make targets."""
+    """``status`` and ``clear NAME...`` (the two make targets), and ``path NAME``."""
     parser = argparse.ArgumentParser(prog="python -m tests._fixtures.suite_caches")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="each cache's state, size and location")
     clearing = commands.add_parser("clear", help="remove the named caches' state")
     clearing.add_argument("names", nargs="+", metavar="NAME", help=f"a cache, or {ALL!r}")
+    locating = commands.add_parser("path", help="the directory a run keeps the named cache in")
+    locating.add_argument("name", metavar="NAME", help="a cache")
     args = parser.parse_args(argv)
     try:
         if args.command == "status":
             print("\n".join(status_lines()))  # noqa: T201 — a command's output
+            return 0
+        if args.command == "path":
+            kept = kept_at(args.name)
+            if kept is None:
+                print(f"{args.name} keeps nothing on disk", file=sys.stderr)  # noqa: T201
+                return 1
+            print(kept)  # noqa: T201 — a command's output
             return 0
         removed = clear(args.names)
     except UnknownCacheError as error:

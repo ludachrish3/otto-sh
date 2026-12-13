@@ -255,10 +255,11 @@ package directory's mtime and moves another process's file-operation counts
 (#321/#343/#360/#361). That cache also lives outside the checkout, which is why
 `make clean` does not empty it.
 
-Every cache that lets a test run reuse what an earlier one computed is one
-named entry in `tests/_fixtures/suite_caches.py`, so each can be handled on
-its own (the BusyBox artifact cache holds downloaded, hash-verified inputs and
-keeps its own `OTTO_BUSYBOX_CACHE`):
+The caches the suite itself fills and serves from are named entries in
+`tests/_fixtures/suite_caches.py`, so each can be handled on its own. (Not
+every reuse is one: the BusyBox artifact cache holds downloaded, hash-verified
+inputs and keeps its own `OTTO_BUSYBOX_CACHE`, `.pytest_cache` is pytest's,
+and the import budget's base records are that script's.)
 
 - `make test-cache-status` lists them: whether each is on, what it holds,
   where its state lives and how large it is. With `PYTHONPYCACHEPREFIX`
@@ -273,6 +274,10 @@ keeps its own `OTTO_BUSYBOX_CACHE`):
   reaches every xdist worker and every test.
 - `make test-cache-clear CACHE=<name>` (or `CACHE=all`) removes that cache's
   state; the next run rebuilds it.
+- `uv run python -m tests._fixtures.suite_caches path bytecode` prints the
+  directory runs compile into under the current environment (your
+  `PYTHONPYCACHEPREFIX` when you set one). CI's cache steps ask it and do not
+  spell the directory themselves.
 
 CI restores the `bytecode` cache on the legs that collect a whole test tree
 (`bytecode-scope` in `.github/actions/hostless-setup/action.yml`): a cold

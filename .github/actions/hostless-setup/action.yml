@@ -69,7 +69,11 @@ runs:
     # them (the repository's cache quota is shared with every other cache).
     # Within the week the sources `main` has changed since are compiled
     # afresh in each run, which the sync below decides file by file. The
-    # directory is tests/_fixtures/suite_caches.py's `bytecode_prefix`.
+    # directory is asked of tests/_fixtures/suite_caches.py, which decides
+    # where a session compiles: the suite's own, or the job's
+    # PYTHONPYCACHEPREFIX when it sets one. Under `uv run`, as the make
+    # targets ask it: the `tests` package imports pytest, and the run step's
+    # own `uv run` would build this environment a moment later anyway.
     - name: Name the bytecode cache (leg, exact interpreter, lockfile, week)
       if: inputs.bytecode-scope != ''
       id: bytecode
@@ -83,7 +87,8 @@ runs:
         prefix="pycache-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.bytecode-scope }}-$interpreter-$lock-$config-"
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
         echo "key=$prefix$week" >> "$GITHUB_OUTPUT"
-        echo "dir=${XDG_CACHE_HOME:-$HOME/.cache}/otto/pytest-pycache" >> "$GITHUB_OUTPUT"
+        dir=$(uv run python -m tests._fixtures.suite_caches path bytecode)
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
     - name: Restore the bytecode cache
       if: inputs.bytecode-scope != ''
