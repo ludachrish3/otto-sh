@@ -453,7 +453,9 @@ Rulings that stand:
     measured.
 - The bed is shared. The conformance lane's watchdog was 1,650 s against
   1,499 s on its last run when this was written; since the frame
-  contract it is 2,250 s against a slowest measured run of 2,083 s.
+  contract it was 2,250 s against a slowest measured run of 2,083 s, and
+  since the path contracts it is 2,550 s against 2,311 s on a quiet
+  machine.
 
 New here, not an earlier ruling: no container cell is published until
 identity and stopping hold inside a container. A container cell may exist in
@@ -1976,6 +1978,36 @@ name); a `;` (the canary created); two sources with one name (the
 earlier file replaced by a command). The #1635 row is a unit test of
 the command line, since it never reaches a host.
 
+**As built, with no user (2026-12-13).** Six surfaces, not five: `~` is a
+surface of its own, since a surface is one contract and the `~` row shares
+none with the relative one. Its control hands the refusal judge a named
+home that landed. The domain is 27 bed cells: every cell of `test2` (the
+unix guest with the most, 11, its console cells included), every cell of
+`bb1350`, one Zephyr guest's cell, and one cell of each other element.
+The three home surfaces (relative, `~`, `;`) run on the unix cells of
+those. `~` on the local host is not in this pull request: a put there
+writes into the working directory of whoever runs the suite. What the bed
+measured, each carried as an expected failure bounded by the exact parts
+that fail:
+
+- #1670 on every backend, Zephyr's console included: two same-named
+  sources both report success and one file is left; under
+  `concurrent=True` it sometimes holds neither source's bytes.
+- #1671 on scp's `get`: a spaced name is split, and the text after a `;`
+  runs on the host.
+- #1722: `~` reaches the home only over ftp and on scp's `get`; with
+  `default_dest_dir` set, ftp joins `~` onto it; no backend refuses
+  `~name`, and each takes it as a directory of that name.
+- #1907 on a Zephyr console: a put of a spaced name reports success and
+  lands an empty file named by the first half; the get reports success
+  with an empty file.
+- #1635 on the command line, for `put`'s destination and for `get`'s
+  source.
+
+The bed has no ftp server whose view differs from the host's, so the
+contract passes on ftp with no mapping between the two (#2062); the cell
+that shows it is #2063.
+
 ### What two existing subjects take in
 
 **A session's life** (landings 6 and 8). These four are binding on
@@ -2039,7 +2071,9 @@ None of them waits for landing 4 or 5: a contract that is green before
 the planner moves the code and green after it is the check that the
 move changed nothing (goal 4).
 
-**What this costs.** The bed lane's slowest measured run is 2,083 s
+**What this costs.** (Before the path contracts; with them the lane
+took up to 2,311 s on a quiet machine and the ceiling is 2,550 s by the
+Makefile's rule.) The bed lane's slowest measured run is 2,083 s
 under a 2,250 s ceiling, so by the Makefile's rule a bed addition of
 any size may raise the ceiling, and Chris sees each rise with its
 measurement. (The second frame pull request did not: with the `login`
