@@ -3279,6 +3279,16 @@ consumers share the `lane_leg_membership` group. So do the gate-scope tests
 that classify every tracked test module, because they share one
 classification of the tree.
 
+Collection only grows the heap, to about two million objects for the unit
+tree, and each full garbage collection walks all of it. Left alone, the
+collector ran 13 of them while collecting, 2.6 s of a 21 s collection in
+every worker. The root conftest's `pytest_collection` wrapper postpones them
+and runs one as collection ends, before the first test
+(`full_collections_postponed` in `tests/_fixtures/_gc_freeze.py`). The young
+generations still run, so memory is unchanged. Once the tests run, full
+collections are rare on a heap that size: 3 in 2,468 tests, measured with
+two million objects of ballast.
+
 About fifty guard modules parse every tracked test source, and a guard that
 walks a tree again for each thing it looks for pays for the tree several
 times. Walk it once and collect what you need, and parse only the files a

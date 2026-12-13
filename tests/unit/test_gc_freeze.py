@@ -1,7 +1,9 @@
 """Every in-process pytest session runs with the outer heap frozen, and the heap is thawed after.
 
 See :mod:`tests._fixtures._gc_freeze` for why a window, and what a window
-delays (never drops).
+delays (never drops). The same module postpones the full collections of the
+collection phase (:func:`full_collections_postponed`); its tests are at the
+end of this one.
 """
 
 import gc
@@ -15,7 +17,14 @@ import _pytest.pytester
 import pytest
 
 from tests._fixtures import _gc_freeze
-from tests._fixtures._gc_freeze import FrozenWindow, frozen_outer_heap, install, window_open
+from tests._fixtures._gc_freeze import (
+    NO_FULL_COLLECTION,
+    FrozenWindow,
+    frozen_outer_heap,
+    full_collections_postponed,
+    install,
+    window_open,
+)
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.suite._inner import INNER_ARGS
 
@@ -324,3 +333,139 @@ def test_a_pytester_session_runs_frozen_and_the_heap_is_thawed_after(pytester):
     result = pytester.runpytest_inprocess(*INNER_ARGS)
     result.assert_outcomes(passed=1)
     _assert_unfrozen(before)
+
+
+class _RecordingSchedule:
+    """Stands in for :mod:`gc`: holds three thresholds and records each change and collection."""
+
+    def __init__(self, thresholds: tuple[int, int, int]) -> None:
+        self.thresholds = thresholds
+        self.calls: list[object] = []
+
+    def get_threshold(self) -> tuple[int, int, int]:
+        return self.thresholds
+
+    def set_threshold(self, threshold0: int, threshold1: int, threshold2: int, /) -> None:
+        self.thresholds = (threshold0, threshold1, threshold2)
+        self.calls.append(self.thresholds)
+
+    def collect(self) -> int:
+        self.calls.append("collect")
+        return 0
+
+
+def test_a_postponing_block_raises_only_the_oldest_threshold_then_restores_and_collects():
+    recording = _RecordingSchedule((700, 10, 10))
+    with full_collections_postponed(recording):
+        recording.calls.append("block")
+    assert recording.calls == [(700, 10, NO_FULL_COLLECTION), "block", (700, 10, 10), "collect"]
+
+
+def test_a_postponing_block_keeps_thresholds_that_are_not_the_defaults():
+    """What it found is what it puts back: a session started with other thresholds keeps them."""
+    recording = _RecordingSchedule((2000, 25, 3))
+    with full_collections_postponed(recording):
+        assert recording.thresholds == (2000, 25, NO_FULL_COLLECTION)
+    assert recording.thresholds == (2000, 25, 3)
+
+
+def test_a_postponing_block_inside_another_leaves_the_outer_one_postponed():
+    """A nested session's collection ends inside the outer one's: the outer stays postponed."""
+    recording = _RecordingSchedule((700, 10, 10))
+    with full_collections_postponed(recording):
+        with full_collections_postponed(recording):
+            pass
+        assert recording.thresholds == (700, 10, NO_FULL_COLLECTION)
+    assert recording.thresholds == (700, 10, 10)
+
+
+def test_a_postponing_block_that_raises_restores_the_thresholds_and_raises_it():
+    recording = _RecordingSchedule((700, 10, 10))
+    with (
+        pytest.raises(RuntimeError, match="collection blew up"),
+        full_collections_postponed(recording),
+    ):
+        raise RuntimeError("collection blew up")
+    assert recording.thresholds == (700, 10, 10)
+    assert "collect" not in recording.calls
+
+
+def test_the_real_collector_accepts_the_postponing_threshold():
+    before = gc.get_threshold()
+    with full_collections_postponed():
+        assert gc.get_threshold() == (before[0], before[1], NO_FULL_COLLECTION)
+    assert gc.get_threshold() == before
+
+
+_GROWING_HEAP = """\
+import gc
+import sys
+
+from tests._fixtures._gc_freeze import full_collections_postponed
+
+full: list[str] = []
+young: list[int] = []
+
+
+def _count(phase, info):
+    if phase == "stop":
+        (full if info["generation"] == 2 else young).append(info["collected"])
+
+
+def grow():
+    kept = []
+    for number in range(300_000):
+        kept.append({"number": number, "pair": [number, number]})
+        if number % 3 == 0:
+            cycle = []
+            cycle.append(cycle)
+    return kept
+
+
+gc.collect()
+gc.callbacks.append(_count)
+plain = grow()
+unpostponed = len(full)
+del full[:], young[:]
+with full_collections_postponed():
+    postponed_heap = grow()
+    inside = len(full)
+    young_inside = sum(young)
+print("FULL", unpostponed, inside, len(full) - inside, "YOUNG", young_inside)
+"""
+
+
+def test_a_growing_heap_is_walked_once_at_the_end_and_its_garbage_is_still_reclaimed(tmp_path):
+    """In a fresh interpreter: full collections outside the block, none inside, one as it ends.
+
+    The young generations still run inside the block, which is what keeps the
+    memory flat: they reclaim the cycles the loop drops.
+    """
+    script = tmp_path / "growing_heap.py"
+    script.write_text(_GROWING_HEAP)
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(CHECKOUT_ROOT), *filter(None, [env.get("PYTHONPATH")])]
+    )
+    run = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    words = run.stdout.split()
+    assert words[0] == "FULL", run.stdout + run.stderr
+    assert words[4] == "YOUNG", run.stdout + run.stderr
+    unpostponed, inside, closing, young_inside = (
+        int(words[1]),
+        int(words[2]),
+        int(words[3]),
+        int(words[5]),
+    )
+    assert unpostponed > 1, "the plain heap was not walked repeatedly: the probe proves nothing"
+    assert inside == 0, "a full collection ran inside the block"
+    assert closing == 1, "the block did not end with exactly one full collection"
+    assert young_inside >= 90_000, "the young generations stopped reclaiming inside the block"

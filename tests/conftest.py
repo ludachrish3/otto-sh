@@ -278,7 +278,10 @@ from tests._fixtures._coverage_preinit import (
     force_coverage_schema_init,
     preinit_failure_message,
 )
-from tests._fixtures._gc_freeze import frozen_worker_heap  # noqa: F401 — a fixture, registered here
+from tests._fixtures._gc_freeze import (
+    frozen_worker_heap,  # noqa: F401 — a fixture, registered here
+    full_collections_postponed,
+)
 from tests._fixtures._gc_freeze import install as install_frozen_heap_windows
 from tests._fixtures._lazy_exports import (
     evict_leaked_lazy_exports,
@@ -374,6 +377,21 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     if collection_path.name == "conftest.py" and b">>>" not in collection_path.read_bytes():
         return True
     return None
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_collection(session: pytest.Session):  # type: ignore[no-untyped-def]
+    """Collect with full garbage collections postponed, then run one before the first test.
+
+    Collection only grows the heap, and each full collection walks all of it:
+    13 of them cost 2.6 s of the unit tree's 21 s collection, in every xdist
+    worker (see :mod:`tests._fixtures._gc_freeze`, "The third user"). The
+    young generations run as ever, so memory does not grow. An xdist
+    controller collects nothing; its block is empty and its closing
+    collection walks a small heap.
+    """
+    with full_collections_postponed():
+        return (yield)
 
 
 def pytest_collection_finish(session):  # type: ignore[no-untyped-def]

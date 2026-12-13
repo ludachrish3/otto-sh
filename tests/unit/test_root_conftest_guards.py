@@ -21,6 +21,10 @@ ends with two live otto registry tables sharing one ``(module, kind)``.
 holds filled exactly when ``otto.bootstrap`` is loaded, even when a test is
 what loaded it.
 
+The root conftest's ``pytest_collection`` wrapper postpones the full garbage
+collections of the collection phase and puts the thresholds back before the
+first test (``tests/_fixtures/_gc_freeze.py``).
+
 ``tests/unit/test_lazy_packages.py`` tests the check's functions directly;
 what this module pins is the WIRING. Each test runs an inner session with the
 checkout's root conftest registered as a plugin
@@ -697,3 +701,29 @@ def _teardown_error_sections(stdout: str) -> dict[str, str]:
         for header, end in zip(headers, ends, strict=True)
         if header.group(1)
     }
+
+
+PROBE_POSTPONED_COLLECTIONS = """\
+import gc
+
+from tests._fixtures._gc_freeze import NO_FULL_COLLECTION
+
+# Read while pytest collects this module, and again inside the test.
+WHILE_COLLECTING = gc.get_threshold()
+
+
+def test_collection_ran_postponed_and_the_test_does_not():
+    assert WHILE_COLLECTING[2] == NO_FULL_COLLECTION
+    now = gc.get_threshold()
+    assert now[:2] == WHILE_COLLECTING[:2]
+    assert now[2] != NO_FULL_COLLECTION
+"""
+
+
+def test_collection_runs_with_full_collections_postponed_and_tests_do_not(
+    inner: pytest.Pytester,
+) -> None:
+    (inner.path / "test_probe_postponed.py").write_text(PROBE_POSTPONED_COLLECTIONS)
+    result = inner.runpytest_subprocess(*PROBE_ARGS, timeout=180)
+    combined = str(result.stdout) + str(result.stderr)
+    assert _outcomes(result) == {"passed": 1}, combined
