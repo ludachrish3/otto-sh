@@ -11,8 +11,8 @@ Two ways the environment used to decide them:
   autoload. With ``PYTEST_DISABLE_PLUGIN_AUTOLOAD`` set, ``--randomly-seed``
   was a usage error, and a ``--no-random`` run silently dropped
   ``asyncio_mode`` and ``timeout_method``. otto names the three with ``-p``
-  now, and switches the autoload off itself (#2007), so with or without
-  ``PYTEST_DISABLE_PLUGIN_AUTOLOAD`` the session holds the same plugins.
+  now, and switches the autoload off itself (#2007): the variable no longer
+  changes what the session loads.
 
 The dev venv carries pytest-cov, so these tests block it through
 ``PYTEST_ADDOPTS``, which is how pytest sees an environment without it. The
@@ -55,12 +55,11 @@ def test_times_out():
 """
 
 _WITHOUT_PYTEST_COV = {"PYTEST_ADDOPTS": "-p no:tach -p no:pytest_cov"}
-_NO_AUTOLOAD = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
 
 _ENVS = pytest.mark.parametrize(
     "extra_env",
-    [_WITHOUT_PYTEST_COV, None, _NO_AUTOLOAD],
-    ids=["pytest-cov-absent", "pytest-cov-installed", "no-plugin-autoload"],
+    [_WITHOUT_PYTEST_COV, None],
+    ids=["pytest-cov-absent", "pytest-cov-installed"],
 )
 
 

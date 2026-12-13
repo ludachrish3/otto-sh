@@ -36,19 +36,24 @@ def test_with_the_plugin(probe):
 """
 
 
+def _install_plugin(site: Path, monkeypatch, module: str, entry_point: str, fixture: str) -> None:
+    """Install, under *site*, a ``pytest11`` plugin whose module defines *fixture*."""
+    dist = site / f"{module}-1.0.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {module}\nVersion: 1.0\n")
+    (dist / "entry_points.txt").write_text(f"[pytest11]\n{entry_point} = {module}\n")
+    (site / f"{module}.py").write_text(
+        f"import pytest\n\n\n@pytest.fixture\ndef {fixture}():\n    return 'from the plugin'\n"
+    )
+    monkeypatch.delitem(sys.modules, module, raising=False)
+
+
 @pytest.fixture
 def probe_plugin(tmp_path, monkeypatch) -> str:
     """Install a ``pytest11`` plugin whose module defines a ``probe`` fixture; return its name."""
     site = tmp_path / "site"
-    dist = site / f"{_MODULE}-1.0.dist-info"
-    dist.mkdir(parents=True)
-    (dist / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {_MODULE}\nVersion: 1.0\n")
-    (dist / "entry_points.txt").write_text(f"[pytest11]\n{_ENTRY_POINT} = {_MODULE}\n")
-    (site / f"{_MODULE}.py").write_text(
-        "import pytest\n\n\n@pytest.fixture\ndef probe():\n    return 'from the plugin'\n"
-    )
+    _install_plugin(site, monkeypatch, _MODULE, _ENTRY_POINT, "probe")
     monkeypatch.syspath_prepend(str(site))
-    monkeypatch.delitem(sys.modules, _MODULE, raising=False)
     return _ENTRY_POINT
 
 
@@ -60,7 +65,17 @@ def _listing(names: list[str], _output_dir: Path) -> int:
     return selected_tests(names).exit_code
 
 
-_ENTRIES = pytest.mark.parametrize("entry", [_run, _listing], ids=["run", "listing"])
+def _refresh(_names: list[str], _output_dir: Path) -> int:
+    """Seed every project's test-names table, as TAB completion's collect child does."""
+    from otto.bootstrap import get_projects
+    from otto.suite.run import _refresh_tables
+
+    return 0 if all(table is not None for table in _refresh_tables(get_projects())) else 1
+
+
+_ENTRIES = pytest.mark.parametrize(
+    "entry", [_run, _listing, _refresh], ids=["run", "listing", "refresh"]
+)
 
 
 @_ENTRIES
@@ -82,6 +97,28 @@ def test_an_installed_plugin_the_project_names_is_loaded(
     )
     assert entry(["test_with_the_plugin"], tmp_path / "out") == 0
     assert _MODULE in sys.modules
+
+
+def test_two_projects_in_one_run_each_load_their_own_plugins(two_projects, tmp_path, monkeypatch):
+    """Each project's session holds the plugins it names, and not the other project's."""
+    site = tmp_path / "site"
+    _install_plugin(site, monkeypatch, "otto_probe_a", "probe_a", "probe_a")
+    _install_plugin(site, monkeypatch, "otto_probe_b", "probe_b", "probe_b")
+    monkeypatch.syspath_prepend(str(site))
+    test = """\
+def test_{own}(request, probe_{own}):
+    assert probe_{own} == "from the plugin"
+    assert not request.config.pluginmanager.has_plugin("probe_{other}")
+"""
+    two_projects(
+        a={"tests/test_a.py": test.format(own="a", other="b")},
+        b={"tests/test_b.py": test.format(own="b", other="a")},
+        a_extra='pytest_plugins = ["probe_a"]',
+        b_extra='pytest_plugins = ["otto_probe_b"]',
+    )
+    result = run_tests(all_tests=True, output_dir=tmp_path / "out")
+    assert result.exit_code == 0
+    assert len(result.junit_paths) == 2
 
 
 def _runtime_plugins_once(random_order: bool) -> str:
@@ -179,19 +216,7 @@ def sessions(monkeypatch) -> list[str]:
     return seen
 
 
-def _refresh(_names: list[str], _output_dir: Path) -> object:
-    from otto.bootstrap import get_projects
-    from otto.suite.run import _refresh_tables
-
-    return _refresh_tables(get_projects())
-
-
-_EVERY_ENTRY = pytest.mark.parametrize(
-    "entry", [_run, _listing, _refresh], ids=["run", "listing", "refresh"]
-)
-
-
-@_EVERY_ENTRY
+@_ENTRIES
 def test_a_plugin_that_is_not_installed_is_a_settings_error_before_any_session(
     entry, one_project, sessions, tmp_path
 ):
@@ -205,7 +230,7 @@ def test_a_plugin_that_is_not_installed_is_a_settings_error_before_any_session(
     assert sessions == []
 
 
-@_EVERY_ENTRY
+@_ENTRIES
 def test_one_project_s_missing_plugin_stops_the_run_before_any_project_s_session(
     entry, two_projects, sessions, tmp_path
 ):

@@ -99,8 +99,9 @@ def _write_suite(tmp_path, name):
     return suite
 
 
-def _inner_session(suite_path, extra, plugin):
-    from otto.suite.run import ASYNCIO_LOOP_ARGS
+def _inner_session(suite_path, plugin, *, seed=None):
+    """Run *suite_path* with *plugin* and otto's own plugins, in random order with *seed* given."""
+    from otto.suite.run import ASYNCIO_LOOP_ARGS, _session_plugin_args
 
     try:
         return pytest.main(
@@ -108,14 +109,13 @@ def _inner_session(suite_path, extra, plugin):
                 "-s",
                 "-p",
                 "no:cacheprovider",
-                "-p",
-                "no:playwright",
+                *_session_plugin_args([], random_order=seed is not None),
                 "--override-ini",
                 "addopts=",
                 "-o",
                 "asyncio_mode=auto",
                 *ASYNCIO_LOOP_ARGS,
-                *extra,
+                *([] if seed is None else [f"--randomly-seed={seed}"]),
                 str(suite_path),
             ],
             plugins=[plugin],
@@ -135,7 +135,7 @@ class TestSeedIsAnnounced:
 
         suite = _write_suite(tmp_path, "randorder_announced")
         with caplog.at_level(logging.INFO, logger="otto.suite.plugin"):
-            rc = _inner_session(suite, ["--randomly-seed=4242"], OttoPlugin())
+            rc = _inner_session(suite, OttoPlugin(), seed=4242)
         assert rc == 0
         lines = [r.getMessage() for r in caplog.records if "seed" in r.getMessage()]
         assert lines, "no seed line logged"
@@ -146,6 +146,6 @@ class TestSeedIsAnnounced:
 
         suite = _write_suite(tmp_path, "randorder_silent")
         with caplog.at_level(logging.INFO, logger="otto.suite.plugin"):
-            rc = _inner_session(suite, ["-p", "no:randomly"], OttoPlugin())
+            rc = _inner_session(suite, OttoPlugin())
         assert rc == 0
         assert not [r for r in caplog.records if "seed" in r.getMessage()]

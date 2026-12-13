@@ -74,8 +74,8 @@ dependencies = [
     "pytest>=9.1.1,<10",
     "pytest-asyncio>=1.4.0,<2",
     # pytest-randomly is a runtime dep because `otto test` shuffles user
-    # suites by default (`--random`, `--seed N` to reproduce): pytest
-    # auto-loads it, and a runner whose ordering depends on which extras
+    # suites by default (`--random`, `--seed N` to reproduce): the session
+    # loads it by name, and a runner whose ordering depends on which extras
     # happen to be installed is not a feature, it is an accident.
     "pytest-randomly>=4.1.0,<6",
     "pytest-timeout>=2.3.1,<3",

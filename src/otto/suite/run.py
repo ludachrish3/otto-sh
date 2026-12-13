@@ -1249,19 +1249,25 @@ def _missing_plugin(project: "Project", name: str) -> str:
 def _session_plugin_args(project_plugins: Sequence[str], *, random_order: bool) -> list[str]:
     """Return the arguments that decide which plugins an inner pytest session loads: the one place.
 
-    pytest's plugin autoload is off. It imports every installed ``pytest11``
-    plugin, assertion-rewriting each into the workspace's bytecode directory,
-    and reads every installed distribution's metadata to find them: on every
-    session, at a cost that grows with the environment rather than the
-    project (#2007). The session loads otto's runtime plugins
-    (:data:`_RUNTIME_PLUGINS`, and pytest-randomly when *random_order*) and
-    the project's own (*project_plugins*, its ``pytest_plugins`` setting as
-    :func:`_project_pytest_plugins` resolved it), and no other installed plugin. ``PYTEST_PLUGINS``
-    and a conftest's ``pytest_plugins`` still load what they name, as pytest
-    documents.
+    pytest's plugin autoload is off. It imported every installed ``pytest11``
+    plugin, and assertion-rewrote each into the workspace's bytecode
+    directory, on every session: a cost that grows with the environment
+    rather than the project (#2007). The installed distributions' metadata
+    is still read, less often: pytest resolves each ``-p`` entry-point name
+    by walking them. What the change measured (pull request #2054), ``otto
+    --lab unix test test_example`` on project1: ``dist-info`` opens per run
+    fell from 965 to 547 in the dev venv and from 331 to 219 in a
+    runtime-only one, and median CPU time from 1.28 to 1.00 s and from 1.155
+    to 1.095 s.
 
-    The project's plugins come first, so otto's own word on a plugin is the
-    last one: ``-p no:`` after a ``-p`` of the same name switches it off.
+    The session loads otto's runtime plugins (:data:`_RUNTIME_PLUGINS`, and
+    :data:`_ORDER_PLUGIN` when *random_order*) and the project's own
+    (*project_plugins*, its ``pytest_plugins`` setting as
+    :func:`_project_pytest_plugins` resolved it, which leaves none of otto's
+    in it), and no other installed plugin. ``PYTEST_PLUGINS`` and a
+    conftest's ``pytest_plugins`` still load what they name, as pytest
+    documents; the ``-p no:`` blocks keep the plugins of
+    :data:`otto.models.settings.NEVER_LOADED_PYTEST_PLUGINS` out even then.
     """
     args = ["--disable-plugin-autoload"]
     for name in project_plugins:

@@ -119,7 +119,11 @@ coverage instead.
 A test that uses a plugin the project does not name fails the way pytest
 fails without it: `fixture 'mocker' not found` for a fixture the plugin
 provides. A marker the plugin provides draws pytest's unknown-marker warning
-and does nothing. pytest's own ways to load a plugin still work as pytest
+and does nothing, so a plugin that only adds markers fails no test: its
+markers are simply ignored. anyio's plugin is one to check for: otto installs
+anyio, so its plugin used to load in every session, and a test that uses its
+`anyio` marker or `anyio_backend` fixture now needs `pytest_plugins =
+["anyio"]`. pytest's own ways to load a plugin still work as pytest
 documents them: a `pytest_plugins` list in a `conftest.py` (module names) and
 the `PYTEST_PLUGINS` environment variable.
 

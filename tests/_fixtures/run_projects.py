@@ -47,6 +47,8 @@ def project_double(
         (test_dir / "t.py").write_text(f"def {DOUBLE_TEST_NAME}():\n    pass\n")
     # A real Project always has settings; the coverage decision reads them.
     project.settings = settings if settings is not None else {}
+    # Names no pytest plugin, as a real Project without the key.
+    project.pytest_plugins = []
     # No [project] table, as a real Project without one: a context whose projects
     # are this double resolves the whole-lab fallback, not a Mock's scope.
     project.project_scope = None
@@ -165,13 +167,13 @@ def _generated_modules_evicted(tmp_path, project_root, monkeypatch):
     module ``test_c``. A later test that writes its own ``test_c.py`` elsewhere
     would then collide with the stale entry, so every module whose file lives
     under this test's *tmp_path*, or under its :func:`project_root` when that
-    is elsewhere, is evicted afterwards. ``PYTEST_ADDOPTS``
-    reaches an inner ``pytest.main`` despite its ``addopts=`` override, and
-    pytest-playwright refuses a nested session, so the variable is pinned too.
+    is elsewhere, is evicted afterwards. ``PYTEST_ADDOPTS`` reaches an inner
+    ``pytest.main`` despite its ``addopts=`` override, so the outer run's is
+    removed: the inner session takes only the arguments otto gives it.
     """
     import sys
 
-    monkeypatch.setenv("PYTEST_ADDOPTS", "-p no:playwright")
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     saved_path = list(sys.path)
     yield
     sys.path[:] = saved_path
