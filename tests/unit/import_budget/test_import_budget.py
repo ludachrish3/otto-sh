@@ -17,34 +17,28 @@ import pytest
 
 from tests._fixtures.budget_harness import load_harness
 from tests._fixtures.cache_key import snapshot
+from tests._fixtures.measurement_scope import measurement_scope
 
 harness = load_harness()
 
-_TABLE_MEASUREMENTS: "dict[tuple[str, object], dict]" = {}
-"""Measurements by interpreter and surface configuration."""
 
+@pytest.fixture(scope=measurement_scope)
+def table_measurement():
+    """Measure a table surface once for its consumers, afresh on each repeat.
 
-def table_measurement(surface) -> dict:
-    """Table *surface*'s :func:`measure_surface` result, measured once per test process.
-
-    The budget gate (:func:`test_import_budget`) measures every table surface,
-    and several other tests ask their own question of the same unmodified
-    surface. Repeated measurements of one surface are independent and
-    deterministic (:func:`surface_env`: a fresh home per call, no bytecode
-    written), so one measurement answers every such question, as the gate's
-    surface-specific facts already ride its one measurement. A test that
-    varies a surface, or measures it twice on purpose, still calls
-    :func:`measure_surface` itself.
-
-    Keyed on the measured interpreter as well as the surface, and handed out
-    as a copy, so no caller can change what the next one reads. The tests
-    that share a key run on one xdist worker (:func:`shares_measurement`), so
-    the sharing holds under ``-n``.
+    The budget gate and the scaling pins ask different questions of the same
+    run. Group them on one worker (:func:`shares_measurement`) and hand each a
+    copy. A test deliberately measuring twice calls the harness directly.
     """
-    memo_key = (harness.measured_python(), snapshot(vars(surface)))
-    if memo_key not in _TABLE_MEASUREMENTS:
-        _TABLE_MEASUREMENTS[memo_key] = harness.measure_surface(surface)
-    return copy.deepcopy(_TABLE_MEASUREMENTS[memo_key])
+    measurements: dict[tuple[str, object], dict] = {}
+
+    def measure(surface) -> dict:
+        key = (harness.measured_python(), snapshot(vars(surface)))
+        if key not in measurements:
+            measurements[key] = harness.measure_surface(surface)
+        return copy.deepcopy(measurements[key])
+
+    return measure
 
 
 def shares_measurement(key: str) -> pytest.MarkDecorator:
@@ -177,7 +171,7 @@ def test_the_run_host_and_test_surfaces_carry_a_target_ratio():
 
 
 @shares_measurement("run_bootstrapped")
-def test_exactly_two_surfaces_cover_the_composition_root():
+def test_exactly_two_surfaces_cover_the_composition_root(table_measurement):
     """The bootstrap-inclusive surfaces must exist, and the lazy ones stay lazy.
 
     Kills the blind spot the first of them was added for: every other surface
@@ -204,7 +198,7 @@ def test_exactly_two_surfaces_cover_the_composition_root():
 
 
 @shares_measurement("version_project")
-def test_check_surface_flags_a_real_entry_failure_exit():
+def test_check_surface_flags_a_real_entry_failure_exit(table_measurement):
     """A real-entry surface that exits non-zero measured a failure path, not the surface.
 
     Deleting this branch would let a crashing command pass the ceilings
@@ -221,13 +215,12 @@ def test_check_surface_flags_a_real_entry_failure_exit():
     assert any("measured a failure path" in v for v in violations), violations
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope=measurement_scope)
 def ratio_floor_file_ops() -> int:
-    """``otto --version``'s file operations, measured once per test process.
+    """``otto --version``'s file operations, shared only outside the repeat lane.
 
-    Every target ratio divides by it. Session-scoped and requested only by a
-    surface that has a target, so each xdist worker measures it at most once,
-    in the same environment as the surfaces it divides.
+    Every target ratio divides by it. Only a surface with a target requests
+    the floor, measured in the same environment as the surfaces it divides.
     """
     return harness.measure_file_ops(harness.surface_by_key(harness.RATIO_FLOOR)).total
 
@@ -236,7 +229,7 @@ def ratio_floor_file_ops() -> int:
     "surface",
     [pytest.param(s, id=s.key, marks=shares_measurement(s.key)) for s in harness.SURFACES],
 )
-def test_import_budget(surface, request):
+def test_import_budget(table_measurement, surface, request):
     """The gate: every surface measured ONCE, gated ones against their ceilings.
 
     A tracked surface is never gated, but it still has to run the command it
@@ -509,7 +502,7 @@ def test_every_surface_pins_a_private_otto_home():
 
 
 @shares_measurement("version_project")
-def test_version_does_not_read_the_corpus():
+def test_version_does_not_read_the_corpus(table_measurement):
     """`otto --version` must not read the project at all.
 
     Before the console-script shim: 601 opens at 50 test files, growing ONE PER
@@ -534,7 +527,7 @@ def test_version_does_not_read_the_corpus():
 
 
 @shares_measurement("help_project")
-def test_project_bearing_surfaces_actually_find_the_generated_project():
+def test_project_bearing_surfaces_actually_find_the_generated_project(table_measurement):
     """The liveness pin: the harness's env injection reaches a child that finds a real project.
 
     A project-bearing surface whose ``workspace`` count is what a project-less run
@@ -574,7 +567,7 @@ def test_project_bearing_surfaces_actually_find_the_generated_project():
 
 
 @shares_measurement("version_project")
-def test_project_bearing_surface_does_not_grow_sys_path():
+def test_project_bearing_surface_does_not_grow_sys_path(table_measurement):
     """``add_libs_to_pythonpath`` prepends each project's lib dirs before every
     later import probe — a regression class module count cannot see.
 
@@ -610,7 +603,7 @@ def test_project_bearing_surface_does_not_grow_sys_path():
 
 
 @shares_measurement("run")
-def test_non_project_surfaces_report_no_fixture_path_entries():
+def test_non_project_surfaces_report_no_fixture_path_entries(table_measurement):
     """The other end of the counter: 0 where there is no fixture at all."""
     assert table_measurement(harness.surface_by_key("run"))["fixture_path_entries"] == 0
 
@@ -656,7 +649,7 @@ def test_fixture_path_entries_counts_the_paths_it_is_given(monkeypatch):
 
 
 @shares_measurement("help_project_warm")
-def test_name_only_surfaces_execute_no_test_modules():
+def test_name_only_surfaces_execute_no_test_modules(table_measurement):
     """Importing a project's test files to answer --version/--help is the defect.
 
     A test file is a ``test_*.py`` module, so a module of that name in
@@ -672,7 +665,7 @@ def test_name_only_surfaces_execute_no_test_modules():
 
 
 @shares_measurement("help_project_warm")
-def test_help_io_does_not_scale_with_corpus_size():
+def test_help_io_does_not_scale_with_corpus_size(table_measurement):
     """The cached help path must be O(1) in corpus size, not merely under a ceiling.
 
     A ceiling only catches a constant growing. Two measurements taken in one
@@ -691,7 +684,7 @@ def test_help_io_does_not_scale_with_corpus_size():
     base = harness.surface_by_key("help_project_warm")
     large = dataclasses.replace(base, key="help_large", project_files=200, project_dirs_count=20)
 
-    ops_small = _small_corpus_measurement(base)["file_ops"]
+    ops_small = _small_corpus_measurement(table_measurement, base)["file_ops"]
     ops_large = harness.measure_surface(large)["file_ops"]
 
     assert ops_large["workspace"] - ops_small["workspace"] <= 5, (
@@ -704,7 +697,7 @@ def test_help_io_does_not_scale_with_corpus_size():
 
 
 @shares_measurement("help_project")
-def test_a_warm_surface_is_seeded_and_repeats_identically(tmp_path):
+def test_a_warm_surface_is_seeded_and_repeats_identically(table_measurement, tmp_path):
     """``warm=True`` must actually seed, and warm measurement must be repeatable.
 
     Two properties, and the first is what keeps the second honest. Determinism
@@ -886,7 +879,7 @@ def test_a_caller_writing_into_its_cwd_does_not_move_a_count(tmp_path, monkeypat
 
 
 @shares_measurement("run_bootstrapped")
-def test_bootstrap_project_is_the_project_bearing_sibling():
+def test_bootstrap_project_is_the_project_bearing_sibling(table_measurement):
     """The pair's whole value is that one of them still sees NO project.
 
     ``run_bootstrapped`` isolates the composition root's own import graph, and
@@ -954,7 +947,7 @@ def test_every_tab_surface_lifts_the_host_enumeration_deadline():
 
 
 @shares_measurement("completion_project_warm")
-def test_completion_env_reaches_the_child():
+def test_completion_env_reaches_the_child(table_measurement):
     """``env_extra`` is what makes the completion surface a completion surface.
 
     Without it the same argv is a bare ``otto``, which renders the root help
@@ -984,7 +977,7 @@ def test_completion_env_reaches_the_child():
 
 
 @shares_measurement("completion_project_warm")
-def test_completion_io_does_not_scale_with_corpus_size():
+def test_completion_io_does_not_scale_with_corpus_size(table_measurement):
     """The steady-state TAB cost must be O(1) in corpus size, not merely under a ceiling.
 
     The same guarantee ``test_help_io_does_not_scale_with_corpus_size`` makes
@@ -994,11 +987,11 @@ def test_completion_io_does_not_scale_with_corpus_size():
     and the installed dists add, they add to both sides. The shim's stat pass
     is over the NAMES key set on this site, which is O(top-level).
     """
-    _tab_does_not_scale("completion_project_warm", "completion")
+    _tab_does_not_scale(table_measurement, "completion_project_warm", "completion")
 
 
 @shares_measurement("completion_project_handover")
-def test_completion_handover_io_does_not_scale_with_corpus_size():
+def test_completion_handover_io_does_not_scale_with_corpus_size(table_measurement):
     """The FALLBACK's corpus cost must be O(1) too — the shim's cheapness buys nothing here.
 
     ``completion_project_warm``'s sibling test above pins the shim's own answer
@@ -1011,11 +1004,11 @@ def test_completion_handover_io_does_not_scale_with_corpus_size():
     shim's cheapness on the warm path would otherwise let slip past
     unnoticed, so it needs its own pin.
     """
-    _tab_does_not_scale("completion_project_handover", "completion_handover")
+    _tab_does_not_scale(table_measurement, "completion_project_handover", "completion_handover")
 
 
 @shares_measurement("dispatch_project_warm")
-def test_dispatch_io_does_not_scale_with_corpus_size():
+def test_dispatch_io_does_not_scale_with_corpus_size(table_measurement):
     """A real command must not pay for the test corpus before doing its own work.
 
     The branch of entry() every ordinary command takes: bootstrap, then
@@ -1030,7 +1023,7 @@ def test_dispatch_io_does_not_scale_with_corpus_size():
         base, key="dispatch_large", project_files=200, project_dirs_count=20
     )
 
-    ops_small = _small_corpus_measurement(base)["file_ops"]
+    ops_small = _small_corpus_measurement(table_measurement, base)["file_ops"]
     ops_large = harness.measure_surface(large)["file_ops"]
 
     assert ops_large["workspace"] - ops_small["workspace"] <= 5, (
@@ -1043,7 +1036,7 @@ def test_dispatch_io_does_not_scale_with_corpus_size():
 
 
 @shares_measurement("help_project")
-def test_cold_rebuild_does_not_scale_with_corpus_size():
+def test_cold_rebuild_does_not_scale_with_corpus_size(table_measurement):
     """A cold rebuild reads nothing of the test corpus: O(1), like every other help and TAB.
 
     Cold ``help_project`` rebuilds the ``names`` and ``shim`` sections, whose key
@@ -1056,7 +1049,7 @@ def test_cold_rebuild_does_not_scale_with_corpus_size():
 
     base = harness.surface_by_key("help_project")
     large = dataclasses.replace(base, key="rebuild_large", project_files=200, project_dirs_count=20)
-    ops_small = _small_corpus_measurement(base)["file_ops"]
+    ops_small = _small_corpus_measurement(table_measurement, base)["file_ops"]
     ops_large = harness.measure_surface(large)["file_ops"]
     assert ops_large["workspace"] - ops_small["workspace"] <= 5, (
         f"cold rebuild workspace I/O scales with corpus: "
@@ -1065,7 +1058,7 @@ def test_cold_rebuild_does_not_scale_with_corpus_size():
 
 
 @shares_measurement("completion_test_warm")
-def test_a_test_name_tab_does_not_scale_with_corpus_size():
+def test_a_test_name_tab_does_not_scale_with_corpus_size(table_measurement):
     """A test-name TAB answered by the shim is O(1) in the corpus: it never stats the test tree.
 
     ``completion_test_warm`` at two corpus sizes. Its seed is the same TAB on
@@ -1080,11 +1073,11 @@ def test_a_test_name_tab_does_not_scale_with_corpus_size():
     the other O(1) pins use (Chris, 2026-09-28: a warm TAB's file ops must
     not grow with the corpus; on NFS each is a round trip).
     """
-    _tab_does_not_scale("completion_test_warm", "tests_tab")
+    _tab_does_not_scale(table_measurement, "completion_test_warm", "tests_tab")
 
 
 @shares_measurement("completion_host_warm")
-def test_host_tab_does_not_scale_with_corpus_size():
+def test_host_tab_does_not_scale_with_corpus_size(table_measurement):
     """A host TAB in a templated project is O(1) in the corpus, like ``otto <TAB>``.
 
     ``completion_host_warm`` at two corpus sizes, with the same two deltas as
@@ -1094,10 +1087,10 @@ def test_host_tab_does_not_scale_with_corpus_size():
     measurement's verdict proves the shim answered, with a json and a
     templated host.
     """
-    _tab_does_not_scale("completion_host_warm", "host_tab")
+    _tab_does_not_scale(table_measurement, "completion_host_warm", "host_tab")
 
 
-def _small_corpus_measurement(base) -> dict:
+def _small_corpus_measurement(table_measurement, base) -> dict:
     """*base*'s measurement at the scaling pins' small corpus, 50 files in 5 dirs.
 
     Every scaled table surface is generated at that shape, so the small side
@@ -1112,7 +1105,7 @@ def _small_corpus_measurement(base) -> dict:
     return table_measurement(base)
 
 
-def _tab_does_not_scale(key: str, label: str) -> None:
+def _tab_does_not_scale(table_measurement, key: str, label: str) -> None:
     """Measure the TAB surface *key* at two corpus sizes and pin it O(1) in the corpus.
 
     The one scaling pin for every TAB surface: the same surface at 50 files in 5
@@ -1132,7 +1125,7 @@ def _tab_does_not_scale(key: str, label: str) -> None:
     large = dataclasses.replace(
         base, key=f"{label}_large", project_files=200, project_dirs_count=20
     )
-    measured_small = _small_corpus_measurement(base)
+    measured_small = _small_corpus_measurement(table_measurement, base)
     measured_large = harness.measure_surface(large)
     for surface, measured in ((base, measured_small), (large, measured_large)):
         assert harness.check_exit(surface, measured) == [], surface.key
@@ -1147,15 +1140,17 @@ def _tab_does_not_scale(key: str, label: str) -> None:
 
 
 @shares_measurement("completion_remote_path_hit")
-def test_remote_hit_does_not_scale_with_corpus_size():
+def test_remote_hit_does_not_scale_with_corpus_size(table_measurement):
     """``otto host budget-ssh get <TAB>`` on a cached listing is O(1) in the corpus."""
-    _tab_does_not_scale("completion_remote_path_hit", "remote_hit")
+    _tab_does_not_scale(table_measurement, "completion_remote_path_hit", "remote_hit")
 
 
 @shares_measurement("completion_remote_path_hit_reserved")
-def test_remote_reserved_hit_does_not_scale_with_corpus_size():
+def test_remote_reserved_hit_does_not_scale_with_corpus_size(table_measurement):
     """The same TAB with ``[reservations]`` and the answer cached is O(1) in the corpus too."""
-    _tab_does_not_scale("completion_remote_path_hit_reserved", "remote_reserved_hit")
+    _tab_does_not_scale(
+        table_measurement, "completion_remote_path_hit_reserved", "remote_reserved_hit"
+    )
 
 
 def test_reserved_hit_without_reservations_fails_its_verdict():
@@ -2149,7 +2144,7 @@ def test_check_exit_reads_the_tab_answer_a_result_file_child_printed():
     assert json.loads(harness._run_child(code)) == {"a": 1, "stdout": "init\nrun\n"}
 
 
-def test_the_gate_measures_the_actual_surface(monkeypatch, request):
+def test_the_gate_measures_the_actual_surface(table_measurement, monkeypatch, request):
     from dataclasses import replace
 
     surface = replace(
@@ -2168,14 +2163,14 @@ def test_the_gate_measures_the_actual_surface(monkeypatch, request):
         "check_surface",
         lambda s, result, **kw: [] if result["argv"] == s.argv else ["stale command"],
     )
-    test_import_budget(surface, request)
+    test_import_budget(table_measurement, surface, request)
     table_measurement(surface)["argv"].clear()
-    test_import_budget(surface, request)
+    test_import_budget(table_measurement, surface, request)
     surface.argv[:] = ["no-such-command"]
-    test_import_budget(surface, request)
+    test_import_budget(table_measurement, surface, request)
     surface.seed_argv[:] = ["--version"]
-    test_import_budget(surface, request)
+    test_import_budget(table_measurement, surface, request)
     monkeypatch.setattr(harness, "measured_python", lambda: "other-interpreter")
-    test_import_budget(surface, request)
+    test_import_budget(table_measurement, surface, request)
     assert len(calls) == 4
     assert all(actual is surface for actual in calls)

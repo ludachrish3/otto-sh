@@ -3409,7 +3409,11 @@ many tests of one file sharing one round duration (0.5 s, 5 s) in
 
 An expensive answer that several tests read is computed once and handed to
 each as a copy. Share only what no test in the module changes: a test that
-patches the shared answer's inputs computes its own.
+patches the shared answer's inputs computes its own. Use
+`tests._fixtures.measurement_scope` for fixtures that share executions.
+In an ordinary run the import budget, warm completion and conformance
+tests share results within a module. With `--count` above one, each test
+gets a fresh execution so a later failure remains visible.
 
 - The four tests in `tests/unit/test_support_matrix.py` that inject four
   endings into one inner conformance session share that session.

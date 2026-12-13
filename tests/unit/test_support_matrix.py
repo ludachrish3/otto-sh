@@ -101,6 +101,7 @@ from scripts.render_support_matrix import main as render_main
 from tests._ambient_env import ambient_opt_ins
 from tests._fixtures.app_shells import RunAnsweredShell
 from tests._fixtures.docs_conf import assert_conf_renders
+from tests._fixtures.measurement_scope import measurement_scope
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
 from tests._fixtures.support_matrix import (
@@ -1823,13 +1824,13 @@ def test_a_real_run_leaves_one_record_per_cell_it_exercised(tmp_path):
     assert len({r["cell_label"] for r in observations}) == len(observations)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=measurement_scope)
 def _four_endings_session(tmp_path_factory) -> "tuple[tuple[str, ...], tuple[dict, ...]]":
     """The ONE real session :data:`_INJECT_FOUR_ENDINGS` is injected into.
 
     Its four cells end four different ways in a single run, and each of the
     four tests below reads its own cell's record from that run: they ask four
-    questions of one session, so the session runs once per test process.
+    questions of one session. A repeat always runs its own session.
     """
     selected, records = _run_conformance(
         tmp_path_factory.mktemp("four-endings"), _EXEC_CONTRACT, plugin=_INJECT_FOUR_ENDINGS

@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from tests._fixtures.generated_project import generate_project
+from tests._fixtures.measurement_scope import measurement_scope
 from tests._fixtures.warm_tab import (
     TYPER_ENTRY,
     cli_env,
@@ -918,11 +919,12 @@ def shim_world(tmp_path_factory) -> "tuple[dict, Path]":
     return env, marker
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=measurement_scope)
 def warm_tab(shim_world) -> "Callable[[str], list[str]]":
     """``warm_tab(line)``: the Typer fast path's words for *line* in the shim world, asked once.
 
-    Several tests ask the same line of the same warm, read-only world (``otto
+    Repetitions start with no answers. Several tests ask the same line of
+    the same warm, read-only world (``otto
     plug nest leaf --`` eight times), and each ask is an ``otto`` process. The
     first ask runs :func:`~tests._fixtures.warm_tab.typer_tab` and checks that
     it left no init marker; every later ask of that line gets those words, in
