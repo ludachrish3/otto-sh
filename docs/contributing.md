@@ -3275,7 +3275,9 @@ Keep `--dist loadgroup` so tests sharing an `xdist_group` stay on one worker.
 The guards that read a real collection of the whole tree take it from the
 `collect_marker_sets` fixture in `tests/unit/test_lane_invariants.py`. It
 spawns one child collection per session, however many modules bind it. Its
-consumers share the `lane_leg_membership` group.
+consumers share the `lane_leg_membership` group. So do the gate-scope tests
+that classify every tracked test module, because they share one
+classification of the tree.
 
 About fifty guard modules parse every tracked test source, and a guard that
 walks a tree again for each thing it looks for pays for the tree several
