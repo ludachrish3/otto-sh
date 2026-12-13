@@ -1,9 +1,11 @@
 """The project-free workspace (#455): no root on ``OTTOPATH``, and the shim still answers.
 
 Its entry holds otto's built-in commands and nothing a project supplies, so otto's
-own source files key it (``otto.config.cache_sections.otto_source_paths``): an
-upgrade or an edit to a built-in command stales it for the shim's stat pass and the
-full path's digest alike, and the next full-path TAB rewrites it. Equality with
+own source files key it (``otto.config.cache_sections.otto_source_paths``): one of
+them replaced, removed or edited (an upgrade in place, an edit to a built-in command)
+stales it for the shim's stat pass and the full path's digest alike, and the next
+full-path TAB rewrites it. Another install keeps its own entry
+(``test_install_identity.py``). Equality with
 Typer over the whole tree is ``test_differential.py``'s ``free_world``.
 """
 

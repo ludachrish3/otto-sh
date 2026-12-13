@@ -284,7 +284,17 @@ def test_warm_paths_are_the_ones_otto_and_the_shim_resolve(tmp_path):
         "OTTO_HOME": str(tmp_path / "home"),
     }
     paths = harness.warm_paths(env)
-    assert paths.cache == _shim_complete.locate_cache(env)
+    # The measured interpreter is its own install of otto (a venv of its own), so its
+    # shim, not the harness's, is the one that must agree.
+    shim = json.loads(
+        harness._run_child(
+            "import json, os\nfrom otto._shim_complete import locate_cache\n"
+            "print(json.dumps({'cache': locate_cache(dict(os.environ))}))\n",
+            env,
+        )
+    )
+    assert paths.cache == shim["cache"]
+    assert Path(paths.cache).parent.parent == Path(_shim_complete.locate_cache(env)).parent.parent
     assert Path(paths.sidecar).parent == Path(paths.cache).parent
     assert Path(paths.sidecar).name != Path(paths.cache).name
 

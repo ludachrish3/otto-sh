@@ -1206,8 +1206,27 @@ def complete(
 # --- locate and validate (spec sections 4.1-4.2) --------------------------------
 
 
+def install_identity() -> dict[str, str]:
+    """Mirror ``otto.config.completion_cache.install_identity``: no file is touched.
+
+    This module is ``otto/_shim_complete.py``, so its directory is the
+    ``otto`` package's as imported.
+    """
+    package = os.path.dirname(__file__)
+    return {"package": package, "prefix": sys.prefix, "python": _python_version()}
+
+
+def install_dirname(identity: dict[str, str]) -> str:
+    """Mirror ``otto.config.completion_cache.install_dirname``."""
+    fields = "\n".join(identity[key] for key in ("package", "prefix", "python"))
+    return f"install-{hashlib.sha256(fields.encode()).hexdigest()[:8]}"
+
+
 def locate_cache(environ: dict[str, str]) -> str:
-    """Locate ``<OTTO_HOME or ~/.otto>/<workspace_key>/completion_cache.json`` from *environ*.
+    """Locate ``<OTTO_HOME or ~/.otto>/<workspace_key>/install-<hash8>/completion_cache.json``.
+
+    From *environ*, and this install's identity (:func:`install_dirname`):
+    installs sharing a home each read their own entry.
 
     An ``OTTOPATH`` that names no root is the project-free workspace: its key
     is the empty set's, where the full path stores otto's built-in commands
@@ -1216,13 +1235,16 @@ def locate_cache(environ: dict[str, str]) -> str:
     """
     raw = environ.get(OTTOPATH_VAR, "")
     roots = collapse_path_list([kept_path_spelling(p) for p in _PATH_LIST_SEP.split(raw) if p])
-    return os.path.join(home_dir(environ), workspace_key(roots), CACHE_FILENAME)
+    install = install_dirname(install_identity())
+    return os.path.join(home_dir(environ), workspace_key(roots), install, CACHE_FILENAME)
 
 
 def servable_shim(data: Any, now: float) -> dict[str, Any]:
     """Return the shim payload iff the file, schema, taint and TTL allow (spec 4.2 step 1)."""
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise Handover("schema mismatch", stale=True)
+    if data.get("install") != install_identity():
+        raise Handover("another install's cache", stale=True)
     sections = data.get("sections")
     if not isinstance(sections, dict):
         raise Handover("no sections", stale=True)
@@ -1374,15 +1396,17 @@ def _python_version() -> str:
 def _env_pass(root: str, env: dict[str, Any], stat: Any) -> None:
     """Mirror ``classify``'s ``env`` comparison (``collected_tests.current_env``), by stat.
 
-    The interpreter's own fields are compared by value: the Python version,
-    and ``sys.prefix``, the venv (worktree venvs share one Python and one
-    ``OTTO_HOME``, and each keeps its own table). The pytest and otto versions
-    are not read here (that needs the installed distributions' metadata):
-    installing either moves the stat of the site-packages directory it lands
-    in, which is.
+    The interpreter's own fields are compared by value with the install's
+    identity (:func:`install_identity`): the Python version, and
+    ``sys.prefix``, the venv (worktree venvs share one Python and one
+    ``OTTO_HOME``, and each keeps its own cache file, :func:`install_dirname`).
+    The pytest and otto versions are not read here (that needs the installed
+    distributions' metadata): installing either moves the stat of the
+    site-packages directory it lands in, which is.
     """
-    for field, now in (("python", _python_version()), ("prefix", sys.prefix)):
-        if env.get(field) != now:
+    identity = install_identity()
+    for field in ("python", "prefix"):
+        if env.get(field) != identity[field]:
             raise Handover(f"test-names cache env moved: {field}", stale=True)
     watched = [
         *env["site_packages"].items(),

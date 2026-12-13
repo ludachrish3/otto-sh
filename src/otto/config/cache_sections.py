@@ -94,10 +94,13 @@ def _names_static_key_paths(projects: list[Project]) -> list[Path]:
     With no project (the project-free workspace,
     :func:`~otto.config.completion_cache.keeps_entries`) the registered names
     are otto's own built-in commands and nothing else, so otto's source files
-    (:func:`otto_source_paths`) key the section: an upgrade, which replaces
-    them, or an edit to a built-in command moves the digest and the shim's
-    stat pass alike. A project's entry is not keyed on them: there
-    ``SCHEMA_VERSION`` is what drops an entry whose built-in tree changed.
+    (:func:`otto_source_paths`) key the section: one of them replaced, removed
+    or edited in place (an upgrade into the same directory, an edit to a
+    built-in command) moves the digest and the shim's stat pass alike.
+    Another install of otto never reads this entry: each keeps its own
+    (:func:`~otto.config.completion_cache.install_identity`). A project's entry
+    is not keyed on otto's files: there an upgrade into the same directory is
+    dropped only by ``SCHEMA_VERSION`` or the entry's TTL.
     """
     paths: list[Path] = []
     for project in projects:
@@ -187,9 +190,12 @@ def otto_source_paths() -> list[Path]:
     """Every ``.py`` file of the installed ``otto`` package, sorted.
 
     The key set of otto's own code: the built-in command tree is built from
-    these files and from nothing a project supplies. Installing another
-    version of otto replaces every one of them; editing one moves its stat.
-    The package is walked once per process (:func:`_listed_otto_sources`).
+    these files and from nothing a project supplies. Upgrading otto in place
+    replaces or removes them; editing one moves its stat. An install elsewhere
+    (another venv, another directory) is not seen here, and need not be: it
+    keeps its own entry
+    (:func:`~otto.config.completion_cache.install_dirname`). The package is
+    walked once per process (:func:`_listed_otto_sources`).
     """
     return list(_listed_otto_sources())
 

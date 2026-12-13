@@ -28,22 +28,27 @@ sections, freshness, taint, who reads and who rebuilds.
 Cache location
 --------------
 
-``<workspace home>/completion_cache.json`` -- see :mod:`otto.config.home`.
-The workspace home is keyed by the normalized ``OTTOPATH`` set under
-``~/.otto`` (relocatable with ``OTTO_HOME``), so caching needs no ``OTTO_XDIR``
-and one workspace has exactly one cache however many directories otto is
-invoked from.
+``<workspace home>/install-<hash8>/completion_cache.json`` -- see
+:mod:`otto.config.home` and :func:`install_dirname`. The workspace home is keyed
+by the normalized ``OTTOPATH`` set under ``~/.otto`` (relocatable with
+``OTTO_HOME``), so caching needs no ``OTTO_XDIR`` and one workspace has exactly
+one cache per install of otto however many directories otto is invoked from.
+Installs that share the home (worktree venvs, a pipx copy, another version)
+each keep their own entry in their own directory.
 
 Cache schema
 ------------
 
-One top-level ``"schema"`` stamp and one ``"sections"`` map — see
+One top-level ``"schema"`` stamp, the ``"install"`` that wrote the file
+(:func:`install_identity`) and one ``"sections"`` map — see
 :mod:`otto.config.cache_sections` for the registry defining the sections and
 their key sets. Each section carries its OWN stat-digest, the wall-clock time
 it was generated, and a taint flag::
 
     {
         "schema": 31,
+        "install": {"package": "/venv/lib/python3.10/site-packages/otto",
+                    "prefix": "/venv", "python": "3.10.12"},
         "sections": {
             "names": {
                 "fingerprint": "<sha256 hex>",
@@ -469,7 +474,68 @@ def _cache_path(home: Path | None = None) -> Path | None:
 
     if not cache_enabled().on:
         return None
-    return (home if home is not None else workspace_home()) / CACHE_FILENAME
+    return (home if home is not None else workspace_home()) / install_dirname() / CACHE_FILENAME
+
+
+def install_identity() -> dict[str, str]:
+    """Return what tells this install of otto from another sharing the same home, by value.
+
+    ``package``: the directory the ``otto`` package is imported from, as
+    imported (``otto.__path__``; no file is touched to find it). ``prefix``:
+    ``sys.prefix``, the venv. ``python``: the interpreter's version. Two
+    worktree venvs, a pipx copy and another otto version differ in at least
+    one, and an entry one of them wrote describes ITS command tree and ITS
+    test tables, never another's.
+
+    The one decision of "this entry belongs to this install": it names the
+    entry's directory (:func:`install_dirname`), is stored in the file by
+    every writer (:func:`write_sections`) and compared by every reader
+    (:func:`_is_current`); the test tables' ``env``
+    (:func:`otto.config.collected_tests.current_env`) takes its interpreter
+    fields from it. Mirrored by ``otto._shim_complete.install_identity``.
+
+    It does not see an upgrade made in place (the same directory, venv and
+    Python): there the project-free entry's key set, otto's own module files
+    (:func:`otto.config.cache_sections.otto_source_paths`), stales it, and a
+    project's entry is dropped only by :data:`SCHEMA_VERSION` or its TTL.
+    """
+    import sys
+
+    major, minor, micro = sys.version_info[:3]
+    return {
+        # os.path, not pathlib: the shim's spelling of the same string, verbatim
+        "package": os.path.dirname(os.path.dirname(__file__)),  # noqa: PTH120
+        "prefix": sys.prefix,
+        "python": f"{major}.{minor}.{micro}",
+    }
+
+
+def install_dirname(identity: "dict[str, str] | None" = None) -> str:
+    """Return the workspace home's directory for *identity*'s entry (default: this install's).
+
+    ``install-`` and the first eight hex digits of the SHA-256 of the
+    identity's fields, one per line, so two installs sharing a home keep
+    separate entries instead of overwriting each other's. A collision is
+    harmless: the stored identity is compared before anything is served.
+    Mirrored by ``otto._shim_complete.install_dirname``.
+    """
+    ident = install_identity() if identity is None else identity
+    fields = "\n".join(ident[key] for key in ("package", "prefix", "python"))
+    return f"install-{hashlib.sha256(fields.encode()).hexdigest()[:8]}"
+
+
+def _is_current(data: object) -> bool:
+    """Whether a parsed cache file is this otto's to read: its schema and its install.
+
+    The one check every reader of the sections applies before trusting a
+    byte of the file (:data:`SCHEMA_VERSION`, :func:`install_identity`); a
+    writer keeps the stored sections only when it holds too.
+    """
+    return (
+        isinstance(data, dict)
+        and data.get("schema") == SCHEMA_VERSION
+        and data.get("install") == install_identity()
+    )
 
 
 def keeps_entries(projects: "Sequence[Project]") -> bool:
@@ -1116,7 +1182,7 @@ def read_sections(
         data = json.loads(cache_path.read_text())
     except (OSError, json.JSONDecodeError):
         return None
-    if not isinstance(data, dict) or data.get("schema") != SCHEMA_VERSION:
+    if not _is_current(data):
         return None
     stored = data.get("sections")
     if not isinstance(stored, dict):
@@ -1615,9 +1681,7 @@ def write_sections(
     }
     stored = existing.get("sections")
     sections_map: dict[str, Any] = (
-        dict(stored)
-        if existing.get("schema") == SCHEMA_VERSION and isinstance(stored, dict)
-        else {}
+        dict(stored) if _is_current(existing) and isinstance(stored, dict) else {}
     )
     lab_keyed = [section for section in SECTIONS if section.lab_keyed]
     lab = (
@@ -1658,6 +1722,7 @@ def write_sections(
             entry["lab_key_paths"] = lab
         sections_map[section.name] = entry
     top["schema"] = SCHEMA_VERSION
+    top["install"] = install_identity()
     top["sections"] = sections_map
     _atomic_write_json(cache_path, top)
 
@@ -3829,7 +3894,7 @@ def inspect_section(projects: list["Project"], name: str) -> SectionStatus:
         data = json.loads(cache_path.read_text())
     except (OSError, json.JSONDecodeError):
         return SectionStatus(state="unreadable")
-    if not isinstance(data, dict) or data.get("schema") != SCHEMA_VERSION:
+    if not _is_current(data):
         return SectionStatus(state="outdated")
     stored = data.get("sections")
     entry = stored.get(name) if isinstance(stored, dict) else None

@@ -157,7 +157,9 @@ refreshed is on
 the cache still vouches for, or `nothing observed`; what records them and
 for how long is on [docker's completion section](../docker/index.md#completion).
 
-The two `.ok` marker files beside the cache record the last check of each
+The two `.ok` marker files beside the cache (in the install's own
+`install-<hash8>/` directory, as the cache is: see
+{doc}`../workspace-home`) record the last check of each
 kind (the one-minute window of the `shim` line, and the last check of the
 test files); `clear` and `prune` remove them with the cache.
 
@@ -253,15 +255,17 @@ Measuring a run with and without the cache is in
 
 ```console
 $ otto cache clear
-removed /home/me/.otto/13739bf0-project1/completion_cache.json
-removed /home/me/.otto/13739bf0-project1/remote_completion_cache.json
+removed /home/me/.otto/13739bf0-project1/install-5d41402a/completion_cache.json
+removed /home/me/.otto/13739bf0-project1/install-5d41402a/remote_completion_cache.json
 removed /home/me/.otto/13739bf0-project1/pycache
 removed /home/me/.otto/13739bf0-project1/pytest-cache
 ```
 
 Bare, `clear` acts on exactly one workspace — the one the current
 `OTTOPATH` resolves to — and unlinks both `completion_cache.json` and its
-remote-path sidecar `remote_completion_cache.json` if present, then removes
+remote-path sidecar `remote_completion_cache.json` if present, for every install
+of otto that left them there (each in its own `install-<hash8>/` directory,
+removed once empty), then removes
 the `pycache/` and `pytest-cache/` directories. It never removes the workspace
 directory itself. The next `otto test` compiles its test files again. It
 names each file it could not remove on stderr (`could not remove <path>`)
@@ -269,11 +273,11 @@ and exits 1.
 
 ```console
 $ otto cache clear --all
-removed /home/me/.otto/9c0d1e2f-project4/completion_cache.json
-removed /home/me/.otto/9c0d1e2f-project4/remote_completion_cache.json
-removed /home/me/.otto/a1b2c3d4-project1-project2/completion_cache.json
-removed /home/me/.otto/a1b2c3d4-project1-project2/remote_completion_cache.json
-removed /home/me/.otto/e5f6a7b8-project3/completion_cache.json
+removed /home/me/.otto/9c0d1e2f-project4/install-5d41402a/completion_cache.json
+removed /home/me/.otto/9c0d1e2f-project4/install-5d41402a/remote_completion_cache.json
+removed /home/me/.otto/a1b2c3d4-project1-project2/install-5d41402a/completion_cache.json
+removed /home/me/.otto/a1b2c3d4-project1-project2/install-5d41402a/remote_completion_cache.json
+removed /home/me/.otto/e5f6a7b8-project3/install-5d41402a/completion_cache.json
 5 file(s), 70B freed, 2 dir(s) removed, 1 workspace(s) kept: 1 non-empty
 ```
 
@@ -287,14 +291,15 @@ directory removed with it. The one workspace kept above is the one with an
 
 ```console
 $ otto cache prune --dry-run
-would remove /home/me/.otto/a1b2c3d4-project1-project2/completion_cache.json
-would remove /home/me/.otto/a1b2c3d4-project1-project2/remote_completion_cache.json
+would remove /home/me/.otto/a1b2c3d4-project1-project2/install-5d41402a/completion_cache.json
+would remove /home/me/.otto/a1b2c3d4-project1-project2/install-5d41402a/remote_completion_cache.json
 2 file(s), would free 28B, 1 dir(s) would be removed, 2 workspace(s) kept: 2 young
 ```
 
 `prune` is the age-aware GC: it removes cache files older than `--age` days
 (default **60**, `DEFAULT_MAX_AGE_DAYS`) across every workspace under the
-home, then `rmdir`s any workspace directory that removal left empty. Age is
+home, then `rmdir`s any install directory and any workspace directory that
+removal left empty. Age is
 decided per file, not per workspace, so a workspace with one stale cache file
 and one fresh one still loses only the stale one. The session directories
 (`pycache/`, `pytest-cache/`) have no age of their own: they go with the

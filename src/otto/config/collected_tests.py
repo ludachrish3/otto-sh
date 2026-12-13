@@ -93,6 +93,7 @@ from .completion_cache import (
     _atomic_write_json,
     _cache_path,
     ancestor_conftests,
+    install_identity,
 )
 from .project import pytest_config_paths, selectable_names
 from .scope import TOML_SETTINGS_PATH
@@ -494,8 +495,12 @@ class Installation:
 
 @functools.lru_cache(maxsize=1)
 def _installation() -> Installation:
-    """Read once per process: two distribution lookups, no import of either package."""
-    import sys
+    """Read once per process: two distribution lookups, no import of either package.
+
+    The interpreter's fields are the install's identity
+    (:func:`otto.config.completion_cache.install_identity`), which also names the
+    directory of the cache file the tables are stored in.
+    """
     from importlib import metadata
 
     versions: dict[str, str | None] = {}
@@ -511,10 +516,10 @@ def _installation() -> Installation:
         site = str(dist.locate_file(""))
         if site not in dirs:
             dirs.append(site)
-    major, minor, micro = sys.version_info[:3]
+    identity = install_identity()
     return Installation(
-        python=f"{major}.{minor}.{micro}",
-        prefix=sys.prefix,
+        python=identity["python"],
+        prefix=identity["prefix"],
         pytest=versions["pytest"],
         otto=versions["otto-sh"],
         site_packages=dirs,

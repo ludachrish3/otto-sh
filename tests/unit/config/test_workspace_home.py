@@ -143,24 +143,27 @@ class TestCacheRelocation:
     """Both caches live in the workspace home, and one function decides it."""
 
     def test_the_main_cache_lands_in_the_workspace_home(self, monkeypatch, tmp_path):
-        from otto.config.completion_cache import _cache_path
+        from otto.config.completion_cache import _cache_path, install_dirname
 
         project = tmp_path / "proj"
         project.mkdir()
         monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
         monkeypatch.setenv("OTTOPATH", str(project))
-        assert _cache_path() == workspace_home([project]) / "completion_cache.json"
+        home = workspace_home([project])
+        assert _cache_path() == home / install_dirname() / "completion_cache.json"
 
     def test_the_remote_cache_follows_without_its_own_derivation(self, monkeypatch, tmp_path):
         """F2: the remote cache derives from _cache_path BY DESIGN. If this
         passes while the main cache moved, the single-source rule held."""
+        from otto.config.completion_cache import install_dirname
         from otto.config.remote_completion_cache import _path
 
         project = tmp_path / "proj"
         project.mkdir()
         monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
         monkeypatch.setenv("OTTOPATH", str(project))
-        assert _path() == workspace_home([project]) / "remote_completion_cache.json"
+        home = workspace_home([project])
+        assert _path() == home / install_dirname() / "remote_completion_cache.json"
 
     def test_caching_now_works_without_an_xdir(self, monkeypatch, tmp_path):
         """F1: the behaviour change, pinned.

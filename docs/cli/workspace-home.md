@@ -22,8 +22,9 @@ you run them:
 ```text
 ~/.otto/
   <hash8>-<slug>/                   # the workspace home
-    completion_cache.json
-    remote_completion_cache.json
+    install-<hash8>/                # one per install of otto that used this workspace
+      completion_cache.json
+      remote_completion_cache.json
     pycache/                        # bytecode of what otto's pytest sessions import
     pytest-cache/                   # pytest's cache for otto test runs
   otto-xdir/                        # the default xdir: run outputs, not derived state
@@ -34,6 +35,14 @@ you run them:
 resolved paths, so two different workspaces never share a directory, even
 when their directories share basenames. `<slug>` is those basenames joined
 with `-` and normalized, cut to 40 characters.
+
+Each install of otto keeps its completion caches in its own `install-<hash8>/`
+directory, the hash taken over the directory otto is imported from, the venv
+(`sys.prefix`) and the Python version. Two worktrees with their own venvs, a
+pipx copy and another otto version can share one home: each completes from what
+it wrote itself, and none rebuilds the others' caches. An install's directory is
+written the first time that install completes in the workspace, and goes with its
+cache files under [`otto cache`](cache/index.md).
 
 `pycache/` and `pytest-cache/` exist so that otto's pytest sessions write
 nothing into your project: every pytest session otto starts (a run, a listing, a

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from otto.config.cache_maintenance import MARKER_FILENAMES
-from otto.config.completion_cache import CACHE_FILENAME
+from otto.config.completion_cache import CACHE_FILENAME, install_dirname
 from otto.config.home import workspace_key
 from tests._fixtures.labdata import write_lab_json
 from tests._fixtures.shim_project import CREDS, HOSTS, LINKS, make_shim_project
@@ -33,7 +33,7 @@ def _tab(project: Path, xdir: Path, words: str, cword: int) -> str:
 
 
 def _cache(project: Path, xdir: Path) -> Path:
-    return xdir / "otto-home" / workspace_key([project]) / CACHE_FILENAME
+    return xdir / "otto-home" / workspace_key([project]) / install_dirname() / CACHE_FILENAME
 
 
 def test_cold_writes_warm_answers_edit_hands_over(tmp_path: Path) -> None:

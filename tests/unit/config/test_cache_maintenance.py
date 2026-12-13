@@ -615,3 +615,109 @@ def test_clear_workspace_never_reaches_the_lab_name_records(tmp_path):
     report = clear_workspace(ws)
     assert ws / "completion_cache.json" in report.files_removed
     assert record.is_file()
+
+
+# --- the per-install directories (#455) -----------------------------------------
+#
+# Each install of otto keeps its cache files in its own directory of the workspace
+# (`completion_cache.install_dirname`); a pass reaches them there by the same rules.
+
+
+def _mk_install(ws, *, age: float, name: "str | None" = None):
+    """An install directory in *ws* holding the cache file and its sidecar, *age* old."""
+    from otto.config.completion_cache import install_dirname
+
+    d = ws / (name or install_dirname())
+    d.mkdir(parents=True)
+    now = time.time()
+    for file in ("completion_cache.json", "remote_completion_cache.json"):
+        (d / file).write_text("{}")
+        os.utime(d / file, (now - age, now - age))
+    return d
+
+
+def test_matcher_accepts_the_live_install_directory_name(tmp_path):
+    """Couples the install matcher to the LIVE name format: drift breaks loudly."""
+    from otto.config.cache_maintenance import _INSTALL_RE
+    from otto.config.completion_cache import install_dirname
+
+    assert _INSTALL_RE.fullmatch(install_dirname())
+
+
+def test_clear_workspace_empties_and_removes_each_install_directory(tmp_path):
+    from otto.config.cache_maintenance import clear_workspace
+
+    ws = _mk_workspace(tmp_path, "abababab-cur", cache_age=None)
+    one = _mk_install(ws, age=YOUNG)
+    two = _mk_install(ws, age=YOUNG, name="install-0123abcd")
+    report = clear_workspace(ws)
+    assert sorted(report.files_removed) == sorted(
+        d / f for d in (one, two) for f in ("completion_cache.json", "remote_completion_cache.json")
+    )
+    assert not one.exists()
+    assert not two.exists()
+    assert ws.exists()
+
+
+def test_prune_decides_per_file_inside_install_directories(tmp_path):
+    from otto.config.cache_maintenance import prune
+
+    ws = _mk_workspace(tmp_path, "aaaaaaaa-two-installs", cache_age=None)
+    old = _mk_install(ws, age=OLD)
+    young = _mk_install(ws, age=YOUNG, name="install-0123abcd")
+    report = prune(tmp_path, max_age_days=60)
+    assert old / "completion_cache.json" in report.files_removed
+    assert not old.exists()  # emptied -> rmdir'd
+    assert (young / "completion_cache.json").is_file()
+    assert ws in report.retained_young
+    assert ws.exists()
+
+
+def test_prune_removes_a_workspace_its_install_directories_emptied(tmp_path):
+    from otto.config.cache_maintenance import prune
+
+    ws = _mk_workspace(tmp_path, "aaaaaaaa-gone", cache_age=OLD)  # the old layout's file too
+    _mk_install(ws, age=OLD)
+    dry = prune(tmp_path, dry_run=True)
+    assert ws in dry.dirs_removed
+    assert ws.exists()
+    report = prune(tmp_path)
+    assert not ws.exists()
+    assert ws in report.dirs_removed
+    assert ws / "completion_cache.json" in report.files_removed
+
+
+def test_an_install_directory_keeps_what_is_not_a_cache_file(tmp_path):
+    from otto.config.cache_maintenance import prune
+
+    ws = _mk_workspace(tmp_path, "aaaaaaaa-kept", cache_age=None)
+    d = _mk_install(ws, age=OLD)
+    (d / "notes.txt").write_text("mine")
+    report = prune(tmp_path)
+    assert (d / "notes.txt").is_file()
+    assert not (d / "completion_cache.json").exists()
+    assert ws in report.retained_nonempty
+
+
+def test_a_symlinked_install_directory_is_never_followed(tmp_path):
+    from otto.config.cache_maintenance import clear_workspace, prune
+
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (real / "completion_cache.json").write_text("{}")
+    ws = _mk_workspace(tmp_path / "home", "aaaaaaaa-link", cache_age=OLD)
+    (ws / "install-0123abcd").symlink_to(real)
+    clear_workspace(ws)
+    prune(tmp_path / "home", age_blind=True)
+    assert (real / "completion_cache.json").is_file()
+
+
+def test_iter_workspaces_counts_install_directories_as_cache(tmp_path):
+    from otto.config.cache_maintenance import iter_workspaces
+
+    ws = _mk_workspace(tmp_path, "aaaaaaaa-info", cache_age=None)
+    _mk_install(ws, age=OLD)
+    [info] = iter_workspaces(tmp_path)
+    assert info.cache_bytes == 4
+    assert info.oldest_cache_mtime is not None
+    assert info.extra_entries == 0

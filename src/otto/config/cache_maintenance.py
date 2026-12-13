@@ -1,9 +1,13 @@
 """Pure maintenance layer for otto's per-workspace caches: walk, clear, prune.
 
 ``otto_home()`` shards by :func:`otto.config.home.workspace_key`, and every
-key directory holds up to two REBUILDABLE cache files
+key directory holds one directory per install of otto
+(:func:`otto.config.completion_cache.install_dirname`, matched by
+:data:`_INSTALL_RE`) with up to two REBUILDABLE cache files in it
 (:data:`otto.config.completion_cache.CACHE_FILENAME`,
-:data:`otto.config.remote_completion_cache.REMOTE_CACHE_FILENAME`), the two
+:data:`otto.config.remote_completion_cache.REMOTE_CACHE_FILENAME`) and their
+markers -- an older otto kept them in the key directory itself, where a pass
+still finds them (:func:`_cache_dirs`) -- the two
 REBUILDABLE directories otto's pytest sessions write
 (:data:`SESSION_DIR_NAMES`: their bytecode and pytest's cache), and
 possibly an ``env/`` directory that is a REAL virtualenv from ``otto env
@@ -49,6 +53,7 @@ and the one caller that must resolve the *live* home --
 ``otto cache`` (the CLI layer, ``otto.cli.cache``) -- stays the only place that does.
 """
 
+import contextlib
 import os
 import re
 import time
@@ -63,6 +68,12 @@ The boundary of what this module will ever touch -- see the module
 docstring. Kept narrow on purpose: widening it to something like `.+` is
 exactly the mutation `test_prune_ignores_non_matching_names` exists to catch.
 """
+
+_INSTALL_RE = re.compile(r"install-[0-9a-f]{8}")
+"""Matches an install's directory in a workspace (``completion_cache.install_dirname``).
+
+As narrow as :data:`_KEY_RE`, for the same reason: a pass enters only a
+directory this pattern names, and never a symlink to one."""
 
 CACHE_FILE_NAMES = [
     "completion_cache.json",
@@ -268,6 +279,55 @@ def _candidates(home: Path) -> "list[Path]":
     return [entry for entry in entries if _is_real_dir(entry) and _KEY_RE.fullmatch(entry.name)]
 
 
+def _install_dirs(workspace: Path) -> "list[Path]":
+    """Return the install directories in *workspace* (:data:`_INSTALL_RE`), real ones, sorted.
+
+    A symlink named like one is never entered: following it would let a pass
+    reach files outside the home.
+    """
+    try:
+        entries = list(workspace.iterdir())
+    except OSError:
+        return []
+    return sorted(e for e in entries if _is_real_dir(e) and _INSTALL_RE.fullmatch(e.name))
+
+
+def _cache_dirs(workspace: Path) -> "list[Path]":
+    """Every directory of *workspace* that holds :data:`CACHE_FILE_NAMES`.
+
+    The workspace itself (where an older otto kept them) and each install's
+    directory (:func:`_install_dirs`).
+    """
+    return [workspace, *_install_dirs(workspace)]
+
+
+def _rmdir(path: Path) -> bool:
+    """``rmdir`` *path*: it refuses a non-empty directory, which is the point."""
+    try:
+        path.rmdir()
+    except OSError:
+        return False
+    return True
+
+
+def _emptied_installs(workspace: Path, removed: "set[Path]", *, dry_run: bool) -> "list[Path]":
+    """``rmdir`` each install directory of *workspace* that a pass emptied; return those gone.
+
+    ``rmdir`` refuses anything else. Under *dry_run* nothing is removed, and
+    the result is the directories whose every entry is in *removed*, the
+    paths the pass would have removed.
+    """
+    gone: list[Path] = []
+    for install in _install_dirs(workspace):
+        if dry_run:
+            with contextlib.suppress(OSError):  # unreadable: it would not empty
+                if all(entry in removed for entry in install.iterdir()):
+                    gone.append(install)
+        elif _rmdir(install):
+            gone.append(install)
+    return gone
+
+
 def _tree_bytes(path: Path) -> "int | None":
     """Total size of the files under directory *path*, or ``None`` when it is not a real one.
 
@@ -369,9 +429,16 @@ def clear_workspace(workspace: Path) -> MaintenanceReport:
     report only ever claims what really happened. A symlinked *workspace* is
     refused outright, session directories included.
     """
-    report = _remove_files(workspace, CACHE_FILE_NAMES)
+    report = MaintenanceReport()
     if not _is_real_dir(workspace):
         return report
+    for directory in _cache_dirs(workspace):
+        removed = _remove_files(directory, CACHE_FILE_NAMES)
+        report.files_removed += removed.files_removed
+        report.failures += removed.failures
+        report.bytes_freed += removed.bytes_freed
+        if directory != workspace:
+            _rmdir(directory)  # an install's directory goes once it is empty
     for name in SESSION_DIR_NAMES:
         freed = _remove_tree(workspace / name)
         if freed is not None:
@@ -406,8 +473,7 @@ def iter_workspaces(home: Path) -> "list[WorkspaceInfo]":
             cache_bytes = 0
             newest_mtime: "float | None" = None
             oldest_mtime: "float | None" = None
-            for name in CACHE_FILE_NAMES:
-                f = ws / name
+            for f in (d / name for d in _cache_dirs(ws) for name in CACHE_FILE_NAMES):
                 try:
                     st = f.lstat()
                 except OSError:
@@ -421,10 +487,12 @@ def iter_workspaces(home: Path) -> "list[WorkspaceInfo]":
                 size for name in SESSION_DIR_NAMES if (size := _tree_bytes(ws / name)) is not None
             )
             has_env = (ws / _ENV_DIRNAME).is_dir()
+            installs = _install_dirs(ws)
             extra_entries = sum(
                 1
                 for entry in ws.iterdir()
                 if entry.name not in [*CACHE_FILE_NAMES, *SESSION_DIR_NAMES, _ENV_DIRNAME]
+                and entry not in installs
             )
         except OSError:
             continue
@@ -504,9 +572,8 @@ def prune(
     for ws in _candidates(home):
         touched = False
         young_here = False
-        removed_names_here: "set[str]" = set()
-        for name in CACHE_FILE_NAMES:
-            f = ws / name
+        removed_here: "set[Path]" = set()
+        for f in (d / name for d in _cache_dirs(ws) for name in CACHE_FILE_NAMES):
             try:
                 st = f.lstat()
             except OSError:
@@ -519,7 +586,7 @@ def prune(
             if dry_run:
                 report.files_removed.append(f)
                 report.bytes_freed += st.st_size
-                removed_names_here.add(name)
+                removed_here.add(f)
                 continue
             try:
                 f.unlink(missing_ok=True)
@@ -527,7 +594,7 @@ def prune(
                 continue  # left in place; the rmdir attempt below will see it
             report.files_removed.append(f)
             report.bytes_freed += st.st_size
-            removed_names_here.add(name)
+            removed_here.add(f)
         if not young_here:
             # The session directories go with the workspace's cache: with no
             # cache file at all, on every prune (see the docstring).
@@ -542,13 +609,12 @@ def prune(
                     continue
                 report.files_removed.append(d)
                 report.bytes_freed += freed
-                removed_names_here.add(name)
+                removed_here.add(d)
         if not touched:
             continue  # nothing here for this pass to act on either way
+        removed_here.update(_emptied_installs(ws, removed_here, dry_run=dry_run))
         if dry_run:
-            emptied = not [
-                entry.name for entry in ws.iterdir() if entry.name not in removed_names_here
-            ]
+            emptied = all(entry in removed_here for entry in ws.iterdir())
             if emptied:
                 report.dirs_removed.append(ws)
             elif not young_here:

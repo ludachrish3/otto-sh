@@ -60,7 +60,8 @@ def _table_is_current(project: Path, home: Path) -> bool:
 
     [cache] = home.rglob("completion_cache.json")
     live = Project(root=project)
-    table = ct.read_tables([live], home=cache.parent).get(str(project))
+    workspace_home = cache.parent.parent  # the cache sits in its install's directory there
+    table = ct.read_tables([live], home=workspace_home).get(str(project))
     return table is not None and ct.classify(live, table).is_current
 
 

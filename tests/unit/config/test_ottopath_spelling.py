@@ -98,9 +98,11 @@ def test_both_sides_key_one_workspace_from_the_original_value(world, monkeypatch
     original = _original(case, world)
     monkeypatch.setenv("OTTOPATH", original)
     shim = sc.locate_cache({"OTTOPATH": original, "OTTO_HOME": str(world / "home")})
-    assert shim == str(workspace_home() / sc.CACHE_FILENAME)
+    install = sc.install_dirname(sc.install_identity())
+    assert shim == str(workspace_home() / install / sc.CACHE_FILENAME)
     kept = [Path(e.format(w=world)) for e in CASES[case][1]]
-    assert Path(shim).parent.name == workspace_key(kept) == sc.workspace_key([str(p) for p in kept])
+    key = Path(shim).parent.parent.name  # <workspace key>/<install>/<file>
+    assert key == workspace_key(kept) == sc.workspace_key([str(p) for p in kept])
 
 
 @pytest.mark.parametrize("var", ["OTTO_XDIR", "OTTO_HOME"])

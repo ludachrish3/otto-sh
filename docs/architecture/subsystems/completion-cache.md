@@ -43,11 +43,26 @@ whether it is still valid by touching as few paths as possible.
 
 ## Where it lives and what it's keyed on
 
-The file is `$OTTO_HOME/<workspace key>/completion_cache.json`, with
-`OTTO_HOME` defaulting to `~/.otto`. The workspace key comes from the set of
+The file is `$OTTO_HOME/<workspace key>/install-<hash8>/completion_cache.json`,
+with `OTTO_HOME` defaulting to `~/.otto`. The workspace key comes from the set of
 project roots in `OTTOPATH` ({func}`otto.config.home.workspace_key`):
 a short hash plus a readable slug. It does not depend on the directory otto
-was run from, so one workspace has exactly one cache.
+was run from, so one workspace has exactly one cache per install of otto.
+
+The **install** is what tells one otto from another sharing the same home:
+the directory the `otto` package is imported from, `sys.prefix` and the Python
+version ({func}`otto.config.completion_cache.install_identity`, which touches no
+file). Its hash names the `install-<hash8>` directory
+({func}`otto.config.completion_cache.install_dirname`), so worktree venvs, a
+pipx copy and another otto version keep separate entries and never rewrite each
+other's. The identity is also stored in the file (`"install"`) and compared
+before anything in it is used, by every section reader
+(`otto.config.completion_cache._is_current`) and by the shim
+(`otto._shim_complete.servable_shim`, `another install's cache`): a file that
+reached the directory from another install is a miss, never an answer. The
+markers, the collect child's lock and cooldown and the remote-path sidecar sit
+beside the file, so they are the install's own too. The test tables' `env`
+takes its Python version and `sys.prefix` from the same identity.
 
 An `OTTOPATH` that names no root is the **project-free workspace**: its key is
 the empty set's (`<hash>-no-projects`), and it keeps an entry of its own,
@@ -216,11 +231,13 @@ in `otto.config.completion_cache` is the one list of them.
   list's render may import is in the stored key paths (below).
 - In the project-free workspace its key set is every `.py` file of the
   installed `otto` package instead
-  (`otto.config.cache_sections.otto_source_paths`): the payload then
-  holds otto's own commands and nothing else, so an upgrade, which replaces
-  those files, or an edit to a built-in command moves the digest and the
-  shim's stat pass alike. A project's entry is not keyed on them; there a
-  `SCHEMA_VERSION` bump is what drops an entry whose built-in tree changed.
+  (`otto.config.cache_sections.otto_source_paths`): the payload then holds
+  otto's own commands and nothing else, so one of those files replaced,
+  removed or edited in place (an upgrade into the same directory, an edit to a
+  built-in command) moves the digest and the shim's stat pass alike. Another
+  install is not this case: it reads its own entry (the install, above). A
+  project's entry is not keyed on otto's files: there an upgrade into the same
+  directory is caught only by a `SCHEMA_VERSION` bump or the entry's TTL.
 
 **`shim`** holds what the console-script shim needs to answer a TAB without
 importing otto's CLI: the serialised command `tree`, the stat triples of the

@@ -450,7 +450,8 @@ def test_root_help_without_a_project_keeps_the_project_free_entry_while_the_cach
     _run(env, argv=_ROOT_HELP)
     written = list(Path(env["OTTO_HOME"]).rglob(CACHE_FILENAME))
     if enabled:
-        assert [p.parent.name for p in written] == [workspace_key([])]
+        # <workspace home>/<the install's directory>/completion_cache.json
+        assert [p.parent.parent.name for p in written] == [workspace_key([])]
     else:
         assert written == []
 

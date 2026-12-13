@@ -31,8 +31,12 @@ a different or a shorter list.
 With no project on `OTTOPATH` (unset, or naming no directory), completion
 works the same way: the cache then holds otto's own commands, in the
 workspace home of an empty `OTTOPATH`, and the files it is checked against are
-otto's own. The first TAB after otto is upgraded, or after one of its
-built-in commands changes, rebuilds it. A directory on `OTTOPATH` that does not
+otto's own source files. The first TAB after one of them is replaced, removed
+or changed (an upgrade in place, or an edit to a built-in command) rebuilds it.
+
+Each install of otto keeps its own caches, so installs that share a home
+(worktree venvs, a pipx copy, another otto version) never answer a TAB with
+another install's commands ([the workspace home](workspace-home.md)). A directory on `OTTOPATH` that does not
 exist is not this case: its TAB runs the full path, which reports the
 directory.
 

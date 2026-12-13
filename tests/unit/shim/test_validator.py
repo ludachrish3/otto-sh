@@ -100,7 +100,8 @@ def test_locate_splits_ottopath_on_the_path_separator_only(tmp_path):
     a, b, home = str(tmp_path / "a"), str(tmp_path / "b"), str(tmp_path / "home")
 
     def located(roots: list[str]) -> str:
-        return str(Path(home) / sc.workspace_key(roots) / sc.CACHE_FILENAME)
+        install = sc.install_dirname(sc.install_identity())
+        return str(Path(home) / sc.workspace_key(roots) / install / sc.CACHE_FILENAME)
 
     environ = {"OTTO_HOME": home, "OTTOPATH": f"{a}{os.pathsep}{b}"}
     assert sc.locate_cache(environ) == located([a, b])
@@ -453,6 +454,7 @@ def test_schema_constants_track_the_product():
 STALE_REASON_FRAGMENTS = [
     "no cache file",
     "schema mismatch",
+    "another install's cache",
     "no sections",
     "no shim section",
     "no names section",
@@ -502,6 +504,7 @@ def test_tainted_handover_is_not_stale(workspace):
     [
         (lambda d: d["sections"]["shim"].__setitem__("generated_at", 0), "expired", True),
         (lambda d: d.__setitem__("schema", 17), "schema mismatch", True),
+        (lambda d: d.__setitem__("install", {}), "another install's cache", True),
         (
             lambda d: d["sections"]["shim"]["payload"].__setitem__("inventory", {"kind": "opaque"}),
             "opaque inventory",

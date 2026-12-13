@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from otto.config.completion_cache import install_dirname
 from otto.config.home import workspace_key
 from tests.e2e._otto_subprocess import PROJECT_E2E, assert_no_output_dir, run_otto
 
@@ -73,7 +74,8 @@ def test_cache_prune_dry_run(tmp_path: Path) -> None:
     # otto_subprocess_env) -- derived here rather than read back from an
     # OTTO_HOME override, so there is nothing to drift if that layout ever
     # changes an override would silently keep pointing at.
-    cache_file = tmp_path / "otto-home" / workspace_key([PROJECT_E2E]) / "completion_cache.json"
+    workspace = tmp_path / "otto-home" / workspace_key([PROJECT_E2E])
+    cache_file = workspace / install_dirname() / "completion_cache.json"
     assert cache_file.exists()
 
     # --age 0: the default 60-day cutoff would exempt a just-seeded cache

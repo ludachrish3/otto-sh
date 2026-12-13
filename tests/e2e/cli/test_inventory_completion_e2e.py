@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from otto.config.completion_cache import CACHE_FILENAME
+from otto.config.completion_cache import CACHE_FILENAME, install_dirname
 from otto.config.home import workspace_key
 from tests._fixtures.labdata import write_lab_json
 from tests._fixtures.project_scaffold import make_project
@@ -92,7 +92,7 @@ def _tab(project: Path, xdir: Path) -> set[str]:
 
 
 def _cache_file(project: Path, xdir: Path) -> Path:
-    return xdir / "otto-home" / workspace_key([project]) / CACHE_FILENAME
+    return xdir / "otto-home" / workspace_key([project]) / install_dirname() / CACHE_FILENAME
 
 
 def test_a_user_file_inventory_with_a_supplement_completes_cold_and_warm(tmp_path: Path) -> None:

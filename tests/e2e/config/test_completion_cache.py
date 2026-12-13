@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from otto.config.completion_cache import SCHEMA_VERSION
+from otto.config.completion_cache import SCHEMA_VERSION, install_dirname
 from otto.config.home import workspace_key
 from otto.config.remote_completion_cache import REMOTE_CACHE_FILENAME
 from tests.e2e._otto_subprocess import PROJECT1, PROJECT_E2E, assert_no_output_dir, run_otto
@@ -61,11 +61,12 @@ def _home(xdir: Path) -> Path:
 def _cache_file(xdir: Path) -> Path:
     """Where the cache lands: the workspace home, keyed by the project-root set.
 
-    Derived through ``workspace_key`` rather than spelled out, so this helper
+    Derived through ``workspace_key`` and ``install_dirname`` (the otto under test
+    is this interpreter's install) rather than spelled out, so this helper
     cannot drift from the product's own keying -- which is the whole reason the
     cache moved out of the xdir.
     """
-    return _home(xdir) / workspace_key([PROJECT1]) / "completion_cache.json"
+    return _home(xdir) / workspace_key([PROJECT1]) / install_dirname() / "completion_cache.json"
 
 
 def _read_cache(xdir: Path) -> dict:

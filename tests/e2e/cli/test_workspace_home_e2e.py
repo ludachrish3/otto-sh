@@ -57,7 +57,8 @@ class TestCacheLandsInTheWorkspaceHome:
 
         caches = list(home.rglob("completion_cache.json"))
         assert caches, f"no cache written under {home}; tree: {list(home.rglob('*'))}"
-        assert caches[0].parent.parent == home, caches[0]
+        # <home>/<workspace key>/<the install's directory>/completion_cache.json
+        assert caches[0].parent.parent.parent == home, caches[0]
 
         assert not (xdir / ".otto").exists(), (
             f"the xdir must stay clean of caches; found {list(xdir.rglob('*'))}"
