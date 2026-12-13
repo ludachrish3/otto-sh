@@ -289,10 +289,24 @@ by a second ever lands on one the counter gives that file. The manifest is
 written before any time is set, so an interrupted sync hands no time out twice. Bytecode restored without a manifest it can stand under is
 deleted, and so is the bytecode of anything that is not a tracked source
 (generated files, scratch copies, installed packages): the sync cannot
-answer for those, and dropping them also keeps the saved cache small. The step reads no `.pyc`; the freshness check stays Python's and
+answer for those. The step reads no `.pyc`; the freshness check stays Python's and
 pytest's own. The cache is keyed by leg, exact interpreter build, lockfile and
 ISO week: `main` saves one per leg per week (a cache per landing would fill
 the repository's cache quota), and pull requests only restore it.
+
+A test run compiles more than the tracked sources into that directory: the
+standard library, the session's installed packages and the tests' scratch
+files, about three files in four of what one run of `tests/unit` leaves
+there. The sync of the job that restores them deletes them, so they are not
+saved. The save is a step of its own at the end of the leg
+(`.github/actions/bytecode-save`), after the tests and only when they passed:
+`scripts/source_mtimes.py prune` first deletes what the next sync would
+delete, by the same rule, and `actions/cache/save` then stores the rest. It
+runs on `main` when the week's cache does not exist yet; a key another job
+saved in the meantime makes the save a warning, not a failure. The legs that
+save are the ones that run a lane's whole selection (`tests-primary`,
+`tests-canary`, `tests`); a changed-test repeat restores its lane's cache
+and saves none.
 
 The bytecode cache above is the entry `bytecode`. Switched off, a run compiles
 into a private directory and removes it when it ends, so it still writes

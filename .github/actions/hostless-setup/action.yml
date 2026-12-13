@@ -13,6 +13,14 @@ inputs:
     required: false
     default: ""
 
+outputs:
+  bytecode-dir:
+    description: The bytecode cache directory, for the leg's bytecode-save step. Empty when the leg restores none.
+    value: ${{ steps.bytecode.outputs.dir }}
+  bytecode-save-key:
+    description: The key the leg's bytecode-save step saves under. Empty when this run saves none - any ref but `main`, or the week's cache already exists.
+    value: ${{ github.ref == 'refs/heads/main' && steps.bytecode-restore.outputs.cache-hit != 'true' && steps.bytecode.outputs.key || '' }}
+
 runs:
   using: composite
   steps:
@@ -38,9 +46,15 @@ runs:
     # afresh, and bytecode restored without a manifest it can stand under is
     # deleted: the cache can save time, never serve another content's bytecode.
     #
-    # `main` restores and saves (actions/cache); every other ref only restores
-    # (actions/cache/restore), so pull requests read main's cache and do not
-    # fill the repository's quota with one copy per push.
+    # Every ref restores here (actions/cache/restore), and nothing is saved by
+    # this action: a save has to follow the tests, so the leg runs
+    # .github/actions/bytecode-save after them. Only `main` saves, and only
+    # when the week's key is not there yet (the `bytecode-save-key` output),
+    # so pull requests read main's cache and do not fill the repository's
+    # quota with one copy per push. Not `actions/cache`, whose save at the end
+    # of the job takes the directory as the run left it: with the standard
+    # library, the installed packages and the tests' scratch files compiled
+    # into it, which the next sync deletes.
     # One key and one directory, computed once: the leg, the exact interpreter
     # build and the lockfile (which pins pytest) decide which cache may be
     # restored at all. The ISO week ends the key, so `main` saves one cache
@@ -63,16 +77,9 @@ runs:
         echo "key=$prefix$week" >> "$GITHUB_OUTPUT"
         echo "dir=${XDG_CACHE_HOME:-$HOME/.cache}/otto/pytest-pycache" >> "$GITHUB_OUTPUT"
 
-    - name: Restore and save the bytecode cache (main)
-      if: inputs.bytecode-scope != '' && github.ref == 'refs/heads/main'
-      uses: actions/cache@v6
-      with:
-        path: ${{ steps.bytecode.outputs.dir }}
-        key: ${{ steps.bytecode.outputs.key }}
-        restore-keys: ${{ steps.bytecode.outputs.prefix }}
-
-    - name: Restore the bytecode cache (every other ref)
-      if: inputs.bytecode-scope != '' && github.ref != 'refs/heads/main'
+    - name: Restore the bytecode cache
+      if: inputs.bytecode-scope != ''
+      id: bytecode-restore
       uses: actions/cache/restore@v6
       with:
         path: ${{ steps.bytecode.outputs.dir }}

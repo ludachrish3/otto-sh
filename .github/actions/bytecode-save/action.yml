@@ -1,0 +1,40 @@
+name: bytecode save
+description: Save the test suite's bytecode cache at the end of a leg - what the leg's manifest accounts for and nothing else.
+
+# The other half of hostless-setup's bytecode cache steps, and a step of its
+# own because a composite action cannot run anything after the job's later
+# steps: the leg calls this one after its tests, with the setup step's outputs.
+#
+# By then the run has compiled the standard library, the session's installed
+# packages and its own scratch files into the directory, beside the tracked
+# sources. None of that survives the sync of the job that restores it (the
+# manifest cannot answer for it), so saving it would spend the repository's
+# cache quota, and every later job's download, on files deleted on arrival.
+# scripts/source_mtimes.py prunes by the rule its sync applies, so what is
+# saved is what the next sync keeps.
+
+inputs:
+  key:
+    description: hostless-setup's `bytecode-save-key` output - the key to save under, empty when this run saves none (not `main`, the week's cache already exists, or the leg restores none).
+    required: true
+  dir:
+    description: hostless-setup's `bytecode-dir` output - the bytecode cache directory.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Drop the bytecode the next restore would delete
+      if: inputs.key != ''
+      shell: bash
+      run: python3 scripts/source_mtimes.py prune --cache "${{ inputs.dir }}"
+
+    # A key another job saved in the meantime (two legs of one scope, or a
+    # rerun) is not an error: actions/cache/save reports that it could not
+    # reserve the key as a warning and the step passes.
+    - name: Save the bytecode cache (main)
+      if: inputs.key != ''
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ inputs.dir }}
+        key: ${{ inputs.key }}

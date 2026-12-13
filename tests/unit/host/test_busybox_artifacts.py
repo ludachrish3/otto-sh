@@ -1821,10 +1821,10 @@ def _runs(steps: "list[dict]") -> str:
 
 
 _BYTECODE_CACHE_STEPS = (
-    "Restore and save the bytecode cache (main)",
-    "Restore the bytecode cache (every other ref)",
+    "Restore the bytecode cache",
+    "Save the bytecode cache (main)",
 )
-"""The setup action's two bytecode cache steps, which are not artifact caches."""
+"""The bytecode cache's two steps (the setup action's restore, bytecode-save's save)."""
 
 
 def _cache_steps(steps: "list[dict]") -> "list[dict]":

@@ -55,6 +55,10 @@ What is left is what Python's own check cannot see either: a source given
 another content AND the recorded time by hand (``touch -d``), compiled with
 no sync in between, and then put back. Every job syncs before it compiles.
 
+:func:`prune` is for the other end of a job, before the cache directory is
+saved: it deletes what the next :func:`sync` would delete, by the same rule,
+so a saved cache holds no bytecode that is thrown away on arrival.
+
 Standard library only, so CI can run it before anything is installed.
 """
 
@@ -116,18 +120,55 @@ def _read(manifest: Path) -> "tuple[dict[str, list], int] | None":
     return files, high_water
 
 
-def _prune(cache: Path, governed: "set[Path]") -> None:
+def _prune(cache: Path, governed: "set[Path]") -> int:
     """Delete every ``.pyc`` under *cache* that is not the bytecode of a source in *governed*.
 
     A cache directory mirrors absolute source paths: ``<cache>/a/b/m.<tag>.pyc``
     is the bytecode of ``/a/b/m.py``, whatever the tag (the interpreter's, or
-    pytest's for a rewritten test module).
+    pytest's for a rewritten test module). Returns how many were deleted.
     """
+    deleted = 0
     for dirpath, _, names in os.walk(cache):
         mirrored = Path(os.sep) / Path(dirpath).relative_to(cache)
         for name in names:
             if name.endswith(".pyc") and mirrored / (name.split(".", 1)[0] + ".py") not in governed:
                 Path(dirpath, name).unlink(missing_ok=True)
+                deleted += 1
+    return deleted
+
+
+def _carry_on(
+    root: Path, cache: Path, names: "list[str]", now_ns: int
+) -> "tuple[tuple[dict[str, list], int] | None, int]":
+    """Leave in *cache* only the bytecode its manifest accounts for.
+
+    That is none when the manifest is not trusted, and otherwise the bytecode
+    of the tracked sources *names* under *root*. Returns the trusted
+    manifest's records and counter (``None`` when it is not trusted) and how
+    many ``.pyc`` files were deleted. :func:`sync` and :func:`prune` both
+    decide here, so what one keeps the other keeps.
+    """
+    trusted = _read(cache / MANIFEST_NAME)
+    # Every tracked source may need a new time: the counter must be able to
+    # hand them all out and still be a clear margin behind the clock.
+    room_ns = SYNC_GAP_NS + len(names) * _SECOND_NS
+    if trusted is not None and trusted[1] + room_ns > now_ns - CLOCK_MARGIN_NS:
+        trusted = None
+    deleted = _prune(cache, set() if trusted is None else {root / name for name in names})
+    return trusted, deleted
+
+
+def prune(root: Path, cache: Path, now_ns: "int | None" = None) -> int:
+    """Delete from *cache* the bytecode the next :func:`sync` would delete; how many files.
+
+    For the end of a job, before the cache directory is saved: the run has by
+    then compiled the standard library, the installed packages and its own
+    scratch files into the directory, and none of that survives the sync of
+    the job that restores it. The manifest and the sources' times are left as
+    they are.
+    """
+    now_ns = time.time_ns() if now_ns is None else now_ns
+    return _carry_on(root, cache, tracked_sources(root), now_ns)[1]
 
 
 def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, int]":
@@ -141,15 +182,7 @@ def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, in
     manifest = cache / MANIFEST_NAME
     now_ns = time.time_ns() if now_ns is None else now_ns
     names = tracked_sources(root)
-    trusted = _read(manifest)
-    # Every tracked source may need a new time: the counter must be able to
-    # hand them all out and still be a clear margin behind the clock.
-    room_ns = SYNC_GAP_NS + len(names) * _SECOND_NS
-    if trusted is not None and trusted[1] + room_ns > now_ns - CLOCK_MARGIN_NS:
-        trusted = None
-    # Only bytecode this manifest accounts for is carried on: none when the
-    # manifest is not trusted, and otherwise that of the tracked sources.
-    _prune(cache, set() if trusted is None else {root / name for name in names})
+    trusted, _ = _carry_on(root, cache, names, now_ns)
     if trusted is None:
         trusted = {}, EPOCH_NS
     recorded, high_water = trusted
@@ -192,9 +225,14 @@ def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, in
 
 
 def main(argv: "Sequence[str] | None" = None) -> int:
-    """``sync --cache DIR``: apply the cache's manifest to the checkout and rewrite it."""
+    """``sync --cache DIR`` before a run, ``prune --cache DIR`` before the cache is saved."""
     parser = argparse.ArgumentParser(prog="scripts/source_mtimes.py")
-    parser.add_argument("command", choices=["sync"])
+    parser.add_argument(
+        "command",
+        choices=["sync", "prune"],
+        help="sync: apply the cache's manifest to the checkout and rewrite it; "
+        "prune: delete the bytecode the next sync would delete, and nothing else",
+    )
     parser.add_argument(
         "--cache",
         type=Path,
@@ -205,7 +243,11 @@ def main(argv: "Sequence[str] | None" = None) -> int:
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="the checkout")
     args = parser.parse_args(argv)
     cache = args.cache.expanduser()
-    restored, renewed = sync(args.root.resolve(), cache)
+    root = args.root.resolve()
+    if args.command == "prune":
+        print(f"{prune(root, cache)} .pyc of no tracked source deleted from {cache}")
+        return 0
+    restored, renewed = sync(root, cache)
     print(
         f"{restored} unchanged sources given their recorded time, "
         f"{renewed} changed or new given a fresh one ({cache / MANIFEST_NAME})"

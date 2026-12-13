@@ -177,6 +177,75 @@ def test_a_trusted_manifest_keeps_the_bytecode_of_tracked_sources_only(repo, tmp
     assert [pyc.exists() for pyc in dropped] == [False, False, False]
 
 
+def _bytecode(cache: Path) -> "list[str]":
+    return sorted(str(pyc.relative_to(cache)) for pyc in cache.rglob("*.pyc"))
+
+
+def test_a_prune_leaves_exactly_what_the_next_sync_would_keep(repo, tmp_path):
+    """What a job compiles beside its tracked sources is dropped before the cache is saved.
+
+    A test run fills the directory with the bytecode of the standard library,
+    of installed packages and of scratch files. Saved as it is, every later
+    job would download all of it and delete it in its sync.
+    """
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache, now_ns=_T0)
+    for source, tag in (
+        (repo / "pkg" / "a.py", "cpython-310"),
+        (repo / "b.py", "cpython-310-pytest-9.1.1"),
+        (repo / "c.py", "cpython-310"),
+        (repo / ".nox" / "lib" / "site-packages" / "dep.py", "cpython-310"),
+        (tmp_path / "stdlib" / "json.py", "cpython-310"),
+    ):
+        pyc = _mirror(cache, source, tag)
+        pyc.parent.mkdir(parents=True, exist_ok=True)
+        pyc.write_bytes(b"compiled in the job")
+    synced = tmp_path / "synced"
+    shutil.copytree(cache, synced)
+    manifest = (cache / sm.MANIFEST_NAME).read_bytes()
+    times = _times(repo)
+
+    assert sm.prune(repo, cache, now_ns=_T0) == 3
+
+    sm.sync(repo, synced, now_ns=_T0)
+    assert _bytecode(cache) == _bytecode(synced)
+    assert len(_bytecode(cache)) == len(("pkg/a.py", "b.py"))
+    assert (cache / sm.MANIFEST_NAME).read_bytes() == manifest, "a prune records nothing"
+    assert _times(repo) == times, "a prune sets no time"
+
+
+def test_a_prune_under_a_manifest_that_cannot_be_trusted_leaves_no_bytecode(repo, tmp_path):
+    """The next sync would delete all of it, so none of it is worth saving."""
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache, now_ns=_T0)
+    pyc = _mirror(cache, repo / "pkg" / "a.py")
+    pyc.parent.mkdir(parents=True)
+    pyc.write_bytes(b"compiled in the job")
+    (cache / sm.MANIFEST_NAME).write_text("not json")
+
+    assert sm.prune(repo, cache, now_ns=_T0) == 1
+
+    assert _bytecode(cache) == []
+    assert (cache / sm.MANIFEST_NAME).read_text() == "not json"
+
+
+def test_the_command_prunes_the_named_cache(repo, tmp_path, capsys):
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache)
+    kept = _mirror(cache, repo / "b.py")
+    dropped = _mirror(cache, tmp_path / "stdlib" / "json.py")
+    for pyc in (kept, dropped):
+        pyc.parent.mkdir(parents=True, exist_ok=True)
+        pyc.write_bytes(b"compiled in the job")
+    capsys.readouterr()
+
+    assert sm.main(["prune", "--cache", str(cache), "--root", str(repo)]) == 0
+
+    assert "1 .pyc" in capsys.readouterr().out
+    assert kept.exists()
+    assert not dropped.exists()
+
+
 def test_pytest_never_passes_a_regenerated_untracked_test_on_restored_bytecode(repo, tmp_path):
     """A generated test file: same path, size and time in two runs, another content.
 

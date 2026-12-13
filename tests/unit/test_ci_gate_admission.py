@@ -27,6 +27,9 @@ RELEASE = yaml.safe_load((_WORKFLOWS / "release.yml").read_text())
 NIGHTLY = yaml.safe_load((_WORKFLOWS / "nightly.yml").read_text())
 _MAKEFILE = (CHECKOUT_ROOT / "Makefile").read_text()
 ACTION = yaml.safe_load((CHECKOUT_ROOT / ".github/actions/hostless-setup/action.yml").read_text())
+SAVE_ACTION = yaml.safe_load(
+    (CHECKOUT_ROOT / ".github/actions/bytecode-save/action.yml").read_text()
+)
 
 
 def _required() -> list[str]:
@@ -420,17 +423,15 @@ def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_o
     assert "-VV" in naming["run"]
     assert "sha256sum uv.lock" in naming["run"]
 
-    saving = steps["Restore and save the bytecode cache (main)"]
-    reading = steps["Restore the bytecode cache (every other ref)"]
-    assert saving["uses"].startswith("actions/cache@")
+    reading = steps["Restore the bytecode cache"]
     assert reading["uses"].startswith("actions/cache/restore@")
-    assert "github.ref == 'refs/heads/main'" in saving["if"]
-    assert "github.ref != 'refs/heads/main'" in reading["if"]
-    assert saving["with"] == reading["with"]
-    # ... and the two steps use what the naming step computed, nothing else.
-    assert saving["with"]["key"] == "${{ steps.bytecode.outputs.key }}"
-    assert saving["with"]["restore-keys"] == "${{ steps.bytecode.outputs.prefix }}"
-    assert sorted(saving["with"]) == ["key", "path", "restore-keys"]
+    assert reading["id"] == "bytecode-restore"
+    # ... and it uses what the naming step computed, nothing else.
+    assert reading["with"] == {
+        "path": "${{ steps.bytecode.outputs.dir }}",
+        "key": "${{ steps.bytecode.outputs.key }}",
+        "restore-keys": "${{ steps.bytecode.outputs.prefix }}",
+    }
     assert 'echo "prefix=$prefix" >> "$GITHUB_OUTPUT"' in naming["run"]
     assert naming["id"] == "bytecode"
 
@@ -438,8 +439,72 @@ def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_o
     sync = "Give unchanged sources the times the restored bytecode was written under"
     assert names.index(sync) > names.index(reading["name"]) > names.index(naming["name"])
     assert all(
-        "inputs.bytecode-scope != ''" in steps[name]["if"]
-        for name in (naming["name"], saving["name"], reading["name"], sync)
+        steps[name]["if"] == "inputs.bytecode-scope != ''"
+        for name in (naming["name"], reading["name"], sync)
+    )
+    # The setup action saves nothing: a save must follow the tests. It hands
+    # the leg the key to save under, which is the restore's own key on `main`
+    # when that key was not there, and empty everywhere else.
+    on_the_directory = [
+        step["uses"]
+        for step in ACTION["runs"]["steps"]
+        if "uses" in step and "steps.bytecode." in json.dumps(step)
+    ]
+    assert on_the_directory == [reading["uses"]]
+    assert ACTION["outputs"]["bytecode-dir"]["value"] == "${{ steps.bytecode.outputs.dir }}"
+    assert ACTION["outputs"]["bytecode-save-key"]["value"] == (
+        "${{ github.ref == 'refs/heads/main'"
+        " && steps.bytecode-restore.outputs.cache-hit != 'true'"
+        " && steps.bytecode.outputs.key || '' }}"
+    )
+
+
+_SAVING_JOBS = ("tests-primary", "tests-canary", "tests")
+"""The legs that run a lane's whole selection, so their bytecode is the lane's."""
+
+
+def test_the_bytecode_cache_is_pruned_under_its_manifest_and_then_saved_after_the_tests():
+    """What is saved is what the next restore keeps.
+
+    A run compiles the standard library, the installed packages and its own
+    scratch files into the cache directory. ``actions/cache`` saved all of it
+    when the job ended, and the sync of every later job deleted it on arrival
+    (568 of 761 files in one measured cache). The save is therefore a step of
+    its own, after the tests, behind a prune by the sync's own rule.
+    """
+    prune, save = SAVE_ACTION["runs"]["steps"]
+    assert prune["run"] == 'python3 scripts/source_mtimes.py prune --cache "${{ inputs.dir }}"'
+    assert prune["shell"] == "bash"
+    assert save["uses"].startswith("actions/cache/save@")
+    assert save["with"] == {"path": "${{ inputs.dir }}", "key": "${{ inputs.key }}"}
+    # Nothing runs when the setup action named no key: any ref but `main`, or
+    # a week whose cache exists, where a second save could only be refused.
+    assert prune["if"] == save["if"] == "inputs.key != ''"
+    assert sorted(SAVE_ACTION["inputs"]) == ["dir", "key"]
+
+    saving = {
+        job_id: [s for s in job["steps"] if s.get("uses") == "./.github/actions/bytecode-save"]
+        for job_id, job in CI["jobs"].items()
+    }
+    assert sorted(job_id for job_id, found in saving.items() if found) == sorted(_SAVING_JOBS)
+    for job_id in _SAVING_JOBS:
+        steps = CI["jobs"][job_id]["steps"]
+        (step,) = saving[job_id]
+        # Last, so every step that compiles is behind it and a failed save
+        # cannot skip one; no `if`, so a red leg saves nothing.
+        assert steps[-1] is step, job_id
+        assert "if" not in step, job_id
+        assert steps[1]["id"] == "setup", job_id
+        assert step["with"] == {
+            "key": "${{ steps.setup.outputs.bytecode-save-key }}",
+            "dir": "${{ steps.setup.outputs.bytecode-dir }}",
+        }, job_id
+    # A repeat leg runs only the changed files and only on a pull request: it
+    # restores its lane's cache and has nothing of its own to save.
+    assert all(
+        CI["jobs"][job_id]["if"] == "github.event_name == 'pull_request'"
+        for job_id in LEG_JOBS
+        if job_id not in _SAVING_JOBS
     )
 
 
@@ -460,16 +525,14 @@ def test_the_bytecode_cache_directory_is_named_once_and_is_the_suites():
     )
 
     taken = "${{ steps.bytecode.outputs.dir }}"
-    for name in (
-        "Restore and save the bytecode cache (main)",
-        "Restore the bytecode cache (every other ref)",
-    ):
-        assert steps[name]["with"]["path"] == taken
+    assert steps["Restore the bytecode cache"]["with"]["path"] == taken
     sync = steps["Give unchanged sources the times the restored bytecode was written under"]
     assert sync["run"] == f'python3 scripts/source_mtimes.py sync --cache "{taken}"'
     spelled = [step["name"] for step in ACTION["runs"]["steps"] if below.name in json.dumps(step)]
     assert spelled == [naming["name"]], "the directory is spelled in one step only"
-    assert source_mtimes.MANIFEST_NAME not in json.dumps(ACTION), "the tool names its manifest"
+    assert below.name not in json.dumps(SAVE_ACTION), "the save takes the directory as an input"
+    for action in (ACTION, SAVE_ACTION):
+        assert source_mtimes.MANIFEST_NAME not in json.dumps(action), "the tool names its manifest"
 
 
 def test_every_leg_restores_the_bytecode_cache_of_its_session():
