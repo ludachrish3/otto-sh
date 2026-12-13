@@ -1179,14 +1179,28 @@ def _marks_by_identity(tree: ast.Module) -> "dict[str, _Marks]":
     return found
 
 
+_NAMES_CACHE_SIZE = 4096
+"""Texts whose routing view :func:`_names_by_identity` keeps: more than every test module
+in the tree, so a second walk over the tree's texts parses none of them again. A view is
+a few names per test; unlike a tree, it is small enough to keep for every module."""
+
+
+@functools.lru_cache(maxsize=_NAMES_CACHE_SIZE)
+def _names_by_identity(source: str) -> "tuple[tuple[str, frozenset[str]], ...]":
+    """Return the routing view of one text, kept per text (frozen: callers get copies)."""
+    tree = _parse(source)
+    if tree is None:
+        return ((_UNPARSABLE, frozenset({_UNPARSABLE})),)
+    return tuple(
+        (identity, frozenset(marks.names)) for identity, marks in _marks_by_identity(tree).items()
+    )
+
+
 def marker_names(source: "str | None") -> "dict[str, set[str]]":
     """Mark NAMES per identity — the routing view (parameter-level marks included)."""
     if source is None:
         return {}
-    tree = _parse(source)
-    if tree is None:
-        return {_UNPARSABLE: {_UNPARSABLE}}
-    return {identity: set(marks.names) for identity, marks in _marks_by_identity(tree).items()}
+    return {identity: set(names) for identity, names in _names_by_identity(source)}
 
 
 def _covering_names(source: "str | None") -> "dict[str, set[str]]":

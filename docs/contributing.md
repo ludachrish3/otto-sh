@@ -3284,7 +3284,8 @@ check reads. Do not try to keep the parsed trees: loading a pickled tree
 takes as long as parsing the source (measured on 400 modules: 1.82 s each
 way), and a tree per source in memory is over a gigabyte. `scripts/gate_scope.py`
 keeps what it derives from a tree (a module's marks) per parsed text, for
-the same reason.
+the same reason. It keeps each text's mark names for every module in the
+tree, so a second walk over the tree parses nothing again.
 
 For a local debugging loop, `uv run pytest -n0 --no-cov --lf tests/unit`
 selects the last failures (all selected tests if there are no recorded

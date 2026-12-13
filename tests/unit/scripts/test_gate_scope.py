@@ -197,6 +197,33 @@ def test_the_marks_of_one_tree_are_read_once_and_every_view_agrees():
     assert gs.marker_names(marked) == {"test_a": {"kmodcov"}}
 
 
+def test_the_routing_view_of_a_text_is_kept_past_its_tree(monkeypatch):
+    """A text's mark names are kept per text, beyond the few trees `_parse` keeps: a second
+    walk over a tree's modules (the bed-half reach after a census) parses none again."""
+    import ast
+
+    parsed: list[str] = []
+    real = ast.parse
+
+    def counting(source, *args, **kwargs):
+        parsed.append(source)
+        return real(source, *args, **kwargs)
+
+    gs._parse.cache_clear()
+    gs._names_by_identity.cache_clear()
+    monkeypatch.setattr(ast, "parse", counting)
+    texts = [f"import pytest\n\n@pytest.mark.m{n}\ndef test_a(): pass\n" for n in range(100)]
+    assert len(texts) > gs._PARSE_CACHE_SIZE, "the walk must outgrow the tree cache"
+    first = [gs.marker_names(text) for text in texts]
+    assert len(parsed) == len(texts)
+    assert [gs.marker_names(text) for text in texts] == first
+    assert len(parsed) == len(texts), "a kept text was parsed again"
+    assert first[0] == {"test_a": {"m0"}}
+    assert gs.in_bed_half("tests/unit/test_x.py", texts[0]) is False
+    assert len(parsed) == len(texts)
+    assert gs.marker_names("def test_(:\n") == {gs._UNPARSABLE: {gs._UNPARSABLE}}
+
+
 def test_the_quick_roots_follow_the_paths_they_are_given():
     """The test modules of a tree are kept per path set, so another set is read afresh."""
     one = {"tests/unit/host/test_a.py", "tests/unit/host/helper.py"}
@@ -2046,6 +2073,7 @@ def test_one_classification_parses_each_source_once(monkeypatch):
         return real(source, *args, **kwargs)
 
     gs._parse.cache_clear()
+    gs._names_by_identity.cache_clear()
     monkeypatch.setattr(ast, "parse", counting)
     path = "tests/unit/scripts/test_gate_scope.py"
     text = (CHECKOUT_ROOT / path).read_text(encoding="utf-8")
