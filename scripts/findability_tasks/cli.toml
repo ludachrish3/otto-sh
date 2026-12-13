@@ -312,3 +312,9 @@ id = "product-check-several-hosts-at-once"
 ask = "My product class remembers something on self inside its installed check, and otto run status gives wrong answers on a lab with several hosts. Is that check called for more than one host at the same time?"
 answers = ["cli/host/capabilities/products"]
 source = "#1870"
+
+[[task]]
+id = "docker-parent-many-containers-checks-refused"
+ask = "One of my docker hosts runs fifteen containers. When I run otto run status, the checks for some of those containers fail with a refused channel while the rest answer. Why, and what do I change?"
+answers = ["cli/docker/use-cases", "cli/run/defaults"]
+source = "#1948"

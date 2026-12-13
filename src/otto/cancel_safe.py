@@ -12,6 +12,8 @@ first.
 reads the finished future itself. :func:`gather_cancelling` is the
 replacement for ``asyncio.gather``, which re-raises the first failure while
 leaving the other awaits running with nothing holding them.
+:func:`in_argument_order` runs awaits at once like it but hands each back as
+it is reached, so a reader can stop at the first answer that decides it.
 
 A leaf below ``otto.host``: it imports none of otto's modules, so
 ``otto.result`` (whose ``Results.gather`` runs on it) may use it too.
@@ -19,8 +21,9 @@ A leaf below ``otto.host``: it imports none of otto's modules, so
 
 import asyncio
 import inspect
-from collections.abc import Awaitable, Iterable
-from typing import Any, TypeVar
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Iterable
+from contextlib import asynccontextmanager
+from typing import Any, Generic, TypeVar
 
 _R = TypeVar("_R")
 
@@ -116,26 +119,94 @@ async def gather_cancelling(awaitables: Iterable[Awaitable[_R]]) -> list[_R]:
             coroutine among the arguments is closed, so none is left never
             awaited.
     """
+    tasks = _started(awaitables, "gather_cancelling")
+    try:
+        return list(await asyncio.gather(*tasks))
+    finally:
+        await _cancel_and_join(tasks)
+
+
+class _InArgumentOrder(Generic[_R]):
+    """The iterator :func:`in_argument_order` hands out: each task once it has finished."""
+
+    def __init__(self, tasks: "list[asyncio.Future[_R]]") -> None:
+        self._pending = iter(tasks)
+
+    def __aiter__(self) -> "_InArgumentOrder[_R]":
+        return self
+
+    async def __anext__(self) -> "asyncio.Future[_R]":
+        task = next(self._pending, None)
+        if task is None:
+            raise StopAsyncIteration
+        await asyncio.wait({task})
+        return task
+
+
+def outcome(finished: "asyncio.Future[_R]") -> "_R | BaseException":
+    """*finished*'s result, or the exception it ended with, as a value.
+
+    What ``asyncio.gather(..., return_exceptions=True)`` puts in its list: a
+    cancelled future answers its :exc:`asyncio.CancelledError`.
+    """
+    if finished.cancelled():
+        return asyncio.CancelledError()
+    error = finished.exception()
+    return finished.result() if error is None else error
+
+
+@asynccontextmanager
+async def in_argument_order(
+    awaitables: Iterable[Awaitable[_R]],
+) -> "AsyncGenerator[AsyncIterator[asyncio.Future[_R]], None]":
+    """Start *awaitables* at once; hand each back finished, in argument order.
+
+    Each item the iterator yields is the finished future of the next
+    argument, reached once that one is done, however the others finished:
+    the reader takes its outcome with ``.result()``, which re-raises the
+    await's own error. A reader that has its answer stops reading; leaving
+    the block cancels every await still running and joins it, as
+    :func:`gather_cancelling` does, so none outlives the block. The caller's
+    cancellation propagates the same way.
+
+    Raises:
+        TypeError: an argument is not awaitable, as :func:`gather_cancelling`
+            refuses it.
+    """
+    tasks = _started(awaitables, "in_argument_order")
+    try:
+        yield _InArgumentOrder(tasks)
+    finally:
+        await _cancel_and_join(tasks)
+
+
+def _started(awaitables: Iterable[Awaitable[_R]], caller: str) -> "list[asyncio.Future[_R]]":
+    """Start every one of *awaitables*, or none if one is not awaitable.
+
+    Each coroutine among them is closed on a refusal, so none is left never
+    awaited.
+    """
     given = list(awaitables)
     refused = next((a for a in given if not inspect.isawaitable(a)), None)
     if refused is not None:
         for a in given:
             if inspect.iscoroutine(a):
                 a.close()
-        raise TypeError(f"gather_cancelling takes awaitables; got {type(refused).__name__}")
-    tasks = [asyncio.ensure_future(a) for a in given]
-    try:
-        return list(await asyncio.gather(*tasks))
-    finally:
-        for task in tasks:
-            task.cancel()
-        # A cancel of the caller meanwhile is held until EVERY task has
-        # finished: raised after the first, it would leave the rest unjoined.
-        held: asyncio.CancelledError | None = None
-        for task in tasks:
-            try:
-                await cancel_until_done(task)
-            except asyncio.CancelledError as exc:  # noqa: PERF203 — every task must be joined
-                held = exc
-        if held is not None:
-            raise held
+        raise TypeError(f"{caller} takes awaitables; got {type(refused).__name__}")
+    return [asyncio.ensure_future(a) for a in given]
+
+
+async def _cancel_and_join(tasks: "list[asyncio.Future[Any]]") -> None:
+    """Cancel every one of *tasks* still running and wait until each has finished."""
+    for task in tasks:
+        task.cancel()
+    # A cancel of the caller meanwhile is held until EVERY task has
+    # finished: raised after the first, it would leave the rest unjoined.
+    held: asyncio.CancelledError | None = None
+    for task in tasks:
+        try:
+            await cancel_until_done(task)
+        except asyncio.CancelledError as exc:  # noqa: PERF203 — every task must be joined
+            held = exc
+    if held is not None:
+        raise held

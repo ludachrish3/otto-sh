@@ -11,7 +11,13 @@ from typing import Any
 
 import pytest
 
-from otto.cancel_safe import await_within, gather_cancelling, result_within
+from otto.cancel_safe import (
+    await_within,
+    gather_cancelling,
+    in_argument_order,
+    outcome,
+    result_within,
+)
 
 
 def _finishing_as_its_waiter_is_cancelled(
@@ -330,3 +336,132 @@ async def test_gather_cancelling_a_second_cancel_during_cleanup_still_joins_ever
         await task
     assert sorted(finished) == ["a", "b"]
     assert _others() == []
+
+
+@pytest.mark.asyncio
+async def test_in_argument_order_hands_each_back_in_argument_order_however_they_finished():
+    finished: list[int] = []
+    last_done = asyncio.Event()
+
+    async def first() -> int:
+        await last_done.wait()  # the first argument finishes after every other
+        finished.append(0)
+        return 0
+
+    async def other(n: int) -> int:
+        await asyncio.sleep(0)
+        finished.append(n)
+        if len(finished) == 2:
+            last_done.set()
+        return n
+
+    async with in_argument_order([first(), other(1), other(2)]) as answers:
+        read = [answer.result() async for answer in answers]
+    assert finished[-1] == 0  # the first really did finish last ...
+    assert read == [0, 1, 2]  # ... yet is handed back first
+    assert _others() == []
+
+
+@pytest.mark.asyncio
+async def test_in_argument_order_a_reader_that_stops_early_waits_for_no_later_await():
+    """The answer decided at the first argument: the one that never ends is cancelled and joined."""
+    cancelled = asyncio.Event()
+
+    async def now() -> str:
+        return "decided"
+
+    async def never() -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    async def read_first() -> str:
+        async with in_argument_order([now(), never()]) as answers:
+            async for answer in answers:
+                return answer.result()
+        raise AssertionError("no answer")
+
+    assert await asyncio.wait_for(read_first(), timeout=5) == "decided"
+    assert cancelled.is_set(), "a later await was left running, not cancelled"
+    assert _others() == []
+
+
+@pytest.mark.asyncio
+async def test_in_argument_order_raises_an_awaits_error_when_it_is_read():
+    async def fails() -> int:
+        raise RuntimeError("died")
+
+    async def fine() -> int:
+        return 1
+
+    async with in_argument_order([fine(), fails()]) as answers:
+        first = await answers.__anext__()
+        assert first.result() == 1
+        second = await answers.__anext__()
+        with pytest.raises(RuntimeError, match="died"):
+            second.result()
+    assert _others() == []
+
+
+@pytest.mark.asyncio
+async def test_in_argument_order_the_callers_cancel_reaches_every_await():
+    reached: list[str] = []
+
+    async def loop(name: str) -> None:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            reached.append(name)
+            raise
+
+    async def read_all() -> None:
+        async with in_argument_order([loop("a"), loop("b")]) as answers:
+            async for _ in answers:
+                pass
+
+    task = asyncio.create_task(read_all())
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert sorted(reached) == ["a", "b"]
+    assert _others() == []
+
+
+@pytest.mark.asyncio
+async def test_in_argument_order_refuses_a_non_awaitable_before_starting_anything():
+    started: list[str] = []
+
+    async def work() -> None:
+        started.append("work")
+
+    coro = work()
+    with pytest.raises(TypeError, match="in_argument_order takes awaitables; got int"):
+        async with in_argument_order([coro, 42]):  # ty: ignore[invalid-argument-type] — the refusal under test
+            pass
+    assert started == []
+    assert coro.cr_frame is None, "the coroutine it will never run was not closed"
+
+
+@pytest.mark.asyncio
+async def test_outcome_is_what_gather_returns_for_each_await():
+    async def fine() -> int:
+        return 1
+
+    async def fails() -> int:
+        raise RuntimeError("died")
+
+    async def forever() -> None:
+        await asyncio.sleep(3600)
+
+    done = [asyncio.ensure_future(fine()), asyncio.ensure_future(fails())]
+    cancelled = asyncio.ensure_future(forever())
+    await asyncio.sleep(0)
+    cancelled.cancel()
+    gathered = await asyncio.gather(*done, cancelled, return_exceptions=True)
+    mine = [outcome(f) for f in (*done, cancelled)]
+    assert [type(g) for g in gathered] == [type(m) for m in mine]
+    assert mine[0] == 1
+    assert str(mine[1]) == "died"

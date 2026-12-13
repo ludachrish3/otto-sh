@@ -1646,9 +1646,10 @@ class OttoContext:
     ) -> "dict[str, T | BaseException]":
         """Call *method* on every matching host and return a ``{host_id: result}`` mapping.
 
-        When *concurrent* is ``True`` (default), all calls are gathered in
-        parallel via ``asyncio.gather``; exceptions from individual hosts are
-        captured as values rather than propagated. When ``False``, hosts are
+        When *concurrent* is ``True`` (default), all calls run at once
+        (``otto.cancel_safe.in_argument_order``, so none outlives this
+        call); exceptions from individual hosts are captured as values rather
+        than propagated. When ``False``, hosts are
         called sequentially and exceptions are likewise captured. Fleet
         membership follows :meth:`all_hosts` in full — the ambient project
         universe, ``pattern`` as a fullmatch within it, the ``local`` and
@@ -1686,13 +1687,15 @@ class OttoContext:
                 **overrides,
             )
         )
-        if concurrent:
-            results = await asyncio.gather(
-                *(method(h, *args, **kwargs) for h in hosts),
-                return_exceptions=True,
-            )
-            return dict(zip([h.id for h in hosts], results, strict=True))
         out: dict[str, T | BaseException] = {}
+        if concurrent:
+            from .cancel_safe import in_argument_order, outcome  # function-scope: import-light
+
+            async with in_argument_order(method(h, *args, **kwargs) for h in hosts) as answers:
+                ids = iter(h.id for h in hosts)
+                async for answer in answers:
+                    out[next(ids)] = outcome(answer)
+            return out
         for h in hosts:
             try:
                 out[h.id] = await method(h, *args, **kwargs)
@@ -1911,7 +1914,7 @@ class ProjectContextView:
         Every argument is forwarded unchanged; only the base set differs, and
         *filter* composes after it like every other selection option.
         Overriding this surface separately from :meth:`do_for_all_hosts` is
-        load-bearing rather than tidy: ``status``/``is_clean``/``owns_products``
+        load-bearing rather than tidy: ``status``/``out_of_date``/``is_clean``/``owns_products``
         read the iteration surface directly, and a view that bound only its
         dispatch seam would answer those about the whole union.
         """

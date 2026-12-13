@@ -688,7 +688,15 @@ exit code. `otto run install`, and `install --ensure`, update it.
 `status` asks every host at once, so a big lab answers in about the time
 its slowest host takes. On one host it asks one product after another. The
 table and the out-of-date lines still come out in fleet order, whichever
-host answered first.
+host answered first. A host that fails stops the walk as soon as every host
+ahead of it has answered; the hosts still being asked are cancelled, though
+they may already have been contacted.
+
+Containers on one docker parent are asked at once too, each over its own
+`docker exec` channel on the parent's ssh connection. The parent's ssh server
+limits how many channels one connection holds (OpenSSH's `MaxSessions`, 10 by
+default), and refuses the checks past it. A parent that holds more containers
+than its `MaxSessions` allows needs that limit raised in its `sshd_config`.
 
 A project with nothing to say about its install state — no products anywhere, no
 registered actions, a docs-only project — is **not counted**: it is absent from the

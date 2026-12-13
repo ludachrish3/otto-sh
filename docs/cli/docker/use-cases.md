@@ -587,6 +587,13 @@ holds none. `login` is not part of these channels at all: each call opens
 its own fresh `docker exec -it` over the parent connection. See
 {meth}`~otto.host.host.BaseHost.run` and {doc}`../host/login`.
 
+The limit counts every container on the parent together, because each one's
+channels ride the same connection. `otto run install`, `otto run status` and
+`status --full`'s cleanliness check ask every container at once, so a parent holding more
+containers than its `MaxSessions` allows has its checks refused past the
+limit. Raise `MaxSessions` in that parent's `sshd_config` to at least the
+number of containers it holds, and more if their channels stay open.
+
 `put` chowns the landed files to the effective user — the per-call value, or
 the declared default when the call names none — as root, in one batched
 `chown` after `docker cp` places the files and before `--mode` is applied.

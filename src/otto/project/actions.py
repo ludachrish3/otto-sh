@@ -38,10 +38,11 @@ orchestrator's to perform once (spec section 5):
 """
 
 import asyncio
+import contextlib
 import dataclasses
 import functools
 import logging
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from .. import layout
@@ -680,29 +681,29 @@ async def _docker_staging_left(host: "Host", project: "Project") -> bool:
     return bool(survey.remove)
 
 
+@contextlib.asynccontextmanager
 async def _ask_every_host(
     ctx: "ProjectContextView", probe: "Callable[[Host], Awaitable[_A]]"
-) -> "Iterator[_A]":
-    """Ask *probe* of every host of *ctx*'s walk at once; yield the answers in fleet order.
+) -> "AsyncGenerator[AsyncIterator[asyncio.Future[_A]], None]":
+    """Ask *probe* of every host of *ctx*'s walk at once; hand the answers back in fleet order.
 
     THE fan-out of the project layer's install-state questions (``status``,
-    ``out_of_date``, ``is_clean``; #1870): through ``do_for_all_hosts``, so the
-    hosts are the walk's own and every host is asked at the same time, while on
-    one host *probe* asks one thing after another (the concurrency rule,
-    ``otto.host.waves``). The answers come back in fleet order however the
-    hosts finished, and an exception a host's probe raised is raised when the
-    iteration reaches that host, not before: a caller that stops at an earlier
-    host's answer returns what the host-by-host walk returned.
+    ``out_of_date``, ``is_clean``; #1870). The hosts are the view's own walk
+    (``ctx.all_hosts()``, which ``do_for_all_hosts`` lists through too), and
+    every one is asked at the same time, while on one host *probe* asks one
+    thing after another (the concurrency rule, ``otto.host.waves``).
+
+    Each answer is reached in fleet order once that host has answered,
+    however the others finished (``otto.cancel_safe.in_argument_order``):
+    ``.result()`` gives it, or raises what that host's probe raised. A reader
+    stops at the answer that decides its question, as the host-by-host walk
+    did, and leaving the block cancels the hosts still being asked. Those
+    later hosts may already have been contacted; none is waited out.
     """
-    answers = await ctx.do_for_all_hosts(probe, with_owner=False)
+    from ..cancel_safe import in_argument_order  # function-scope: import-light
 
-    def _in_fleet_order() -> "Iterator[_A]":
-        for answer in answers.values():
-            if isinstance(answer, BaseException):
-                raise answer
-            yield answer
-
-    return _in_fleet_order()
+    async with in_argument_order(probe(host) for host in list(ctx.all_hosts())) as answers:
+        yield answers
 
 
 class ProjectActions:
@@ -1200,13 +1201,19 @@ class ProjectActions:
             owned = _owned_by(host.products, owner)
             if not owned or await _stopped(host):
                 return 0, len(owned)  # a stopped container's products are not installed
-            return sum([await product.is_installed(host) for product in owned]), len(owned)
+            installed = 0
+            for product in owned:
+                if await product.is_installed(host):  # a truth test, as a custom product may answer
+                    installed += 1
+            return installed, len(owned)
 
         installed = 0
         total = 0
-        for host_installed, host_total in await _ask_every_host(self.ctx, _count):
-            installed += host_installed
-            total += host_total
+        async with _ask_every_host(self.ctx, _count) as answers:
+            async for answer in answers:
+                host_installed, host_total = answer.result()
+                installed += host_installed
+                total += host_total
         if total == 0 or installed == 0:
             return InstallState.UNINSTALLED
         return InstallState.INSTALLED if installed == total else InstallState.PARTIAL
@@ -1236,7 +1243,11 @@ class ProjectActions:
             owned = _owned_by(host.products, owner)
             return [f"{host.id}/{p.name}" for p in owned if not await p.is_current(host)]
 
-        return [entry for entries in await _ask_every_host(self.ctx, _stale) for entry in entries]
+        stale: list[str] = []
+        async with _ask_every_host(self.ctx, _stale) as answers:
+            async for answer in answers:
+                stale.extend(answer.result())
+        return stale
 
     async def is_uninstalled(self) -> bool:
         """Whether none of this project's products is installed anywhere on the fleet.
@@ -1295,9 +1306,12 @@ class ProjectActions:
         async def _staging_gone(host: "Host") -> bool:
             return not await _docker_staging_left(host, project)
 
-        if not all(await _ask_every_host(self.ctx, _clean)):
-            return False
-        return all(await _ask_every_host(self.ctx, _staging_gone))
+        for probe in (_clean, _staging_gone):
+            async with _ask_every_host(self.ctx, probe) as answers:
+                async for answer in answers:
+                    if not answer.result():
+                        return False  # decided: the hosts still being asked are cancelled
+        return True
 
 
 def declare() -> None:
