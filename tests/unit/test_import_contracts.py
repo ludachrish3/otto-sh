@@ -73,6 +73,8 @@ IMPORT_CONTRACTS: dict[str, list[str]] = {
     # --- Each gated verb's command module (its `--help` imports it). ---
     # The root command tree: no help reads a project or validates options.
     "import otto.cli.main": _NO_COMMAND_MODULE_LOADS,
+    # Completion resolves the command tree without rendering the --holder notice.
+    "import otto.cli.invoke": ["rich.markup"],
     "import otto.cli.run": _NO_COMMAND_MODULE_LOADS,
     # The verb menu comes from the resolved host's class, not this module.
     "import otto.cli.host": _NO_COMMAND_MODULE_LOADS,
