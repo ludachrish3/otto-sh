@@ -69,7 +69,14 @@ from tests._fixtures.run_state import cleared_run_state
 from tests._fixtures.shell_transcripts import recordings, zephyr_recorded_output
 from tests._fixtures.support_matrix import discover_contracts
 from tests._fixtures.witness_shell import RUNNING, STOPPED, FakeWitnesses
-from tests.conformance import _bed, _console_safety, _lab_context, _options, _output_cases
+from tests.conformance import (
+    _bed,
+    _console_safety,
+    _lab_context,
+    _options,
+    _output_cases,
+    _path_domain,
+)
 from tests.conformance import _vocabulary as _vocabulary_module
 from tests.conformance import conftest as _conformance_conftest
 from tests.conformance import test_cancel_contract as _cancel_contract
@@ -81,6 +88,8 @@ from tests.conformance import test_frame_identity_contract as _frame_identity_co
 from tests.conformance import test_frame_session_contract as _frame_session_contract
 from tests.conformance import test_options_contract as _options_contract
 from tests.conformance import test_output_contract as _output_contract
+from tests.conformance import test_path_contract as _path_contract
+from tests.conformance import test_path_home_contract as _path_home_contract
 from tests.conformance import test_state_contract as _state_contract
 from tests.conformance import test_terminal_contract as _terminal_contract
 from tests.conformance import test_timeout_contract as _timeout_contract
@@ -117,6 +126,7 @@ from tests.conformance._known_failure import KnownFailure
 from tests.conformance._lab_context import BED_LAB_NAME, bed_lab, hop_targets
 from tests.conformance._mints import watch_mints
 from tests.conformance._observation import domain_exclusions
+from tests.conformance._path_domain import NAME_LIMIT, path_domain
 from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import (
@@ -1195,6 +1205,19 @@ def _items_per_cell() -> int:
     return count
 
 
+def _known_item_failures_per_cell() -> int:
+    """The items of :func:`_items_per_cell` a module declares an expected failure on."""
+    local = [rc for rc in hermetic_space() if rc.kind == "local"]
+    count = 0
+    for nodeid in discover_contracts():
+        path, name = nodeid.split("::", 1)
+        module = importlib.import_module(path.removesuffix(".py").replace("/", "."))
+        declared = getattr(module, _conformance_conftest._ITEM_XFAIL_HOOK, None)
+        if declared is not None:
+            count += sum(1 for rc in local if declared(rc, name) is not None)
+    return count
+
+
 # The plugin the subprocess runs load with `-p`. It INJECTS the hostile
 # condition rather than waiting to inherit it: the hermetic venue has no
 # console cell at all (that is the point of it), and the bed venue -- which
@@ -1356,8 +1379,9 @@ def test_the_console_protection_is_in_effect_under_both_invocation_shapes(protec
     The `-m conformance` arm is the shape ``make conformance`` really uses.
     """
     shape, result = protected_run
-    items = _items_per_cell()
-    assert f"{items} passed" in result.stdout, (
+    known = _known_item_failures_per_cell()
+    items = _items_per_cell() - known
+    assert f"{items} passed, {known} xfailed" in result.stdout, (
         f"the injected console cell did not run {items} items ({shape}) -- a "
         f"pass on zero selected items would prove nothing:\n{result.stdout}\n{result.stderr}"
     )
@@ -1861,6 +1885,99 @@ def test_the_transfer_domain_excludes_exactly_the_filesystem_less_guests():
         f"contributes exactly one cell -- got {[cell_label(rc) for rc in outside]}"
     )
     assert len(_inside_the_domain(space)) == 52
+
+
+#: The bed cells the path contracts run on: every cell of the unix kind's richest
+#: host (test2, the only one with console cells), every cell of bb1350, and the
+#: first cell of every other host with somewhere to put a file.
+PATH_DOMAIN_BED = [
+    "bed-busybox[bb1161:telnet:shell]",
+    "bed-busybox[bb1211:telnet:shell]",
+    "bed-busybox[bb1281:telnet:shell]",
+    "bed-busybox[bb1310:telnet:shell]",
+    "bed-busybox[bb1350:console:shell]",
+    "bed-busybox[bb1350:ssh:nc]",
+    "bed-busybox[bb1350:ssh:shell]",
+    "bed-busybox[bb1350:telnet:nc]",
+    "bed-busybox[bb1350:telnet:shell]",
+    "bed-unix[test1:ssh:scp]",
+    "bed-unix[test2:console:ftp]",
+    "bed-unix[test2:console:scp]",
+    "bed-unix[test2:console:sftp]",
+    "bed-unix[test2:ssh:ftp]",
+    "bed-unix[test2:ssh:nc]",
+    "bed-unix[test2:ssh:scp]",
+    "bed-unix[test2:ssh:sftp]",
+    "bed-unix[test2:telnet:ftp]",
+    "bed-unix[test2:telnet:nc]",
+    "bed-unix[test2:telnet:scp]",
+    "bed-unix[test2:telnet:sftp]",
+    "bed-unix[test3:ssh:scp]",
+    "bed-unix[test4:ssh:scp]",
+    "bed-zephyr[zephyr27_fat:telnet:console]",
+    "bed-zephyr[zephyr37_fat:telnet:console]",
+    "bed-zephyr[zephyr37_lfs:telnet:console]",
+    "bed-zephyr[zephyr44_lfs:telnet:console]",
+]
+
+
+#: The bed cells the home path contracts run on: the unix and BusyBox cells of
+#: the path domain, every one but the Zephyr guests' (23 cells).
+PATH_HOME_DOMAIN_BED = [label for label in PATH_DOMAIN_BED if not label.startswith("bed-zephyr")]
+
+#: The hermetic cells the home path contracts run on: the loopback ssh host's.
+PATH_HOME_DOMAIN_HERMETIC = ["loopback-ssh[loopback:ssh:scp]", "loopback-ssh[loopback:ssh:sftp]"]
+
+
+#: The hermetic cells the path contracts run on: every one.
+PATH_DOMAIN_HERMETIC = [
+    "busybox-artifact[busybox-1.16.1:local:local]",
+    "busybox-artifact[busybox-1.21.1:local:local]",
+    "busybox-artifact[busybox-1.28.1:local:local]",
+    "busybox-artifact[busybox-1.31.0:local:local]",
+    "busybox-artifact[busybox-1.35.0:local:local]",
+    "local[local:local:local]",
+    "loopback-ssh[loopback:ssh:scp]",
+    "loopback-ssh[loopback:ssh:sftp]",
+]
+
+
+def _domain(
+    module: types.ModuleType, space: "list[ResolvedCell]", monkeypatch: pytest.MonkeyPatch
+) -> "list[str]":
+    """The labels of *space* *module*'s ``applicable_cell`` takes, with *space* as the venue."""
+    monkeypatch.setattr(_path_domain, "_venue_domain", lambda: path_domain(space))
+    return sorted(cell_label(rc) for rc in space if module.applicable_cell(rc))
+
+
+@pytest.mark.parametrize(
+    ("module", "venue", "pinned"),
+    [
+        (_path_contract, "bed", PATH_DOMAIN_BED),
+        (_path_contract, "hermetic", PATH_DOMAIN_HERMETIC),
+        (_path_home_contract, "bed", PATH_HOME_DOMAIN_BED),
+        (_path_home_contract, "hermetic", PATH_HOME_DOMAIN_HERMETIC),
+    ],
+    ids=[
+        "path on the bed",
+        "path on the hermetic venue",
+        "home on the bed",
+        "home on the hermetic venue",
+    ],
+)
+def test_a_path_contract_runs_on_its_pinned_cells(module, venue, pinned, monkeypatch):
+    """Each path module's ``applicable_cell``, over a venue's whole space, is its pin."""
+    space = bed_space() if venue == "bed" else hermetic_space()
+    assert _domain(module, space, monkeypatch) == pinned
+
+
+@pytest.mark.parametrize("worker_id", ["master", "gw10"])
+def test_every_path_contract_name_fits_a_zephyr_basename(worker_id):
+    """The longest name the path contracts land fits 32 characters, with or without xdist."""
+    names = _path_contract.all_names(worker_id, "0a1b2c")
+    names += _path_home_contract.all_names(worker_id, "0a1b2c")
+    longest = max(names, key=len)
+    assert len(longest) <= NAME_LIMIT, longest
 
 
 def test_the_excluded_guests_are_the_ones_otto_says_have_nowhere_to_put_a_file():

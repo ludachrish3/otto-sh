@@ -277,7 +277,7 @@ class Voice:
     branches: "tuple[Branch, ...]" = ()
     """The observables this surface can offer, when it offers more than one.
 
-    Empty for a surface with a single observable, which is twenty-one of the twenty-seven today.
+    Empty for a surface with a single observable, which is twenty-seven of the thirty-three today.
     Non-empty means :attr:`capability` is never used for a MEASURED cell: the cell's
     own stored ``observable`` decides which arm ran, and an observable matching no arm
     -- or more than one -- publishes NO promise and fails the docs build.
@@ -887,6 +887,121 @@ VOICE: "dict[str, Voice]" = {
         narrowed_detail=(
             "The same narrowing as the transfer surfaces above, read from the same "
             "answer: `remote_scratch` is `None` for exactly those hosts."
+        ),
+    ),
+    "transfer-path-checksum": Voice(
+        short="halves",
+        capability=(
+            "trust a put and a get separately: a put is read back by a checksum the "
+            "host computes, and a get fetches a file the host's own shell placed; on an "
+            "embedded host that read is the same shell command otto's get uses"
+        ),
+        narrowed=(
+            "`in_path_domain` keeps a host with somewhere to put a file, so a device "
+            "with nowhere to put one is not asked; and of the rest it keeps a sample "
+            "of each kind's cells, every cell of one host and one cell of each other host"
+        ),
+        narrowed_detail=(
+            "A device with no filesystem has no scratch directory, as for the transfer "
+            "surfaces above. A path means the same to a backend on every host of a "
+            "kind, so of the rest the surface runs every cell of the kind's host with "
+            "the most cells and the first cell of each other host."
+        ),
+    ),
+    "transfer-path-space": Voice(
+        short="spaced name",
+        capability=(
+            "put or get a file whose name holds a space and get one file of exactly "
+            "that name, with nothing at either half of it"
+        ),
+        narrowed=(
+            "`in_path_domain` keeps a host with somewhere to put a file, so a device "
+            "with nowhere to put one is not asked; and of the rest it keeps a sample "
+            "of each kind's cells, every cell of one host and one cell of each other host"
+        ),
+        narrowed_detail=(
+            "A device with no filesystem has no scratch directory, as for the transfer "
+            "surfaces above. A path means the same to a backend on every host of a "
+            "kind, so of the rest the surface runs every cell of the kind's host with "
+            "the most cells and the first cell of each other host."
+        ),
+    ),
+    "transfer-path-duplicate": Voice(
+        short="same name",
+        capability=(
+            "send two sources with one name in one put or get and have the later "
+            "refused, with the earlier's bytes left in place"
+        ),
+        narrowed=(
+            "`in_path_domain` keeps a host with somewhere to put a file, so a device "
+            "with nowhere to put one is not asked; and of the rest it keeps a sample "
+            "of each kind's cells, every cell of one host and one cell of each other host"
+        ),
+        narrowed_detail=(
+            "A device with no filesystem has no scratch directory, as for the transfer "
+            "surfaces above. A path means the same to a backend on every host of a "
+            "kind, so of the rest the surface runs every cell of the kind's host with "
+            "the most cells and the first cell of each other host."
+        ),
+    ),
+    "transfer-path-relative": Voice(
+        short="relative path",
+        capability=(
+            "give a relative remote path and have a put land in the login's home, or "
+            "under `default_dest_dir` when the host sets one, and a get read from the home"
+        ),
+        narrowed=(
+            "`applicable_cell` keeps a unix host in `in_path_domain`: the local host and "
+            "an embedded host are not asked, nor a host with nowhere to put a file; and of "
+            "the rest it keeps a sample of each kind's cells, every cell of one host and "
+            "one cell of each other host"
+        ),
+        narrowed_detail=(
+            "A relative path, `~` and a `;` are read by a unix login's shell or its "
+            "transfer server, so only a unix host is asked: the local host copies on this "
+            "machine and an embedded host has no login home. A path means the same to a "
+            "backend on every host of a kind, so the surface runs every cell of the "
+            "kind's host with the most cells and the first cell of each other host."
+        ),
+    ),
+    "transfer-path-tilde": Voice(
+        short="tilde",
+        capability=(
+            "put or get with a remote path that starts with `~` and have it taken as the "
+            "login's home, even when `default_dest_dir` is set, while `~name` is refused"
+        ),
+        narrowed=(
+            "`applicable_cell` keeps a unix host in `in_path_domain`: the local host and "
+            "an embedded host are not asked, nor a host with nowhere to put a file; and of "
+            "the rest it keeps a sample of each kind's cells, every cell of one host and "
+            "one cell of each other host"
+        ),
+        narrowed_detail=(
+            "A relative path, `~` and a `;` are read by a unix login's shell or its "
+            "transfer server, so only a unix host is asked: the local host copies on this "
+            "machine and an embedded host has no login home. A path means the same to a "
+            "backend on every host of a kind, so the surface runs every cell of the "
+            "kind's host with the most cells and the first cell of each other host."
+        ),
+    ),
+    "transfer-path-semicolon": Voice(
+        short="semicolon",
+        capability=(
+            "put or get a file whose name holds a `;` and get one file of exactly that "
+            "name, with nothing after the `;` run on the host"
+        ),
+        narrowed=(
+            "`applicable_cell` keeps a unix host in `in_path_domain`: the local host and "
+            "an embedded host are not asked, nor a host with nowhere to put a file; and of "
+            "the rest it keeps a sample of each kind's cells, every cell of one host and "
+            "one cell of each other host"
+        ),
+        narrowed_detail=(
+            "A relative path, `~` and a `;` are read by a unix login's shell or its "
+            "transfer server, so only a unix host is asked: the local host copies on this "
+            "machine and an embedded host has no login home. A path means the same to a "
+            "backend on every host of a kind, so the surface runs every cell of the "
+            "kind's host with the most cells and the first cell of each other host."
         ),
     ),
     "timeout": Voice(

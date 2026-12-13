@@ -59,9 +59,9 @@ pluggable BACKEND INTERFACES conform. This tree is about HOST CONTRACTS.
 
 import ast
 import functools
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import pytest
 
@@ -69,8 +69,9 @@ from otto.host.host import BaseHost
 from otto.result import CommandResult
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
-from tests.conformance._framing import assert_clean_output
-from tests.conformance._vocabulary import Vocabulary
+from tests.conformance._framing import assert_clean_output, remove_keeping_value
+from tests.conformance._resolved import ResolvedCell
+from tests.conformance._vocabulary import Vocabulary, quoted
 
 CONTROL_MARK = "positive_control"
 """The marker a positive control carries, with the surface id it vouches for.
@@ -408,8 +409,51 @@ def control_surface_of_item(item: "pytest.Item") -> "str | None":
 
 
 def remove_command(words: Vocabulary, path: Path) -> str:
-    """The command that deletes *path* in *words*' userland: what removal sends and is judged by."""
-    return words.remove_file_template.format(path=path)
+    """The command that deletes *path* in *words*' userland: what removal sends and is judged by.
+
+    The path is quoted, so a name with a space or a ``;`` is one word.
+    """
+    return words.remove_file_template.format(path=quoted(words, path))
+
+
+def remove_dir_command(words: Vocabulary, path: PurePath) -> str:
+    """The command that removes the empty directory *path* in *words*' userland."""
+    return words.remove_dir_template.format(path=quoted(words, path))
+
+
+async def _remove_each(host: BaseHost, commands: "dict[PurePath, str]") -> "list[PurePath]":
+    """Issues each removal; a frame in one's value is kept for the item as it is read."""
+    left: "list[PurePath]" = []
+    for path, command in commands.items():
+        removals: "list[tuple[CommandResult, str]]" = []
+        try:
+            await remove_keeping_value(host, command, removals, on_run=True)
+        except Exception:  # noqa: BLE001 - a cleanup tries every path and never raises
+            left.append(path)
+            continue
+        if not removals[-1][0].is_ok:
+            left.append(path)
+    return left
+
+
+async def remove_all(
+    host: BaseHost, resolved: ResolvedCell, paths: "Sequence[PurePath]"
+) -> "list[PurePath]":
+    """Removes the file at each of *paths*; never raises, and answers the paths not removed.
+
+    A path with nothing at it is among those answered, so the answer is not a
+    verdict on what is left; reading each path is.
+    """
+    words = resolved.vocabulary
+    return await _remove_each(host, {path: remove_command(words, Path(path)) for path in paths})
+
+
+async def remove_dirs(
+    host: BaseHost, resolved: ResolvedCell, paths: "Sequence[PurePath]"
+) -> "list[PurePath]":
+    """Removes the empty directory at each of *paths*, as :func:`remove_all` removes files."""
+    words = resolved.vocabulary
+    return await _remove_each(host, {path: remove_dir_command(words, path) for path in paths})
 
 
 async def remove_landed(host: BaseHost, words: Vocabulary, path: Path) -> "CommandResult":

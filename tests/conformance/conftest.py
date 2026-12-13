@@ -131,6 +131,15 @@ if not _SPACE:
     )
 
 
+def venue_space() -> "list[ResolvedCell]":
+    """The venue's resolved space, the one every draw here is taken from.
+
+    A contract module that judges a cell against the whole space reads this
+    rather than resolving a second time.
+    """
+    return _SPACE
+
+
 _DRAWN_KEY = pytest.StashKey["list[ResolvedCell]"]()
 
 
@@ -268,7 +277,7 @@ _XFAIL_HOOK = "expected_failure"
 #: Applied as ``xfail(strict=True, raises=...)`` on that item alone, so a
 #: control drawn on the same cell is not marked, and a failure with any other
 #: exception is still a failure. Read by :func:`_expected_item_failure_marks`.
-#: The hook is optional, and NO MODULE DECLARES ONE TODAY.
+#: The hook is optional; the path contracts declare one.
 _ITEM_XFAIL_HOOK = "expected_item_failure"
 
 #: The name a contract module gives a function ``(resolved, test_name)`` to

@@ -10,6 +10,7 @@ Covers:
 
 import asyncio
 import itertools
+import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -1068,6 +1069,75 @@ class TestHostGet:
         # Dynamic path prints the error message from the Result, not a "Transfer failed:" prefix.
         assert "not found" in result.output
         mock_host.close.assert_awaited_once()
+
+
+# ── remote paths checked on the local disk ──────────────────────────────────
+
+
+class LocalReadabilityRefusalError(Exception):
+    """The command line refused a remote path for being unreadable locally."""
+
+
+@pytest.fixture
+def unreadable_dir(tmp_path):
+    """A local directory nothing but root can read; its mode is restored after."""
+    if os.geteuid() == 0:
+        pytest.skip("root can read every directory")
+    path = tmp_path / "locked"
+    path.mkdir()
+    path.chmod(0o000)
+    try:
+        yield path
+    finally:
+        path.chmod(0o700)
+
+
+class TestHostRemotePathNotCheckedLocally:
+    @pytest.mark.xfail(
+        strict=True,
+        raises=LocalReadabilityRefusalError,
+        reason="the remote destination is checked for readability on the local disk (#1635)",
+    )
+    def test_put_remote_destination_unreadable_locally(self, tmp_path, unreadable_dir):
+        src_file = tmp_path / "file.txt"
+        src_file.write_text("hello")
+
+        mock_host = _make_host()
+        mock_host.put = AsyncMock(return_value=Result(status=Status.Success, value={}))
+        mock_host.put.__cli_success__ = "Transfer complete."
+        mock_host.close = AsyncMock()
+
+        with patch("otto.fleet.get_host", return_value=mock_host):
+            result = runner.invoke(host_app, ["router1", "put", str(src_file), str(unreadable_dir)])
+
+        if "is not readable" in result.output:
+            raise LocalReadabilityRefusalError(result.output)
+        assert result.exit_code == 0, result.output
+        mock_host.put.assert_awaited_once()
+        assert Path(mock_host.put.await_args.kwargs["dest_dir"]) == unreadable_dir
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=LocalReadabilityRefusalError,
+        reason="the remote source is checked for readability on the local disk (#1635)",
+    )
+    def test_get_remote_source_unreadable_locally(self, tmp_path, unreadable_dir):
+        mock_host = _make_host()
+        mock_host.get = AsyncMock(return_value=Result(status=Status.Success, value={}))
+        mock_host.get.__cli_success__ = "Download complete."
+        mock_host.close = AsyncMock()
+
+        with patch("otto.fleet.get_host", return_value=mock_host):
+            result = runner.invoke(host_app, ["router1", "get", str(unreadable_dir), str(tmp_path)])
+
+        if "is not readable" in result.output:
+            raise LocalReadabilityRefusalError(result.output)
+        assert result.exit_code == 0, result.output
+        mock_host.get.assert_awaited_once()
+        src_files = mock_host.get.await_args.kwargs["src_files"]
+        if not isinstance(src_files, list):
+            src_files = [src_files]
+        assert [Path(p) for p in src_files] == [unreadable_dir]
 
 
 # ── host_id shell-completion ─────────────────────────────────────────────────

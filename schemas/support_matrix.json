@@ -133,6 +133,36 @@
       "contract": "tests/conformance/test_transfer_contract.py::test_put_and_get_into_a_missing_directory_tell_the_truth"
     },
     {
+      "id": "transfer-path-checksum",
+      "title": "transfer: each half of a transfer is checked alone, by checksum",
+      "contract": "tests/conformance/test_path_contract.py::test_each_half_of_a_transfer_is_the_source"
+    },
+    {
+      "id": "transfer-path-space",
+      "title": "transfer: a name with a space is one file, on put and on get",
+      "contract": "tests/conformance/test_path_contract.py::test_a_name_with_a_space_is_one_file"
+    },
+    {
+      "id": "transfer-path-duplicate",
+      "title": "transfer: two sources with one name do not both succeed, and the first is not replaced",
+      "contract": "tests/conformance/test_path_contract.py::test_two_sources_with_one_name_do_not_replace_each_other"
+    },
+    {
+      "id": "transfer-path-relative",
+      "title": "transfer: a relative remote path is taken from the login's home",
+      "contract": "tests/conformance/test_path_home_contract.py::test_a_relative_path_is_taken_from_the_home"
+    },
+    {
+      "id": "transfer-path-tilde",
+      "title": "transfer: `~` in a remote path is the login's home, and `~name` is refused",
+      "contract": "tests/conformance/test_path_home_contract.py::test_a_tilde_is_the_home_and_a_named_home_is_refused"
+    },
+    {
+      "id": "transfer-path-semicolon",
+      "title": "transfer: a `;` in a name is part of the name, and nothing after it runs",
+      "contract": "tests/conformance/test_path_home_contract.py::test_a_semicolon_is_part_of_the_name"
+    },
+    {
       "id": "timeout",
       "title": "timeout: a command over budget fails the documented way",
       "contract": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way"
@@ -14004,6 +14034,2294 @@
         ],
         "observable": "what put() and get() over `console` into a directory that does not exist report, and whether a regular file then sits at the directory's path",
         "positive_control": "tests/conformance/test_transfer_contract.py::test_control_a_file_landed_as_the_directory_is_refused[bed-zephyr[zephyr44_lfs:telnet:console]]"
+      }
+    },
+    "transfer-path-checksum": {
+      "busybox-1.16.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_each_half_of_a_transfer_is_the_source",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1161"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1161:telnet:shell]",
+            "element": "bb1161",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `shell`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1161:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "the checksum the host computes of a file put() over `shell`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1161:telnet:shell]]"
+      },
+      "busybox-1.21.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_each_half_of_a_transfer_is_the_source",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1211"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1211:telnet:shell]",
+            "element": "bb1211",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `shell`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1211:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "the checksum the host computes of a file put() over `shell`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1211:telnet:shell]]"
+      },
+      "busybox-1.28.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_each_half_of_a_transfer_is_the_source",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1281"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1281:telnet:shell]",
+            "element": "bb1281",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `shell`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1281:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "the checksum the host computes of a file put() over `shell`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1281:telnet:shell]]"
+      },
+      "busybox-1.31.0": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_each_half_of_a_transfer_is_the_source",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1310"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1310:telnet:shell]",
+            "element": "bb1310",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `shell`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1310:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "the checksum the host computes of a file put() over `shell`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1310:telnet:shell]]"
+      },
+      "busybox-1.35.0": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_each_half_of_a_transfer_is_the_source",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1350"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1350:console:shell]",
+            "element": "bb1350",
+            "term": "console",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `shell`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1350:console:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:nc]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `nc`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1350:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:shell]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `shell`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1350:ssh:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:nc]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `nc`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1350:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:shell]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `shell`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1350:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "the checksum the host computes of a file put() over `nc`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses | the checksum the host computes of a file put() over `shell`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-busybox[bb1350:console:shell]]"
+      },
+      "gnu": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_each_half_of_a_transfer_is_the_source",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "test1",
+          "test2",
+          "test3",
+          "test4"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-unix[test1:ssh:scp]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `scp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test1:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:ftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `ftp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test2:console:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:scp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `scp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test2:console:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:sftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `sftp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test2:console:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:ftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `ftp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test2:ssh:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:nc]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `nc`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test2:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:scp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `scp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test2:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:sftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `sftp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test2:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:ftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `ftp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test2:telnet:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:nc]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `nc`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test2:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:scp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `scp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test2:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:sftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `sftp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test2:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:scp]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `scp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test3:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:scp]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `scp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test4:ssh:scp]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "the checksum the host computes of a file put() over `ftp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses (on test2) | the checksum the host computes of a file put() over `nc`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses (on test2) | the checksum the host computes of a file put() over `scp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses | the checksum the host computes of a file put() over `sftp`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses (on test2)",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-unix[test1:ssh:scp]]"
+      },
+      "zephyr-2.7": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_each_half_of_a_transfer_is_the_source",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "zephyr27_fat"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-zephyr[zephyr27_fat:telnet:console]",
+            "element": "zephyr27_fat",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `console`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-zephyr[zephyr27_fat:telnet:console]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "the checksum the host computes of a file put() over `console`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-zephyr[zephyr27_fat:telnet:console]]"
+      },
+      "zephyr-3.7": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_each_half_of_a_transfer_is_the_source",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "zephyr37_fat",
+          "zephyr37_lfs"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-zephyr[zephyr37_fat:telnet:console]",
+            "element": "zephyr37_fat",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `console`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-zephyr[zephyr37_fat:telnet:console]]"
+          },
+          {
+            "cell_label": "bed-zephyr[zephyr37_lfs:telnet:console]",
+            "element": "zephyr37_lfs",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `console`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-zephyr[zephyr37_lfs:telnet:console]]"
+          }
+        ],
+        "not_observable": [
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_path_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_path_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ],
+        "observable": "the checksum the host computes of a file put() over `console`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-zephyr[zephyr37_fat:telnet:console]]"
+      },
+      "zephyr-4.4": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_each_half_of_a_transfer_is_the_source",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "zephyr44_lfs"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-zephyr[zephyr44_lfs:telnet:console]",
+            "element": "zephyr44_lfs",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "passed",
+            "observable": "the checksum the host computes of a file put() over `console`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-zephyr[zephyr44_lfs:telnet:console]]"
+          }
+        ],
+        "not_observable": [
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_path_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ],
+        "observable": "the checksum the host computes of a file put() over `console`, and the bytes get() brings of a file the host's own shell placed; on an embedded host the read is the shell command otto's console get also uses",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_byte_changed_on_one_side_is_refused[bed-zephyr[zephyr44_lfs:telnet:console]]"
+      }
+    },
+    "transfer-path-space": {
+      "busybox-1.16.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_a_name_with_a_space_is_one_file",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1161"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1161:telnet:shell]",
+            "element": "bb1161",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1161:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `shell` of a name with a space move one file of exactly that name, and nothing at either half of it",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1161:telnet:shell]]"
+      },
+      "busybox-1.21.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_a_name_with_a_space_is_one_file",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1211"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1211:telnet:shell]",
+            "element": "bb1211",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1211:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `shell` of a name with a space move one file of exactly that name, and nothing at either half of it",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1211:telnet:shell]]"
+      },
+      "busybox-1.28.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_a_name_with_a_space_is_one_file",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1281"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1281:telnet:shell]",
+            "element": "bb1281",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1281:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `shell` of a name with a space move one file of exactly that name, and nothing at either half of it",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1281:telnet:shell]]"
+      },
+      "busybox-1.31.0": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_a_name_with_a_space_is_one_file",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1310"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1310:telnet:shell]",
+            "element": "bb1310",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1310:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `shell` of a name with a space move one file of exactly that name, and nothing at either half of it",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1310:telnet:shell]]"
+      },
+      "busybox-1.35.0": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_contract.py::test_a_name_with_a_space_is_one_file",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1350"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1350:console:shell]",
+            "element": "bb1350",
+            "term": "console",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1350:console:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:nc]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `nc` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1350:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:shell]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1350:ssh:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:nc]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `nc` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1350:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:shell]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1350:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `nc` of a name with a space move one file of exactly that name, and nothing at either half of it | whether put() and get() over `shell` of a name with a space move one file of exactly that name, and nothing at either half of it",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-busybox[bb1350:console:shell]]"
+      },
+      "gnu": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_a_name_with_a_space_is_one_file",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "test1",
+          "test2",
+          "test3",
+          "test4"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-unix[test1:ssh:scp]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `scp` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test1:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:ftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `ftp` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test2:console:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:scp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `scp` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test2:console:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:sftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `sftp` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test2:console:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:ftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `ftp` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test2:ssh:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:nc]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `nc` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test2:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:scp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `scp` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test2:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:sftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `sftp` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test2:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:ftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `ftp` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test2:telnet:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:nc]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `nc` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test2:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:scp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `scp` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test2:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:sftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `sftp` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test2:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:scp]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `scp` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test3:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:scp]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `scp` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test4:ssh:scp]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `ftp` of a name with a space move one file of exactly that name, and nothing at either half of it (on test2) | whether put() and get() over `nc` of a name with a space move one file of exactly that name, and nothing at either half of it (on test2) | whether put() and get() over `scp` of a name with a space move one file of exactly that name, and nothing at either half of it | whether put() and get() over `sftp` of a name with a space move one file of exactly that name, and nothing at either half of it (on test2)",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-unix[test1:ssh:scp]]",
+        "failure_summary": "bed-unix[test1:ssh:scp]: call: expected failure -- scp's get splits a remote name with a space into two names (#1671); bed-unix[test2:console:scp]: call: expected failure -- scp's get splits a remote name with a space into two names (#1671); bed-unix[test2:ssh:scp]: call: expected failure -- scp's get splits a remote name with a space into two names (#1671); bed-unix[test2:telnet:scp]: call: expected failure -- scp's get splits a remote name with a space into two names (#1671); bed-unix[test3:ssh:scp]: call: expected failure -- scp's get splits a remote name with a space into two names (#1671); bed-unix[test4:ssh:scp]: call: expected failure -- scp's get splits a remote name with a space into two names (#1671)"
+      },
+      "zephyr-2.7": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_a_name_with_a_space_is_one_file",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "zephyr27_fat"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-zephyr[zephyr27_fat:telnet:console]",
+            "element": "zephyr27_fat",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `console` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-zephyr[zephyr27_fat:telnet:console]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `console` of a name with a space move one file of exactly that name, and nothing at either half of it",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-zephyr[zephyr27_fat:telnet:console]]",
+        "failure_summary": "bed-zephyr[zephyr27_fat:telnet:console]: call: expected failure -- a console transfer of a name with a space reports success and moves the first half of the name (#1907)"
+      },
+      "zephyr-3.7": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_a_name_with_a_space_is_one_file",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "zephyr37_fat",
+          "zephyr37_lfs"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-zephyr[zephyr37_fat:telnet:console]",
+            "element": "zephyr37_fat",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `console` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-zephyr[zephyr37_fat:telnet:console]]"
+          },
+          {
+            "cell_label": "bed-zephyr[zephyr37_lfs:telnet:console]",
+            "element": "zephyr37_lfs",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `console` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-zephyr[zephyr37_lfs:telnet:console]]"
+          }
+        ],
+        "not_observable": [
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_path_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_path_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ],
+        "observable": "whether put() and get() over `console` of a name with a space move one file of exactly that name, and nothing at either half of it",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-zephyr[zephyr37_fat:telnet:console]]",
+        "failure_summary": "bed-zephyr[zephyr37_fat:telnet:console]: call: expected failure -- a console transfer of a name with a space reports success and moves the first half of the name (#1907); bed-zephyr[zephyr37_lfs:telnet:console]: call: expected failure -- a console transfer of a name with a space reports success and moves the first half of the name (#1907)"
+      },
+      "zephyr-4.4": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_a_name_with_a_space_is_one_file",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "zephyr44_lfs"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-zephyr[zephyr44_lfs:telnet:console]",
+            "element": "zephyr44_lfs",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `console` of a name with a space move one file of exactly that name, and nothing at either half of it",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-zephyr[zephyr44_lfs:telnet:console]]"
+          }
+        ],
+        "not_observable": [
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_path_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ],
+        "observable": "whether put() and get() over `console` of a name with a space move one file of exactly that name, and nothing at either half of it",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_a_file_of_half_the_name_is_refused[bed-zephyr[zephyr44_lfs:telnet:console]]",
+        "failure_summary": "bed-zephyr[zephyr44_lfs:telnet:console]: call: expected failure -- a console transfer of a name with a space reports success and moves the first half of the name (#1907)"
+      }
+    },
+    "transfer-path-duplicate": {
+      "busybox-1.16.1": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_two_sources_with_one_name_do_not_replace_each_other",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1161"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1161:telnet:shell]",
+            "element": "bb1161",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `shell` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1161:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `shell` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1161:telnet:shell]]",
+        "failure_summary": "bed-busybox[bb1161:telnet:shell]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670)"
+      },
+      "busybox-1.21.1": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_two_sources_with_one_name_do_not_replace_each_other",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1211"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1211:telnet:shell]",
+            "element": "bb1211",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `shell` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1211:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `shell` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1211:telnet:shell]]",
+        "failure_summary": "bed-busybox[bb1211:telnet:shell]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670)"
+      },
+      "busybox-1.28.1": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_two_sources_with_one_name_do_not_replace_each_other",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1281"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1281:telnet:shell]",
+            "element": "bb1281",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `shell` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1281:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `shell` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1281:telnet:shell]]",
+        "failure_summary": "bed-busybox[bb1281:telnet:shell]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670)"
+      },
+      "busybox-1.31.0": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_two_sources_with_one_name_do_not_replace_each_other",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1310"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1310:telnet:shell]",
+            "element": "bb1310",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `shell` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1310:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `shell` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1310:telnet:shell]]",
+        "failure_summary": "bed-busybox[bb1310:telnet:shell]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670)"
+      },
+      "busybox-1.35.0": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_two_sources_with_one_name_do_not_replace_each_other",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1350"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1350:console:shell]",
+            "element": "bb1350",
+            "term": "console",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `shell` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1350:console:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:nc]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `nc` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1350:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:shell]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `shell` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1350:ssh:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:nc]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `nc` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1350:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:shell]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `shell` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1350:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `nc` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not | what put() and get() over `shell` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-busybox[bb1350:console:shell]]",
+        "failure_summary": "bed-busybox[bb1350:console:shell]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-busybox[bb1350:ssh:nc]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-busybox[bb1350:ssh:shell]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-busybox[bb1350:telnet:nc]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-busybox[bb1350:telnet:shell]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670)"
+      },
+      "gnu": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_two_sources_with_one_name_do_not_replace_each_other",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "test1",
+          "test2",
+          "test3",
+          "test4"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-unix[test1:ssh:scp]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `scp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test1:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:ftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "ftp",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `ftp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test2:console:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:scp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `scp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test2:console:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:sftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `sftp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test2:console:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:ftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "ftp",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `ftp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test2:ssh:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:nc]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `nc` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test2:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:scp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `scp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test2:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:sftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `sftp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test2:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:ftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "ftp",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `ftp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test2:telnet:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:nc]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `nc` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test2:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:scp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `scp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test2:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:sftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `sftp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test2:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:scp]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `scp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test3:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:scp]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `scp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test4:ssh:scp]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `ftp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not (on test2) | what put() and get() over `nc` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not (on test2) | what put() and get() over `scp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not | what put() and get() over `sftp` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not (on test2)",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-unix[test1:ssh:scp]]",
+        "failure_summary": "bed-unix[test1:ssh:scp]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test2:console:ftp]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test2:console:scp]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test2:console:sftp]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test2:ssh:ftp]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test2:ssh:nc]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test2:ssh:scp]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test2:ssh:sftp]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test2:telnet:ftp]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test2:telnet:nc]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test2:telnet:scp]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test2:telnet:sftp]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test3:ssh:scp]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-unix[test4:ssh:scp]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670)"
+      },
+      "zephyr-2.7": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_two_sources_with_one_name_do_not_replace_each_other",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "zephyr27_fat"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-zephyr[zephyr27_fat:telnet:console]",
+            "element": "zephyr27_fat",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `console` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-zephyr[zephyr27_fat:telnet:console]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "what put() and get() over `console` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-zephyr[zephyr27_fat:telnet:console]]",
+        "failure_summary": "bed-zephyr[zephyr27_fat:telnet:console]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670)"
+      },
+      "zephyr-3.7": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_two_sources_with_one_name_do_not_replace_each_other",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "zephyr37_fat",
+          "zephyr37_lfs"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-zephyr[zephyr37_fat:telnet:console]",
+            "element": "zephyr37_fat",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `console` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-zephyr[zephyr37_fat:telnet:console]]"
+          },
+          {
+            "cell_label": "bed-zephyr[zephyr37_lfs:telnet:console]",
+            "element": "zephyr37_lfs",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `console` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-zephyr[zephyr37_lfs:telnet:console]]"
+          }
+        ],
+        "not_observable": [
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_path_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_path_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ],
+        "observable": "what put() and get() over `console` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-zephyr[zephyr37_fat:telnet:console]]",
+        "failure_summary": "bed-zephyr[zephyr37_fat:telnet:console]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670); bed-zephyr[zephyr37_lfs:telnet:console]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670)"
+      },
+      "zephyr-4.4": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_contract.py::test_two_sources_with_one_name_do_not_replace_each_other",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "zephyr44_lfs"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-zephyr[zephyr44_lfs:telnet:console]",
+            "element": "zephyr44_lfs",
+            "term": "telnet",
+            "transfer": "console",
+            "outcome": "xfailed",
+            "observable": "what put() and get() over `console` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+            "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-zephyr[zephyr44_lfs:telnet:console]]"
+          }
+        ],
+        "not_observable": [
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_path_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ],
+        "observable": "what put() and get() over `console` of two sources with one name report for each, and which bytes the one destination then holds, concurrent and not",
+        "positive_control": "tests/conformance/test_path_contract.py::test_control_the_first_file_replaced_is_refused[bed-zephyr[zephyr44_lfs:telnet:console]]",
+        "failure_summary": "bed-zephyr[zephyr44_lfs:telnet:console]: call: expected failure -- both of two same-named sources report success and one replaces the other (#1670)"
+      }
+    },
+    "transfer-path-relative": {
+      "busybox-1.16.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_relative_path_is_taken_from_the_home",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1161"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1161:telnet:shell]",
+            "element": "bb1161",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "where put() and get() over `shell` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1161:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `shell` take a relative remote path from, with and without the host's default_dest_dir",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1161:telnet:shell]]"
+      },
+      "busybox-1.21.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_relative_path_is_taken_from_the_home",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1211"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1211:telnet:shell]",
+            "element": "bb1211",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "where put() and get() over `shell` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1211:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `shell` take a relative remote path from, with and without the host's default_dest_dir",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1211:telnet:shell]]"
+      },
+      "busybox-1.28.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_relative_path_is_taken_from_the_home",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1281"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1281:telnet:shell]",
+            "element": "bb1281",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "where put() and get() over `shell` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1281:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `shell` take a relative remote path from, with and without the host's default_dest_dir",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1281:telnet:shell]]"
+      },
+      "busybox-1.31.0": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_relative_path_is_taken_from_the_home",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1310"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1310:telnet:shell]",
+            "element": "bb1310",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "where put() and get() over `shell` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1310:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `shell` take a relative remote path from, with and without the host's default_dest_dir",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1310:telnet:shell]]"
+      },
+      "busybox-1.35.0": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_relative_path_is_taken_from_the_home",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1350"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1350:console:shell]",
+            "element": "bb1350",
+            "term": "console",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "where put() and get() over `shell` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1350:console:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:nc]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "where put() and get() over `nc` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1350:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:shell]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "where put() and get() over `shell` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1350:ssh:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:nc]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "where put() and get() over `nc` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1350:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:shell]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "where put() and get() over `shell` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1350:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `nc` take a relative remote path from, with and without the host's default_dest_dir | where put() and get() over `shell` take a relative remote path from, with and without the host's default_dest_dir",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-busybox[bb1350:console:shell]]"
+      },
+      "gnu": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_relative_path_is_taken_from_the_home",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "test1",
+          "test2",
+          "test3",
+          "test4"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-unix[test1:ssh:scp]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "where put() and get() over `scp` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test1:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:ftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "where put() and get() over `ftp` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test2:console:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:scp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "where put() and get() over `scp` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test2:console:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:sftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "where put() and get() over `sftp` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test2:console:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:ftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "where put() and get() over `ftp` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test2:ssh:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:nc]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "where put() and get() over `nc` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test2:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:scp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "where put() and get() over `scp` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test2:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:sftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "where put() and get() over `sftp` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test2:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:ftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "where put() and get() over `ftp` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test2:telnet:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:nc]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "where put() and get() over `nc` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test2:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:scp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "where put() and get() over `scp` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test2:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:sftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "where put() and get() over `sftp` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test2:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:scp]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "where put() and get() over `scp` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test3:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:scp]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "where put() and get() over `scp` take a relative remote path from, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test4:ssh:scp]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `ftp` take a relative remote path from, with and without the host's default_dest_dir (on test2) | where put() and get() over `nc` take a relative remote path from, with and without the host's default_dest_dir (on test2) | where put() and get() over `scp` take a relative remote path from, with and without the host's default_dest_dir | where put() and get() over `sftp` take a relative remote path from, with and without the host's default_dest_dir (on test2)",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_file_in_another_directory_is_refused[bed-unix[test1:ssh:scp]]"
+      },
+      "zephyr-2.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr27_fat",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-3.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console]); tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console]); tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console]); tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr37_fat",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_lfs",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-4.4": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console]); tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr44_lfs",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      }
+    },
+    "transfer-path-tilde": {
+      "busybox-1.16.1": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_tilde_is_the_home_and_a_named_home_is_refused",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1161"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1161:telnet:shell]",
+            "element": "bb1161",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `shell` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1161:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `shell` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1161:telnet:shell]]",
+        "failure_summary": "bed-busybox[bb1161:telnet:shell]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722)"
+      },
+      "busybox-1.21.1": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_tilde_is_the_home_and_a_named_home_is_refused",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1211"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1211:telnet:shell]",
+            "element": "bb1211",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `shell` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1211:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `shell` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1211:telnet:shell]]",
+        "failure_summary": "bed-busybox[bb1211:telnet:shell]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722)"
+      },
+      "busybox-1.28.1": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_tilde_is_the_home_and_a_named_home_is_refused",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1281"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1281:telnet:shell]",
+            "element": "bb1281",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `shell` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1281:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `shell` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1281:telnet:shell]]",
+        "failure_summary": "bed-busybox[bb1281:telnet:shell]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722)"
+      },
+      "busybox-1.31.0": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_tilde_is_the_home_and_a_named_home_is_refused",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1310"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1310:telnet:shell]",
+            "element": "bb1310",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `shell` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1310:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `shell` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1310:telnet:shell]]",
+        "failure_summary": "bed-busybox[bb1310:telnet:shell]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722)"
+      },
+      "busybox-1.35.0": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_tilde_is_the_home_and_a_named_home_is_refused",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1350"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1350:console:shell]",
+            "element": "bb1350",
+            "term": "console",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `shell` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1350:console:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:nc]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `nc` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1350:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:shell]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `shell` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1350:ssh:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:nc]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `nc` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1350:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:shell]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `shell` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1350:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `nc` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir | where put() and get() over `shell` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-busybox[bb1350:console:shell]]",
+        "failure_summary": "bed-busybox[bb1350:console:shell]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722); bed-busybox[bb1350:ssh:nc]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722); bed-busybox[bb1350:ssh:shell]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722); bed-busybox[bb1350:telnet:nc]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722); bed-busybox[bb1350:telnet:shell]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722)"
+      },
+      "gnu": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_tilde_is_the_home_and_a_named_home_is_refused",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "test1",
+          "test2",
+          "test3",
+          "test4"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-unix[test1:ssh:scp]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `scp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test1:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:ftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "ftp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `ftp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test2:console:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:scp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `scp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test2:console:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:sftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `sftp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test2:console:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:ftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "ftp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `ftp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test2:ssh:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:nc]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `nc` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test2:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:scp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `scp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test2:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:sftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `sftp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test2:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:ftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "ftp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `ftp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test2:telnet:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:nc]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `nc` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test2:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:scp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `scp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test2:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:sftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `sftp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test2:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:scp]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `scp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test3:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:scp]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `scp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test4:ssh:scp]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `ftp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir (on test2) | where put() and get() over `nc` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir (on test2) | where put() and get() over `scp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir | where put() and get() over `sftp` take a remote path that starts with `~` or `~name`, with and without the host's default_dest_dir (on test2)",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_named_home_that_lands_is_refused[bed-unix[test1:ssh:scp]]",
+        "failure_summary": "bed-unix[test1:ssh:scp]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and scp's get takes `~name` as a directory of that name (#1722); bed-unix[test2:console:ftp]: call: expected failure -- with `default_dest_dir` set, ftp joins a `~` destination onto it, and a remote path `~name` is taken as a directory of that name (#1722); bed-unix[test2:console:scp]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and scp's get takes `~name` as a directory of that name (#1722); bed-unix[test2:console:sftp]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722); bed-unix[test2:ssh:ftp]: call: expected failure -- with `default_dest_dir` set, ftp joins a `~` destination onto it, and a remote path `~name` is taken as a directory of that name (#1722); bed-unix[test2:ssh:nc]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722); bed-unix[test2:ssh:scp]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and scp's get takes `~name` as a directory of that name (#1722); bed-unix[test2:ssh:sftp]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722); bed-unix[test2:telnet:ftp]: call: expected failure -- with `default_dest_dir` set, ftp joins a `~` destination onto it, and a remote path `~name` is taken as a directory of that name (#1722); bed-unix[test2:telnet:nc]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722); bed-unix[test2:telnet:scp]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and scp's get takes `~name` as a directory of that name (#1722); bed-unix[test2:telnet:sftp]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and a remote path `~name` is taken as a directory of that name (#1722); bed-unix[test3:ssh:scp]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and scp's get takes `~name` as a directory of that name (#1722); bed-unix[test4:ssh:scp]: call: expected failure -- a remote path that starts with `~` is not taken as the login's home, and scp's get takes `~name` as a directory of that name (#1722)"
+      },
+      "zephyr-2.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr27_fat",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-3.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console]); tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console]); tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console]); tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr37_fat",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_lfs",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-4.4": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console]); tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr44_lfs",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      }
+    },
+    "transfer-path-semicolon": {
+      "busybox-1.16.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_semicolon_is_part_of_the_name",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1161"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1161:telnet:shell]",
+            "element": "bb1161",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1161:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `shell` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1161:telnet:shell]]"
+      },
+      "busybox-1.21.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_semicolon_is_part_of_the_name",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1211"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1211:telnet:shell]",
+            "element": "bb1211",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1211:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `shell` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1211:telnet:shell]]"
+      },
+      "busybox-1.28.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_semicolon_is_part_of_the_name",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1281"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1281:telnet:shell]",
+            "element": "bb1281",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1281:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `shell` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1281:telnet:shell]]"
+      },
+      "busybox-1.31.0": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_semicolon_is_part_of_the_name",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1310"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1310:telnet:shell]",
+            "element": "bb1310",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1310:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `shell` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1310:telnet:shell]]"
+      },
+      "busybox-1.35.0": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_semicolon_is_part_of_the_name",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "bb1350"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1350:console:shell]",
+            "element": "bb1350",
+            "term": "console",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1350:console:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:nc]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `nc` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1350:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:shell]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1350:ssh:shell]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:nc]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `nc` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1350:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:shell]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `shell` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1350:telnet:shell]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `nc` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs | whether put() and get() over `shell` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-busybox[bb1350:console:shell]]"
+      },
+      "gnu": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_home_contract.py::test_a_semicolon_is_part_of_the_name",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "observed_on": [
+          "test1",
+          "test2",
+          "test3",
+          "test4"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-unix[test1:ssh:scp]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `scp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test1:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:ftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `ftp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test2:console:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:scp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `scp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test2:console:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:sftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `sftp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test2:console:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:ftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `ftp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test2:ssh:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:nc]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `nc` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test2:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:scp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `scp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test2:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:sftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `sftp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test2:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:ftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "ftp",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `ftp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test2:telnet:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:nc]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `nc` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test2:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:scp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `scp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test2:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:sftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "whether put() and get() over `sftp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test2:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:scp]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `scp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test3:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:scp]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "whether put() and get() over `scp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs",
+            "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test4:ssh:scp]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "whether put() and get() over `ftp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs (on test2) | whether put() and get() over `nc` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs (on test2) | whether put() and get() over `scp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs | whether put() and get() over `sftp` of a name with a `;` move one file of exactly that name, and whether the text after the `;` runs (on test2)",
+        "positive_control": "tests/conformance/test_path_home_contract.py::test_control_a_canary_created_is_refused[bed-unix[test1:ssh:scp]]",
+        "failure_summary": "bed-unix[test1:ssh:scp]: call: expected failure -- scp's get passes a remote name to the remote shell, which runs what follows a `;` (#1671); bed-unix[test2:console:scp]: call: expected failure -- scp's get passes a remote name to the remote shell, which runs what follows a `;` (#1671); bed-unix[test2:ssh:scp]: call: expected failure -- scp's get passes a remote name to the remote shell, which runs what follows a `;` (#1671); bed-unix[test2:telnet:scp]: call: expected failure -- scp's get passes a remote name to the remote shell, which runs what follows a `;` (#1671); bed-unix[test3:ssh:scp]: call: expected failure -- scp's get passes a remote name to the remote shell, which runs what follows a `;` (#1671); bed-unix[test4:ssh:scp]: call: expected failure -- scp's get passes a remote name to the remote shell, which runs what follows a `;` (#1671)"
+      },
+      "zephyr-2.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr27_fat",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-3.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console]); tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console]); tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console]); tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr37_fat",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_lfs",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-4.4": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-13",
+        "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console]); tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr44_lfs",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
       }
     },
     "timeout": {

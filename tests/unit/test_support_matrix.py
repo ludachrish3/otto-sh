@@ -135,6 +135,8 @@ from tests.conformance import test_input_contract as _input_contract
 from tests.conformance import test_log_contract as _log_contract
 from tests.conformance import test_options_contract as _options_contract
 from tests.conformance import test_output_contract as _output_contract
+from tests.conformance import test_path_contract as _path_contract
+from tests.conformance import test_path_home_contract as _path_home_contract
 from tests.conformance import test_progress_contract as _progress_contract
 from tests.conformance import test_signal_contract as _signal_contract
 from tests.conformance import test_state_contract as _state_contract
@@ -147,6 +149,8 @@ from tests.conformance._controls import (
     CONTROL_MARK,
     discover_controls,
     positive_control_for,
+    remove_command,
+    remove_landed,
 )
 from tests.conformance._entry import (
     ALL_ENTRIES,
@@ -156,6 +160,7 @@ from tests.conformance._entry import (
     space_for,
     with_entry,
 )
+from tests.conformance._halves import md5_of as md5_of_bytes
 from tests.conformance._log import logged_lines
 from tests.conformance._observable import (
     OBSERVABLE_MARK,
@@ -183,6 +188,7 @@ from tests.conformance._observation import (
     read_records,
     record_filename,
 )
+from tests.conformance._parts import parts_failed
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import POSIX, vocabulary_for
@@ -2523,11 +2529,37 @@ def _printf(command: str) -> str:
 
 
 def _after(command: str, template: "str | None") -> "str | None":
-    """The ``{path}`` *command* fills into *template* (a trailing ``{path}``), or ``None``."""
+    """The ``{path}`` *command* fills into *template* (a trailing ``{path}``), or ``None``.
+
+    The path comes back unquoted, as the host's shell would read the word.
+    """
     if template is None:
         return None
     head = template.format(path="")
-    return command[len(head) :] if command.startswith(head) else None
+    return _unquoted(command[len(head) :]) if command.startswith(head) else None
+
+
+def _unquoted(word: str) -> str:
+    """The one word a shell reads *word* as."""
+    return " ".join(shlex.split(word))
+
+
+def _filled(command: str, template: str) -> "dict[str, str] | None":
+    """The fields *command* fills into *template*, the path unquoted; ``None`` on no match."""
+    pattern = re.escape(template)
+    for field in ("path", "octal", "hex"):
+        pattern = pattern.replace(re.escape(f"{{{field}}}"), f"(?P<{field}>.+?)")
+    found = re.fullmatch(pattern, command)
+    if found is None:
+        return None
+    fields = found.groupdict()
+    fields["path"] = _unquoted(fields["path"])
+    return fields
+
+
+def _from_octal(octal: str) -> bytes:
+    """The bytes a ``printf`` octal string (``\\NNN`` per byte) prints."""
+    return bytes(int(digits, 8) for digits in re.findall(r"\\(\d{3})", octal))
 
 
 #: The stride ``_FakeHost`` promises the progress bar. Small on purpose: the
@@ -2604,6 +2636,19 @@ class _FakeHost:
         # An `exec` starts from a copy and leaves this as it was.
         self._state = {"cwd": "/home/fake", "run": "unset", "exec": "unset", "opts": ""}
         self._witnesses = fake_witnesses(POSIX)
+        # The one checksum a host whose checksum never moves answers, once read.
+        self._stuck_checksum: "str | None" = None
+        # What a caching get answered first, by remote path.
+        self._got_first: "dict[str, bytes]" = {}
+        # Where a relative remote path starts: the login's home, or a put's
+        # `default_dest_dir` when that is set, as a remote host resolves it.
+        self.home = "/home/fake"
+        self.default_dest_dir = Path()
+        # Where the twisted host lands a relative put, when the harness names it.
+        self.scratch: "Path | None" = None
+        self.put_dirs_made: "list[str]" = []
+        # Every destination a one-file or batch put was asked for, as given.
+        self.put_dirs: "list[Path]" = []
 
     #: Which shell answers ``session_pid_command``: a cancel closes the session it ran on.
     session = 4242
@@ -2882,9 +2927,66 @@ class _FakeHost:
         if (mark := _after(command, POSIX.mark_left_template)) is not None:
             return (0 if mark in self._files else 1), ""
         if (path := _after(command, POSIX.regular_file_at_template)) is not None:
-            if "no-path-reads-as-a-regular-file" in self._twists:
+            return (0 if self._reads_present(path) else 1), ""
+        return None
+
+    def _reads_present(self, path: str) -> bool:
+        """Whether a regular file reads as there; each twist hides one kind of file."""
+        if "every-name-reads-absent" in self._twists or path not in self._files:
+            return False
+        if "an-empty-file-reads-absent" in self._twists and not self._files[path]:
+            return False
+        return not (
+            "a-name-with-no-underscore-reads-absent" in self._twists and "_" not in Path(path).name
+        )
+
+    def _path_answer(self, command: str) -> "tuple[int, str] | None":
+        """The checksum, place, overwrite and make-dir commands' answers; ``None`` for any other.
+
+        The checksum twist answers the first checksum it read for every file
+        that is there.
+        """
+        if (path := _after(command, POSIX.file_checksum_template)) is not None:
+            if path not in self._files:
+                return 1, f"md5sum: {path}: No such file or directory"
+            checksum = md5_of_bytes(self._files[path])
+            if "the-checksum-answers-one-value" in self._twists:
+                self._stuck_checksum = self._stuck_checksum or checksum
+                checksum = self._stuck_checksum
+            return 0, f"{checksum}  {path}"
+        if (placed := _filled(command, POSIX.place_file_template)) is not None:
+            self._files[placed["path"]] = _from_octal(placed["octal"])
+            return 0, ""
+        if (changed := _filled(command, POSIX.overwrite_first_byte_template)) is not None:
+            held = self._files.get(changed["path"])
+            if held is None:
                 return 1, ""
-            return (0 if path in self._files else 1), ""
+            self._files[changed["path"]] = _from_octal(changed["octal"]) + held[1:]
+            return 0, ""
+        if (made := _after(command, POSIX.make_dir_template)) is not None:
+            self._dirs.add(made)
+            return 0, ""
+        if command == POSIX.login_home_command:
+            return 0, self.home
+        return self._dir_answer(command)
+
+    def _dir_answer(self, command: str) -> "tuple[int, str] | None":
+        """The empty-file, directory-read and directory-removal answers; ``None`` for any other."""
+        if (empty := _after(command, POSIX.place_empty_file_template)) is not None:
+            self._files[empty] = b""
+            return 0, ""
+        if (seen := _after(command, POSIX.dir_at_template)) is not None:
+            return (0 if seen in (self.home, *self._dirs) else 1), ""
+        if (seen := _after(command, POSIX.anything_at_template)) is not None:
+            return (0 if seen in (self.home, *self._dirs, *self._files) else 1), ""
+        if (gone := _after(command, POSIX.remove_dir_template)) is not None:
+            inside = any(key.startswith(f"{gone}/") for key in (*self._files, *self._dirs))
+            if "rmdir-succeeds-and-removes-nothing" in self._twists:
+                return 0, ""
+            if gone not in self._dirs or inside:
+                return 1, f"rmdir: failed to remove '{gone}'"
+            self._dirs.discard(gone)
+            return 0, ""
         return None
 
     def _honest(self, command: str) -> "tuple[int, str]":  # noqa: PLR0911 — one arm per command the vocabulary names
@@ -2894,6 +2996,8 @@ class _FakeHost:
             return 0, str(self.session)
         if (checksum := self._checksum_answer(command)) is not None:
             return 0, checksum
+        if (path_answer := self._path_answer(command)) is not None:
+            return path_answer
         if command == POSIX.whoami_command:
             return 0, "fake"
         if (stdin := self._stdin_answer(command)) is not None:
@@ -2927,7 +3031,7 @@ class _FakeHost:
         if (read := self._file_read_answer(command)) is not None:
             return read
         if command.startswith("rm "):
-            path = command[len("rm ") :]
+            path = _unquoted(command[len("rm ") :])
             if path not in self._files:
                 return 1, f"rm: cannot remove '{path}': No such file or directory"
             del self._files[path]
@@ -2960,6 +3064,17 @@ class _FakeHost:
         if recursive:
             return self._put_tree(src, dest_dir)
         srcs = list(src) if isinstance(src, list) else [src]
+        self.put_dirs.append(dest_dir)
+        resolved_dir = self._remote_dir(dest_dir, put=True)
+        if resolved_dir is None:
+            if "a-named-home-lands-in-the-scratch-directory" in self._twists:
+                for one in srcs:
+                    self._files[f"{self.scratch}/{one.name}"] = one.read_bytes()
+            return self._a_named_home(srcs, dest_dir)
+        dest_dir = resolved_dir
+        if "a-put-makes-its-directory" in self._twists and not self._is_a_directory(dest_dir):
+            self._dirs.add(str(dest_dir))
+            self.put_dirs_made.append(str(dest_dir))
         if mode is not None and not self._file_transfer.supports_mode:
             msg = (
                 "this backend refuses every put"
@@ -2977,6 +3092,7 @@ class _FakeHost:
         if not self._is_a_directory(dest_dir):
             return self._into_a_missing_dir(srcs, dest_dir)
         first_payload: "bytes | None" = None
+        sent: "set[str]" = set()
 
         async def _store(one: Path) -> Result:
             nonlocal first_payload
@@ -2989,6 +3105,8 @@ class _FakeHost:
             # nothing.
             await asyncio.sleep(0)
             landed = str(dest_dir / one.name)
+            if (refused := self._a_later_source(landed, sent)) is not None:
+                return refused
             payload = one.read_bytes()
             # The twist, and it is deliberately the QUIETEST version of itself:
             # every name of the batch lands, and every one of them carries the
@@ -3010,10 +3128,53 @@ class _FakeHost:
             self._report_progress(one, landed, len(payload))
             return Result(status=Status.Success)
 
-        return aggregate_transfer(
-            per_file=await self._file_transfer.dispatch_per_file(
+        return self._transfer_answer(
+            await self._file_transfer.dispatch_per_file(
                 srcs, transfer_one=_store, concurrent=concurrent
             )
+        )
+
+    def _a_later_source(self, landed: str, sent: "set[str]") -> "Result | None":
+        """A refusal for a source whose name an earlier source of the call already took.
+
+        The twisted host lets the later one through, so it replaces the earlier;
+        another refuses the earlier and lets the later land.
+        """
+        if "the-earlier-is-refused-and-the-later-lands" in self._twists:
+            if landed in sent:
+                return None
+            sent.add(landed)
+            return Result(status=Status.Error, msg=f"{landed}: refused")
+        if landed in sent and "a-later-source-replaces-the-earlier" not in self._twists:
+            return Result(status=Status.Error, msg=f"{landed}: a source of that name was sent")
+        sent.add(landed)
+        return None
+
+    def _remote_dir(self, path: Path, *, put: bool) -> "Path | None":
+        """Where a remote *path* is on this host; ``None`` for a ``~name`` it refuses.
+
+        ``~`` is the home. Any other relative path starts from the home, or for
+        a put from ``default_dest_dir`` when that is set. The twisted hosts take
+        ``~`` as a literal name, or land a relative put in the scratch directory.
+        """
+        if path.is_absolute():
+            return path
+        head, *rest = path.parts or (".",)
+        if head.startswith("~") and "a-tilde-is-a-literal-directory" not in self._twists:
+            return Path(self.home, *rest) if head == "~" else None
+        base = Path(self.home)
+        if put and str(self.default_dest_dir) not in ("", "."):
+            base = base / self.default_dest_dir
+        elif put and "relative-lands-in-the-scratch-directory" in self._twists:
+            base = self.scratch or base
+        return base / path
+
+    @staticmethod
+    def _a_named_home(srcs: "list[Path]", path: Path) -> Result:
+        """The refusal of a remote path that names another login's home."""
+        msg = f"{path}: a named home is not taken"
+        return aggregate_transfer(
+            per_file={one: Result(status=Status.Error, msg=msg) for one in srcs}
         )
 
     def _is_a_directory(self, dest_dir: Path) -> bool:
@@ -3025,7 +3186,9 @@ class _FakeHost:
         ``_dirs``. A path this host holds as a FILE is not a directory.
         """
         key = str(dest_dir)
-        return key not in self._files and (key in self._dirs or Path(dest_dir).is_dir())
+        return key not in self._files and (
+            key in (self.home, *self._dirs) or Path(dest_dir).is_dir()
+        )
 
     def _into_a_missing_dir(self, srcs: "list[Path]", dest_dir: Path) -> Result:
         """A put into a directory that is not there: refused per file -- or, twisted, scp's answer.
@@ -3086,23 +3249,47 @@ class _FakeHost:
         srcs = list(src) if isinstance(src, list) else [src]
         if not dest_dir.is_dir():
             return self._get_into_a_missing_dir(srcs, dest_dir)
+        sent: "set[str]" = set()
 
         async def _fetch(one: Path) -> Result:
             await asyncio.sleep(0)  # see `_store`: the probe counts what is in flight
-            if "get-answers-the-contracts-payload" in self._twists:
-                data = _PAYLOAD
-            else:
-                data = self._files.get(str(one))
+            if "a-spaced-get-fails" in self._twists and " " in Path(one).name:
+                return Result(status=Status.Error, msg=f"no such file: {Path(one).name}")
+            if (refused := self._a_later_source(str(dest_dir / Path(one).name), sent)) is not None:
+                return refused
+            where = self._remote_dir(Path(one), put=False)
+            if where is None:
+                return Result(status=Status.Error, msg=f"{one}: a named home is not taken")
+            if "a-semicolon-runs" in self._twists and ";>" in where.name:
+                self._files[f"{self.home}/{where.name.split(';>', 1)[1]}"] = b""
+                return Result(status=Status.Error, msg=f"no such file: {where.name}")
+            data = self._fetched(where)
             if data is None:
                 return Result(status=Status.Error, msg=f"no such file: {one}")
             (dest_dir / Path(one).name).write_bytes(data)
             return Result(status=Status.Success)
 
-        return aggregate_transfer(
-            per_file=await self._file_transfer.dispatch_per_file(
+        return self._transfer_answer(
+            await self._file_transfer.dispatch_per_file(
                 srcs, transfer_one=_fetch, concurrent=concurrent
             )
         )
+
+    def _transfer_answer(self, per_file: "dict[Path, Result]") -> Result:
+        """The transfer's answer; the twisted host answers the status alone, with no entries."""
+        answer = aggregate_transfer(per_file=per_file)
+        if "a-transfer-answers-no-entries" in self._twists:
+            return Result(status=answer.status, msg=answer.msg)
+        return answer
+
+    def _fetched(self, one: Path) -> "bytes | None":
+        """The bytes a get of *one* brings; the caching host brings what it brought first."""
+        if "get-answers-the-contracts-payload" in self._twists:
+            return _PAYLOAD
+        data = self._files.get(str(one))
+        if "get-answers-the-first-bytes" in self._twists and data is not None:
+            data = self._got_first.setdefault(str(one), data)
+        return data
 
     def _get_into_a_missing_dir(self, srcs: "list[Path]", dest_dir: Path) -> Result:
         """The runner's side of :meth:`_into_a_missing_dir`: refused, or the file AS the dir."""
@@ -3332,6 +3519,14 @@ CONTROLS = {
     "transfer-missing-dir": (
         _transfer_contract.test_control_a_file_landed_as_the_directory_is_refused
     ),
+    "transfer-path-checksum": _path_contract.test_control_a_byte_changed_on_one_side_is_refused,
+    "transfer-path-space": _path_contract.test_control_a_file_of_half_the_name_is_refused,
+    "transfer-path-duplicate": _path_contract.test_control_the_first_file_replaced_is_refused,
+    "transfer-path-relative": (
+        _path_home_contract.test_control_a_file_in_another_directory_is_refused
+    ),
+    "transfer-path-tilde": _path_home_contract.test_control_a_named_home_that_lands_is_refused,
+    "transfer-path-semicolon": _path_home_contract.test_control_a_canary_created_is_refused,
     "timeout": (
         _timeout_contract.test_control_a_command_inside_its_budget_is_not_reported_as_timed_out
     ),
@@ -3522,7 +3717,7 @@ HOST_CASES = [
     (
         "no path ever reads as a regular file",
         "transfer-missing-dir",
-        ("no-path-reads-as-a-regular-file",),
+        ("every-name-reads-absent",),
         True,
         False,
     ),
@@ -3539,6 +3734,69 @@ HOST_CASES = [
         ("a-put-into-a-missing-dir-lands-as-the-dir",),
         True,
         True,
+    ),
+    ("each half reads its own side", "transfer-path-checksum", (), True, True),
+    (
+        "the host's checksum never moves",
+        "transfer-path-checksum",
+        ("the-checksum-answers-one-value",),
+        True,
+        False,
+    ),
+    (
+        "a get answers a cached copy",
+        "transfer-path-checksum",
+        ("get-answers-the-first-bytes",),
+        True,
+        False,
+    ),
+    ("a file at half the name is refused", "transfer-path-space", (), True, True),
+    ("the half is never seen", "transfer-path-space", ("every-name-reads-absent",), True, False),
+    (
+        "the second half is never seen",
+        "transfer-path-space",
+        ("a-name-with-no-underscore-reads-absent",),
+        True,
+        False,
+    ),
+    ("a replaced first file is refused", "transfer-path-duplicate", (), True, True),
+    (
+        "the replaced file is never seen",
+        "transfer-path-duplicate",
+        ("the-checksum-answers-one-value",),
+        True,
+        False,
+    ),
+    ("a file only in the home is taken", "transfer-path-relative", (), True, True),
+    (
+        "the other directory is never seen",
+        "transfer-path-relative",
+        ("every-name-reads-absent",),
+        True,
+        False,
+    ),
+    ("a refusal that left nothing is taken", "transfer-path-tilde", (), True, True),
+    (
+        "a landed file is never seen",
+        "transfer-path-tilde",
+        ("every-name-reads-absent",),
+        True,
+        False,
+    ),
+    ("no canary is taken", "transfer-path-semicolon", (), True, True),
+    (
+        "an empty canary is never seen",
+        "transfer-path-semicolon",
+        ("an-empty-file-reads-absent",),
+        True,
+        False,
+    ),
+    (
+        "a canary is never seen",
+        "transfer-path-semicolon",
+        ("every-name-reads-absent",),
+        True,
+        False,
     ),
     ("budget is respected", "timeout", (), True, True),
     ("everything times out", "timeout", ("always-times-out",), True, False),
@@ -3736,6 +3994,235 @@ async def test_the_missing_dir_contract_fails_on_the_scp_defect_and_passes_a_ref
         return
     with pytest.raises(AssertionError, match="landing"):
         await contract(**kwargs)
+
+
+_PATH_CONTRACTS = {
+    "checksum": _path_contract.test_each_half_of_a_transfer_is_the_source,
+    "space": _path_contract.test_a_name_with_a_space_is_one_file,
+    "duplicate": _path_contract.test_two_sources_with_one_name_do_not_replace_each_other,
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("contract", "twists", "failed"),
+    [
+        ("checksum", (), None),
+        ("space", (), None),
+        ("duplicate", (), None),
+        ("space", ("a-spaced-get-fails",), ("get",)),
+        ("duplicate", ("a-later-source-replaces-the-earlier",), _path_contract._DUPLICATE_PARTS),
+        (
+            "duplicate",
+            ("a-transfer-answers-no-entries",),
+            (
+                "put-concurrent-entries",
+                "put-serial-entries",
+                "get-concurrent-entries",
+                "get-serial-entries",
+            ),
+        ),
+        ("duplicate", ("rmdir-succeeds-and-removes-nothing",), ("left-clean",)),
+        (
+            "duplicate",
+            ("the-earlier-is-refused-and-the-later-lands",),
+            (
+                "put-concurrent",
+                "put-serial-later-refused",
+                "put-serial-bytes",
+                "get-concurrent",
+                "get-serial-later-refused",
+                "get-serial-bytes",
+            ),
+        ),
+    ],
+    ids=[
+        "checksum on an honest host",
+        "space on an honest host",
+        "duplicate on an honest host",
+        "space where a spaced get fails",
+        "duplicate where a later source replaces the earlier",
+        "duplicate where a transfer answers no entries",
+        "duplicate where a directory removal removes nothing",
+        "duplicate where the earlier is refused and the later lands",
+    ],
+)
+async def test_a_path_contract_fails_as_exactly_the_parts_a_break_reaches(
+    contract, twists, failed, tmp_path
+):
+    """Each path contract passes an honest host and fails a broken one with the exact parts' class.
+
+    The class is what an expected failure is bounded by, so a break of one
+    part must not raise the class of another set.
+    """
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    local = tmp_path / "local"
+    local.mkdir()
+    host = _FakeHost(*twists)
+    kwargs = {
+        "resolved_cell": _fake_cell(host),
+        "remote_scratch": remote,
+        "tmp_path": local,
+        "worker_id": "gw10",
+    }
+    if failed is None:
+        await _PATH_CONTRACTS[contract](**kwargs)
+    else:
+        with pytest.raises(AssertionError) as caught:
+            await _PATH_CONTRACTS[contract](**kwargs)
+        assert type(caught.value) is parts_failed(*failed), caught.value
+        if set(twists) & {"a-transfer-answers-no-entries", "rmdir-succeeds-and-removes-nothing"}:
+            assert not set(failed) & set(_path_contract._DUPLICATE_PARTS), (
+                f"{twists} fails a part of the known break"
+            )
+        if "the-earlier-is-refused-and-the-later-lands" in twists:
+            assert type(caught.value) is not parts_failed(*_path_contract._DUPLICATE_PARTS)
+    assert host._files == {}, sorted(host._files)
+    if "rmdir-succeeds-and-removes-nothing" not in twists:
+        assert host._dirs == set(), sorted(host._dirs)
+
+
+@pytest.mark.asyncio
+async def test_the_duplicate_control_fails_when_the_earlier_kept_judge_is_blind(
+    tmp_path, monkeypatch
+):
+    """With the earlier-kept judge reading the first answer it ever read, the control fails.
+
+    The judge first reads the first source's bytes, so a blind judge reads them
+    for every later destination too and takes the later source's bytes.
+    """
+    judge = _path_contract.assert_earlier_kept
+    first_answer: "list[str | None]" = []
+
+    async def blind(result, *, read, **kwargs):
+        async def stuck():
+            if not first_answer:
+                first_answer.append(await read())
+            return first_answer[0]
+
+        await judge(result, read=stuck, **kwargs)
+
+    monkeypatch.setattr(_path_contract, "assert_earlier_kept", blind)
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    host = _FakeHost()
+    with pytest.raises(AssertionError, match="earlier kept"):
+        await CONTROLS["transfer-path-duplicate"](
+            resolved_cell=_fake_cell(host),
+            remote_scratch=remote,
+            tmp_path=tmp_path,
+            worker_id="master",
+        )
+    assert host._files == {}, sorted(host._files)
+
+
+_PATH_HOME_CONTRACTS = {
+    "relative": _path_home_contract.test_a_relative_path_is_taken_from_the_home,
+    "tilde": _path_home_contract.test_a_tilde_is_the_home_and_a_named_home_is_refused,
+    "semicolon": _path_home_contract.test_a_semicolon_is_part_of_the_name,
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("worker_id", ["master", "gw10"])
+@pytest.mark.parametrize(
+    ("contract", "twists", "failed"),
+    [
+        ("relative", (), None),
+        ("tilde", (), None),
+        ("semicolon", (), None),
+        ("relative", ("relative-lands-in-the-scratch-directory",), ("put",)),
+        (
+            "tilde",
+            ("a-tilde-is-a-literal-directory",),
+            ("put", "get", "put-default-dir", "get-default-dir", "name-put", "name-get"),
+        ),
+        ("semicolon", ("a-semicolon-runs",), ("get", "get-canary")),
+        ("tilde", ("a-named-home-lands-in-the-scratch-directory",), ("name-put",)),
+    ],
+    ids=[
+        "relative on an honest host",
+        "tilde on an honest host",
+        "semicolon on an honest host",
+        "relative where a relative put lands in the scratch directory",
+        "tilde where a tilde is a literal directory",
+        "semicolon where the text after a semicolon runs",
+        "tilde where a refused named home lands in the scratch directory",
+    ],
+)
+async def test_a_home_path_contract_fails_as_exactly_the_parts_a_break_reaches(
+    contract, twists, failed, worker_id, tmp_path
+):
+    """Each home path contract passes an honest host and fails a broken one with the exact class.
+
+    The fake host's ``default_dest_dir`` is restored after the item.
+    """
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    local = tmp_path / "local"
+    local.mkdir()
+    host = _FakeHost(*twists)
+    host.scratch = remote
+    kwargs = {
+        "resolved_cell": _fake_cell(host),
+        "remote_scratch": remote,
+        "tmp_path": local,
+        "worker_id": worker_id,
+    }
+    if failed is None:
+        await _PATH_HOME_CONTRACTS[contract](**kwargs)
+    else:
+        with pytest.raises(AssertionError) as caught:
+            await _PATH_HOME_CONTRACTS[contract](**kwargs)
+        assert type(caught.value) is parts_failed(*failed), caught.value
+    if "a-tilde-is-a-literal-directory" in twists:
+        tilde_subs = [one for one in host.put_dirs if len(one.parts) == 2 and one.parts[0] == "~"]
+        assert tilde_subs, f"no put to ~/<sub> was attempted: {host.put_dirs}"
+    assert host.default_dest_dir == Path()
+    assert host._files == {}, sorted(host._files)
+    assert host._dirs == set(), sorted(host._dirs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tilde_before", [False, True], ids=["no ~ before", "a ~ before"])
+async def test_a_home_path_contract_removes_what_it_made_under_a_literal_tilde(
+    tilde_before, tmp_path
+):
+    """Every token-named path under a literal ``~`` goes; a ``~`` that was there before stays.
+
+    The host takes ``~`` literally and makes a put's missing directory, so the
+    item's puts make ``~`` and ``~/<sub>`` in the home and the scratch directory.
+    """
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    local = tmp_path / "local"
+    local.mkdir()
+    host = _FakeHost("a-tilde-is-a-literal-directory", "a-put-makes-its-directory")
+    host.scratch = remote
+    before = {f"{host.home}/~"} if tilde_before else set()
+    host._dirs |= before
+    with pytest.raises(AssertionError) as caught:
+        await _path_home_contract.test_a_tilde_is_the_home_and_a_named_home_is_refused(
+            resolved_cell=_fake_cell(host), remote_scratch=remote, tmp_path=local, worker_id="gw10"
+        )
+    assert "left-clean" not in str(caught.value), caught.value
+    assert any("/~/" in one for one in host.put_dirs_made), host.put_dirs_made
+    assert host._files == {}, sorted(host._files)
+    assert host._dirs == before, sorted(host._dirs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["a b.bin", "a;touch canary.bin"])
+async def test_a_removal_takes_a_spaced_or_semicolon_name_as_one_word(name, tmp_path):
+    """The cleanup quotes its path: the whole name is removed and nothing after a ``;`` runs."""
+    host = _FakeHost()
+    path = tmp_path / name
+    host._files[str(path)] = b"x"
+    assert shlex.split(remove_command(POSIX, path)) == ["rm", str(path)]
+    removed = await remove_landed(host, POSIX, path)  # type: ignore[arg-type]
+    assert removed.is_ok, removed.output
+    assert host._files == {}, sorted(host._files)
 
 
 @pytest.mark.parametrize("surface", [surface.id for surface in SURFACES])
@@ -6390,7 +6877,8 @@ def test_a_record_can_never_be_clipped_below_the_cap_the_page_reports(committed)
     ★ THE WATCH BELOW WAS A TAUTOLOGY FOR ONE COMMIT, and it is the shape this same
     change wrote a paragraph condemning in `tests/unit/test_conformance_bed.py`. After
     the 2026-08-26 re-measure no cell is broken, so no cell carries a
-    `failure_summary`, `longest` fell to its `default=0`, and `0 < 2000` cannot fail --
+    `failure_summary`, `longest` fell to its `default=0`, and
+    `0 < FAILURE_SUMMARY_LIMIT` cannot fail --
     while a `_cells()` that yielded NOTHING would read exactly like a clean artifact.
     Both halves of that are fixed here, and they are the two halves the bed file's note
     names:
@@ -6402,7 +6890,7 @@ def test_a_record_can_never_be_clipped_below_the_cap_the_page_reports(committed)
       :func:`_with_the_nc_split`'s copy, whose `failure_summary` is 780 characters of
       REAL published evidence quoted verbatim from `e9cef75a`. That is not a length
       this test made up -- it is the longest reason a run has ever published here -- so
-      `780 < 2000` is a live check that re-fires the day anybody lowers either cap.
+      `780 < FAILURE_SUMMARY_LIMIT` is a live check that re-fires the day anybody lowers either cap.
     """
     assert RECORD_SUMMARY_LIMIT > FAILURE_SUMMARY_LIMIT, (
         f"a record clipped at {RECORD_SUMMARY_LIMIT} can join to under "
@@ -6916,6 +7404,12 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "transfer-recursive",
         "transfer-concurrent",
         "transfer-missing-dir",
+        "transfer-path-checksum",
+        "transfer-path-space",
+        "transfer-path-duplicate",
+        "transfer-path-relative",
+        "transfer-path-tilde",
+        "transfer-path-semicolon",
         "timeout",
         "frame-session",
         "frame-identity",
@@ -7370,7 +7864,7 @@ def test_a_surface_with_one_observable_still_promises_it(committed):
     """
     page = _page(committed)
     unbranched = [surface.id for surface in SURFACES if not VOICE[surface.id].branches]
-    assert len(unbranched) == 21, f"the tree's branching surfaces have changed: {unbranched}"
+    assert len(unbranched) == 27, f"the tree's branching surfaces have changed: {unbranched}"
     for surface_id in unbranched:
         cell = committed["cells"][surface_id]["gnu"]
         assert promise_of(surface_id, cell).capability == VOICE[surface_id].capability

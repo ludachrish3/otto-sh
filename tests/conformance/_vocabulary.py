@@ -46,8 +46,10 @@ pluggable BACKEND INTERFACES conform. This tree is about HOST CONTRACTS.
 import enum
 import functools
 import re
+import shlex
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
+from pathlib import PurePath
 from typing import Any
 
 from otto.host.command_frame import SessionMarkers, build_command_frame
@@ -510,6 +512,70 @@ class Vocabulary:
     recorded with (:func:`frame_read_back`), never written here, so only a cell whose frame
     emits the read-back has its value checked for a leaked one."""
 
+    file_checksum_template: str
+    """Reads the file at ``{path}`` (already quoted) in the form :attr:`file_checksum_reading`
+    names. Fails for an absent file: ``md5sum`` exits non-zero and ``fs read`` refuses a
+    missing path."""
+
+    file_checksum_reading: str
+    """How :attr:`file_checksum_template`'s answer is read: ``md5sum`` (the first field is the
+    sum) or ``zephyr-hexdump`` (the bytes as ``fs read`` dumps them)."""
+
+    place_file_template: str
+    """Writes ``{octal}`` (each byte as a backslash and three octal digits) or ``{hex}`` (each
+    byte as two hex digits, space-separated) to ``{path}`` (already quoted), creating the file."""
+
+    overwrite_first_byte_template: str
+    """Overwrites the first byte of the file at ``{path}`` (already quoted) with ``{octal}`` or
+    ``{hex}`` and leaves the rest of the file as it was."""
+
+    make_dir_template: str
+    """Creates the directory at ``{path}`` (already quoted)."""
+
+    path_quoting: str
+    """How a path is quoted into a command: ``single`` (shell single quotes) or ``double``
+    (double quotes, which a Zephyr shell reads as one word holding a space)."""
+
+    login_home_command: str | None
+    """Prints the login's home directory and nothing else; ``None`` where the userland has no
+    home (Zephyr)."""
+
+    absent_answer_pattern: str
+    """A regex searched in the output of a failed :attr:`regular_file_at_template` command
+    when nothing is at the path. A failure with any other output is not read as absence."""
+
+    absent_exit_status: int | None
+    """The exit status a failed :attr:`regular_file_at_template` or :attr:`dir_at_template`
+    command answers when nothing is at the path; ``None`` where the answer's text alone
+    decides (Zephyr)."""
+
+    not_a_file_answer_pattern: str | None
+    """A regex searched in the output of a failed :attr:`regular_file_at_template` command
+    when something that is not a regular file is at the path (a Zephyr ``fs read`` of a
+    directory; 2.7 spells it ``Note a file``); ``None`` where the absent answer covers it."""
+
+    anything_at_template: str | None
+    """Succeeds when anything at all is at ``{path}``, a file or a directory, and fails as
+    :attr:`regular_file_at_template` does when nothing is; ``None`` where the userland has
+    no such command (Zephyr)."""
+
+    place_empty_file_template: str | None
+    """Creates an empty file at ``{path}`` (already quoted); ``None`` where it is not needed
+    (Zephyr)."""
+
+    remove_dir_template: str
+    """Removes the empty directory at ``{path}`` (already quoted); fails for a directory that
+    is not empty or not there."""
+
+    dir_at_template: str | None
+    """Exits 0 exactly when a directory is at ``{path}`` (already quoted); ``None`` where the
+    userland has no such command (Zephyr), which reads :attr:`dir_listing_template` instead."""
+
+    dir_listing_template: str | None
+    """Lists the directory at ``{path}`` (already quoted), one entry per line, the entry's name
+    last on its line and a directory's name perhaps ending in ``/``; ``None`` where
+    :attr:`dir_at_template` reads a directory (POSIX)."""
+
 
 _PROMPT_TEXT = "otto-cf-answer? "
 """The prompt :attr:`Vocabulary.prompting_command` prints: a token no shell prints by itself."""
@@ -607,6 +673,21 @@ POSIX = Vocabulary(
     # userland the bed has, BusyBox included (`checksum: md5sum`).
     typed_checksum_template="printf '%s' {arg} | md5sum",
     status_read_back=None,
+    file_checksum_template="md5sum {path}",
+    file_checksum_reading="md5sum",
+    place_file_template="printf '{octal}' > {path}",
+    overwrite_first_byte_template="printf '{octal}' | dd of={path} bs=1 conv=notrunc 2>/dev/null",
+    make_dir_template="mkdir -p {path}",
+    path_quoting="single",
+    login_home_command="cd && pwd",
+    absent_answer_pattern=r"\A\s*\Z",
+    absent_exit_status=1,
+    not_a_file_answer_pattern=None,
+    anything_at_template="test -e {path}",
+    place_empty_file_template=": > {path}",
+    remove_dir_template="rmdir {path}",
+    dir_at_template="test -d {path}",
+    dir_listing_template=None,
 )
 
 #: The Zephyr RTOS shell. Every spelling below is MEASURED on real guests
@@ -701,6 +782,21 @@ _ZEPHYR_BASE = Vocabulary(
     typed_checksum_template=None,
     # Set per guest by `_zephyr_shell`, from the frame its recording was made with.
     status_read_back=None,
+    file_checksum_template="fs read {path}",
+    file_checksum_reading="zephyr-hexdump",
+    place_file_template="fs write {path} -o 0 {hex}",
+    overwrite_first_byte_template="fs write {path} -o 0 {hex}",
+    make_dir_template="fs mkdir {path}",
+    path_quoting="double",
+    login_home_command=None,
+    absent_answer_pattern=r"\(err: -2\)",
+    absent_exit_status=None,
+    not_a_file_answer_pattern=r"\bNote? a file\b",
+    anything_at_template=None,
+    place_empty_file_template=None,
+    remove_dir_template="fs rm {path}",
+    dir_at_template=None,
+    dir_listing_template="fs ls {path}",
 )
 
 
@@ -876,3 +972,19 @@ def vocabulary_for(*, userland: str, element: str) -> Vocabulary:
         f"no conformance vocabulary for userland {userland!r} -- "
         f"tests/conformance/_vocabulary.py must name the spellings its shell answers to"
     )
+
+
+def quoted(words: Vocabulary, path: PurePath) -> str:
+    """*path* quoted for *words*' userland, as one word.
+
+    A plain path is typed as it is in both quotings; ``"double"`` wraps a
+    path only when it holds a space.
+    """
+    text = str(path)
+    if words.path_quoting == "single":
+        return shlex.quote(text)
+    if words.path_quoting == "double":
+        if '"' in text:
+            raise ValueError(f"a double-quoted path cannot hold a double quote: {text!r}")
+        return f'"{text}"' if " " in text else text
+    raise ValueError(f"unknown path quoting {words.path_quoting!r}")

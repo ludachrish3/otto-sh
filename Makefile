@@ -1516,8 +1516,15 @@ conformance: ## Run the host-contract conformance suite (`conformance`-marked; e
 # the lane's 6900 worker-seconds, some two minutes of its wall time: the rest
 # of the growth since the last raise came with the contracts that landed in
 # between.
+#
+# RAISED FROM 2250s TO 2550s on 2026-12-13, by that same step taken twice,
+# with the path contracts folded in (2586 items). On a quiet machine the whole
+# lane took 2212 s and then 2311 s, the second 61 s past the old cap; no run
+# beside other sessions' work has been measured with them yet. The two path
+# modules are about 450 s of the lane at three workers: six contracts and six
+# controls on 27 cells, each one a handful of transfers and a command per read.
 CONFORMANCE_CELLS ?= all
-CONFORMANCE_BED_TIMEOUT := 2250s
+CONFORMANCE_BED_TIMEOUT := 2550s
 MATRIX_CANDIDATE := reports/.support-matrix-candidate.json
 # A VERIFY LANE: it folds the run into $(MATRIX_CANDIDATE), judges that against
 # the committed matrix (a downgrade fails the lane) and leaves schemas/ alone;
