@@ -187,26 +187,46 @@ def declared_dependency_paths(projects: list[Project]) -> list[Path]:
 
 
 def otto_source_paths() -> list[Path]:
-    """Every ``.py`` file of the installed ``otto`` package, sorted.
+    """Every module file of the installed ``otto`` package, sorted (:func:`module_files`).
 
     The key set of otto's own code: the built-in command tree is built from
     these files and from nothing a project supplies. Upgrading otto in place
-    replaces or removes them; editing one moves its stat. An install elsewhere
+    replaces or removes them; editing one moves its stat. A file added with
+    no other one changing cannot change the tree: nothing in otto finds a
+    command by listing a directory, so a new module registers nothing until
+    an existing one, which is keyed, imports it. An install elsewhere
     (another venv, another directory) is not seen here, and need not be: it
     keeps its own entry
-    (:func:`~otto.config.completion_cache.install_dirname`). The package is
-    walked once per process (:func:`_listed_otto_sources`).
+    (:func:`~otto.config.completion_cache.install_dirname`). Empty when otto
+    runs from no module file on disk (a zip archive): then no project-free
+    entry is kept at all (:func:`~otto.config.completion_cache.keeps_entries`).
+    The package is walked once per process (:func:`_listed_otto_sources`).
     """
     return list(_listed_otto_sources())
 
 
 @functools.lru_cache(maxsize=1)
 def _listed_otto_sources() -> "tuple[Path, ...]":
-    package = Path(__file__).resolve().parent.parent
+    return module_files(Path(__file__).resolve().parent.parent)
+
+
+def module_files(package: Path) -> "tuple[Path, ...]":
+    """Every file under *package* Python can import a module from, sorted.
+
+    A source (``.py``), a sourceless bytecode file (``.pyc`` beside the
+    modules, as ``compileall -b`` leaves them when the sources are stripped)
+    and an extension module: every suffix
+    :func:`importlib.machinery.all_suffixes` names. The bytecode cache under
+    ``__pycache__`` is not walked: it is derived from the sources beside it,
+    which are keyed.
+    """
+    from importlib.machinery import all_suffixes
+
+    suffixes = tuple(all_suffixes())
     found: list[Path] = []
     for directory, subdirs, files in os.walk(package):
         subdirs[:] = [name for name in subdirs if name != "__pycache__"]
-        found.extend(Path(directory) / name for name in files if name.endswith(".py"))
+        found.extend(Path(directory) / name for name in files if name.endswith(suffixes))
     return tuple(sorted(found))
 
 

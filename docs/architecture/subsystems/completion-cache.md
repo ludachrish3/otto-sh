@@ -229,14 +229,20 @@ in `otto.config.completion_cache` is the one list of them.
   the digest needs no stat of `.otto/` to see a list file appear. The shim
   never discovers, so it stats `.otto/` instead (below). What a `.jsonnet`
   list's render may import is in the stored key paths (below).
-- In the project-free workspace its key set is every `.py` file of the
-  installed `otto` package instead
-  (`otto.config.cache_sections.otto_source_paths`): the payload then holds
+- In the project-free workspace its key set is every module file of the
+  installed `otto` package instead (`.py`, a sourceless `.pyc` such as
+  `compileall -b` leaves, and extension modules; not the bytecode cache under
+  `__pycache__`, which follows its sources;
+  `otto.config.cache_sections.otto_source_paths`): the payload then holds
   otto's own commands and nothing else, so one of those files replaced,
   removed or edited in place (an upgrade into the same directory, an edit to a
-  built-in command) moves the digest and the shim's stat pass alike. Another
-  install is not this case: it reads its own entry (the install, above). A
-  project's entry is not keyed on otto's files: there an upgrade into the same
+  built-in command) moves the digest and the shim's stat pass alike. A module
+  added with nothing else changed registers nothing: no command is found by
+  listing a directory, so only an edited, keyed module can import it. Another
+  install is not this case: it reads its own entry (the install, above). An
+  otto with no module file on disk (imported from a zip archive) would have an
+  empty key set that never goes stale, so it keeps no project-free entry
+  (`keeps_entries`) and every such TAB takes the full path. A project's entry is not keyed on otto's files: there an upgrade into the same
   directory is caught only by a `SCHEMA_VERSION` bump or the entry's TTL.
 
 **`shim`** holds what the console-script shim needs to answer a TAB without

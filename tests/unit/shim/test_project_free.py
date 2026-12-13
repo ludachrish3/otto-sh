@@ -27,9 +27,15 @@ from otto.config.completion_tree import build_shim_payload
 from tests._fixtures.entry_runner import bash_tab
 
 
-def test_otto_source_paths_are_every_python_file_of_the_package():
+def test_otto_source_paths_are_every_module_file_of_the_package():
+    from importlib.machinery import all_suffixes
+
     package = Path(otto.__file__).resolve().parent
-    expected = sorted(p for p in package.rglob("*.py") if "__pycache__" not in p.parts)
+    expected = sorted(
+        p
+        for p in package.rglob("*")
+        if p.is_file() and p.name.endswith(tuple(all_suffixes())) and "__pycache__" not in p.parts
+    )
     found = cache_sections.otto_source_paths()
     assert found == expected
     # The modules that build the tree the entry holds, and the shim that reads it.
@@ -130,3 +136,47 @@ def test_a_malformed_ottopath_keeps_its_diagnostic_beside_a_warm_project_free_en
     assert bad.stdout == ""
     assert bad.stderr == f"error: Path {tmp_path / ottopath} does not exist\n"
     assert sc.answer_or_reason({**env, "OTTOPATH": ottopath}).reason == "no cache file"
+
+
+def test_a_bytecode_only_install_is_keyed_on_its_module_files(tmp_path):
+    """Sources stripped (``compileall -b``): the .pyc files beside the package's modules,
+    and its extension modules, are what an upgrade replaces, so they key the entry. The
+    bytecode cache under ``__pycache__`` is not: it follows the sources it was compiled
+    from."""
+    package = tmp_path / "otto"
+    (package / "cli").mkdir(parents=True)
+    (package / "__pycache__").mkdir()
+    for rel in ("__init__.pyc", "cli/main.pyc", "_speedups.abi3.so", "__pycache__/x.pyc"):
+        (package / rel).write_bytes(b"\0")
+    (package / "py.typed").write_text("")
+    assert cache_sections.module_files(package) == (
+        package / "__init__.pyc",
+        package / "_speedups.abi3.so",
+        package / "cli" / "main.pyc",
+    )
+
+
+def test_an_install_with_no_module_file_to_key_on_keeps_no_project_free_entry(
+    tmp_path, monkeypatch
+):
+    """A zip-imported or frozen otto has no file on disk to stat: an empty key set would
+    never go stale, so no entry is written and the shim, finding none, hands over."""
+    monkeypatch.setattr(cache_sections, "otto_source_paths", list)
+    monkeypatch.delenv("OTTOPATH", raising=False)
+    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
+    bootstrap.invalidate()
+    try:
+        assert not cc.keeps_entries([])
+        cc.write_cache(
+            [],
+            [],
+            ["local"],
+            shim=build_shim_payload([], app=app, pending_key=PENDING_SUBCMD_ARGS_KEY),
+        )
+        path = cc._cache_path()
+        assert path is not None
+        assert not path.exists()
+        out = sc.answer_or_reason({**os.environ, **bash_tab("otto ru")})
+        assert (out.items, out.reason) == (None, "no cache file")
+    finally:
+        bootstrap.invalidate()

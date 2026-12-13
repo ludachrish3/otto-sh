@@ -549,17 +549,25 @@ def keeps_entries(projects: "Sequence[Project]") -> bool:
     workspace's. False when roots are named but none loaded (each failed to
     parse, or was refused as a duplicate): that home is those roots', and an
     entry collected without their projects would describe something else.
+    False too for a project-free run whose otto has no module file on disk to
+    key on (imported from a zip archive): an empty key set never goes stale,
+    so the entry would outlive an upgrade.
 
     The one gate of every section reader and writer (:func:`read_sections`,
     :func:`write_sections`, :func:`cache_is_writable`, :func:`inspect_section`).
     The shim keeps the same rule: it reads the empty set's file exactly when
-    ``OTTOPATH`` names no root (``otto._shim_complete.locate_cache``).
+    ``OTTOPATH`` names no root (``otto._shim_complete.locate_cache``), and
+    with no entry written there it finds none and hands over.
     """
     if projects:
         return True
     from .home import workspace_roots
 
-    return not workspace_roots()
+    if workspace_roots():
+        return False
+    from .cache_sections import otto_source_paths
+
+    return bool(otto_source_paths())
 
 
 def resolved_init_paths(project: "Project") -> list[Path]:

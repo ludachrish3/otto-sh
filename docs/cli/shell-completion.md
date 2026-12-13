@@ -31,8 +31,10 @@ a different or a shorter list.
 With no project on `OTTOPATH` (unset, or naming no directory), completion
 works the same way: the cache then holds otto's own commands, in the
 workspace home of an empty `OTTOPATH`, and the files it is checked against are
-otto's own source files. The first TAB after one of them is replaced, removed
+otto's own module files. The first TAB after one of them is replaced, removed
 or changed (an upgrade in place, or an edit to a built-in command) rebuilds it.
+An otto imported from a zip archive has no module file to check, keeps no
+such cache, and every TAB with no project runs the full path.
 
 Each install of otto keeps its own caches, so installs that share a home
 (worktree venvs, a pipx copy, another otto version) never answer a TAB with
