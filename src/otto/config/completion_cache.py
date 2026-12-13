@@ -472,6 +472,30 @@ def _cache_path(home: Path | None = None) -> Path | None:
     return (home if home is not None else workspace_home()) / CACHE_FILENAME
 
 
+def keeps_entries(projects: "Sequence[Project]") -> bool:
+    """Whether this run's cache file holds section entries for *projects*.
+
+    True when a project loaded, and for the PROJECT-FREE run: ``OTTOPATH``
+    names no root (:func:`otto.config.home.workspace_roots`), so the workspace
+    home is the empty set's own and its entry (otto's built-in commands, keyed
+    on otto's own source files by
+    :func:`otto.config.cache_sections.otto_source_paths`) overrides no other
+    workspace's. False when roots are named but none loaded (each failed to
+    parse, or was refused as a duplicate): that home is those roots', and an
+    entry collected without their projects would describe something else.
+
+    The one gate of every section reader and writer (:func:`read_sections`,
+    :func:`write_sections`, :func:`cache_is_writable`, :func:`inspect_section`).
+    The shim keeps the same rule: it reads the empty set's file exactly when
+    ``OTTOPATH`` names no root (``otto._shim_complete.locate_cache``).
+    """
+    if projects:
+        return True
+    from .home import workspace_roots
+
+    return not workspace_roots()
+
+
 def resolved_init_paths(project: "Project") -> list[Path]:
     """Every ``.py`` file one of *project*'s ``init`` names resolves to under ``libs``.
 
@@ -1083,7 +1107,7 @@ def read_sections(
     # even when the cache file is absent, not read as a miss.
     chosen = [section_by_name(name) for name in names]
     extra = [section_by_name(name) for name in optional if name not in names]
-    if not projects:
+    if not keeps_entries(projects):
         return None
     cache_path = _cache_path()
     if cache_path is None or not cache_path.is_file():
@@ -1320,14 +1344,14 @@ def cache_rebuild_is_worthwhile(
 ) -> bool:
     """Whether collecting and writing a fresh entry would do any good.
 
-    False when write_sections would drop the result (empty projects, no cache
-    path, ephemeral fingerprint) or when every on-disk section is already
-    valid — in every False case the caller should skip the collect, which
-    runs the projects' init modules and enumerates their hosts. ``not projects`` is
-    checked FIRST: the ephemeral probe resolves the process inventory, which
-    may be a networked backend, and an empty-projects caller must not pay that
-    for an answer that is always
-    False.
+    False when write_sections would drop the result (roots that loaded no
+    project, :func:`keeps_entries`; no cache path; ephemeral fingerprint) or
+    when every on-disk section is already valid — in every False case the
+    caller should skip the collect, which runs the projects' init modules and
+    enumerates their hosts. :func:`keeps_entries` is checked FIRST: the
+    ephemeral probe resolves the process inventory, which may be a networked
+    backend, and a caller whose entry is never kept must not pay that for an
+    answer that is always False.
 
     *digests* is filled with the per-section digests the validity check
     computes, for the caller to hand straight to :func:`write_sections` on a
@@ -1348,11 +1372,16 @@ def cache_is_writable(projects: list["Project"]) -> bool:
 
     The cheap half of :func:`cache_rebuild_is_worthwhile`: no key-set stats,
     so a caller can ask it before paying for anything a rebuild needs. False
-    with no projects, no cache path (the cache is off), or an inventory whose
-    fingerprint is ephemeral; ``not projects`` first, for the reason
+    when no entry is kept for *projects* (:func:`keeps_entries`), with no cache
+    path (the cache is off), or with an inventory whose fingerprint is
+    ephemeral; :func:`keeps_entries` first, for the reason
     :func:`cache_rebuild_is_worthwhile` gives.
     """
-    return bool(projects) and _cache_path() is not None and not _fingerprint_is_ephemeral(projects)
+    return (
+        keeps_entries(projects)
+        and _cache_path() is not None
+        and not _fingerprint_is_ephemeral(projects)
+    )
 
 
 def cache_is_stale(projects: list["Project"], *, digests: dict[str, str] | None = None) -> bool:
@@ -1419,9 +1448,9 @@ def write_cache(  # noqa: PLR0913 — one keyword arg per cached name-set, by de
     invocation reads as a miss and re-collects — pass ``shim=`` or write it
     through :func:`otto.config.cache_sections.write_section`.
 
-    Skipped silently when projects is empty — an empty-project digest is what any
-    shell without ``OTTOPATH`` would also compute, and that would
-    wrongly override a real entry's meaning. Also skipped when the process
+    Skipped silently when no entry is kept for *loaded_projects*
+    (:func:`keeps_entries`: roots that loaded no project, whose workspace
+    entry an empty collect would misdescribe). Also skipped when the process
     inventory cannot report freshness — see
     :func:`_fingerprint_is_ephemeral`; this is the write with the largest
     payload, so it is where the unbounded growth would have hurt most.
@@ -1514,8 +1543,9 @@ def write_sections(
     """Write (or update) the named sections' payloads in ONE atomic file update.
 
     ``KeyError`` for a payload keyed on an unregistered section name, raised
-    before any I/O. Skipped silently for empty projects and for an ephemeral
-    inventory digest, for the reasons :func:`write_cache` documents — this
+    before any I/O. Skipped silently when no entry is kept for *projects*
+    (:func:`keeps_entries`) and for an ephemeral inventory digest, for the
+    reasons :func:`write_cache` documents — this
     is the single writer under ``entry()``'s
     (``otto.cli.main.write_completion_cache``), the keyword writer
     :func:`write_cache` and :func:`otto.config.cache_sections.write_section`.
@@ -1560,7 +1590,7 @@ def write_sections(
     )
 
     chosen = [section_by_name(name) for name in payloads]
-    if not projects or _fingerprint_is_ephemeral(projects):
+    if not keeps_entries(projects) or _fingerprint_is_ephemeral(projects):
         return
 
     cache_path = _cache_path()
@@ -3793,7 +3823,7 @@ def inspect_section(projects: list["Project"], name: str) -> SectionStatus:
 
     section = section_by_name(name)
     cache_path = _cache_path()
-    if not projects or cache_path is None or not cache_path.is_file():
+    if not keeps_entries(projects) or cache_path is None or not cache_path.is_file():
         return SectionStatus(state="missing")
     try:
         data = json.loads(cache_path.read_text())

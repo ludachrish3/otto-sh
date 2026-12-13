@@ -49,6 +49,16 @@ project roots in `OTTOPATH` ({func}`otto.config.home.workspace_key`):
 a short hash plus a readable slug. It does not depend on the directory otto
 was run from, so one workspace has exactly one cache.
 
+An `OTTOPATH` that names no root is the **project-free workspace**: its key is
+the empty set's (`<hash>-no-projects`), and it keeps an entry of its own,
+otto's built-in commands, so a TAB with no project is answered by the shim too.
+Roots that load no project (each failed to parse, or was refused as a
+duplicate) keep none: their workspace's entry must describe their projects,
+and an entry collected without them would not.
+`otto.config.completion_cache.keeps_entries` is that one rule, for
+every section reader and writer; the shim follows it by reading the empty
+set's file only when `OTTOPATH` names no root.
+
 A few terms recur below:
 
 - A file's **stat triple** is `path|mtime_ns|size`, the answer to one `stat`
@@ -204,6 +214,13 @@ in `otto.config.completion_cache` is the one list of them.
   the digest needs no stat of `.otto/` to see a list file appear. The shim
   never discovers, so it stats `.otto/` instead (below). What a `.jsonnet`
   list's render may import is in the stored key paths (below).
+- In the project-free workspace its key set is every `.py` file of the
+  installed `otto` package instead
+  (`otto.config.cache_sections.otto_source_paths`): the payload then
+  holds otto's own commands and nothing else, so an upgrade, which replaces
+  those files, or an edit to a built-in command moves the digest and the
+  shim's stat pass alike. A project's entry is not keyed on them; there a
+  `SCHEMA_VERSION` bump is what drops an entry whose built-in tree changed.
 
 **`shim`** holds what the console-script shim needs to answer a TAB without
 importing otto's CLI: the serialised command `tree`, the stat triples of the
@@ -696,7 +713,7 @@ digraph cache_paths {
 | --- | --- | --- |
 | `otto --version` | nothing | nothing |
 | bash TAB answered by the shim | `shim` and `names`; at a test-name or `-m` site also the table of each project the run keeps (every project when nothing can drop one) | compares the stored `names` triples (unless the marker vouches for them) and, at a test-name or `-m` site, each table's `env`; never rebuilds; starts the detached collect child once the check window has lapsed |
-| bash TAB handed over because the cache is stale (`Handover.stale`), a cold table included | no section: it skips the `names` fast path and bootstraps | validates both sections and rebuilds on a miss; skipped with no projects, no home or an uncacheable inventory |
+| bash TAB handed over because the cache is stale (`Handover.stale`), a cold table included | no section: it skips the `names` fast path and bootstraps | validates both sections and rebuilds on a miss; skipped when the roots load no project, with no home or with an uncacheable inventory |
 | bash TAB handed over for any other reason, or a zsh/fish TAB | `names` | on a `names` miss, bootstraps, validates both sections and rebuilds on a miss |
 | test-name or `-m` TAB that reached the full path | `names`, then the table of each project the run keeps | like any handed-over TAB for the sections; checks each of those tables' `env` as the shim does; a cold one waits once for the collect child (a dropped project's cold table never waits), and once the check window has lapsed the child starts detached after the answer |
 | root `otto --help` | `names` | on a `names` miss, bootstraps, validates both sections and rebuilds on a miss |
@@ -729,9 +746,9 @@ would not make the next TAB answerable either.
 
 **A missing or stale `names` section also rebuilds.** Completion and root help
 read `names` first. On a miss they bootstrap. After bootstrap, `entry()`
-first asks `cache_is_writable`, which stats no key path. With no projects,
-no home or an uncacheable inventory, no entry could be stored, and nothing
-below runs. Otherwise `cache_is_stale` validates both sections in one
+first asks `cache_is_writable`, which stats no key path. When the roots
+load no project, with no home or with an uncacheable inventory, no entry
+could be stored, and nothing below runs. Otherwise `cache_is_stale` validates both sections in one
 read, and `entry()` rewrites both on any miss, in one atomic update. The
 digests it computed are handed to the writer, so no key set is hashed twice.
 

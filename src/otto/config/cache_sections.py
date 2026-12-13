@@ -54,7 +54,9 @@ silently and permanently partial, because the broken file's stats are stable
 until edited and the digest would never move.
 """
 
+import functools
 import hashlib
+import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -88,12 +90,22 @@ def _names_static_key_paths(projects: list[Project]) -> list[Path]:
     is read from is keyed here (:func:`declared_static_paths`), because a list
     that fails to load drops its project, and with it every name the project
     registers: the payload depends on each list's load outcome.
+
+    With no project (the project-free workspace,
+    :func:`~otto.config.completion_cache.keeps_entries`) the registered names
+    are otto's own built-in commands and nothing else, so otto's source files
+    (:func:`otto_source_paths`) key the section: an upgrade, which replaces
+    them, or an edit to a built-in command moves the digest and the shim's
+    stat pass alike. A project's entry is not keyed on them: there
+    ``SCHEMA_VERSION`` is what drops an entry whose built-in tree changed.
     """
     paths: list[Path] = []
     for project in projects:
         paths.append(project.root / ".otto" / "settings.toml")
         paths.extend(_cc.resolved_init_paths(project))
         paths.extend(declared_static_paths(project))
+    if not projects:
+        paths.extend(otto_source_paths())
     return paths
 
 
@@ -169,6 +181,27 @@ def declared_dependency_paths(projects: list[Project]) -> list[Path]:
             roots = list_import_roots(project.root, import_paths=project.declared_import_paths)
             paths.extend(rendering_dependencies(entries=entries, roots=roots))
     return paths
+
+
+def otto_source_paths() -> list[Path]:
+    """Every ``.py`` file of the installed ``otto`` package, sorted.
+
+    The key set of otto's own code: the built-in command tree is built from
+    these files and from nothing a project supplies. Installing another
+    version of otto replaces every one of them; editing one moves its stat.
+    The package is walked once per process (:func:`_listed_otto_sources`).
+    """
+    return list(_listed_otto_sources())
+
+
+@functools.lru_cache(maxsize=1)
+def _listed_otto_sources() -> "tuple[Path, ...]":
+    package = Path(__file__).resolve().parent.parent
+    found: list[Path] = []
+    for directory, subdirs, files in os.walk(package):
+        subdirs[:] = [name for name in subdirs if name != "__pycache__"]
+        found.extend(Path(directory) / name for name in files if name.endswith(".py"))
+    return tuple(sorted(found))
 
 
 def lab_key_paths(projects: list[Project]) -> list[Path]:

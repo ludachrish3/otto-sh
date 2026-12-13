@@ -1839,3 +1839,80 @@ def test_dropped_cold_table_answers_without_handover(scoped_world, monkeypatch):
     got, reason = _shim("otto test ", 2, {})
     assert got is None
     assert reason.startswith("no test-names cache for ")
+
+
+# ── the project-free workspace: no root on OTTOPATH (#455) ────────────────────
+
+
+@pytest.fixture
+def free_world(tmp_path, monkeypatch):
+    """No root on ``OTTOPATH``: otto's own commands bootstrapped, their cache written as
+    ``entry()`` writes it, and Typer's command tree."""
+    with _bootstrapped(monkeypatch, "", tmp_path / "home", lambda projects: None) as (_, cli):
+        yield cli
+
+
+FREE_CHUNKS = 2
+"""The project-free corpus in this many interleaved slices, as :data:`CHUNKS` slices the
+project's: no project's commands, flags or hosts, so about a third of its cases."""
+
+MIN_FREE_ANSWERED_PER_CHUNK = 8000
+"""A floor under the project-free cases that compare, per slice: 6 294 generated lines in
+four envs, of which 10 472 and 10 420 compared (2026-12-12); a generator change that turns
+them into hand-overs fails it."""
+
+FREE_LINES = [
+    ("otto ", 1),
+    ("otto ru", 1),
+    ("otto --log-level w", 2),
+    ("otto -l ", 2),
+    ("otto -I ", 2),
+    ("otto -m ", 2),  # the root has no -m: an unknown option, handed over
+    ("otto host ", 2),
+    ("otto host local ", 3),
+    ("otto host local exec --user ", 5),
+    ("otto run ", 2),
+    ("otto test ", 2),
+    ("otto test te", 2),
+    ("otto test -m ", 3),
+    ("otto test --de", 2),
+    ("otto docker ", 2),
+    ("otto docker compose up ", 4),
+    ("otto link ", 2),
+    ("otto lab ", 2),
+    ("otto lab show ", 3),
+    ("otto cache ", 2),
+    ("otto inventory list --inventory ", 4),
+    ("otto --bogus ", 2),
+    ("otto nope ", 2),
+]
+"""Hand-written project-free lines: every site a user with no project reaches first."""
+
+
+@pytest.mark.timeout(600)
+@pytest.mark.parametrize("chunk", range(FREE_CHUNKS))
+def test_project_free_shim_equals_typer_over_the_generated_corpus(free_world, monkeypatch, chunk):
+    """No project: every generated TAB the shim answers is what bootstrapped Typer prints."""
+    cases = _generated_corpus(free_world)[chunk::FREE_CHUNKS]
+    answered, reasons = _compare(free_world, cases, monkeypatch)
+    assert answered >= MIN_FREE_ANSWERED_PER_CHUNK, (answered, reasons)
+    assert set(reasons) <= EXPECTED_HANDOVER_REASONS, reasons
+    assert not any(r.startswith("unknown ") for r in reasons), reasons
+
+
+def test_project_free_shim_equals_typer_over_the_hand_written_lines(free_world, monkeypatch):
+    answered, reasons = _compare(free_world, FREE_LINES, monkeypatch)
+    assert set(reasons) <= EXPECTED_HANDOVER_REASONS, reasons
+    # Only the unknown names hand over by name (-m, --bogus, nope), in each of the four envs.
+    assert {r: n for r, n in reasons.items() if r.startswith("unknown ")} == {
+        "unknown option": 8,
+        "unknown command": 4,
+    }, reasons
+    assert answered >= 4 * 15, (answered, reasons)
+
+
+def test_a_project_free_tab_is_answered_without_the_cli(free_world):
+    """The case #455 measured: ``otto ru<TAB>`` with no project is the shim's, not a hand-over."""
+    out = _outcome("otto ru", 1)
+    assert out.items == ["run"], out.reason
+    assert not os.environ.get("OTTOPATH")

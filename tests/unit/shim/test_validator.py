@@ -13,6 +13,7 @@ from otto import bootstrap
 from otto.cli.main import PENDING_SUBCMD_ARGS_KEY, app
 from otto.config import completion_cache as cc
 from otto.config.completion_tree import build_shim_payload
+from tests._fixtures.entry_runner import bash_tab
 from tests._fixtures.generated_project import generate_project
 
 
@@ -65,10 +66,33 @@ def _own_stamp(marker: Path, cache: Path) -> float:
     return stamp_ns / 10**9
 
 
-def test_locate_hands_over_without_ottopath_roots(monkeypatch):
-    monkeypatch.delenv("OTTOPATH", raising=False)
-    with pytest.raises(sc.Handover, match="no OTTOPATH roots"):
-        sc.locate_cache({})
+@pytest.mark.parametrize("ottopath", [None, "", os.pathsep], ids=["unset", "empty", "separator"])
+def test_locate_finds_the_project_free_workspace_without_ottopath_roots(
+    tmp_path, monkeypatch, ottopath
+):
+    """No root is the project-free workspace: the file the full path writes there."""
+    home = str(tmp_path / "home")
+    monkeypatch.setenv("OTTO_HOME", home)
+    if ottopath is None:
+        monkeypatch.delenv("OTTOPATH", raising=False)
+    else:
+        monkeypatch.setenv("OTTOPATH", ottopath)
+    environ = {"OTTO_HOME": home, **({} if ottopath is None else {"OTTOPATH": ottopath})}
+    assert sc.locate_cache(environ) == str(cc._cache_path())
+    assert cc.keeps_entries([])
+
+
+def test_roots_that_load_no_project_keep_no_entry_and_the_shim_hands_over(tmp_path, monkeypatch):
+    """A root that loads no project is not the project-free workspace: nothing is kept for
+    it, and the shim finds no file at its key, so the full path reports the root."""
+    root = tmp_path / "not-a-project"
+    root.mkdir()
+    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("OTTOPATH", str(root))
+    assert not cc.keeps_entries([])
+    environ = {**bash_tab("otto "), "OTTO_HOME": str(tmp_path / "home"), "OTTOPATH": str(root)}
+    out = sc.answer_or_reason(environ)
+    assert (out.items, out.reason) == (None, "no cache file")
 
 
 def test_locate_splits_ottopath_on_the_path_separator_only(tmp_path):

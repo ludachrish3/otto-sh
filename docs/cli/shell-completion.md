@@ -28,6 +28,14 @@ full path instead.
 The candidates are the same either way: the fast path is only faster, never
 a different or a shorter list.
 
+With no project on `OTTOPATH` (unset, or naming no directory), completion
+works the same way: the cache then holds otto's own commands, in the
+workspace home of an empty `OTTOPATH`, and the files it is checked against are
+otto's own. The first TAB after otto is upgraded, or after one of its
+built-in commands changes, rebuilds it. A directory on `OTTOPATH` that does not
+exist is not this case: its TAB runs the full path, which reports the
+directory.
+
 `otto test`'s test names complete one per word, by base name, from what
 pytest collected, dynamically generated tests included. The first test-name
 TAB in a workspace waits once for a bounded collection; after that a TAB

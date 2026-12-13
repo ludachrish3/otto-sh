@@ -22,7 +22,9 @@ generated from the serialised tree itself — every command, every option, every
 fragment and complete-word shape, under four `OTTO_LAB` environments — and
 compared in eight interleaved slices (one parametrized test each, so xdist
 spreads what was a single 4-minute test across workers; every slice walks
-every command group). The tests assert three things. Zero mismatches over
+every command group). The same comparison runs over the project-free tree
+(`free_world`: no root in `OTTOPATH`, otto's built-in commands alone) in two
+slices of its own. The tests assert three things. Zero mismatches over
 every case the shim answers. A floor of `MIN_ANSWERED_PER_CHUNK` answered
 cases per slice, so a change that collapses coverage into hand-overs fails
 loud rather than passing quietly. And a counted histogram of
@@ -50,6 +52,8 @@ its payload (built by `otto.config.completion_tree.build_shim_payload`):
   only the shim stats: each project's `.otto/`, so a new products or
   dev-tools list file is seen without discovering, and the user settings
   file;
+  in the project-free workspace (no root in `OTTOPATH`) they are otto's own source
+  files, so an upgrade or an edit to a built-in command hands over as stale;
 - `inventory` — the inventory's freshness as a stat check can verify it:
   `none`, `stat` with the triples of the files a file-derived backend read,
   or `opaque`, which always hands over (`inventory_block`);

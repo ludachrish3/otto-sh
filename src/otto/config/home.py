@@ -230,14 +230,23 @@ def workspace_key(roots: "list[Path]") -> str:
     return f"{digest[:_HASH_CHARS]}-{slug[:_SLUG_CHARS]}"
 
 
-def workspace_home(roots: "list[Path] | None" = None) -> Path:
-    """Return this workspace's home directory under :func:`otto_home`.
+def workspace_roots() -> "list[Path]":
+    """Return the roots this run's workspace is keyed on: the live ``OTTOPATH`` reading.
 
-    *roots* defaults to the live ``OTTOPATH`` reading, so ordinary
-    callers ask for "this run's workspace home" with no arguments and tests can
-    pin a set explicitly. PURE -- never creates.
+    Empty when ``OTTOPATH`` names no root, the project-free workspace, whose
+    home is the empty set's (``_EMPTY_SLUG``).
     """
     from ..models.settings import OttoEnvSettings
 
-    dirs = OttoEnvSettings().ottopath if roots is None else roots
+    return OttoEnvSettings().ottopath
+
+
+def workspace_home(roots: "list[Path] | None" = None) -> Path:
+    """Return this workspace's home directory under :func:`otto_home`.
+
+    *roots* defaults to the live ``OTTOPATH`` reading (:func:`workspace_roots`),
+    so ordinary callers ask for "this run's workspace home" with no arguments
+    and tests can pin a set explicitly. PURE -- never creates.
+    """
+    dirs = workspace_roots() if roots is None else roots
     return otto_home() / workspace_key(dirs)

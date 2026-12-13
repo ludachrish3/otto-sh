@@ -435,26 +435,24 @@ def test_the_full_path_writes_no_cache_when_off(project_env):
     assert not list(Path(env["OTTO_HOME"]).rglob("completion_cache.json"))
 
 
-def test_root_help_without_a_project_never_resolves_the_cache_setting(tmp_path):
-    """No project, no cache: bare `otto -h` must not even read settings.toml."""
+@pytest.mark.parametrize("enabled", [True, False], ids=["on", "off"])
+def test_root_help_without_a_project_keeps_the_project_free_entry_while_the_cache_is_on(
+    tmp_path, enabled
+):
+    """No root on ``OTTOPATH``: root help writes otto's built-in commands to the empty set's
+    home, and only there, while the cache is on; with it off it writes nothing."""
+    from otto.config.home import workspace_key
+
     env = {k: v for k, v in os.environ.items() if not is_otto_env_var(k)}
     env["OTTO_HOME"] = str(tmp_path / "home")
-    probe = (
-        "import otto.config.user_settings as u\n"
-        "def _asked():\n"
-        "    raise SystemExit(7)\n"
-        "u.cache_enabled = _asked\n"
-        "from otto.cli.main import entry; entry()\n"
-    )
-    p = subprocess.run(
-        [sys.executable, "-c", probe, *_ROOT_HELP],
-        env=env,
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert p.returncode == 0, p.stderr
+    if not enabled:
+        _settings_off(env)
+    _run(env, argv=_ROOT_HELP)
+    written = list(Path(env["OTTO_HOME"]).rglob(CACHE_FILENAME))
+    if enabled:
+        assert [p.parent.name for p in written] == [workspace_key([])]
+    else:
+        assert written == []
 
 
 def _shim_tab(env):

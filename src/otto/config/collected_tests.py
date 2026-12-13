@@ -1039,14 +1039,14 @@ def completion_view(
     With *roots* (the roots of the projects taking part), only those
     projects (:func:`projects_at_roots`) are read, waited for or collected
     live: another project's table is never checked, its being cold never
-    waits. With no project at all at *roots* no table could answer, so the
-    view is empty and nothing is read, collected or asked for, a due check
-    included.
+    waits. With no project at all (none at *roots*, or none loaded) no table
+    could answer, so the view is empty and nothing is read, collected or asked
+    for, a due check included.
     """
     from .completion_cache import request_collect_refresh, run_collect_child, run_live_collect_child
 
     projects = projects_at_roots(projects, roots)
-    if roots is not None and not projects:
+    if not projects:
         return CompletionView(names=[], markers=[])
     cache_path = _cache_path()
     if cache_path is None:

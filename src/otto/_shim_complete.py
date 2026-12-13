@@ -1207,11 +1207,15 @@ def complete(
 
 
 def locate_cache(environ: dict[str, str]) -> str:
-    """Locate ``<OTTO_HOME or ~/.otto>/<workspace_key>/completion_cache.json`` from *environ*."""
+    """Locate ``<OTTO_HOME or ~/.otto>/<workspace_key>/completion_cache.json`` from *environ*.
+
+    An ``OTTOPATH`` that names no root is the project-free workspace: its key
+    is the empty set's, where the full path stores otto's built-in commands
+    (``otto.config.completion_cache.keeps_entries``). Roots that do not load
+    find no file there and hand over, so the full path reports them.
+    """
     raw = environ.get(OTTOPATH_VAR, "")
     roots = collapse_path_list([kept_path_spelling(p) for p in _PATH_LIST_SEP.split(raw) if p])
-    if not roots:
-        raise Handover("no OTTOPATH roots")
     return os.path.join(home_dir(environ), workspace_key(roots), CACHE_FILENAME)
 
 
@@ -1432,8 +1436,9 @@ def table_view(
     """Answer a tests site from the tables, statting nothing they track.
 
     With *roots* (the projects taking part, :func:`_kept_roots`), only those
-    projects' tables are read; with no table at *roots* the answer is empty
-    and no check is due, since no table could answer.
+    projects' tables are read. With no table to read (none at *roots*, or no
+    project at all) the answer is empty and no check is due, since no table
+    could answer.
 
     Mirrors ``collected_tests.completion_view`` for a warm table.
     Every record offers what pytest last recorded in it, so a file edited,
@@ -1447,7 +1452,7 @@ def table_view(
     """
     payload = data["sections"]["shim"]["payload"]
     tables = _tables(data, payload, now, roots)
-    if roots is not None and not tables:
+    if not tables:
         return TestNames([], [], False)
     names: set[str] = set()
     markers: set[str] = set()

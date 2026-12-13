@@ -93,9 +93,23 @@ def _names_digest(projects: list) -> str:
     return section_digest(section_by_name("names"), projects)
 
 
-def test_read_cache_returns_none_for_empty_projects(tmp_path: Path, monkeypatch) -> None:
-    """Empty-project digests poison the cache if allowed; read must skip them."""
+def _roots_that_load_nothing(tmp_path: Path, monkeypatch) -> None:
+    """Name one root on ``OTTOPATH`` that loads no project: the run has roots, but no project."""
+    root = tmp_path / "not-a-project"
+    root.mkdir(exist_ok=True)
+    monkeypatch.setenv("OTTOPATH", str(root))
+
+
+def test_read_cache_returns_none_for_roots_that_load_no_project(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Empty-project digests poison a workspace's cache if allowed; read must skip them.
+
+    Roots are named, so the file is theirs: an entry for no project there describes
+    something other than the workspace.
+    """
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
+    _roots_that_load_nothing(tmp_path, monkeypatch)
     # Plant a fully valid-shaped sections file computed FOR empty projects.
     cache_file = cc._cache_path()
     assert cache_file is not None
@@ -115,18 +129,33 @@ def test_read_cache_returns_none_for_empty_projects(tmp_path: Path, monkeypatch)
 # ── cache_rebuild_is_worthwhile: skip a collect that write_cache would drop ──
 
 
-def test_cache_rebuild_is_worthwhile_is_false_for_empty_projects(
+def test_cache_rebuild_is_worthwhile_is_false_for_roots_that_load_no_project(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """Empty projects must never start the collect-and-write dance at all.
+    """Roots that load no project must never start the collect-and-write dance at all.
 
-    write_cache refuses an empty-projects fingerprint (it would poison the cache
-    with the shared empty-sha256 key), so a caller that only checked
-    read_cache would collect on EVERY invocation with no projects configured
-    and throw the result away every time.
+    write_cache refuses that empty-projects entry (it would poison the roots'
+    workspace), so a caller that only checked read_cache would collect on EVERY
+    invocation and throw the result away every time.
     """
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
+    _roots_that_load_nothing(tmp_path, monkeypatch)
     assert cc.cache_rebuild_is_worthwhile([]) is False
+
+
+def test_the_project_free_run_keeps_an_entry_in_its_own_home(tmp_path: Path, monkeypatch) -> None:
+    """No root on ``OTTOPATH``: the entry is written, read back and served from the empty
+    set's own home, where no other workspace's entry lives."""
+    from otto.config.home import workspace_home
+
+    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
+    monkeypatch.delenv("OTTOPATH", raising=False)
+    assert cc.cache_rebuild_is_worthwhile([]) is True
+    cc.write_cache([], instructions=[], hosts=[], commands=[{"name": "x", "help": None}])
+    assert cc._cache_path() == workspace_home([]) / cc.CACHE_FILENAME
+    stored = cc.read_cache([])
+    assert stored is not None
+    assert stored["commands"] == [{"name": "x", "help": None}]
 
 
 def test_cache_rebuild_is_worthwhile_is_false_for_an_ephemeral_fingerprint(
@@ -358,9 +387,10 @@ def test_fingerprint_ignores_a_custom_source_with_no_files(tmp_path: Path) -> No
     assert cc._has_unfingerprinted_source([project]) is True
 
 
-def test_write_cache_skips_empty_projects(tmp_path: Path, monkeypatch) -> None:
-    """Writing for empty projects must be a no-op — no file, no poisoned entry."""
+def test_write_cache_skips_roots_that_load_no_project(tmp_path: Path, monkeypatch) -> None:
+    """Writing for roots that load no project must be a no-op — no file, no poisoned entry."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
+    _roots_that_load_nothing(tmp_path, monkeypatch)
     cc.write_cache([], instructions=[{"name": "x", "options": []}], hosts=[])
     assert not cc._cache_path().exists()  # type: ignore[union-attr]
 

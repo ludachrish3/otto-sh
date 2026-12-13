@@ -457,9 +457,15 @@ date; a run never does. The key sets, the digests, the test-names cache and
 when each is rebuilt are described on {doc}`subsystems/completion-cache`.
 
 A cached payload isn't always worth writing, and otto skips it rather than
-paying for it anyway in two cases: no projects were discovered to register
-anything from, or the workspace's host inventory can't report a stable
-freshness fingerprint to validate against later. `otto --version` is a
+paying for it anyway in two cases: the roots on `OTTOPATH` loaded no project
+to register anything from, or the workspace's host inventory can't report a
+stable freshness fingerprint to validate against later. An `OTTOPATH` with no
+root at all is not the first case: that workspace's entry holds otto's own
+commands, keyed on otto's own source files, so a TAB with no project is
+answered by the shim as well. On this checkout's development host (CPython
+3.10, 2026-12-13) that took `otto ru<TAB>` from a median of 270 ms to 30 ms,
+and from about 2,300 stat calls to about 460 (about 930 on the one TAB a
+minute that re-checks otto's files). `otto --version` is a
 third, simpler case — it touches neither the cache nor the corpus, because
 there's nothing in either one worth opening a file for. The cache is a
 lever that pays automatically when it can; it is never a tax charged on
