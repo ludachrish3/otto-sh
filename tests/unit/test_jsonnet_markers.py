@@ -186,3 +186,98 @@ def test_the_canary_python_must_be_a_quoted_minor(value: str, *, accepted: bool)
     else:
         with pytest.raises(ValueError, match=r"quoted MAJOR\.MINOR"):
             cjm.canary_python(nightly)
+
+
+# --------------------------------------------------------------------------
+# --published: what PyPI publishes for a binding-less canary target, markers aside
+# --------------------------------------------------------------------------
+
+
+def _no_usable_wheels(name: str) -> Compiled:
+    """uv's answer, verbatim in shape, for a package with no wheel for the target."""
+    return Compiled(
+        returncode=1,
+        stdout="",
+        stderr=(
+            "error: No solution found when resolving dependencies\n"
+            f"  cause: Because all versions of {name} have no usable wheels and you require "
+            f"{name}, we can conclude that your requirements are unsatisfiable.\n"
+        ),
+    )
+
+
+class _Index:
+    """A fake runner that resolves a one-binding requirements file iff *wheels* names it."""
+
+    def __init__(self, wheels: "set[str]") -> None:
+        self.wheels = wheels
+        self.sources: list[str] = []
+        self.targets: list[str] = []
+
+    def __call__(self, argv: list[str]) -> Compiled:
+        source = Path(argv[2])
+        self.sources.append(source.read_text())
+        self.targets.append(argv[argv.index("--python-platform") + 1])
+        (name,) = source.read_text().split()
+        return _resolved(name) if name in self.wheels else _no_usable_wheels(name)
+
+
+def test_published_resolves_each_binding_alone_markers_aside(tmp_path: Path) -> None:
+    index = _Index({"jsonnet"})
+    assert cjm.published("aarch64-manylinux_2_28", NEXT, tmp_path, run=index) == ("jsonnet",)
+    assert index.sources == ["jsonnet\n", "gojsonnet\n"]
+
+
+def test_the_published_pin_covers_exactly_the_binding_less_canary_architectures() -> None:
+    def arch(target: str) -> str:
+        return target.split("-", 1)[0]
+
+    binding_less = {arch(t) for t, binding in cjm.EXPECTED_315.items() if binding is None}
+    assert {arch(t) for t in cjm.PUBLISHED_315} == binding_less
+
+
+def test_the_published_probe_asks_for_a_current_glibc(tmp_path: Path) -> None:
+    # The C++ jsonnet's Linux wheels are manylinux_2_28: a manylinux2014 (glibc
+    # 2.17) target would never see them, and the watcher would stay green the
+    # day they ship (google/jsonnet#1355).
+    index = _Index(set())
+    cjm.published_drift(NEXT, tmp_path, run=index)
+    assert set(index.targets) == {"aarch64-manylinux_2_28"}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        Compiled(returncode=2, stdout="", stderr="error: unexpected argument '--bogus'"),
+        Compiled(
+            returncode=1,
+            stdout="",
+            stderr="error: Failed to fetch: `https://pypi.org/simple/jsonnet/`",
+        ),
+        _failure("jsonnet"),
+    ],
+    ids=["usage-error", "index-unreachable", "other-resolve-failure"],
+)
+def test_a_probe_that_fails_for_any_other_reason_raises(tmp_path: Path, answer: Compiled) -> None:
+    with pytest.raises(cjm.ResolveFailedError):
+        cjm.published("aarch64-manylinux_2_28", NEXT, tmp_path, run=lambda _argv: answer)
+
+
+def test_published_drift_is_quiet_while_pypi_matches_the_pin(tmp_path: Path) -> None:
+    assert cjm.published_drift(NEXT, tmp_path, run=_Index(set())) == []
+
+
+@pytest.mark.parametrize("binding", ["jsonnet", "gojsonnet"])
+def test_published_drift_names_a_binding_that_starts_publishing(
+    tmp_path: Path, binding: str
+) -> None:
+    (problem,) = cjm.published_drift(NEXT, tmp_path, run=_Index({binding}))
+    assert problem.startswith(
+        f"aarch64-manylinux_2_28 on Python {NEXT}: PyPI now publishes a binary wheel for {binding} "
+    )
+    assert "#1210" in problem
+
+
+def test_main_accepts_only_the_published_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cjm.main(["--published", "extra"]) == 2
+    assert "[--published]" in capsys.readouterr().err

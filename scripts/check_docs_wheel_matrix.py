@@ -32,10 +32,11 @@ the media has crossed. Dev dependencies are deliberately out of scope -- they
 never enter the wheel bundle.
 
 Usage: python scripts/check_docs_wheel_matrix.py [uv.lock pyproject.toml DOCS...]
-       python scripts/check_docs_wheel_matrix.py --minor 3.15 [uv.lock]
+       python scripts/check_docs_wheel_matrix.py --minor 3.15 [--arch aarch64] [uv.lock]
 
 ``--minor`` asks claim 4 alone of a Python otto does NOT declare yet: does
-every binary runtime dependency in the lock have an installable wheel for it?
+every binary runtime dependency in the lock have an installable wheel for it
+on Linux ``--arch`` (the documented x86_64 target by default)?
 It is the next-Python canary's readiness rung (``.github/workflows/nightly.yml``),
 so the day the last wheel lands is noticed by the same ratchet that watched
 the rest of the climb.
@@ -269,19 +270,24 @@ def binary_closure(lock: dict) -> dict[str, list[dict]]:
     }
 
 
-def closure_wheel_gaps(lock: dict, minors: list[tuple[int, int]]) -> list[str]:
+def closure_wheel_gaps(
+    lock: dict, minors: list[tuple[int, int]], arch: str = TARGET_ARCH
+) -> list[str]:
     """Claim 4: each binary runtime dependency with no installable wheel for a minor.
 
     A minor counts for a package only where the markers select the package on
-    the documented target under that minor (:func:`runtime_closure` with that
-    minor's :func:`target_environment`).
+    Linux *arch* under that minor (:func:`runtime_closure` with that minor's
+    :func:`target_environment`). *arch* is the documented target by default;
+    the next-Python canary passes the architecture its leg runs on.
     """
-    selected = {minor: runtime_closure(lock, target_environment(minor)).keys() for minor in minors}
+    selected = {
+        minor: runtime_closure(lock, target_environment(minor, arch)).keys() for minor in minors
+    }
     return [
         gap
         for name, wheels in sorted(binary_closure(lock).items())
         for gap in wheel_gaps(
-            name, wheels, [minor for minor in minors if name in selected[minor]], TARGET_ARCH
+            name, wheels, [minor for minor in minors if name in selected[minor]], arch
         )
     ]
 
@@ -340,8 +346,18 @@ def main(argv: list[str]) -> int:
     root = Path(__file__).resolve().parent.parent
     if argv[:1] == ["--minor"]:
         minor = parse_minor(argv[1] if len(argv) > 1 else "")
-        lock_path = Path(argv[2]) if len(argv) > 2 else root / "uv.lock"  # noqa: PLR2004
-        gaps = closure_wheel_gaps(tomli.loads(lock_path.read_text()), [minor])
+        rest = argv[2:]
+        arch = TARGET_ARCH
+        if rest[:1] == ["--arch"]:
+            if len(rest) < 2:  # noqa: PLR2004
+                msg = "--arch wants a machine name (e.g. aarch64)"
+                raise SystemExit(msg)
+            arch, rest = rest[1], rest[2:]
+        if len(rest) > 1:
+            msg = f"--minor takes [--arch ARCH] [uv.lock], in that order; got {' '.join(rest)!r}"
+            raise SystemExit(msg)
+        lock_path = Path(rest[0]) if rest else root / "uv.lock"
+        gaps = closure_wheel_gaps(tomli.loads(lock_path.read_text()), [minor], arch)
         for gap in gaps:
             print(gap)
         return 1 if gaps else 0
