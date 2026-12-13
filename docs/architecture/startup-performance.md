@@ -289,6 +289,63 @@ otherwise open a file in every installed package; `PYDANTIC_DISABLE_PLUGINS`
 under [Environment variables](../cli/environment-variables.md) says how
 to turn it back on.
 
+## Full collections skip what startup built
+
+When a command is dispatched, its process already holds every module the CLI
+imported and everything bootstrap composed: about 65,000 objects the garbage
+collector tracks, for a small project on Python 3.10. Almost none of them
+becomes garbage while the command runs, yet a full collection walks them
+all, and a command makes several. pytest alone makes two as a session ends, so that what a test left
+behind is finalized inside the session.
+
+So `entry()` sets that heap aside. Just before it dispatches the command it
+calls `gc.freeze()`, which moves every tracked object where no collection
+looks; reference counting still frees a frozen object whose last reference
+goes. An `atexit` handler registered at the same moment calls
+`gc.unfreeze()`, however the command ends: a return, a `SystemExit`, an
+uncaught error or Ctrl-C. One function does both,
+`_set_startup_heap_aside` in `otto/cli/main.py`.
+
+On a hostless `otto test` of one test (Python 3.10, runtime dependencies
+only, a run of about 950 ms), the full collections take about 35 ms where
+they took about 110 ms. The interpreter's exit takes 15 ms to 30 ms longer
+on that run, because it is now the first to walk the startup heap since the
+freeze. A
+command that makes no full collection of its own, such as `otto --help`,
+takes as long as before.
+
+Three decisions keep the change from being observable:
+
+- **The freeze ends at exit.** The interpreter's exit is the larger cost,
+  about 145 ms of the same run, and a heap left frozen would cut it to about
+  25 ms. It would also change what programs do. The interpreter finalizes
+  the objects still alive at exit by collecting them, and a frozen object is
+  never collected: a file that a module holds open and never closes loses
+  its buffered data, and no `__del__` method or weak-reference callback of
+  such an object runs. That is so on Python 3.10, 3.12 and 3.14, and for a
+  freeze made at any earlier moment too, since a project's objects end up
+  referenced from otto's own. `os._exit` loses the same data and skips
+  every other `atexit` handler as well.
+- **Only the console script does it.** `otto._shim.main` passes
+  `owns_process=True` to `entry()`. A program that calls `entry()` itself,
+  or uses otto as a library, keeps its collector as it was.
+- **No collector setting changes.** A higher generation-0 threshold, and
+  collection switched off until dispatch, were both measured: neither gave
+  a gain that could be told from noise. So the thresholds and the enabled
+  state are never touched, and a long-running command (`otto monitor`, a
+  long `otto test`) collects on the schedule it always did.
+
+A frozen object that becomes part of an unreachable cycle while the command
+runs is collected at exit, not during the run. A process forked after the
+freeze inherits it, which is what `gc.freeze()` was made for: the child's
+collections leave the shared pages alone.
+
+`tests/unit/cli/test_startup_heap.py` runs the console script against a
+generated project and holds each of these: the heap is frozen while a
+command runs and given back however it ends, an unclosed file keeps its
+data, a process that only calls `entry()` freezes nothing, and one function
+in `src/otto` changes the collector.
+
 ## What holds these numbers in place
 
 The import budget, `scripts/import_budget.py`, measures **file operations,

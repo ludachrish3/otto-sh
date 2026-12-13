@@ -1571,7 +1571,38 @@ def _builtin_marker_names() -> list[str]:
     return sorted(OTTO_MARKERS)
 
 
-def entry(cache_stale: bool = False) -> None:
+def _set_startup_heap_aside() -> None:
+    """Keep what startup built out of the command's full collections; give it back at exit.
+
+    A full collection walks every object the collector tracks, and by the
+    time a command is dispatched that is everything startup built: the
+    imported modules, the composed projects, the command tree. Almost none of
+    it becomes garbage while the command runs, so each full collection a command
+    makes (pytest makes two as a session ends) walks it for nothing.
+    ``gc.freeze`` moves those objects where no collection looks; reference
+    counting still frees one whose last reference goes.
+
+    ``gc.unfreeze`` at exit is what keeps this unobservable. The interpreter
+    finalizes objects that are still alive at exit by collecting them, and
+    an object left frozen is never collected: an unclosed file a module still
+    holds would lose its buffered data, and no ``__del__`` or weak-reference
+    callback of such an object would run. So the freeze never outlives the
+    command, although keeping it would end the process sooner. An ``atexit``
+    handler, registered here and nowhere else, so it runs however the command
+    ends: a return, a ``SystemExit``, an uncaught error, Ctrl-C.
+
+    A frozen object that becomes part of an unreachable cycle during the
+    command is collected at exit instead of during it. No collector setting
+    is read or changed (enabled state, thresholds).
+    """
+    import atexit
+    import gc
+
+    gc.freeze()
+    atexit.register(gc.unfreeze)
+
+
+def entry(cache_stale: bool = False, *, owns_process: bool = False) -> None:
     """Console-script entry: composition root, then the Typer app.
 
     Completion invocations and the ROOT HELP SCREEN take the cache fast path
@@ -1599,6 +1630,13 @@ def entry(cache_stale: bool = False) -> None:
     because the cache itself is stale. The names fast path is then skipped,
     so this invocation bootstraps and rebuilds, and the next TAB is answered
     by the shim again.
+
+    *owns_process* is set by the console script alone (``otto._shim.main``):
+    the process exists to run this one command. Only then is the heap startup
+    built set aside for the command's run
+    (``_set_startup_heap_aside``). A caller that drives ``entry()``
+    inside its own process (a test, an embedding) leaves it false, and its
+    collector is never touched.
     """
     import contextlib
 
@@ -1778,6 +1816,8 @@ def entry(cache_stale: bool = False) -> None:
         from .invoke import print_error, record_entered_argv, render_instrumentation_refusal
 
         record_entered_argv(sys.argv)
+        if owns_process:
+            _set_startup_heap_aside()
         try:
             with contextlib.redirect_stdout(shell) if shell else contextlib.nullcontext():
                 app()

@@ -1,0 +1,252 @@
+"""The console script keeps the startup heap out of a command's full collections (#2006).
+
+Every test here runs ``otto`` in a subprocess against a generated project. The
+subject is the garbage collector's state in a process the command owns, and
+this worker's collector must stay as it is. The child registers its report as
+the first ``atexit`` handler, so the report runs after every handler otto
+registers and sees the collector as the interpreter's finalization will.
+"""
+
+import ast
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests._fixtures.generated_project import generate_project
+from tests._fixtures.paths import CHECKOUT_ROOT
+from tests._fixtures.warm_tab import TYPER_ENTRY, cli_env
+
+_CHILD = """
+import atexit, gc, json, os, sys
+
+full = []
+
+
+def watch(phase, info):
+    if phase == "start" and info["generation"] == 2:
+        full.append(gc.get_freeze_count())
+
+
+gc.callbacks.append(watch)
+settings = (gc.isenabled(), gc.get_threshold())
+
+
+def report():
+    with open(os.environ["HEAP_REPORT"], "w") as out:
+        json.dump(
+            {
+                "full": full,
+                "frozen_at_exit": gc.get_freeze_count(),
+                "settings_kept": settings == (gc.isenabled(), gc.get_threshold()),
+            },
+            out,
+        )
+
+
+atexit.register(report)  # the first handler registered is the last to run
+sys.argv = ["otto", *sys.argv[1:]]
+"""
+
+_CONSOLE_SCRIPT = _CHILD + "from otto._shim import main\nmain()\n"
+"""The console script, with the report registered ahead of it."""
+
+_EMBEDDED = _CHILD + TYPER_ENTRY.split("; ", 2)[2] + "\n"
+"""``otto.cli.main.entry()`` called by a process that is not the console script."""
+
+_INIT = '''
+"""Init module of the generated project: a command that reports the collector's state."""
+
+import gc
+import json
+import os
+
+import otto
+from otto.errors import OttoError
+
+# A file a module holds open and never closes. The interpreter flushes it when
+# it finalizes the module at exit, by collecting it.
+LOG = open(os.environ["HEAP_LOG"], "w")
+
+
+@otto.cli_command(name="heap", help="Report the collector's state, then end.", lab_free=True)
+def heap() -> None:
+    """Report the collector's state, then end as HEAP_ENDING says."""
+    LOG.write("buffered, never flushed by the command")
+    with open(os.environ["HEAP_COMMAND"], "w") as out:
+        json.dump({"frozen": gc.get_freeze_count()}, out)
+    ending = os.environ["HEAP_ENDING"]
+    if ending == "exit":
+        raise SystemExit(3)
+    if ending == "otto-error":
+        raise OttoError("refused on purpose")
+    if ending == "crash":
+        raise RuntimeError("crashed on purpose")
+    if ending == "interrupt":
+        raise KeyboardInterrupt
+'''
+
+STARTUP_HEAP_FLOOR = 20_000
+"""Fewer tracked objects than otto's startup builds, on every Python.
+
+Over 50,000 tracked objects exist when a command is dispatched, so a frozen
+count above this floor means the startup heap was set aside. A count below
+it means it was not: zero, or the few hundred immortal objects Python 3.12
+keeps frozen for itself.
+"""
+
+FULL_COLLECTIONS_CEILING = 10
+"""The full collections one hostless ``otto test`` of one test may make.
+
+A guard against a collection loop, and no golden. The run makes 5 on Python
+3.10, 3 on 3.12 and 2 on 3.14 with bytecode cached, the last two of them
+pytest's own as its session ends, and up to 8 while it compiles its imports.
+The count barely moves when the startup heap is set aside (5, 4 and 2
+before): what falls is what each collection walks, which
+:data:`STARTUP_HEAP_FLOOR` pins.
+"""
+
+
+def _run(child: str, env: "dict[str, str]", tmp_path: Path, *argv: str) -> "dict[str, object]":
+    """Run ``otto <argv>`` as *child* does; return its report and its command's, when one ran."""
+    report = tmp_path / "report.json"
+    command = tmp_path / "command.json"
+    env = {
+        **env,
+        "HEAP_REPORT": str(report),
+        "HEAP_COMMAND": str(command),
+        "HEAP_LOG": str(tmp_path / "held-open.log"),
+        "OTTO_XDIR": str(tmp_path / "xdir"),
+    }
+    done = subprocess.run(
+        [sys.executable, "-c", child, *argv], env=env, capture_output=True, text=True, check=False
+    )
+    assert report.exists(), f"the child ended without running atexit handlers:\n{done.stderr}"
+    result = json.loads(report.read_text())
+    result["returncode"] = done.returncode
+    result["output"] = done.stdout + done.stderr
+    if command.exists():
+        result["command"] = json.loads(command.read_text())
+    return result
+
+
+@pytest.fixture
+def heap_project(tmp_path):
+    """A generated project whose init module registers the ``heap`` command; its environment."""
+    project = generate_project(tmp_path, files=2, dirs=1)
+    (project / "pylib" / "genproject_instructions.py").write_text(_INIT)
+    return cli_env(project, tmp_path / "home")
+
+
+_ENDINGS = {
+    "return": 0,
+    "exit": 3,
+    "otto-error": 1,
+    "crash": 1,
+    # Python's own status for an uncaught KeyboardInterrupt (128 + SIGINT).
+    "interrupt": 130,
+}
+
+
+@pytest.mark.parametrize("ending", list(_ENDINGS))
+def test_the_startup_heap_is_set_aside_for_the_command_and_given_back_at_exit(
+    heap_project, tmp_path, ending
+):
+    """However the command ends, it ran with the startup heap frozen, and exit finds none frozen.
+
+    The second half is what keeps the first unobservable: an object still
+    frozen when the interpreter finalizes is never collected, so the file the
+    init module holds open would lose what the command wrote to it.
+    """
+    result = _run(_CONSOLE_SCRIPT, {**heap_project, "HEAP_ENDING": ending}, tmp_path, "heap")
+
+    assert result["returncode"] == _ENDINGS[ending], result["output"]
+    assert result["command"]["frozen"] > STARTUP_HEAP_FLOOR
+    assert result["frozen_at_exit"] < STARTUP_HEAP_FLOOR
+    assert result["settings_kept"], "the collector's enabled state or thresholds were changed"
+    held_open = (tmp_path / "held-open.log").read_text()
+    assert held_open == "buffered, never flushed by the command"
+
+
+def test_a_process_that_only_calls_entry_keeps_its_collector(heap_project, tmp_path):
+    """``entry()`` driven by another program's process freezes nothing.
+
+    Only the console script says the process is otto's to tune
+    (``owns_process``); an embedding's heap, and its collector, are its own.
+    """
+    result = _run(_EMBEDDED, {**heap_project, "HEAP_ENDING": "return"}, tmp_path, "heap")
+
+    assert result["returncode"] == 0, result["output"]
+    assert result["command"]["frozen"] < STARTUP_HEAP_FLOOR
+    assert result["frozen_at_exit"] < STARTUP_HEAP_FLOOR
+    assert result["settings_kept"]
+
+
+def test_a_test_runs_full_collections_skip_the_startup_heap(tmp_path):
+    """The full collections of a hostless ``otto test`` stay within budget and skip startup's heap.
+
+    pytest collects fully twice as a session ends, so that a test's garbage
+    is finalized inside the session. Those two walk what the session built,
+    never what otto built before it dispatched the command. Each entry of the
+    child's ``full`` is the frozen count one full collection started with.
+    """
+    project = generate_project(tmp_path, files=2, dirs=1, realistic=True)
+    env = {**cli_env(project, tmp_path / "home"), "OTTO_LAB": "unix"}
+
+    result = _run(_CONSOLE_SCRIPT, env, tmp_path, "test", "TestTop0")
+
+    assert result["returncode"] == 0, result["output"]
+    full = result["full"]
+    assert len(full) <= FULL_COLLECTIONS_CEILING, full
+    # The session's own two, which every Python makes: both skip the startup heap.
+    assert len(full) >= 2, full
+    assert min(full[-2:]) > STARTUP_HEAP_FLOOR, full
+    assert result["frozen_at_exit"] < STARTUP_HEAP_FLOOR
+
+
+_COLLECTOR_SETTERS = {"freeze", "unfreeze", "disable", "enable", "set_threshold", "set_debug"}
+"""The ``gc`` functions that change the collector for the whole process."""
+
+
+def _collector_changes(path: Path) -> "list[tuple[str, str]]":
+    """Each (enclosing function, ``gc`` attribute) in *path* that changes the collector."""
+    found: list[tuple[str, str]] = []
+
+    def visit(node: ast.AST, scope: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            scope = node.name
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr in _COLLECTOR_SETTERS
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "gc"
+        ):
+            found.append((scope, node.attr))
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope)
+
+    visit(ast.parse(path.read_text(encoding="utf-8")), "<module>")
+    return found
+
+
+def test_only_the_console_scripts_one_function_changes_the_collector():
+    """Library code never changes the host process's collector: one function does, for the CLI.
+
+    A second site would be a second answer to when the heap is frozen and
+    when it is given back, and one that an embedding could reach.
+    """
+    src = CHECKOUT_ROOT / "src" / "otto"
+    changes = {
+        str(path.relative_to(src)): found
+        for path in sorted(src.rglob("*.py"))
+        if "gc." in path.read_text(encoding="utf-8") and (found := _collector_changes(path))
+    }
+
+    assert changes == {
+        "cli/main.py": [
+            ("_set_startup_heap_aside", "freeze"),
+            ("_set_startup_heap_aside", "unfreeze"),
+        ]
+    }
