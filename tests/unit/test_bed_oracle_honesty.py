@@ -349,7 +349,12 @@ def _lane_sources():
     return [(path, ast.parse(path.read_text())) for path in files]
 
 
-def _all_test_sources():
+def _all_test_sources(trees: "tuple[str, ...] | None" = None):
+    """Every test source, parsed; with *trees*, only those under these top-level trees.
+
+    The whole tree is listed either way, so the anti-vacuity count below is
+    the same check for both; only the files asked for are parsed.
+    """
     self_path = Path(__file__).resolve()
     files = [
         path
@@ -359,6 +364,8 @@ def _all_test_sources():
     ]
     # Anti-vacuity: a moved tree must fail here, not scan nothing.
     assert len(files) > 100, f"tests tree scan found only {len(files)} files — wrong root?"
+    if trees is not None:
+        files = [path for path in files if path.relative_to(TESTS_ROOT).parts[0] in trees]
     return [(path, _parsed_or_fail(path)) for path in files]
 
 
@@ -427,9 +434,13 @@ _KILL_RE = re.compile(r"p(?:kill|grep)\s+-[a-zA-Z]*f\s+['\"]?")
 _INTERP = "\x00"
 
 
-def _docstring_nodes(tree) -> set:
-    """ids of Constant nodes that are docstrings (they may *mention* pkill)."""
-    skip = set()
+def _pattern_kill_offenders(tree) -> list:
+    offenders = []
+    # One walk of the tree, in walk order: the string nodes to judge, and the
+    # ids of the two kinds of constant that are not judged on their own.
+    skip = set()  # docstrings: they may *mention* pkill
+    inside_joined = set()  # an f-string's literal parts: judged with the f-string
+    strings = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             body = getattr(node, "body", [])
@@ -440,20 +451,13 @@ def _docstring_nodes(tree) -> set:
                 and isinstance(body[0].value.value, str)
             ):
                 skip.add(id(body[0].value))
-    return skip
-
-
-def _pattern_kill_offenders(tree) -> list:
-    offenders = []
-    skip = _docstring_nodes(tree)
-    inside_joined = {
-        id(part)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.JoinedStr)
-        for part in node.values
-    }
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        elif isinstance(node, ast.JoinedStr):
+            inside_joined.update(id(part) for part in node.values)
+            strings.append(node)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            strings.append(node)
+    for node in strings:
+        if isinstance(node, ast.Constant):
             if id(node) in skip or id(node) in inside_joined:
                 continue
             segments = [(node.value, None)]
@@ -653,11 +657,7 @@ def test_lab_wide_cleanup_scan_positive_control():
 
 
 def test_bed_tests_never_run_a_lab_wide_cleanup():
-    sources = [
-        (path, tree)
-        for path, tree in _all_test_sources()
-        if path.relative_to(TESTS_ROOT).parts[0] in _BED_TREES
-    ]
+    sources = _all_test_sources(tuple(_BED_TREES))
     offenders = [
         f"{path.relative_to(TESTS_ROOT)}:{line}"
         for path, tree in sources

@@ -3266,6 +3266,15 @@ checks scan for facades once during collection, and the host record resolves
 user roles once per batch of recipes. Each new batch reads its own scenario.
 Keep `--dist loadgroup` so tests sharing an `xdist_group` stay on one worker.
 
+About fifty guard modules parse every tracked test source, and a guard that
+walks a tree again for each thing it looks for pays for the tree several
+times. Walk it once and collect what you need, and parse only the files a
+check reads. Do not try to keep the parsed trees: loading a pickled tree
+takes as long as parsing the source (measured on 400 modules: 1.82 s each
+way), and a tree per source in memory is over a gigabyte. `scripts/gate_scope.py`
+keeps what it derives from a tree (a module's marks) per parsed text, for
+the same reason.
+
 For a local debugging loop, `uv run pytest -n0 --no-cov --lf tests/unit`
 selects the last failures (all selected tests if there are no recorded
 failures). Use `--ff` to run those failures first and then the rest, or

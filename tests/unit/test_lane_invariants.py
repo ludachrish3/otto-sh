@@ -2719,6 +2719,16 @@ def test_live_recipes_follow_the_supplied_makefile() -> None:
     assert makefile_live_recipe(text.replace("first", "changed"), "one") == ["\tchanged", "\tlast"]
 
 
+def test_live_recipes_are_the_callers_own_however_often_one_text_is_read() -> None:
+    """The reader keeps one reading per text; what a caller does to its copy stays there."""
+    text = "one:\n\tfirst\n"
+    makefile_live_recipes(text)["one"].append("\tadded")
+    makefile_live_recipes(text)["two"] = []
+    makefile_live_recipe(text, "one").clear()
+    assert makefile_live_recipes(text) == {"one": ["\tfirst"]}
+    assert makefile_live_recipe(text, "one") == ["\tfirst"]
+
+
 def _logical_steps(target: str) -> "list[str]":
     """The live recipe of *target* as the shell sees it: continuation lines joined."""
     steps: "list[str]" = []

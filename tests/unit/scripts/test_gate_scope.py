@@ -175,6 +175,34 @@ def test_structural_when_a_test_goes_or_a_mark_changes():
         "an unparsable new module is judged conservatively"
     )
     assert gs.is_structural(base, "def test_(:\n"), "an unparsable head is judged conservatively"
+    assert not gs.is_structural(base, base), "one text on both sides changes nothing"
+    assert gs.is_structural("def test_(:\n", "def test_(:\n"), (
+        "one unparsable text on both sides is still judged conservatively"
+    )
+
+
+def test_the_marks_of_one_tree_are_read_once_and_every_view_agrees():
+    """The views share one reading of a tree; a second text gets a reading of its own."""
+    marked = "import pytest\n\n@pytest.mark.kmodcov\ndef test_a(): pass\n"
+    plain = "def test_a(): pass\n"
+    for _ in range(2):
+        assert gs.marker_names(marked) == {"test_a": {"kmodcov"}}
+        assert gs.marker_signature(marked) == {"test_a": ["pytest.mark.kmodcov"]}
+        assert gs.marker_names(plain) == {}
+        assert gs.carries_family_mark(marked) is False
+    # A caller's own copy of a view is not the kept reading.
+    gs.marker_names(marked)["test_a"].add("changed")
+    gs.marker_signature(marked)["test_a"].append("changed")
+    assert gs.marker_names(marked) == {"test_a": {"kmodcov"}}
+
+
+def test_the_quick_roots_follow_the_paths_they_are_given():
+    """The test modules of a tree are kept per path set, so another set is read afresh."""
+    one = {"tests/unit/host/test_a.py", "tests/unit/host/helper.py"}
+    two = {"tests/unit/host/test_b.py"}
+    for _ in range(2):
+        assert gs._test_modules(frozenset(one)) == ("tests/unit/host/test_a.py",)
+        assert gs._test_modules(frozenset(two)) == ("tests/unit/host/test_b.py",)
 
 
 def test_a_changed_marker_argument_is_structural():
