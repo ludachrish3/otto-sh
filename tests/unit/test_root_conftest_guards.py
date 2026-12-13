@@ -41,7 +41,7 @@ pytest_plugins = ["pytester"]
 # `-p no:randomly`: each probe module is a sequence of leakers, each followed
 # by its checker. `-rE` ends the report with the summary the section parser
 # stops at.
-PROBE_ARGS = [*INNER_ARGS, "-p", "no:randomly", "-rE"]
+PROBE_ARGS = [*INNER_ARGS, "-p", "no:randomly", "-p", "asyncio", "-p", "xdist", "-rE"]
 
 PROBE_CONTEXT = """\
 from otto import invocation
@@ -388,6 +388,9 @@ async def test_leaks(registers_at_session_end, never_released):
 @pytest.fixture
 def inner(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> pytest.Pytester:
     """A pytester rootdir carrying the root conftest and none of the outer run's settings."""
+    # The probes need asyncio and xdist, including inside a worker. Loading
+    # unrelated installed plugins in every fresh process can change the probes.
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
     return root_conftest_session(pytester, monkeypatch)
 
 
