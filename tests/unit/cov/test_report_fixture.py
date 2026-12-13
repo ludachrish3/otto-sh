@@ -94,6 +94,7 @@ def test_ring_c_branches_agree_with_its_lines(tmp_path):
         "total": 4,
         "hit": 4,
         "per_tier": {"system": 2, "unit": 2, "manual": 0, "bench": 0},
+        "tier_sets": {"0": 2, "1": 2},
     }
 
 
@@ -237,6 +238,7 @@ def test_line_pct_counts_pin_utils_c_below_main_c(tmp_path):
         "per_tier": {"system": 6, "unit": 4, "manual": 0, "bench": 2},
         "asserted_per_tier": {"system": 0, "unit": 0, "manual": 0, "bench": 1},
         "asserted_only": 1,
+        "tier_sets": {"0": 3, "0+1": 3, "1": 1, "3": 1, "3*": 1},
     }
     assert utils_node["stats"]["lines"] == {
         "total": 2,
@@ -244,6 +246,7 @@ def test_line_pct_counts_pin_utils_c_below_main_c(tmp_path):
         "per_tier": {"system": 0, "unit": 1, "manual": 0, "bench": 0},
         "asserted_per_tier": {"system": 0, "unit": 0, "manual": 0, "bench": 0},
         "asserted_only": 0,
+        "tier_sets": {"1": 1},
     }
 
 

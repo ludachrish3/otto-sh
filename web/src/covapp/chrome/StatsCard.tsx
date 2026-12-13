@@ -5,7 +5,14 @@
 // literal CSS.
 import { cx } from "@/utils/cx";
 
-import { fmtPct, PCT_TEXT, pct, pctClass } from "../stats";
+import {
+  EXCLUDED_TIER_CLASS,
+  EXCLUDED_TIER_TITLE,
+  fmtPct,
+  PCT_TEXT,
+  pct,
+  pctClass,
+} from "../stats";
 import type { Thresholds } from "../types";
 
 export interface TierStatRow {
@@ -38,6 +45,10 @@ export interface TierStatRow {
    * counts aren't rolled up onto tree nodes) — rendered as a muted
    * "no data", never a bogus 0%. */
   decision: [number, number] | null;
+  /** The tier pin leaves this tier out: the row keeps its real figures,
+   * dimmed under `EXCLUDED_TIER_TITLE`. Absent (or `false`) on every row
+   * that is not an unselected tier's. */
+  excluded?: boolean;
 }
 
 export interface StatsCardProps {
@@ -128,8 +139,10 @@ export function StatsCard({
               <tr
                 key={row.key}
                 data-testid={`stats-row-${row.key}`}
+                title={row.excluded ? EXCLUDED_TIER_TITLE : undefined}
                 className={cx(
                   isAll && "border-t border-secondary bg-secondary font-semibold text-primary",
+                  row.excluded && EXCLUDED_TIER_CLASS,
                 )}
               >
                 <td className="py-1.5 pr-4 font-medium text-secondary">

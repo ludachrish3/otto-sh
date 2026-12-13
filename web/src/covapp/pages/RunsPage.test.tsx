@@ -113,6 +113,8 @@ const TREE = ctxTree(
     "lib/parse.c": { "unit harvest": 176 },
   },
   1836,
+  // Each label's lines were hit by its own tier: system 0, unit 1, manual 2.
+  { "nightly-full": 0, "unit harvest": 1, "field bring-up": 2 },
 );
 
 function buildIndex(overrides: Partial<IndexPayload> = {}): IndexPayload {
@@ -236,7 +238,7 @@ describe("RunsPage", () => {
     expect(screen.queryByTestId("run-row-nightly-full")).toBeNull();
   });
 
-  it("tier chips narrow the visible rows; 'All tiers' restores them", () => {
+  it("tier chips narrow the visible rows; 'Any tier' restores them", () => {
     const index = buildIndex();
     renderPage(index);
 
@@ -645,6 +647,107 @@ describe("RunsPage", () => {
   });
 });
 
+describe("RunsPage: tier pin", () => {
+  function pinned(query: string) {
+    const index = buildIndex();
+    window.__OTTO_COV__ = index;
+    window.location.hash = `#/coverage/runs?${query}`;
+    renderPage(index);
+    return index;
+  }
+
+  it("the chip row reads 'Captured in:' with a first chip 'Any tier'", () => {
+    renderPage(buildIndex());
+    expect(screen.getByText("Captured in:")).toBeTruthy();
+    expect(screen.getByTestId("tier-chip-all").textContent).toBe("Any tier");
+  });
+
+  it("under tiers=unit a system context reads 0 lines, keeps its status, dims its member run", () => {
+    pinned("tiers=unit");
+    const row = screen.getByTestId("run-row-nightly-full");
+    expect(row.textContent).toContain("0 / 1836");
+    expect(row.textContent).toContain("OK");
+    fireEvent.click(row);
+    const member = screen.getByTestId("host-lines-0");
+    expect(member.title).toBe("excluded by tier pin: not counted in Line %");
+    expect(member.className).toContain("opacity-50");
+    expect(member.textContent).toContain("875");
+    const btn = screen.getByTestId("focus-context-btn") as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe("No selected tier hit this context");
+    expect(btn.getAttribute("aria-description")).toBe("No selected tier hit this context");
+  });
+
+  it("a context the pin keeps is not dimmed and can be focused", () => {
+    pinned("tiers=unit");
+    fireEvent.click(screen.getByTestId("run-row-unit harvest"));
+    expect(screen.getByTestId("host-lines-0").title).toBe("");
+    expect((screen.getByTestId("focus-context-btn") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId("run-row-unit harvest").textContent).toContain("176 / 1836");
+  });
+
+  it("a context with a kept and a left-out member run dims only the left-out row", () => {
+    const index = makeIndex({
+      tier_order: ["system", "unit"],
+      tier_labels: { system: "System", unit: "Unit" },
+      runs: [
+        makeRun({ id: 1, tier: "system", label: "h1/app", host: "h1" }),
+        makeRun({ id: 2, tier: "unit", label: "h1/app", host: "h1" }),
+      ],
+      run_contrib: {
+        "1": { lines: 5, revoked: 0, files: [] },
+        "2": { lines: 7, revoked: 0, files: [] },
+      },
+      tree: ctxTree({ "src/a.c": { "h1/app": 7 } }, 10, { "h1/app": 1 }),
+    });
+    window.__OTTO_COV__ = index;
+    window.location.hash = "#/coverage/runs?tiers=unit";
+    renderPage(index);
+    fireEvent.click(screen.getByTestId("run-row-h1/app"));
+    expect(screen.getByTestId("host-lines-0").className).toContain("opacity-50");
+    expect(screen.getByTestId("host-lines-1").className).not.toContain("opacity-50");
+    expect((screen.getByTestId("focus-context-btn") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("the Captured-in chips and the pin both apply", () => {
+    pinned("tiers=unit&tiers=manual");
+    fireEvent.click(screen.getByTestId("tier-chip-manual"));
+    expect(screen.queryByTestId("run-row-unit harvest")).toBeNull();
+    expect(screen.getByTestId("run-row-field bring-up").textContent).toContain("44 / 1836");
+    expect(screen.queryByTestId("run-row-nightly-full")).toBeNull();
+  });
+
+  it("a product chip the selection empties is disabled, as its ⋮ menu row is", () => {
+    // nightly-full (system) is the only `app` capture; every other run is `agent`.
+    const index = buildIndex({
+      products: ["agent", "app"],
+      runs: RUNS.map((run) => ({ ...run, product: run.tier === "system" ? "app" : "agent" })),
+    });
+    window.__OTTO_COV__ = index;
+    window.location.hash = "#/coverage/runs?tiers=unit";
+    renderPage(index);
+    const app = screen.getByTestId("product-chip-app") as HTMLButtonElement;
+    expect(app.disabled).toBe(true);
+    expect(app.title).toBe("No selected tier hit this product");
+    expect(app.getAttribute("aria-description")).toBe("No selected tier hit this product");
+    fireEvent.click(app);
+    expect(window.location.hash).not.toContain("product=");
+    const agent = screen.getByTestId("product-chip-agent") as HTMLButtonElement;
+    expect(agent.disabled).toBe(false);
+    expect(agent.getAttribute("title")).toBeNull();
+    expect((screen.getByTestId("product-chip-all") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("a pinned context the selection empties stays pinned and its card reads 0", () => {
+    const index = buildIndex();
+    window.__OTTO_COV__ = index;
+    window.location.hash = "#/coverage/runs?ctx=nightly-full&tiers=unit";
+    renderPage(index);
+    expect(screen.getByTestId("stats-card").textContent).toContain("focused: nightly-full");
+    expect(screen.getByTestId("stats-row-ctx").textContent).toContain("0/");
+  });
+});
+
 // Task 11 fix round (review I1): the "Coverage — whole project" card is the
 // SAME root rollup DirectoryPage's `segments: []` card reads (both from
 // `index.tree.stats`) — it must narrow/suffix under `hideAsserted` exactly
@@ -658,17 +761,20 @@ describe("RunsPage: hideAsserted (Task 11 fix round)", () => {
         files: [],
         stats: {
           lines: {
+            tier_sets: { "0*": 3, "0": 3, "1": 2 },
             total: 10,
             hit: 8,
             per_tier: { system: 6, unit: 2, manual: 0 },
             asserted_per_tier: { system: 3 },
             asserted_only: 3,
           },
-          branches: { total: 0, hit: 0, per_tier: {} },
+          branches: { tier_sets: {}, total: 0, hit: 0, per_tier: {} },
           flags: { stale: 0, aging: 0, excluded: 0 },
           ctx_lines: {},
           product_lines: {},
-          ctx_product_lines: {},
+          ctx_product_tier_sets: {},
+          ctx_tier_sets: {},
+          product_tier_sets: {},
         },
       },
     });

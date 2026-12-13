@@ -11,6 +11,7 @@ import { type CodeLine, CodeView, type GutterCol } from "@/ui/CodeView";
 import { cx } from "@/utils/cx";
 
 import { AppShell } from "../chrome/AppShell";
+import { HitCell } from "../chrome/HitCell";
 import { TintDot, tintStyle } from "../chrome/TintedPill";
 import { type FocusScope, resolveScope } from "../contexts";
 import { loadFileChunk, StampMismatchError } from "../data";
@@ -21,14 +22,27 @@ import {
   focusedFileRow,
   keyColumnLabel,
   lineHasMemberHit,
-  withHideAssertedSuffix,
+  scopeLine,
 } from "../format";
 import { hashQueryOf, useHash } from "../hashState";
 import { highlightLines, langForPath } from "../highlight";
 import { clearMatches, paintMatches } from "../matchHighlight";
 import { compileQuery, matchesInLines, statesFromChunk } from "../search";
 import { type EffectiveColumns, useSourceColumns } from "../sourceColumns";
+import { EXCLUDED_BRANCH_TITLE } from "../stats";
 import { ticketFileRow } from "../tickets";
+import {
+  branchTaken,
+  coveringTier,
+  EVERY_TIER,
+  isTierSelected,
+  lineAssertedIn,
+  lineParts,
+  type TierSelection,
+  tierCounts,
+  tierLabel,
+  tierLabels,
+} from "../tiers";
 import type { BranchJson, FileChunk, FileNode, IndexPayload, LineJson } from "../types";
 import { CARD_HEADER_BUTTON_CLASS, ColumnsMenu } from "./ColumnsMenu";
 import { GuardScreen } from "./GuardScreen";
@@ -39,17 +53,22 @@ import { GuardScreen } from "./GuardScreen";
  * "uncoverable" — muted, never red, never any of the other states.
  * Exported standalone (not folded into a component) so this precedence can
  * be unit-tested directly against a precedence table, independent of
- * rendering. */
+ * rendering.
+ *
+ * "A tier with a hit" is a tier whose hit COUNTS under `selection` (the tier
+ * pin, which carries hide-asserted): `coveringTier`, `lineCovered`'s own
+ * answer. A line only an unselected (or, hidden, asserted-only) tier hit
+ * falls through to the uncovered/stale/aging branches. */
 export function rowClassFor(
   line: LineJson | undefined,
   excluded: boolean,
   tierOrder: string[],
+  selection: TierSelection = EVERY_TIER,
 ): string {
   if (excluded) return "s-excl";
   if (!line) return "";
-  for (const tier of tierOrder) {
-    if ((line.hits[tier] ?? 0) > 0) return `t-${tier}`;
-  }
+  const tier = coveringTier(line, tierOrder, selection);
+  if (tier !== null) return `t-${tier}`;
   if (line.state === "aging") return "s-aging";
   if (line.state === "stale") return "s-stale";
   return "s-unc";
@@ -118,37 +137,11 @@ function ownedByTicket(line: LineJson | undefined, ticketId: string): boolean {
   return line?.ticket?.includes(ticketId) ?? false;
 }
 
-/** `rowClassFor`'s hide-asserted input adjustment — deliberately NOT a
- * change inside `rowClassFor` itself (its own doc comment: exported
- * standalone so its precedence table stays unit-testable independent of
- * this page's rendering). A tier whose sole hits are override-sourced
- * (`lineAssertedIn`) gets its `hits[tier]` zeroed before `rowClassFor` ever
- * sees it, so a line with ONLY asserted evidence in every tier falls
- * through to `rowClassFor`'s uncovered/stale/aging branches instead of
- * tinting by that tier — the row-tint half of "hide asserted coverage",
- * mirroring `tierEntries`' cell-level zeroing below. A no-op (`line`
- * unchanged) when `hideAsserted` is `false`. */
-function lineForRowClass(line: LineJson | undefined, hideAsserted: boolean): LineJson | undefined {
-  if (!hideAsserted || !line?.asserted) return line;
-  const hits = { ...line.hits };
-  for (const tier of Object.keys(line.asserted)) {
-    if ((line.asserted[tier]?.length ?? 0) > 0) hits[tier] = 0;
-  }
-  return { ...line, hits };
-}
-
 function collectRunIds(line: LineJson | undefined): Set<number> {
   if (!line) return new Set();
   const fromRun = line.run ? Object.keys(line.run).map(Number) : [];
   const fromStale = line.stale_run ?? [];
   return new Set([...fromRun, ...fromStale]);
-}
-
-/** Whether `tier`'s hits on this line are override-sourced (spec §3: the
- * marker exists only while the tier's SOLE hits come from an override —
- * the emitter enforces that, so presence of the key is the whole test). */
-export function lineAssertedIn(line: LineJson | undefined, tier: string): boolean {
-  return (line?.asserted?.[tier]?.length ?? 0) > 0;
 }
 
 /** `color?: string | undefined` explicitly — see TierStatRow.dotColor. The
@@ -179,12 +172,7 @@ function buildColumns(index: IndexPayload, cols: EffectiveColumns): GutterCol[] 
         columns.push({
           id: `tier:${tier}`,
           width: "40px",
-          header: (
-            <TierHeaderDot
-              color={index.tier_colors[tier]}
-              label={index.tier_labels[tier] ?? tier}
-            />
-          ),
+          header: <TierHeaderDot color={index.tier_colors[tier]} label={tierLabel(index, tier)} />,
         });
       }
     }
@@ -193,47 +181,38 @@ function buildColumns(index: IndexPayload, cols: EffectiveColumns): GutterCol[] 
   return columns;
 }
 
-function HitCell({ value, asserted = false }: { value: number | null; asserted?: boolean }) {
-  if (value === null || value === 0) {
-    return (
-      <span aria-hidden className="text-quaternary opacity-45 tabular-nums">
-        ·
-      </span>
-    );
-  }
-  if (asserted) {
-    return (
-      <span
-        data-testid="hit-asserted"
-        title="asserted by a manual-testing override — not proven by a recorded run"
-        className="inline-flex items-center justify-center rounded-full border border-dashed
-          border-current px-1 text-tertiary tabular-nums opacity-80"
-      >
-        {value}
-      </span>
-    );
-  }
-  return <span className="text-tertiary tabular-nums">{value}</span>;
-}
-
-/** Every tier `reachable` false -> unreachable (struck, muted); any tier hit
- * > 0 -> taken (green); otherwise not-taken (red). Reads whatever tier keys
- * `branch.reachable`/`branch.hits` actually carry rather than assuming
- * `index.tier_order` — a branch's own recorded tiers are the ground truth
- * for "was this ever reachable/hit", independent of which tiers the report
- * happens to display columns for. */
-function branchState(branch: BranchJson): "taken" | "not-taken" | "unreachable" {
+/** Every tier `reachable` false -> unreachable (struck, muted); a selected
+ * tier took it (`branchTaken`, the card's own branch count) -> taken
+ * (green); otherwise not-taken (red). Reachability reads whatever tier keys
+ * `branch.reachable` actually carries — a branch's own recorded tiers are
+ * the ground truth for "was this ever reachable" — and the tier pin never
+ * touches it: a branch only an unselected tier took is not-taken, never
+ * unreachable. */
+function branchState(
+  branch: BranchJson,
+  index: IndexPayload,
+  selection: TierSelection,
+): "taken" | "not-taken" | "unreachable" {
   const reachableValues = Object.values(branch.reachable);
   const unreachable = reachableValues.length > 0 && reachableValues.every((v) => v === false);
   if (unreachable) return "unreachable";
-  const taken = Object.values(branch.hits).some((h) => h > 0);
-  return taken ? "taken" : "not-taken";
+  return branchTaken(branch, index, selection) ? "taken" : "not-taken";
 }
 
-function branchTitle(branch: BranchJson, idx: number, index: IndexPayload): string {
-  const state = branchState(branch);
+/** The pill's title: its state, then every tier's count, a tier the pin
+ * leaves out marked with `EXCLUDED_BRANCH_TITLE`. */
+function branchTitle(
+  branch: BranchJson,
+  idx: number,
+  index: IndexPayload,
+  selection: TierSelection,
+): string {
+  const state = branchState(branch, index, selection);
   const summary = index.tier_order
-    .map((tier) => `${index.tier_labels[tier] ?? tier}×${branch.hits[tier] ?? 0}`)
+    .map((tier, i) => {
+      const count = `${tierLabel(index, tier)}×${branch.hits[tier] ?? 0}`;
+      return isTierSelected(selection, i) ? count : `${count} (${EXCLUDED_BRANCH_TITLE})`;
+    })
     .join(", ");
   return `block ${branch.block} · B${idx} — ${state}${summary ? ` — ${summary}` : ""}`;
 }
@@ -248,16 +227,18 @@ function BranchPill({
   branch,
   idx,
   index,
+  selection,
 }: {
   branch: BranchJson;
   idx: number;
   index: IndexPayload;
+  selection: TierSelection;
 }) {
-  const state = branchState(branch);
+  const state = branchState(branch, index, selection);
   return (
     <span
       data-testid="branch-pill"
-      title={branchTitle(branch, idx, index)}
+      title={branchTitle(branch, idx, index, selection)}
       className={cx(
         "rounded px-1 font-mono text-[10px] font-semibold whitespace-nowrap",
         BRANCH_PILL_CLASS[state],
@@ -271,8 +252,12 @@ function BranchPill({
 /** `buildCells`' branches cell — branch pills render the same focused or
  * not (spec §4: branch data isn't per-run, v4's
  * `run_hits` is line-only, so there's nothing context-specific to show
- * here either way). */
-function branchesCell(line: LineJson | undefined, index: IndexPayload): ReactNode {
+ * here either way); only the tier pin moves them. */
+function branchesCell(
+  line: LineJson | undefined,
+  index: IndexPayload,
+  selection: TierSelection,
+): ReactNode {
   return (
     <span key="branches" className="flex flex-wrap items-center justify-center gap-0.5">
       {(line?.branches ?? []).map((branch, i) => (
@@ -280,7 +265,7 @@ function branchesCell(line: LineJson | undefined, index: IndexPayload): ReactNod
         // data, not a reorderable/filterable list — index IS the branch's
         // identity within this line (it's what "B<n>" itself means).
         // biome-ignore lint/suspicious/noArrayIndexKey: see above
-        <BranchPill key={i} branch={branch} idx={i} index={index} />
+        <BranchPill key={i} branch={branch} idx={i} index={index} selection={selection} />
       ))}
     </span>
   );
@@ -288,30 +273,38 @@ function branchesCell(line: LineJson | undefined, index: IndexPayload): ReactNod
 
 /** One tier's hit number for one line, resolved before rendering.
  * `value: null` means "no data" (`HitCell` draws it as the muted "·", the
- * same glyph as 0). */
+ * same glyph as 0). `excluded`: the tier pin leaves this tier out — the
+ * value is still the real one, drawn dimmed, and the Total leaves it out. */
 export interface TierEntry {
   value: number | null;
   asserted: boolean;
+  excluded: boolean;
 }
 
 /** One entry per `index.tier_order` tier, unfocused; `null` in every tier
- * when there is no `LineJson` at all. `hideAsserted`: a tier whose SOLE hits
- * are override-sourced (`lineAssertedIn`) reads as a plain zero, so hiding
- * asserted coverage genuinely hides it from the grid, not just its dashed
- * styling. The entry keeps `asserted: true`; a zero value never draws the
- * pill. A tier with BOTH real and override evidence can't occur
- * (`LineJson.asserted`'s doc comment: the marker exists only while a tier's
- * hits are ENTIRELY override-sourced), so zeroing is never lossy for a tier
- * that also has real hits. */
+ * when there is no `LineJson` at all. A tier's value is its hit count when
+ * its hit counts for that tier alone (`tierCounts` over the line's parts,
+ * built once: `lineCovered`'s predicate), else
+ * 0: under hide-asserted a tier whose SOLE hits are override-sourced reads
+ * as a plain zero, so hiding asserted coverage genuinely hides it from the
+ * grid, not just its dashed styling. The entry keeps `asserted: true`; a
+ * zero value never draws the pill. A tier with BOTH real and override
+ * evidence can't occur (`LineJson.asserted`'s doc comment: the marker exists
+ * only while a tier's hits are ENTIRELY override-sourced), so zeroing is
+ * never lossy for a tier that also has real hits. A tier the pin leaves out
+ * keeps its value, `excluded`. */
 export function tierEntries(
   line: LineJson | undefined,
   index: IndexPayload,
-  hideAsserted: boolean,
+  selection: TierSelection,
 ): TierEntry[] {
-  return index.tier_order.map((tier) => {
+  const parts = lineParts(line, index.tier_order);
+  return index.tier_order.map((tier, i) => {
     const asserted = lineAssertedIn(line, tier);
-    if (!line) return { value: null, asserted };
-    return { value: hideAsserted && asserted ? 0 : (line.hits[tier] ?? 0), asserted };
+    const excluded = !isTierSelected(selection, i);
+    if (!line) return { value: null, asserted, excluded };
+    const counts = tierCounts(parts, i, selection.hideAsserted);
+    return { value: counts ? (line.hits[tier] ?? 0) : 0, asserted, excluded };
   });
 }
 
@@ -324,41 +317,63 @@ export function tierEntries(
  * `DirectoryPage`'s tree columns, which show a real 0.0% instead. A bare
  * PRODUCT scope (`ctxLabel: null`) spans tiers without being a run
  * grouping, so every tier reads `null`. Never asserted: member-run hits are
- * recorded evidence. */
+ * recorded evidence.
+ *
+ * The hits are read off `scope.memberRuns` (the members BEFORE the tier
+ * narrowing): a tier the pin leaves out keeps the context's real hits in
+ * it, marked `excluded` from `selection`, never a `null` because its runs
+ * were cut. */
 export function tierEntriesFocused(
   line: LineJson | undefined,
   index: IndexPayload,
   scope: FocusScope,
+  selection: TierSelection,
 ): TierEntry[] {
   const perTier = new Map<string, number>();
   if (line && scope.ctxLabel !== null) {
-    for (const run of scope.runs) {
+    for (const run of scope.memberRuns) {
       perTier.set(run.tier, (perTier.get(run.tier) ?? 0) + (line.run?.[String(run.id)] ?? 0));
     }
   }
-  return index.tier_order.map((tier) => ({ value: perTier.get(tier) ?? null, asserted: false }));
+  return index.tier_order.map((tier, i) => ({
+    value: perTier.get(tier) ?? null,
+    asserted: false,
+    excluded: !isTierSelected(selection, i),
+  }));
 }
 
 /** The Total column's entry: `null` when every entry is null, otherwise the
- * sum with nulls as 0. Asserted only when every entry with hits is asserted
- * (and one exists), so a total that includes any real hit shows plain. */
+ * sum of the entries the tier pin keeps (`excluded` ones left out), nulls as
+ * 0. Asserted only when every kept entry with hits is asserted (and one
+ * exists), so a total that includes any real hit shows plain. */
 export function totalEntry(entries: TierEntry[]): TierEntry {
-  if (entries.every((e) => e.value === null)) return { value: null, asserted: false };
-  const hit = entries.filter((e) => (e.value ?? 0) > 0);
+  if (entries.every((e) => e.value === null)) {
+    return { value: null, asserted: false, excluded: false };
+  }
+  const kept = entries.filter((e) => !e.excluded);
+  const hit = kept.filter((e) => (e.value ?? 0) > 0);
   return {
-    value: entries.reduce((sum, e) => sum + (e.value ?? 0), 0),
+    value: kept.reduce((sum, e) => sum + (e.value ?? 0), 0),
     asserted: hit.length > 0 && hit.every((e) => e.asserted),
+    excluded: false,
   };
 }
 
+/** What every row's cells are drawn against: the report, the visible
+ * columns and the tier pin. */
+interface CellView {
+  index: IndexPayload;
+  cols: EffectiveColumns;
+  selection: TierSelection;
+}
+
 /** The ONE cell renderer: `entries` (from `tierEntries` or
- * `tierEntriesFocused`) plus `cols`, in `buildColumns`' order. */
+ * `tierEntriesFocused`) plus `view.cols`, in `buildColumns`' order. */
 function buildCells(
   lineNo: number,
   line: LineJson | undefined,
   entries: TierEntry[],
-  index: IndexPayload,
-  cols: EffectiveColumns,
+  { index, cols, selection }: CellView,
 ): ReactNode[] {
   const cells: ReactNode[] = [];
   if (cols.lineNumbers) {
@@ -376,12 +391,17 @@ function buildCells(
       index.tier_order.forEach((tier, i) => {
         const entry = entries[i];
         cells.push(
-          <HitCell key={tier} value={entry?.value ?? null} asserted={entry?.asserted ?? false} />,
+          <HitCell
+            key={tier}
+            value={entry?.value ?? null}
+            asserted={entry?.asserted ?? false}
+            excluded={entry?.excluded ?? false}
+          />,
         );
       });
     }
   }
-  if (cols.branches) cells.push(branchesCell(line, index));
+  if (cols.branches) cells.push(branchesCell(line, index, selection));
   return cells;
 }
 
@@ -551,15 +571,15 @@ export interface FilePageProps {
 export function FilePage({ index, segments, node }: FilePageProps) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [openLines, setOpenLines] = useState<Set<number>>(new Set());
-  const { focus, ticket, hideAsserted, product } = useFocus();
+  const { focus, ticket, hideAsserted, product, selection, tiers } = useFocus();
   const { columns: cols } = useSourceColumns(index.tier_order.length);
   // Independently re-resolved against THIS page's own `index` prop, same
   // defensive pattern AppShell.tsx/DirectoryPage.tsx use — a pin
   // that doesn't resolve here just renders unscoped instead of crashing.
-  const scope = resolveScope(index, focus, product);
+  const scope = resolveScope(index, focus, product, selection);
   const memberRunIds = scope ? new Set(scope.runs.map((r) => r.id)) : undefined;
   // `ticket` is already validated against `index.tickets` by
-  // `FocusProvider`/`resolveTicket` before it ever reaches here — no second
+  // `FocusProvider` (`TICKET_PIN.resolve`) before it ever reaches here — no second
   // lookup needed, unlike `scope` above (which derives display fields that
   // `focus`/`product`, bare strings, don't carry).
 
@@ -592,11 +612,11 @@ export function FilePage({ index, segments, node }: FilePageProps) {
     const rows = matchesInLines(
       state.chunk.source.split("\n"),
       compiled.re,
-      statesFromChunk(state.chunk),
+      statesFromChunk(state.chunk, index),
       params.get("unc") === "1",
     );
     return new Map(rows.map((r) => [r.line, r.spans]));
-  }, [hash, state, searchQuery]);
+  }, [hash, state, searchQuery, index]);
 
   const cardRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -719,6 +739,7 @@ export function FilePage({ index, segments, node }: FilePageProps) {
   // "0px" width and its chips are not passed (`ticketGutter` below).
   const ticketGutterWidth = fileHasTickets && cols.tickets ? "72px" : "0px";
 
+  const cellView: CellView = { index, cols, selection };
   const codeLines: CodeLine[] = sourceLines.map((_line, i) => {
     const lineNo = i + 1;
     const line = chunk.lines[String(lineNo)];
@@ -726,20 +747,19 @@ export function FilePage({ index, segments, node }: FilePageProps) {
     const rowClass =
       scope && memberRunIds
         ? rowClassForFocus(line, excluded, memberRunIds, scope.tier)
-        : rowClassFor(lineForRowClass(line, hideAsserted), excluded, index.tier_order);
+        : rowClassFor(line, excluded, index.tier_order, selection);
     // Dim (never hide) a line the pinned ticket doesn't own — orthogonal
     // to `rowClass`'s coverage-state tinting above, so an
     // excluded/stale/aging/blank line dims exactly the same as a hit one.
     const dimmed = ticket !== null && !ownedByTicket(line, ticket);
-    const entries =
-      scope && memberRunIds
-        ? tierEntriesFocused(line, index, scope)
-        : tierEntries(line, index, hideAsserted);
+    const entries = scope
+      ? tierEntriesFocused(line, index, scope, selection)
+      : tierEntries(line, index, selection);
     return {
       number: lineNo,
       html: htmlLines[i] ?? "",
       rowClass,
-      cells: buildCells(lineNo, line, entries, index, cols),
+      cells: buildCells(lineNo, line, entries, cellView),
       expandable: collectRunIds(line).size > 0 || Object.keys(line?.asserted ?? {}).length > 0,
       style: dimStyleFor(rowClass, index, dimmed),
       ticketGutter: cols.tickets ? ticketGutters[i] : undefined,
@@ -749,10 +769,9 @@ export function FilePage({ index, segments, node }: FilePageProps) {
   });
 
   // Meta line ("N lines · M covered") always reflects the file's OVERALL
-  // coverage, unaffected by focus — only the stats card below rescopes.
-  // Meta line reads the UNHIDDEN rows deliberately (see the comment two
-  // lines below) — `hideAsserted` only narrows the STATS CARD's own numbers
-  // (`statsRows`), never this header count.
+  // coverage, unaffected by focus, the tier pin or hide-asserted (spec Goal
+  // 1's one exception): `chunkTierRows` under its `EVERY_TIER` default —
+  // only the stats card below rescopes.
   const rows = chunkTierRows(index, chunk);
   const allRow = rows.at(-1);
   // `chunkTierRows`' own "all tiers" row always carries a real tuple here
@@ -772,10 +791,10 @@ export function FilePage({ index, segments, node }: FilePageProps) {
   // `resolveScope` already reduced it to member runs.
   const statsRows =
     ticket !== null
-      ? ticketFileRow(index, chunk, ticket, scope, hideAsserted)
+      ? ticketFileRow(index, chunk, ticket, selection, scope)
       : scope
         ? focusedFileRow(index, chunk, scope)
-        : chunkTierRows(index, chunk, hideAsserted);
+        : chunkTierRows(index, chunk, selection);
 
   const expandableNumbers = codeLines.filter((l) => l.expandable).map((l) => l.number);
   const allOpen = expandableNumbers.length > 0 && expandableNumbers.every((n) => openLines.has(n));
@@ -834,7 +853,7 @@ export function FilePage({ index, segments, node }: FilePageProps) {
         </>
       }
       stats={{
-        scope: withHideAssertedSuffix(
+        scope: scopeLine(
           scope
             ? ticket !== null
               ? `focused: ${scope.label} · ticket: ${ticket}`
@@ -842,7 +861,7 @@ export function FilePage({ index, segments, node }: FilePageProps) {
             : ticket !== null
               ? `ticket: ${ticket}`
               : node.path,
-          hideAsserted,
+          { hideAsserted, tierLabels: tierLabels(index, tiers) },
         ),
         title: "Coverage — this file",
         rows: statsRows,

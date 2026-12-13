@@ -48,13 +48,22 @@ static bundle plus data chunks.
    regenerated" guard screen instead of a wrong or partial report.
 
    The same precompute-in-Python rule shapes the focus pins
-   ([Output](../../../cli/cov/report.md#output)): a product pin combined with
-   a context pin reads a precomputed per-context per-product count from the
-   emitted data, never two one-dimensional maps multiplied together. Where
-   no precomputed figure exists the app shows none — the tickets page's
-   stats decline to a dash under "Hide asserted coverage" rather than
-   subtracting, because there is no deduped "asserted-only" total that could
-   be subtracted from a per-ticket row honestly.
+   ([Output](../../../cli/cov/report.md#output)). Every node's stats carry
+   tier signature maps (`spa_data.tier_signature`: the tiers that hit a line,
+   asserted ones starred), and every pinned figure is a sum over one of them
+   through one predicate (`web/src/covapp/tiers.ts`), never two
+   one-dimensional maps combined. A context reads `ctx_tier_sets[label]` and
+   a product `product_tier_sets[product]`. A context with a product reads
+   the context's own map, because a label is normally one product's
+   identity; a free-form `--tier` name can share a `<host>/<product>` label,
+   though, so for a label whose runs carry more than one product the emitter
+   also writes `ctx_product_tier_sets[label][product]`, and the app reads that
+   instead (`scopeTreeSets` decides which). Where no exact figure exists the
+   app shows none: a ticket combined with a context or a product declines to
+   a dash in the tree and the stats card, because no map crosses a ticket
+   with a run. The tickets page itself stays exact under "Hide asserted
+   coverage" and the tier pin, since each ticket and the tickets' deduped
+   total carry their own signature map.
 
 Chunk ids come from `mangle_path` over the file's **canonical** path, never
 its display path, so `--prefix` changes what a report shows without changing

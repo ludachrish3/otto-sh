@@ -31,17 +31,33 @@ import { cx } from "@/utils/cx";
 import { AppShell } from "../chrome/AppShell";
 import { TierChip } from "../chrome/TierChip";
 import { TintDot } from "../chrome/TintedPill";
-import { type Context, groupContexts, resolveScope, searchHaystack } from "../contexts";
+import {
+  type Context,
+  groupContexts,
+  NO_SELECTED_TIER_HIT_CONTEXT,
+  NO_SELECTED_TIER_HIT_PRODUCT,
+  productEmptiedBySelection,
+  resolveScope,
+  searchHaystack,
+} from "../contexts";
 import { useFocus } from "../focus";
 import {
   encodePath,
   fmtCount,
   focusedTreeRow,
   keyColumnLabel,
+  scopeLine,
   tierRows,
-  withHideAssertedSuffix,
 } from "../format";
-import { fmtPct, PCT_TEXT, pct, pctClass } from "../stats";
+import {
+  EXCLUDED_TIER_CLASS,
+  EXCLUDED_TIER_TITLE,
+  fmtPct,
+  PCT_TEXT,
+  pct,
+  pctClass,
+} from "../stats";
+import { tierLabel, tierLabels } from "../tiers";
 import type { IndexPayload, RunJson } from "../types";
 
 // Pinned column widths (contexts-page.html's `.rhead`/`.rrow` grid). The
@@ -93,6 +109,8 @@ function FilterChip({
   onClick,
   testId,
   dotColor,
+  disabled = false,
+  reason,
   children,
 }: {
   active: boolean;
@@ -100,6 +118,10 @@ function FilterChip({
   testId: string;
   /** `| undefined` explicitly — see TierStatRow.dotColor. */
   dotColor?: string | undefined;
+  /** The chip cannot be chosen (a product the tier selection empties). */
+  disabled?: boolean;
+  /** Why the chip is disabled; its title and description only while it is. */
+  reason?: string | undefined;
   children: ReactNode;
 }) {
   // No vendored pill-toggle fits this shape (a single-select chip row) — a
@@ -110,11 +132,15 @@ function FilterChip({
       type="button"
       data-testid={testId}
       onClick={onClick}
+      disabled={disabled}
+      title={disabled ? reason : undefined}
+      aria-description={disabled ? reason : undefined}
       className={cx(
         "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1 text-xs font-medium",
         active
           ? "border-fg-brand-primary_alt bg-brand-primary_alt text-brand-secondary"
           : "border-secondary text-tertiary hover:bg-secondary hover:text-primary",
+        "disabled:cursor-not-allowed disabled:opacity-50",
       )}
     >
       {dotColor && (
@@ -129,7 +155,7 @@ function FilterChip({
   );
 }
 
-function HostPills({ hosts }: { hosts: [string, number][] }) {
+function HostPills({ hosts }: { hosts: [string, number, boolean][] }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1">
       {hosts.map(([host], i) => (
@@ -264,11 +290,18 @@ function ContextDetail({
           Per-host lines
         </h5>
         <div className="flex flex-col gap-1">
-          {ctx.hosts.map(([host, lines], i) => (
+          {ctx.hosts.map(([host, lines, excluded], i) => (
+            // A run in a tier the pin leaves out keeps its value, dimmed
+            // (`groupContexts` decides which).
             <div
               // biome-ignore lint/suspicious/noArrayIndexKey: see HostPills
               key={i}
-              className="grid grid-cols-[minmax(0,auto)_44px_1fr] items-center gap-2 text-xs"
+              data-testid={`host-lines-${i}`}
+              title={excluded ? EXCLUDED_TIER_TITLE : undefined}
+              className={cx(
+                "grid grid-cols-[minmax(0,auto)_44px_1fr] items-center gap-2 text-xs",
+                excluded && EXCLUDED_TIER_CLASS,
+              )}
             >
               <span className="break-words rounded border border-secondary bg-tertiary px-1.5 font-mono text-[10.5px] text-tertiary">
                 {host}
@@ -395,10 +428,14 @@ function ContextDetail({
       <button
         type="button"
         data-testid="focus-context-btn"
+        disabled={ctx.emptiedBySelection}
+        title={ctx.emptiedBySelection ? NO_SELECTED_TIER_HIT_CONTEXT : undefined}
+        aria-description={ctx.emptiedBySelection ? NO_SELECTED_TIER_HIT_CONTEXT : undefined}
         onClick={() => onFocus(ctx.label)}
         className="col-span-full inline-flex w-fit items-center gap-1.5 rounded-lg border
           border-fg-brand-primary_alt bg-brand-primary_alt px-3.5 py-1.5 text-xs font-medium
-          text-brand-secondary hover:brightness-105"
+          text-brand-secondary hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50
+          disabled:hover:brightness-100"
       >
         <Target02 aria-hidden className="size-3.5" />
         Focus this context
@@ -479,9 +516,9 @@ export function RunsPage({ index }: RunsPageProps) {
   const [tier, setTier] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [expandedLabel, setExpandedLabel] = useState<string | null>(null);
-  const { focus, setFocus, hideAsserted, product, setProduct } = useFocus();
+  const { focus, setFocus, hideAsserted, product, setProduct, selection, tiers } = useFocus();
 
-  const contexts = groupContexts(index);
+  const contexts = groupContexts(index, selection);
   // Counted off the RUN records, not off `ctx.hosts`: those carry the pill
   // text, which names the product too ("h1 · app"), so one host with two
   // products read as two hosts in this header.
@@ -492,7 +529,7 @@ export function RunsPage({ index }: RunsPageProps) {
   // defensive pattern every other focus-aware page uses — reusing the
   // `contexts` grouping above rather than making `resolveScope` compute a
   // second one per render.
-  const scope = resolveScope(index, focus, product, contexts);
+  const scope = resolveScope(index, focus, product, selection, contexts);
 
   const q = query.trim().toLowerCase();
   const visible = contexts.filter((ctx) => {
@@ -527,14 +564,14 @@ export function RunsPage({ index }: RunsPageProps) {
         // root — it must narrow/suffix under `hideAsserted` exactly like
         // that page does, or the two silently disagree about "whole project"
         // coverage while the toggle is on.
-        scope: withHideAssertedSuffix(
-          scope ? `focused: ${scope.label}` : "all contexts",
+        scope: scopeLine(scope ? `focused: ${scope.label}` : "all contexts", {
           hideAsserted,
-        ),
+          tierLabels: tierLabels(index, tiers),
+        }),
         title: "Coverage — whole project",
         rows: scope
-          ? focusedTreeRow(index, index.tree.stats, scope)
-          : tierRows(index, index.tree.stats, hideAsserted),
+          ? focusedTreeRow(index, index.tree.stats, scope, selection)
+          : tierRows(index, index.tree.stats, selection),
         thresholds: index.thresholds,
         // Read off the RESOLVED scope, never the raw pins: a pin that
         // resolves to nothing here (an unknown label, an empty ctx ∧
@@ -548,8 +585,11 @@ export function RunsPage({ index }: RunsPageProps) {
       }}
     >
       <div className="mb-3 flex flex-wrap items-center gap-2">
+        {/* Page-local and single-select, independent of the tier pin: both
+            apply. The pin itself is set from the app bar only. */}
+        <span className="text-xs font-medium text-quaternary">Captured in:</span>
         <FilterChip active={tier === "all"} onClick={() => setTier("all")} testId="tier-chip-all">
-          All tiers
+          Any tier
         </FilterChip>
         {index.tier_order.map((t) => (
           <FilterChip
@@ -559,7 +599,7 @@ export function RunsPage({ index }: RunsPageProps) {
             testId={`tier-chip-${t}`}
             dotColor={index.tier_colors[t]}
           >
-            {index.tier_labels[t] ?? t}
+            {tierLabel(index, t)}
           </FilterChip>
         ))}
         {/* Per-product spec §10. Gated the same "no data, no control" way
@@ -585,6 +625,9 @@ export function RunsPage({ index }: RunsPageProps) {
                 active={product === name}
                 onClick={() => setProduct(name)}
                 testId={`product-chip-${name}`}
+                // The ⋮ menu's product rows disable the same way, from the same decision.
+                disabled={productEmptiedBySelection(index, name, selection)}
+                reason={NO_SELECTED_TIER_HIT_PRODUCT}
               >
                 {name}
               </FilterChip>

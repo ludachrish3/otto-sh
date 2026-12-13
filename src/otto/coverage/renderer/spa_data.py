@@ -23,7 +23,7 @@ source-exclusion scan) without importing from it.
 
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Container, Iterable, Iterator, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -37,11 +37,16 @@ from ..ticket_export import group_ranges as _group_ranges
 
 logger = logging.getLogger(__name__)
 
-OTTO_COV_DATA_FORMAT: int = 3
+OTTO_COV_DATA_FORMAT: int = 4
 """``IndexPayload["format"]`` / ``FileChunk["stamp"]``-adjacent format marker.
 
 Version 3 adds the product dimension: ``products``, per-node
 ``product_lines`` and ``ctx_product_lines``, and ``product`` on every run.
+
+Version 4 adds the tier signature maps (see :func:`tier_signature`):
+``lines.tier_sets``, ``branches.tier_sets``, ``ctx_tier_sets``,
+``product_tier_sets`` and ``ctx_product_tier_sets`` on every node's stats,
+and drops ``ctx_product_lines``.
 
 Bump alongside the TypeScript ``EXPECTED_DATA_FORMAT`` constant, or never."""
 
@@ -250,6 +255,52 @@ def _line_to_json(lr: LineRecord) -> dict[str, Any]:
 # ----------------------------------------------------------------------
 
 
+def tier_signature(
+    tiers_hit: Iterable[str], asserted: Container[str], tier_index: Mapping[str, int]
+) -> str | None:
+    """Return the signature of the tiers that hit one line (or branch), ``None`` when none did.
+
+    Tier INDICES (``tier_order`` positions) ascending, joined by ``+``, a tier in
+    *asserted* suffixed ``*``: ``0``, ``0+1``, ``0*+2``. The ONE builder: the
+    covapp reads signatures back through the same ``tier_order`` the stamp carries.
+
+    Every tier that hit a line is in ``tier_order`` (``add_run`` and each hit
+    writer register it, ``CoverageStore.load`` registers what it reads), so the
+    ``tier_index`` lookup cannot miss; a miss would be a store bug and raises.
+    """
+    parts = sorted((tier_index[t], t in asserted) for t in set(tiers_hit))
+    if not parts:
+        return None
+    return "+".join(f"{i}*" if starred else str(i) for i, starred in parts)
+
+
+def line_tier_signature(line: LineRecord, tier_index: Mapping[str, int]) -> str | None:
+    """Return *line*'s :func:`tier_signature`: the tiers with a POSITIVE hit, asserted starred.
+
+    The one spelling of "which tiers hit this line" for a line record, read
+    by the per-file ``tier_sets`` and the ticket summaries alike. An asserted
+    tier with no positive hit is not in the signature.
+    """
+    return tier_signature(
+        (t for t, n in line.hits.counts.items() if n > 0), line.asserted, tier_index
+    )
+
+
+def asserted_only(sig: str) -> bool:
+    """Return True when every tier in *sig* is asserted (override-sourced, no real hit)."""
+    return all(part.endswith("*") for part in sig.split("+"))
+
+
+def _count_signature(sets: dict[str, int], sig: str | None) -> None:
+    if sig is not None:
+        sets[sig] = sets.get(sig, 0) + 1
+
+
+def _add_counts(target: dict[str, int], source: dict[str, int]) -> None:
+    for key, n in source.items():
+        target[key] = target.get(key, 0) + n
+
+
 def _empty_stats(tier_order: list[str]) -> dict[str, Any]:
     return {
         "lines": {
@@ -258,12 +309,20 @@ def _empty_stats(tier_order: list[str]) -> dict[str, Any]:
             "per_tier": dict.fromkeys(tier_order, 0),
             "asserted_per_tier": dict.fromkeys(tier_order, 0),
             "asserted_only": 0,
+            "tier_sets": {},
         },
-        "branches": {"total": 0, "hit": 0, "per_tier": dict.fromkeys(tier_order, 0)},
+        "branches": {
+            "total": 0,
+            "hit": 0,
+            "per_tier": dict.fromkeys(tier_order, 0),
+            "tier_sets": {},
+        },
         "flags": {"stale": 0, "aging": 0, "excluded": 0},
         "ctx_lines": {},
         "product_lines": {},
-        "ctx_product_lines": {},
+        "ctx_tier_sets": {},
+        "product_tier_sets": {},
+        "ctx_product_tier_sets": {},
     }
 
 
@@ -278,10 +337,12 @@ def _add_stats(target: dict[str, Any], source: dict[str, Any]) -> None:
             target["lines"]["asserted_per_tier"].get(tier, 0) + n
         )
     target["lines"]["asserted_only"] += source["lines"]["asserted_only"]
+    _add_counts(target["lines"]["tier_sets"], source["lines"]["tier_sets"])
     target["branches"]["total"] += source["branches"]["total"]
     target["branches"]["hit"] += source["branches"]["hit"]
     for tier, n in source["branches"]["per_tier"].items():
         target["branches"]["per_tier"][tier] = target["branches"]["per_tier"].get(tier, 0) + n
+    _add_counts(target["branches"]["tier_sets"], source["branches"]["tier_sets"])
     target["flags"]["stale"] += source["flags"]["stale"]
     target["flags"]["aging"] += source["flags"]["aging"]
     target["flags"]["excluded"] += source["flags"]["excluded"]
@@ -289,14 +350,37 @@ def _add_stats(target: dict[str, Any], source: dict[str, Any]) -> None:
         target["ctx_lines"][label] = target["ctx_lines"].get(label, 0) + n
     for product, n in source["product_lines"].items():
         target["product_lines"][product] = target["product_lines"].get(product, 0) + n
-    for label, per_product in source["ctx_product_lines"].items():
-        bucket = target["ctx_product_lines"].setdefault(label, {})
-        for product, n in per_product.items():
-            bucket[product] = bucket.get(product, 0) + n
+    for label, sets in source["ctx_tier_sets"].items():
+        _add_counts(target["ctx_tier_sets"].setdefault(label, {}), sets)
+    for product, sets in source["product_tier_sets"].items():
+        _add_counts(target["product_tier_sets"].setdefault(product, {}), sets)
+    for label, per_product in source["ctx_product_tier_sets"].items():
+        bucket = target["ctx_product_tier_sets"].setdefault(label, {})
+        for product, sets in per_product.items():
+            _add_counts(bucket.setdefault(product, {}), sets)
+
+
+def _mixed_product_labels(runs: Iterable[RunRecord]) -> frozenset[str]:
+    """Return the run labels whose runs carry more than one product.
+
+    A label is usually one product's identity (store v9, ``<host>/<product>``),
+    but a ``--tier NAME=PATH`` name is free-form: a tracefile tier named
+    ``h/app`` (no product) shares its label with host ``h`` product ``app``.
+    "No product" counts as one of the values. Only these labels get a
+    ``ctx_product_tier_sets`` entry, since for every other label the
+    context's own ``ctx_tier_sets`` map IS the (context, product) pair's.
+    """
+    products: dict[str, set[str | None]] = {}
+    for run in runs:
+        products.setdefault(run.label, set()).add(run.product or None)
+    return frozenset(label for label, seen in products.items() if len(seen) > 1)
 
 
 def _file_stats(
-    fr: FileRecord, tier_order: list[str], runs_by_id: dict[int, RunRecord]
+    fr: FileRecord,
+    tier_order: list[str],
+    runs_by_id: dict[int, RunRecord],
+    mixed_labels: frozenset[str],
 ) -> dict[str, Any]:
     """Aggregate one file's :data:`Stats`.
 
@@ -304,10 +388,12 @@ def _file_stats(
     the current source's EOF (shrunk-file tolerance) — they still count
     here even though they have no source line to annotate.
 
-    ``ctx_lines`` and ``ctx_product_lines`` are keyed by run label. A label is
-    one product's identity (store v9, ``<host>/<product>``), so each
-    ``ctx_product_lines`` bucket holds that one product; the per-label
-    product map stays because it is part of the covapp contract.
+    ``ctx_lines`` and ``ctx_tier_sets`` are keyed by run label. A label in
+    *mixed_labels* (see :func:`_mixed_product_labels`) also gets a
+    ``ctx_product_tier_sets`` entry whenever it hit a line here: per product,
+    the signatures of that (label, product) pair's runs alone. The entry is
+    present (possibly empty) wherever the label is in ``ctx_tier_sets``, so a
+    reader that finds the label there never falls back to the label's map.
     """
     stats = _empty_stats(tier_order)
     lines = list(fr.lines.values())
@@ -317,12 +403,13 @@ def _file_stats(
     for tier in tier_order:
         stats["lines"]["per_tier"][tier] = sum(1 for lr in lines if lr.hits.for_tier(tier) > 0)
     for tier in tier_order:
+        # An asserted tier always carries its positive hit (see `apply_asserted_entries`).
         stats["lines"]["asserted_per_tier"][tier] = sum(1 for lr in lines if tier in lr.asserted)
-    stats["lines"]["asserted_only"] = sum(
-        1
-        for lr in lines
-        if lr.asserted and all(t in lr.asserted for t in lr.hits.counts if lr.hits.counts[t] > 0)
-    )
+    tier_index = {tier: i for i, tier in enumerate(tier_order)}
+    line_sets = stats["lines"]["tier_sets"]
+    for lr in lines:
+        _count_signature(line_sets, line_tier_signature(lr, tier_index))
+    stats["lines"]["asserted_only"] = sum(n for sig, n in line_sets.items() if asserted_only(sig))
 
     all_branches = [b for lr in lines for b in lr.branches]
     stats["branches"]["total"] = len(all_branches)
@@ -332,37 +419,55 @@ def _file_stats(
             1 for b in all_branches if b.hits.for_tier(tier) > 0
         )
 
+    for b in all_branches:
+        _count_signature(
+            stats["branches"]["tier_sets"],
+            tier_signature((t for t, n in b.hits.counts.items() if n > 0), (), tier_index),
+        )
+
     stats["flags"]["stale"] = sum(1 for lr in lines if lr.state == "stale")
     stats["flags"]["aging"] = sum(1 for lr in lines if lr.state == "aging")
     stats["flags"]["excluded"] = len(fr.excluded_lines)
 
     ctx: dict[str, int] = {}
     products: dict[str, int] = {}
-    ctx_products: dict[str, dict[str, int]] = {}
+    ctx_products = stats["ctx_product_tier_sets"]
     for lr in lines:
-        labels: set[str] = set()
-        seen_products: set[str] = set()
-        pairs: set[tuple[str, str]] = set()
+        labels: dict[str, set[str]] = {}
+        seen_products: dict[str, set[str]] = {}
+        pairs: dict[tuple[str, str], set[str]] = {}
         for run_id, count in lr.run_hits.items():
             if count <= 0:
                 continue
             run = runs_by_id.get(run_id)
             if run is None:
                 continue
-            labels.add(run.label)
+            labels.setdefault(run.label, set()).add(run.tier)
             if run.product:
-                seen_products.add(run.product)
-                pairs.add((run.label, run.product))
-        for label in labels:
+                seen_products.setdefault(run.product, set()).add(run.tier)
+                if run.label in mixed_labels:
+                    pairs.setdefault((run.label, run.product), set()).add(run.tier)
+        for label, tiers_hit in labels.items():
             ctx[label] = ctx.get(label, 0) + 1
-        for product in seen_products:
+            if label in mixed_labels:
+                ctx_products.setdefault(label, {})
+            _count_signature(
+                stats["ctx_tier_sets"].setdefault(label, {}),
+                tier_signature(tiers_hit, (), tier_index),
+            )
+        for product, tiers_hit in seen_products.items():
             products[product] = products.get(product, 0) + 1
-        for label, product in pairs:
-            bucket = ctx_products.setdefault(label, {})
-            bucket[product] = bucket.get(product, 0) + 1
+            _count_signature(
+                stats["product_tier_sets"].setdefault(product, {}),
+                tier_signature(tiers_hit, (), tier_index),
+            )
+        for (label, product), tiers_hit in pairs.items():
+            _count_signature(
+                ctx_products[label].setdefault(product, {}),
+                tier_signature(tiers_hit, (), tier_index),
+            )
     stats["ctx_lines"] = ctx
     stats["product_lines"] = products
-    stats["ctx_product_lines"] = ctx_products
 
     return stats
 
@@ -476,80 +581,64 @@ def _build_ticket_summaries(
     same pass, by gating on ``line.ticket`` truthiness rather than iterating
     ``ticket_id in line.ticket``.
     """
-    owned: dict[str, dict[str, list[int]]] = {}
-    hits: dict[str, dict[str, list[int]]] = {}
+    tier_index = {tier: i for i, tier in enumerate(store.tier_order)}
+    # ticket -> display path -> signature ("" = no tier hit) -> owned line numbers.
+    # The owned, covered and per-file figures are all read back from this one
+    # accumulation (and `covered` is always the sum of a `tier_sets` map).
+    # `per_tier_of` and `asserted_of` below feed the summaries' `per_tier` and
+    # `asserted`: still emitted, pinned equal to their `tier_sets` derivation
+    # by the emitter test, and no longer read by the web.
+    owned_by_sig: dict[str, dict[str, dict[str, list[int]]]] = {}
     # Accumulated in the same pass — see ticket_export.build_ticket_export
     # for why this is not recomputed per ticket.
     per_tier_of: dict[str, dict[str, int]] = {}
     # ticket -> tier -> count of lines asserted (override-sourced) for that
     # tier, mirroring per_tier_of.
     asserted_of: dict[str, dict[str, int]] = {}
-    # ticket -> display path -> tier -> covered count. The ticket-wide
-    # rollup above cannot be split back apart per file, and the frontend
-    # needs the per-file breakdown to render real tier rows for a scoped
-    # subtree instead of declining to one aggregate row.
-    per_tier_file_of: dict[str, dict[str, dict[str, int]]] = {}
-    # ticket -> display path -> tier -> asserted count, mirroring
-    # per_tier_file_of — lets a ticket-scoped file row report the SUBSET of
-    # asserted lines the ticket actually owns in that file, not the file's
-    # whole-project asserted_per_tier (without this, a
-    # scoped stats bag would carry whole-file override provenance against a
-    # ticket-scoped denominator).
-    asserted_file_of: dict[str, dict[str, dict[str, int]]] = {}
-    # ticket -> display path -> count of the ticket's OWN lines in that file
-    # whose every hitting tier is asserted (mirrors Stats.lines.asserted_only,
-    # scoped the same way asserted_file_of scopes asserted_per_tier).
-    asserted_only_file_of: dict[str, dict[str, int]] = {}
+    ticket_sets: dict[str, dict[str, int]] = {}
     total_owned = 0
-    total_covered = 0
     total_per_tier: dict[str, int] = dict.fromkeys(store.tier_order, 0)
     total_asserted: dict[str, int] = dict.fromkeys(store.tier_order, 0)
+    total_sets: dict[str, int] = {}
     for record in store.files():
         display = _display_path(record, prefix)
         for lineno, line in record.lines.items():
-            if line.ticket:
-                # Deduped totals: this line counts ONCE here regardless of
-                # how many tickets in `line.ticket` claim it — the opposite
-                # of the per-ticket loop below, which deliberately DOES
-                # attribute it to every ticket that names it.
-                total_owned += 1
-                if line.hits.is_hit():
-                    total_covered += 1
-                for tier in store.tier_order:
-                    if line.hits.is_hit(tier):
-                        total_per_tier[tier] += 1
-                    if tier in line.asserted:
-                        total_asserted[tier] += 1
-            line_asserted_only = bool(line.asserted) and all(
-                tier in line.asserted for tier, n in line.hits.counts.items() if n > 0
-            )
+            if not line.ticket:
+                continue
+            sig = line_tier_signature(line, tier_index)
+            # Deduped totals: this line counts ONCE here regardless of
+            # how many tickets in `line.ticket` claim it — the opposite
+            # of the per-ticket loop below, which deliberately DOES
+            # attribute it to every ticket that names it.
+            total_owned += 1
+            _count_signature(total_sets, sig)
+            for tier in store.tier_order:
+                if line.hits.is_hit(tier):
+                    total_per_tier[tier] += 1
+                # An asserted tier always carries its positive hit (`apply_asserted_entries`
+                # adds it with the mark), so this equals the signature's starred count.
+                if tier in line.asserted:
+                    total_asserted[tier] += 1
             for ticket_id in line.ticket:
-                owned.setdefault(ticket_id, {}).setdefault(display, []).append(lineno)
-                if line.hits.is_hit():
-                    hits.setdefault(ticket_id, {}).setdefault(display, []).append(lineno)
+                owned_by_sig.setdefault(ticket_id, {}).setdefault(display, {}).setdefault(
+                    sig or "", []
+                ).append(lineno)
+                _count_signature(ticket_sets.setdefault(ticket_id, {}), sig)
                 tiers = per_tier_of.setdefault(ticket_id, {})
-                file_tiers = per_tier_file_of.setdefault(ticket_id, {}).setdefault(display, {})
                 asserted_tiers = asserted_of.setdefault(ticket_id, {})
-                asserted_file_tiers = asserted_file_of.setdefault(ticket_id, {}).setdefault(
-                    display, {}
-                )
                 for tier in store.tier_order:
                     if line.hits.is_hit(tier):
                         tiers[tier] = tiers.get(tier, 0) + 1
-                        file_tiers[tier] = file_tiers.get(tier, 0) + 1
                     if tier in line.asserted:
                         asserted_tiers[tier] = asserted_tiers.get(tier, 0) + 1
-                        asserted_file_tiers[tier] = asserted_file_tiers.get(tier, 0) + 1
-                if line_asserted_only:
-                    file_only = asserted_only_file_of.setdefault(ticket_id, {})
-                    file_only[display] = file_only.get(display, 0) + 1
 
     summaries: list[dict[str, Any]] = []
     chunks: dict[str, dict[str, Any]] = {}
-    for ticket_id in sorted(owned):
+    for ticket_id in sorted(owned_by_sig):
         rec = store.tickets.get(ticket_id)
-        total = sum(len(v) for v in owned[ticket_id].values())
-        covered = sum(len(v) for v in hits.get(ticket_id, {}).values())
+        sets = ticket_sets.get(ticket_id, {})
+        total = sum(len(v) for by_sig in owned_by_sig[ticket_id].values() for v in by_sig.values())
+        covered = sum(sets.values())
         chunk = mangle_path(Path(ticket_id))
         summaries.append(
             {
@@ -564,36 +653,33 @@ def _build_ticket_summaries(
                 "asserted": {
                     tier: asserted_of.get(ticket_id, {}).get(tier, 0) for tier in store.tier_order
                 },
+                "tier_sets": sets,
                 "chunk": chunk,
             }
         )
         files = []
-        for display in sorted(owned[ticket_id]):
-            hit_set = set(hits.get(ticket_id, {}).get(display, []))
-            missing = [n for n in sorted(owned[ticket_id][display]) if n not in hit_set]
-            file_tiers = per_tier_file_of.get(ticket_id, {}).get(display, {})
-            asserted_file_tiers = asserted_file_of.get(ticket_id, {}).get(display, {})
+        for display in sorted(owned_by_sig[ticket_id]):
+            by_sig = owned_by_sig[ticket_id][display]
             files.append(
                 {
                     "path": display,
-                    "owned": len(owned[ticket_id][display]),
-                    "covered": len(hit_set),
-                    "missing": _group_ranges(missing),
-                    "per_tier": {tier: file_tiers.get(tier, 0) for tier in store.tier_order},
-                    "asserted": {
-                        tier: asserted_file_tiers.get(tier, 0) for tier in store.tier_order
+                    "owned": sum(len(v) for v in by_sig.values()),
+                    "tier_sets": {sig: len(v) for sig, v in by_sig.items() if sig},
+                    "owned_by_signature": {
+                        sig: _group_ranges(sorted(v)) for sig, v in by_sig.items()
                     },
-                    "asserted_only": asserted_only_file_of.get(ticket_id, {}).get(display, 0),
                 }
             )
         chunks[chunk] = {"stamp": stamp, "id": ticket_id, "files": files}
 
+    total_covered = sum(total_sets.values())
     tickets_totals = {
         "owned": total_owned,
         "covered": total_covered,
         "uncovered": total_owned - total_covered,
         "per_tier": total_per_tier,
         "asserted": total_asserted,
+        "tier_sets": total_sets,
     }
     return summaries, chunks, tickets_totals
 
@@ -621,12 +707,13 @@ def build_index_payload(
     tier_colors = _resolve_tier_colors(store, tier_order)
     tier_labels = {t: _label_for(t) for t in tier_order}
     runs_by_id = {r.id: r for r in store.runs}
+    mixed_labels = _mixed_product_labels(store.runs)
 
     root = _new_dir(report_title)
     root["stats"] = _empty_stats(tier_order)
     for fr in store.files():
         display_path = _display_path(fr, prefix)
-        stats = _file_stats(fr, tier_order, runs_by_id)
+        stats = _file_stats(fr, tier_order, runs_by_id, mixed_labels)
         file_node = {
             "name": Path(display_path).name,
             "path": display_path,

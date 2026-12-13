@@ -4,27 +4,34 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import ClassVar
 
 from otto.coverage.renderer import spa_data
 from otto.coverage.renderer.spa_data import (
     OTTO_COV_DATA_FORMAT,
     SEARCH_CHUNK_WARN_BYTES,
+    asserted_only,
     build_index_payload,
     build_search_payload,
     build_symbols_payload,
     emit_chunks,
     iter_tree_files,
     line_states,
+    line_tier_signature,
     make_stamp,
     mangle_path,
+    tier_signature,
 )
 from otto.coverage.store.model import (
+    BranchHits,
     CoverageStore,
     FileRecord,
+    LineRecord,
     OverrideRecord,
     Thresholds,
     TicketRecord,
 )
+from tests._fixtures.paths import TESTS_ROOT
 
 
 def _write(tmp_path: Path, name: str, text: str) -> Path:
@@ -86,6 +93,7 @@ class TestIndexPayload:
             "per_tier": {"system": 0},
             "asserted_per_tier": {"system": 0},
             "asserted_only": 0,
+            "tier_sets": {},
         }
         assert payload["total_lines"] == 0
 
@@ -102,6 +110,7 @@ class TestIndexPayload:
             "per_tier": {"system": 0},
             "asserted_per_tier": {"system": 0},
             "asserted_only": 0,
+            "tier_sets": {},
         }
 
 
@@ -192,8 +201,18 @@ class TestProductDimension:
         )
         stats = payload["tree"]["stats"]
         assert stats["product_lines"] == {"app": 2, "agent": 1}
-        assert stats["ctx_product_lines"] == {"h1/app": {"app": 2}, "h1/agent": {"agent": 1}}
         assert stats["ctx_lines"] == {"h1/app": 2, "h1/agent": 1, "unit": 1}
+
+    def test_no_per_product_map_for_a_label_with_one_product(self, tmp_path):
+        """Every label here carries one product (or none), so its own
+        ``ctx_tier_sets`` map is the (context, product) pair's: no
+        ``ctx_product_tier_sets`` entry is emitted, at any node."""
+        payload = build_index_payload(
+            self._store(tmp_path), report_title="P", prefix=tmp_path, stamp="S"
+        )
+        assert payload["tree"]["stats"]["ctx_product_tier_sets"] == {}
+        assert payload["tree"]["files"][0]["stats"]["ctx_product_tier_sets"] == {}
+        assert "ctx_product_lines" not in payload["tree"]["stats"]
 
     def test_product_maps_sum_through_directory_rollup(self, tmp_path):
         """A parent's product maps are the SUM of its children's, and the
@@ -209,22 +228,48 @@ class TestProductDimension:
         root = payload["tree"]
         sub = next(d for d in root["dirs"] if d["name"] == "sub")
         assert sub["stats"]["product_lines"] == {"app": 1}
-        assert sub["stats"]["ctx_product_lines"] == {"h1/app": {"app": 1}}
+        assert sub["stats"]["product_tier_sets"] == {"app": {"0": 1}}
         assert root["stats"]["product_lines"] == {"app": 3, "agent": 1}
-        assert root["stats"]["ctx_product_lines"] == {
-            "h1/app": {"app": 3},
-            "h1/agent": {"agent": 1},
-        }
+        assert root["stats"]["product_tier_sets"] == {"app": {"0": 3}, "agent": {"0": 1}}
         assert (
-            sub["files"][0]["stats"]["ctx_product_lines"] is not sub["stats"]["ctx_product_lines"]
+            sub["files"][0]["stats"]["product_tier_sets"] is not sub["stats"]["product_tier_sets"]
         )
         assert (
-            sub["files"][0]["stats"]["ctx_product_lines"]["h1/app"]
-            is not sub["stats"]["ctx_product_lines"]["h1/app"]
+            sub["files"][0]["stats"]["product_tier_sets"]["app"]
+            is not sub["stats"]["product_tier_sets"]["app"]
         )
 
-    def test_format_is_three(self):
-        assert OTTO_COV_DATA_FORMAT == 3
+    def test_a_label_two_products_share_gets_a_per_product_map(self, tmp_path):
+        """A ``--tier`` name is free-form: tracefile tier ``h/app`` (no
+        product) carries the same label as host ``h`` product ``app``. The
+        label's ``ctx_tier_sets`` mixes both, so the pair (``h/app``, ``app``)
+        reads ``ctx_product_tier_sets``: only the product's run's lines, and
+        the entry stands (empty) in a file only the tracefile hit."""
+        store = CoverageStore(tier_order=["h/app", "system", "unit"])
+        run_a = store.add_run(tier="h/app", source="tracefile")
+        run_b = store.add_run(tier="system", source="run", host="h", product="app")
+        fr = store.get_or_create_file(path=tmp_path / "a.c")
+        line1 = fr.get_or_create_line(1)
+        line1.hits.add("h/app", 1)
+        line1.run_hits = {run_a: 1}
+        line2 = fr.get_or_create_line(2)
+        line2.hits.add("system", 1)
+        line2.run_hits = {run_b: 1}
+        only_a = store.get_or_create_file(path=tmp_path / "b.c").get_or_create_line(1)
+        only_a.hits.add("h/app", 1)
+        only_a.run_hits = {run_a: 1}
+
+        payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
+
+        assert {r["label"] for r in payload["runs"]} == {"h/app"}
+        files = {f["name"]: f["stats"] for f in payload["tree"]["files"]}
+        assert files["a.c"]["ctx_tier_sets"] == {"h/app": {"0": 1, "1": 1}}
+        assert files["a.c"]["ctx_product_tier_sets"] == {"h/app": {"app": {"1": 1}}}
+        assert files["b.c"]["ctx_product_tier_sets"] == {"h/app": {}}
+        assert payload["tree"]["stats"]["ctx_product_tier_sets"] == {"h/app": {"app": {"1": 1}}}
+
+    def test_format_is_four(self):
+        assert OTTO_COV_DATA_FORMAT == 4
 
 
 class TestRunContrib:
@@ -435,6 +480,7 @@ def test_index_payload_carries_ticket_summaries(tmp_path):
             "uncovered": 1,
             "per_tier": {"unit": 1},
             "asserted": {"unit": 0},
+            "tier_sets": {"0": 1},
             "chunk": payload["tickets"][0]["chunk"],
         }
     ]
@@ -515,6 +561,7 @@ def test_tickets_totals_dedupes_a_line_owned_by_two_tickets(tmp_path):
         "uncovered": 1,
         "per_tier": {"unit": 1},
         "asserted": {"unit": 0},
+        "tier_sets": {"0": 1},
     }
     # The per-ticket rows are UNCHANGED by this — they still overlap/sum to
     # more than the deduped card, which is exactly what the UI caption warns
@@ -534,6 +581,7 @@ def test_tickets_totals_is_zero_when_no_tickets(tmp_path):
         "uncovered": 0,
         "per_tier": {"unit": 0},
         "asserted": {"unit": 0},
+        "tier_sets": {},
     }
 
 
@@ -583,6 +631,7 @@ def test_tickets_totals_counts_a_sentinel_owned_line_once(tmp_path):
         "uncovered": 0,
         "per_tier": {"unit": 1},
         "asserted": {"unit": 0},
+        "tier_sets": {"0": 1},
     }
 
 
@@ -627,10 +676,20 @@ def _two_file_two_tier_ticket_store(tmp_path):
     return store
 
 
-def test_ticket_chunk_files_carry_per_tier_covered_counts(tmp_path):
+def _read_ticket_chunk(out: Path) -> dict:
+    """The one ticket chunk under *out*, parsed from its ``__OTTO_COV_TICKET__`` script."""
+    text = min((out / "cov_data" / "tickets").iterdir()).read_text()
+    body = text[text.index("(") + 1 : text.rindex(")")]
+    _chunk_id, payload = json.loads(f"[{body}]")
+    return payload
+
+
+def test_ticket_chunk_files_carry_tier_signatures(tmp_path):
     """Design §6.1 gap: without this the frontend can only decline to a
     single aggregate row under ticket scope, because a TicketChunk carried
-    owned/covered counts but no tier breakdown per file."""
+    owned/covered counts but no tier breakdown per file. A file's covered
+    lines are carried as signature counts, its owned lines as signature
+    ranges (key "" for an owned line no tier hit)."""
     out = tmp_path / "report"
     out.mkdir()
     emit_chunks(
@@ -640,13 +699,106 @@ def test_ticket_chunk_files_carry_per_tier_covered_counts(tmp_path):
         prefix=tmp_path,
         stamp="S",
     )
-    text = min((out / "cov_data" / "tickets").iterdir()).read_text()
-    body = text[text.index("(") + 1 : text.rindex(")")]
-    _chunk_id, payload = json.loads(f"[{body}]")
+    by_path = {f["path"]: f for f in _read_ticket_chunk(out)["files"]}
+    assert by_path["a.c"] == {
+        "path": "a.c",
+        "owned": 2,
+        "tier_sets": {"0": 1},
+        "owned_by_signature": {"0": [[1, 1]], "": [[2, 2]]},
+    }
+    assert by_path["b.c"] == {
+        "path": "b.c",
+        "owned": 1,
+        "tier_sets": {"1": 1},
+        "owned_by_signature": {"1": [[1, 1]]},
+    }
 
-    by_path = {f["path"]: f for f in payload["files"]}
-    assert by_path["a.c"]["per_tier"] == {"unit": 1, "system": 0}
-    assert by_path["b.c"]["per_tier"] == {"unit": 0, "system": 1}
+
+def _tier_signature_ticket_store(tmp_path):
+    """Two tickets sharing line 2; mixed real/asserted/unhit lines over two files."""
+    store = CoverageStore(tier_order=["system", "unit", "manual"])
+    a = store.get_or_create_file(path=tmp_path / "a.c")
+    for lineno, tickets, hits, asserted in (
+        (1, ["T-1"], {"system": 1}, []),
+        (2, ["T-1", "T-2"], {"system": 1, "unit": 3}, []),
+        (3, ["T-1"], {"manual": 1}, ["manual"]),
+        (4, ["T-1"], {}, []),
+        (5, ["T-1"], {}, []),
+        (7, ["T-2"], {"unit": 1, "manual": 1}, ["manual"]),
+        (8, [], {"unit": 1}, []),  # unowned: in no ticket figure
+    ):
+        line = a.get_or_create_line(lineno)
+        line.ticket = list(tickets)
+        for tier, n in hits.items():
+            line.hits.add(tier, n)
+        line.asserted = {t: [0] for t in asserted}
+    b = store.get_or_create_file(path=tmp_path / "b.c")
+    only = b.get_or_create_line(1)
+    only.ticket = ["T-2"]
+    only.hits.add("unit", 1)
+    for tid in ("T-1", "T-2"):
+        store.tickets[tid] = TicketRecord(id=tid, url=None, commits=["c"])
+    return store
+
+
+def _derived_counts(sets: dict[str, int], tiers: list[str]) -> tuple[dict, dict]:
+    """(per_tier, asserted) as the signatures that contain a tier / star it."""
+    per_tier = dict.fromkeys(tiers, 0)
+    asserted = dict.fromkeys(tiers, 0)
+    for sig, n in sets.items():
+        for tier, starred in _sig_tiers(sig, tiers):
+            per_tier[tier] += n
+            asserted[tier] += n if starred else 0
+    return per_tier, asserted
+
+
+def test_ticket_tier_sets_match_existing_fields(tmp_path):
+    store = _tier_signature_ticket_store(tmp_path)
+    tiers = list(store.tier_order)
+    payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
+
+    for summary in payload["tickets"]:
+        sets = summary["tier_sets"]
+        assert sum(sets.values()) == summary["covered"]
+        assert _derived_counts(sets, tiers) == (summary["per_tier"], summary["asserted"])
+    totals = payload["tickets_totals"]
+    assert sum(totals["tier_sets"].values()) == totals["covered"]
+    assert _derived_counts(totals["tier_sets"], tiers) == (totals["per_tier"], totals["asserted"])
+    # line 2 is owned by two tickets and counted once in the totals
+    by_id = {t["id"]: t for t in payload["tickets"]}
+    assert totals["tier_sets"] == {"0+1": 1, "0": 1, "2*": 1, "1+2*": 1, "1": 1}
+    assert by_id["T-1"]["tier_sets"] == {"0": 1, "0+1": 1, "2*": 1}
+    assert by_id["T-2"]["tier_sets"] == {"0+1": 1, "1+2*": 1, "1": 1}
+
+    out = tmp_path / "report"
+    out.mkdir()
+    emit_chunks(store, out, report_title="P", prefix=tmp_path, stamp="S")
+    for chunk_path in (out / "cov_data" / "tickets").iterdir():
+        text = chunk_path.read_text()
+        _id, chunk = json.loads(f"[{text[text.index('(') + 1 : text.rindex(')')]}]")
+        summary = by_id[chunk["id"]]
+        merged: dict[str, int] = {}
+        for f in chunk["files"]:
+            owned_lines = [
+                n
+                for ranges in f["owned_by_signature"].values()
+                for first, last in ranges
+                for n in range(first, last + 1)
+            ]
+            assert len(owned_lines) == len(set(owned_lines)) == f["owned"]
+            # per signature, the ranges hold exactly the counted lines; "" holds the unhit
+            for sig, n in f["tier_sets"].items():
+                ranges = f["owned_by_signature"][sig]
+                assert sum(last - first + 1 for first, last in ranges) == n
+            unhit = f["owned_by_signature"].get("", [])
+            assert f["owned"] - sum(f["tier_sets"].values()) == sum(
+                last - first + 1 for first, last in unhit
+            )
+            assert "" not in f["tier_sets"]
+            for sig, n in f["tier_sets"].items():
+                merged[sig] = merged.get(sig, 0) + n
+        assert merged == summary["tier_sets"]
+        assert sum(f["owned"] for f in chunk["files"]) == summary["owned"]
 
 
 class TestOverrideProvenance:
@@ -913,3 +1065,162 @@ class TestRunTimestamps:
     def test_unparseable_captured_at_is_shown_as_is(self):
         run = self._payload("last tuesday")["runs"][0]
         assert run["captured_at_display"] == "last tuesday"
+
+
+def test_tier_signature_orders_indices_and_marks_asserted():
+    ti = {"system": 0, "unit": 1, "manual": 2}
+    assert tier_signature(["unit", "system"], {}, ti) == "0+1"
+    assert tier_signature(["manual", "system"], {"manual"}, ti) == "0+2*"
+    assert tier_signature([], {}, ti) is None
+
+
+def test_line_tier_signature_matches_shared_fixture():
+    # The covapp's `lineSignature` (web/src/covapp/tiers.ts) reads the same cases,
+    # a tier named `toString` included: `asserted` is a membership test on both
+    # sides, never a lookup. Each case goes through a real line record, so the
+    # zero-hit cases pin the emitter's positive-hit filter too.
+    cases = json.loads((TESTS_ROOT / "_fixtures" / "tier_signatures.json").read_text())
+    assert cases
+    for case in cases:
+        tier_index = {tier: i for i, tier in enumerate(case["tier_order"])}
+        line = LineRecord(line_number=1)
+        for tier, n in case["hits"].items():
+            line.hits.add(tier, n)
+        line.asserted = {tier: list(ids) for tier, ids in case["asserted"].items()}
+        assert line_tier_signature(line, tier_index) == case["signature"], case
+
+
+def test_asserted_only_is_true_only_when_every_tier_is_starred():
+    assert asserted_only("0*+2*") is True
+    assert asserted_only("0*+2") is False
+    assert asserted_only("1") is False
+
+
+def test_every_tier_a_line_can_hit_is_in_tier_order(tmp_path):
+    """The invariant `tier_signature` (and the covapp's `lineSignature`) rely on.
+
+    Every writer of a hit pairs it with `register_tier` (`add_run`, the
+    tracefile/validity/override loaders), and `CoverageStore.load` registers
+    every tier a stored line, branch or function carries, so a tier that hit a
+    line is always in `tier_order`.
+    """
+    store = CoverageStore()
+    store.add_run(tier="unit", source="run", host="h", product="p")
+    assert store.tier_order == ["unit"]
+
+    fr = store.get_or_create_file(path=tmp_path / "a.c")
+    fr.get_or_create_line(1).hits.add("system", 1)
+    path = tmp_path / "store.json"
+    store.save(path=path)
+    assert CoverageStore.load(path=path).tier_order == ["unit", "system"]
+
+
+def _walk_nodes(node: dict):
+    """Every file and directory node's stats under (and including) *node*."""
+    yield node["stats"]
+    for f in node["files"]:
+        yield f["stats"]
+    for d in node["dirs"]:
+        yield from _walk_nodes(d)
+
+
+def _sig_tiers(sig: str, tier_order: list[str]) -> list[tuple[str, bool]]:
+    return [(tier_order[int(part.rstrip("*"))], part.endswith("*")) for part in sig.split("+")]
+
+
+class TestTierSets:
+    TIERS: ClassVar[list[str]] = ["system", "unit", "manual"]
+
+    def _store(self, tmp_path):
+        store = CoverageStore(tier_order=self.TIERS)
+        r_sys = store.add_run(tier="system", source="run", host="h1", product="app")
+        r_unit = store.add_run(tier="unit", source="run", host="h2", product="app")
+        r_unit2 = store.add_run(tier="unit", source="run", host="h1", product="agent")
+        for rel in ("top.c", "sub/inner.c"):
+            fr = store.get_or_create_file(path=tmp_path / rel)
+            both = fr.get_or_create_line(1)
+            both.hits.add("system", 1)
+            both.hits.add("unit", 2)
+            both.run_hits = {r_sys: 1, r_unit: 2, r_unit2: 0}
+            only_unit = fr.get_or_create_line(2)
+            only_unit.hits.add("unit", 1)
+            only_unit.run_hits = {r_unit: 1, r_unit2: 1}
+            asserted = fr.get_or_create_line(3)
+            asserted.hits.add("manual", 1)
+            asserted.asserted = {"manual": [0]}
+            fr.get_or_create_line(4)  # unhit
+            branchy = fr.get_or_create_line(5)
+            branchy.hits.add("unit", 1)
+            branchy.run_hits = {r_unit: 1}
+            branch = BranchHits(block=0, branch=0)
+            branch.hits.add("unit", 1)
+            branchy.branches.append(branch)
+            mixed = fr.get_or_create_line(6)  # a real system hit plus an asserted manual one
+            mixed.hits.add("system", 1)
+            mixed.hits.add("manual", 1)
+            mixed.asserted = {"manual": [0]}
+        return store
+
+    def test_file_line_gets_one_signature_per_distinct_tier_set(self, tmp_path):
+        payload = build_index_payload(
+            self._store(tmp_path), report_title="P", prefix=tmp_path, stamp="S"
+        )
+        top = _find_file(payload["tree"], "top.c")
+        assert top["stats"]["lines"]["tier_sets"] == {"0+1": 1, "1": 2, "2*": 1, "0+2*": 1}
+        assert top["stats"]["branches"]["tier_sets"] == {"1": 1}
+
+    def test_file_and_dir_tier_sets_partition_hits(self, tmp_path):
+        payload = build_index_payload(
+            self._store(tmp_path), report_title="P", prefix=tmp_path, stamp="S"
+        )
+        nodes = list(_walk_nodes(payload["tree"]))
+        assert len(nodes) == 4  # root, top.c, sub, sub/inner.c
+        for stats in nodes:
+            lines = stats["lines"]
+            sets = lines["tier_sets"]
+            assert sum(sets.values()) == lines["hit"]
+            asserted_only = sum(
+                n
+                for sig, n in sets.items()
+                if all(starred for _, starred in _sig_tiers(sig, self.TIERS))
+            )
+            assert asserted_only == lines["asserted_only"]
+            assert lines["hit"] - asserted_only == sum(
+                n
+                for sig, n in sets.items()
+                if any(not starred for _, starred in _sig_tiers(sig, self.TIERS))
+            )
+            for tier in self.TIERS:
+                containing = {
+                    sig: n for sig, n in sets.items() if tier in dict(_sig_tiers(sig, self.TIERS))
+                }
+                assert sum(containing.values()) == lines["per_tier"][tier]
+                assert (
+                    sum(
+                        n
+                        for sig, n in containing.items()
+                        if dict(_sig_tiers(sig, self.TIERS))[tier]
+                    )
+                    == lines["asserted_per_tier"][tier]
+                )
+            branches = stats["branches"]
+            assert sum(branches["tier_sets"].values()) == branches["hit"]
+            assert all("*" not in sig for sig in branches["tier_sets"])
+            for label, n in stats["ctx_lines"].items():
+                assert sum(stats["ctx_tier_sets"][label].values()) == n
+            for product, n in stats["product_lines"].items():
+                assert sum(stats["product_tier_sets"][product].values()) == n
+            for per_sig in (*stats["ctx_tier_sets"].values(), *stats["product_tier_sets"].values()):
+                assert all("*" not in sig for sig in per_sig)
+
+    def test_context_and_product_signatures_use_only_that_labels_runs(self, tmp_path):
+        payload = build_index_payload(
+            self._store(tmp_path), report_title="P", prefix=tmp_path, stamp="S"
+        )
+        stats = _find_file(payload["tree"], "top.c")["stats"]
+        # line 1: h1/app = system run only, h2/app = unit run only (zero-hit unit2 ignored)
+        assert stats["ctx_tier_sets"]["h1/app"] == {"0": 1}
+        assert stats["ctx_tier_sets"]["h2/app"] == {"1": 3}
+        assert stats["ctx_tier_sets"]["h1/agent"] == {"1": 1}
+        assert stats["product_tier_sets"]["app"] == {"0+1": 1, "1": 2}
+        assert stats["product_tier_sets"]["agent"] == {"1": 1}

@@ -7,15 +7,19 @@
 // One shared function now answers it, so the pages cannot drift again.
 import { describe, expect, it } from "vitest";
 
+import type { FocusScope } from "./contexts";
 import {
   chunkTierRows,
   focusedTreeRow,
   keyColumnLabel,
+  type RowFilter,
+  rowCounts,
+  scopeLine,
   tierRows,
-  withHideAssertedSuffix,
 } from "./format";
-import { emptyStats, makeIndex } from "./testUtils";
-import type { FileChunk } from "./types";
+import { emptyStats, makeIndex, tierSetsFor } from "./testUtils";
+import { EVERY_TIER, type TierSelection } from "./tiers";
+import type { FileChunk, Stats } from "./types";
 
 describe("keyColumnLabel", () => {
   it("names both dimensions when a ticket and a context compose", () => {
@@ -66,34 +70,58 @@ describe("keyColumnLabel", () => {
 describe("focusedTreeRow under a product scope", () => {
   const index = makeIndex({ tier_colors: { system: "green" } });
   const stats = emptyStats({
-    lines: { total: 20, hit: 12, per_tier: {}, asserted_per_tier: {}, asserted_only: 0 },
+    lines: {
+      tier_sets: { "0": 12 },
+      total: 20,
+      hit: 12,
+      per_tier: { system: 12 },
+      asserted_per_tier: {},
+      asserted_only: 0,
+    },
     ctx_lines: { nightly: 5 },
     product_lines: { app: 7 },
-    ctx_product_lines: { nightly: { app: 3 } },
+    ctx_product_tier_sets: {},
+    ctx_tier_sets: tierSetsFor({ nightly: 5 }),
+    product_tier_sets: tierSetsFor({ app: 7 }),
   });
 
   it("a bare product scope reads product_lines and carries no tier dot", () => {
-    const [row] = focusedTreeRow(index, stats, {
-      label: "app",
-      tier: "",
-      runs: [],
-      ctxLabel: null,
-      product: "app",
-    });
+    const [row] = focusedTreeRow(
+      index,
+      stats,
+      {
+        label: "app",
+        tier: "",
+        runs: [],
+        memberRuns: [],
+        ctxLabel: null,
+        product: "app",
+        emptiedBySelection: false,
+      },
+      EVERY_TIER,
+    );
     expect(row.label).toBe("app");
     expect(row.line).toEqual([7, 20]);
     expect(row.dotColor).toBeUndefined();
   });
 
-  it("a ctx ∧ product scope reads the pair count and keeps the context's tier dot", () => {
-    const [row] = focusedTreeRow(index, stats, {
-      label: "nightly · app",
-      tier: "system",
-      runs: [],
-      ctxLabel: "nightly",
-      product: "app",
-    });
-    expect(row.line).toEqual([3, 20]);
+  it("a ctx ∧ product scope reads the context's own count and keeps its tier dot", () => {
+    // A label determines its product, so the context's count IS the pair's.
+    const [row] = focusedTreeRow(
+      index,
+      stats,
+      {
+        label: "nightly · app",
+        tier: "system",
+        runs: [],
+        memberRuns: [],
+        ctxLabel: "nightly",
+        product: "app",
+        emptiedBySelection: false,
+      },
+      EVERY_TIER,
+    );
+    expect(row.line).toEqual([5, 20]);
     expect(row.dotColor).toBe("green");
   });
 });
@@ -102,6 +130,8 @@ describe("focusedTreeRow under a product scope", () => {
 // longer counts as proof that tier (or "all tiers") covers it. Both
 // recompute helpers default `hideAsserted` to `false`, so every existing
 // call site (which never passes the new argument) stays byte-identical.
+const HIDE_ASSERTED: TierSelection = { indices: null, hideAsserted: true };
+
 describe("chunkTierRows: hideAsserted (Task 11)", () => {
   function makeChunk(): FileChunk {
     return {
@@ -132,7 +162,7 @@ describe("chunkTierRows: hideAsserted (Task 11)", () => {
 
   it("subtracts asserted-only lines from both the tier row and the all-tiers row when hideAsserted", () => {
     const index = makeIndex({ tier_order: ["bench"], tier_labels: {}, tier_colors: {} });
-    const rows = chunkTierRows(index, makeChunk(), true);
+    const rows = chunkTierRows(index, makeChunk(), HIDE_ASSERTED);
     const bench = rows.find((r) => r.key === "bench");
     const all = rows.find((r) => r.key === "all");
     // line1 no longer counts (its only hit is asserted); line2 still does.
@@ -142,8 +172,8 @@ describe("chunkTierRows: hideAsserted (Task 11)", () => {
 
   it("never changes the denominator (lineTotal) or branch counts", () => {
     const index = makeIndex({ tier_order: ["bench"], tier_labels: {}, tier_colors: {} });
-    const hidden = chunkTierRows(index, makeChunk(), true);
-    const shown = chunkTierRows(index, makeChunk(), false);
+    const hidden = chunkTierRows(index, makeChunk(), HIDE_ASSERTED);
+    const shown = chunkTierRows(index, makeChunk(), EVERY_TIER);
     expect(hidden.find((r) => r.key === "bench")?.line?.[1]).toBe(
       shown.find((r) => r.key === "bench")?.line?.[1],
     );
@@ -157,6 +187,7 @@ describe("tierRows: hideAsserted (Task 11)", () => {
   function makeStats() {
     return emptyStats({
       lines: {
+        tier_sets: { "0*": 2, "0": 3 },
         total: 10,
         hit: 5,
         per_tier: { bench: 5 },
@@ -166,27 +197,272 @@ describe("tierRows: hideAsserted (Task 11)", () => {
     });
   }
 
-  it("uses the raw hit/per-tier counts by default", () => {
+  it("counts every hit with no pin", () => {
     const index = makeIndex({ tier_order: ["bench"], tier_labels: {}, tier_colors: {} });
-    const rows = tierRows(index, makeStats());
+    const rows = tierRows(index, makeStats(), EVERY_TIER);
     expect(rows.find((r) => r.key === "bench")?.line).toEqual([5, 10]);
     expect(rows.find((r) => r.key === "all")?.line).toEqual([5, 10]);
   });
 
-  it("subtracts asserted_per_tier/asserted_only when hideAsserted", () => {
+  it("drops the asserted-only lines when the selection hides asserted", () => {
     const index = makeIndex({ tier_order: ["bench"], tier_labels: {}, tier_colors: {} });
-    const rows = tierRows(index, makeStats(), true);
+    const rows = tierRows(index, makeStats(), { indices: null, hideAsserted: true });
     expect(rows.find((r) => r.key === "bench")?.line).toEqual([3, 10]);
     expect(rows.find((r) => r.key === "all")?.line).toEqual([3, 10]);
   });
 });
 
-describe("withHideAssertedSuffix (Task 11)", () => {
-  it("appends the suffix while active", () => {
-    expect(withHideAssertedSuffix("whole project", true)).toBe("whole project · asserted hidden");
+describe("scopeLine", () => {
+  it("names the tier selection by label, then hide-asserted", () => {
+    expect(scopeLine("src", { hideAsserted: true, tierLabels: ["System", "Unit"] })).toBe(
+      "src · tiers: System, Unit · asserted hidden",
+    );
   });
 
-  it("is a no-op when inactive — byte-identical to the bare scope string", () => {
-    expect(withHideAssertedSuffix("whole project", false)).toBe("whole project");
+  it("names the tier selection alone", () => {
+    expect(scopeLine("src", { hideAsserted: false, tierLabels: ["Unit"] })).toBe(
+      "src · tiers: Unit",
+    );
+  });
+
+  it("appends only the asserted suffix without a tier pin", () => {
+    expect(scopeLine("whole project", { hideAsserted: true, tierLabels: [] })).toBe(
+      "whole project · asserted hidden",
+    );
+  });
+
+  it("returns the scope unchanged with no pins", () => {
+    expect(scopeLine("src", { hideAsserted: false, tierLabels: [] })).toBe("src");
+  });
+});
+
+// The figures function under a tier pin. The node mirrors the emitter test's
+// store fixture: one line hit by system+unit, one by unit only, one manual
+// line whose only evidence is an assertion, one unhit line, and a branch
+// taken by unit only.
+describe("rowCounts under a tier selection", () => {
+  const index = makeIndex({
+    tier_order: ["system", "unit", "manual"],
+    tier_labels: { system: "System", unit: "Unit", manual: "Manual" },
+    tier_colors: { system: "green", unit: "blue", manual: "grey" },
+  });
+  const stats: Stats = emptyStats({
+    lines: {
+      tier_sets: { "0+1": 1, "1": 1, "2*": 1 },
+      total: 4,
+      hit: 3,
+      per_tier: { system: 1, unit: 2, manual: 1 },
+      asserted_per_tier: { manual: 1 },
+      asserted_only: 1,
+    },
+    branches: { tier_sets: { "1": 1 }, total: 2, hit: 1, per_tier: { unit: 1 } },
+    ctx_tier_sets: { nightly: { "0": 1 } },
+    product_tier_sets: { app: { "0+1": 1, "1": 1 } },
+  });
+  const only = (...indices: number[]): TierSelection => ({
+    indices: new Set(indices),
+    hideAsserted: false,
+  });
+  const plain = (selection: TierSelection): RowFilter => ({
+    scope: undefined,
+    ticketActive: false,
+    selection,
+  });
+  const nightly = (emptiedBySelection: boolean): FocusScope => ({
+    label: "nightly",
+    tier: "system",
+    runs: [],
+    memberRuns: [],
+    ctxLabel: "nightly",
+    product: null,
+    emptiedBySelection,
+  });
+
+  it("with no pin reads today's numbers and excludes nothing", () => {
+    const counts = rowCounts(index, stats, plain(EVERY_TIER));
+    expect(counts.line).toEqual([3, 4]);
+    expect(counts.branch).toEqual([1, 2]);
+    expect(counts.tiers).toEqual({
+      system: { line: [1, 4], branch: [0, 2], excluded: false },
+      unit: { line: [2, 4], branch: [1, 2], excluded: false },
+      manual: { line: [1, 4], branch: [0, 2], excluded: false },
+    });
+  });
+
+  it("hide asserted alone reads hit minus the asserted-only lines", () => {
+    const counts = rowCounts(index, stats, plain({ indices: null, hideAsserted: true }));
+    expect(counts.line).toEqual([2, 4]);
+    expect(counts.tiers["manual"]).toEqual({ line: [0, 4], branch: [0, 2], excluded: false });
+  });
+
+  it("a {unit} pin counts the lines unit hit; unselected tiers keep their real count, excluded", () => {
+    const counts = rowCounts(index, stats, plain(only(1)));
+    expect(counts.line).toEqual([2, 4]);
+    expect(counts.branch).toEqual([1, 2]);
+    expect(counts.tiers["unit"]).toEqual({ line: [2, 4], branch: [1, 2], excluded: false });
+    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: [0, 2], excluded: true });
+    expect(counts.tiers["manual"]?.excluded).toBe(true);
+  });
+
+  it("two of three tiers count a line both hit once, never the per-tier sum", () => {
+    // system hit 1 line, unit 2, and they share one: the union is 2, not 3.
+    const counts = rowCounts(index, stats, plain(only(0, 1)));
+    expect(counts.line).toEqual([2, 4]);
+    expect(counts.branch).toEqual([1, 2]);
+    expect(counts.tiers["manual"]?.excluded).toBe(true);
+  });
+
+  it("Branch % follows the selection over branches.tier_sets", () => {
+    expect(rowCounts(index, stats, plain(only(0))).branch).toEqual([0, 2]);
+  });
+
+  it("reads only the signatures: per_tier, hit and the asserted rollups are not consulted", () => {
+    const stale: Stats = {
+      ...stats,
+      lines: { ...stats.lines, hit: 99, per_tier: {}, asserted_per_tier: {}, asserted_only: 0 },
+      branches: { ...stats.branches, hit: 99, per_tier: {} },
+    };
+    expect(rowCounts(index, stale, plain(EVERY_TIER))).toEqual(
+      rowCounts(index, stats, plain(EVERY_TIER)),
+    );
+  });
+
+  it("a ticket alone: tier columns are the ticket-scoped counts; branches decline", () => {
+    // `stats` stands in for a ticket-scoped node: its tier_sets are the ticket's.
+    const counts = rowCounts(index, stats, {
+      scope: undefined,
+      ticketActive: true,
+      selection: only(1),
+    });
+    expect(counts.line).toEqual([2, 4]);
+    expect(counts.branch).toBe("na");
+    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: "na", excluded: true });
+    expect(counts.tiers["unit"]).toEqual({ line: [2, 4], branch: "na", excluded: false });
+  });
+
+  it("a ticket with a context declines everything, pinned or not", () => {
+    for (const selection of [EVERY_TIER, only(1)]) {
+      const counts = rowCounts(index, stats, {
+        scope: nightly(selection !== EVERY_TIER),
+        ticketActive: true,
+        selection,
+      });
+      expect(counts.line).toBe("na");
+      expect(counts.branch).toBe("na");
+      for (const tier of index.tier_order) {
+        expect(counts.tiers[tier]?.line).toBe("na");
+        expect(counts.tiers[tier]?.branch).toBe("na");
+      }
+    }
+  });
+
+  it("a context's own column mirrors Line % while its tier is selected", () => {
+    const counts = rowCounts(index, stats, {
+      scope: nightly(false),
+      ticketActive: false,
+      selection: EVERY_TIER,
+    });
+    expect(counts.line).toEqual([1, 4]);
+    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: "na", excluded: false });
+    expect(counts.tiers["unit"]).toEqual({ line: [0, 4], branch: "na", excluded: false });
+  });
+
+  it("a context the pin empties reads 0, its own column dimmed with its value still computed", () => {
+    const counts = rowCounts(index, stats, {
+      scope: nightly(true),
+      ticketActive: false,
+      selection: only(1),
+    });
+    expect(counts.line).toEqual([0, 4]);
+    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: "na", excluded: true });
+    expect(counts.tiers["unit"]).toEqual({ line: [0, 4], branch: "na", excluded: false });
+    expect(counts.tiers["manual"]).toEqual({ line: [0, 4], branch: "na", excluded: true });
+  });
+
+  it("a tier-spanning product counts its selected signatures and declines its tier columns", () => {
+    const app: FocusScope = {
+      label: "app",
+      tier: "",
+      runs: [],
+      memberRuns: [],
+      ctxLabel: null,
+      product: "app",
+      emptiedBySelection: false,
+    };
+    const counts = rowCounts(index, stats, { scope: app, ticketActive: false, selection: only(0) });
+    expect(counts.line).toEqual([1, 4]);
+    expect(counts.tiers["system"]?.line).toBe("na");
+    expect(counts.tiers["unit"]?.line).toBe("na");
+  });
+
+  it("tierRows labels the summary row by the pin and marks unselected tiers excluded", () => {
+    const pinned = tierRows(index, stats, only(1));
+    expect(pinned.find((r) => r.key === "all")?.label).toBe("Selected tiers");
+    expect(pinned.find((r) => r.key === "all")?.line).toEqual([2, 4]);
+    expect(pinned.find((r) => r.key === "system")).toMatchObject({ line: [1, 4], excluded: true });
+    expect(pinned.find((r) => r.key === "unit")).toMatchObject({ line: [2, 4], excluded: false });
+    const unpinned = tierRows(index, stats, EVERY_TIER);
+    expect(unpinned.find((r) => r.key === "all")?.label).toBe("All tiers");
+    expect(unpinned.some((r) => r.excluded === true)).toBe(false);
+  });
+});
+
+// The file page's card under a tier pin: a line counts when a selected tier
+// hit it (`lineCovered`), a branch when a selected tier took it
+// (`branchTaken`); an unselected tier keeps its real figures, excluded.
+describe("chunkTierRows under a tier selection", () => {
+  const index = makeIndex({
+    tier_order: ["system", "unit"],
+    tier_labels: { system: "System", unit: "Unit" },
+    tier_colors: { system: "green", unit: "blue" },
+  });
+  const chunk: FileChunk = {
+    stamp: "stamp-1",
+    chunk: "a.c",
+    path: "a.c",
+    source: "1\n2\n3",
+    lines: {
+      "1": { hits: { system: 4, unit: 0 }, branches: [], state: null },
+      "2": {
+        hits: { system: 1, unit: 2 },
+        branches: [
+          { block: 0, branch: 0, hits: { system: 1, unit: 0 }, reachable: {} },
+          { block: 0, branch: 1, hits: { system: 0, unit: 3 }, reachable: {} },
+        ],
+        state: null,
+      },
+      "3": { hits: { system: 0, unit: 0 }, branches: [], state: null },
+    },
+    excluded: [],
+  };
+  const unit: TierSelection = { indices: new Set([1]), hideAsserted: false };
+
+  it("with no pin reads every tier's hits under All tiers", () => {
+    const rows = chunkTierRows(index, chunk);
+    expect(rows.find((r) => r.key === "all")).toMatchObject({
+      label: "All tiers",
+      line: [2, 3],
+      branch: [2, 2],
+    });
+    expect(rows.some((r) => r.excluded === true)).toBe(false);
+  });
+
+  it("a {unit} pin counts unit's lines and branches; system keeps its own, excluded", () => {
+    const rows = chunkTierRows(index, chunk, unit);
+    expect(rows.find((r) => r.key === "all")).toMatchObject({
+      label: "Selected tiers",
+      line: [1, 3],
+      branch: [1, 2],
+    });
+    expect(rows.find((r) => r.key === "system")).toMatchObject({
+      line: [2, 3],
+      branch: [1, 2],
+      excluded: true,
+    });
+    expect(rows.find((r) => r.key === "unit")).toMatchObject({
+      line: [1, 3],
+      branch: [1, 2],
+      excluded: false,
+    });
   });
 });

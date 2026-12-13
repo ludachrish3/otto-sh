@@ -32,22 +32,60 @@ if (typeof globalThis.CSS === "undefined") {
  * how callers already built ad hoc stats fixtures before this migration. */
 export function emptyStats(overrides: Partial<Stats> = {}): Stats {
   return {
-    lines: { total: 0, hit: 0, per_tier: {}, asserted_per_tier: {}, asserted_only: 0 },
-    branches: { total: 0, hit: 0, per_tier: {} },
+    lines: {
+      total: 0,
+      hit: 0,
+      per_tier: {},
+      tier_sets: {},
+      asserted_per_tier: {},
+      asserted_only: 0,
+    },
+    branches: { total: 0, hit: 0, per_tier: {}, tier_sets: {} },
     flags: { stale: 0, aging: 0, excluded: 0 },
     ctx_lines: {},
     product_lines: {},
-    ctx_product_lines: {},
+    ctx_product_tier_sets: {},
+    ctx_tier_sets: {},
+    product_tier_sets: {},
     ...overrides,
   };
 }
 
+/** Single-tier signature maps for `Stats.ctx_tier_sets`/`product_tier_sets`:
+ * every key's lines were hit by tier index `tier` alone (`"0"` by default, the
+ * `system` tier of `makeIndex`, which is also `makeRun`'s default tier). A key
+ * with no lines is in no map. Overlapping tiers are written out explicitly. */
+export function tierSetsFor(
+  perKey: Record<string, number>,
+  tier = 0,
+): Record<string, Record<string, number>> {
+  const out: Record<string, Record<string, number>> = {};
+  for (const [key, n] of Object.entries(perKey)) {
+    if (n > 0) out[key] = { [String(tier)]: n };
+  }
+  return out;
+}
+
 /** A one-level tree whose file nodes carry the given per-label hit-line
- * counts (`stats.ctx_lines`), rolled up into the root the way
+ * counts (`stats.ctx_lines`, and the matching single-tier
+ * `stats.ctx_tier_sets` of `tierSetsFor`), rolled up into the root the way
  * `spa_data._add_stats` rolls them: a line lives in one file, so the root's
  * per-label count is the sum of its files'. `files` maps a display path to
- * `{label: distinct lines that label's captures hit in that file}`. */
-export function ctxTree(files: Record<string, Record<string, number>>, total = 0): DirNode {
+ * `{label: distinct lines that label's captures hit in that file}`.
+ * `labelTiers` names a label's tier index (default 0). */
+export function ctxTree(
+  files: Record<string, Record<string, number>>,
+  total = 0,
+  labelTiers: Record<string, number> = {},
+): DirNode {
+  // A label's lines were hit by its own tier (index 0 when not named).
+  const setsOf = (perLabel: Record<string, number>) => {
+    const out: Record<string, Record<string, number>> = {};
+    for (const [label, n] of Object.entries(perLabel)) {
+      Object.assign(out, tierSetsFor({ [label]: n }, labelTiers[label] ?? 0));
+    }
+    return out;
+  };
   const root: Record<string, number> = {};
   for (const perLabel of Object.values(files)) {
     for (const [label, n] of Object.entries(perLabel)) root[label] = (root[label] ?? 0) + n;
@@ -59,11 +97,19 @@ export function ctxTree(files: Record<string, Record<string, number>>, total = 0
       name: path.split("/").pop() ?? path,
       path,
       chunk: path.replaceAll("/", "_"),
-      stats: emptyStats({ ctx_lines: perLabel }),
+      stats: emptyStats({ ctx_lines: perLabel, ctx_tier_sets: setsOf(perLabel) }),
     })),
     stats: emptyStats({
-      lines: { total, hit: 0, per_tier: {}, asserted_per_tier: {}, asserted_only: 0 },
+      lines: {
+        total,
+        hit: 0,
+        per_tier: {},
+        tier_sets: {},
+        asserted_per_tier: {},
+        asserted_only: 0,
+      },
       ctx_lines: root,
+      ctx_tier_sets: setsOf(root),
     }),
   };
 }
@@ -120,7 +166,14 @@ export function makeIndex(overrides: Partial<IndexPayload> = {}): IndexPayload {
     total_lines: 0,
     tree: { name: "acme-fw", dirs: [], files: [], stats: emptyStats() },
     tickets: [],
-    tickets_totals: { owned: 0, covered: 0, uncovered: 0, per_tier: {}, asserted: {} },
+    tickets_totals: {
+      owned: 0,
+      covered: 0,
+      uncovered: 0,
+      per_tier: {},
+      asserted: {},
+      tier_sets: {},
+    },
     ...overrides,
   };
 }

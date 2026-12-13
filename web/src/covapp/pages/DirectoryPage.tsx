@@ -10,6 +10,7 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { Disclosure } from "@/ui/Disclosure";
 import { type TreeColumn, TreeView } from "@/ui/TreeView";
+import { cx } from "@/utils/cx";
 
 import { AppShell } from "../chrome/AppShell";
 import { PctCell } from "../chrome/PctCell";
@@ -19,19 +20,20 @@ import { resolveScope } from "../contexts";
 import { loadTicketChunk, StampMismatchError } from "../data";
 import { useFocus, useHashLocation } from "../focus";
 import {
-  type Count,
   crumbsFor,
   encodePath,
   fmtCount,
   focusedTreeRow,
   keyColumnLabel,
+  pctOf,
   type RowFilter,
   rowCounts,
+  scopeLine,
   tierRows,
-  withHideAssertedSuffix,
 } from "../format";
-import { findNode, fmtPct, pct } from "../stats";
-import { scopeTreeToTicket, ticketChunkToFileLines, ticketTreeRow } from "../tickets";
+import { EXCLUDED_TIER_CLASS, EXCLUDED_TIER_TITLE, findNode, fmtPct } from "../stats";
+import { scopeTreeToTicket, ticketChunkScope, ticketTreeRow } from "../tickets";
+import { tierLabel, tierLabels } from "../tiers";
 import type { DirNode, FileNode, IndexPayload, Stats, TicketChunk } from "../types";
 import { GuardScreen } from "./GuardScreen";
 
@@ -87,17 +89,12 @@ function buildColumns(index: IndexPayload): TreeColumn[] {
     ...index.tier_order.map(
       (tier): TreeColumn => ({
         id: `tier:${tier}`,
-        label: index.tier_labels[tier] ?? tier,
+        label: tierLabel(index, tier),
         width: "64px",
       }),
     ),
     { id: "flags", label: "Flags", width: "200px" },
   ];
-}
-
-/** A count as a percentage cell: `null` for "no lines", `"na"` declined. */
-function pctOf(count: Count): number | null | "na" {
-  return count === "na" ? "na" : pct(count[0], count[1]);
 }
 
 /** A cell's sort key: a declined cell ("—") sorts below every real number,
@@ -203,12 +200,20 @@ function renderCellsFor(index: IndexPayload, filter: RowFilter) {
       ),
     ];
     for (const tier of index.tier_order) {
-      const value = pctOf(counts.tiers[tier]?.line ?? "na");
+      const figure = counts.tiers[tier];
+      const value = pctOf(figure?.line ?? "na");
+      // A tier the pin leaves out shows its real value, dimmed; "—" stays
+      // "cannot be computed".
+      const excluded = figure?.excluded === true;
       cells.push(
         value === "na" ? (
           <NaCell key={`tier:${tier}`} />
         ) : (
-          <span key={`tier:${tier}`} className="tabular-nums">
+          <span
+            key={`tier:${tier}`}
+            title={excluded ? EXCLUDED_TIER_TITLE : undefined}
+            className={cx("tabular-nums", excluded && EXCLUDED_TIER_CLASS)}
+          >
             {fmtPct(value)}
           </span>
         ),
@@ -276,12 +281,21 @@ export interface DirectoryPageProps {
  * stand-in (0 dirs, 0 files) rather than special-casing `null` through every
  * downstream read (`roots`, `countFiles`, the StatsCard row). */
 const EMPTY_SCOPE_STATS: Stats = {
-  lines: { total: 0, hit: 0, per_tier: {}, asserted_per_tier: {}, asserted_only: 0 },
-  branches: { total: 0, hit: 0, per_tier: {} },
+  lines: {
+    total: 0,
+    hit: 0,
+    per_tier: {},
+    tier_sets: {},
+    asserted_per_tier: {},
+    asserted_only: 0,
+  },
+  branches: { total: 0, hit: 0, per_tier: {}, tier_sets: {} },
   flags: { stale: 0, aging: 0, excluded: 0 },
   ctx_lines: {},
   product_lines: {},
-  ctx_product_lines: {},
+  ctx_product_tier_sets: {},
+  ctx_tier_sets: {},
+  product_tier_sets: {},
 };
 
 type TicketChunkState =
@@ -292,7 +306,7 @@ type TicketChunkState =
 
 export function DirectoryPage({ index, segments }: DirectoryPageProps) {
   const [, navigate] = useHashLocation();
-  const { focus, ticket, hideAsserted, product } = useFocus();
+  const { focus, ticket, hideAsserted, product, selection, tiers } = useFocus();
 
   // Ticket context: resolved/loaded here, unconditionally, BEFORE
   // the `node === null` guard below — same reasoning as `useFocus()` itself
@@ -349,7 +363,7 @@ export function DirectoryPage({ index, segments }: DirectoryPageProps) {
   // trusted blindly off `focus`/`product`, which are only ever strings) —
   // same defensive pattern AppShell.tsx uses, so a pin that doesn't resolve
   // here just renders unscoped instead of crashing.
-  const scope = resolveScope(index, focus, product);
+  const scope = resolveScope(index, focus, product, selection);
 
   const ticketLoading = ticketSummary !== undefined && ticketChunkState.status === "loading";
   const ticketOtherError =
@@ -367,10 +381,8 @@ export function DirectoryPage({ index, segments }: DirectoryPageProps) {
   // exactly the failure mode a denominator filter must never produce.
   let scopedNode: DirNode | null = null;
   if (ticketReady && ticketChunkState.status === "ready") {
-    const { lines, hits, tiers, asserted, assertedOnly } = ticketChunkToFileLines(
-      ticketChunkState.chunk,
-    );
-    scopedNode = scopeTreeToTicket(node, lines, hits, { tiers, asserted, assertedOnly });
+    const { owned, tierSets } = ticketChunkScope(ticketChunkState.chunk);
+    scopedNode = scopeTreeToTicket(node, owned, tierSets);
   }
   const effectiveNode: DirNode = ticketReady
     ? (scopedNode ?? { name: node.name, dirs: [], files: [], stats: EMPTY_SCOPE_STATS })
@@ -378,7 +390,7 @@ export function DirectoryPage({ index, segments }: DirectoryPageProps) {
   const hiddenCount = ticketReady ? countFiles(node) - countFiles(effectiveNode) : 0;
 
   const columns = buildColumns(index);
-  const rowFilter: RowFilter = { scope, ticketActive: ticketReady, hideAsserted };
+  const rowFilter: RowFilter = { scope, ticketActive: ticketReady, selection };
   const roots: Row[] = [
     ...effectiveNode.dirs.map((d) =>
       dirRow(d, segments.length > 0 ? `${segments.join("/")}/${d.name}` : d.name),
@@ -410,13 +422,13 @@ export function DirectoryPage({ index, segments }: DirectoryPageProps) {
         </>
       }
       stats={{
-        scope: withHideAssertedSuffix(
+        scope: scopeLine(
           scope
             ? ticketReady
               ? `focused: ${scope.label} · ticket: ${ticketSummary?.id}`
               : `focused: ${scope.label}`
             : scopeWithTicket,
-          hideAsserted,
+          { hideAsserted, tierLabels: tierLabels(index, tiers) },
         ),
         title: "Coverage — this node and below",
         // When BOTH a scope and a ticket are active, `ticketTreeRow(...,
@@ -426,11 +438,11 @@ export function DirectoryPage({ index, segments }: DirectoryPageProps) {
         // ticket-scoped denominator.
         rows: scope
           ? ticketReady
-            ? ticketTreeRow(index, effectiveNode, ticketSummary?.id ?? "", scope)
-            : focusedTreeRow(index, effectiveNode.stats, scope)
+            ? ticketTreeRow(index, effectiveNode, ticketSummary?.id ?? "", selection, scope)
+            : focusedTreeRow(index, effectiveNode.stats, scope, selection)
           : ticketReady
-            ? ticketTreeRow(index, effectiveNode, ticketSummary?.id ?? "", undefined, hideAsserted)
-            : tierRows(index, node.stats, hideAsserted),
+            ? ticketTreeRow(index, effectiveNode, ticketSummary?.id ?? "", selection)
+            : tierRows(index, node.stats, selection),
         thresholds: index.thresholds,
         // Read off the RESOLVED scope, never the raw pins — a pin that
         // resolves to nothing here leaves the unscoped rows on screen, and

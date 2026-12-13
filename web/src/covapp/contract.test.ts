@@ -105,6 +105,7 @@ const TICKET_SUMMARY_KEYS: Record<keyof TicketSummary, true> = {
   uncovered: true,
   per_tier: true,
   asserted: true,
+  tier_sets: true,
   chunk: true,
 };
 
@@ -114,6 +115,7 @@ const TICKET_TOTALS_KEYS: Record<keyof TicketTotals, true> = {
   uncovered: true,
   per_tier: true,
   asserted: true,
+  tier_sets: true,
 };
 
 const TICKET_CHUNK_KEYS: Record<keyof TicketChunk, true> = {
@@ -125,11 +127,8 @@ const TICKET_CHUNK_KEYS: Record<keyof TicketChunk, true> = {
 const TICKET_CHUNK_FILE_KEYS: Record<keyof TicketChunk["files"][number], true> = {
   path: true,
   owned: true,
-  covered: true,
-  missing: true,
-  per_tier: true,
-  asserted: true,
-  asserted_only: true,
+  tier_sets: true,
+  owned_by_signature: true,
 };
 
 const SEARCH_CHUNK_KEYS: Record<keyof SearchChunk, true> = { stamp: true, files: true };
@@ -317,13 +316,16 @@ const STATS_KEYS: Record<keyof Stats, true> = {
   flags: true,
   ctx_lines: true,
   product_lines: true,
-  ctx_product_lines: true,
+  ctx_tier_sets: true,
+  product_tier_sets: true,
+  ctx_product_tier_sets: true,
 };
 
 const STAT_BUCKET_KEYS: Record<keyof StatBucket, true> = {
   total: true,
   hit: true,
   per_tier: true,
+  tier_sets: true,
 };
 
 const LINE_STAT_BUCKET_KEYS: Record<keyof LineStatBucket, true> = {

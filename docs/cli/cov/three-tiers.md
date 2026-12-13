@@ -94,3 +94,10 @@ otto --lab my_lab cov report path/to/e2e_run_output/ --dir ./cov_report --overwr
 directory, harvests each unit view from the current
 build tree, and loads every committed manual capture automatically —
 no path arguments needed for the unit or manual tiers.
+
+## Look at one tier on its own
+
+The report counts every tier together. To see the coverage from one tier
+alone, open the **Tiers** picker in the app bar and choose that tier, for
+example **System**. The other tiers' columns dim but keep their own counts;
+{ref}`the tier pin <coverage-tier-pin>` has the details.

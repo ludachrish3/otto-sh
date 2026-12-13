@@ -11,6 +11,7 @@ from otto.coverage.ticket_export import (
     group_ranges,
     write_ticket_export,
 )
+from tests._fixtures.paths import TESTS_ROOT
 
 
 def _store(tmp_path):
@@ -125,6 +126,15 @@ def test_group_ranges_collapses_runs_and_keeps_singletons():
 
 def test_group_ranges_empty():
     assert group_ranges([]) == []
+
+
+def test_group_ranges_matches_shared_fixture():
+    # The covapp's `coalesceRanges` (web/src/covapp/tiers.ts) reads the same cases.
+    path = TESTS_ROOT / "_fixtures" / "range_groups.json"
+    cases = json.loads(path.read_text())
+    assert cases
+    for case in cases:
+        assert group_ranges(case["lines"]) == case["ranges"], case
 
 
 def test_export_has_its_own_format_version(tmp_path):

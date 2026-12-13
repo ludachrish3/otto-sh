@@ -46,6 +46,7 @@ function buildIndex(overrides: Partial<IndexPayload> = {}): IndexPayload {
         uncovered: 0,
         per_tier: {},
         asserted: {},
+        tier_sets: {},
         chunk: "PROJ-1",
       },
       {
@@ -56,6 +57,7 @@ function buildIndex(overrides: Partial<IndexPayload> = {}): IndexPayload {
         uncovered: 0,
         per_tier: {},
         asserted: {},
+        tier_sets: {},
         chunk: "PROJ-2",
       },
     ],
@@ -936,7 +938,7 @@ describe("FocusProvider: history.state stamp discriminates Back/Forward from a f
     expect(localStorage.getItem("otto-cov:stamp-1:focus")).toBe("ctx-b");
   });
 
-  // Reviewer note: the adopt branch's `resolveLabel` degrade path was
+  // Reviewer note: the adopt branch's `CTX_PIN.resolve` degrade path was
   // untested — a stamped (genuinely-visited) entry whose ctx names a
   // label that no longer resolves (report regenerated with a different
   // run set, or a hand-edited deep link) must still degrade to cleared,

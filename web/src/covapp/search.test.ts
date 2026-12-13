@@ -12,6 +12,7 @@ import {
   searchFunctions,
   statesFromChunk,
 } from "./search";
+import { makeIndex } from "./testUtils";
 import type { FileChunk, FunctionEntry, SearchFile } from "./types";
 
 function file(chunk: string, text: string, states?: string): SearchFile {
@@ -174,14 +175,27 @@ describe("statesFromChunk", () => {
       lines: {
         "2": { hits: { system: 1 }, branches: [], state: null },
         "3": { hits: {}, branches: [], state: null },
-        "4": { hits: {}, branches: [], state: "stale" },
+        // Stale wins over a hit, as in line_states.
+        "4": { hits: { system: 2 }, branches: [], state: "stale" },
         "5": { hits: {}, branches: [], state: "aging" },
         "6": { hits: { system: 9 }, branches: [], state: null },
         "40": { hits: {}, branches: [], state: null },
       },
       excluded: [6],
     };
-    expect(statesFromChunk(chunk)).toBe("-cusax-");
+    expect(statesFromChunk(chunk, makeIndex())).toBe("-cusax-");
+  });
+
+  it("counts an asserted-only hit as covered: the palette's states are all-tier", () => {
+    const chunk: FileChunk = {
+      stamp: "s",
+      chunk: "c",
+      path: "c.c",
+      source: "l1",
+      lines: { "1": { hits: { unit: 1 }, branches: [], state: null, asserted: { unit: [0] } } },
+      excluded: [],
+    };
+    expect(statesFromChunk(chunk, makeIndex())).toBe("c");
   });
 
   it("exports the state vocabulary the contract pins", () => {

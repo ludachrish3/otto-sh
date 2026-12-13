@@ -11,6 +11,7 @@ import { setInteractionModality } from "react-aria";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as dataModule from "../data";
+import { EXCLUDED_TIER_CLASS, EXCLUDED_TIER_TITLE } from "../stats";
 import { makeIndex, makeRun, Providers } from "../testUtils";
 import type { IndexPayload } from "../types";
 import { AppShell } from "./AppShell";
@@ -317,6 +318,7 @@ describe("AppShell", () => {
             uncovered: 5,
             per_tier: {},
             asserted: {},
+            tier_sets: {},
             chunk: "PROJ-1",
           },
           {
@@ -327,6 +329,7 @@ describe("AppShell", () => {
             uncovered: 0,
             per_tier: {},
             asserted: {},
+            tier_sets: {},
             chunk: "PROJ-2",
           },
         ],
@@ -402,6 +405,7 @@ describe("AppShell", () => {
           uncovered: 1,
           per_tier: {},
           asserted: {},
+          tier_sets: {},
           chunk: `PROJ-${i}`,
         })),
       });
@@ -680,5 +684,195 @@ describe("search palette wiring", () => {
     const dialog = await screen.findByTestId("shortcuts-dialog");
     expect(dialog.textContent).toContain("Search code and functions");
     expect(dialog.textContent).toContain("Ctrl K");
+  });
+});
+
+// The tier pin's app-bar controls (tier-pin spec, "The UI"): a picker beside
+// the ticket search, one removable chip per selected tier, the context and
+// product rows the selection empties shown disabled with the reason, and a
+// coverage-key row explaining dimmed columns.
+describe("AppShell: tier pin", () => {
+  function tieredIndex(overrides: Partial<IndexPayload> = {}): IndexPayload {
+    return makeIndex({
+      stamp: "stamp-tiers",
+      tier_order: ["system", "unit"],
+      tier_labels: { system: "System (e2e)", unit: "Unit" },
+      tier_colors: { system: "green", unit: "blue" },
+      runs: [
+        makeRun({ id: 1, label: "nightly-full", tier: "system", product: "app" }),
+        makeRun({ id: 2, label: "unit harvest", tier: "unit" }),
+      ],
+      products: ["app"],
+      ...overrides,
+    });
+  }
+
+  it("the picker lists tier_order with each tier's label and colour dot", async () => {
+    window.__OTTO_COV__ = tieredIndex();
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(screen.getByTestId("tier-picker"));
+    const system = await screen.findByTestId("tier-picker-option-system");
+    const unit = screen.getByTestId("tier-picker-option-unit");
+    expect(system.textContent).toContain("System (e2e)");
+    expect(unit.textContent).toContain("Unit");
+    // tier_order order, system first.
+    expect(system.compareDocumentPosition(unit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const dot = system.querySelector("[aria-hidden]") as HTMLElement;
+    expect(dot.style.backgroundColor).toBe("green");
+  });
+
+  it("the picker is absent when the report has a single tier", () => {
+    window.__OTTO_COV__ = tieredIndex({
+      tier_order: ["unit"],
+      tier_labels: { unit: "Unit" },
+      tier_colors: { unit: "blue" },
+    });
+    renderShell();
+    expect(screen.queryByTestId("tier-picker")).toBeNull();
+  });
+
+  it("choosing a tier adds its chip; the chip's ✕ removes it", async () => {
+    window.__OTTO_COV__ = tieredIndex();
+    const user = userEvent.setup();
+    renderShell();
+    expect(screen.queryByTestId("tier-pin-chip")).toBeNull();
+
+    await user.click(screen.getByTestId("tier-picker"));
+    await user.click(await screen.findByTestId("tier-picker-option-unit"));
+
+    const chip = await screen.findByTestId("tier-pin-chip");
+    expect(chip.textContent).toContain("Unit");
+    expect((chip.querySelector("[aria-hidden]") as HTMLElement).style.backgroundColor).toBe("blue");
+    expect(window.location.hash).toContain("tiers=unit");
+
+    await user.click(within(chip).getByRole("button", { name: "Remove tier Unit" }));
+    expect(screen.queryByTestId("tier-pin-chip")).toBeNull();
+    expect(window.location.hash).not.toContain("tiers=");
+  });
+
+  it("the picker checks a selected tier, and choosing it again removes it", async () => {
+    window.__OTTO_COV__ = tieredIndex();
+    window.location.hash = "#/coverage?tiers=unit";
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(screen.getByTestId("tier-picker"));
+    const unit = await screen.findByTestId("tier-picker-option-unit");
+    expect(unit.querySelector("svg")).toBeTruthy();
+    expect(screen.getByTestId("tier-picker-option-system").querySelector("svg")).toBeNull();
+
+    await user.click(unit);
+    expect(screen.queryByTestId("tier-pin-chip")).toBeNull();
+  });
+
+  it("picking the last unselected tier collapses to no pin: no chip, no ✓", async () => {
+    window.__OTTO_COV__ = tieredIndex();
+    window.location.hash = "#/coverage?tiers=unit";
+    const user = userEvent.setup();
+    renderShell();
+    expect(screen.getAllByTestId("tier-pin-chip")).toHaveLength(1);
+
+    await user.click(screen.getByTestId("tier-picker"));
+    await user.click(await screen.findByTestId("tier-picker-option-system"));
+
+    expect(screen.queryByTestId("tier-pin-chip")).toBeNull();
+    expect(window.location.hash).not.toContain("tiers=");
+    await user.click(screen.getByTestId("tier-picker"));
+    expect(
+      (await screen.findByTestId("tier-picker-option-system")).querySelector("svg"),
+    ).toBeNull();
+    expect(screen.getByTestId("tier-picker-option-unit").querySelector("svg")).toBeNull();
+  });
+
+  it("the picker's accessible name is its visible label", () => {
+    window.__OTTO_COV__ = tieredIndex();
+    renderShell();
+    expect(screen.getByRole("button", { name: "Tiers" })).toBe(screen.getByTestId("tier-picker"));
+  });
+
+  it("one chip per selected tier", () => {
+    window.__OTTO_COV__ = tieredIndex({
+      tier_order: ["system", "unit", "bench"],
+      tier_labels: { system: "System (e2e)", unit: "Unit", bench: "Bench" },
+      tier_colors: { system: "green", unit: "blue", bench: "red" },
+    });
+    window.location.hash = "#/coverage?tiers=system&tiers=unit";
+    renderShell();
+    const chips = screen.getAllByTestId("tier-pin-chip");
+    expect(chips.map((c) => c.textContent)).toEqual([
+      expect.stringContaining("System (e2e)"),
+      expect.stringContaining("Unit"),
+    ]);
+  });
+
+  it("a context the selection empties is a disabled ⋮ row with the reason", async () => {
+    window.__OTTO_COV__ = tieredIndex();
+    window.location.hash = "#/coverage?tiers=unit";
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(screen.getByTestId("appbar-menu"));
+    const emptied = await screen.findByTestId("menu-focus-nightly-full");
+    expect(emptied.getAttribute("aria-disabled")).toBe("true");
+    // The reason is visible row content, not a hover-only title: keyboard
+    // and screen-reader users get it as well.
+    expect(within(emptied).getByTestId("menu-row-reason").textContent).toBe(
+      "No selected tier hit this context",
+    );
+    const kept = screen.getByTestId("menu-focus-unit harvest");
+    expect(kept.getAttribute("aria-disabled")).toBeNull();
+    expect(within(kept).queryByTestId("menu-row-reason")).toBeNull();
+  });
+
+  it("a disabled ⋮ row dims its dot and label but not its reason line", async () => {
+    window.__OTTO_COV__ = tieredIndex();
+    window.location.hash = "#/coverage?tiers=unit";
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(screen.getByTestId("appbar-menu"));
+    const emptied = await screen.findByTestId("menu-focus-nightly-full");
+    const reason = within(emptied).getByTestId("menu-row-reason");
+    const label = reason.previousElementSibling;
+    const dot = emptied.querySelector("span[aria-hidden]");
+    expect(label?.className).toContain("opacity-50");
+    expect(dot?.className).toContain("opacity-50");
+    expect(reason.className).not.toContain("opacity-50");
+    expect(emptied.className).not.toContain("opacity-50");
+  });
+
+  it("a product the selection empties is a disabled ⋮ row with the reason", async () => {
+    window.__OTTO_COV__ = tieredIndex();
+    window.location.hash = "#/coverage?tiers=unit";
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(screen.getByTestId("appbar-menu"));
+    const emptied = await screen.findByTestId("product-menu-app");
+    expect(emptied.getAttribute("aria-disabled")).toBe("true");
+    expect(within(emptied).getByTestId("menu-row-reason").textContent).toBe(
+      "No selected tier hit this product",
+    );
+  });
+
+  it("no row is disabled without a tier pin", async () => {
+    window.__OTTO_COV__ = tieredIndex();
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(screen.getByTestId("appbar-menu"));
+    expect(
+      (await screen.findByTestId("menu-focus-nightly-full")).getAttribute("aria-disabled"),
+    ).toBeNull();
+    expect(screen.getByTestId("product-menu-app").getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("the coverage key explains dimmed columns with the columns' own title and class", async () => {
+    window.__OTTO_COV__ = tieredIndex();
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(screen.getByTestId("appbar-menu"));
+    const sample = await screen.findByTestId("key-dimmed-sample");
+    expect(sample.classList.contains(EXCLUDED_TIER_CLASS)).toBe(true);
+    // A dimmed cell keeps its real count: the sample is a number, never the
+    // "—" a figure that cannot be computed shows.
+    expect(sample.textContent).toMatch(/^\d+$/u);
+    expect(screen.getByText(EXCLUDED_TIER_TITLE)).toBeTruthy();
   });
 });

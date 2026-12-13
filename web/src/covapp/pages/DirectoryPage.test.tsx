@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as dataModule from "../data";
 import { _resetForTests, StampMismatchError } from "../data";
-import { emptyStats, makeIndex, Providers } from "../testUtils";
+import { emptyStats, makeIndex, Providers, tierSetsFor } from "../testUtils";
 import type { DirNode, IndexPayload, RunJson, TicketChunk } from "../types";
 import { DirectoryPage } from "./DirectoryPage";
 
@@ -57,45 +57,64 @@ const RUNS: RunJson[] = [
 function buildTree(): DirNode {
   const mainStats = emptyStats({
     lines: {
+      tier_sets: { "0": 3, "1": 5, "0+1": 7 },
       total: 20,
       hit: 15,
       per_tier: { system: 10, unit: 12 },
       asserted_per_tier: {},
       asserted_only: 0,
     },
-    branches: { total: 8, hit: 5, per_tier: { system: 3, unit: 4 } },
+    branches: {
+      tier_sets: { "0": 1, "1": 2, "0+1": 2 },
+      total: 8,
+      hit: 5,
+      per_tier: { system: 3, unit: 4 },
+    },
     flags: { stale: 2, aging: 1, excluded: 3 },
+    // Deliberately DIFFERENT numbers (6 for the context, 8 for the product)
+    // so a row reading the wrong map cannot coincidentally pass — the
+    // product-scope cases below key on exactly that. A label determines its
+    // product, so a context ∧ product pin reads the context's own count.
     ctx_lines: { "router-a (system bed)": 6 },
-    // Deliberately three DIFFERENT numbers (6 ctx-only, 8 product-only, 4
-    // for the pair) so a row reading the wrong map cannot coincidentally
-    // pass — the product-scope cases below key on exactly that.
     product_lines: { app: 8 },
-    ctx_product_lines: { "router-a (system bed)": { app: 4 } },
+    ctx_product_tier_sets: {},
+    ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 6 }),
+    product_tier_sets: tierSetsFor({ app: 8 }),
   });
   const utilStats = emptyStats({
     lines: {
+      tier_sets: { "0+1": 5 },
       total: 5,
       hit: 5,
       per_tier: { system: 5, unit: 5 },
       asserted_per_tier: {},
       asserted_only: 0,
     },
-    branches: { total: 2, hit: 2, per_tier: { system: 2, unit: 2 } },
+    branches: { tier_sets: { "0+1": 2 }, total: 2, hit: 2, per_tier: { system: 2, unit: 2 } },
     ctx_lines: { "router-a (system bed)": 5 },
+    ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 5 }),
   });
   const srcStats = emptyStats({
     lines: {
+      tier_sets: { "0": 3, "1": 5, "0+1": 12 },
       total: 25,
       hit: 20,
       per_tier: { system: 15, unit: 17 },
       asserted_per_tier: {},
       asserted_only: 0,
     },
-    branches: { total: 10, hit: 7, per_tier: { system: 5, unit: 6 } },
+    branches: {
+      tier_sets: { "0": 1, "1": 2, "0+1": 4 },
+      total: 10,
+      hit: 7,
+      per_tier: { system: 5, unit: 6 },
+    },
     flags: { stale: 2, aging: 1, excluded: 3 },
     ctx_lines: { "router-a (system bed)": 11 },
     product_lines: { app: 15 },
-    ctx_product_lines: { "router-a (system bed)": { app: 9 } },
+    ctx_product_tier_sets: {},
+    ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 11 }),
+    product_tier_sets: tierSetsFor({ app: 15 }),
   });
   return {
     name: "acme-fw",
@@ -346,6 +365,22 @@ describe("DirectoryPage", () => {
       expect(screen.getByTestId("focus-chip").textContent).toContain("router-a (system bed)");
     });
 
+    it("a context the tier pin empties stays focused and reads 0, never the unscoped tree", () => {
+      // router-a's only capture is system; pinning unit leaves it no member run.
+      const index = buildIndex();
+      window.__OTTO_COV__ = index;
+      window.location.hash = `#/coverage/src?ctx=${encodeURIComponent("router-a (system bed)")}&tiers=unit`;
+      renderPage({ index, segments: ["src"] });
+      const cells = screen.getByTestId("tree-row-file:src/main.c").children;
+      expect(cells[1].textContent).toBe("0/20");
+      // The scope line names both pins: the context stays, and the tier
+      // selection that empties it is never silent.
+      expect(screen.getByTestId("stats-card").textContent).toContain(
+        "focused: router-a (system bed) · tiers: Unit",
+      );
+      expect(screen.getByTestId("stats-row-ctx").textContent).toContain("0/25");
+    });
+
     it("a row with no ctx_lines entry for the focused context reads 0, not a crash", () => {
       // "unit harvest" never appears in any node's ctx_lines fixture above.
       renderFocused("unit harvest");
@@ -392,21 +427,21 @@ describe("DirectoryPage", () => {
       // real number to mirror.
       renderProductPinned(`ctx=${encodeURIComponent("router-a (system bed)")}&product=app`);
       const cells = screen.getByTestId("tree-row-file:src/main.c").children;
-      expect(cells[4].textContent).toContain("20.0%"); // tier:system — 4/20
+      expect(cells[4].textContent).toContain("30.0%"); // tier:system — 6/20
       expect(cells[5].textContent).toContain("0.0%"); // tier:unit
     });
 
-    it("a context ∧ product pin reads ctx_product_lines and names both halves", () => {
+    it("a context ∧ product pin reads the context's own count and names both halves", () => {
       renderProductPinned(`ctx=${encodeURIComponent("router-a (system bed)")}&product=app`, [
         "src",
       ]);
       const cells = screen.getByTestId("tree-row-file:src/main.c").children;
-      expect(cells[1].textContent).toBe("4/20"); // the PAIR count, not 6 or 8
+      expect(cells[1].textContent).toBe("6/20"); // the context's count, not the product's 8
 
       const card = screen.getByTestId("stats-card");
       expect(card.textContent).toContain("focused: router-a (system bed) · app");
       expect(card.textContent).toContain("Context · Product");
-      expect(screen.getByTestId("stats-row-ctx").textContent).toContain("9/25"); // src's pair count
+      expect(screen.getByTestId("stats-row-ctx").textContent).toContain("11/25"); // src's context count
     });
 
     it("the stats card heads its key column 'Product' and reads the node's product rollup", () => {
@@ -428,6 +463,7 @@ describe("DirectoryPage", () => {
     function buildTicketTree(): DirNode {
       const mainStats = emptyStats({
         lines: {
+          tier_sets: { "0": 3, "1": 5, "0+1": 7 },
           total: 20,
           hit: 15,
           per_tier: { system: 10, unit: 12 },
@@ -440,9 +476,11 @@ describe("DirectoryPage", () => {
         // the ticket-scoped total (3), producing a visibly-impossible
         // "333.3%" instead of an honest decline.
         ctx_lines: { "router-a (system bed)": 10 },
+        ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 10 }),
       });
       const utilStats = emptyStats({
         lines: {
+          tier_sets: { "0+1": 5 },
           total: 5,
           hit: 5,
           per_tier: { system: 5, unit: 5 },
@@ -452,6 +490,7 @@ describe("DirectoryPage", () => {
       });
       const zStats = emptyStats({
         lines: {
+          tier_sets: { "0+1": 4 },
           total: 8,
           hit: 4,
           per_tier: { system: 4, unit: 4 },
@@ -470,7 +509,14 @@ describe("DirectoryPage", () => {
               { name: "util.c", path: "src/util.c", chunk: "src_util.c", stats: utilStats },
             ],
             stats: emptyStats({
-              lines: { total: 25, hit: 20, per_tier: {}, asserted_per_tier: {}, asserted_only: 0 },
+              lines: {
+                tier_sets: { "0": 3, "1": 5, "0+1": 12 },
+                total: 25,
+                hit: 20,
+                per_tier: { system: 15, unit: 17 },
+                asserted_per_tier: {},
+                asserted_only: 0,
+              },
             }),
           },
           {
@@ -478,13 +524,27 @@ describe("DirectoryPage", () => {
             dirs: [],
             files: [{ name: "z.c", path: "vendor/z.c", chunk: "vendor_z.c", stats: zStats }],
             stats: emptyStats({
-              lines: { total: 8, hit: 4, per_tier: {}, asserted_per_tier: {}, asserted_only: 0 },
+              lines: {
+                tier_sets: { "0+1": 4 },
+                total: 8,
+                hit: 4,
+                per_tier: { system: 4, unit: 4 },
+                asserted_per_tier: {},
+                asserted_only: 0,
+              },
             }),
           },
         ],
         files: [],
         stats: emptyStats({
-          lines: { total: 33, hit: 24, per_tier: {}, asserted_per_tier: {}, asserted_only: 0 },
+          lines: {
+            tier_sets: { "0": 3, "1": 5, "0+1": 16 },
+            total: 33,
+            hit: 24,
+            per_tier: { system: 19, unit: 21 },
+            asserted_per_tier: {},
+            asserted_only: 0,
+          },
         }),
       };
     }
@@ -501,6 +561,7 @@ describe("DirectoryPage", () => {
             uncovered: 1,
             per_tier: {},
             asserted: {},
+            tier_sets: {},
             chunk: "PROJ-1",
           },
         ],
@@ -516,11 +577,8 @@ describe("DirectoryPage", () => {
           {
             path: "src/main.c",
             owned: 3,
-            covered: 2,
-            missing: [[3, 3]],
-            per_tier: {},
-            asserted: {},
-            asserted_only: 0,
+            tier_sets: { "0": 2 },
+            owned_by_signature: { "": [[3, 3]], "0": [[1, 2]] },
           },
         ],
         ...overrides,
@@ -582,11 +640,8 @@ describe("DirectoryPage", () => {
             {
               path: "src/main.c",
               owned: 3,
-              covered: 2,
-              missing: [[3, 3]],
-              per_tier: { system: 1, unit: 2 },
-              asserted: {},
-              asserted_only: 0,
+              tier_sets: { "0+1": 1, "1": 1 },
+              owned_by_signature: { "0+1": [[1, 1]], "1": [[2, 2]], "": [[3, 3]] },
             },
           ],
         }),
@@ -617,20 +672,14 @@ describe("DirectoryPage", () => {
             {
               path: "src/main.c",
               owned: 3,
-              covered: 2,
-              missing: [[3, 3]],
-              per_tier: {},
-              asserted: {},
-              asserted_only: 0,
+              tier_sets: { "0": 2 },
+              owned_by_signature: { "": [[3, 3]], "0": [[1, 2]] },
             },
             {
               path: "src/util.c",
               owned: 5,
-              covered: 5,
-              missing: [],
-              per_tier: {},
-              asserted: {},
-              asserted_only: 0,
+              tier_sets: { "0": 5 },
+              owned_by_signature: { "0": [[1, 5]] },
             },
           ],
         }),
@@ -721,11 +770,8 @@ describe("DirectoryPage", () => {
             {
               path: "somewhere/else.c",
               owned: 4,
-              covered: 1,
-              missing: [],
-              per_tier: {},
-              asserted: {},
-              asserted_only: 0,
+              tier_sets: { "0": 1 },
+              owned_by_signature: { "": [[2, 4]], "0": [[1, 1]] },
             },
           ],
         }),
@@ -741,6 +787,7 @@ describe("DirectoryPage", () => {
               uncovered: 3,
               per_tier: {},
               asserted: {},
+              tier_sets: {},
               chunk: "PROJ-1",
             },
           ],
@@ -810,13 +857,19 @@ describe("DirectoryPage: hideAsserted (Task 11)", () => {
   function buildAssertedIndex(): IndexPayload {
     const rootStats = emptyStats({
       lines: {
+        tier_sets: { "0*": 3, "0": 3, "1": 2 },
         total: 10,
         hit: 8,
         per_tier: { system: 6, unit: 2 },
         asserted_per_tier: { system: 3 },
         asserted_only: 3,
       },
-      branches: { total: 4, hit: 3, per_tier: { system: 2, unit: 1 } },
+      branches: {
+        tier_sets: { "0": 2, "1": 1 },
+        total: 4,
+        hit: 3,
+        per_tier: { system: 2, unit: 1 },
+      },
     });
     return makeIndex({
       report_title: "acme-fw",
@@ -856,6 +909,7 @@ describe("DirectoryPage: hideAsserted (Task 11)", () => {
   it("hideAsserted also narrows the tree row's own Lines/Line % cell (non-ticket, non-focused path)", () => {
     const rootStats = emptyStats({
       lines: {
+        tier_sets: { "0*": 1, "0": 3 },
         total: 4,
         hit: 4,
         per_tier: { system: 4 },

@@ -33,6 +33,17 @@ export const PCT_TEXT: Record<PctClass, string> = {
   "pct-na": "text-quaternary",
 };
 
+/** What marks a figure the tier pin leaves out; the titles below name what it
+ * is not counted in. */
+const EXCLUDED_TIER_MARK = "excluded by tier pin";
+/** A figure the tier pin leaves out (an unselected tier's tree column, stats
+ * card row or per-line hit cell) keeps its real value, dimmed under this
+ * title: "—" stays reserved for "cannot be computed". */
+export const EXCLUDED_TIER_TITLE = `${EXCLUDED_TIER_MARK}: not counted in Line %`;
+/** The same mark on a branch pill's unselected tier. */
+export const EXCLUDED_BRANCH_TITLE = `${EXCLUDED_TIER_MARK}: not counted in Branch %`;
+export const EXCLUDED_TIER_CLASS = "opacity-50";
+
 /** One decimal place + "%", "—" for null (mirrors the mockup's `fmt()`). */
 export function fmtPct(p: number | null): string {
   if (p === null) return "—";

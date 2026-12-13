@@ -1,0 +1,10 @@
+[
+  {"tier_order": ["system", "unit", "manual"], "hits": {"system": 2, "manual": 1}, "asserted": {"manual": [7]}, "signature": "0+2*"},
+  {"tier_order": ["system", "unit", "manual"], "hits": {"unit": 1, "system": 1}, "asserted": {}, "signature": "0+1"},
+  {"tier_order": ["system", "unit", "manual"], "hits": {"system": 0}, "asserted": {}, "signature": null},
+  {"tier_order": ["system", "unit", "manual"], "hits": {}, "asserted": {}, "signature": null},
+  {"tier_order": ["system", "unit", "manual"], "hits": {"system": 1, "manual": 0}, "asserted": {"manual": [7]}, "signature": "0"},
+  {"tier_order": ["system", "unit", "manual"], "hits": {"manual": 3}, "asserted": {"manual": [1, 2]}, "signature": "2*"},
+  {"tier_order": ["toString", "manual"], "hits": {"toString": 1, "manual": 1}, "asserted": {"manual": [0]}, "signature": "0+1*"},
+  {"tier_order": ["system", "toString"], "hits": {"system": 1}, "asserted": {}, "signature": "0"}
+]
