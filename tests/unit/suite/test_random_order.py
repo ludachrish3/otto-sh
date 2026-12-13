@@ -1,8 +1,8 @@
 """``--random / --no-random`` and ``--seed``: what the runner hands pytest, and the reproduce line.
 
-pytest-randomly is a runtime dependency and pytest auto-loads it, so a
-``run_tests`` with random order ON adds nothing for the plugin — the seed is
-the only argument — and OFF unregisters it with ``-p no:randomly``. The
+pytest-randomly is a runtime dependency, loaded by name: a ``run_tests``
+with random order ON passes ``-p randomly`` and the seed, and OFF blocks it
+with ``-p no:randomly``. The
 runner passes ``--no-header``, which hides the plugin's own seed line, so
 otto's plugin logs the effective seed itself, phrased as the ``otto test``
 flag that reproduces the order.

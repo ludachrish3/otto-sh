@@ -144,6 +144,7 @@ member	otto.config:Project.name	field
 member	otto.config:Project.os_profiles	field
 member	otto.config:Project.parse_settings	method	sync	-
 member	otto.config:Project.project_scope	field
+member	otto.config:Project.pytest_plugins	field
 member	otto.config:Project.read_settings	method	sync	-
 member	otto.config:Project.reservation_settings	property:g--
 member	otto.config:Project.root	field
@@ -5532,6 +5533,7 @@ member	otto.models:SettingsModel.name	field
 member	otto.models:SettingsModel.os_profiles	field
 member	otto.models:SettingsModel.products	field
 member	otto.models:SettingsModel.project	field
+member	otto.models:SettingsModel.pytest_plugins	field
 member	otto.models:SettingsModel.reservations	field
 member	otto.models:SettingsModel.tests	field
 member	otto.models:SettingsModel.version	field

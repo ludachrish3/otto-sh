@@ -377,6 +377,29 @@ def test_halt_install_on_failure_is_a_strict_bool(value):
         SettingsModel.model_validate({**_minimal(), "halt_install_on_failure": value})
 
 
+def test_pytest_plugins_defaults_to_none():
+    """A project that names no plugin runs with otto's own alone (#2007)."""
+    assert SettingsModel.model_validate(_minimal()).pytest_plugins == []
+
+
+def test_pytest_plugins_keep_the_names_as_written():
+    names = ["xdist", "pytest_mock", "my_pkg.plugin"]
+    m = SettingsModel.model_validate({**_minimal(), "pytest_plugins": names})
+    assert m.pytest_plugins == names
+
+
+@pytest.mark.parametrize("entry", ["", " xdist", "x dist", "xdist\n"])
+def test_pytest_plugins_refuses_what_is_not_one_name(entry):
+    with pytest.raises(ValidationError, match="is not a plugin name"):
+        SettingsModel.model_validate({**_minimal(), "pytest_plugins": [entry]})
+
+
+def test_pytest_plugins_refuses_a_plugin_switched_off():
+    """No installed plugin loads unless named, so ``no:`` could only switch off otto's own."""
+    with pytest.raises(ValidationError, match="loads no installed plugin this list does not name"):
+        SettingsModel.model_validate({**_minimal(), "pytest_plugins": ["no:randomly"]})
+
+
 def test_settings_paths_coerce_to_path_lists():
     m = SettingsModel.model_validate(
         {

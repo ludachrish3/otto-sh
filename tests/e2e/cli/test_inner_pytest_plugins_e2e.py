@@ -11,7 +11,8 @@ Two ways the environment used to decide them:
   autoload. With ``PYTEST_DISABLE_PLUGIN_AUTOLOAD`` set, ``--randomly-seed``
   was a usage error, and a ``--no-random`` run silently dropped
   ``asyncio_mode`` and ``timeout_method``. otto names the three with ``-p``
-  now.
+  now, and switches the autoload off itself (#2007), so with or without
+  ``PYTEST_DISABLE_PLUGIN_AUTOLOAD`` the session holds the same plugins.
 
 The dev venv carries pytest-cov, so these tests block it through
 ``PYTEST_ADDOPTS``, which is how pytest sees an environment without it. The

@@ -1147,6 +1147,54 @@ _COLLECTING = RunOptions(random_order=False)
 """The options of a ``--collect-only`` session: nothing runs, so only the order matters."""
 
 
+_RUNTIME_PLUGINS = ("asyncio", "timeout")
+"""The runtime-dependency plugins every inner session loads, by their entry-point names.
+
+The session's arguments rely on them (``asyncio_mode``, the loop scope,
+``timeout_method``): without one, an argument is a usage error or an ini
+option silently ignored. pytest-randomly, the third, is loaded only for a
+random-order session (:func:`_session_plugin_args`).
+"""
+
+
+def _session_plugin_args(project_plugins: Sequence[str], *, random_order: bool) -> list[str]:
+    """Return the arguments that decide which plugins an inner pytest session loads: the one place.
+
+    pytest's plugin autoload is off. It imports every installed ``pytest11``
+    plugin, assertion-rewriting each into the workspace's bytecode directory,
+    and reads every installed distribution's metadata to find them: on every
+    session, at a cost that grows with the environment rather than the
+    project (#2007). The session loads otto's runtime plugins
+    (:data:`_RUNTIME_PLUGINS`, and pytest-randomly when *random_order*) and
+    the project's own (*project_plugins*, its ``pytest_plugins`` setting, as
+    ``-p`` takes them), and no other installed plugin. ``PYTEST_PLUGINS``
+    and a conftest's ``pytest_plugins`` still load what they name, as pytest
+    documents.
+
+    The project's plugins come first, so otto's own word on a plugin is the
+    last one: ``-p no:`` after a ``-p`` of the same name switches it off.
+    """
+    args = ["--disable-plugin-autoload"]
+    for name in project_plugins:
+        args += ["-p", name]
+    for name in _RUNTIME_PLUGINS:
+        args += ["-p", name]
+    args += ["-p", "randomly" if random_order else "no:randomly"]
+    # pytest-cov is a development dependency, blocked with pytest's own `-p no:`
+    # (which parses with or without the plugin) rather than pytest-cov's
+    # `--no-cov` (which does not, #593). tach's plugin installs a C-level SIGINT
+    # handler at import and panics on the second in-process session (#193), and
+    # `otto test` starts one session per project. Neither loads unless named,
+    # through PYTEST_PLUGINS, say; these keep them out even then.
+    args += [
+        "-p",
+        "no:pytest_cov",
+        "-p",
+        "no:tach",
+    ]
+    return args
+
+
 def _pytest_session(
     project: "Project",
     targets: list[str],
@@ -1164,14 +1212,7 @@ def _pytest_session(
     base_args: list[str] = [
         *targets,
         "-s",
-        # The runtime-dependency plugins the arguments below belong to, named
-        # by their entry points: pytest's plugin autoload is the user's to
-        # switch off (PYTEST_DISABLE_PLUGIN_AUTOLOAD), and without these an
-        # argument is a usage error or an ini option silently ignored.
-        "-p",
-        "asyncio",
-        "-p",
-        "timeout",
+        *_session_plugin_args(project.pytest_plugins, random_order=opts.random_order),
         "-o",
         "asyncio_mode=auto",
         *ASYNCIO_LOOP_ARGS,
@@ -1181,11 +1222,6 @@ def _pytest_session(
         # interrupts blocking calls and the session still reaches sessionfinish.
         "-o",
         "timeout_method=signal",
-        # pytest-cov is a development dependency, so the inner session blocks
-        # it with pytest's own `-p no:` (which parses with or without the
-        # plugin) rather than pytest-cov's `--no-cov` (which does not, #593).
-        "-p",
-        "no:pytest_cov",
         "--no-header",
         "--override-ini",
         "log_cli=false",
@@ -1196,13 +1232,6 @@ def _pytest_session(
         "--show-capture=no",
         "--override-ini",
         "addopts=",
-        # `addopts=` above drops the dev tree's `-p no:tach` guard along with
-        # everything else, so re-assert it directly: tach's pytest plugin
-        # installs a C-level SIGINT handler at import and panics on the second
-        # in-process pytest session (issue #193) — `otto test` runs one
-        # session per invocation of this function.
-        "-p",
-        "no:tach",
         # Cut conftest loading at the project root: the user project's whole
         # conftest hierarchy loads; otto's own tests/conftest.py (which resets
         # logging management state) stays excluded for in-tree example projects
@@ -1215,15 +1244,10 @@ def _pytest_session(
         "--override-ini",
         "filterwarnings=ignore::pytest.PytestAssertRewriteWarning",
     ]
-    # pytest-randomly is a runtime dependency, named like the plugins above:
-    # random order is the default. `--no-header` above hides the plugin's own
-    # "Using --randomly-seed=N" line — OttoPlugin logs the seed instead.
-    if not opts.random_order:
-        base_args += ["-p", "no:randomly"]
-    else:
-        base_args += ["-p", "randomly"]
-        if opts.seed is not None:
-            base_args.append(f"--randomly-seed={opts.seed}")
+    # Random order is the default. `--no-header` above hides pytest-randomly's
+    # own "Using --randomly-seed=N" line — OttoPlugin logs the seed instead.
+    if opts.random_order and opts.seed is not None:
+        base_args.append(f"--randomly-seed={opts.seed}")
     if selection.markers:
         # -m deselects after OttoPlugin matched the names, so a name the
         # expression excludes is still a known name (it matches nothing).

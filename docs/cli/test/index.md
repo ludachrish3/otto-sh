@@ -66,7 +66,8 @@ otto test --list-markers
 | node ID `tests/test_device.py::TestDevice::test_reboot` | a name without the file: `TestDevice::test_reboot`, `TestDevice` or `test_reboot` |
 | a parametrized ID, `test_up[eth0]` | its base name, `test_up`, which runs every variant |
 | `-m EXPR` | `-m EXPR`, pytest's own marker expression |
-| fixtures, `conftest.py`, markers, plugins | work as-is |
+| fixtures, `conftest.py`, markers | work as-is |
+| an installed plugin | loads when the project names it ([Pytest plugins](#pytest-plugins)) |
 
 {doc}`selection` has the details of names and `-m`. On top of pytest, the
 command line adds:
@@ -82,6 +83,32 @@ command line adds:
 - **a results layout:** each run gets its own directory, with its logs,
   `junit.xml` and the per-module and per-test directories otto's fixtures
   hand out ([Where a run's files go](#where-a-runs-files-go)).
+
+(test-pytest-plugins)=
+
+### Pytest plugins
+
+Each project's pytest session loads the plugins otto runs with
+(pytest-asyncio, pytest-timeout and, for a run in random order,
+pytest-randomly) and the plugins the project names, and no other. pytest's
+plugin autoload is off: a plugin is not loaded just because it is installed.
+Name the plugins your tests use in the project's `.otto/settings.toml`, each
+as pytest's `-p` takes it, the plugin's entry-point name or its module:
+
+```toml
+pytest_plugins = ["pytest_mock"]
+```
+
+A test that uses a plugin the project does not name fails the way pytest
+fails without it: `fixture 'mocker' not found` for a fixture the plugin
+provides. A marker the plugin provides draws pytest's unknown-marker warning
+and does nothing. pytest's own ways to load a plugin still work as pytest
+documents them: a `pytest_plugins` list in a `conftest.py` (module names) and
+the `PYTEST_PLUGINS` environment variable.
+
+Autoload is off because it imports every installed plugin, and reads the
+metadata of every installed package to find them, on every run, whatever the
+tests use: a cost that grows with the environment, not with your tests.
 
 ## Running tests
 

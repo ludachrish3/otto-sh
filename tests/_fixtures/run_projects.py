@@ -195,12 +195,15 @@ def one_project(project_root, monkeypatch, _generated_modules_evicted):
     """Build one project (``tests/`` is its test root) and make it the lab's only project.
 
     Called as ``one_project(files={...})``; returns the project's directory,
-    ``<project_root>/<name>`` (:func:`project_root`).
+    ``<project_root>/<name>`` (:func:`project_root`). *extra* is more of the
+    project's ``.otto/settings.toml``, as :func:`make_project` takes it.
     """
     from tests._fixtures.project_scaffold import make_project
 
-    def build(*, files: dict[str, str], name: str = "sut") -> Path:
-        sut = make_project(project_root / name, name=name, tests=["tests"], files=files)
+    def build(*, files: dict[str, str], name: str = "sut", extra: str = "") -> Path:
+        sut = make_project(
+            project_root / name, name=name, tests=["tests"], files=files, extra=extra
+        )
         _wire_projects(monkeypatch, [sut])
         return sut
 

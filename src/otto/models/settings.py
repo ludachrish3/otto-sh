@@ -1396,6 +1396,13 @@ class SettingsModel(OttoModel):
     libs: list[ProjectPath] = Field(default_factory=list)
     tests: list[ProjectPath] = Field(default_factory=list)
     init: list[str] = Field(default_factory=list)
+    pytest_plugins: list[str] = Field(default_factory=list)
+    """Installed pytest plugins this project's ``otto test`` sessions load.
+
+    Each entry is what pytest's ``-p`` takes: a plugin's entry-point name
+    (``xdist``) or its module (``pytest_mock``). The session loads otto's own
+    plugins and these, and no other installed plugin: pytest's plugin
+    autoload is off in it."""
 
     halt_install_on_failure: StrictBool = False
     """Whether one host's install failure stops this project's later install waves.
@@ -1475,6 +1482,27 @@ class SettingsModel(OttoModel):
                 f"version {v!r} must be MAJOR.MINOR.PATCH with an optional "
                 "'-', '+' or '.' suffix (e.g. 1.2.3, 1.2.3-rc1)"
             )
+        return v
+
+    @field_validator("pytest_plugins")
+    @classmethod
+    def _validate_pytest_plugins(cls, v: list[str]) -> list[str]:
+        """Refuse an entry ``-p`` could not take as one plugin name, and a ``no:`` one.
+
+        A ``no:`` entry would switch a plugin off; the session loads no plugin
+        that is not named, so the only ones it could switch off are otto's own.
+        """
+        for name in v:
+            if not name or any(c.isspace() for c in name):
+                raise ValueError(
+                    f"pytest_plugins entry {name!r} is not a plugin name: give an "
+                    "entry-point name such as 'xdist' or a module such as 'pytest_mock'"
+                )
+            if name.startswith("no:"):
+                raise ValueError(
+                    f"pytest_plugins entry {name!r}: list the plugins to load; "
+                    "otto test loads no installed plugin this list does not name"
+                )
         return v
 
     @field_validator("host_preferences")

@@ -14,6 +14,11 @@ tests = ["tests"]     # defines where test discovery happens
 libs = ["pylib"]      # added to sys.path at startup
 init = ["widget_instructions"]           # modules imported at startup (register instructions)
 
+# Installed pytest plugins this project's tests rely on, each as pytest's -p
+# takes it. `otto test` loads its own plugins and the ones named here, and no
+# other installed plugin.
+#pytest_plugins = ["pytest_mock"]
+
 # One host's install failure stops only that host in this project's install
 # waves; the others install this project's later install_order waves. Set true
 # to start none of this project's later waves on any host instead.
