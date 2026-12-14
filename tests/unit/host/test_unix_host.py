@@ -18,6 +18,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from asyncssh import SFTPLimits
 from pydantic import SecretStr
 
 from otto.host import HostSession, UnixHost
@@ -1800,6 +1801,7 @@ class TestSshFileTransfer:
         )
         mock_sftp = MagicMock()
         mock_sftp.get = AsyncMock()
+        mock_sftp.limits = SFTPLimits(0, 16384, 16384, 0)  # a real client always has them
         h._connections._sftp_conn = mock_sftp
 
         status, _msg = _sm(await h.get([Path("/etc/hostname")], Path("/tmp"), show_progress=False))
@@ -1820,6 +1822,7 @@ class TestSshFileTransfer:
         src.write_text("hello")
         mock_sftp = MagicMock()
         mock_sftp.put = AsyncMock()
+        mock_sftp.limits = SFTPLimits(0, 16384, 16384, 0)  # a real client always has them
         h._connections._sftp_conn = mock_sftp
 
         status, _msg = _sm(await h.put([src], Path("/tmp"), show_progress=False))

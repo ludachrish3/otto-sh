@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import asyncssh
 import pytest
+from asyncssh import SFTPLimits
 
 from otto.host.options import ScpOptions, SftpOptions
 from otto.host.transfer.base import DEFAULT_SESSION_TRANSFER_LIMIT
@@ -116,6 +117,9 @@ def _make_backend(
     client = MagicMock(name="SFTPClient")
     client.put = recorder
     client.get = recorder
+    # A real SFTPClient always carries limits; these are asyncssh's defaults for
+    # a server that states none.
+    client.limits = SFTPLimits(0, 16384, 16384, 0)
     return SftpFileTransfer(
         connections=_SftpConnections(client),  # type: ignore[arg-type]
         name="dut",
