@@ -1707,6 +1707,7 @@ class OttoContext:
 
         results = await fan_out(
             (on(h) for h in hosts),
+            recancel=True,
             return_exceptions=True,
             concurrency=concurrency,
         )
