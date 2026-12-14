@@ -44,7 +44,7 @@ from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
 from queue import Queue
 from shutil import rmtree
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeGuard
 
 from rich.highlighter import NullHighlighter
 from rich.logging import RichHandler
@@ -1180,6 +1180,80 @@ def _as_wide_as_long(text: "Text") -> bool:
     return bool(plain) and plain.isascii() and plain.isprintable()
 
 
+def _is_plain_text(renderable: object) -> "TypeGuard[Text]":
+    """Whether *renderable* is a text that leaves its layout to its column.
+
+    Such a text is justified, cut and wrapped as its column says, which is
+    what :func:`_text_cell` does. A text with a setting of its own (how it is
+    justified, cut, wrapped, ended, how wide its tabs are) is rendered by
+    Rich, which knows how each setting meets the column's.
+    """
+    from rich.text import Text
+
+    return (
+        type(renderable) is Text
+        and renderable.justify is None
+        and renderable.overflow is None
+        and renderable.no_wrap is None
+        and renderable.tab_size is None
+        and renderable.end == "\n"
+    )
+
+
+def _text_cell(
+    console: "Console",
+    text: "Text",
+    width: int,
+    pad: int,
+    overflow: "OverflowMethod",
+    style: "Style",
+) -> "list[list[Segment]]":
+    """Return the lines of *text* as a table cell *width* wide, *pad* of it blank on the right.
+
+    A table renders a cell by handing a ``Padding`` of it to
+    ``Console.render_lines``: the console asks the padding for its segments,
+    the padding asks the console for the text's lines, the console asks the
+    text, and the lines are split, cut and padded once on the way in and once
+    on the way out. For a text (see :func:`_is_plain_text`) each step is a
+    public call, made here once and in the same order:
+
+    - ``Text.__rich_console__``: wrap to the column left-justified, join the
+      lines, render them;
+    - ``Console.render_lines`` for the padding's child: the padding's style
+      (``none``), then ``Segment.split_and_crop_lines`` at the text's width;
+    - ``Padding.__rich_console__``: the blanks on the right;
+    - ``Console.render_lines`` for the cell: the column's style, then each
+      line cut or padded to the cell's width (``Segment.adjust_line_length``,
+      which is all the second split does to lines already split).
+    """
+    from rich.segment import Segment
+    from rich.text import Text
+
+    content = width - pad
+    lines = text.wrap(
+        console,
+        content,
+        justify="left",
+        overflow=overflow,
+        tab_size=console.tab_size or 8,
+        no_wrap=False,
+    )
+    segments = Text("\n").join(lines).render(console, end=text.end)
+    pad_style = console.get_style("none")
+    if pad_style:
+        segments = Segment.apply_style(segments, pad_style)
+    blanks = Segment(" " * pad, pad_style) if pad else None
+    cell: list[list[Segment]] = []
+    for line in Segment.split_and_crop_lines(
+        segments, content, style=pad_style, pad=True, include_new_lines=False
+    ):
+        if blanks is not None:
+            line.append(blanks)
+        styled = list(Segment.apply_style(line, style)) if style else line
+        cell.append(Segment.adjust_line_length(styled, width, style=style))
+    return cell
+
+
 class _LogRow:
     """One console row of a record, rendered as Rich's log table renders that row.
 
@@ -1242,8 +1316,14 @@ class _LogRow:
             renderable: "RenderableType", width: int, pad: int, overflow: "OverflowMethod"
         ) -> "Callable[[Style], list[list[Segment]]]":
             def render(style: "Style") -> "list[list[Segment]]":
+                if _is_plain_text(renderable):
+                    return _text_cell(console, renderable, width, pad, overflow, style)
                 return console.render_lines(
-                    Padding(renderable, (0, pad, 0, 0)),
+                    Padding(
+                        # To a table the message is a list of renderables, of one.
+                        Renderables([renderable]) if renderable is self.message else renderable,
+                        (0, pad, 0, 0),
+                    ),
                     in_table.update(
                         width=width,
                         justify="left",
@@ -1275,9 +1355,7 @@ class _LogRow:
         message_style = console.get_style("log.message")
         columns.append(
             (
-                lines_of(Renderables([self.message]), message_width, message_pad, "fold")(
-                    message_style
-                ),
+                lines_of(self.message, message_width, message_pad, "fold")(message_style),
                 message_width,
                 message_style,
             )

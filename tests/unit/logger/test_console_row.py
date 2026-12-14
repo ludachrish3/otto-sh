@@ -143,9 +143,8 @@ def _shown(handler_class: type[_ConsoleHandler], *, terminal: bool, width: int, 
         markup=False,
         highlighter=NullHighlighter(),
         enable_link_path=False,
-        log_time_format=format_log_time,
         omit_repeated_times=False,
-        **shown,
+        **{"log_time_format": format_log_time, **shown},
     )
     for record in _records():
         handler.handle(record)
@@ -357,6 +356,10 @@ def _retheme_the_column(console: Console) -> None:
     console.push_theme(Theme({"log.level": "on blue", "log.message": "italic"}))
 
 
+def _retheme_the_padding(console: Console) -> None:
+    console.push_theme(Theme({"none": "on red"}))
+
+
 def _narrow(console: Console) -> None:
     console.width = 31
 
@@ -371,11 +374,22 @@ def _legacy_windows(console: Console) -> None:
 
 @pytest.mark.parametrize("terminal", [False, True], ids=["pipe", "terminal"])
 @pytest.mark.parametrize(
-    "change", [_retheme_the_level, _retheme_the_column, _narrow, _no_color, _legacy_windows]
+    "change",
+    [
+        _retheme_the_level,
+        _retheme_the_column,
+        _retheme_the_padding,
+        _narrow,
+        _no_color,
+        _legacy_windows,
+    ],
 )
-def test_a_console_that_changes_between_records_never_shows_a_kept_cell(terminal, change):
+@pytest.mark.parametrize(
+    "shown", [{}, {"show_time": True, "show_path": True}], ids=["level", "time-level-path"]
+)
+def test_a_console_that_changes_between_records_never_shows_a_kept_cell(terminal, change, shown):
     """A theme, a width or a colour switch changed mid-run shows in the next row."""
-    shown: list[str] = []
+    printed: list[str] = []
     for handler_class in (_ConsoleHandler, _TableRows):
         console = Console(
             file=io.StringIO(),
@@ -385,15 +399,15 @@ def test_a_console_that_changes_between_records_never_shows_a_kept_cell(terminal
             color_system="truecolor" if terminal else None,
             no_color=False,
         )
-        handler = _handler(handler_class, console)
+        handler = _handler(handler_class, console, **shown)
         handler.handle(_host_line("before"))
         change(console)
-        handler.handle(_host_line("after"))
-        if change in (_retheme_the_level, _retheme_the_column):
+        handler.handle(_host_line("after " * 30))
+        if change in (_retheme_the_level, _retheme_the_column, _retheme_the_padding):
             console.pop_theme()
         handler.handle(_host_line("and back"))
-        shown.append(console.file.getvalue())
-    assert shown[0] == shown[1]
+        printed.append(console.file.getvalue())
+    assert printed[0] == printed[1]
 
 
 def test_two_consoles_in_one_process_each_show_their_own_cell():
@@ -426,3 +440,62 @@ def test_two_consoles_in_one_process_each_show_their_own_cell():
     assert ours == shown(_TableRows)
     truecolor, _standard, themed, pipe, wide = ours
     assert len({truecolor, themed, pipe, wide}) == 4
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        {"show_time": False, "show_path": False},
+        {"show_time": True, "show_path": False},
+        {"show_time": False, "show_path": True},
+        {"show_time": True, "show_path": True},
+    ],
+    ids=["level", "time", "path", "time-path"],
+)
+def test_a_row_of_text_is_rendered_without_rich_s_cell_padding(monkeypatch, shown):
+    """A cell that is text is wrapped and cut to its column directly, not through a ``Padding``."""
+    from rich.padding import Padding
+
+    padded: list[object] = []
+    stock = Padding.__rich_console__
+
+    def counting(self, console, options):
+        padded.append(self.renderable)
+        return stock(self, console, options)
+
+    monkeypatch.setattr(Padding, "__rich_console__", counting)
+    console = Console(file=io.StringIO(), width=120, height=25, force_terminal=False)
+    handler = _handler(_ConsoleHandler, console, **shown)
+    handler.handle(_host_line("word " * 60))
+    assert padded == []
+    assert console.file.getvalue().count("word") == 60
+
+
+def _a_time_with_settings_of_its_own(**settings):
+    def time_text(when) -> Text:
+        return Text(f"[{when:%H:%M:%S}]", **settings)
+
+    return time_text
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["pipe", "terminal"])
+@pytest.mark.parametrize("width", [80, 30, 21, 20])
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"justify": "right"},
+        {"overflow": "crop"},
+        {"no_wrap": True},
+        {"tab_size": 3},
+        {"end": ""},
+        {"style": "bold red"},
+    ],
+    ids=lambda settings: next(iter(settings)),
+)
+def test_a_cell_whose_text_has_settings_of_its_own_is_the_bytes_of_the_table_s(
+    terminal, width, settings
+):
+    """A text that says how it is justified, cut or ended is rendered as Rich renders it."""
+    shown = {"show_time": True, "log_time_format": _a_time_with_settings_of_its_own(**settings)}
+    ours = _shown(_ConsoleHandler, terminal=terminal, width=width, **shown)
+    assert ours == _shown(_TableRows, terminal=terminal, width=width, **shown)
