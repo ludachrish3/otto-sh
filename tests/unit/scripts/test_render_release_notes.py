@@ -295,9 +295,22 @@ def test_a_stray_v_tag_is_refused_by_name(tmp_path: Path) -> None:
     c("one", "feat(cli): one")
     c.tag("v0.1.0")
     c("two", "feat(cli): two")
-    c.tag("pre-v-x")
-    with pytest.raises(rn.RenderError, match="pre-v-x"):
+    c.tag("v0-stray")
+    with pytest.raises(rn.RenderError, match="v0-stray"):
         rn.render(repo.root)
+
+
+def test_a_tag_that_is_no_release_is_passed_over(tmp_path: Path) -> None:
+    """An asset tag holding a "v" (kmodcov) is not taken for a release."""
+    repo = _seed(tmp_path / "asset")
+    c = _Writer(repo)
+    c("one", "feat(cli): one")
+    c.tag("v0.1.0")
+    c("two", "feat(cli): two")
+    c.tag("ci-assets-kmodcov-inputs-1")
+    c.tag("ci-assets-kmodcov-guests-1")
+    pages = rn.render(repo.root)
+    assert not any("kmodcov" in name for name in pages), sorted(pages)
 
 
 def test_no_tagged_release_is_refused(tmp_path: Path) -> None:

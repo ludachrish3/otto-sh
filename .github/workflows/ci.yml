@@ -1030,7 +1030,7 @@ jobs:
           uv run --no-project --with tomli python scripts/gate_scope.py --budget-eligible --base "$BASE" --tip "$HEAD" >> "$GITHUB_OUTPUT"
           REACH="$(uv run --no-project --with tomli python scripts/gate_scope.py --host-record-eligible --base "$BASE" --tip "$HEAD")"
           echo "host_record=${REACH#run=}" >> "$GITHUB_OUTPUT"
-          TAG="$(uv run --no-project python scripts/import_budget_delta.py base-tag --rev "$BASE")"
+          TAG="$(uv run --no-project --with tomli python scripts/import_budget_delta.py base-tag --rev "$BASE")"
           {
             echo "tag=$TAG"
             echo "base=$BASE"

@@ -23,8 +23,11 @@ def _load_stamp_module():
     return module
 
 
-def _make_git_repo(tmp_path, *, tag=None, extra_commits=0, dirty=False):
-    """A minimal git repository, optionally tagged and/or advanced past the tag."""
+def _make_git_repo(tmp_path, *, tag=None, extra_commits=0, dirty=False, head_tag=None):
+    """A minimal git repository, optionally tagged and/or advanced past the tag.
+
+    *head_tag* tags the last commit too, after the extra commits.
+    """
     git_repo = TmpGitRepo(tmp_path / "git_repo")
     git_repo.write("f.txt", "one\n")
     git_repo.commit("one")
@@ -33,6 +36,8 @@ def _make_git_repo(tmp_path, *, tag=None, extra_commits=0, dirty=False):
     for n in range(extra_commits):
         git_repo.write("f.txt", f"more {n}\n")
         git_repo.commit(f"more {n}")
+    if head_tag is not None:
+        git_repo.git("tag", head_tag)
     if dirty:
         git_repo.write("f.txt", "uncommitted\n")
     return git_repo.root
@@ -117,6 +122,18 @@ def test_git_dirty_on_tag_is_not_a_release(tmp_path):
 
 
 # -- Tier 3: no signal ---------------------------------------------------------
+
+
+def test_an_asset_tag_on_head_is_not_a_release(tmp_path):
+    """An asset tag nearer than the release (ci-assets-kmodcov-*) is passed over."""
+    mod = _load_stamp_module()
+    checkout = _make_git_repo(
+        tmp_path, tag="v0.9.0", extra_commits=2, head_tag="ci-assets-kmodcov-guests-1"
+    )
+    stamp = mod.build_stamp({}, checkout)
+    assert not stamp.is_release
+    assert stamp.base_tag == "v0.9.0"
+    assert stamp.commits_since == 2
 
 
 def test_untagged_git_repo_falls_back_to_silence(tmp_path):

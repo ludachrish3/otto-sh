@@ -496,14 +496,44 @@ def _cliff_rules(config: Path) -> "tuple[list[_Parser], bool]":
 
 @functools.cache
 def release_tag_glob(config: Path = CLIFF_CONFIG) -> str:
-    """Return the pattern that selects release tags: ``[git].tag_pattern`` in *config*.
+    """Return the git glob that selects release tags, from ``[git].tag_pattern`` in *config*.
 
-    git-cliff reads it as a regular expression and git as a glob (``git
-    describe --match``, ``git tag --list``). ``cliff.toml`` writes it so that
-    both select otto's ``v<digit>...`` tags, and every reader that asks git for
-    a release tag takes the pattern from here.
+    ``cliff.toml`` decides what a release tag is, once: git-cliff reads its
+    ``tag_pattern`` as a regular expression, which must be anchored, or a
+    ``v`` anywhere in a tag matches (``ci-assets-kmodcov-inputs-1``). git's
+    readers (``git describe --match``, ``git tag --list``) need a glob, which
+    is anchored already: the pattern after its ``^``, plus ``*``. So the
+    pattern is ``^`` and a prefix git's glob reads the same way (letters,
+    digits, ``-``, ``_``, and classes of single characters and ``a-z`` ranges;
+    not ``.``, which a regular expression reads as any character, nor a class
+    operator such as ``--``, which only a regular expression has), and any other shape
+    is refused rather than read two ways.
+
+    Raises:
+        ValueError: the pattern is not anchored, or its prefix is not one
+            both readers read alike.
     """
-    return tomli.loads(config.read_text(encoding="utf-8"))["git"]["tag_pattern"]
+    pattern = tomli.loads(config.read_text(encoding="utf-8"))["git"]["tag_pattern"]
+    if not pattern.startswith("^"):
+        raise ValueError(
+            f"{config}: tag_pattern {pattern!r} is not anchored; git-cliff would match it "
+            "anywhere in a tag, so write it as ^<prefix>, such as ^v[0-9]"
+        )
+    prefix = pattern[1:]
+    classes = re.findall(r"\[([^\]]*)\]", prefix)
+    ranges = (r for c in classes for r in re.findall(r"([A-Za-z0-9])-([A-Za-z0-9])", c))
+    reversed_range = any(a > b for a, b in ranges)
+    if not prefix or not _GLOB_SAFE_PREFIX.fullmatch(prefix) or reversed_range:
+        raise ValueError(
+            f"{config}: tag_pattern {pattern!r} is not ^ and a plain prefix "
+            "(letters, digits, '-', '_', and [...] classes of characters and a-z ranges) "
+            "that git's glob reads alike"
+        )
+    return f"{prefix}*"
+
+
+_GLOB_SAFE_PREFIX = re.compile(r"(?:[A-Za-z0-9_-]|\[(?:[A-Za-z0-9](?:-[A-Za-z0-9])?)+\])+")
+"""A tag-pattern prefix that reads the same as a regular expression and as a git glob."""
 
 
 def kept_by_cliff(message: str, *, breaking: bool, config: "Path | None" = None) -> bool:

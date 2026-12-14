@@ -1563,6 +1563,13 @@ def test_provenance_no_longer_compares_the_sha(tmp_path: Path):
     assert validate_side(side, "3.10", PROV) == []
 
 
+def test_base_ref_passes_over_a_nearer_tag_that_is_no_release(tmp_path: Path):
+    """An asset tag on a later commit is not the previous release."""
+    repo, _b, _t = _repo(tmp_path)
+    repo.git("tag", "ci-assets-kmodcov-guests-1")
+    assert base_ref(repo.root) == "v1.0.0"
+
+
 def test_base_ref_resolves_at_the_given_revision_and_the_verb_prints_it(tmp_path: Path, capsys):
     repo, base_sha, _t = _repo(tmp_path)
     repo.git("tag", "v2.0.0")

@@ -407,11 +407,12 @@ def test_the_budget_scope_job_asks_gate_scope_and_the_delta_s_base_tag_verb_and_
     assert checkout["with"]["fetch-depth"] == 0
     assert checkout["with"]["fetch-tags"] is True
     runs = "\n".join(_step_runs(job))
-    # gate_scope imports gate_stamp_common, which imports tomli on 3.10; the
-    # delta's base-tag verb is stdlib only (the same split as the admission).
+    # gate_scope imports gate_stamp_common, which imports tomli on 3.10, and
+    # the delta's base-tag verb reads cliff.toml's release tags through
+    # release_events, which imports it too.
     assert "uv run --no-project --with tomli python scripts/gate_scope.py --budget-eligible" in runs
     assert "python scripts/gate_scope.py --host-record-eligible" in runs
-    assert "uv run --no-project python scripts/import_budget_delta.py base-tag" in runs
+    assert "uv run --no-project --with tomli python scripts/import_budget_delta.py base-tag" in runs
     assert "git merge-base" in runs
     assert "0000000000000000000000000000000000000000" in runs
     assert "src/" not in runs, "which paths matter is gate_scope's decision, not the workflow's"

@@ -73,17 +73,27 @@ def _from_rtd_env(env: typing.Mapping[str, str]) -> BuildStamp | None:
     )
 
 
+def _release_tag_glob() -> str:
+    """Return ``release_events.release_tag_glob()``, the one decision of what a release tag is."""
+    from scripts import release_events  # function-scope: tomli only when git is asked
+
+    return release_events.release_tag_glob()
+
+
 def _from_git(repo: pathlib.Path) -> BuildStamp | None:
     try:
-        completed = subprocess.run(
-            ["git", "describe", "--tags", "--long", "--dirty"],  # noqa: S607 — PATH by design
+        completed = subprocess.run(  # noqa: S603 — fixed argv; the glob is cliff.toml's
+            # Release tags only (cliff.toml decides which): an asset tag on
+            # HEAD is no release, and must not hide the development banner.
+            ["git", "describe", "--tags", "--long", "--dirty", "--match", _release_tag_glob()],  # noqa: S607 — PATH by design
             cwd=repo,
             capture_output=True,
             text=True,
             check=False,
         )
     except OSError:
-        # No git binary, or `repo` does not exist.
+        # No git binary, `repo` does not exist, or it has no cliff.toml to
+        # say which tags are releases.
         return None
     if completed.returncode != 0:
         # Not a repository, or no tags are reachable from HEAD.
