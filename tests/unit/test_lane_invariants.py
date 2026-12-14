@@ -100,6 +100,7 @@ from tests._fixtures.make_recipes import (
     makefile_live_recipe,
     makefile_live_recipes,
 )
+from tests._fixtures.marker_sets import CollectedItem
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_tier_marker_invariants import (
     _expand_makefile_variables,
@@ -835,20 +836,7 @@ def lane_legs() -> "list[_Leg]":
     return legs
 
 
-@dataclasses.dataclass(frozen=True)
-class _Item:
-    """One collected item: pytest's node id and the marker names it resolved."""
-
-    nodeid: str
-    markers: "frozenset[str]"
-
-    @property
-    def path(self) -> str:
-        """The file the item was collected from, relative to the checkout root."""
-        return self.nodeid.split("::", 1)[0]
-
-
-def _collect_marker_sets(plugin_dir: Path, roots: "tuple[str, ...]") -> "list[_Item]":
+def _collect_marker_sets(plugin_dir: Path, roots: "tuple[str, ...]") -> "list[CollectedItem]":
     """Collect *roots* for real in a child pytest, and return each item's node id and markers.
 
     A child process, never an in-process ``Config``: the recorded defect is
@@ -894,10 +882,10 @@ def _collect_marker_sets(plugin_dir: Path, roots: "tuple[str, ...]") -> "list[_I
             f"membership without it.\nargv: {' '.join(argv)}\n"
             f"stdout tail:\n{completed.stdout[-2000:]}\nstderr tail:\n{completed.stderr[-2000:]}"
         )
-    items: "list[_Item]" = []
+    items: "list[CollectedItem]" = []
     for line in dump.read_text(encoding="utf-8").splitlines():
         nodeid, _, names = line.partition("\t")
-        items.append(_Item(nodeid, frozenset(name for name in names.split(",") if name)))
+        items.append(CollectedItem(nodeid, frozenset(name for name in names.split(",") if name)))
     return items
 
 
@@ -924,9 +912,9 @@ def _marker_set_collector(collect_child, reached: "tuple[str, ...]"):
 
     Each answer is a tuple: one session's consumers all read the same one.
     """
-    collected: "dict[tuple[str, ...], tuple[_Item, ...]]" = {}
+    collected: "dict[tuple[str, ...], tuple[CollectedItem, ...]]" = {}
 
-    def collect(roots: "tuple[str, ...]") -> "tuple[_Item, ...]":
+    def collect(roots: "tuple[str, ...]") -> "tuple[CollectedItem, ...]":
         if () not in collected:
             collected[()] = tuple(collect_child(()))
         if roots not in collected:
@@ -978,13 +966,13 @@ def collect_marker_sets(pytestconfig: pytest.Config, tmp_path_factory: pytest.Te
 def _session_marker_collector(
     stash: pytest.Stash,
     basetemp: Path,
-) -> "Callable[[tuple[str, ...]], tuple[_Item, ...]]":
+) -> "Callable[[tuple[str, ...]], tuple[CollectedItem, ...]]":
     """Keep one collector on the session config and its dump plugin under *basetemp*.
 
     Making it spawns nothing: the collector collects when it is first asked.
     """
 
-    def make() -> "Callable[[tuple[str, ...]], tuple[_Item, ...]]":
+    def make() -> "Callable[[tuple[str, ...]], tuple[CollectedItem, ...]]":
         plugin_dir = basetemp / "lane_leg_collect"
         plugin_dir.mkdir(exist_ok=True)
         _write_marker_dump_plugin(plugin_dir)
@@ -1004,6 +992,13 @@ def test_every_binding_of_the_collection_fixture_shares_the_session_s_collector(
     every copy of the fixture hands out: three bindings used to spawn three whole-tree
     children. Another session gets a collector of its own."""
     from tests.unit import test_lane_invariants as dotted
+
+    # Either binding can populate the memo first. Its records must compare
+    # equal to those of a dedicated child run by the other binding.
+    nodeid = "tests/unit/test_example.py::test_example"
+    markers = frozenset({"unit"})
+    assert {CollectedItem(nodeid, markers)} == {dotted.CollectedItem(nodeid, markers)}
+    assert {CollectedItem(nodeid, markers)} != {dotted.CollectedItem(nodeid, frozenset())}
 
     one, two = pytest.Stash(), pytest.Stash()
     first = _session_marker_collector(one, tmp_path)
@@ -1043,13 +1038,13 @@ def test_every_lane_root_is_answered_by_one_child_collection() -> None:
     assert not paths & set(sentinels), "a lane names a sentinel root; pick another one"
     assert all(any(_within(p, (r,)) for r in reached) for p in paths), "a lane root moved"
     everything = [
-        _Item(f"{p}::t" if p.endswith(".py") else f"{p}/test_x.py::t", frozenset())
+        CollectedItem(f"{p}::t" if p.endswith(".py") else f"{p}/test_x.py::t", frozenset())
         for p in sorted(paths | {"tests/elsewhere"})
     ]
 
-    def child(asked: "tuple[str, ...]") -> "list[_Item]":
+    def child(asked: "tuple[str, ...]") -> "list[CollectedItem]":
         children.append(asked)
-        return everything if not asked else [_Item(f"{asked[0]}::own", frozenset())]
+        return everything if not asked else [CollectedItem(f"{asked[0]}::own", frozenset())]
 
     collect = _marker_set_collector(child, reached)
     for root in sorted(roots - {()}):
@@ -1068,7 +1063,7 @@ def test_every_lane_root_is_answered_by_one_child_collection() -> None:
         ("tests",),  # a root wider than testpaths
         ("tests/elsewhere", "tests/unit/test_named_only.py"),  # a root nothing reached
     ):
-        assert collect(unanswerable) == (_Item(f"{unanswerable[0]}::own", frozenset()),)
+        assert collect(unanswerable) == (CollectedItem(f"{unanswerable[0]}::own", frozenset()),)
         assert children[-1] == unanswerable, "the whole set is collected for real"
     assert len(children) == 4
 
