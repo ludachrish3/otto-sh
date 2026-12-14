@@ -277,7 +277,7 @@ class Voice:
     branches: "tuple[Branch, ...]" = ()
     """The observables this surface can offer, when it offers more than one.
 
-    Empty for a surface with a single observable, which is twenty-seven of the thirty-three today.
+    Empty for a surface with a single observable, which is thirty-two of the thirty-eight today.
     Non-empty means :attr:`capability` is never used for a MEASURED cell: the cell's
     own stored ``observable`` decides which arm ran, and an observable matching no arm
     -- or more than one -- publishes NO promise and fails the docs build.
@@ -1002,6 +1002,74 @@ VOICE: "dict[str, Voice]" = {
             "machine and an embedded host has no login home. A path means the same to a "
             "backend on every host of a kind, so the surface runs every cell of the "
             "kind's host with the most cells and the first cell of each other host."
+        ),
+    ),
+    "answer-follow-up": Voice(
+        short="own answer",
+        capability=(
+            "issue a command on `run`, on `exec` or on a named session and then another, and "
+            "read each one's own answer and exit code, with nothing of an earlier call's left "
+            "on the line; and on an application shell, each `cmd`'s own reply"
+        ),
+        narrowed=(
+            "`in_answer_domain` keeps one cell per host and term, so the other cells of a "
+            "host and term, which differ only in how files move, are not asked"
+        ),
+        narrowed_detail=(
+            "A command's answer does not depend on the transfer backend, so the surface "
+            "collapses that axis and still reaches every host over every term it offers. "
+            "A console that serves one client runs no named session and no application shell."
+        ),
+    ),
+    "answer-traced-prior": Voice(
+        short="traced answer",
+        capability=(
+            "turn on the shell's trace (`set -x`) on `run` or a named session and then read, "
+            "for the next command and the three after it, each one's exit code and its own "
+            "answer among the trace lines, with none of otto's frame in any value"
+        ),
+        narrowed=(
+            "`in_answer_domain` keeps one cell per host and term, and of those a shell that "
+            "can trace (`trace_on_command`): a Zephyr shell has no trace"
+        ),
+    ),
+    "answer-traced-at-open": Voice(
+        short="traced at open",
+        capability=(
+            "take a session whose shell a setup hook already set to trace, and read each "
+            "command's exit code and its own answer among the trace lines, with none of "
+            "otto's frame in any value"
+        ),
+        narrowed=(
+            "`in_answer_domain` keeps one cell per host and term, and of those a shell that "
+            "can trace (`trace_on_command`) on a host the venue opens through a setup hook "
+            "(`open_shell_host`): only an ssh login that is not proxied"
+        ),
+    ),
+    "answer-first-expect": Voice(
+        short="own round",
+        capability=(
+            "`send` a command and `expect` the shell's prompt, round after round on a host "
+            "just opened, and read each round's own text up to the prompt that followed it, "
+            "never the prompt that was already waiting"
+        ),
+        narrowed=(
+            "`in_answer_domain` keeps one cell per host and term, with two cells whose first "
+            "expect was measured returning the waiting prompt and its own answer together "
+            "(`PROMPT_AND_ANSWER_IN_ROUND_ONE`), of a shell with a prompt pattern "
+            "(`shell_prompt_pattern`) and a terminal to print it on "
+            "(`has_terminal`): the local host and a BusyBox artifact read a pipe"
+        ),
+    ),
+    "answer-backreference": Voice(
+        short="backreference",
+        capability=(
+            "answer a prompt with `expects` whose pattern holds a numbered backreference, "
+            "have it matched and answered once, and read the next call's own answer"
+        ),
+        narrowed=(
+            "`in_answer_domain` keeps one cell per host and term whose shell has a command "
+            "that reads (`expects_read_twice_command`): a Zephyr shell has none"
         ),
     ),
     "timeout": Voice(

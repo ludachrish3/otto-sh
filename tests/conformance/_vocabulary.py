@@ -439,6 +439,38 @@ class Vocabulary:
     prompt_text: str | None
     """What :attr:`prompting_command` prints before it reads; the pattern ``expects=`` answers."""
 
+    trace_on_command: str | None
+    """Turns on the shell's trace of each command it runs (``set -x``); ``None`` where the shell
+    has no trace (Zephyr)."""
+
+    shell_flags_command: str | None
+    """Prints the shell's option letters (``$-``) on one line; ``None`` where
+    :attr:`trace_on_command` is."""
+
+    coded_answer_template: str | None
+    """Prints ``{token}`` on a line, then exits ``{code}``: a call whose answer and exit code
+    are both its own. ``None`` where :attr:`trace_on_command` is."""
+
+    expects_read_twice_command: str | None
+    """Prints ``aa`` on a line once, reads a line and prints ``r1:`` and it, then reads again
+    for at most 3 s and prints ``r2:`` and what it read, each on a line; the ``expects=``
+    stimulus answered once. ``None`` where the shell has no command that reads (Zephyr)."""
+
+    expects_offered_twice_command: str | None
+    """:attr:`expects_read_twice_command` printing ``aa`` again before its second read, so a
+    pattern that matches ``aa`` is offered twice."""
+
+    shell_prompt_pattern: str | None
+    """A regular expression matching the shell's own prompt at the end of a read, for ``expect``.
+
+    Anchored at the end of input, so an earlier prompt in the read does not
+    match, and shaped as the measured prompts are, so a line of output that
+    merely ends in ``$`` or ``#`` does not. Measured on the bed: ``/root # ``
+    and ``~ # `` on the BusyBox guests, ``user@host:~$ `` on the unix guests
+    (after ``ESC[?2004h`` on a console), and ``~$ `` or ``uart:~$ `` after
+    ``ESC[1;32m`` on the Zephyr guests, which send ``ESC[m`` straight after it.
+    """
+
     whoami_command: str | None
     """Prints the effective user's login name and nothing else. ``None`` where the userland has
     no users (Zephyr: ``whoami`` and ``id`` are ``command not found``, measured 2026-11-18,
@@ -646,6 +678,19 @@ POSIX = Vocabulary(
         f'printf "%s %s\\n" "$(id -un)" "$a"\''
     ),
     prompt_text=_PROMPT_TEXT,
+    trace_on_command="set -x",
+    shell_flags_command="printf '%s\\n' \"$-\"",
+    coded_answer_template="printf '%s\\n' {token}; (exit {code})",
+    expects_read_twice_command=(
+        "printf 'aa\\n'; read a; printf 'r1:%s\\n' \"$a\"; read -t 3 b; printf 'r2:%s\\n' \"$b\""
+    ),
+    expects_offered_twice_command=(
+        "printf 'aa\\n'; read a; printf 'r1:%s\\n' \"$a\"; "
+        "printf 'aa\\n'; read -t 3 b; printf 'r2:%s\\n' \"$b\""
+    ),
+    shell_prompt_pattern=(
+        r"(?:\A|[\r\n])(?:\x1b\[[0-9;?]*[A-Za-z])*(?:[\w.-]+@[\w.-]+:)?[~/][^\s$#]* ?[$#] \Z"
+    ),
     whoami_command="id -un",
     signal_kill_command="sh -c 'kill -TERM $$'",
     exec_signal_kill_command="exec sh -c 'kill -TERM $$'",
@@ -763,6 +808,12 @@ _ZEPHYR_BASE = Vocabulary(
     prompting_command=None,
     prompting_whoami_command=None,
     prompt_text=None,
+    trace_on_command=None,
+    shell_flags_command=None,
+    coded_answer_template=None,
+    expects_read_twice_command=None,
+    expects_offered_twice_command=None,
+    shell_prompt_pattern=r"\x1b\[1;32m(?:uart:)?~\$ (?:\x1b\[m)?\Z",
     whoami_command=None,
     signal_kill_command=None,
     exec_signal_kill_command=None,

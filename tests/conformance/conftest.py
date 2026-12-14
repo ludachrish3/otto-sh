@@ -319,8 +319,10 @@ _ITEM_XFAIL_HOOK = "expected_item_failure"
 #: kind of text it leaks) or None. Read by :func:`frame_expectation`, the one
 #: place the expectation is decided, and strict there: the known leak must be
 #: found, finding none fails the item, and any finding it does not cover fails
-#: the item as a leak. No contract module defines it today; a product defect
-#: that leaks would be declared here rather than by skipping the item.
+#: the item as a leak. The two traced answer contracts define it
+#: (``test_answer_traced_contract.py`` and
+#: ``test_answer_traced_at_open_contract.py``); a product defect that leaks is
+#: declared there rather than by skipping the item.
 _FRAME_HOOK = "expected_frame_leak"
 
 #: What an item's sinks and values were found to carry, one finding per marker

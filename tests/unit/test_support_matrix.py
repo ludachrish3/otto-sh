@@ -123,6 +123,11 @@ from tests._fixtures.support_matrix import (
 from tests._fixtures.witness_shell import RUNNING, STARTED_TOKEN, STOPPED, without_ignoring
 from tests.conformance import _entry, _output_cases
 from tests.conformance import conftest as conformance_conftest
+from tests.conformance import test_answer_backreference_contract as _answer_backreference_contract
+from tests.conformance import test_answer_contract as _answer_contract
+from tests.conformance import test_answer_expect_contract as _answer_expect_contract
+from tests.conformance import test_answer_traced_at_open_contract as _answer_traced_at_open_contract
+from tests.conformance import test_answer_traced_contract as _answer_traced_contract
 from tests.conformance import test_cancel_contract as _cancel_contract
 from tests.conformance import test_concurrency_contract as _concurrency_contract
 from tests.conformance import test_dry_run_contract as _dry_run_contract
@@ -2651,6 +2656,14 @@ class _FakeHost:
         self.put_dirs: "list[Path]" = []
         # What a server whose root is not the host's landed, under that root.
         self.server_root_files: "dict[str, bytes]" = {}
+        # The value the last `printf` printed, for a host that answers a call late.
+        self._previous_printf: "str | None" = None
+        # Whether the shell traces each command, once asked to.
+        self._traced = False
+        # What a `send` left to read, one round per entry, and the prompt the
+        # login left waiting.
+        self._sent: "list[str]" = []
+        self._waiting = "fake@fake:~$ "
 
     #: Which shell answers ``session_pid_command``: a cancel closes the session it ran on.
     session = 4242
@@ -2750,6 +2763,50 @@ class _FakeHost:
         )
         return CommandResult(status=Status.Success, output=value, command=command, retcode=0)
 
+    def _read_twice(self, command, expects) -> "CommandResult | None":
+        """A command that offers ``aa`` once or twice and reads twice, answered by *expects*.
+
+        Each offer the pattern matches is answered, as a tuple ``expects``
+        answers repeatedly. The twisted hosts refuse a backreference as otto's
+        composed pattern does, or answer the first offer only.
+        """
+        offers = {POSIX.expects_read_twice_command: 1, POSIX.expects_offered_twice_command: 2}
+        if command not in offers or not expects:
+            return None
+        pattern, response = expects[0]
+        if "expects-refuses-backreference" in self._twists and "\\1" in pattern:
+            raise re.error("cannot refer to an open group", pattern, 19)
+        answered = offers[command] if re.search(pattern, "aa") else 0
+        if "expects-answers-once-only" in self._twists:
+            answered = min(answered, 1)
+        typed = response.rstrip("\n")
+        first = typed if answered >= 1 else ""
+        second = typed if answered >= 2 else ""
+        again = "aa\n" * (offers[command] - 1)
+        value = f"aa\nr1:{first}\n{again}r2:{second}"
+        return CommandResult(status=Status.Success, output=value, command=command, retcode=0)
+
+    async def send(self, text: str) -> None:
+        """Type *text*: a line the vocabulary names is answered into the read buffer."""
+        command = text.rstrip("\n")
+        self._sent.append(f"{_printf(command)}\r\nfake@fake:~$ ")
+
+    async def expect(self, pattern, timeout=None) -> str:
+        """The read up to the prompt: every answer typed since the last, or one round behind.
+
+        The twisted hosts read the round before (the waiting prompt first),
+        or only the latest round.
+        """
+        if "expect-one-round-behind" in self._twists:
+            self._sent.insert(0, self._waiting)
+            self._waiting = self._sent.pop()
+        if "expect-drops-earlier-rounds" in self._twists:
+            self._sent = self._sent[-1:]
+        text = "".join(self._sent)
+        self._sent = []
+        assert re.compile(pattern).search(text), text
+        return text
+
     def _prompted(self, command, expects) -> "CommandResult | None":
         """The prompting command's answer: its prompt, then the line *expects* typed.
 
@@ -2759,6 +2816,8 @@ class _FakeHost:
         if isinstance(command, ShellCommand):
             expects = command.expects or expects
             command = command.cmd
+        if (read := self._read_twice(command, expects)) is not None:
+            return read
         if command != POSIX.prompting_command or not expects:
             return None
         typed = expects[0][1].rstrip("\n")
@@ -2857,7 +2916,11 @@ class _FakeHost:
                 command=command,
                 retcode=0,
             )
-        retcode, value = (case.retcode, case.value) if case else self._honest(command)
+        retcode, value = (
+            (case.retcode, case.value)
+            if case
+            else (self._shell_option(command) or self._honest(command))
+        )
         status = Status.Success if retcode == 0 else Status.Failed
         return CommandResult(status=status, output=value, command=command, retcode=retcode)
 
@@ -2991,6 +3054,28 @@ class _FakeHost:
             return 0, ""
         return None
 
+    def _printed(self, command: str) -> str:
+        """What a ``printf`` prints: its text, one value whatever it is, or the call before's."""
+        if "every-printf-answers-one-value" in self._twists:
+            return "otto-cf-one-value"
+        printed = _printf(command)
+        if "answers-the-previous-call" not in self._twists:
+            return printed
+        late, self._previous_printf = self._previous_printf, printed
+        return printed if late is None else late
+
+    def _shell_option(self, command: str) -> "tuple[int, str] | None":
+        """The trace's switch and the option letters' read; ``None`` for any other command.
+
+        The twisted host takes the switch and never traces.
+        """
+        if command == POSIX.trace_on_command:
+            self._traced = "set-x-is-ignored" not in self._twists
+            return 0, ""
+        if command == POSIX.shell_flags_command:
+            return 0, "hBx" if self._traced else "hB"
+        return None
+
     def _honest(self, command: str) -> "tuple[int, str]":  # noqa: PLR0911 — one arm per command the vocabulary names
         if command == POSIX.succeeding_command:
             return 0, ""
@@ -3016,9 +3101,8 @@ class _FakeHost:
                 "clean" if "output-never-carries-a-sentinel" in self._twists else _printf(command)
             )
         if command.startswith("printf "):
-            if "every-printf-answers-one-value" in self._twists:
-                return 0, "otto-cf-one-value"
-            return 0, _printf(command)
+            printed, coded, code = command.partition("; (exit ")
+            return (int(code.rstrip(")")) if coded else 0), self._printed(printed)
         if command.startswith("stat -c %a "):
             path = command[len("stat -c %a ") :]
             if "the-landed-mode-never-moves" in self._twists:
@@ -3486,7 +3570,21 @@ def _fake_cell_for(
         return dataclasses.replace(resolved, switch_user=_FAKE_OTHER_USER)
     if surface == "frame-app-shell":
         monkeypatch.setattr(_frame_app_shell_contract, "shell_on", RunAnsweredShell)
+    if surface == "answer-traced-at-open":
+        monkeypatch.setattr(_answer_traced_at_open_contract, "traced_opener", _fake_traced_opener)
     return resolved
+
+
+def _fake_traced_opener(resolved: ResolvedCell):
+    """The fake cell's opener, turning the trace on as the real setup hook does."""
+
+    @contextlib.asynccontextmanager
+    async def opener():
+        async with resolved.open_host() as host:
+            await host.run(POSIX.trace_on_command)
+            yield host
+
+    return opener
 
 
 #: The controls this harness drives, by surface. NAMED rather than walked, for
@@ -3556,6 +3654,17 @@ CONTROLS = {
     "transfer-path-semicolon": _path_home_contract.test_control_a_canary_created_is_refused,
     "timeout": (
         _timeout_contract.test_control_a_command_inside_its_budget_is_not_reported_as_timed_out
+    ),
+    "answer-follow-up": _answer_contract.test_control_an_earlier_answer_is_refused,
+    "answer-traced-prior": (
+        _answer_traced_contract.test_control_a_wrong_code_a_missing_token_or_a_frame_line_is_refused
+    ),
+    "answer-traced-at-open": (
+        _answer_traced_at_open_contract.test_control_a_shell_traced_through_the_hook_is_seen
+    ),
+    "answer-first-expect": _answer_expect_contract.test_control_a_round_behind_is_refused,
+    "answer-backreference": (
+        _answer_backreference_contract.test_control_an_answer_sent_twice_is_refused
     ),
 }
 
@@ -3822,6 +3931,40 @@ HOST_CASES = [
         "a canary is never seen",
         "transfer-path-semicolon",
         ("every-name-reads-absent",),
+        True,
+        False,
+    ),
+    ("a follow-up reads its own call", "answer-follow-up", (), True, True),
+    (
+        "the host answers the previous call",
+        "answer-follow-up",
+        ("answers-the-previous-call",),
+        True,
+        False,
+    ),
+    ("the traced judges refuse each planted fault", "answer-traced-prior", (), True, True),
+    (
+        "no call answers its own token",
+        "answer-traced-prior",
+        ("every-printf-answers-one-value",),
+        True,
+        False,
+    ),
+    ("the hook traces the shell", "answer-traced-at-open", (), True, True),
+    ("the shell ignores the trace", "answer-traced-at-open", ("set-x-is-ignored",), True, False),
+    ("a round holding the one before is refused", "answer-first-expect", (), True, True),
+    (
+        "every read holds only the latest round",
+        "answer-first-expect",
+        ("expect-drops-earlier-rounds",),
+        True,
+        False,
+    ),
+    ("an answer sent twice is refused", "answer-backreference", (), True, True),
+    (
+        "every offer is answered once at most",
+        "answer-backreference",
+        ("expects-answers-once-only",),
         True,
         False,
     ),
@@ -4108,6 +4251,74 @@ async def test_a_path_contract_fails_as_exactly_the_parts_a_break_reaches(
     assert host._files == {}, sorted(host._files)
     if "rmdir-succeeds-and-removes-nothing" not in twists:
         assert host._dirs == set(), sorted(host._dirs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("module", ["prior", "at-open"])
+@pytest.mark.parametrize(
+    ("twists", "failed"),
+    [((), None), (("answers-the-previous-call",), ("run-answers", "session-answers"))],
+    ids=["an honest host", "a host that answers a call late"],
+)
+async def test_a_traced_answer_fails_as_exactly_its_forms_parts(
+    module, twists, failed, monkeypatch
+):
+    """Each traced item passes an honest host and fails a late one with its forms' answer parts."""
+    monkeypatch.setattr(_answer_traced_at_open_contract, "traced_opener", _fake_traced_opener)
+    contract = (
+        _answer_traced_contract.test_a_prior_set_x_leaves_each_answer_its_own
+        if module == "prior"
+        else _answer_traced_at_open_contract.test_a_shell_traced_at_open_leaves_each_answer_its_own
+    )
+    resolved = _fake_cell(_FakeHost(*twists))
+    if failed is None:
+        await contract(resolved_cell=resolved)
+        return
+    with pytest.raises(AssertionError) as caught:
+        await contract(resolved_cell=resolved)
+    assert type(caught.value) is parts_failed(*failed), caught.value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("twists", "failed"),
+    [((), None), (("expect-one-round-behind",), ("round-1",))],
+    ids=["an honest host", "a host one round behind"],
+)
+async def test_the_first_expect_fails_as_its_first_round(twists, failed):
+    """The rounds item passes an honest host and fails one round behind as round 1 alone."""
+    contract = _answer_expect_contract.test_each_expect_returns_its_own_round
+    notes: "list[str]" = []
+    kwargs = {"resolved_cell": _fake_cell(_FakeHost(*twists)), "note_observable": notes.append}
+    if failed is None:
+        await contract(**kwargs)
+        assert notes == []
+        return
+    with pytest.raises(AssertionError) as caught:
+        await contract(**kwargs)
+    assert type(caught.value) is parts_failed(*failed), caught.value
+    assert notes
+    assert "not judged" in notes[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("twists", "failed"),
+    [((), None), (("expects-refuses-backreference",), ("run-compiles", "exec-compiles"))],
+    ids=["an honest host", "a host that refuses the backreference"],
+)
+async def test_a_backreference_fails_as_exactly_its_forms_compiles_parts(twists, failed):
+    """The backreference item passes an honest host and a refusal fails only the compiles parts."""
+    contract = (
+        _answer_backreference_contract.test_a_backreference_in_expects_compiles_and_answers_once
+    )
+    resolved = _fake_cell(_FakeHost(*twists))
+    if failed is None:
+        await contract(resolved_cell=resolved)
+        return
+    with pytest.raises(AssertionError) as caught:
+        await contract(resolved_cell=resolved)
+    assert type(caught.value) is parts_failed(*failed), caught.value
 
 
 _MISLANDED_PARTS = {
@@ -7492,6 +7703,11 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "frame-identity",
         "frame-app-shell",
         "login-frame",
+        "answer-follow-up",
+        "answer-traced-prior",
+        "answer-traced-at-open",
+        "answer-first-expect",
+        "answer-backreference",
     }
     assert set(with_rules) == narrowing, (
         f"the set of narrowing surfaces moved: {sorted(with_rules)}. That is not a "
@@ -7941,7 +8157,7 @@ def test_a_surface_with_one_observable_still_promises_it(committed):
     """
     page = _page(committed)
     unbranched = [surface.id for surface in SURFACES if not VOICE[surface.id].branches]
-    assert len(unbranched) == 27, f"the tree's branching surfaces have changed: {unbranched}"
+    assert len(unbranched) == 32, f"the tree's branching surfaces have changed: {unbranched}"
     for surface_id in unbranched:
         cell = committed["cells"][surface_id]["gnu"]
         assert promise_of(surface_id, cell).capability == VOICE[surface_id].capability

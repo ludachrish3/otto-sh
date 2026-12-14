@@ -369,6 +369,45 @@ SURFACES: "tuple[Surface, ...]" = (
         ),
     ),
     Surface(
+        id="answer-follow-up",
+        title="command: a follow-up call returns only its own answer",
+        contract=(
+            "tests/conformance/test_answer_contract.py::test_a_follow_up_returns_only_its_own_answer"
+        ),
+    ),
+    Surface(
+        id="answer-traced-prior",
+        title="command: after `set -x`, each answer and exit code is still its own",
+        contract=(
+            "tests/conformance/test_answer_traced_contract.py"
+            "::test_a_prior_set_x_leaves_each_answer_its_own"
+        ),
+    ),
+    Surface(
+        id="answer-traced-at-open",
+        title="command: on a shell tracing from its setup, each answer is still its own",
+        contract=(
+            "tests/conformance/test_answer_traced_at_open_contract.py"
+            "::test_a_shell_traced_at_open_leaves_each_answer_its_own"
+        ),
+    ),
+    Surface(
+        id="answer-first-expect",
+        title="command: each `expect` after a `send` returns its own round",
+        contract=(
+            "tests/conformance/test_answer_expect_contract.py"
+            "::test_each_expect_returns_its_own_round"
+        ),
+    ),
+    Surface(
+        id="answer-backreference",
+        title="command: a backreference in `expects` compiles and is answered once",
+        contract=(
+            "tests/conformance/test_answer_backreference_contract.py"
+            "::test_a_backreference_in_expects_compiles_and_answers_once"
+        ),
+    ),
+    Surface(
         id="timeout",
         title="timeout: a command over budget fails the documented way",
         contract=(

@@ -9,7 +9,7 @@ of the kind, which still reaches every host.
 
 import functools
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from tests.conformance import conftest as _conformance_conftest
@@ -86,8 +86,13 @@ class Known:
     what: str
     """What breaks, in a reader's words."""
 
-    parts: "tuple[str, ...]"
-    """The exact parts of the item the break fails."""
+    parts: "tuple[str, ...] | Callable[[ResolvedCell], tuple[str, ...]]"
+    """The exact parts of the item the break fails, or how to read them off the cell where
+    they depend on it (the forms an answer contract runs there)."""
+
+
+EVERY = "*"
+"""The key of a :func:`known_item_failure` row that holds on every cell."""
 
 
 def known_item_failure(
@@ -97,11 +102,13 @@ def known_item_failure(
 
     A row keyed by the cell's kind is the cell's own and wins over its
     transfer's; a kind's row of ``None`` says the item has no known break
-    there. The expected failure is bounded by the break's exact set of
+    there. A row keyed by :data:`EVERY` holds on every cell no other row
+    names. The expected failure is bounded by the break's exact set of
     failed parts.
     """
-    key = (test_name, resolved.kind)
-    known = table[key] if key in table else table.get((test_name, resolved.cell.transfer))
+    rows = ((test_name, resolved.kind), (test_name, resolved.cell.transfer), (test_name, EVERY))
+    known = next((table[row] for row in rows if row in table), None)
     if known is None:
         return None
-    return KnownFailure(reason=f"{known.what} ({known.issue})", raises=parts_failed(*known.parts))
+    parts = known.parts(resolved) if callable(known.parts) else known.parts
+    return KnownFailure(reason=f"{known.what} ({known.issue})", raises=parts_failed(*parts))

@@ -41,11 +41,16 @@ from tests._fixtures.logger_state import preserved_logger_state
 from tests.conformance._framing import (
     SINK_FILES,
     Finding,
-    frame_hits,
+    frame_kinds,
     plain_text,
     unwrapped,
 )
 from tests.conformance._log import output_session, watching_records
+
+
+def findings_in(place: str, text: str, ids: "Iterable[str]") -> "list[Finding]":
+    """A finding for every distinct marker kind of otto's in *text*, read at *place*."""
+    return [Finding(place, marker, quote, kind) for marker, kind, quote in frame_kinds(text, ids)]
 
 
 def place_of(line: str) -> str:
@@ -58,8 +63,9 @@ class KnownLeak:
     """A known product defect's frame leak, as a contract module's ``expected_frame_leak`` hook
     declares it: bounded, so it exempts only itself.
 
-    A finding is the known leak when it is in one of :attr:`places` and its
-    quote matches :attr:`text`; any other finding of the item fails it as an
+    A finding is the known leak when it is in one of :attr:`places` and
+    :attr:`text` matches its marker and kind, or its quote when it has no
+    marker (:meth:`covers`); any other finding of the item fails it as an
     unexpected leak, and an item where none is found fails as an expectation
     that did not hold.
     """
@@ -72,16 +78,26 @@ class KnownLeak:
     ``output record`` or ``value`` (a record's place matches by its first words)."""
 
     text: str
-    """A regular expression the finding's quote matches: which kind of frame text it is."""
+    """A regular expression a finding's marker and kind match (its quote, when it has no
+    marker): which kind of frame text it is."""
 
     def covers(self, finding: Finding) -> bool:
-        """Whether *finding* is this known leak."""
+        """Whether *finding* is this known leak.
+
+        A marker finding is matched by its own matched text alone (the marker
+        and, where it has one, its kind), never by the text quoted around it;
+        only a finding with no marker is matched by its quote.
+        """
+        if finding.marker is None:
+            named = finding.quote
+        else:
+            named = f"{finding.marker}{finding.kind}__" if finding.kind else finding.marker
         return (
             any(
                 finding.place == place or finding.place.startswith(f"{place} ")
                 for place in self.places
             )
-            and re.search(self.text, finding.quote) is not None
+            and re.search(self.text, named) is not None
         )
 
 
@@ -142,11 +158,7 @@ class Watch:
                     f"{record.getMessage()}\n{getattr(record, 'relayed', '')}",
                 )
             )
-        return [
-            Finding(place, marker, quote)
-            for place, text in texts
-            for marker, quote in frame_hits(text, ids)
-        ]
+        return [finding for place, text in texts for finding in findings_in(place, text, ids)]
 
 
 @contextlib.contextmanager

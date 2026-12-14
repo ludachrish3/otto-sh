@@ -1523,6 +1523,11 @@ conformance: ## Run the host-contract conformance suite (`conformance`-marked; e
 # beside other sessions' work has been measured with them yet. The two path
 # modules are about 450 s of the lane at three workers: six contracts and six
 # controls on 27 cells, each one a handful of transfers and a command per read.
+#
+# HELD AT 2550s on 2026-12-14 with the answer contracts folded in (2788 items):
+# the whole lane took 2369 s on a quiet machine, which that same step still
+# puts at 2550 s. The five answer modules are about 140 s of the lane at three
+# workers.
 CONFORMANCE_CELLS ?= all
 CONFORMANCE_BED_TIMEOUT := 2550s
 MATRIX_CANDIDATE := reports/.support-matrix-candidate.json

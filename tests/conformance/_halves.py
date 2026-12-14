@@ -425,10 +425,12 @@ def assert_ok(result: Result, what: str, label: str) -> None:
     assert result.is_ok, f"{label}: {what} reported {result.status!r} -- {result.msg!r}"
 
 
-async def refuses(judge: "Callable[[], Awaitable[None]]") -> bool:
-    """Whether *judge* fails with an AssertionError."""
+async def refuses(judge: "Callable[[], Awaitable[None] | None]") -> bool:
+    """Whether *judge* fails with an AssertionError; a judge that reads nothing may be plain."""
     try:
-        await judge()
+        pending = judge()
+        if pending is not None:
+            await pending
     except AssertionError:
         return True
     return False

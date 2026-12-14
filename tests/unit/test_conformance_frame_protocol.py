@@ -928,3 +928,113 @@ def test_a_login_control_whose_child_never_printed_its_marker_fails_naming_both_
     places = ", ".join(LOGIN_PLACES)
     assert f"expected the frame in {places} (injected on purpose) and found it in none" in text
     assert row["outcome"] == "failed"
+
+
+_BOTH = """\
+from tests.conformance._parts import parts_failed
+
+KNOWN = parts_failed("run-codes", "run-answers")
+OTHER = parts_failed("run-codes")
+
+
+@pytest.mark.xfail(reason="body defect", strict=True, raises=KNOWN)
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_hook_both_present(resolved_cell):
+    leak()
+    raise KNOWN("lagged")
+
+
+@pytest.mark.xfail(reason="body defect", strict=True, raises=KNOWN)
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_hook_both_body_fixed(resolved_cell):
+    leak()
+
+
+@pytest.mark.xfail(reason="body defect", strict=True, raises=KNOWN)
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_hook_both_leak_fixed(resolved_cell):
+    raise KNOWN("lagged")
+
+
+@pytest.mark.xfail(reason="body defect", strict=True, raises=KNOWN)
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_hook_both_wrong_parts(resolved_cell):
+    leak()
+    raise OTHER("only the codes")
+
+
+@pytest.mark.xfail(reason="body defect", strict=True, raises=KNOWN)
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_hook_both_extra_leak(resolved_cell):
+    leak()
+    child_leak()
+    raise KNOWN("lagged")
+"""
+
+
+def test_a_body_expectation_and_a_leak_expectation_stand_apart(pytester, monkeypatch):
+    """An item with a strict body failure and a known leak reports both, and each change fails.
+
+    Both present: two expected failures. The body fixed, the leak gone, the
+    body failing with other parts, or a leak the known one does not cover:
+    each fails, and only in its own phase.
+    """
+    _inner(pytester, monkeypatch, test_both=_BOTH)
+    out = pytester.path / "rows.jsonl"
+    monkeypatch.setenv("FRAME_PROBE_OUT", str(out))
+    result = pytester.runpytest_subprocess(*INNER_ARGS, "-p", "no:randomly", "-rA")
+    lines = out.read_text().splitlines()
+    found = {row["name"]: row for row in map(json.loads, lines)}
+    assert result.ret == 1, result.stdout.str()
+    both = found["test_hook_both_present"]
+    assert both["call"]["wasxfail"] == "body defect"
+    assert both["teardown"]["wasxfail"] == "known leak by hook"
+    body_fixed = found["test_hook_both_body_fixed"]
+    assert body_fixed["call"]["outcome"] == "failed"
+    assert body_fixed["teardown"]["wasxfail"] == "known leak by hook"
+    leak_fixed = found["test_hook_both_leak_fixed"]
+    assert leak_fixed["call"]["wasxfail"] == "body defect"
+    assert leak_fixed["teardown"]["outcome"] == "failed"
+    assert "found none" in leak_fixed["teardown"]["text"]
+    wrong = found["test_hook_both_wrong_parts"]
+    assert wrong["call"]["outcome"] == "failed"
+    assert wrong["teardown"]["wasxfail"] == "known leak by hook"
+    extra = found["test_hook_both_extra_leak"]
+    assert extra["call"]["wasxfail"] == "body defect"
+    assert extra["teardown"]["outcome"] == "failed"
+
+
+def test_the_traced_contracts_expect_only_their_own_leak():
+    """Each traced module's known leak covers its marker in the logs, never one in a value."""
+    from tests.conformance import test_answer_contract as follow_up_module
+    from tests.conformance import test_answer_traced_at_open_contract as at_open_module
+    from tests.conformance import test_answer_traced_contract as prior_module
+
+    cell = hermetic_space()[0]
+    prior = prior_module.expected_frame_leak(cell, "test_a_prior_set_x_leaves_each_answer_its_own")
+    assert prior.covers(
+        Finding(place="console", marker="__OTTO_ab12_", quote="__OTTO_ab12_BEGIN__", kind="BEGIN")
+    )
+    assert not prior.covers(
+        Finding(place="value", marker="__OTTO_ab12_", quote="__OTTO_ab12_BEGIN__", kind="BEGIN")
+    )
+    assert not prior.covers(
+        Finding(place="console", marker="__OTTO_ab12_", quote="__OTTO_ab12_READY__", kind="READY")
+    )
+    control = "test_control_a_wrong_code_a_missing_token_or_a_frame_line_is_refused"
+    assert prior_module.expected_frame_leak(cell, control) is None
+    for name in (
+        "test_a_shell_traced_at_open_leaves_each_answer_its_own",
+        "test_control_a_shell_traced_through_the_hook_is_seen",
+    ):
+        at_open = at_open_module.expected_frame_leak(cell, name)
+        assert at_open.covers(
+            Finding(
+                place="verbose.log", marker="__OTTO_ab_", quote="__OTTO_ab_READY__", kind="READY"
+            )
+        )
+        assert not at_open.covers(
+            Finding(place="value", marker="__OTTO_ab_", quote="__OTTO_ab_BEGIN__", kind="BEGIN")
+        )
+    name = "test_a_follow_up_returns_only_its_own_answer"
+    assert follow_up_module.expected_frame_leak(cell, name) is None

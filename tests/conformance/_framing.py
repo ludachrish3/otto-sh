@@ -90,6 +90,10 @@ class Finding:
     quote: str
     """The text around it, or, for a value, the reason and the command."""
 
+    kind: str = ""
+    """The marker's kind, the word after its prefix (``BEGIN``, ``END``, ``READY``), where the
+    finding names one (:func:`frame_kinds`); empty otherwise."""
+
     @property
     def line(self) -> str:
         """The finding as a report prints it: ``<place>: <quote>``."""
@@ -197,6 +201,38 @@ def frame_hits(text: str, ids: "Iterable[str]") -> "list[tuple[str, str]]":
     return [(marker, quote) for _, marker, quote in sorted(hits)]
 
 
+_KIND = re.compile(r"[A-Z]*")
+"""A marker's kind: the upper-case word after its prefix, empty where it has none."""
+
+
+def _kind_after(text: str, at: int) -> str:
+    """The upper-case word at *at* in *text*: a marker's kind, or empty where it has none."""
+    found = _KIND.match(text, at)
+    return "" if found is None else found.group(0)
+
+
+def frame_kinds(text: str, ids: "Iterable[str]") -> "list[tuple[str, str, str]]":
+    """Every distinct marker kind of otto's in *text*: ``(marker, kind, quote)``, in order.
+
+    :func:`frame_hits` quotes the first occurrence of each marker; this
+    quotes the first of each kind of it, so a BEGIN and an END of one
+    session are two, and a known leak of one kind never stands in for the
+    other.
+    """
+    candidates = [f"{OTTO_SENTINEL_PREFIX}{session_id}_" for session_id in ids]
+    hits = {}
+    for marker in [*candidates, *FIXED_TOKENS]:
+        at = text.find(marker)
+        while at != -1:
+            word = _kind_after(text, at + len(marker))
+            if (marker, word) not in hits:
+                quote = text[max(0, at - _CONTEXT) : at + len(marker) + _CONTEXT]
+                hits[(marker, word)] = (at, quote)
+            at = text.find(marker, at + len(marker))
+    ordered = sorted(hits.items(), key=lambda item: item[1][0])
+    return [(marker, word, quote) for (marker, word), (_, quote) in ordered]
+
+
 def frame_text(text: str, ids: "Iterable[str]") -> "str | None":
     """The first marker of :func:`frame_hits` in *text*, quoted with its context, or None."""
     hits = frame_hits(text, ids)
@@ -208,6 +244,12 @@ def frame_text(text: str, ids: "Iterable[str]") -> "str | None":
 #: ``@-~``). Removed before the echo comparison, so an echoed command line
 #: with an escape inside it is still recognised as the echo.
 _CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def without_escapes(text: str) -> str:
+    """*text* with every CSI sequence removed."""
+    return _CSI.sub("", text)
+
 
 #: Every CSI sequence EXCEPT cursor-forward (final byte ``C``): colour, erase
 #: (``\x1b[K``, ``\x1b[J``), the other cursor moves, private modes

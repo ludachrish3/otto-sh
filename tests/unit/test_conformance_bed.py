@@ -69,6 +69,7 @@ from tests._fixtures.run_state import cleared_run_state
 from tests._fixtures.shell_transcripts import recordings, zephyr_recorded_output
 from tests._fixtures.support_matrix import discover_contracts
 from tests._fixtures.witness_shell import RUNNING, STOPPED, FakeWitnesses
+from tests.conformance import _answer as _answer_helpers
 from tests.conformance import (
     _bed,
     _console_safety,
@@ -93,6 +94,7 @@ from tests.conformance import test_path_home_contract as _path_home_contract
 from tests.conformance import test_state_contract as _state_contract
 from tests.conformance import test_terminal_contract as _terminal_contract
 from tests.conformance import test_timeout_contract as _timeout_contract
+from tests.conformance._answer import answer_domain, forms_of
 from tests.conformance._bed import (
     _POSIX_SCRATCH_DIR,
     BED_BUSYBOX,
@@ -1207,14 +1209,35 @@ def _items_per_cell() -> int:
 
 def _known_item_failures_per_cell() -> int:
     """The items of :func:`_items_per_cell` a module declares an expected failure on."""
+    return _declared_per_cell(_conformance_conftest._ITEM_XFAIL_HOOK, discover_contracts())
+
+
+def _known_frame_leaks_per_cell() -> int:
+    """The items of :func:`_items_per_cell` a module declares an expected frame leak on.
+
+    Each is reported once more as an expected failure, at its teardown.
+    """
+    nodeids = discover_contracts() + [control.nodeid for control in discover_controls()]
+    return _declared_per_cell(_conformance_conftest._FRAME_HOOK, nodeids)
+
+
+def _declared_per_cell(hook: str, nodeids: "list[str]") -> int:
+    """The items of *nodeids* on the local cell, in their module's domain, *hook* answers for."""
     local = [rc for rc in hermetic_space() if rc.kind == "local"]
     count = 0
-    for nodeid in discover_contracts():
-        path, name = nodeid.split("::", 1)
-        module = importlib.import_module(path.removesuffix(".py").replace("/", "."))
-        declared = getattr(module, _conformance_conftest._ITEM_XFAIL_HOOK, None)
-        if declared is not None:
-            count += sum(1 for rc in local if declared(rc, name) is not None)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_console_safety, "SINGLE_CLIENT_CONSOLE_KINDS", frozenset({"local"}))
+        for nodeid in nodeids:
+            path, name = nodeid.split("::", 1)
+            module = importlib.import_module(path.removesuffix(".py").replace("/", "."))
+            declared = getattr(module, hook, None)
+            applies = getattr(module, "applicable_cell", None)
+            if declared is not None:
+                count += sum(
+                    1
+                    for rc in local
+                    if (applies is None or applies(rc)) and declared(rc, name) is not None
+                )
     return count
 
 
@@ -1381,7 +1404,8 @@ def test_the_console_protection_is_in_effect_under_both_invocation_shapes(protec
     shape, result = protected_run
     known = _known_item_failures_per_cell()
     items = _items_per_cell() - known
-    assert f"{items} passed, {known} xfailed" in result.stdout, (
+    xfailed = known + _known_frame_leaks_per_cell()
+    assert f"{items} passed, {xfailed} xfailed" in result.stdout, (
         f"the injected console cell did not run {items} items ({shape}) -- a "
         f"pass on zero selected items would prove nothing:\n{result.stdout}\n{result.stderr}"
     )
@@ -1969,6 +1993,163 @@ def test_a_path_contract_runs_on_its_pinned_cells(module, venue, pinned, monkeyp
     """Each path module's ``applicable_cell``, over a venue's whole space, is its pin."""
     space = bed_space() if venue == "bed" else hermetic_space()
     assert _domain(module, space, monkeypatch) == pinned
+
+
+#: The bed cells the answer contracts run on: the first cell of each host and term.
+ANSWER_DOMAIN_BED = [
+    "bed-busybox[bb1161:telnet:shell]",
+    "bed-busybox[bb1211:telnet:shell]",
+    "bed-busybox[bb1281:telnet:shell]",
+    "bed-busybox[bb1310:telnet:shell]",
+    "bed-busybox[bb1350:console:shell]",
+    "bed-busybox[bb1350:ssh:shell]",
+    "bed-busybox[bb1350:telnet:shell]",
+    "bed-unix[test1:ssh:scp]",
+    "bed-unix[test1:telnet:scp]",
+    "bed-unix[test2:console:scp]",
+    "bed-unix[test2:ssh:nc]",
+    "bed-unix[test2:telnet:nc]",
+    "bed-unix[test3:ssh:scp]",
+    "bed-unix[test3:telnet:scp]",
+    "bed-unix[test4:ssh:scp]",
+    "bed-unix[test4:telnet:scp]",
+    "bed-zephyr[zephyr27_fat:telnet:console]",
+    "bed-zephyr[zephyr37_fat:telnet:console]",
+    "bed-zephyr[zephyr37_lfs:telnet:console]",
+    "bed-zephyr[zephyr37_llext:console:console]",
+    "bed-zephyr[zephyr37_nofs:console:console]",
+    "bed-zephyr[zephyr44_lfs:telnet:console]",
+    "bed-zephyr[zephyr44_llext:console:console]",
+]
+
+#: The hermetic cells the answer contracts run on: every one.
+ANSWER_DOMAIN_HERMETIC = PATH_DOMAIN_HERMETIC
+
+
+@pytest.mark.parametrize(
+    ("venue", "pinned"),
+    [("bed", ANSWER_DOMAIN_BED), ("hermetic", ANSWER_DOMAIN_HERMETIC)],
+    ids=["bed", "hermetic"],
+)
+def test_the_answer_contract_runs_on_its_pinned_cells(venue, pinned):
+    """The answer domain over a venue's whole space is its pin."""
+    space = bed_space() if venue == "bed" else hermetic_space()
+    assert sorted(answer_domain(space, venue)) == pinned
+
+
+def test_the_answer_domain_keeps_every_element_and_term():
+    """Collapsing the transfer axis loses no host and no term."""
+    space = bed_space()
+    labels = answer_domain(space)
+    kept = [rc for rc in space if cell_label(rc) in labels]
+    assert len(kept) == len(labels)
+    assert {(rc.cell.element, rc.cell.term) for rc in kept} == {
+        (rc.cell.element, rc.cell.term) for rc in space
+    }
+
+
+_POSIX_ANSWER_BED = [label for label in ANSWER_DOMAIN_BED if not label.startswith("bed-zephyr")]
+_HOOKED_ANSWER_BED = [
+    "bed-busybox[bb1350:ssh:shell]",
+    "bed-unix[test1:ssh:scp]",
+    "bed-unix[test2:ssh:nc]",
+    "bed-unix[test3:ssh:scp]",
+    "bed-unix[test4:ssh:scp]",
+]
+_EXPECT_ANSWER_BED = sorted(
+    [*ANSWER_DOMAIN_BED, "bed-unix[test2:telnet:sftp]", "bed-unix[test4:telnet:ftp]"]
+)
+_LOOPBACK_ANSWER = ["loopback-ssh[loopback:ssh:scp]", "loopback-ssh[loopback:ssh:sftp]"]
+
+
+@pytest.mark.parametrize(
+    ("module", "bed", "hermetic"),
+    [
+        ("test_answer_contract", ANSWER_DOMAIN_BED, ANSWER_DOMAIN_HERMETIC),
+        ("test_answer_traced_contract", _POSIX_ANSWER_BED, ANSWER_DOMAIN_HERMETIC),
+        ("test_answer_traced_at_open_contract", _HOOKED_ANSWER_BED, _LOOPBACK_ANSWER),
+        ("test_answer_expect_contract", _EXPECT_ANSWER_BED, _LOOPBACK_ANSWER),
+        ("test_answer_backreference_contract", _POSIX_ANSWER_BED, ANSWER_DOMAIN_HERMETIC),
+    ],
+)
+@pytest.mark.parametrize("venue", ["bed", "hermetic"])
+def test_each_answer_module_collects_its_pinned_cells(module, bed, hermetic, venue, monkeypatch):
+    """Each answer module's ``applicable_cell``, over a venue's whole space, is its pin."""
+    contract = importlib.import_module(f"tests.conformance.{module}")
+    space = bed_space() if venue == "bed" else hermetic_space()
+    monkeypatch.setattr(_answer_helpers, "_venue_domain", lambda: answer_domain(space, venue))
+    collected = sorted(cell_label(rc) for rc in space if contract.applicable_cell(rc))
+    assert collected == (bed if venue == "bed" else hermetic)
+
+
+def test_forms_of_drops_the_session_on_a_single_client_console():
+    """A console that serves one client runs no named session; ``exec`` keeps no shell state."""
+    space = {cell_label(rc): rc for rc in bed_space()}
+    console = space["bed-unix[test2:console:scp]"]
+    net = space["bed-unix[test2:ssh:nc]"]
+    assert forms_of(console, stateful=True) == ("run",)
+    assert forms_of(console, stateful=False) == ("run", "exec")
+    assert forms_of(net, stateful=False) == ("run", "exec", "session")
+    assert forms_of(net, stateful=True) == ("run", "session")
+    artifact = next(rc for rc in hermetic_space() if rc.kind == "busybox-artifact")
+    assert forms_of(artifact, stateful=False) == ("run", "session")
+
+
+#: The prompts the bed's shells printed, each as the tail of a read that ends at it
+#: (``send`` then ``expect``, 2026-12-14).
+MEASURED_POSIX_PROMPTS = [
+    "/root # ",
+    "~ # ",
+    "vagrant@test1:~$ ",
+    "vagrant@zephyr:~$ ",
+    "\x1b[?2004hvagrant@test2:~$ ",
+    "pgw1af5168n1\r\nvagrant@zephyr:~$ ",
+    "\x1b[?2004l\r\r\npgw161f8aen3\r\n\x1b[?2004hvagrant@test2:~$ ",
+    "pgw12d3b87n2\r\n/root # ",
+]
+
+#: Reads ending at a Zephyr prompt as measured on all seven guests (2026-12-14): ``~$ ``
+#: on a telnet cell and ``uart:~$ `` on a console, after ``ESC[1;32m``.
+MEASURED_ZEPHYR_PROMPTS = [
+    "\x1b[m\r\notto-cf-1: command not found\r\n\x1b[1;32m~$ ",
+    "\x1b[m\r\notto-cf-1: command not found\r\nretCode = -8\r\n\x1b[1;32muart:~$ ",
+    "\x1b[m\r\n\x1b[1;31motto-cf-1: command not found\r\n\x1b[m\x1b[1;32muart:~$ \x1b[m",
+]
+
+
+def test_every_vocabulary_names_a_shell_prompt_pattern():
+    assert POSIX.shell_prompt_pattern is not None
+    for words in ZEPHYR_SHELLS.values():
+        assert words.shell_prompt_pattern is not None
+
+
+@pytest.mark.parametrize("read", MEASURED_POSIX_PROMPTS)
+def test_the_posix_prompt_pattern_ends_every_measured_read(read):
+    assert re.search(POSIX.shell_prompt_pattern, read) is not None
+
+
+@pytest.mark.parametrize("read", MEASURED_ZEPHYR_PROMPTS)
+def test_the_zephyr_prompt_pattern_ends_every_measured_read(read):
+    for words in ZEPHYR_SHELLS.values():
+        assert re.search(words.shell_prompt_pattern, read) is not None
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        "pgw1af5168n1\r\n",
+        "pgw1af5168n1",
+        "vagrant@test1:~$ pgw1af5168n1\r\n",
+        "it costs 5$ ",
+        "total: 3 # ",
+        "a line ending in #",
+        "~$ \x1b[m",
+    ],
+)
+def test_no_prompt_pattern_matches_a_read_that_does_not_end_at_a_prompt(read):
+    assert re.search(POSIX.shell_prompt_pattern, read) is None
+    for words in ZEPHYR_SHELLS.values():
+        assert re.search(words.shell_prompt_pattern, read) is None
 
 
 @pytest.mark.parametrize("worker_id", ["master", "gw10"])
