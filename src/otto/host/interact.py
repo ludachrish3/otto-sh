@@ -55,7 +55,7 @@ from ..utils import strip_escape_sequences
 from .command_frame import CommandFrame
 from .exit_status import exit_status_of
 from .host import DEFAULT_COMMAND_TIMEOUT
-from .login_proxy import run_proxy
+from .login_proxy import prove_landing, run_proxy
 from .output_codec import OUTPUT_ENCODING, OUTPUT_ERRORS, PatternReader, ReadMatch
 from .secret_wire import reveal, reveal_bytes
 from .session import (
@@ -696,6 +696,11 @@ async def _replay_proxy_hops(
     Mirrors :meth:`~otto.host.session.SessionManager._apply_login_proxy`'s
     via-sourcing. No-ops when *proxy_hops* is empty.
 
+    The first hop waits for the landing shell
+    (:func:`~otto.host.login_proxy.prove_landing`): the transport's login
+    returns at the password, and a hop typed while the session is still
+    opening is thrown away.
+
     The residual is what the last hop's read left past its match (typically
     the prompt the human lands at), for the bridge to show as its *prelude*,
     as :func:`_run_session_setup_on_bridge` returns its own.
@@ -704,6 +709,9 @@ async def _replay_proxy_hops(
         return b""
     _print_stderr(f"[otto] proxying to {proxy_hops[-1].login}...")
     bridge_io = _BridgeProxyIO(write_remote, read_remote, newline)
+    # The transport's login returned at the password: the first hop waits for
+    # the shell it starts, as a session's handshake does (#2080).
+    await prove_landing(bridge_io, host_id=host_id, user=via_login)
     via = via_login
     # A third copy of the hop replay, with the same bare via cred (#736).
     for hop in proxy_hops:
