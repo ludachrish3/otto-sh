@@ -65,12 +65,16 @@ need to merge them before writing the file.
 
 `otto reservation release` ({doc}`release`) edits this file for you. It
 removes the released identifiers from the invoking user's active records,
-drops a record left with no resources, and leaves every other record —
-other users' and past-dated ones — exactly as written. The file is replaced
-in one step (a temporary file renamed over it), so a reader never sees half
-a file; it is not locked, so two people releasing at the same instant can
-lose one edit. On a checked-in file the change is an ordinary diff to
-commit.
+drops a record left with no resources, and keeps every other record —
+other users' and past-dated ones (an `expires` is written back in UTC, as
+`...Z`). The file is replaced in one step (a temporary file renamed over
+it), so a reader never sees half a file. Each release holds a lock on
+`<file>.lock`, created beside the file, from reading it to writing it, so
+two people releasing at the same instant both keep their edit; an editor
+open on the file by hand does not take that lock. When the configured path
+is a symlink, the file it points to is edited and the link stays. On a
+checked-in file the change is an ordinary diff to commit; add
+`<file>.lock` to `.gitignore`.
 
 ## Choosing a location
 

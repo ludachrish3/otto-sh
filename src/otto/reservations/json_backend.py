@@ -26,7 +26,7 @@ File format (``version: 1``)::
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from pydantic import ConfigDict, ValidationError, ValidationInfo, field_validator
 from typing_extensions import final, override
@@ -167,46 +167,56 @@ class _JsonReservationBackend(ReservationBackendBase):
 
         Implements :class:`~otto.reservations.protocol.SupportsRelease`. An
         entry keeps the resources not released and is dropped once it has
-        none; expired entries and other users' entries are left exactly as
-        written. The file is rewritten atomically (a sibling temporary file
-        renamed over it), and not at all when nothing was released.
+        none; expired entries and other users' entries are kept. The edit
+        reads the same validated model the queries read and writes it back
+        under :func:`otto.utils.locked_beside`, held across the read and the
+        write, so two releases at once both land. The file is replaced
+        atomically at its real path (through a symlink, the shared target is
+        edited), and not at all when nothing was released.
 
         Raises
         ------
         ReservationBackendError
             If the file cannot be read, is malformed, or cannot be written.
         """
-        raw, parsed = self._read()
+        from ..utils import locked_beside
+
+        try:
+            with locked_beside(self._path):
+                return self._release_locked(username, resources)
+        except OSError as e:  # the lock file; read and write errors are mapped inside
+            raise ReservationBackendError(
+                f"Failed to lock reservation file {self._path}: {e}"
+            ) from e
+
+    def _release_locked(
+        self, username: str, resources: "Collection[str] | None"
+    ) -> "list[Reservation]":
+        """:meth:`release`'s read-edit-write, called with the file's lock held."""
+        parsed = self._load()
         now = datetime.now(tz=timezone.utc)
         wanted = None if resources is None else set(resources)
         released: list[Reservation] = []
-        kept: list[object] = []
-        for raw_entry, entry in zip(raw["reservations"], parsed.reservations, strict=True):
-            if entry.user != username or not _overlaps(entry, now):
-                kept.append(raw_entry)
-                continue
-            pairs = list(zip(raw_entry["resources"], entry.resources, strict=True))
-            gone = [res for _, res in pairs if wanted is None or res in wanted]
+        kept: list[ReservationEntry] = []
+        for entry in parsed.reservations:
+            gone = (
+                [res for res in entry.resources if wanted is None or res in wanted]
+                if entry.user == username and _overlaps(entry, now)
+                else []
+            )
             if not gone:
-                kept.append(raw_entry)
+                kept.append(entry)
                 continue
             released.extend(_rows(entry, gone))
-            remaining = [item for item, res in pairs if wanted is not None and res not in wanted]
+            remaining = [res for res in entry.resources if res not in gone]
             if remaining:
-                kept.append({**raw_entry, "resources": remaining})
+                kept.append(entry.model_copy(update={"resources": remaining}))
         if released:
-            self._write({**raw, "reservations": kept})
+            self._write(parsed.model_copy(update={"reservations": kept}))
         return released
 
     def _load(self) -> "ReservationFile":
-        return self._read()[1]
-
-    def _read(self) -> "tuple[dict[str, Any], ReservationFile]":
-        """Return the file's raw JSON and its validated model, index-aligned entry for entry.
-
-        The raw half is what :meth:`release` writes back, so a rewrite keeps
-        each surviving entry's spelling (its ``expires`` string, key order).
-        """
+        """Read and validate the file: the one parse both the queries and release use."""
         from ..models.settings import ReservationFile
 
         try:
@@ -222,28 +232,23 @@ class _JsonReservationBackend(ReservationBackendBase):
                 f"Malformed JSON in reservation file {self._path}: {e}"
             ) from e
         try:
-            return data, ReservationFile.model_validate(data)
+            return ReservationFile.model_validate(data)
         except ValidationError as e:
             raise ReservationBackendError(
                 f"Invalid reservation file {self._path}: {compact_validation_error(e)}"
             ) from e
 
-    def _write(self, data: "dict[str, Any]") -> None:
-        """Replace the file with *data* atomically, keeping its permission bits."""
-        import os
-        import shutil
-        import tempfile
+    def _write(self, content: "ReservationFile") -> None:
+        """Replace the file with *content* atomically, keeping its mode (at a symlink's target).
 
+        Fields the file left out stay out (``exclude_unset``): an entry
+        written without ``expires`` is written back without it.
+        """
+        from ..utils import atomic_write_bytes
+
+        payload = json.dumps(content.model_dump(mode="json", exclude_unset=True), indent=2) + "\n"
         try:
-            fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=f".{self._path.name}.")
-            try:
-                with os.fdopen(fd, "w") as f:
-                    f.write(json.dumps(data, indent=2) + "\n")
-                shutil.copymode(self._path, tmp)
-                Path(tmp).replace(self._path)
-            except BaseException:
-                Path(tmp).unlink(missing_ok=True)
-                raise
+            atomic_write_bytes(self._path, payload.encode(), preserve=self._path.stat())
         except OSError as e:
             raise ReservationBackendError(
                 f"Failed to write reservation file {self._path}: {e}"

@@ -12,6 +12,8 @@ plain "this backend cannot" error.
 """
 
 import json
+import threading
+import time
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -164,6 +166,62 @@ def test_json_release_writing_nothing_leaves_the_file_untouched(tmp_path):
     before = path.read_text()
     backend.release("alice", resources={"r9"})
     assert path.read_text() == before
+
+
+def test_json_release_on_a_file_with_no_reservations_key_releases_nothing(tmp_path):
+    """``reservations`` defaults to empty; release reads the same model the queries do."""
+    path = tmp_path / "reservations.json"
+    path.write_text('{"version": 1}')
+    backend = _JsonReservationBackend(path=path, username="alice")
+    assert backend.release("alice") == []
+    assert path.read_text() == '{"version": 1}'
+
+
+def test_json_release_through_a_symlink_edits_the_shared_target(tmp_path):
+    """The link is read through, so it must be written through: the target loses the booking."""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    target = _json_file(shared)
+    link = tmp_path / "reservations-link.json"
+    link.symlink_to(target)
+    backend = _JsonReservationBackend(path=link, username="alice")
+
+    released = backend.release("alice", resources={"r3"})
+
+    assert {r.resource for r in released} == {"r3"}
+    assert link.is_symlink()
+    data = json.loads(target.read_text())
+    assert {"user": "alice", "resources": ["r3"]} not in data["reservations"]
+    assert [r.resource for r in backend.fetch_reservations("alice")] == ["r1", "r2"]
+
+
+def test_json_concurrent_releases_both_persist(tmp_path):
+    """Two releases racing on one file: each one's removal survives the other's write.
+
+    The first release pauses between reading the file and writing it back; the
+    second starts inside that pause. Unlocked, the second reads the stale file
+    and its write restores the first's booking (or the other way round).
+    """
+    path = _json_file(tmp_path)
+    first = _JsonReservationBackend(path=path, username="alice")
+    second = _JsonReservationBackend(path=path, username="alice")
+    first_has_read = threading.Event()
+    real_read = first._load
+
+    def slow_read():
+        result = real_read()
+        first_has_read.set()
+        time.sleep(0.3)
+        return result
+
+    first._load = slow_read  # type: ignore[method-assign]
+    worker = threading.Thread(target=first.release, args=("alice",), kwargs={"resources": {"r1"}})
+    worker.start()
+    assert first_has_read.wait(timeout=10)
+    second.release("alice", resources={"r3"})
+    worker.join(timeout=10)
+
+    assert [r.resource for r in first.fetch_reservations("alice")] == ["r2"]
 
 
 # ── a backend without the capability says so ──────────────────────────────────

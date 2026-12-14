@@ -9,7 +9,8 @@ Among others: the :class:`Status` enum, the CLI overlays (:class:`Arg`,
 collection-interval floor (:data:`MIN_INTERVAL_SECONDS`), list-option
 splitting and completion helpers, the dry-run headlines, deadline polling
 (:func:`wait_for`, :func:`wait_for_async`), write-then-rename
-(:func:`atomic_write_bytes`), the real-directory test of every deleting walk
+(:func:`atomic_write_bytes`) and the lock around a read-modify-write
+(:func:`locked_beside`), the real-directory test of every deleting walk
 (:func:`is_real_dir`), and a stdout only the answer reaches
 (:func:`answer_channel`).
 """
@@ -384,6 +385,39 @@ def atomic_write_bytes(
     finally:
         if pending is not None:
             pending.discard(tmp_name)
+
+
+@contextlib.contextmanager
+def locked_beside(path: Path) -> Generator[None, None, None]:
+    """Hold the exclusive cross-process lock for editing *path*, blocking until it is free.
+
+    The one lock otto takes around a read-modify-write of a shared file: an
+    ``flock`` on ``<name>.lock`` beside the real file (beside its target, when
+    *path* is a symlink, so every link to one file shares one lock). Every
+    writer of the file takes it across its read AND its write
+    (:func:`atomic_write_bytes`), so two writers never both edit one reading.
+    Readers that only read need not take it: the write is a rename. The
+    lock file is created (mode 0600) and left in place; the parent directory
+    must exist.
+
+    Raises:
+        OSError: the lock file cannot be opened or created.
+    """
+    import fcntl  # off the import path of the many modules that never lock a file
+
+    target = Path(os.path.realpath(path))
+    fd = os.open(target.with_name(target.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            # Explicit: a child forked while the lock was held shares this
+            # open file description, so closing our descriptor alone would
+            # leave the lock held until the child exits.
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 _TTL = re.compile(r"\A(?:0|([1-9]\d*)([mhd]))\Z")
