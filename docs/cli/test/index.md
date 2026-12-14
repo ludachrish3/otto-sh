@@ -116,11 +116,15 @@ is installed but raises as its session imports it, or a package above it
 does, stops that session with the same kind of error, naming the entry and
 the exception.
 
-Two installed plugins never load, and the list refuses them by either name:
-tach's (`tach`, `tach.pytest_plugin`), which breaks the second pytest session
-in one process, and pytest-cov (`pytest_cov`, `pytest_cov.plugin`), which
-would measure otto itself; `otto test --cov` collects your products'
-coverage instead.
+Two installed plugins never load: tach's, which breaks the second pytest
+session in one process, and pytest-cov, which would measure otto itself
+(`otto test --cov` collects your products' coverage instead). The list
+refuses any module of their packages (`tach`, `tach.pytest_plugin`,
+`pytest_cov`, `pytest_cov.plugin`) and any entry point that loads one. The
+session also blocks those four names wherever else they appear: in
+`PYTEST_PLUGINS`, and in a `pytest_plugins` list of a `conftest.py` or of a
+plugin. pytest can only block a plugin's names, not its package, so code
+that imports `tach` or `pytest_cov` itself still imports it.
 
 A test that uses a plugin the project does not name fails the way pytest
 fails without it: `fixture 'mocker' not found` for a fixture the plugin

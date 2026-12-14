@@ -321,3 +321,29 @@ def test_a_plugin_the_project_names_by_entry_point_may_be_named_by_module_elsewh
         extra='pytest_plugins = ["anyio"]',
     )
     assert _run(tmp_path) == 0
+
+
+# ── a kept-out plugin under another entry point's name ───────────────────────
+
+
+@pytest.mark.parametrize("target", ["pytest_cov.plugin", "tach.pytest_plugin"])
+def test_an_entry_point_that_loads_a_kept_out_plugin_is_refused(
+    target, site, one_project, tmp_path
+):
+    """An alias of tach's or pytest-cov's plugin is refused before the session imports it.
+
+    ``tach`` here is a stand-in written under the test's own path entry:
+    tach's native extension must never load in a test process (#193).
+    """
+    assert "tach" not in sys.modules
+    _distribution(
+        site,
+        "kept_out_aliases",
+        {"keptalias": target},
+        {"tach/__init__.py": "", "tach/pytest_plugin.py": ""},
+    )
+    one_project(files={"tests/test_passes.py": _PASSES}, extra='pytest_plugins = ["keptalias"]')
+    with pytest.raises(PytestPluginsError, match="never loads") as raised:
+        _run(tmp_path)
+    assert "'keptalias'" in str(raised.value)
+    assert "tach" not in sys.modules

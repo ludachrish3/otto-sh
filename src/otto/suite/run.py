@@ -1206,6 +1206,8 @@ def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ..
     """
     if not any(project.pytest_plugins for project in projects):
         return [() for _ in projects]
+    from ..models.settings import kept_out_pytest_plugin
+
     entry_points = _pytest11_targets()
     ottos = {entry_points.get(name, (name, None)) for name in (*_RUNTIME_PLUGINS, _ORDER_PLUGIN)}
     resolved: list[tuple[str, ...]] = []
@@ -1216,6 +1218,16 @@ def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ..
         for name in project.pytest_plugins:
             target = entry_points.get(name, (name, None))
             if target in seen:
+                continue
+            kept_out = kept_out_pytest_plugin(target[0])
+            if kept_out is not None:
+                missing.append(
+                    _plugin_line(
+                        project,
+                        name,
+                        f"which loads {target[0]}: otto test never loads it: {kept_out.why}",
+                    )
+                )
                 continue
             if name not in entry_points and not _importable(name, project.libs):
                 missing.append(
@@ -1363,8 +1375,20 @@ def _session_plugin_args(project_plugins: Sequence[str], *, random_order: bool) 
     :func:`_project_pytest_plugins` resolved it, which leaves none of otto's
     in it), and no other installed plugin. ``PYTEST_PLUGINS`` and a
     conftest's ``pytest_plugins`` still load what they name, as pytest
-    documents; the ``-p no:`` blocks keep the plugins of
-    :data:`otto.models.settings.NEVER_LOADED_PYTEST_PLUGINS` out even then.
+    documents.
+
+    The plugins of :data:`otto.models.settings.NEVER_LOADED_PYTEST_PLUGINS`
+    are blocked by every name of theirs, ``-p no:<name>``: pytest documents
+    that a blocked name is not loaded. That closes ``-p``, ``PYTEST_PLUGINS``
+    and a conftest's or plugin's ``pytest_plugins`` naming one of those names
+    (an entry point or a plugin module), and a registration under one of
+    them. It does not close code that imports the package itself (``import
+    tach`` in a conftest), a ``-p`` in ``PYTEST_ADDOPTS`` naming another
+    entry point that loads it, or a registration under another name: pytest
+    offers no way to block a module, only names. A project's own
+    ``pytest_plugins`` is closed to every spelling (the settings refuse a
+    module of the package, :func:`_project_pytest_plugins` an entry point
+    loading one).
     """
     args = ["--disable-plugin-autoload"]
     # otto's own first: pytest loads -p plugins in order, so a project plugin
@@ -1375,17 +1399,15 @@ def _session_plugin_args(project_plugins: Sequence[str], *, random_order: bool) 
     args += ["-p", _ORDER_PLUGIN if random_order else f"no:{_ORDER_PLUGIN}"]
     for name in project_plugins:
         args += ["-p", name]
-    # The plugins otto keeps out of every session, and why: the settings model's
-    # NEVER_LOADED_PYTEST_PLUGINS, which a project's pytest_plugins may not name
-    # (a test pins this list to it). Neither loads unless something names it,
-    # PYTEST_PLUGINS say; these keep them out even then. pytest's own `-p no:`
-    # parses with or without the plugin, unlike pytest-cov's `--no-cov` (#593).
-    args += [
-        "-p",
-        "no:pytest_cov",
-        "-p",
-        "no:tach",
-    ]
+    # The plugins otto keeps out of every session, by every name pytest loads
+    # them by (the settings model's NEVER_LOADED_PYTEST_PLUGINS, why each is
+    # out included). pytest's `-p no:` parses with or without the plugin,
+    # unlike pytest-cov's `--no-cov` (#593).
+    from ..models.settings import NEVER_LOADED_PYTEST_PLUGINS
+
+    for kept_out in NEVER_LOADED_PYTEST_PLUGINS:
+        for name in kept_out.names:
+            args += ["-p", f"no:{name}"]
     return args
 
 

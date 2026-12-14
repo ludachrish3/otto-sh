@@ -19,7 +19,8 @@ re-created the same exposure for otto's own in-process pytest sessions — the
 recorded live defect "otto test panics when tach is installed"
 (todo/churn-review-cheap-items-followups.md). There the guard is not an
 addopts value but direct ``"-p", "no:tach"`` argv elements, so that file
-gets the companion literal pin below rather than the scanner.
+gets the companion pin below, over the argv its one builder returns, rather
+than the scanner.
 
 The scanner is delimiter-aware line parsing, not "up to the next quote": the
 value ends at the partner of the quote that actually delimits it — the quote
@@ -154,26 +155,27 @@ def test_addopts_overrides_keep_the_tach_guard() -> None:
     )
 
 
-def test_product_pytest_sessions_keep_the_tach_guard() -> None:
+@pytest.mark.parametrize("random_order", [True, False])
+def test_product_pytest_sessions_keep_the_tach_guard(random_order: bool) -> None:
     """The in-product pytest session must pass ``-p no:tach`` as argv.
 
     Every otto pytest session (run, collect-only, listing) starts in one
     place, which clears ``addopts`` (dropping pyproject's guard) before
-    starting it, so it must re-assert the guard itself. The pin requires the
-    *adjacent argv pair* ``"-p", "no:tach"`` — a prose mention in a comment
-    (the plausible shape of an annotated removal, the same trap this
-    module's scanner was reviewed for) and a stray quoted string elsewhere
-    in the file both miss it. A commented-out copy of the exact pair on one
-    line would still match; that shape is accepted as vanishingly unlikely
-    rather than chased.
+    starting it, so it must re-assert the guard itself. Its plugin arguments
+    come from one function, built from the settings model's list of plugins
+    kept out, so the pin asks that function for the adjacent argv pair
+    ``"-p", "no:tach"`` rather than reading the source: a prose mention in a
+    comment, or a list that dropped tach, both miss it.
     """
-    for rel in ("src/otto/suite/run.py",):
-        text = (_REPO / rel).read_text()
-        assert re.search(r'"-p",\s*"no:tach",', text), (
-            f"{rel}: in-process pytest session lost its `-p no:tach` argv guard "
-            "(issue #193: tach's pytest plugin panics otto-started sessions; "
-            "the `addopts=` override there drops the pyproject guard)"
-        )
+    from otto.suite.run import _session_plugin_args
+
+    args = _session_plugin_args([], random_order=random_order)
+    pairs = list(itertools.pairwise(args))
+    assert ("-p", "no:tach") in pairs, (
+        "src/otto/suite/run.py: in-process pytest session lost its `-p no:tach` argv guard "
+        "(issue #193: tach's pytest plugin panics otto-started sessions; "
+        "the `addopts=` override there drops the pyproject guard)"
+    )
 
 
 def test_scanner_flags_a_guardless_override() -> None:
