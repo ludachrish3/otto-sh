@@ -62,6 +62,7 @@ def make_selection_project(
     name: str = "selrepo",
     suite_src: str = SUITE_SRC,
     with_lab: bool = True,
+    settings: str = "",
 ) -> Path:
     """Build a throwaway project with ``suite_src`` as its one test module.
 
@@ -74,6 +75,8 @@ def make_selection_project(
     test — two projects both pointing at the same lab data dir would load the
     same ``lab.json`` twice and collide on duplicate host IDs.
 
+    ``settings`` is more top-level settings, written ahead of the lab's.
+
     The test module is named ``test_selection_<name>.py`` (not a fixed
     ``test_selection.py``): two projects collected in the same otto process
     otherwise import identically-named, package-less modules under the same
@@ -85,7 +88,7 @@ def make_selection_project(
         name=name,
         version="0.1.0",
         tests=["tests"],
-        extra=SETTINGS_EXTRA if with_lab else "",
+        extra="\n".join(filter(None, [settings, SETTINGS_EXTRA if with_lab else ""])),
         custom_hosts=with_lab,
         files={f"tests/test_selection_{name}.py": suite_src},
     )

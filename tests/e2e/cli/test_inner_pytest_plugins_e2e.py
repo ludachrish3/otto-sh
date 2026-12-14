@@ -151,12 +151,13 @@ def test_a_kept_out_plugin_is_not_imported_by_any_closed_route(
         (site / rel).write_text(text)
     marks = tmp_path / "marks"
     marks.mkdir()
-    project = make_selection_project(tmp_path, suite_src=_PASSES)
+    project = make_selection_project(
+        tmp_path,
+        suite_src=_PASSES,
+        settings="" if setting is None else f'pytest_plugins = ["{setting}"]',
+    )
     if conftest is not None:
         (project / "tests" / "conftest.py").write_text(conftest)
-    if setting is not None:
-        settings = project / ".otto" / "settings.toml"
-        settings.write_text(f'pytest_plugins = ["{setting}"]\n' + settings.read_text())
     base = otto_subprocess_env(roots=project)["PYTHONPATH"]
     r = run_otto(
         ["test", "test_passes", "--no-cov"],
