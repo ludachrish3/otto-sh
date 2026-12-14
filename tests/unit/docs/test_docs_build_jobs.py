@@ -158,3 +158,68 @@ def test_a_job_count_below_one_is_refused(capsys):
     with pytest.raises(SystemExit):
         build_docs_html.main(["--jobs", "0"])
     assert "--jobs" in capsys.readouterr().err
+
+
+_REAL_RUN = build_docs_html.subprocess.run
+
+
+class _Done:
+    returncode = 0
+
+
+def _git_only(sphinx):
+    """Return a ``subprocess.run`` passing git through and answering Sphinx with *sphinx*."""
+
+    def run(argv, **kwargs):
+        if argv[0] == "git":
+            return _REAL_RUN(argv, **kwargs)
+        return sphinx()
+
+    return run
+
+
+@pytest.mark.parametrize(
+    "out",
+    [
+        ".",
+        "..",
+        "docs",
+        "docs/api",
+        "docs/cli",
+        "src",
+        "src/otto",
+        "scripts",
+    ],
+)
+def test_an_output_tree_that_holds_or_is_a_source_is_refused_before_anything_is_removed(
+    out, capsys, monkeypatch
+):
+    """The build removes its output tree first, so an output inside the sources would delete them.
+
+    The repository, anything that holds it, and any directory holding a file git
+    tracks are refused before ``rmtree`` or Sphinx runs.
+    """
+    removed = []
+    monkeypatch.setattr(build_docs_html.shutil, "rmtree", lambda path, **kw: removed.append(path))
+    monkeypatch.setattr(build_docs_html.subprocess, "run", _git_only(lambda: pytest.fail("built")))
+    with pytest.raises(SystemExit):
+        build_docs_html.main(["--out", str(build_docs_html.REPO_ROOT / out), "--jobs", "1"])
+    assert removed == []
+    assert "--out" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("out", ["docs/_build/html", "docs/_build/other/html", "_readthedocs/html"])
+def test_an_output_tree_that_holds_no_tracked_file_is_accepted(out, monkeypatch):
+    """The local site, and Read the Docs' output inside its own checkout."""
+    removed = []
+    monkeypatch.setattr(build_docs_html.shutil, "rmtree", lambda path, **kw: removed.append(path))
+    monkeypatch.setattr(build_docs_html.subprocess, "run", _git_only(_Done))
+    assert build_docs_html.main(["--out", str(build_docs_html.REPO_ROOT / out), "--jobs", "1"]) == 0
+    assert removed == [(build_docs_html.REPO_ROOT / out).resolve()]
+
+
+def test_the_cpu_count_is_the_gate_scripts_own():
+    """One decision, one place: the docs build asks the CPU count the gate lanes ask."""
+    from scripts import gate_stamp_common
+
+    assert build_docs_html.available_cpus is gate_stamp_common.nproc

@@ -24,13 +24,15 @@ The job count is decided here, once (:func:`jobs_for`).
 """
 
 import argparse
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+from scripts.gate_stamp_common import nproc  # noqa: E402 -- path set up above
+
 #: Where the site is built unless ``--out`` says otherwise (Read the Docs does).
 OUTPUT = REPO_ROOT / "docs" / "_build" / "html"
 #: How many Sphinx processes a build gets by default. Two is the count the
@@ -41,11 +43,9 @@ OUTPUT = REPO_ROOT / "docs" / "_build" / "html"
 DEFAULT_JOBS = 2
 
 
-def available_cpus() -> int:
-    """Return how many CPUs this process may run on."""
-    if hasattr(os, "sched_getaffinity"):
-        return len(os.sched_getaffinity(0))
-    return os.cpu_count() or 1
+#: How many CPUs this process may run on: the gate scripts' own count, so the
+#: docs build and the lanes read one affinity mask the same way.
+available_cpus = nproc
 
 
 def jobs_for(requested: "int | None", *, cpus: int) -> int:
@@ -83,6 +83,31 @@ def command(out: Path, jobs: int) -> "list[str]":
     ]
 
 
+def output_refusal(out: Path) -> "str | None":
+    """Return why the resolved *out* may not be removed and rebuilt, or ``None`` when it may.
+
+    The build removes its output tree first, so a tree that holds the repository
+    or any file git tracks (``docs/api``, ``src``) is refused. A directory in the
+    repository that holds no tracked file is build output: ``docs/_build/html``,
+    or Read the Docs' ``_readthedocs/html`` inside its checkout. When git cannot
+    say what a directory in the repository holds, it is refused.
+    """
+    if out == REPO_ROOT or out in REPO_ROOT.parents:
+        return "holds the repository"
+    if not out.is_relative_to(REPO_ROOT):
+        return None
+    listed = subprocess.run(  # noqa: S603 -- fixed git arguments
+        ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--", str(out)],  # noqa: S607
+        capture_output=True,
+        check=False,
+    )
+    if listed.returncode != 0:
+        return "is in the repository, and git cannot say which files it holds"
+    if listed.stdout:
+        return "holds files git tracks"
+    return None
+
+
 def _jobs_argument(text: str) -> int:
     jobs = int(text)
     if jobs < 1:
@@ -102,8 +127,9 @@ def main(argv: "list[str]") -> int:
     )
     args = parser.parse_args(argv)
     out = args.out.resolve()
-    if out == REPO_ROOT or out in REPO_ROOT.parents or out == REPO_ROOT / "docs":
-        parser.error(f"--out {out} holds the sources; the build removes its output tree first")
+    refusal = output_refusal(out)
+    if refusal:
+        parser.error(f"--out {out} {refusal}; the build removes its output tree first")
     shutil.rmtree(out, ignore_errors=True)
     build = command(out, jobs_for(args.jobs, cpus=available_cpus()))
     print(f"docs html: {' '.join(build[1:])}", flush=True)
