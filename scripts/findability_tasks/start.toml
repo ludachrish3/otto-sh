@@ -3,9 +3,9 @@
 
 [[task]]
 id = "air-gap-lock-wants-gojsonnet"
-ask = "Inside our air gap, `uv add otto-sh` fails on an x86 Linux host with an error naming gojsonnet, though we staged the wheels as the docs say. What do I change?"
+ask = "Inside our air gap, `uv add otto-sh` fails on an x86 Linux host with an error naming gojsonnet and aarch64, though we only have x86 hosts and staged the wheels on one. What do I change?"
 answers = ["installation"]
-source = "a task for #1588: the air-gapped project's environments must name the machine type"
+source = "a task for #1588 and #2077: the air-gapped project's environments may name only machine types Step 1 staged"
 
 [[task]]
 id = "same-otto-for-everyone"

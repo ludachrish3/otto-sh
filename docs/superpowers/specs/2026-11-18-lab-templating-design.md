@@ -185,6 +185,7 @@ recorded in section 12. Rejected along the way:
   x86_64, Windows and Apple-silicon macOS, `gojsonnet` on Linux aarch64, and
   no binding elsewhere. Intel macOS is unsupported (maintainer ruling
   2026-11-21: no CI cells, no claim).
+  *Superseded 2026-12-13 by #2077 (`gojsonnet` wherever it ships a wheel, the C++ `jsonnet` only where it does not): see docs/dependencies.md, "Known gaps".*
 
 **D1–D6 (section 11):** six decisions the reviews left to the maintainer.
 He accepted the recommended option for each; they are marked
@@ -664,6 +665,8 @@ instances only. Raw upstream output is never cached.
   absent candidates.
 
 ### 6.9 Packaging
+
+> Superseded 2026-12-13 by #2077 (`gojsonnet` wherever it ships a wheel, the C++ `jsonnet` only where it does not): see docs/dependencies.md, "Known gaps".
 
 - One platform-independent otto wheel. The binding is chosen by PEP 508
   environment markers in `[project] dependencies`:

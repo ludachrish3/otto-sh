@@ -159,7 +159,7 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
     "OTTO_TEST_JSONNET_BINDING": (
         "the Jsonnet binding a templated run must have loaded, `jsonnet` or "
         "`gojsonnet` (tests/unit/templating/conftest.py's session fixture "
-        "asserts load_binding() returned it); set by the `templating_go` nox "
+        "asserts load_binding() returned it); set by the `templating_cpp` nox "
         "session and ci.yml's primary unit leg. Stripped, the fixture checks "
         "nothing and a run under the wrong binding reports green"
     ),

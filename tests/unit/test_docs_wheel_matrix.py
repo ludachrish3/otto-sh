@@ -247,7 +247,7 @@ def _marked_lock(marker, wheels, children=()):
 
 
 def test_claim_4_skips_a_package_its_marker_deselects_on_the_target():
-    # gojsonnet's shape: Linux aarch64 only, so the x86_64 target owes it no wheel.
+    # A Linux-aarch64-only binding, so the x86_64 target owes it no wheel.
     mod = _load_gate()
     lock = _marked_lock(_AARCH64_ONLY, ["binding-1.0-cp310-cp310-manylinux2014_aarch64.whl"])
     assert mod.closure_wheel_gaps(lock, [(3, 10)]) == []
@@ -508,7 +508,7 @@ def test_minor_mode_checks_the_architecture_it_is_given(tmp_path, capsys):
 
 
 def test_minor_mode_reads_the_architecture_marker_of_the_leg(tmp_path):
-    # gojsonnet's shape, but with no cp315 wheel: the aarch64 leg owes it one, x86_64 does not.
+    # An aarch64-only binding with no cp315 wheel: the aarch64 leg owes it one, x86_64 does not.
     mod = _load_gate()
     lock = _marked_lock(_AARCH64_ONLY, ["binding-1.0-cp314-cp314-manylinux2014_aarch64.whl"])
     assert mod.closure_wheel_gaps(lock, [(3, 15)]) == []

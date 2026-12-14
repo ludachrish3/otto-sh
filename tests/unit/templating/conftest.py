@@ -2,7 +2,7 @@
 
 ``OTTO_TEST_JSONNET_BINDING`` is a test-only harness opt-in (declared in
 ``tests/_ambient_env.py``, so the suite's ``OTTO_*`` strip spares it): the CI
-runs and the ``templating_go`` nox session set it to the binding they mean to exercise
+runs and the ``templating_cpp`` nox session set it to the binding they mean to exercise
 (``jsonnet`` or ``gojsonnet``). When it is set, the session fixture below
 fails the run unless that binding is the one :func:`load_binding` returns, so
 every templated run proves which binding executed. A templated test file

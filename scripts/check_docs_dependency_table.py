@@ -72,16 +72,34 @@ class TableRow:
 
 
 def parse_dependencies(text: str) -> dict[str, Dependency]:
-    """Map each direct runtime dependency (canonical name) to its parsed entry."""
+    """Map each direct runtime dependency (canonical name) to its parsed entry.
+
+    A name may be declared on more than one line, each behind its own marker
+    (``jsonnet`` is: one line for Windows, one for Python 3.15). Every such line
+    must carry the same version specifier, so the one entry each check reads
+    speaks for all of them; lines that differ are refused, naming both.
+    """
     dependencies: dict[str, Dependency] = {}
+    written: dict[str, str] = {}  # each name's first line, as written, to name in a refusal
     for spec in tomli.loads(text)["project"]["dependencies"]:
         requirement = Requirement(spec)
+        key = canonicalize_name(requirement.name)
+        earlier = dependencies.get(key)
+        if earlier is not None:
+            if earlier.requirement.specifier != requirement.specifier:
+                raise SystemExit(
+                    f"{requirement.name} is declared twice with different versions: "
+                    f"{written[key]!r} and {spec!r}; give every line of one "
+                    "dependency the same specifier"
+                )
+            continue
+        written[key] = spec
         floors = [s.version for s in requirement.specifier if s.operator == ">="]
         if not floors:
             raise SystemExit(f"cannot parse dependency floor from {spec!r}")
         bounds = [s.version for s in requirement.specifier if s.operator == "<"]
         others = [str(s) for s in requirement.specifier if s.operator in OTHER_UPPER_OPERATORS]
-        dependencies[canonicalize_name(requirement.name)] = Dependency(
+        dependencies[key] = Dependency(
             name=requirement.name,
             floor=floors[0],
             bound=min(bounds, key=Version) if bounds else None,

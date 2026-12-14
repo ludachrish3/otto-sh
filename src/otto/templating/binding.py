@@ -1,10 +1,10 @@
 """The one module that imports a Jsonnet binding.
 
 otto installs one binding per platform, chosen by marker in ``pyproject.toml``:
-the C++ ``jsonnet`` (module ``_jsonnet``) where it ships a wheel, and the Go
-``gojsonnet`` (module ``_gojsonnet``) on Linux aarch64.
-:func:`load_binding` tries them in one fixed order, C++ first, and memoizes
-the first that imports. Nothing selects a binding: no setting and no
+the Go ``gojsonnet`` (module ``_gojsonnet``) wherever it ships a wheel, being
+the faster of the two, and the C++ ``jsonnet`` (module ``_jsonnet``) where it
+does not. :func:`load_binding` tries them in one fixed order, Go first, and
+memoizes the first that imports. Nothing selects a binding: no setting and no
 environment variable. The order only matters in an environment someone built
 by hand with both installed.
 
@@ -93,7 +93,7 @@ def _unavailable_message() -> str:
 
 @functools.cache
 def load_binding() -> JsonnetBinding:
-    """Return the installed Jsonnet binding: ``_jsonnet`` (C++) first, then ``_gojsonnet``.
+    """Return the installed Jsonnet binding: ``_gojsonnet`` (Go) first, then ``_jsonnet``.
 
     Memoized, so the import is tried once per process. Raises
     :class:`~otto.templating.errors.TemplatingUnavailableError` when neither
@@ -103,15 +103,15 @@ def load_binding() -> JsonnetBinding:
     checker resolves on any platform, hence the ``import-not-found`` ignores.
     """
     try:
-        import _jsonnet  # ty: ignore[import-not-found]
-
-        return _ModuleBinding("jsonnet", _jsonnet)
-    except ImportError:
-        pass
-    try:
         import _gojsonnet  # ty: ignore[import-not-found]
 
         return _ModuleBinding("gojsonnet", _gojsonnet)
+    except ImportError:
+        pass
+    try:
+        import _jsonnet  # ty: ignore[import-not-found]
+
+        return _ModuleBinding("jsonnet", _jsonnet)
     except ImportError:
         pass
     raise TemplatingUnavailableError(_unavailable_message())

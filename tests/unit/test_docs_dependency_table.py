@@ -67,6 +67,31 @@ def test_parse_dependencies_rejects_an_entry_with_no_floor():
         mod.parse_dependencies('[project]\nname = "x"\ndependencies = ["foo<2"]\n')
 
 
+def test_parse_dependencies_takes_one_dependency_on_several_lines_with_one_specifier():
+    mod = _load()
+    parsed = mod.parse_dependencies(
+        '[project]\nname = "x"\ndependencies = [\n'
+        "  \"foo>=1.0,<2; sys_platform == 'win32'\",\n"
+        "  \"foo>=1.0,<2; python_version >= '3.15'\",\n"
+        "]\n"
+    )
+    assert list(parsed) == ["foo"]
+    assert (parsed["foo"].floor, parsed["foo"].bound) == ("1.0", "2")
+
+
+def test_parse_dependencies_refuses_one_dependency_with_two_specifiers():
+    mod = _load()
+    with pytest.raises(SystemExit, match="foo is declared twice with different versions") as raised:
+        mod.parse_dependencies(
+            '[project]\nname = "x"\ndependencies = [\n'
+            "  \"foo>=1.0,<2; sys_platform == 'win32'\",\n"
+            "  \"foo>=1.1,<2; python_version >= '3.15'\",\n"
+            "]\n"
+        )
+    assert "foo>=1.0,<2" in str(raised.value)
+    assert "foo>=1.1,<2" in str(raised.value)
+
+
 def test_parse_table_scoped_to_direct_section():
     mod = _load()
     parsed = mod.parse_table(TABLE_DOC)

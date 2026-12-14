@@ -8,7 +8,7 @@ asks ``uv pip compile`` for one target and one Python, binary wheels only, and
 returns the binding the resolution holds. :func:`audit` checks every case the
 tables below pin: :data:`EXPECTED` for each supported minor,
 :data:`EXPECTED_315` on the next-Python canary (nightly's ``CANARY_PYTHON``,
-3.15 today), and the two documented gaps in :data:`NO_WHEEL`,
+3.15 today), and the documented musl gap in :data:`NO_WHEEL`,
 whose binary-only resolve must fail naming the binding the marker selects.
 
 ``--published`` asks a different question, markers aside: for each target
@@ -42,38 +42,47 @@ NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 BINDINGS = ("jsonnet", "gojsonnet")
 
 #: The binding each uv ``--python-platform`` target resolves to, for every
-#: supported minor.
+#: supported minor. Speed first: the Go ``gojsonnet`` wherever it ships a wheel
+#: (its manylinux2014 wheels also fit a glibc older than 2.28), the C++
+#: ``jsonnet`` on Windows, where gojsonnet ships none.
 EXPECTED: "dict[str, str]" = {
-    "x86_64-manylinux_2_28": "jsonnet",
-    "x86_64-unknown-linux-musl": "jsonnet",
+    "x86_64-manylinux_2_28": "gojsonnet",
+    "x86_64-manylinux2014": "gojsonnet",
     "aarch64-manylinux2014": "gojsonnet",
-    "aarch64-apple-darwin": "jsonnet",
+    "aarch64-apple-darwin": "gojsonnet",
     "x86_64-pc-windows-msvc": "jsonnet",
 }
 #: The same on the next-Python canary (:func:`canary_python`, 3.15 today), which
-#: otto does not declare yet: the C++ wheel is abi3, and gojsonnet publishes no
-#: cp315 wheel, so its marker stops at 3.14 (``None``: neither binding, as on
-#: Linux aarch64 here).
+#: otto does not declare yet: gojsonnet publishes no cp315 wheel, so its marker
+#: stops at 3.14 and the C++ ``jsonnet`` (abi3) takes 3.15 where it ships a
+#: wheel; Linux aarch64 gets neither (``None``).
 EXPECTED_315: "dict[str, str | None]" = {
     "x86_64-manylinux_2_28": "jsonnet",
     "aarch64-manylinux2014": None,
+    "aarch64-apple-darwin": "jsonnet",
+    "x86_64-pc-windows-msvc": "jsonnet",
 }
 #: For each architecture :data:`EXPECTED_315` leaves without a binding, the
 #: bindings PyPI publishes a binary wheel for there on the canary Python,
 #: whatever the markers say (:func:`published`). Keyed by a target on a current
 #: glibc (2.28), so a wheel tagged for any glibc up to it counts: the C++
 #: ``jsonnet``'s Linux wheels are ``manylinux_2_28``. None today: ``jsonnet``
-#: publishes no Linux aarch64 wheel, and gojsonnet no cp315 one. The day this
-#: changes, nightly's canary reds: point the aarch64 marker at that binding
-#: (#1210), then update EXPECTED_315 and this pin.
+#: publishes no Linux aarch64 wheel, and gojsonnet no cp315 one (its releases
+#: build every platform together, so a cp315 wheel here means one everywhere).
+#: The day this changes, nightly's canary reds: on gojsonnet, move 3.15 to it
+#: in the markers (#1210); on ``jsonnet``, give Linux aarch64 3.15 the C++
+#: binding as x86_64 has it. Then update EXPECTED_315 and this pin.
 PUBLISHED_315: "dict[str, tuple[str, ...]]" = {
     "aarch64-manylinux_2_28": (),
 }
-#: The documented gaps: the marker selects a binding with no wheel for the
+#: The documented gap: the marker selects a binding with no wheel for the
 #: target, so a binary-only resolve fails naming it, for every supported minor.
+#: musl shares glibc's markers, which do not name the C library, and gojsonnet
+#: publishes no musllinux wheel: pip builds it from source, with a Go toolchain
+#: and a C++ compiler.
 NO_WHEEL: "dict[str, str]" = {
-    "x86_64-manylinux2014": "jsonnet",  # glibc < 2.28: the marker selects jsonnet, no wheel fits
-    "aarch64-unknown-linux-musl": "gojsonnet",  # musl aarch64: gojsonnet, no musllinux wheel
+    "x86_64-unknown-linux-musl": "gojsonnet",
+    "aarch64-unknown-linux-musl": "gojsonnet",
 }
 
 
@@ -210,7 +219,7 @@ def published_drift(next_minor: str, workdir: Path, *, run: Runner = uv_compile)
             problems.append(
                 f"{target} on Python {next_minor}: PyPI now publishes a binary wheel for "
                 f"{', '.join(found) or 'no binding'} (PUBLISHED_315 pins "
-                f"{', '.join(pinned) or 'none'}): point the marker at it (#1210), then "
+                f"{', '.join(pinned) or 'none'}): move the markers to it (#1210), then "
                 f"update EXPECTED_315 and PUBLISHED_315"
             )
     return problems
@@ -299,7 +308,13 @@ def main(argv: list[str]) -> int:
         return 1
     next_minor = canary_python(NIGHTLY.read_text())
     if next_minor in minors:
-        print(f"{next_minor} is now supported: fold EXPECTED_315 into EXPECTED", file=sys.stderr)
+        print(
+            f"{next_minor} is now supported, but EXPECTED pins one binding per target for every "
+            f"supported minor, and EXPECTED_315 pins {next_minor}'s apart: move {next_minor} to "
+            "gojsonnet in the markers (#1210) so it matches EXPECTED, then re-pin EXPECTED_315 "
+            "for the next canary minor",
+            file=sys.stderr,
+        )
         return 1
     problems = audit(minors, next_minor)
     for problem in problems:

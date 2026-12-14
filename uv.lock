@@ -793,12 +793,24 @@ version = "0.22.0"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f6/b4/446bd29ddde73dc1009a836dc9f3644b6722173f3d091bb31238962cbebe/gojsonnet-0.22.0.tar.gz", hash = "sha256:b00f09e019d403fc5fb0e691e043115dd84548e055c018638e22b6b7e9829d09", size = 581887, upload-time = "2026-03-24T16:10:24.206Z" }
 wheels = [
+    { url = "https://files.pythonhosted.org/packages/db/9e/d3a7686fe87dfc747dcba74a51774f4536f26b86dd8ae3d0263d29fc8d0f/gojsonnet-0.22.0-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:7fc336b2bc01bbd559dc748f1340219d74d4e04b2ff258ec2d63c4f7d547220f", size = 2125502, upload-time = "2026-03-24T16:09:48.687Z" },
     { url = "https://files.pythonhosted.org/packages/d1/b5/7f33053dac8c44cd4ef2623daea4381560145a11015beca80e98168815b3/gojsonnet-0.22.0-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:482b350e46bb8f0d6fd90bc619e1dffdd714523c15101852dcf55fc2ff3526dc", size = 3603995, upload-time = "2026-03-24T16:09:50.74Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/7a/536cf55690286e445e798a630afbb23750bd9a6854706b63e5478ef424d4/gojsonnet-0.22.0-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:c996d79ad9e7f33dbe578816f2c68d067367761f36f6c3a1bf4837d67b8998d9", size = 3834485, upload-time = "2026-03-24T16:09:52.125Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/54/bdb8bb62fd498b47e8a878390015e404b05acdab4d08e5964c4e5ac2e08e/gojsonnet-0.22.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:218bae282db04eab455c1ee3bca458cea197c1f9959f8c663e855161bfb60864", size = 2125497, upload-time = "2026-03-24T16:09:53.629Z" },
     { url = "https://files.pythonhosted.org/packages/8f/0e/0ce4eb03115c5ea44142024174b4dd69ff04051d16de3a30a13156dfcfa1/gojsonnet-0.22.0-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9cb3bf694564b41210d99b7d0aac77ad63d1c8bae52318a91a5785c335e0aafd", size = 3604950, upload-time = "2026-03-24T16:09:55.196Z" },
+    { url = "https://files.pythonhosted.org/packages/67/63/6167f24c7c6dd1d5218bfa4e177bcdf94d33d6203986397070228ac63b1b/gojsonnet-0.22.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7288a71126caed7e145027410becf39bddc23882b15638676109de12f99ea27c", size = 3835438, upload-time = "2026-03-24T16:09:56.971Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/90/b2bff4a86c9d3926bf4e4f76d1e19a0305abb411d78e11db11c1166e9028/gojsonnet-0.22.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:342810a282f5f501a45588d0d468ac13327d3d0a33de5182506d1a79b48b4f7e", size = 2125470, upload-time = "2026-03-24T16:09:58.618Z" },
     { url = "https://files.pythonhosted.org/packages/97/e8/e092f107e9510bcd45e805a544c1a13a2f1d6ce28c882a06de1f0d7ba4c6/gojsonnet-0.22.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:ac7cae7ba9fcaf3c4c2c2377204a6fea8c4bcb6d2e4b2a42b71e6f83bdcf9855", size = 3604954, upload-time = "2026-03-24T16:10:00.437Z" },
+    { url = "https://files.pythonhosted.org/packages/24/ce/1c6f5e50efbc272549e792a7c77554c23b3c6c48017aa51615ef7a6b9124/gojsonnet-0.22.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7645cb88583dd2372f6fd6a99be073333c9c66acd18ce7c686ab836d081c613b", size = 3835228, upload-time = "2026-03-24T16:10:02.349Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/49/01b506c2d80785454af7c270d64acc2d4896c302a897f1d6ae1d595ed0f3/gojsonnet-0.22.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:64cf34e33e64879d4a2ef33dba70558f489433af96f0e6a218e875c285e04c29", size = 2125478, upload-time = "2026-03-24T16:10:04.444Z" },
     { url = "https://files.pythonhosted.org/packages/1d/f4/c19cf7fcad9bbdfc24eae883ff907aaeea123dce8326961f8e61a68f303c/gojsonnet-0.22.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:21237943720bae64672ec9eb3631704ec90380b95fdcdb37e352db3ce4b5b4d6", size = 3604981, upload-time = "2026-03-24T16:10:06.264Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/bb/3525b7aec0ab083e38267e822402ab34c6476ea6a382fb513c2a6a2d47a8/gojsonnet-0.22.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f8612fc9c7a4e81e33899d5dfb49d747f8660051ddd6bd8b9e22679bae67f902", size = 3835280, upload-time = "2026-03-24T16:10:07.779Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/7a/1f90e2f766582a854e66844ee4b616879d17a956558119afed909613941e/gojsonnet-0.22.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:5827b5565d56e2625f682c9f54883dbe90d5af4259b37b51cd86d140af10969d", size = 2125492, upload-time = "2026-03-24T16:10:09.556Z" },
     { url = "https://files.pythonhosted.org/packages/2f/cc/784276590f0fce1461f884ecd92c7d5b01b79aaa76ecfd3a873a7fd62d7b/gojsonnet-0.22.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:e451036a77ce52a2e8f47eae49b92aff513827a2f1eaa8b059087f5008f4e8df", size = 3604981, upload-time = "2026-03-24T16:10:10.906Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/66/7f3ae8bf03a0141f5ecd182195611c52b5531399b0e055310cc5149c5b87/gojsonnet-0.22.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1121b51a6cda3a01f05d476f32e6a9930a5b39f0f2500017eccbcafe0254d108", size = 3835441, upload-time = "2026-03-24T16:10:12.628Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/51/2e987187f6cc45e4d2e5a7db0789fbf9536d4f0ec2c0e8abde9dbcbc39ce/gojsonnet-0.22.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:9c8d7a4eef1402fe645af08805b6db7ec901fc47dd19f65fa014631ce92a76e2", size = 2125737, upload-time = "2026-03-24T16:10:14.439Z" },
     { url = "https://files.pythonhosted.org/packages/3b/d9/68572d01b1ec0c6b68fbdc178067a1b1276f6622a2c42440a313d6931d42/gojsonnet-0.22.0-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1927325ae90e13cd58e7494c3e70d13fa46d46108bdec144b5b8a53a66a81449", size = 3606826, upload-time = "2026-03-24T16:10:16.294Z" },
+    { url = "https://files.pythonhosted.org/packages/88/02/f8e234d38a3dd67ac036534fd0a60c8e9e1dfcd9521b5b010d660bb7b291/gojsonnet-0.22.0-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8a015c7b515d599208de035b236c8b8c1f6cdada5ff24d864094b2121e53af81", size = 3838296, upload-time = "2026-03-24T16:10:17.843Z" },
 ]
 
 [[package]]
@@ -1507,8 +1519,8 @@ dependencies = [
     { name = "aiosqlite" },
     { name = "asyncssh" },
     { name = "fastapi" },
-    { name = "gojsonnet", marker = "python_full_version < '3.15' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
-    { name = "jsonnet", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "gojsonnet", marker = "(python_full_version < '3.15' and platform_machine == 'arm64' and sys_platform == 'darwin') or (python_full_version < '3.15' and platform_machine == 'aarch64' and sys_platform == 'linux') or (python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "jsonnet", marker = "(python_full_version >= '3.15' and platform_machine == 'arm64' and sys_platform == 'darwin') or (python_full_version >= '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "packaging" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -1573,8 +1585,8 @@ requires-dist = [
     { name = "aiosqlite", specifier = ">=0.21.0,<0.23" },
     { name = "asyncssh", specifier = ">=2.24.2,<3" },
     { name = "fastapi", specifier = ">=0.135.1,<0.163" },
-    { name = "gojsonnet", marker = "python_full_version < '3.15' and platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=0.22.0,<0.23" },
-    { name = "jsonnet", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')", specifier = ">=0.22.0,<0.23" },
+    { name = "gojsonnet", marker = "(python_full_version < '3.15' and platform_machine == 'arm64' and sys_platform == 'darwin') or (python_full_version < '3.15' and platform_machine == 'aarch64' and sys_platform == 'linux') or (python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux')", specifier = ">=0.22.0,<0.23" },
+    { name = "jsonnet", marker = "(python_full_version >= '3.15' and platform_machine == 'arm64' and sys_platform == 'darwin') or (python_full_version >= '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')", specifier = ">=0.22.0,<0.23" },
     { name = "packaging", specifier = ">=24.0,<27" },
     { name = "pydantic", specifier = ">=2.10.4,<3" },
     { name = "pydantic-settings", specifier = ">=2.7.0,<3" },

@@ -86,10 +86,8 @@ def test_the_download_recipes_use_the_x86_64_cells_tags():
 def test_nightly_gives_every_cell_a_runner():
     jobs = yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))["jobs"]
     runners = jobs["packaging-offline"]["strategy"]["matrix"]["runner"]
-    musl = jobs["packaging-offline-musl"]
-    assert re.fullmatch(r"python:\$\{\{ matrix\.python \}\}-alpine", musl["container"])
     assert len(runners) == len(set(runners))
-    assert len(runners) + 1 == len(_cells()), runners
+    assert len(runners) == len(_cells()), runners
 
 
 def test_both_wheel_installing_sessions_select_the_wheel_through_one_helper():
