@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -379,6 +380,78 @@ def test_an_interrupt_during_the_lingering_wait_is_relayed_too(tmp_path: Path, m
         )
     assert reaped, "the interrupt was never sent: the runner did not poll after the child"
     assert _gone(int(pid_file.read_text()))
+
+
+# A writer that keeps the pipe readable for as long as it runs, bounded so a runner that
+# never relays the interrupt still returns: ``timeout`` ends it after this many seconds.
+_FLOOD_S = 8
+# The interrupt is sent once the writer is in full flow, not while it starts up.
+_FLOODED_AFTER_READS = 20
+# Each read is slowed by this much: a runner on a loaded host, which the writer outpaces.
+_SLOW_READ_S = 0.001
+
+
+@pytest.mark.timeout(60)
+def test_a_writer_that_keeps_the_pipe_readable_does_not_starve_the_interrupt(
+    tmp_path: Path, monkeypatch
+):
+    """An interrupt that lands while the runner drains a busy pipe is taken within one pass.
+
+    A lane that writes faster than the runner reads (a test spewing output, a loaded
+    host) keeps the pipe readable; a drain that reads until the pipe runs dry then
+    holds back the interrupt and kill-deadline checks for as long as the writer stays
+    ahead, which only the scheduler decides. The drain is bounded per pass by
+    ``_DRAIN_PASS_S``, so the interrupt is relayed after at most one pass of reads.
+    Counted in reads, not seconds: each read takes at least ``_SLOW_READ_S``, so a
+    pass holds at most ``_DRAIN_PASS_S / _SLOW_READ_S`` of them however slow the host.
+    """
+    real_read = os.read
+    reads: list[int] = []
+    relayed_after: list[int] = []
+
+    def read(fd: int, n: int) -> bytes:
+        time.sleep(_SLOW_READ_S)
+        chunk = real_read(fd, n)
+        reads.append(len(chunk))
+        if len(reads) == _FLOODED_AFTER_READS:
+            _signal_this_thread(signal.SIGINT)  # blocked: pending until the runner takes it
+        return chunk
+
+    real_killpg = os.killpg
+
+    def killpg(pgid: int, sig: int) -> None:
+        if sig == signal.SIGINT and not relayed_after:
+            relayed_after.append(len(reads))
+        real_killpg(pgid, sig)
+
+    monkeypatch.setattr(process_group.os, "read", read)
+    monkeypatch.setattr(process_group.os, "killpg", killpg)
+    with pytest.raises(KeyboardInterrupt):
+        process_group.run_awaiting_descendants(
+            ["timeout", str(_FLOOD_S), "yes"], cwd=tmp_path, capture=True
+        )
+    assert relayed_after, "the interrupt never reached the group"
+    held_back = relayed_after[0] - _FLOODED_AFTER_READS
+    one_pass = process_group._DRAIN_PASS_S / _SLOW_READ_S
+    assert held_back <= one_pass + 1, f"the drain read {held_back} chunks past the interrupt"
+    assert reads[-1] == 0, "the output was read to its end"
+
+
+def test_a_capture_longer_than_one_pass_is_read_to_its_end(tmp_path: Path, monkeypatch):
+    """The per-pass bound only defers reads: output spanning many passes arrives whole."""
+    real_read = os.read
+    passes_needed = 4
+    size = int(passes_needed * process_group._DRAIN_PASS_S / _SLOW_READ_S) * 65536
+
+    def read(fd: int, n: int) -> bytes:
+        time.sleep(_SLOW_READ_S)
+        return real_read(fd, n)
+
+    monkeypatch.setattr(process_group.os, "read", read)
+    result = process_group.run_awaiting_descendants(
+        ["head", "-c", str(size), "/dev/zero"], cwd=tmp_path, capture=True
+    )
+    assert result == process_group.RunResult(0, "\0" * size)
 
 
 def test_alive_is_the_same_process_still_running() -> None:

@@ -225,6 +225,14 @@ STOP_SIGNALS = frozenset({signal.SIGINT, signal.SIGTERM})
 """The signals that interrupt a lane run: Ctrl+C, and the SIGTERM the gates treat the same way."""
 
 _POLL_S = 0.05
+_DRAIN_PASS_S = _POLL_S
+"""How long one poll may read a captured lane's pipe before it looks at its interrupts again.
+
+A lane that writes faster than the runner reads keeps the pipe readable for as long
+as it writes; a drain that ran until the pipe was empty would hold the interrupt and
+kill-deadline checks back for that long. One poll interval keeps an interrupt's
+latency at two intervals while a flooding lane still gets half the reader's speed.
+"""
 
 
 def run_awaiting_descendants(
@@ -310,9 +318,14 @@ def run_awaiting_descendants(
         reported_at = time.monotonic()
 
         def read_available() -> bool:
-            """Read what the pipe holds now; True once it reached its end."""
+            """Read what the pipe holds now, for one pass at most; True once it reached its end.
+
+            Bounded by :data:`_DRAIN_PASS_S` so a lane that keeps the pipe readable
+            never keeps the poll from its interrupts: what is left is read next pass.
+            """
             assert proc.stdout is not None  # noqa: S101 -- called only when capturing
-            while True:
+            pass_ends = time.monotonic() + _DRAIN_PASS_S
+            while time.monotonic() < pass_ends:
                 try:
                     chunk = os.read(proc.stdout.fileno(), 65536)
                 except BlockingIOError:
@@ -320,6 +333,7 @@ def run_awaiting_descendants(
                 if not chunk:
                     return True
                 chunks.append(chunk)
+            return False
 
         def take_interrupts() -> None:
             nonlocal interrupts, kill_deadline
