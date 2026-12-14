@@ -949,7 +949,7 @@ wheel-check: clean-dist $(DASHBOARD_DIST) $(COVAPP_DIST) build ## (Build & Relea
 	done; \
 	echo "wheel-check: OK — otto/.agents/skills/ (the four agent skills) embedded."
 
-wheel-smoke: wheel-check ## (Build & Release) Install the checked wheel over otto's RUNTIME dependencies only (no dev group, no editable src/), once locked and once with every direct dependency pinned to its declared floor (#1181), and smoke it from outside the checkout: every module imports, every third-party import statement in otto's source runs (function-local ones too), and the hostless CLI lists and runs tests with pytest's plugin autoload on and off (scripts/wheel_smoke.py, #593)
+wheel-smoke: wheel-check ## (Build & Release) Install the checked wheel over otto's RUNTIME dependencies only (no dev group, no editable src/), once locked and once with every direct dependency pinned to its declared floor (#1181), and smoke it from outside the checkout: every module imports, every third-party import statement in otto's source runs (function-local ones too), and the hostless CLI lists and runs tests (scripts/wheel_smoke.py, #593)
 	@$(SAY) "wheel smoke: dist/*.whl over runtime dependencies only, locked then at their floors"
 	@uv run nox -s wheel_smoke wheel_smoke_floors
 

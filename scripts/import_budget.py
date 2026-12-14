@@ -1326,10 +1326,11 @@ def sync_argv(minor: str) -> list[str]:
     Run in the tree whose otto is measured, with :func:`sync_env`.
     ``--frozen`` installs exactly what the lock says, never a re-resolution.
     ``--no-default-groups`` makes the venv runtime-only, as a user's install
-    is: a dev-only package (a pytest plugin above all, which pytest loads at
-    startup) would otherwise count against every surface that starts pytest
-    (#1150). The project itself stays installed, editable as uv installs it,
-    so otto's own files still bucket as otto's.
+    is: a dev-only package would otherwise count against every surface that
+    starts pytest, which reads every installed distribution's metadata to
+    resolve a plugin by entry-point name (#1150). The project itself stays
+    installed, editable as uv installs it, so otto's own files still bucket as
+    otto's.
     """
     return ["uv", "sync", "--frozen", "--no-default-groups", "--python", minor]
 

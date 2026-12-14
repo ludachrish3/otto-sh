@@ -232,8 +232,10 @@ dev = [
 # Architecture-gate tools, kept OUT of the dev group on purpose: tach ships a
 # `pytest11` entry-point plugin whose Rust extension installs a C-level Ctrl-C
 # handler (ctrlc crate) at import — in any env where tach is installed it
-# auto-loads into every pytest process, and `otto test`'s consecutive
-# in-process sessions then panic with `MultipleHandlers` (issue #193). Test
+# auto-loads into every pytest process with plugin autoload on (this
+# repository's own test runs), and consecutive in-process sessions then panic
+# with `MultipleHandlers` (issue #193); `otto test` turns autoload off and
+# blocks tach by name. Test
 # envs must never see it; only `nox -s lint` / `make lint-arch` install this
 # group. The pytest-side guards (`-p no:tach` in addopts here and in the e2e
 # child env) cover envs that end up with both groups anyway (e.g. a dev venv

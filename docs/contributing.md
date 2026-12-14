@@ -3024,9 +3024,11 @@ make import-snapshot ONLY=help_project_warm   # rewrite only these surfaces' ent
   sync --frozen --no-default-groups --python <minor>`: otto installed
   editable, as a user installs it, and no development group. The delta
   syncs its own holder venv the same way. The dev venv would count what
-  users never pay for: pytest loads every installed plugin (hypothesis,
-  playwright, xdist, cov, repeat) into each `otto test` surface, and the
-  headroom would move with dev-tool versions (#1150). The next run
+  users never pay for: each `otto test` surface reads the metadata of every
+  installed distribution when pytest resolves otto's plugins by
+  entry-point name, so the dev tools (hypothesis, playwright, xdist, cov,
+  repeat) would add to it, and the headroom would move with dev-tool
+  versions (#1150). The next run
   re-syncs the venv, so a lock change is picked up. `.venv-budget/` is
   safe to delete: the next run rebuilds it. `make clean` leaves it, as it
   leaves `.venv`. `--python PATH` measures the given interpreter as it
