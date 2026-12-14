@@ -35,7 +35,7 @@ import logging
 import sys
 import threading
 import time
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from logging import FileHandler, Filter, LogRecord, NullHandler, getLogger
@@ -64,7 +64,14 @@ from .formatters import (
 from .levels import full_level_name
 
 if TYPE_CHECKING:
-    from rich.console import ConsoleRenderable, RenderableType
+    from rich.console import (
+        Console,
+        ConsoleOptions,
+        ConsoleRenderable,
+        OverflowMethod,
+        RenderableType,
+        RenderResult,
+    )
     from rich.text import Text
     from rich.traceback import Traceback
 
@@ -1088,6 +1095,96 @@ def _without_locals(trace: Any) -> Any:
     )
 
 
+class _LogRow:
+    """One console row of a level and a message, rendered as Rich's log table renders that row.
+
+    Rich prints a record as a one-row table (``rich.logging.RichHandler.render``),
+    and building, measuring and rendering that table is most of what a console
+    line costs. Every line a host prints is a record, so a command that prints
+    a lot pays it per line. A table measures its cells to size its columns;
+    this row has nothing to measure: the level column is as wide as the level
+    text and one space, and the message column takes the rest of the console.
+    So the row renders the same two cells with the calls a table makes for a
+    row (the cell's padding, ``Console.render_lines`` at the column's width
+    with the column's style, ``Segment.set_shape``) and yields the same
+    segments, without the table.
+
+    The widths are the table's only while both columns fit. A console with no
+    column left for the message makes the table shrink its columns, so there
+    the row yields *table*, the table itself.
+    ``tests/unit/logger/test_console_row.py`` holds this row to the table's
+    bytes, on a terminal and off one, at every width.
+    """
+
+    __slots__ = ("level", "message", "table")
+
+    def __init__(
+        self,
+        level: "Text",
+        message: "ConsoleRenderable",
+        table: "Callable[[], ConsoleRenderable]",
+    ) -> None:
+        self.level = level
+        """The level text: printable ASCII, so its width is its length."""
+        self.message = message
+        self.table = table
+        """Builds the table Rich's handler prints for this row."""
+
+    def __rich_console__(self, console: "Console", options: "ConsoleOptions") -> "RenderResult":
+        from rich.containers import Renderables
+        from rich.padding import Padding
+        from rich.segment import Segment
+
+        level_width = len(self.level.plain) + 1
+        message_width = options.max_width - level_width
+        if message_width < 1:
+            yield self.table()
+            return
+        # A table renders its cells with its own highlight setting and no
+        # height; each column then sets its own width and overflow.
+        in_table = options.update(width=options.max_width, highlight=False, height=None)
+
+        def in_column(width: int, overflow: "OverflowMethod") -> "ConsoleOptions":
+            return in_table.update(
+                width=width,
+                justify="left",
+                no_wrap=False,
+                overflow=overflow,
+                height=None,
+                highlight=False,
+            )
+
+        level_style = console.get_style("log.level")
+        message_style = console.get_style("log.message")
+        level_lines = console.render_lines(
+            Padding(self.level, (0, 1, 0, 0)),
+            in_column(level_width, "ellipsis"),
+            style=level_style,
+        )
+        message_lines = console.render_lines(
+            Padding(Renderables([self.message]), (0, 0, 0, 0)),
+            in_column(message_width, "fold"),
+            style=message_style,
+        )
+        row_height = max(len(level_lines), len(message_lines))
+        height = max(1, row_height)
+        level_lines = Segment.set_shape(
+            Segment.align_top(level_lines, level_width, row_height, level_style),
+            level_width,
+            height,
+        )
+        message_lines = Segment.set_shape(
+            Segment.align_top(message_lines, message_width, row_height, message_style),
+            message_width,
+            height,
+        )
+        new_line = Segment.line()
+        for level_line, message_line in zip(level_lines, message_lines, strict=True):
+            yield from level_line
+            yield from message_line
+            yield new_line
+
+
 class _ConsoleHandler(RichHandler):
     """otto's console handler: a ``RichHandler`` that renders a captured exception.
 
@@ -1099,6 +1196,20 @@ class _ConsoleHandler(RichHandler):
     before the file sinks exist (when this handler hangs on root directly and
     still sees a live ``exc_info``), takes the stock path.
     """
+
+    def __init__(
+        self,
+        *args: Any,
+        show_time: bool = True,
+        show_level: bool = True,
+        show_path: bool = True,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(
+            *args, show_time=show_time, show_level=show_level, show_path=show_path, **kwargs
+        )
+        self._level_and_message_only = show_level and not show_time and not show_path
+        """Whether a row is the level and the message alone, which :class:`_LogRow` renders."""
 
     @override
     def get_level_text(self, record: LogRecord) -> "Text":
@@ -1155,13 +1266,29 @@ class _ConsoleHandler(RichHandler):
             lines.pop()
         if under_last is not None:
             lines[-1] = Group(lines[-1], under_last)
-        rows = [
-            super(_ConsoleHandler, self).render(
-                record=record, traceback=None, message_renderable=line
-            )
-            for line in lines
-        ]
+        rows = [self._row(record, line) for line in lines]
         return rows[0] if len(rows) == 1 else Group(*rows)
+
+    def _row(self, record: LogRecord, message: "ConsoleRenderable") -> "ConsoleRenderable":
+        """Return the row that shows *message* beside *record*'s time, level and path.
+
+        Rich's own one-row table, unless the row is a level and a message
+        alone and the level is printable ASCII (so that its width is its
+        length): :class:`_LogRow` then renders the same bytes without a table.
+        """
+
+        def table() -> "ConsoleRenderable":
+            return super(_ConsoleHandler, self).render(
+                record=record, traceback=None, message_renderable=message
+            )
+
+        if not self._level_and_message_only:
+            return table()
+        level = self.get_level_text(record)
+        name = level.plain
+        if not (name and name.isascii() and name.isprintable()):
+            return table()
+        return _LogRow(level, message, table)
 
     @override
     def render_message(self, record: LogRecord, message: str) -> "Text":
