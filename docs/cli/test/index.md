@@ -102,13 +102,19 @@ pytest_plugins = ["pytest_mock"]
 A plugin loads once however often, and in whichever spelling, the list names
 it. That holds for otto's own plugins too, which need no entry: in a run in
 file order (`--no-random`), pytest-randomly stays off even when the list
-names it.
+names it. A plugin the session loads by its entry-point name is not loaded a
+second time when something else names its module: a plugin's own
+`pytest_plugins`, a `conftest.py` or `PYTEST_PLUGINS` naming
+`pytest_timeout`, say, finds pytest-timeout already loaded.
 
-A name that is neither an installed plugin's entry point nor a module that
-imports stops the command before any project's tests are collected, with an
-error that names the project, its settings file and the entry. The same
-error stops a listing and the background collection behind TAB completion
-(`otto cache info` shows it).
+A name that is neither an installed plugin's entry point nor a module stops
+the command before any project's tests are collected, with an error that
+names the project, its settings file and the entry. Finding a module runs
+none of your code. The same error stops a listing and the background
+collection behind TAB completion (`otto cache info` shows it). A plugin that
+is installed but raises as its session imports it, or a package above it
+does, stops that session with the same kind of error, naming the entry and
+the exception.
 
 Two installed plugins never load, and the list refuses them by either name:
 tach's (`tach`, `tach.pytest_plugin`), which breaks the second pytest session

@@ -1281,26 +1281,46 @@ def _plugin_line(project: "Project", name: str, what: str) -> str:
 
 
 class _ProjectPluginLoads:
-    """A session's pytest plugin that tells which of the project's plugins failed to load.
+    """A session's pytest plugin over the ``-p`` plugins: one name per plugin, and who failed.
 
     pytest imports each ``-p`` plugin in the order of
     :func:`_session_plugin_args`, otto's first, and registers it under the
-    name it was given; an exception out of one ends ``pytest.main`` before
-    any test, naming neither the project nor the setting. When every one of
-    otto's plugins is in and one of the project's *names* is not (neither
-    registered nor blocked), that one was loading: :meth:`failure` says so.
-    Only the pluginmanager's public ``get_plugin`` and ``is_blocked`` are read.
+    name it was given: an entry point under the entry point's name. A plugin
+    module registered so, by otto's ``-p timeout`` say, is still named by its
+    module elsewhere (``pytest_plugins = ["pytest_timeout"]`` in a plugin the
+    project names, ``PYTEST_PLUGINS``, a conftest), and pluggy refuses the
+    module under that second name: the session ended. So once such a plugin
+    is registered, its module's name is blocked, as ``-p no:`` blocks a name:
+    pytest documents that a blocked name is not loaded again, and it is not,
+    since the plugin is in.
+
+    An exception out of a ``-p`` plugin ends ``pytest.main`` before any test,
+    naming neither the project nor the setting. When every one of otto's
+    plugins is in and one of the project's *names* is not (neither registered
+    nor blocked), that one was loading: :meth:`failure` says so.
+
+    Only the plugin manager's public ``get_plugin``, ``is_blocked`` and
+    ``set_blocked`` are used.
     """
 
     def __init__(self, project: "Project", names: Sequence[str]) -> None:
         self.project = project
         self.names = tuple(names)
+        self._by_name = {*_RUNTIME_PLUGINS, _ORDER_PLUGIN, *self.names}
         self.manager: Any = None
 
     def pytest_plugin_registered(self, plugin: object, plugin_name: str, manager: Any) -> None:
-        """Keep the session's plugin manager: the first call is this plugin's own registration."""
-        del plugin, plugin_name
+        """Keep the session's plugin manager; block the module name of a ``-p`` plugin renamed."""
+        import types
+
         self.manager = manager
+        if (
+            isinstance(plugin, types.ModuleType)
+            and plugin_name in self._by_name
+            and plugin_name != plugin.__name__
+            and manager.get_plugin(plugin.__name__) is None
+        ):
+            manager.set_blocked(plugin.__name__)
 
     def failure(self, exc: Exception) -> "PytestPluginsError | None":
         """Return the error naming the project plugin *exc* stopped, or ``None`` if none did."""

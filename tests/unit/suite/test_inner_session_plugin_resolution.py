@@ -278,3 +278,46 @@ def test_an_entry_point_of_a_second_distribution_of_one_name_is_found(
         extra='pytest_plugins = ["twin_b"]',
     )
     assert _run(tmp_path) == 0
+
+
+# ── a plugin loaded by entry point, named again by its module ────────────────
+
+
+@pytest.mark.parametrize(
+    "dependency", ["pytest_timeout", "pytest_asyncio.plugin", "pytest_randomly"]
+)
+@pytest.mark.parametrize("random_order", [True, False], ids=["random", "no-random"])
+def test_a_project_plugin_may_declare_one_of_otto_s_plugins_by_module(
+    dependency, random_order, one_project, site, tmp_path
+):
+    """A plugin's ``pytest_plugins`` naming one otto loads by entry point loads nothing twice."""
+    from otto.suite.run import RunOptions
+
+    _write(site, {"otto_dep_plugin.py": f"pytest_plugins = [{dependency!r}]\n"})
+    one_project(
+        files={"tests/test_passes.py": _PASSES},
+        extra='pytest_plugins = ["otto_dep_plugin"]',
+    )
+    result = run_tests(
+        all_tests=True,
+        run_options=RunOptions(random_order=random_order),
+        output_dir=tmp_path / "out",
+    )
+    assert result.exit_code == 0
+
+
+def test_a_plugin_the_project_names_by_entry_point_may_be_named_by_module_elsewhere(
+    one_project, tmp_path, monkeypatch
+):
+    """``pytest_plugins = ["anyio"]`` and ``PYTEST_PLUGINS=anyio.pytest_plugin`` are one plugin."""
+    monkeypatch.setenv("PYTEST_PLUGINS", "anyio.pytest_plugin")
+    one_project(
+        files={
+            "tests/test_a.py": (
+                "def test_a(request):\n"
+                "    assert request.config.pluginmanager.has_plugin('anyio')\n"
+            )
+        },
+        extra='pytest_plugins = ["anyio"]',
+    )
+    assert _run(tmp_path) == 0
