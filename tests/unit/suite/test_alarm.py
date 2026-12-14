@@ -197,6 +197,84 @@ def test_a_test_that_refuses_its_cancellation_still_fails(tmp_path):
 
 
 @pytest.mark.serial_timing
+def test_a_test_that_returns_after_its_cancellation_still_fails(tmp_path):
+    """A test that catches its cancellation and returns normally timed out
+    all the same: the expired alarm decides the outcome, not how the body
+    ended. It used to pass, the recorded timeout dropped on the way out."""
+    result, elapsed = _run_inner(
+        tmp_path,
+        """\
+
+        @pytest.mark.asyncio
+        @pytest.mark.timeout(1)
+        async def test_returns_after_its_cancellation():
+            try:
+                await parked_on_purpose()
+            except asyncio.CancelledError:
+                return
+        """,
+    )
+    assert result is not None, f"the test outlived its timeout ({elapsed:.0f}s)"
+    assert "1 failed" in result.stdout, result.stdout + result.stderr
+    assert _TIMED_OUT.search(result.stdout), result.stdout
+
+
+@pytest.mark.serial_timing
+def test_a_test_that_raises_another_error_after_its_cancellation_reports_the_timeout(tmp_path):
+    """A cleanup error raised while the cancellation unwinds is a symptom: the
+    failure is the timeout, the cleanup error kept as its context."""
+    result, elapsed = _run_inner(
+        tmp_path,
+        """\
+
+        @pytest.mark.asyncio
+        @pytest.mark.timeout(1)
+        async def test_raises_while_unwinding():
+            try:
+                await parked_on_purpose()
+            except asyncio.CancelledError:
+                raise RuntimeError("cleanup broke while unwinding")
+        """,
+    )
+    assert result is not None, f"the test outlived its timeout ({elapsed:.0f}s)"
+    assert "1 failed" in result.stdout, result.stdout + result.stderr
+    summary = result.stdout.split("short test summary")[-1]
+    assert _TIMED_OUT.search(summary), result.stdout
+    assert "cleanup broke while unwinding" in result.stdout, result.stdout
+
+
+@pytest.mark.serial_timing
+def test_a_retried_attempt_that_returns_after_its_cancellation_still_fails(tmp_path):
+    """The retry loop's per-attempt alarm reaches the same verdict: an attempt
+    that swallows its cancellation and returns is a timed-out attempt, never a pass."""
+    result, elapsed = _run_inner(
+        tmp_path,
+        """\
+        import pathlib
+
+        _COUNTER = pathlib.Path(__file__).with_name("attempts.count")
+
+
+        @pytest.mark.retry(2)
+        @pytest.mark.asyncio
+        @pytest.mark.timeout(1)
+        async def test_returns_on_retry():
+            runs = int(_COUNTER.read_text()) + 1 if _COUNTER.exists() else 1
+            _COUNTER.write_text(str(runs))
+            if runs == 1:
+                raise ValueError("fail fast so the retry path runs")
+            try:
+                await parked_on_purpose()
+            except asyncio.CancelledError:
+                return
+        """,
+    )
+    assert result is not None, f"the retried attempt outlived its timeout ({elapsed:.0f}s)"
+    assert "1 failed" in result.stdout, result.stdout + result.stderr
+    assert "RetryAttemptTimeoutError" in result.stdout, result.stdout
+
+
+@pytest.mark.serial_timing
 def test_a_sync_test_keeps_pytest_timeouts_own_failure(tmp_path):
     """No task to cancel: the handler leaves the alarm to pytest-timeout's own
     path, whole, at whichever version is installed — the floor run reads no

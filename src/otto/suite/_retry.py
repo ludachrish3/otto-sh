@@ -82,8 +82,9 @@ an arbitrary frame. It prints every task's stack (the faulthandler dump at
 no await), cancels the future ``run_until_complete`` is waiting on, which is
 the test's own task, and re-arms the alarm for the run's teardown deadline. The
 cancellation unwinds the test through its own cleanup, and
-:func:`expired_failure` turns the ``CancelledError`` that comes out into the
-timeout failure. A test whose cancellation does not end it within that
+:func:`expired_failure` turns however the test then ends (the
+``CancelledError``, another error raised while it unwinds, or a return) into
+the timeout failure. A test whose cancellation does not end it within that
 deadline gets the failure raised the old way when the alarm fires again.
 """
 
@@ -195,31 +196,40 @@ def expire(item: pytest.Item, frame: "FrameType | None", failure: BaseException)
 
 
 def expired_failure(item: pytest.Item, exc: "BaseException | None") -> "BaseException | None":
-    """Return the failure that replaces *exc*, or ``None`` to keep *exc*; forgets the alarm.
+    """Return the failure that replaces *exc*, or ``None`` to keep it; forgets the alarm.
 
-    The replacement is due only when *exc* is the ``CancelledError`` that
-    :func:`expire`'s cancellation produced. Called once the test body has
-    ended, whichever way, so a spent alarm never outlives its run.
+    The one verdict on a body that :func:`expire` cancelled, however it then
+    ended (#2036): ``CancelledError`` (the cancellation itself), another error
+    (raised while it unwound) or a normal return, *exc* ``None`` (the body
+    swallowed its cancellation). Each is the timeout. Only a session-fatal
+    signal (``KeyboardInterrupt``, ``SystemExit``, pytest's ``Exit``) keeps
+    its own way out. Called once the body has ended, so a spent alarm never
+    outlives its run.
     """
     failure = item.stash.get(_EXPIRED, None)
-    if failure is not None:
-        del item.stash[_EXPIRED]
-    if failure is not None and isinstance(exc, asyncio.CancelledError):
-        return failure
-    return None
+    if failure is None:
+        return None
+    del item.stash[_EXPIRED]
+    if isinstance(exc, (KeyboardInterrupt, SystemExit, Exit)):
+        return None
+    return failure
 
 
 @contextmanager
 def expired_as_failure(item: pytest.Item) -> Generator[None, None, None]:
-    """Run one test body, raising its alarm's failure in place of the cancellation it caused."""
+    """Run one test body; raise its alarm's failure if the alarm cancelled it, however it ended."""
     try:
         yield
     except BaseException as exc:
         failure = expired_failure(item, exc)
         if failure is None:
             raise
-        raise failure from None
-    expired_failure(item, None)
+        # The cancellation is the alarm's own doing; anything else raised while
+        # it unwound stays visible as the failure's context.
+        raise failure from (None if isinstance(exc, asyncio.CancelledError) else exc)
+    failure = expired_failure(item, None)
+    if failure is not None:
+        raise failure
 
 
 @pytest.hookimpl(wrapper=True, trylast=True)
