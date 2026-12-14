@@ -7,7 +7,12 @@ import typing
 
 from pydantic import BaseModel
 from sphinx.errors import PycodeError
-from sphinx.ext.autodoc import AttributeDocumenter, DataDocumenter, ModuleDocumenter
+from sphinx.ext.autodoc import (
+    AttributeDocumenter,
+    ClassDocumenter,
+    DataDocumenter,
+    ModuleDocumenter,
+)
 from sphinx.pycode import ModuleAnalyzer
 from sphinx.util import inspect as sphinx_inspect
 from typing_extensions import override
@@ -451,6 +456,10 @@ _EXTERNAL_DOC_LINKS = {
     "annotated_types.Ge": "https://github.com/annotated-types/annotated-types#gt-ge-lt-le",
     "annotated_types.Le": "https://github.com/annotated-types/annotated-types#gt-ge-lt-le",
     "annotated_types.Gt": "https://github.com/annotated-types/annotated-types#gt-ge-lt-le",
+    # A ``Field(pattern=...)`` (UserLabSourceSpec.name, models/settings.py) has no
+    # annotated-types class, so pydantic renders it as its own private metadata
+    # class, which no inventory serves; the pattern is documented with the field.
+    "_PydanticGeneralMetadata": "https://docs.pydantic.dev/latest/concepts/fields/#string-constraints",
     # A ``Field(ge=0)`` inside a module-level ``Annotated`` alias (models/monitor.py's
     # WireCount) is stringified bare, as ``Ge``, on the fields that use the alias.
     "Ge": "https://github.com/annotated-types/annotated-types#gt-ge-lt-le",
@@ -568,17 +577,21 @@ def _drop_cli_metadata(
     """Render ``Annotated[T, <CLI metadata>]`` as ``T`` in a signature and its return annotation.
 
     ``otto.utils.Arg``, ``Opt`` and ``Exclude`` tell the CLI how to expose a
-    verb parameter; a Python caller passes a plain ``T``. Autodoc would print
-    each one's repr: ``Exclude``'s names a private class and a memory address
-    that changes every build, and an ``Arg``/``Opt`` prints its help text
-    unquoted, which is not Python, so Sphinx cannot parse the signature and
-    shows it as raw text (``docs_api_reference.drop_annotated_markers``).
+    verb parameter, and so do Typer's own ``typer.Option(...)`` and
+    ``typer.Argument(...)`` on an options class field or a command function; a
+    Python caller passes a plain ``T``. Autodoc would print each one's repr:
+    ``Exclude``'s and Typer's name a class and a memory address that changes
+    every build, and an ``Arg``/``Opt`` prints its help text unquoted. Neither
+    is Python, so Sphinx cannot parse the signature and shows it as raw text
+    (``docs_api_reference.drop_annotated_markers``).
     A ``None``-defaulted ``Annotated[T | None, Opt(...)]`` gains an outer
     ``Optional`` on Python 3.10 (``get_type_hints``), as it does everywhere
     when the source spells ``| None`` out, so dropping the metadata leaves
     ``T | None | None``: the repeated ``None`` is shown once
     (``docs_api_reference.single_none``).
     """
+    from typer.models import ArgumentInfo, OptionInfo
+
     from otto.utils import Arg, Exclude, Opt
 
     markers = [repr(Exclude)]
@@ -589,7 +602,7 @@ def _drop_cli_metadata(
     if sig is not None:
         annotations = [p.annotation for p in sig.parameters.values()] + [sig.return_annotation]
         for meta in docs_api_reference.annotated_metadata(annotations):
-            if meta is Exclude or isinstance(meta, (Arg, Opt)):
+            if meta is Exclude or isinstance(meta, (Arg, Opt, ArgumentInfo, OptionInfo)):
                 markers.extend(docs_api_reference.annotated_metadata_text(meta))
     rewritten = (
         docs_api_reference.single_none_in_signature(
@@ -852,6 +865,23 @@ class _DataDocumenter(DataDocumenter):
         )
 
 
+class _ClassDocumenter(ClassDocumenter):
+    """Render a class with its own signature, whatever the build read before it.
+
+    It replaces the stock ``ClassDocumenter``. A pydantic class that defers its
+    build shows an inherited signature until something uses it, so the page
+    would depend on the order the documents are read in, and on the worker that
+    reads them under ``-j`` (``docs_api_reference.complete_deferred_build``).
+    """
+
+    @override
+    def import_object(self, raiseerror: bool = False) -> bool:
+        imported = super().import_object(raiseerror)
+        if imported:
+            docs_api_reference.complete_deferred_build(self.object)
+        return imported
+
+
 def _pydantic_source_annotations(model: type) -> set[str]:
     """Return the names the pydantic classes *model* derives from annotate in their source."""
     names: set[str] = set()
@@ -975,6 +1005,7 @@ def _drop_private_bases(
 
 
 def setup(app):
+    app.add_autodocumenter(_ClassDocumenter, override=True)
     app.add_autodocumenter(_DataDocumenter, override=True)
     app.add_autodocumenter(_AttributeDocumenter, override=True)
     app.add_autodocumenter(_ReexportedDataDocumenter)

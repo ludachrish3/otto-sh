@@ -25,6 +25,7 @@ from scripts.docs_api_reference import (
     blank_string_literals,
     build_reference,
     choose_home,
+    complete_deferred_build,
     data_sources,
     defining_module,
     documented_notes,
@@ -822,3 +823,68 @@ def test_manifest_prose_in_a_note_is_escaped_and_renders_clean():
         },
     )
     assert list(tree.findall(docutils.nodes.system_message)) == []
+
+
+def test_a_deferred_pydantic_class_is_built_so_its_signature_is_its_own():
+    """A class that defers its build inherits its base's signature until it is built.
+
+    Which classes a docs build has already used depends on the pages read before,
+    and under ``sphinx-build -j`` on the worker that read them.
+    """
+    from inspect import signature
+
+    from pydantic import BaseModel, ConfigDict
+    from pydantic.dataclasses import dataclass as pydantic_dataclass
+
+    class Base(BaseModel):
+        model_config = ConfigDict(defer_build=True)
+
+    class Record(Base):
+        name: str
+        size: int = 0
+
+    @pydantic_dataclass(config=ConfigDict(defer_build=True))
+    class Options:
+        device: str = "router"
+
+    assert list(signature(Record).parameters) == ["data"]
+    assert list(signature(Options).parameters) == ["args", "kwargs"]
+    # The base alone built: its subclass would now show the base's empty signature.
+    Base()
+    assert list(signature(Record).parameters) == []
+
+    complete_deferred_build(Record)
+    complete_deferred_build(Options)
+
+    assert list(signature(Record).parameters) == ["name", "size"]
+    assert list(signature(Options).parameters) == ["args", "device"]
+
+
+def test_completing_a_build_leaves_every_other_object_alone():
+    from dataclasses import dataclass as stdlib_dataclass
+
+    from pydantic import BaseModel
+
+    class Eager(BaseModel):
+        name: str
+
+    @stdlib_dataclass
+    class Plain:
+        name: str
+
+    validator = Eager.__pydantic_validator__
+    for obj in (Eager, Plain, BaseModel, int, len, "text", None):
+        complete_deferred_build(obj)
+    assert Eager.__pydantic_validator__ is validator
+
+
+def test_a_deferred_class_that_cannot_build_fails_the_docs_build():
+    from pydantic import BaseModel, ConfigDict
+    from pydantic.errors import PydanticUndefinedAnnotation
+
+    class Broken(BaseModel):
+        model_config = ConfigDict(defer_build=True)
+        other: "NoSuchClassAnywhere"  # noqa: F821 -- the unresolvable name is the point
+
+    with pytest.raises(PydanticUndefinedAnnotation):
+        complete_deferred_build(Broken)
