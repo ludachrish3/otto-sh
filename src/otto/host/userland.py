@@ -924,7 +924,7 @@ class Userland:
         reuses it: that is exactly what this is.
 
         **A command the round's batch already answered is not asked again**:
-        its answer comes from ``_prefetched`` (:meth:`_prefetch`), so the
+        its answer comes from ``_prefetched`` (``_prefetch``), so the
         readers above read a batched answer and a single probe's alike.
         """
         prefetched = self._prefetched.get(cmd)
@@ -1013,7 +1013,7 @@ class Userland:
         capabilities need two or three, and because the applet
         names ride a single batched command whatever their number — see
         ``_applet_probe_command``. On a healthy host the twelve ride ONE round
-        trip (:meth:`_prefetch`); on a host whose shell cannot run that batch
+        trip (``_prefetch``); on a host whose shell cannot run that batch
         they are twelve fast round trips; on a refusing one it is up to
         ``_RESOLVE_BUDGET_S`` (30s), and up to that
         again on the next call outside ``_RETRY_COOLDOWN_S`` (60s). None of it
