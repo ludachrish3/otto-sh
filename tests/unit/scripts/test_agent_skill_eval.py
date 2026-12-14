@@ -987,7 +987,6 @@ def test_a_scoring_command_reads_only_the_run_root_and_reaches_no_network(tmp_pa
     loopback, show there is no network without touching the internet.
     """
     import socket
-    import threading
 
     bwrap = _bwrap()
     if bwrap is None or shutil.which("python3") is None:
@@ -1004,7 +1003,6 @@ def test_a_scoring_command_reads_only_the_run_root_and_reaches_no_network(tmp_pa
     listener.bind(("127.0.0.1", 0))
     listener.listen()
     port = listener.getsockname()[1]
-    threading.Thread(target=listener.accept, daemon=True).start()
 
     connect = (
         'python3 -c "import socket,sys; socket.create_connection((sys.argv[1], {p}), timeout=5)"'
@@ -1026,6 +1024,9 @@ def test_a_scoring_command_reads_only_the_run_root_and_reaches_no_network(tmp_pa
         ),
     ]
     try:
+        # No accept: the kernel completes a connection to a listening socket,
+        # so the probes' refusal below is the sandbox's and not the listener's.
+        socket.create_connection(("127.0.0.1", port), timeout=5).close()
         for probe in probes:
             argv = ev.confined_argv(
                 root, ["/bin/sh", "-c", probe.command_with_marker()],
@@ -1050,12 +1051,18 @@ def test_the_proxy_command_reaches_the_sshd_through_the_scorers_socket(tmp_path:
     server.bind(str(sock_path))
     server.listen()
 
+    server.settimeout(30)
+
     def echo() -> None:
-        conn, _ = server.accept()
+        try:
+            conn, _ = server.accept()
+        except OSError:  # nothing connected: the assertion below reports it
+            return
         with conn:
             conn.sendall(b"echo:" + conn.recv(1024))
 
-    threading.Thread(target=echo, daemon=True).start()
+    echoing = threading.Thread(target=echo, daemon=True)
+    echoing.start()
     proxy = tmp_path / "loopback-proxy"
     proxy.write_text(ev._PROXY_SCRIPT)
     try:
@@ -1068,6 +1075,7 @@ def test_the_proxy_command_reaches_the_sshd_through_the_scorers_socket(tmp_path:
             check=False,
         )
     finally:
+        echoing.join(timeout=35)
         server.close()
     assert proc.stdout == b"echo:hello", proc.stderr
 
