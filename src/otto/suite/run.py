@@ -1191,9 +1191,9 @@ def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ..
     module is refused here, before any session starts: pytest would raise
     its ``ImportError`` from inside the project's session, naming neither the
     project nor the setting, after the sessions before it had run. Telling a
-    module from a missing one imports the packages above it, as pytest's
-    ``-p`` would. The installed entry points are read only when a project
-    names a plugin.
+    module from a missing one runs no code (:func:`_importable`): importing
+    a plugin is the session's work. The installed entry points are read only
+    when a project names a plugin.
 
     Raises:
         PytestPluginsError: an entry of any of *projects* is not installed;
@@ -1214,7 +1214,7 @@ def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ..
             module = modules.get(name, name)
             if module in seen:
                 continue
-            if name not in modules and not _importable(name):
+            if name not in modules and not _importable(name, project.libs):
                 missing.append(_missing_plugin(project, name))
                 continue
             seen.add(module)
@@ -1225,14 +1225,18 @@ def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ..
     return resolved
 
 
-def _importable(module: str) -> bool:
-    """Return whether *module* can be imported, importing only the packages above it."""
-    from importlib.util import find_spec
+def _importable(module: str, libs: "Sequence[Path]") -> bool:
+    """Return whether pytest's ``-p`` would find *module*, running none of its code.
 
-    try:
-        return find_spec(module) is not None
-    except (ImportError, ValueError):
-        return False
+    A module already imported is found as pytest's import finds it, by its
+    ``sys.modules`` entry, whatever its ``__spec__``. Any other is found the
+    way the project's init modules are (:func:`otto.config.project.find_init_module`),
+    with the project's *libs* on the path: no package above it is imported,
+    so none of the project's code runs before the session's guards are up.
+    """
+    from ..config.project import find_init_module
+
+    return module in sys.modules or find_init_module(module, list(libs)) is not None
 
 
 def _missing_plugin(project: "Project", name: str) -> str:

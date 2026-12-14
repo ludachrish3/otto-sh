@@ -262,6 +262,11 @@ def validate_settings(root: Path) -> list[str]:
 def find_init_module(name: str, libs: list[Path]) -> "ModuleSpec | None":
     """Find init module *name* the way the loader will import it, executing nothing.
 
+    Also how ``otto test`` tells a ``pytest_plugins`` module that exists from
+    one that does not before its sessions start
+    (``otto.suite.run._project_pytest_plugins``): one resolver for every
+    dotted name otto must find without importing.
+
     The loader appends each ``libs`` directory to ``sys.path`` and calls
     :func:`importlib.import_module`; this asks the same finder,
     :class:`importlib.machinery.PathFinder`, over ``[*sys.path, *libs]`` —
