@@ -102,6 +102,14 @@ def test_both_prefixes_read_the_label() -> None:
     assert host_output_prefix(host_log_label("h", "aux")) == "@h/aux > | "
 
 
+def test_the_output_prefix_of_a_host_is_built_once_not_for_every_line() -> None:
+    """Every line a host prints starts with it; a name with brackets is escaped once too."""
+    for name, session in (("h", ""), ("h", "aux"), ("h[x]", "")):
+        assert output_log_prefix(name, session=session) is output_log_prefix(name, session=session)
+    assert output_log_prefix("h[x]") == "[yellow]@h\\[x] > | "
+    assert output_log_prefix("h", session="aux") != output_log_prefix("h")
+
+
 def test_output_log_prefix_without_a_session_is_unchanged_and_with_one_carries_it() -> None:
     assert output_log_prefix("h") == "[yellow]@h > | "
     assert Text.from_markup(output_log_prefix("h", session="aux")).plain == "@h/aux > | "
