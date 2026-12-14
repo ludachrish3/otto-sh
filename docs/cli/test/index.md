@@ -110,7 +110,8 @@ second time when something else names its module: a plugin's own
 A name that is neither an installed plugin's entry point nor a module stops
 the command before any project's tests are collected, with an error that
 names the project, its settings file and the entry. Finding a module runs
-none of your code. The same error stops a listing and the background
+none of your code, and looks for it on the path only: a module that a program
+embedding otto put straight into `sys.modules` is not installed. The same error stops a listing and the background
 collection behind TAB completion (`otto cache info` shows it). A plugin that
 is installed but raises as its session imports it, or a package above it
 does, stops that session with the same kind of error, naming the entry and

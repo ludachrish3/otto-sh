@@ -1269,17 +1269,19 @@ def _pytest11_targets() -> dict[str, tuple[str, str | None]]:
 
 
 def _importable(module: str, libs: "Sequence[Path]") -> bool:
-    """Return whether pytest's ``-p`` would find *module*, running none of its code.
+    """Return whether *module* is installed, running none of its code.
 
-    A module already imported is found as pytest's import finds it, by its
-    ``sys.modules`` entry, whatever its ``__spec__``. Any other is found the
-    way the project's init modules are (:func:`otto.config.project.find_init_module`),
-    with the project's *libs* on the path: no package above it is imported,
-    so none of the project's code runs before the session's guards are up.
+    It is found the way the project's init modules are
+    (:func:`otto.config.project.find_init_module`), with the project's *libs*
+    on the path: no package above it is imported, so none of the project's
+    code runs before the session's guards are up. What this process has
+    already imported does not count, so the answer is the same in every
+    process: a module an embedding program put only in ``sys.modules`` is
+    not installed (docs/contributing.md, "Never branch on import state").
     """
     from ..config.project import find_init_module
 
-    return module in sys.modules or find_init_module(module, list(libs)) is not None
+    return find_init_module(module, list(libs)) is not None
 
 
 def _plugin_line(project: "Project", name: str, what: str) -> str:

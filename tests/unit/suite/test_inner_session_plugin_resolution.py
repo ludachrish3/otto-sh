@@ -155,24 +155,26 @@ def test_a_plugin_that_fails_to_load_is_reported_with_its_project_and_cause(
     assert any(isinstance(e, cause) for e in chain[1:])
 
 
-def test_a_plugin_module_already_imported_without_a_spec_loads(one_project, tmp_path, monkeypatch):
-    """A module an embedder put in ``sys.modules`` is loaded by ``-p`` as it is, not refused."""
+def test_what_this_process_has_imported_does_not_change_what_is_installed(
+    one_project, tmp_path, monkeypatch
+):
+    """A module only in ``sys.modules`` is not installed: the answer is the same in every process.
+
+    An embedding program may put a module there with no spec and no file.
+    Counting it would make the same settings valid in one process and an
+    error in the next (docs/contributing.md, "Never branch on import state").
+    """
     import types
 
     module = types.ModuleType("otto_embedded_plugin")
     module.__spec__ = None
-
-    @pytest.fixture
-    def embedded():
-        return "embedded"
-
-    module.embedded = embedded
     monkeypatch.setitem(sys.modules, "otto_embedded_plugin", module)
     one_project(
-        files={"tests/test_e.py": "def test_e(embedded):\n    assert embedded == 'embedded'\n"},
+        files={"tests/test_passes.py": _PASSES},
         extra='pytest_plugins = ["otto_embedded_plugin"]',
     )
-    assert _run(tmp_path) == 0
+    with pytest.raises(PytestPluginsError, match="not an installed pytest plugin"):
+        _run(tmp_path)
 
 
 # ── entry points resolve as pluggy resolves them ─────────────────────────────
