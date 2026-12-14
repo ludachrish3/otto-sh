@@ -193,6 +193,9 @@ Each guest owns one /30 out of TEST-NET-2, whose other end is its TAP device on
 `test1`; telnetd binds the honest port 23. Those addresses are routable from `test1`
 and nowhere else, which is why every guest is reached through the hop.
 
+`test1` also hosts the old-kernel guests `otto_kmodcov` is proven on, in the same
+way but in their own lab; see {doc}`kmodcov-guests`.
+
 Facts worth knowing before you read a failure:
 
 - **Telnet on every guest; ssh on one.** Four guests run no ssh daemon — real

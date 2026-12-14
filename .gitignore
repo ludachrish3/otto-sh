@@ -30,6 +30,9 @@ reports/
 # ...and the real clang/gcc notes and data files the gcov reader tests read.
 !tests/unit/cov/data/*.gcda
 !tests/unit/cov/data/*.gcno
+# ...and gcc 4.7's notes and data from a booted old-kernel guest.
+!tests/unit/cov/data/gcc47/*.gcda
+!tests/unit/cov/data/gcc47/*.gcno
 # ...and the notes the classic-form capture fixtures read function names from.
 !tests/unit/cov/data/gcov_capture/**/*.gcno
 

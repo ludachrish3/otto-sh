@@ -110,6 +110,189 @@ proven instead on a rewritten object — the matrix row "build: a
 .ctors-convention demo is bracketed too". Collection of those files is
 tracked as #530.
 
+## The old-kernel guests
+
+The kernels older than the provisioned columns (2.6.16, 2.6.25 and 2.6.32)
+are proven on QEMU guests otto builds itself, because no distribution ships
+those kernels any more. There are five:
+
+| id | kernel | word size |
+|---|---|---|
+| `kg2616-64` | 2.6.16.62 | x86_64 |
+| `kg2616-32` | 2.6.16.62 | i386 |
+| `kg2625-64` | 2.6.25.20 | x86_64 |
+| `kg2625-32` | 2.6.25.20 | i386 |
+| `kg2632-64` | 2.6.32.71 | x86_64 |
+
+`scripts/build_kmodcov_guest_images.py` builds them from the recipe in
+`scripts/kmodcov_guests/` (its header is the one home of how), inside the
+`otto-kmodcov-kernel:2.6.32` image with gcc 4.7.3. Each guest is released
+as four files: `<id>.bzImage`, `<id>-buildtree.tar.xz` (the trimmed tree a
+module builds against), `<id>-config` and `<id>-source.tar.xz` (the record:
+patches, fragments, final configuration, recipe entry and build image ID).
+Each word size adds `initramfs-<bits>.cpio.gz` (BusyBox, dropbear, a serial
+getty) and `userland-source-<bits>.tar.xz`, its record. Tests fetch them
+through `tests/_fixtures/kmodcov_guests.py` into
+`~/.cache/otto/kmodcov-guests/`, from the release named in
+`tests/_fixtures/kmodcov_guest_pins.json` only, and refuse any file whose
+sha256 is not the pinned one.
+
+### The guest-tree build columns
+
+Five build columns of `make kmodcov` compile the library and the demo
+against these published build trees, one per guest: `2.6.16-x86_64`
+(`kg2616-64`), `2.6.16-i386` (`kg2616-32`), `2.6.25-x86_64` (`kg2625-64`),
+`2.6.25-i386` (`kg2625-32`) and `2.6.32-guest` (`kg2632-64`). Each builds
+with gcc 4.7 in the `otto-kmodcov-kernel:2.6.32` image; the i386 columns
+pass `-m32` in `CC`. The modules are compiled only, never loaded. How a
+consumer links against the library on these kernels, which differs before
+2.6.26, is under
+[Kernel versions](../cli/cov/instrumenting/kmodcov-reference.md#kernel-versions).
+
+`scripts/provision_kmodcov_kernels.sh <id>...` (its header is the one home
+of how) fetches each `<guest>-buildtree.tar.xz` through
+`tests/_fixtures/kmodcov_guests.py`, checks it against its pin and unpacks it
+under `${OTTO_KMODCOV_KERNELS_DIR}/<id>/`. Provisioning any of these ids
+also writes and keeps:
+
+- `${OTTO_KMODCOV_KERNELS_DIR}/gcov-4.7-wrapper`: gcov 4.7 run in the
+  2.6.32 image, with the working directory mounted at its own path;
+- `${OTTO_KMODCOV_KERNELS_DIR}/clang-21/`: the pinned clang 21.1.8 for
+  arm64, from the inputs release; the tests run its compiler,
+  `clang-21/usr/lib/llvm-21/bin/clang`.
+
+The image, the wrapper and clang are tooling and stay between runs. The
+unpacked trees are a cache:
+`scripts/provision_kmodcov_kernels.sh --clear-trees <id>...` removes them
+(the stamp first), and the next provisioning fetches them again from the
+cache or the release.
+
+### The two releases
+
+- `ci-assets-kmodcov-inputs-<n>` holds every input the build reads, byte
+  for byte, so a rebuild never depends on an upstream that has moved:
+  the three kernel snapshots from git.kernel.org, the BusyBox binaries and
+  sources, the BusyBox 1.35.0 configuration, the dropbear 2012.55 source,
+  the Alpine 3.5 packages dropbear is compiled with and the two Alpine 3.5
+  images they are installed into (`docker save` of the pinned digests), the
+  nine gcc 4.7 debs `scripts/provision_kmodcov_kernels.sh` pins, and the
+  clang and LLVM 21.1.8 debs for arm64 and amd64 with the apt.llvm.org
+  `Packages` index that pins them. `MANIFEST.tsv` gives each file's
+  upstream URL and where its pin lives. The sha256 of every file in the
+  release is committed under `inputs` in
+  `tests/_fixtures/kmodcov_guest_pins.json`, and a rebuild checks each
+  downloaded file against that committed list, failing on a missing, extra
+  or different file; the release's own `SHA256SUMS` is a convenience, not
+  the check. The deb names have `~` and `+` replaced by `_`, because GitHub
+  renames such names on upload; the rebuild matches files by sha256, so a
+  renamed asset still finds its pin. The two image tarballs are pinned by
+  their own bytes: `docker save` does not write the same bytes twice, so
+  saving the images again gives new files that need a new inputs release.
+- The inputs release does not hold everything a rebuild reads. Provisioning
+  the `otto-kmodcov-kernel:2.6.32` build image pulls the Ubuntu 12.04 base
+  image by digest from Docker Hub and installs packages from
+  old-releases.ubuntu.com. A rebuild by the workflow therefore depends on
+  those two upstreams; a rebuild on the dev VM depends on the image already
+  provisioned there.
+- `ci-assets-kmodcov-guests-<n>` holds the guest files above and their
+  `SHA256SUMS`. The pin file names it, and the inputs release it was
+  built from.
+
+**The pinned clang** is 21.1.8,
+`1:21.1.8~++20251221032922+2078da43e25a-1~exp1~20251221153059.70` from
+apt.llvm.org's `llvm-toolchain-noble-21` suite: `clang-21`, `lld-21`,
+`llvm-21` and the six packages they depend on in that suite.
+
+**A release is not deleted or edited by hand.** Not a file replaced, not a
+file added. A changed guest or input goes into the next number, and the pin
+file moves to it in a reviewed commit, so every commit keeps naming bytes
+that still exist.
+
+### Rebuilding and republishing
+
+The primary path builds the images on the dev VM with the script, uploads
+them by hand as a draft release, and leaves publishing to the owner:
+
+```bash
+uv run python -m scripts.build_kmodcov_guest_images build \
+    kg2616-64 kg2616-32 kg2625-64 kg2625-32 kg2632-64 --out OUT
+uv run python -m scripts.build_kmodcov_guest_images smoke kg2616-64 --out OUT   # each id
+uv run python -m scripts.build_kmodcov_guest_images sizes --out OUT
+```
+
+The builds are reproducible: building kg2616-64, kg2625-32, kg2632-64 and
+both initramfs twice gave identical bytes.
+
+Upload each release as a draft with the next unused number `<n>`
+(`CHECKOUT` is the otto checkout). An
+existing tag is never reused, draft or published:
+
+```bash
+# the inputs, from the directory they were gathered into
+cd INPUTS
+gh release create ci-assets-kmodcov-inputs-<n> -R ludachrish3/otto-sh --draft \
+    --title ci-assets-kmodcov-inputs-<n> --notes "kmodcov guest inputs" ./*
+# the guests, from the build's output directory
+cd OUT
+names=$(jq -r '.assets | keys[]' CHECKOUT/tests/_fixtures/kmodcov_guest_pins.json)
+sha256sum $names > SHA256SUMS
+gh release create ci-assets-kmodcov-guests-<n> -R ludachrish3/otto-sh --draft \
+    --title ci-assets-kmodcov-guests-<n> --notes "kmodcov guest images" $names SHA256SUMS
+```
+
+The owner then publishes each draft. Afterwards, download the published
+assets and check them against the pin file (re-pinning first if `<n>` is
+new):
+
+```bash
+gh release download ci-assets-kmodcov-guests-<n> -R ludachrish3/otto-sh --dir CHECK
+jq -r '.assets | to_entries[] | "\(.value)  \(.key)"' \
+    CHECKOUT/tests/_fixtures/kmodcov_guest_pins.json | (cd CHECK && sha256sum -c --strict)
+```
+
+`build_kmodcov_guest_images.py` reads inputs from `--mirror` directories
+first. Its published mirror URL (`MIRROR_BASE_URL`) stays unset until the
+inputs release exists, so until then a build without `--mirror` downloads
+each input from its upstream URL and checks it against the recipe's pin.
+
+`.github/workflows/kmodcov-guest-images.yml` is the rebuild path. Run by
+hand with a new `release_number` and an `inputs_release_number` that must
+equal the inputs release the pin file names, it fetches that release and
+checks every file against the committed pins, builds every guest on an
+`ubuntu-24.04` runner, smoke-boots each, and uploads the outputs as a
+**draft** `ci-assets-kmodcov-guests-<n>`; it refuses a number that already
+exists and never publishes. The workflow has not yet run on a hosted
+runner, so the first run may need fixes. To republish:
+
+1. Run the workflow, or the commands above, for the next number.
+2. The owner publishes the draft.
+3. Download the published assets, write their sha256 into
+   `tests/_fixtures/kmodcov_guest_pins.json` with the new `release`, and
+   commit that.
+
+### Every change to stock source
+
+The guests run stock kernel.org stable sources with these patches
+(`scripts/kmodcov_guests/patches/`), and nothing else:
+
+- `linux-2.6.16.62-gcc47.patch` (both 2.6.16 guests):
+  `include/linux/compiler.h` stops refusing gcc 4.3 and later, and
+  `kernel/mutex.c` builds under gcc 4.7.
+- `linux-2.6.16.62-i386-gcc47.patch` (`kg2616-32`): the i386 `vsyscall` DSO is
+  linked with `-m32` instead of the `-m elf_i386` gcc 4.7 rejects.
+- `linux-2.6.25.20-gcc47.patch` (both 2.6.25 guests): the vDSO is linked
+  with `-m64`, `arch/x86/lib/copy_user_64.S` closes its function under its
+  real name (the build's assembler rejects the misspelled `END`), and
+  `kernel/mutex.c` builds under gcc 4.7.
+
+No patch touches a module loader (`kernel/module*.c`, `arch/*/kernel/module*.c`):
+the guests stand for kernels users run unchanged, so a module otto builds
+must load on them as shipped. A unit test refuses a recipe whose patches
+change one. A clang-built module meets a stock loader through the
+relocation rewrite on the kmodcov reference page's
+[Building without kbuild](../cli/cov/instrumenting/kmodcov-reference.md#building-without-kbuild)
+section, not through the kernel.
+
 ## The fixture's demo module
 
 `make kmodcov` proves the library with `tests/project5/kmod/demo/`, a small

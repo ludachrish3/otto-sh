@@ -27,7 +27,13 @@ THE FIVE RULES, each structural:
    ``measured-broken`` with the reason in the report and in its
    ``failure_summary`` — a contract whose instrument did not demonstrate it
    could fail is not evidence. The build columns have no control and their
-   cells say so (``control: null``).
+   cells say so (``control: null``), and so do the guest columns'.
+   A guest column whose cells stand on an attribution note (the 2.6.16
+   guests: ``FINDINGS-5``) gets ``measured-ok`` only when its profile
+   carries that note; a pass without it moves nothing (the cell stays
+   exactly as it was: the module did not break, and the pass is no claim),
+   and the refusal is reported and the run exits 1, as for a control that
+   did not pass.
 4. A cell the run did not draw is copied across unchanged; the collator
    never downgrades what it did not measure.
 5. Nothing here runs a version-control command; the release stage's
@@ -52,6 +58,7 @@ from tests._fixtures.kmodcov_matrix import (
     MATRIX_PATH,
     MEASURED_BROKEN,
     MEASURED_OK,
+    required_attribution,
     surface_for,
     validation_errors,
 )
@@ -92,7 +99,7 @@ class Collation:
 
     @property
     def ok(self) -> bool:
-        """Whether every bed cell this run drew got a control-backed verdict."""
+        """Whether every cell this run drew got a backed verdict (control, attribution)."""
         return not self.refused_reasons
 
 
@@ -109,7 +116,7 @@ def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Disc
         ),
         (
             "row and column do not meet -- this contract is not measured in that venue "
-            "(the grid holds bed rows by bed columns, build rows by the build columns)"
+            "(the grid holds each venue's rows by that venue's columns: bed, build, guest)"
         ),
         (
             "not evidence about the contract -- a skip, an xfail or an unexpected pass "
@@ -154,8 +161,12 @@ def _controls(kept: "list[dict]") -> "dict[tuple[str, str], dict]":
     }
 
 
-def _cell(record: dict, control: "dict | None") -> "tuple[dict, str | None]":
-    """Build the cell *record* earns, and the rule-3 reason when the control did not back it."""
+def _cell(record: dict, control: "dict | None", profile: dict) -> "tuple[dict | None, str | None]":
+    """Build the cell *record* earns, and the rule-3 reason when nothing backed it.
+
+    A cell of None is a refused pass: the attribution note is missing, so the
+    record moves nothing and the cell stays exactly as it was.
+    """
     cell = {
         "status": MEASURED_OK if record["outcome"] == PASSED else MEASURED_BROKEN,
         "nodeid": record["nodeid"],
@@ -175,6 +186,13 @@ def _cell(record: dict, control: "dict | None") -> "tuple[dict, str | None]":
         )
         why = f"{CONTROL_SURFACE.contract}: {how}"
         cell["status"] = MEASURED_BROKEN
+    note = required_attribution(record["profile"])
+    if note is not None and record["outcome"] == PASSED and profile.get("attribution") != note:
+        # The module did not break, so the cell is not broken; nor is the pass a claim.
+        return None, (
+            f"{record['profile']}: no attribution note {note} on the column -- its cells "
+            "are not claimed until that note clears them"
+        )
     if cell["status"] == MEASURED_BROKEN:
         own = record.get("failure_summary") or record["outcome"]
         cell["failure_summary"] = (
@@ -188,13 +206,16 @@ def collate(matrix: dict, records: "list[dict]") -> Collation:
     kept, discarded = _bucket(records, matrix)
     result = Collation(matrix=copy.deepcopy(matrix), discarded=discarded, kept=len(kept))
     controls = _controls(kept)
+    columns = {p["id"]: p for p in matrix["profiles"]}
     for record in sorted(kept, key=lambda r: (r["nodeid"], r["profile"])):
         surface = surface_for(record["nodeid"])  # kept by _bucket, so never None here
         where = (surface.id, record["profile"])
         control = controls.get((record["profile"], record["run_id"]))
-        cell, why = _cell(record, control)
+        cell, why = _cell(record, control, columns[record["profile"]])
         if why is not None:
             result.refused_reasons.append(f"{where[0]} x {where[1]}: {why}")
+        if cell is None:
+            continue
         before = matrix["cells"][where[0]][where[1]]
         if cell == before:
             result.unchanged_with_records.append(where)
@@ -234,8 +255,8 @@ def report(result: Collation, *, records_dir: Path, writing: bool) -> "list[str]
     lines.append(f"{untouched} cell(s) had NO record and were left untouched (never downgraded)")
     if result.refused_reasons:
         lines.append(
-            f"CONTROL DID NOT BACK {len(result.refused_reasons)} cell(s) "
-            "-- written measured-broken:"
+            f"CONTROL OR ATTRIBUTION DID NOT BACK {len(result.refused_reasons)} cell(s) "
+            "-- written measured-broken (control) or left as they were (attribution):"
         )
         lines.extend(f"  {why}" for why in result.refused_reasons)
     if writing:

@@ -147,6 +147,17 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
         "from KMODCOV_KERNELS_DIR. Stripped, the default "
         "/home/vagrant/build/kmodcov-kernels is used"
     ),
+    "OTTO_KMODCOV_GUESTS": (
+        "which old-kernel QEMU guests behind test1 the kmodcov guest tests boot, "
+        "comma-separated guest ids (tests/e2e/cov/_kmodcov_guests.py, read at "
+        "collection). Stripped, all five are booted, one at a time"
+    ),
+    "OTTO_KMODCOV_GUEST_CELLS": (
+        "which old-kernel guest cells the kmodcov conformance suite measures, "
+        "comma-separated <guest>/<gcc47|clang21> (tests/e2e/cov/_kmodcov_cells.py, "
+        "read at collection); set by `make kmodcov` from KMODCOV_GUEST_CELLS. "
+        "Stripped, the five gcc cells, one guest at a time"
+    ),
     "OTTO_INIT_TIMEOUT": (
         "the PRODUCT readiness default of every host family, embedded included "
         "(src/otto/host/session.py, resolve_init_timeout), spared so a "

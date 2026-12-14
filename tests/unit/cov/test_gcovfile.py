@@ -300,10 +300,10 @@ def test_real_clang_gcno_names(tmp_path):
     ("version", "body"),
     [
         (b"*37A", struct.pack("<III", 1, 0, 0)),  # has_unexecuted_blocks, end tag
-        (b"*704", struct.pack("<II", 0, 0)),
+        (b"*904", struct.pack("<II", 0, 0)),
         (b"*204", struct.pack("<II", 0, 0)),
     ],
-    ids=["gcc7", "llvm47", "llvm42"],
+    ids=["gcc7", "gcc49", "llvm42"],
 )
 def test_unsupported_version_is_none(tmp_path, version, body):
     # Each body walks cleanly in its own dialect: only the version gate rejects it.

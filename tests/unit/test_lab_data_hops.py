@@ -45,6 +45,9 @@ _BUSYBOX_GUESTS = ("bb1161", "bb1211", "bb1281", "bb1310", "bb1350")
 _BUSYBOX_HOP = "test1"
 _CHAOS_GUESTS = ("ubu2404",)
 _CHAOS_HOP = "test4"
+_KMODCOV_TECHS = ("tech1",)
+_KMODCOV_GUESTS = ("kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64")
+_KMODCOV_HOP = "test1"
 
 
 def _is_unix_family(host: dict) -> bool:
@@ -68,9 +71,14 @@ def _is_chaos_guest(host: dict) -> bool:
     return "chaos" in host.get("labs", []) and "hop" in host
 
 
+def _is_kmodcov_guest(host: dict) -> bool:
+    """An old-kernel kmodcov guest: a QEMU guest reachable only through test1."""
+    return "kmodcov" in host.get("labs", []) and "hop" in host
+
+
 def _is_bed_guest(host: dict) -> bool:
-    """The carve-out: a Unix host that may carry a hop (BusyBox or chaos guest)."""
-    return _is_busybox_guest(host) or "chaos" in host.get("labs", [])
+    """The carve-out: a Unix host that may carry a hop (BusyBox, chaos or kmodcov guest)."""
+    return _is_busybox_guest(host) or "chaos" in host.get("labs", []) or _is_kmodcov_guest(host)
 
 
 @pytest.mark.parametrize("tech", _TECHS)
@@ -81,10 +89,11 @@ def test_no_unix_host_defines_a_hop(tech: str) -> None:
     ]
     assert not offenders, (
         f"{tech}: Unix VMs must be directly reachable (no hop) — "
-        f"hop functionality is covered by test_hop_integration.py, and the one "
-        f"legitimate Unix exceptions (the BusyBox bed guests and the chaos guest) "
-        f"are pinned by test_busybox_bed_guests_hop_through_test1 and "
-        f"test_the_chaos_guest_hops_through_test4. Offenders: {offenders}"
+        f"hop functionality is covered by test_hop_integration.py, and the "
+        f"legitimate Unix exceptions (the BusyBox bed guests, the chaos guest and the "
+        f"kmodcov guests) are pinned by test_busybox_bed_guests_hop_through_test1, "
+        f"test_the_chaos_guest_hops_through_test4 and "
+        f"test_the_kmodcov_guests_hop_through_test1. Offenders: {offenders}"
     )
 
 
@@ -110,6 +119,16 @@ def test_the_chaos_guest_hops_through_test4(tech: str) -> None:
     expected = _CHAOS_GUESTS if tech in _CHAOS_TECHS else ()
     assert tuple(h["element"] for h in guests) == expected
     assert {h["hop"] for h in guests} == ({_CHAOS_HOP} if expected else set())
+
+
+@pytest.mark.parametrize("tech", _TECHS)
+def test_the_kmodcov_guests_hop_through_test1(tech: str) -> None:
+    """The third carve-out: exactly the five kmodcov guests hop, through test1."""
+    hosts = flat_hosts(tech, with_labs=True)
+    guests = [h for h in hosts if _is_kmodcov_guest(h)]
+    expected = _KMODCOV_GUESTS if tech in _KMODCOV_TECHS else ()
+    assert tuple(h["element"] for h in guests) == expected
+    assert {h["hop"] for h in guests} == ({_KMODCOV_HOP} if expected else set())
 
 
 @pytest.mark.parametrize("tech", _TECHS)

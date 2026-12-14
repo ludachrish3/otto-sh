@@ -23,6 +23,7 @@ from tests.e2e.cov._project5_build import (
     SHT_PROGBITS,
     KernelColumn,
     assert_bracketed,
+    column_compiler_version,
     column_env,
     column_prerequisite_error,
     compiler_version_from_banner,
@@ -30,6 +31,7 @@ from tests.e2e.cov._project5_build import (
     elf_sections,
     kernel_column,
     kernel_columns,
+    kernel_release,
     set_section_type,
     snapshot_tree,
     tree_mount,
@@ -143,8 +145,16 @@ def test_isa_tables_cover_every_column():
     for c in kernel_columns(KERNELS, CROSS):
         assert c.isa in ISA_MACHINE
         assert c.isa in ISA_OBJCOPY
-    assert ISA_MACHINE == {"x86_64": "Advanced Micro Devices X86-64", "arm64": "AArch64"}
-    assert ISA_OBJCOPY == {"x86_64": "x86_64-linux-gnu-objcopy", "arm64": "objcopy"}
+    assert ISA_MACHINE == {
+        "x86_64": "Advanced Micro Devices X86-64",
+        "i386": "Intel 80386",
+        "arm64": "AArch64",
+    }
+    assert ISA_OBJCOPY == {
+        "x86_64": "x86_64-linux-gnu-objcopy",
+        "i386": "x86_64-linux-gnu-objcopy",
+        "arm64": "objcopy",
+    }
 
 
 def _ok(column, **overrides):
@@ -447,3 +457,152 @@ def test_constructor_section_refuses_none_or_two(tmp_path: Path):
     obj.write_bytes(_elf64({".init_array": SHT_INIT_ARRAY, ".init_array.00100": SHT_INIT_ARRAY}))
     with pytest.raises(AssertionError, match="two"):
         constructor_section(obj)
+
+
+GUEST_TREES = {
+    "2.6.16-x86_64": ("kg2616-64", "x86_64"),
+    "2.6.16-i386": ("kg2616-32", "i386"),
+    "2.6.25-x86_64": ("kg2625-64", "x86_64"),
+    "2.6.25-i386": ("kg2625-32", "i386"),
+    "2.6.32-guest": ("kg2632-64", "x86_64"),
+}
+
+
+@pytest.mark.parametrize("kernel_id", list(GUEST_TREES))
+def test_the_guest_tree_columns_build_the_fetched_tree_with_gcc_4_7_in_the_2_6_32_image(
+    kernel_id,
+):
+    gid, isa = GUEST_TREES[kernel_id]
+    c = _column(kernel_id)
+    assert c.tree == KERNELS / kernel_id / f"{gid}-buildtree"
+    assert c.stamp == KERNELS / kernel_id / f".prepared-{gid}-buildtree"
+    assert (c.image, c.platform) == ("otto-kmodcov-kernel:2.6.32", "linux/amd64")
+    assert (c.isa, c.arch) == (isa, isa)
+    assert c.kmakeflags == "HOSTCC=gcc-4.7"
+    # The published trees carry the kernel build's own Module.symvers: modpost strict.
+    assert c.modpost_may_warn is False
+    assert c.provision == f"scripts/provision_kmodcov_kernels.sh {kernel_id}"
+
+
+def test_i386_columns_pass_m32_in_cc():
+    for kernel_id, (_gid, isa) in GUEST_TREES.items():
+        c = _column(kernel_id)
+        assert c.cc == ("gcc-4.7 -m32" if isa == "i386" else "gcc-4.7"), kernel_id
+        env = column_env(c)
+        assert env["CC"] == c.cc
+        assert env["ARCH"] == isa
+        assert env["KMAKEFLAGS"] == "HOSTCC=gcc-4.7"
+
+
+def test_the_guest_ids_sit_in_the_kernel_set_oldest_first():
+    assert KERNEL_IDS == [
+        CROSS_KERNEL,
+        "2.6.16-x86_64",
+        "2.6.16-i386",
+        "2.6.25-x86_64",
+        "2.6.25-i386",
+        "2.6.32",
+        "2.6.32-guest",
+        "3.13",
+        "4.4",
+        "5.4",
+        "5.15",
+        "6.17",
+    ]
+
+
+def test_an_i386_column_needs_the_cross_objcopy_for_the_ctors_row():
+    error = _ok(_column("2.6.16-i386"), objcopy_present=False)
+    assert error is not None
+    assert "x86_64-linux-gnu-objcopy" in error
+
+
+def test_a_2_6_16_tree_names_its_release_in_dot_kernelrelease(tmp_path: Path):
+    """2.6.16 predates include/config/kernel.release; its kbuild writes .kernelrelease."""
+    tree = _make_tree(tmp_path, "t", release=False)
+    (tree / ".kernelrelease").write_text("2.6.16.62-otto\n")
+    stamp = tmp_path / ".prepared-t"
+    stamp.write_text("x\n")
+    assert tree_prepared(_fake_column(tree, stamp))
+    assert kernel_release(tree) == "2.6.16.62-otto"
+    newer = _make_tree(tmp_path, "n")
+    assert kernel_release(newer) == "5.4.0-218-generic"
+    with pytest.raises(AssertionError, match="no kernel release"):
+        kernel_release(tmp_path / "empty")
+
+
+def test_the_compiler_version_asks_a_cc_with_flags_word_by_word(monkeypatch):
+    import tests.e2e.cov._project5_build as build
+
+    seen = []
+
+    def fake_run(column, argv, **kwargs):
+        seen.append(argv)
+
+        class Done:
+            stdout = "gcc-4.7 (Ubuntu/Linaro 4.7.3-2ubuntu1~12.04) 4.7.3\n"
+
+        return Done()
+
+    monkeypatch.setattr(build, "run_in_column", fake_run)
+    assert column_compiler_version(_column("2.6.25-i386")) == "4.7.3"
+    assert seen == [["gcc-4.7", "-m32", "--version"]]
+
+
+def _elf32(sections: dict[str, int]) -> bytes:
+    """A minimal relocatable ELF32 (i386) with the named sections and a .shstrtab."""
+    names = b"\0" + b"".join(n.encode() + b"\0" for n in sections) + b".shstrtab\0"
+    shstr_off = 52
+    shoff = shstr_off + len(names)
+    shoff += (-shoff) % 4
+    count = len(sections) + 2
+    ident = b"\x7fELF" + bytes([1, 1, 1, 0]) + b"\0" * 8
+    ehdr = ident + struct.pack(
+        "<HHIIIIIHHHHHH", 1, 3, 1, 0, 0, shoff, 0, 52, 0, 0, 40, count, count - 1
+    )
+    body = bytearray(ehdr.ljust(shoff, b"\0"))
+    body[shstr_off : shstr_off + len(names)] = names
+    headers = [struct.pack("<IIIIIIIIII", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)]
+    name_off = 1
+    for name, sh_type in sections.items():
+        headers.append(struct.pack("<IIIIIIIIII", name_off, sh_type, 3, 0, 0, 0, 0, 0, 4, 0))
+        name_off += len(name) + 1
+    headers.append(struct.pack("<IIIIIIIIII", name_off, 3, 0, 0, shstr_off, len(names), 0, 0, 1, 0))
+    return bytes(body) + b"".join(headers)
+
+
+def test_the_elf_helpers_read_and_rewrite_an_elf32_object(tmp_path: Path):
+    obj = tmp_path / "a.o"
+    obj.write_bytes(
+        _elf32({".text": SHT_PROGBITS, CTORS_SECTION: SHT_INIT_ARRAY, ".rel" + CTORS_SECTION: 9})
+    )
+    assert [(s.name, s.sh_type) for s in elf_sections(obj)] == [
+        ("", 0),
+        (".text", SHT_PROGBITS),
+        (CTORS_SECTION, SHT_INIT_ARRAY),
+        (".rel" + CTORS_SECTION, 9),
+        (".shstrtab", 3),
+    ]
+    set_section_type(obj, CTORS_SECTION, SHT_PROGBITS)
+    assert {s.name: s.sh_type for s in elf_sections(obj)}[CTORS_SECTION] == SHT_PROGBITS
+
+
+def _kernel_version(kernel_id: str) -> tuple[int, ...]:
+    """The kernel version a column id names; the cross column is the 6.8 tree."""
+    if kernel_id == CROSS_KERNEL:
+        return (6, 8)
+    return tuple(int(part) for part in kernel_id.split("-", maxsplit=1)[0].split("."))
+
+
+def test_external_symbols_follows_the_kernels_kbuild():
+    """KBUILD_EXTRA_SYMBOLS arrived in 2.6.26; 2.6.25 reads a copied Module.symvers; 2.6.16
+    reads only the kernel's own."""
+    for c in kernel_columns(KERNELS, CROSS):
+        version = _kernel_version(c.id)
+        if version >= (2, 6, 26):
+            expected = "extra"
+        elif version >= (2, 6, 18):
+            expected = "copy"
+        else:
+            expected = "none"
+        assert c.external_symbols == expected, (c.id, version)

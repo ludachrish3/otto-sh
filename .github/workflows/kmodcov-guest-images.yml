@@ -1,0 +1,141 @@
+# Rebuild the old-kernel QEMU guests otto_kmodcov is proven on, from the published inputs,
+# and upload them as a DRAFT release for the owner to publish. Run by hand only.
+#
+# Every input comes from the inputs release ci-assets-kmodcov-inputs-<n> and is checked against
+# the per-file sha256 committed in tests/_fixtures/kmodcov_guest_pins.json ("inputs"), never
+# against anything the release itself serves. The build is scripts/build_kmodcov_guest_images.py
+# (the same script the dev VM runs); each guest is smoke-booted before anything is uploaded. A
+# published guests release is never edited or deleted: this workflow refuses a release number
+# that already exists (draft or published), and a rebuild always takes the next number, after
+# which the pin file is re-pinned in a reviewed commit. See docs/developing/kmodcov-provisioning.md.
+name: kmodcov guest images
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_number:
+        description: "n in ci-assets-kmodcov-guests-<n>: a number no release has used yet"
+        required: true
+      inputs_release_number:
+        description: "n in ci-assets-kmodcov-inputs-<n>: must be the inputs release the pin file names"
+        required: true
+        default: "1"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kmodcov-guest-images
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # Dispatch inputs reach the scripts only through the environment, and are validated
+      # in the first step before any use.
+      RELEASE_NUMBER: ${{ inputs.release_number }}
+      INPUTS_RELEASE_NUMBER: ${{ inputs.inputs_release_number }}
+      PINS: tests/_fixtures/kmodcov_guest_pins.json
+      OTTO_KMODCOV_KERNELS_DIR: ${{ github.workspace }}/../kmodcov-kernels
+      # The runner is amd64: the 2.6.32 build image runs natively, no qemu-user needed.
+      OTTO_KMODCOV_BINFMT_CHECK: /dev/null
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Validate the dispatch inputs
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_NUMBER" =~ ^[1-9][0-9]*$ ]] \
+            || { echo "release_number must be a positive integer" >&2; exit 1; }
+          [[ "$INPUTS_RELEASE_NUMBER" =~ ^[1-9][0-9]*$ ]] \
+            || { echo "inputs_release_number must be a positive integer" >&2; exit 1; }
+          pinned=$(jq -r .inputs_release "$PINS")
+          [ "ci-assets-kmodcov-inputs-$INPUTS_RELEASE_NUMBER" = "$pinned" ] \
+            || { echo "the pin file names $pinned; re-pin its inputs in a commit before building from another" >&2; exit 1; }
+          echo "RELEASE=ci-assets-kmodcov-guests-$RELEASE_NUMBER" >> "$GITHUB_ENV"
+          echo "INPUTS_RELEASE=$pinned" >> "$GITHUB_ENV"
+
+      - name: Refuse a release number already used
+        run: |
+          set -euo pipefail
+          # Every release, drafts included; an API failure fails the step, never reads as "absent".
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/releases.txt"
+          if grep -qxF "$RELEASE" "$RUNNER_TEMP/releases.txt"; then
+            echo "$RELEASE already exists; a release is never replaced: use the next number" >&2
+            exit 1
+          fi
+
+      - name: Fetch and verify the inputs against the committed pins
+        run: |
+          set -euo pipefail
+          gh release download "$INPUTS_RELEASE" --dir "$RUNNER_TEMP/assets"
+          # GitHub may rename an asset whose name has a character such as '+', so each served
+          # file is matched to its pinned name by sha256. Missing, extra or unmatched: fail.
+          python3 scripts/verify_kmodcov_inputs.py "$PINS" "$RUNNER_TEMP/assets" "$RUNNER_TEMP/inputs"
+
+      - name: Install the host tools
+        run: |
+          set -euo pipefail
+          scripts/ci_apt_install.sh --no-install-recommends qemu-system-x86 xz-utils
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: true
+
+      - name: Load the pinned build images and the compiler debs
+        run: |
+          set -euo pipefail
+          in="$RUNNER_TEMP/inputs"
+          xz -dc "$in/alpine-3.5-x86_64.docker.tar.xz" | docker load
+          xz -dc "$in/alpine-3.5-i386.docker.tar.xz" | docker load
+          # The gcc 4.7 debs go where the provisioning script looks first, under their upstream names.
+          dl="$OTTO_KMODCOV_KERNELS_DIR/2.6.32/_downloads"
+          mkdir -p "$dl"
+          awk -F'\t' '$4 == "scripts/provision_kmodcov_kernels.sh" {print $1 "\t" $3}' "$in/MANIFEST.tsv" \
+            | while IFS=$'\t' read -r name url; do cp "$in/$name" "$dl/${url##*/}"; done
+          cp "$in/linux-2.6.32.71.tar.xz" "$dl/"
+          scripts/provision_kmodcov_kernels.sh 2.6.32
+
+      - name: Build every guest
+        run: |
+          set -euo pipefail
+          ids="kg2616-64 kg2616-32 kg2625-64 kg2625-32 kg2632-64"
+          opts=(--out "$RUNNER_TEMP/out" --mirror "$RUNNER_TEMP/inputs" --jobs "$(nproc)")
+          # One line per uv call: the workflow guards read each `uv run` line on its own.
+          uv run python -m scripts.build_kmodcov_guest_images build $ids "${opts[@]}"
+
+      - name: Smoke every guest
+        run: |
+          set -euo pipefail
+          for id in kg2616-64 kg2616-32 kg2625-64 kg2625-32 kg2632-64; do
+            uv run python -m scripts.build_kmodcov_guest_images smoke "$id" --out "$RUNNER_TEMP/out"
+          done
+
+      - name: Sizes
+        run: uv run python -m scripts.build_kmodcov_guest_images sizes --out "$RUNNER_TEMP/out"
+
+      - name: Upload as a draft release (the owner publishes it)
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          files=()
+          for id in kg2616-64 kg2616-32 kg2625-64 kg2625-32 kg2632-64; do
+            files+=("$out/$id.bzImage" "$out/$id-buildtree.tar.xz" "$out/$id-config" "$out/$id-source.tar.xz")
+          done
+          for word in 32 64; do
+            files+=("$out/initramfs-$word.cpio.gz" "$out/userland-source-$word.tar.xz")
+          done
+          (cd "$out" && sha256sum "${files[@]##*/}") | tee "$RUNNER_TEMP/SHA256SUMS"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/releases.txt"
+          if grep -qxF "$RELEASE" "$RUNNER_TEMP/releases.txt"; then
+            echo "$RELEASE appeared during the build" >&2
+            exit 1
+          fi
+          gh release create "$RELEASE" --draft --target "$GITHUB_SHA" --title "$RELEASE" \
+            --notes "kmodcov guest images built from $INPUTS_RELEASE at $GITHUB_SHA by scripts/build_kmodcov_guest_images.py. Never edited: a rebuild takes the next number." \
+            "${files[@]}" "$RUNNER_TEMP/SHA256SUMS"

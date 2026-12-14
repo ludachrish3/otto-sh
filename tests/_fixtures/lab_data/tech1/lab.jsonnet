@@ -53,8 +53,50 @@ local unixBed(shelf) = {
   },
 };
 
+// The old-kernel kmodcov guests behind test1 (docs/architecture/subsystems/kmodcov-guests.md):
+// one QEMU guest per kernel, each on its own /30 of 203.0.113.64/27 through TAP
+// kgeth-<n> on test1 (test1's side first). The TAPs are not declared as lab
+// links yet: links serve impairment, which these guests do not need yet. The Vagrantfile's kmodcov-guests
+// provisioner carries the same table, and
+// tests/unit/host/test_kmodcov_guest_lab_entries.py holds the two equal.
+local kmodcovGuests = [
+  { id: 'kg2616-64', hop_ip: '203.0.113.65', ip: '203.0.113.66', tap: 'kgeth-1', port: 2460 },
+  { id: 'kg2616-32', hop_ip: '203.0.113.69', ip: '203.0.113.70', tap: 'kgeth-2', port: 2461 },
+  { id: 'kg2625-64', hop_ip: '203.0.113.73', ip: '203.0.113.74', tap: 'kgeth-3', port: 2462 },
+  { id: 'kg2625-32', hop_ip: '203.0.113.77', ip: '203.0.113.78', tap: 'kgeth-4', port: 2463 },
+  { id: 'kg2632-64', hop_ip: '203.0.113.81', ip: '203.0.113.82', tap: 'kgeth-5', port: 2464 },
+];
+
+local kmodcovSubnet(g) =
+  local o = std.split(g.hop_ip, '.');
+  '%s.%s.%s.%d/30' % [o[0], o[1], o[2], std.parseInt(o[3]) - 1];
+
+// The guests are booted on demand, never by default; `kmodcov` is their own lab.
+local kmodcovElement(g) = {
+  name: g.id,
+  labs: ['kmodcov'],
+  hosts: [
+    {
+      ip: g.ip,
+      os_type: 'busybox',
+      board: 'qemu',
+      valid_terms: ['telnet', 'ssh', 'console'],
+      valid_transfers: ['shell', 'nc'],
+      console_options: { server: 'test1', port: g.port },
+      is_virtual: true,
+      hop: 'test1',
+      creds: [{ login: 'root', password: 'otto' }],
+      toolchain: { gcov: '/home/vagrant/build/kmodcov-kernels/gcov-4.7-wrapper' },
+      interfaces: {
+        eth0: { ip: g.ip, subnet: kmodcovSubnet(g) },
+      },
+    },
+  ],
+};
+
+
 local test1 = ubuntuVm(1, unixBed(3) + {
-  labs: ['unix', 'busybox'],
+  labs: ['unix', 'busybox', 'kmodcov'],
   resources: ['test1-chassis'],
   metadata: { role: 'hub' },
   host+: {
@@ -113,6 +155,10 @@ local test4 = ubuntuVm(4, {
     chaos: {
       resources: ['test4', 'ubu2404'],
       metadata: { description: 'reboot chaos: test4 and its QEMU Ubuntu guest' },
+    },
+    kmodcov: {
+      resources: ['test1'] + [g.id for g in kmodcovGuests],
+      metadata: { description: 'old-kernel kmodcov guests behind test1' },
     },
   },
   elements: [
@@ -490,7 +536,7 @@ local test4 = ubuntuVm(4, {
         },
       ],
     },
-  ],
+  ] + [kmodcovElement(g) for g in kmodcovGuests],
   links: [
     {
       endpoints: [

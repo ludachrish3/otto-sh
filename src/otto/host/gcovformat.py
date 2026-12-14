@@ -28,6 +28,9 @@ LLVM_COV_STAMPS = frozenset({"402*", "408*", "B11*"})
 """The gcov stamps ``llvm-cov`` reads: LLVM's ``402*``/``408*`` up to clang 20, and ``B11*``
 from clang 21. gcc 11.1.0 writes ``B11*`` too; a configured GNU gcov reads its data."""
 
+GCC_407_STAMP = "407*"
+"""The gcov stamp gcc 4.7 writes, the one digit-led gcc stamp a reader here supports."""
+
 PLACEHOLDER_CWDS = frozenset({"", "."})
 """The compile directories that record none (clang 21 writes ``"."``, and older clang forced
 to a gcc stamp writes ``""``)."""
@@ -74,6 +77,8 @@ class Layout:
 
 LLVM_402 = Layout("llvm 4.2", 12, False, False, False, 2, False, 1, False)
 LLVM_408 = Layout("llvm 4.8", 12, False, False, False, 3, False, 1, False)
+GCC_407 = LLVM_408
+"""gcc 4.7's ``407*`` layout: the record shape llvm's ``408*`` emulates, read from real files."""
 GCC_8 = Layout("gcc 8", 12, False, False, True, 3, True, 3, False)
 GCC_9 = Layout("gcc 9-11", 12, False, True, True, 3, True, 4, True)
 GCC_12 = Layout("gcc 12+", 16, True, True, True, 3, True, 4, True)
@@ -102,6 +107,8 @@ def layout_for(version: str) -> Layout | None:
     """Return the record layout of *version*, or ``None`` for one no reader here supports."""
     if version == "402*":
         return LLVM_402
+    if version == GCC_407_STAMP:
+        return GCC_407
     if version[:3] == "408":
         # llvm's ``408*`` emulates gcc 4.8, whose ``408`` plus a release
         # letter has the same record shape

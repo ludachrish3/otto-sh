@@ -17,7 +17,20 @@ from otto.coverage.store.model import CoverageStore, FileRecord
 from tests.e2e.cov._project5_build import DEMO_SRC, _hits, _line_of, _record
 
 DEMO = "otto_kmod_demo"
+DEMO2 = "otto_kmod_demo2"
+"""The second consumer: installed beside the demo on the same hosts and never driven by the
+suites, so its leaf and its one file carry only its load and unload."""
 HOSTS = {"test1", "test2"}
+
+DEMO2_TICK_LINE: int = 33
+"""``demo2_main.c``'s counted body line of ``demo2_tick()`` (``ticks++;``).
+
+It runs n times per ``tick <n>`` written to the module's ``cmd`` parameter."""
+
+DEMO_POLICY_SWITCH_LINE: int = 34
+"""``demo_policy.c``'s ``switch (q->policy) {``.
+
+The line :func:`assert_policy_switch_records_branches` checks."""
 
 
 def has_a_taken_and_an_untaken_branch(rec: FileRecord, lineno: int) -> bool:
@@ -54,9 +67,12 @@ def assert_only_the_demo_is_fetched_from_the_two_hosts(cov_dir: Path) -> None:
     # ``.otto-stage`` scratch tree must be gone once collection is done.
     assert {d.name for d in cov_dir.iterdir() if d.is_dir() and not d.name.startswith(".")} == HOSTS
     assert not (cov_dir / ".otto-stage").exists()
+    # The demo and the second consumer: host.install() installs both, the
+    # demo first, and each keeps its own leaf under the one library.
     for host in HOSTS:
-        assert sorted(p.name for p in (cov_dir / host).iterdir()) == [DEMO]
-        assert Capture.load(cov_dir / host / DEMO / "capture.json").product == DEMO
+        assert sorted(p.name for p in (cov_dir / host).iterdir()) == [DEMO, DEMO2]
+        for product in (DEMO, DEMO2):
+            assert Capture.load(cov_dir / host / product / "capture.json").product == product
 
 
 def assert_three_gcda_per_host(cov_dir: Path) -> None:
@@ -87,8 +103,9 @@ def assert_run_log_reports_the_library_loaded_on_demand(log_dir: Path) -> None:
 
 
 def assert_store_has_the_three_demo_files(store: CoverageStore) -> None:
+    # The second consumer, installed beside the demo, adds its one file.
     names = {Path(str(f.path)).name for f in store.files()}
-    assert names == {"demo_main.c", "demo_parse.c", "demo_policy.c"}
+    assert names == {"demo_main.c", "demo_parse.c", "demo_policy.c", "demo2_main.c"}
 
 
 def assert_policy_paths_have_the_expected_hits(store: CoverageStore) -> None:

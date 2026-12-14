@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build project5's kernel-module products: the library out of tree into
 # build/lib/ (git-ignored — third_party/otto_kmodcov/build.sh does that half),
-# then the demo IN PLACE under kmod/demo/ against it. The demo's sources are
+# then the demo and the second consumer IN PLACE under kmod/demo/ and
+# kmod/demo2/ against it. The demo's sources are
 # committed here rather than copied: otto's coverage capture anchors every
 # measured file to a committed git blob under the project root, so only the
 # library (never itself directly measured) needs an out-of-tree build.
@@ -38,21 +39,25 @@ export KDIR
 # The demo builds IN PLACE (unlike the library, which build.sh always starts
 # from a clean copy) so a previous run's objects for another compiler or
 # ARCH must be cleaned first, or they can survive into this one's link.
-# shellcheck disable=SC2086
-make -C "$HERE/demo" KDIR="$KDIR" KMODCOV="$REPO/build/lib" ${CC:+CC=$CC} ${KMAKEFLAGS:-} clean
-# shellcheck disable=SC2086
-make -C "$HERE/demo" KDIR="$KDIR" KMODCOV="$REPO/build/lib" ${CC:+CC=$CC} ${KMAKEFLAGS:-}
+# The second consumer, demo2, builds the same way beside it.
+for d in demo:otto_kmod_demo demo2:otto_kmod_demo2; do
+	dir="${d%%:*}" mod="${d#*:}"
+	# shellcheck disable=SC2086
+	make -C "$HERE/$dir" KDIR="$KDIR" KMODCOV="$REPO/build/lib" ${CC:+"CC=$CC"} ${KMAKEFLAGS:-} clean
+	# shellcheck disable=SC2086
+	make -C "$HERE/$dir" KDIR="$KDIR" KMODCOV="$REPO/build/lib" ${CC:+"CC=$CC"} ${KMAKEFLAGS:-}
 
-vermagic="$(modinfo -F vermagic "$HERE/demo/otto_kmod_demo.ko")"
-case "$vermagic" in
-    "$RELEASE "*) ;;
-    *)
-        echo "kmod/demo/otto_kmod_demo.ko: vermagic '$vermagic' is not for $RELEASE" >&2
-        exit 1
-        ;;
-esac
-ls "$HERE"/demo/*.gcno >/dev/null
-echo "built: $REPO/build/lib/otto_kmodcov.ko $HERE/demo/otto_kmod_demo.ko (for $RELEASE)"
+	vermagic="$(modinfo -F vermagic "$HERE/$dir/$mod.ko")"
+	case "$vermagic" in
+	    "$RELEASE "*) ;;
+	    *)
+		echo "kmod/$dir/$mod.ko: vermagic '$vermagic' is not for $RELEASE" >&2
+		exit 1
+		;;
+	esac
+	ls "$HERE/$dir"/*.gcno >/dev/null
+done
+echo "built: $REPO/build/lib/otto_kmodcov.ko $HERE/demo/otto_kmod_demo.ko $HERE/demo2/otto_kmod_demo2.ko (for $RELEASE)"
 
 # The single writer of the toolchain stamp the fixture's e2e helper
 # (tests/e2e/cov/_project5_build.py) reads to know which compiler built these

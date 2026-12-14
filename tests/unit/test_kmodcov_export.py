@@ -67,6 +67,14 @@ OVERRIDE_NAMES = (
     "KMODCOV_FILE_WRITE",
     "KMODCOV_FILE_READ",
     "KMODCOV_WITHIN_MODULE",
+    "KMODCOV_ATTR_TYPE",
+    "KMODCOV_ATTR",
+    "KMODCOV_INODE_UNLOCK",
+    "KMODCOV_HAVE_BOOL",
+    "KMODCOV_HAVE_KMEMDUP",
+    "KMODCOV_HAVE_KASPRINTF",
+    "KMODCOV_HAVE_KOBJ_ATTRIBUTE",
+    "KMODCOV_HAVE_LIST_IS_LAST",
 )
 
 
@@ -244,9 +252,8 @@ def test_every_untested_arm_says_so_beside_its_code():
 def test_the_consumer_fragment_applies_the_linker_script_and_build_sh_ships_it():
     assert "ldflags-y += -T $(KMODCOV)/kmodcov.lds" in (PACKAGE / "consumer.mk").read_text()
     lds = (PACKAGE / "kmodcov.lds").read_text()
-    assert (
-        ".init_array : { *(SORT(.init_array.*)) *(SORT(.ctors.*)) *(.ctors) *(.init_array) }" in lds
-    )
+    gather = ".init_array 0 : { *(SORT(.init_array.*)) *(SORT(.ctors.*)) *(.ctors) *(.init_array) }"
+    assert gather in lds
     build_sh_lines = (PACKAGE / "build.sh").read_text().splitlines()
     copy_line = next(line for line in build_sh_lines if line.startswith('cp "$SRC_DIR"/{'))
     for name in kmodcov.SHIPPED_FILES:

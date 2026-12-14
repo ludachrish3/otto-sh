@@ -58,6 +58,8 @@ from tests.project5.pylib.project5_containers import BIND_SRC
 
 BUILD = PROJECT5 / "build"
 DEMO_SRC = PROJECT5 / "kmod" / "demo"
+DEMO2_SRC = PROJECT5 / "kmod" / "demo2"
+"""The second consumer, ``otto_kmod_demo2``: built beside the demo against the same library."""
 KMODCOV = PROJECT5 / "third_party" / "otto_kmodcov"
 """The demo project's vendored copy, held ``current`` against ``otto.kmodcov`` by a guard — what a
 user's project holds."""
@@ -457,17 +459,24 @@ def init_array_symbols(ko: Path) -> list[str]:
     What the consumer's link put between the sentinels: the begin marker,
     one gcov constructor per instrumented unit, the end marker — the order
     ``kmodcov_register()`` walks. A relocation against a section symbol
-    (``.text.startup + 58``) is resolved through the symbol table.
+    (``.text.startup + 58``) is resolved through the symbol table. On i386
+    the relocations are REL, not RELA: the addend is not in the relocation
+    but in the four bytes it patches, read off the ``.init_array`` section.
     """
     out = _readelf(ko, "-rW")
-    block = re.search(r"Relocation section '\.rela\.init_array'.*?(?:\n\n|\Z)", out, re.DOTALL)
-    assert block, f"{ko} has no .rela.init_array section:\n{out[:2000]}"
+    block = re.search(r"Relocation section '\.(rela?)\.init_array'.*?(?:\n\n|\Z)", out, re.DOTALL)
+    assert block, f"{ko} has no .rela.init_array or .rel.init_array section:\n{out[:2000]}"
+    implicit = section_bytes(ko, ".init_array") if block.group(1) == "rel" else None
     rows = []
     for line in block.group(0).splitlines()[2:]:
         cols = line.split()
         if len(cols) >= 5 and re.fullmatch(r"[0-9a-f]+", cols[0]):
-            addend = int(cols[6], 16) if len(cols) >= 7 and cols[5] == "+" else 0
-            rows.append((int(cols[0], 16), cols[4], addend))
+            offset = int(cols[0], 16)
+            if implicit is not None:
+                addend = int.from_bytes(implicit[offset : offset + 4], "little")
+            else:
+                addend = int(cols[6], 16) if len(cols) >= 7 and cols[5] == "+" else 0
+            rows.append((offset, cols[4], addend))
     return [
         _symbol_at(ko, sym, addend) if sym.startswith(".") else sym
         for _, sym, addend in sorted(rows)
@@ -485,17 +494,52 @@ def init_array_symbols(ko: Path) -> list[str]:
 # the 6.8 source tree with the VM's cross gcc 13, 6.8's own generation.
 
 CROSS_KERNEL = "x86_64-cross"
-KERNEL_IDS = [CROSS_KERNEL, "2.6.32", "3.13", "4.4", "5.4", "5.15", "6.17"]
+GUEST_TREES = {
+    "2.6.16-x86_64": ("kg2616-64", "x86_64"),
+    "2.6.16-i386": ("kg2616-32", "i386"),
+    "2.6.25-x86_64": ("kg2625-64", "x86_64"),
+    "2.6.25-i386": ("kg2625-32", "i386"),
+    "2.6.32-guest": ("kg2632-64", "x86_64"),
+}
+"""The columns built against an old-kernel guest's published build tree: id -> (guest, ISA).
+
+Each tree is ``<guest>-buildtree.tar.xz`` of the release pinned in
+``tests/_fixtures/kmodcov_guest_pins.json``, fetched and unpacked by the
+provisioning script; each builds with gcc 4.7 in the 2.6.32 column's image,
+the compiler the guest kernels themselves were built with."""
+KERNEL_IDS = [
+    CROSS_KERNEL,
+    "2.6.16-x86_64",
+    "2.6.16-i386",
+    "2.6.25-x86_64",
+    "2.6.25-i386",
+    "2.6.32",
+    "2.6.32-guest",
+    "3.13",
+    "4.4",
+    "5.4",
+    "5.15",
+    "6.17",
+]
 PROVISION = "scripts/provision_kmodcov_kernels.sh"
 DEFAULT_KERNELS_DIR = Path("/home/vagrant/build/kmodcov-kernels")
 """``scripts/provision_kmodcov_kernels.sh``'s own default for ``OTTO_KMODCOV_KERNELS_DIR`` (and the
 Makefile's ``KMODCOV_KERNELS_DIR ?=``). A column's printed ``provision`` remedy is prefixed with
 ``OTTO_KMODCOV_KERNELS_DIR=<dir>`` only when its *kernels_dir* differs from this, so the remedy
 still works when `make kmodcov` was pointed somewhere else."""
-ISA_MACHINE = {"x86_64": "Advanced Micro Devices X86-64", "arm64": "AArch64"}
+ISA_MACHINE = {
+    "x86_64": "Advanced Micro Devices X86-64",
+    "i386": "Intel 80386",
+    "arm64": "AArch64",
+}
 """What ``readelf -h`` prints as Machine, per ISA."""
-ISA_OBJCOPY = {"x86_64": "x86_64-linux-gnu-objcopy", "arm64": "objcopy"}
-"""The objcopy that reads each ISA's objects on the dev VM (the native one reads arm64 only)."""
+ISA_OBJCOPY = {
+    "x86_64": "x86_64-linux-gnu-objcopy",
+    "i386": "x86_64-linux-gnu-objcopy",
+    "arm64": "objcopy",
+}
+"""The objcopy that reads each ISA's objects on the dev VM (the native one reads arm64 only;
+the x86_64 one reads elf32-i386 too)."""
 CTORS_SECTION = ".ctors.65435"
 """The section Ubuntu's x86_64-linux-gnu-gcc-9 emits its gcov constructor into
 (measured 2026-09-28)."""
@@ -543,6 +587,13 @@ class KernelColumn:
     """True for a modules_prepare tree, which has no Module.symvers."""
     provision: str
     """The command that provisions the column, named when it is absent."""
+    arch: str | None = None
+    """kbuild's ARCH, passed in the environment; None leaves it to :attr:`env` or kbuild."""
+    external_symbols: str = "extra"
+    """How this tree's kbuild learns another external module's exports: ``extra``
+    (``KBUILD_EXTRA_SYMBOLS``, 2.6.26 on), ``copy`` (only that module's
+    ``Module.symvers`` copied into the consumer's directory, 2.6.18 to 2.6.25) or
+    ``none`` (2.6.16: modpost reads the kernel's ``Module.symvers`` alone)."""
 
 
 def kernel_columns(kernels_dir: Path, cross_kdir: Path) -> list[KernelColumn]:
@@ -601,7 +652,30 @@ def kernel_columns(kernels_dir: Path, cross_kdir: Path) -> list[KernelColumn]:
                 provision=f"{provision_prefix}{PROVISION} {kernel_id}",
             )
         )
-    return [cross, oldest, *headers]
+    guests = {}
+    for kernel_id, (gid, isa) in GUEST_TREES.items():
+        tree = kernels_dir / kernel_id / f"{gid}-buildtree"
+        guests[kernel_id] = KernelColumn(
+            id=kernel_id,
+            isa=isa,
+            tree=tree,
+            stamp=kernels_dir / kernel_id / f".prepared-{tree.name}",
+            # 2.6.16's arch/i386/Makefile adds -m32 to CC itself, which a command-line CC
+            # overrides, so the flag rides in CC on every i386 column.
+            cc="gcc-4.7 -m32" if isa == "i386" else "gcc-4.7",
+            image="otto-kmodcov-kernel:2.6.32",
+            platform="linux/amd64",
+            env={},
+            kmakeflags="HOSTCC=gcc-4.7",
+            modpost_may_warn=False,
+            provision=f"{provision_prefix}{PROVISION} {kernel_id}",
+            arch=isa,
+            external_symbols={"2.6.16": "none", "2.6.25": "copy"}.get(
+                kernel_id.split("-")[0], "extra"
+            ),
+        )
+    by_id = {c.id: c for c in [cross, oldest, *headers, *guests.values()]}
+    return [by_id[kernel_id] for kernel_id in KERNEL_IDS]
 
 
 def kernel_column(kernel_id: str, *, kernels_dir: Path, cross_kdir: Path) -> KernelColumn:
@@ -621,6 +695,8 @@ def column_env(column: KernelColumn) -> dict[str, str]:
     the column carries kmakeflags or needs the modpost-warn override.
     """
     env = {"KDIR": str(column.tree), **column.env}
+    if column.arch:
+        env["ARCH"] = column.arch
     if column.cc:
         env["CC"] = column.cc
     flags = [
@@ -653,7 +729,7 @@ def column_prerequisite_error(
                 f"{column.id}: {column.env.get('CROSS_COMPILE', '')}gcc is not on PATH; install "
                 "gcc-x86-64-linux-gnu, the cross compiler this column builds with"
             )
-        if column.isa == "x86_64" and not objcopy_present:
+        if column.isa != "arm64" and not objcopy_present:
             return objcopy_error
         if not tree_prepared:
             return (
@@ -665,7 +741,7 @@ def column_prerequisite_error(
             f"{column.id}: docker is not on PATH (apt install docker.io); "
             f"the column builds in {column.image}"
         )
-    if column.isa == "x86_64" and not objcopy_present:
+    if column.isa != "arm64" and not objcopy_present:
         return objcopy_error
     if not tree_prepared:
         return f"{column.id}: no prepared kernel tree at {column.tree}; run `{column.provision}`"
@@ -686,9 +762,28 @@ def tree_prepared(column: KernelColumn) -> bool:
         column.stamp.is_file() and column.stamp.stat().st_size > 0
     ):
         return False
-    return (column.tree / "include" / "config" / "kernel.release").is_file() and (
-        column.tree / "scripts" / "mod" / "modpost"
-    ).is_file()
+    return (
+        _release_file(column.tree) is not None
+        and (column.tree / "scripts" / "mod" / "modpost").is_file()
+    )
+
+
+def _release_file(tree: Path) -> Path | None:
+    for candidate in (tree / "include" / "config" / "kernel.release", tree / ".kernelrelease"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def kernel_release(tree: Path) -> str:
+    """The release *tree* builds modules for, as kbuild bakes it into vermagic.
+
+    ``include/config/kernel.release`` from 2.6.18 on; 2.6.16's kbuild writes
+    ``.kernelrelease`` at the top of the tree instead.
+    """
+    found = _release_file(tree)
+    assert found is not None, f"{tree}: no kernel release file (include/config/kernel.release)"
+    return found.read_text().strip()
 
 
 def run_in_column(
@@ -778,7 +873,8 @@ def column_compiler_version(column: KernelColumn) -> str:
     cc = column.cc or f"{column.env.get('CROSS_COMPILE', '')}gcc"
     if column.image is None:
         return compiler_version_string(cc)
-    out = run_in_column(column, [cc, "--version"], cwd=Path("/"), env={}, mounts=[]).stdout
+    # A CC that carries flags ("gcc-4.7 -m32") is a command, asked word by word.
+    out = run_in_column(column, [*cc.split(), "--version"], cwd=Path("/"), env={}, mounts=[]).stdout
     return compiler_version_from_banner(out.splitlines()[0])
 
 
@@ -828,37 +924,55 @@ class ElfSection:
     sh_type: int
 
 
-def _elf64_header_table(data: bytes | bytearray) -> tuple[str, int, int, int, int]:
-    """``(endian, shoff, shentsize, shnum, shstrndx)`` of an ELF64 file, or an AssertionError."""
-    assert data[:4] == b"\x7fELF", "not an ELF64 file"
-    assert data[4] == 2, "not an ELF64 file"
+def _elf_header_table(data: bytes | bytearray) -> tuple[str, str, int, int, int, int]:
+    """``(endian, header format, shoff, shentsize, shnum, shstrndx)`` of an ELF32 or ELF64 file.
+
+    The header format unpacks one section header, sh_offset at index 4 either way.
+    """
+    assert data[:4] == b"\x7fELF", "not an ELF file"
+    assert data[4] in (1, 2), "neither ELF32 nor ELF64"
     endian = "<" if data[5] == 1 else ">"
-    (shoff,) = struct.unpack_from(endian + "Q", data, 0x28)
-    shentsize, shnum, shstrndx = struct.unpack_from(endian + "HHH", data, 0x3A)
-    return endian, shoff, shentsize, shnum, shstrndx
+    if data[4] == 2:
+        (shoff,) = struct.unpack_from(endian + "Q", data, 0x28)
+        shentsize, shnum, shstrndx = struct.unpack_from(endian + "HHH", data, 0x3A)
+        return endian, "IIQQQQIIQQ", shoff, shentsize, shnum, shstrndx
+    (shoff,) = struct.unpack_from(endian + "I", data, 0x20)
+    shentsize, shnum, shstrndx = struct.unpack_from(endian + "HHH", data, 0x2E)
+    return endian, "IIIIIIIIII", shoff, shentsize, shnum, shstrndx
+
+
+def _elf_headers(data: bytes | bytearray) -> list[tuple[int, ...]]:
+    endian, fmt, shoff, shentsize, shnum, _ = _elf_header_table(data)
+    return [struct.unpack_from(endian + fmt, data, shoff + i * shentsize) for i in range(shnum)]
 
 
 def elf_sections(path: Path) -> list[ElfSection]:
     """Every section header's name and type, in index order, without readelf."""
     data = path.read_bytes()
-    endian, shoff, shentsize, shnum, shstrndx = _elf64_header_table(data)
-
-    def header(i: int):
-        return struct.unpack_from(endian + "IIQQQQIIQQ", data, shoff + i * shentsize)
-
-    strtab = header(shstrndx)[4]
+    headers = _elf_headers(data)
+    strtab = headers[_elf_header_table(data)[5]][4]
     out = []
-    for i in range(shnum):
-        name_off, sh_type = header(i)[0], header(i)[1]
+    for i, header in enumerate(headers):
+        name_off, sh_type = header[0], header[1]
         end = data.index(b"\0", strtab + name_off)
         out.append(ElfSection(i, data[strtab + name_off : end].decode(), sh_type))
     return out
 
 
+def section_bytes(path: Path, section: str) -> bytes:
+    """The contents of the one section named *section* in *path*."""
+    data = path.read_bytes()
+    headers = _elf_headers(data)
+    matches = [s for s in elf_sections(path) if s.name == section]
+    assert len(matches) == 1, f"{path}: {len(matches)} sections named {section}"
+    header = headers[matches[0].index]
+    return data[header[4] : header[4] + header[5]]
+
+
 def set_section_type(path: Path, section: str, sh_type: int) -> None:
     """Overwrite one section header's ``sh_type`` in place (four bytes at a known offset)."""
     data = bytearray(path.read_bytes())
-    endian, shoff, shentsize, _, _ = _elf64_header_table(data)
+    endian, _, shoff, shentsize, _, _ = _elf_header_table(data)
     matches = [s for s in elf_sections(path) if s.name == section]
     assert len(matches) == 1, (
         f"{path}: no section named {section}" if not matches else f"{path}: two {section}"
@@ -936,14 +1050,16 @@ def _hits(rec: FileRecord, lineno: int, tier: str = "system") -> int:
 
 
 def _demo_and_kmodcov_sources() -> list[Path]:
-    """Everything the kernel-module rebuild depends on: the demo's own files and otto_kmodcov's."""
+    """What the kernel-module rebuild depends on: both consumers' own files and otto_kmodcov's."""
     return [
         # Kbuild writes the generated <module>.mod.c beside the sources AFTER the
         # library .ko; counting it would make every build look stale.
-        *(p for p in DEMO_SRC.glob("*.c") if not p.name.endswith(".mod.c")),
-        *DEMO_SRC.glob("*.h"),
-        DEMO_SRC / "Kbuild",
-        DEMO_SRC / "Makefile",
+        *(
+            p
+            for src in (DEMO_SRC, DEMO2_SRC)
+            for p in (*src.glob("*.c"), *src.glob("*.h"), src / "Kbuild", src / "Makefile")
+            if not p.name.endswith(".mod.c")
+        ),
         KMOD_BUILD,
         *(p for p in KMODCOV.rglob("*") if p.is_file()),
     ]
@@ -1009,8 +1125,8 @@ def _assert_committed(paths: list[Path], tmp_path_factory) -> None:
 
 
 def ensure_kmod_artifacts(tmp_path_factory, tc: Toolchain = DEFAULT_TOOLCHAIN) -> None:
-    """Build the kernel-module half (both .ko's) with *tc* when missing, stale, or built by
-    another compiler.
+    """Build the kernel-module half (the library and both consumers' .ko's) with *tc* when
+    missing, stale, or built by another compiler.
 
     Runs ``tests/project5/kmod/build.sh`` — only the kernel half; the
     container-image half has its own script and its own ensure function —
@@ -1019,10 +1135,11 @@ def ensure_kmod_artifacts(tmp_path_factory, tc: Toolchain = DEFAULT_TOOLCHAIN) -
     It first clears any stranded unit counters (:func:`clear_unit_counters`).
     """
     clear_unit_counters()
-    _assert_committed([DEMO_SRC], tmp_path_factory)
+    _assert_committed([DEMO_SRC, DEMO2_SRC], tmp_path_factory)
     lib_ko = BUILD / "lib" / "otto_kmodcov.ko"
     demo_ko = DEMO_SRC / "otto_kmod_demo.ko"
-    if kmod_artifacts_are_stale([lib_ko, demo_ko], _demo_and_kmodcov_sources(), tc):
+    demo2_ko = DEMO2_SRC / "otto_kmod_demo2.ko"
+    if kmod_artifacts_are_stale([lib_ko, demo_ko, demo2_ko], _demo_and_kmodcov_sources(), tc):
         try:
             subprocess.run(
                 [str(KMOD_BUILD)],

@@ -8,7 +8,7 @@ KDIR ?= /lib/modules/$(shell uname -r)/build
 KMODCOV ?= $(abspath $(CURDIR)/../../build/lib)
 KBUILD_ARGS := $(KMAKEFLAGS)
 ifneq ($(filter environment command line,$(origin CC)),)
-KBUILD_ARGS += CC=$(CC)
+KBUILD_ARGS += CC="$(CC)"
 endif
 
 all:

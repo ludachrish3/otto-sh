@@ -301,7 +301,7 @@ static struct kmodcov_client *kmodcov_client_of(struct kobject *kobj)
 	return NULL;
 }
 
-static ssize_t kmodcov_dump_store(struct kobject *kobj, struct kobj_attribute *attr,
+static ssize_t kmodcov_dump_store(struct kobject *kobj, KMODCOV_ATTR_TYPE *attr,
 				  const char *buf, size_t count)
 {
 	struct kmodcov_client *c;
@@ -314,7 +314,7 @@ static ssize_t kmodcov_dump_store(struct kobject *kobj, struct kobj_attribute *a
 	return err ? err : count;
 }
 
-static ssize_t kmodcov_reset_store(struct kobject *kobj, struct kobj_attribute *attr,
+static ssize_t kmodcov_reset_store(struct kobject *kobj, KMODCOV_ATTR_TYPE *attr,
 				   const char *buf, size_t count)
 {
 	struct kmodcov_client *c;
@@ -327,9 +327,8 @@ static ssize_t kmodcov_reset_store(struct kobject *kobj, struct kobj_attribute *
 	return c ? count : -ENODEV;
 }
 
-/* __ATTR rather than __ATTR_WO: 2.6.32 has only the former. */
-static struct kobj_attribute kmodcov_dump_attr = __ATTR(dump, 0200, NULL, kmodcov_dump_store);
-static struct kobj_attribute kmodcov_reset_attr = __ATTR(reset, 0200, NULL, kmodcov_reset_store);
+static KMODCOV_ATTR_TYPE kmodcov_dump_attr = KMODCOV_ATTR(dump, 0200, NULL, kmodcov_dump_store);
+static KMODCOV_ATTR_TYPE kmodcov_reset_attr = KMODCOV_ATTR(reset, 0200, NULL, kmodcov_reset_store);
 
 static struct attribute *kmodcov_attrs[] = {
 	&kmodcov_dump_attr.attr,

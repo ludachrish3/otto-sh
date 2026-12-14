@@ -18,6 +18,7 @@ read with llvm-cov, the stamp's reader. The compilers are the dev VM's; a
 missing one FAILS naming the package that provides it.
 """
 
+import errno
 import shutil
 import struct
 import subprocess
@@ -303,3 +304,20 @@ def test_a_read_failure_that_persists_to_unload_writes_this_loads_counts(bed: Be
     assert "lost" in warnings[1], warnings[1]
     assert str(bed.gcda) in warnings[1], warnings[1]
     assert bed.hits() == 5
+
+
+def test_a_first_unit_outside_the_module_is_refused_with_no_file_written(bed: Bed):
+    """The load-time self-check (#1963): an implausible first unit is refused, not decoded.
+
+    With no address inside the module, the first unit's pointers fail the
+    check: the load returns -EINVAL, nothing reaches the disk, and the log
+    line is the library's own, without the backends' ``gcov: `` prefix.
+    """
+    session = bed.run("outside-module", "load", "run:3", "dump", "unload")
+    assert session.results["load"] == [-errno.EINVAL]
+    assert not bed.gcda.exists()
+    assert not list(bed.root.rglob("*.gcda"))
+    refusals = [line for line in session.log if "refusing it" in line]
+    assert len(refusals) == 1, session.log
+    assert refusals[0].startswith("kmodcov[err]: otto_kmodcov: "), refusals[0]
+    assert "gcov: " not in refusals[0]

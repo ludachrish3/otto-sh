@@ -76,8 +76,9 @@ async def _ctl(host: UnixHost, command: str) -> str:
 
 
 async def _install(host: UnixHost) -> None:
-    # The demo alone: its install loads the library. Host.install passes over
-    # a resident module, so a second call does not insmod it again.
+    # The demo, then the second consumer (declaration order): the demo's
+    # install loads the library, demo2 finds it resident. Host.install passes
+    # over a resident module, so a second call does not insmod it again.
     result = await host.install()
     if not result.is_ok:
         raise RuntimeError(f"{host.id}: installing the products failed: {result.msg}")

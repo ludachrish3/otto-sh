@@ -14,7 +14,8 @@
  * kernel set or, for the one window no kernel there covers (2.6.39 to 3.5),
  * marked UNTESTED beside its code, so a user there builds and reads the
  * caveat where it applies, and a kmodcov_local.h override replaces an arm
- * that misbehaves. The supported range, the arm table and the column that
+ * that misbehaves. The arms and shims below 2.6.32 (down to the 2.6.16
+ * floor) carry, beside each, the kernel tag its boundary was read from. The supported range, the arm table and the column that
  * proves each arm are on the kmodcov reference docs page ("Kernel versions");
  * this header does not restate them.
  *
@@ -41,7 +42,12 @@
 #include <linux/namei.h>
 #include <linux/mount.h>
 #include <linux/dcache.h>
+/* linux/uaccess.h: 2.6.18, read from v2.6.18 include/linux/uaccess.h (absent at v2.6.17) */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 18)
+#include <asm/uaccess.h>
+#else
 #include <linux/uaccess.h>
+#endif
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
 /*
@@ -49,10 +55,208 @@
  * slab.h (already included above); mm.h keeps declaring both either way.
  */
 #include <linux/mm.h>
+/* Only the default locks need it; a build that overrides all three does not include it. */
+#if !defined(KMODCOV_DEFINE_LOCK) || !defined(KMODCOV_LOCK) || !defined(KMODCOV_UNLOCK)
 #include <linux/mutex.h>
+#endif
 #include <linux/kobject.h>
 #include <linux/sysfs.h>
 #include <linux/list.h>
+#include <linux/string.h>
+
+/*
+ * ---- what kernels before 2.6.25 lack -----------------------------------
+ *
+ * Each shim below is switched by a KMODCOV_HAVE_ name: 1 when the kernel has
+ * the facility, 0 to compile the shim. The default follows the version; a
+ * kmodcov_local.h that defines the switch decides it instead, for a kernel
+ * whose version number does not match what its headers carry.
+ */
+
+/* bool: 2.6.19, read from v2.6.19 include/linux/types.h */
+#ifndef KMODCOV_HAVE_BOOL
+#define KMODCOV_HAVE_BOOL (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 19))
+#endif
+#if !KMODCOV_HAVE_BOOL
+typedef _Bool bool;
+enum { false = 0, true = 1 };
+#endif
+
+/* pr_fmt: 2.6.28, read from v2.6.28 include/linux/kernel.h */
+#ifndef pr_fmt
+#define pr_fmt(fmt) fmt
+#endif
+/* pr_err: 2.6.24, read from v2.6.24 include/linux/kernel.h */
+#ifndef pr_err
+#define pr_err(fmt, arg...) printk(KERN_ERR pr_fmt(fmt), ##arg)
+#endif
+/* pr_warning: 2.6.24, read from v2.6.24 include/linux/kernel.h */
+#ifndef pr_warning
+#define pr_warning(fmt, arg...) printk(KERN_WARNING pr_fmt(fmt), ##arg)
+#endif
+
+/* kmemdup: 2.6.19, read from v2.6.19 include/linux/string.h */
+#ifndef KMODCOV_HAVE_KMEMDUP
+#define KMODCOV_HAVE_KMEMDUP (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 19))
+#endif
+#if !KMODCOV_HAVE_KMEMDUP && !defined(KMODCOV_MEMDUP)
+static inline void *kmodcov_compat_memdup(const void *p, size_t size)
+{
+	void *q = kmalloc(size, GFP_KERNEL);
+
+	if (q)
+		memcpy(q, p, size);
+	return q;
+}
+#define KMODCOV_MEMDUP(p, size) kmodcov_compat_memdup((p), (size))
+#endif
+
+/* kasprintf: 2.6.18, read from v2.6.18 include/linux/kernel.h */
+#ifndef KMODCOV_HAVE_KASPRINTF
+#define KMODCOV_HAVE_KASPRINTF (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 18))
+#endif
+#if !KMODCOV_HAVE_KASPRINTF && !defined(KMODCOV_ASPRINTF)
+/*
+ * A plain static function, never inline: these kernels define inline as
+ * always_inline, and gcc cannot inline a variadic function.
+ */
+static char *kmodcov_compat_asprintf(const char *fmt, ...)
+	__attribute__((format(printf, 1, 2), unused));
+static char *kmodcov_compat_asprintf(const char *fmt, ...)
+{
+	va_list ap;
+	char *p;
+	char one;
+	int len;
+
+	/* Measured into a one-byte buffer, not NULL: 2.6.16's vsnprintf() writes through NULL. */
+	va_start(ap, fmt);
+	len = vsnprintf(&one, 1, fmt, ap);
+	va_end(ap);
+	p = kmalloc(len + 1, GFP_KERNEL);
+	if (!p)
+		return NULL;
+	va_start(ap, fmt);
+	vsnprintf(p, len + 1, fmt, ap);
+	va_end(ap);
+	return p;
+}
+#define KMODCOV_ASPRINTF(...) kmodcov_compat_asprintf(__VA_ARGS__)
+#endif
+
+/*
+ * struct kobj_attribute and kobject_create_and_add(): 2.6.25, read from
+ * v2.6.25 include/linux/kobject.h. Below it the shim declares the structure,
+ * a sysfs_ops that dispatches to its show/store, and a kobj_type whose
+ * release frees the hand-made directory object; KMODCOV_SYSFS_DIR and
+ * KMODCOV_SYSFS_DIR_PUT below build and tear that object down.
+ */
+#ifndef KMODCOV_HAVE_KOBJ_ATTRIBUTE
+#define KMODCOV_HAVE_KOBJ_ATTRIBUTE (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 25))
+#endif
+#if !KMODCOV_HAVE_KOBJ_ATTRIBUTE
+struct kobj_attribute {
+	struct attribute attr;
+	ssize_t (*show)(struct kobject *kobj, struct kobj_attribute *attr, char *buf);
+	ssize_t (*store)(struct kobject *kobj, struct kobj_attribute *attr, const char *buf,
+			 size_t count);
+};
+/* The directory object and its sysfs_ops, compiled only when the build has not replaced both names. */
+#if !defined(KMODCOV_SYSFS_DIR) || !defined(KMODCOV_SYSFS_DIR_PUT)
+static ssize_t kmodcov_compat_attr_show(struct kobject *kobj, struct attribute *attr, char *buf)
+{
+	struct kobj_attribute *ka = container_of(attr, struct kobj_attribute, attr);
+
+	return ka->show ? ka->show(kobj, ka, buf) : -EIO;
+}
+static ssize_t kmodcov_compat_attr_store(struct kobject *kobj, struct attribute *attr,
+					 const char *buf, size_t count)
+{
+	struct kobj_attribute *ka = container_of(attr, struct kobj_attribute, attr);
+
+	return ka->store ? ka->store(kobj, ka, buf, count) : -EIO;
+}
+static struct sysfs_ops kmodcov_compat_sysfs_ops = {
+	.show = kmodcov_compat_attr_show,
+	.store = kmodcov_compat_attr_store,
+};
+static void kmodcov_compat_kobj_release(struct kobject *kobj)
+{
+	kfree(kobj);
+}
+static struct kobj_type kmodcov_compat_ktype = {
+	.release = kmodcov_compat_kobj_release,
+	.sysfs_ops = &kmodcov_compat_sysfs_ops,
+};
+/*
+ * Invariant: every path leaves PARENT's reference count where it started.
+ * It rests on lib/kobject.c as it is from 2.6.16 to 2.6.24 (read in
+ * 2.6.16.62 and v2.6.24): kobject_add() takes kobject_get(kobj->parent)
+ * and, when create_dir() fails, drops it again with kobject_put(parent)
+ * while leaving kobj->parent set; kobject_cleanup(), run by the last
+ * kobject_put(), ends with kobject_put(kobj->parent); kobject_del() only
+ * removes the directory and drops the reference kobject_add() took on kobj
+ * itself. So kobj->parent is set only immediately before kobject_add() (a
+ * kobject_set_name() failure finds no parent to drop), and cleared after a
+ * failed kobject_add() (which already dropped it) before the final put.
+ * On success the parent reference kobject_add() took is dropped once, by
+ * kmodcov_compat_sysfs_dir_put() below.
+ */
+static inline struct kobject *kmodcov_compat_sysfs_dir(const char *name, struct kobject *parent)
+{
+	struct kobject *kobj = kzalloc(sizeof(*kobj), GFP_KERNEL);
+
+	if (!kobj)
+		return NULL;
+	kobject_init(kobj);
+	kobj->ktype = &kmodcov_compat_ktype;
+	/* kobject_put() after kobject_init() runs the release above, which frees kobj. */
+	if (kobject_set_name(kobj, "%s", name)) {
+		kobject_put(kobj);
+		return NULL;
+	}
+	kobj->parent = parent;
+	if (kobject_add(kobj)) {
+		kobj->parent = NULL;
+		kobject_put(kobj);
+		return NULL;
+	}
+	return kobj;
+}
+/*
+ * Teardown invariant: once this returns, the directory object holds no
+ * pointer into the consumer module. On 2.6.16 to 2.6.22 an open control
+ * file keeps its own reference on this object (sysfs check_perm() takes
+ * sysfs_get_kobject(), sysfs_release() drops it), so the last
+ * kobject_put() can come after the consumer's struct module, which embeds
+ * the parent mkobj, is freed. kobject_cleanup() would then put the parent
+ * in freed memory. kobject_del() leaves the parent reference
+ * kobject_add() took (2.6.16.62 and v2.6.24 kobject_del() are
+ * sysfs_remove_dir() and unlink() only, and unlink() puts kobj, not its
+ * parent), and kobject_cleanup() puts kobj->parent only when it is set, so
+ * dropping it here and clearing the pointer is the single put of that
+ * reference. The late put then frees only the library's own allocation,
+ * with the release in this library's text, pinned while the file is open
+ * by try_module_get(attr->owner) in check_perm().
+ */
+static inline void kmodcov_compat_sysfs_dir_put(struct kobject *kobj)
+{
+	struct kobject *parent;
+
+	kobject_del(kobj);
+	parent = kobj->parent;
+	kobj->parent = NULL;
+	kobject_put(parent);
+	kobject_put(kobj);
+}
+#ifndef KMODCOV_SYSFS_DIR
+#define KMODCOV_SYSFS_DIR(name, parent) kmodcov_compat_sysfs_dir((name), (parent))
+#endif
+#ifndef KMODCOV_SYSFS_DIR_PUT
+#define KMODCOV_SYSFS_DIR_PUT(kobj) kmodcov_compat_sysfs_dir_put(kobj)
+#endif
+#endif /* the directory object */
+#endif
 
 /* ---- allocation, locks, sysfs: one arm each, except the big pair ------- */
 
@@ -100,12 +304,28 @@
 #endif
 /*
  * The control files: /sys/module/<module>/kmodcov/{dump,reset}, a child of
- * the consumer's own module kobject. These four signatures are the same from
- * 2.6.32 through 6.17, so no arm; the names exist for the override contract.
+ * the consumer's own module kobject. From 2.6.25 through 6.17 these four are
+ * the kernel's own calls; below 2.6.25 the directory pair is the shim above.
  * KMODCOV_SYSFS_DIR returns NULL on failure; KMODCOV_SYSFS_GROUP returns 0
  * or a negative errno; KMODCOV_SYSFS_GROUP_REMOVE must wait for a store in
- * flight before it returns, as the default does.
+ * flight before it returns, as the default does. Below about 2.6.23 sysfs
+ * does not drain stores, and the default does not wait; what makes it safe
+ * there is that an open control file holds a reference on the directory
+ * object (sysfs's check_perm() takes it, sysfs_release() drops it), the
+ * attribute's owner (THIS_MODULE in __ATTR) pins this library while the
+ * file is open, and a late store finds no client under the lock and
+ * returns -ENODEV. KMODCOV_ATTR_TYPE is the
+ * control files' attribute type and KMODCOV_ATTR(name, mode, show, store)
+ * its initializer; its store is called as
+ * store(struct kobject *, KMODCOV_ATTR_TYPE *, const char *, size_t).
  */
+#ifndef KMODCOV_ATTR_TYPE
+#define KMODCOV_ATTR_TYPE struct kobj_attribute
+#endif
+/* __ATTR rather than __ATTR_WO: 2.6.32 has only the former. */
+#ifndef KMODCOV_ATTR
+#define KMODCOV_ATTR(name, mode, show, store) __ATTR(name, mode, show, store)
+#endif
 #ifndef KMODCOV_SYSFS_DIR
 #define KMODCOV_SYSFS_DIR(name, parent) kobject_create_and_add((name), (parent))
 #endif
@@ -120,6 +340,15 @@
 #endif
 
 /* ---- the version ladder ------------------------------------------------ */
+
+/*
+ * KMODCOV_INODE_UNLOCK(inode): release the directory lock lookup_create() or
+ * kern_path_create() took on the parent. i_mutex on every kernel the ladder
+ * reaches (2.6.16 to 4.4 for the arms that use it).
+ */
+#ifndef KMODCOV_INODE_UNLOCK
+#define KMODCOV_INODE_UNLOCK(inode) mutex_unlock(&(inode)->i_mutex)
+#endif
 
 /*
  * KMODCOV_MKDIR(path): create the last component of the absolute PATH, whose
@@ -156,15 +385,28 @@ static inline int kmodcov_compat_mkdir(const char *path)
 	if (IS_ERR(d)) {
 		err = PTR_ERR(d);
 	} else {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 25)
+		/* nd.path: 2.6.25, read from v2.6.25 include/linux/namei.h */
+		err = vfs_mkdir(nd.dentry->d_inode, d, 0755);
+#elif LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 26)
+		/* mnt_want_write: 2.6.26, read from v2.6.26 include/linux/mount.h */
+		err = vfs_mkdir(nd.path.dentry->d_inode, d, 0755);
+#else
 		err = mnt_want_write(nd.path.mnt);
 		if (!err) {
 			err = vfs_mkdir(nd.path.dentry->d_inode, d, 0755);
 			mnt_drop_write(nd.path.mnt);
 		}
+#endif
 		dput(d);
 	}
-	mutex_unlock(&nd.path.dentry->d_inode->i_mutex);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 25)
+	KMODCOV_INODE_UNLOCK(nd.dentry->d_inode);
+	path_release(&nd);
+#else
+	KMODCOV_INODE_UNLOCK(nd.path.dentry->d_inode);
 	path_put(&nd.path);
+#endif
 	return err;
 }
 #else
@@ -193,7 +435,7 @@ static inline int kmodcov_compat_mkdir(const char *path)
 		mnt_drop_write(parent.mnt);
 	}
 	dput(d);
-	mutex_unlock(&parent.dentry->d_inode->i_mutex);
+	KMODCOV_INODE_UNLOCK(parent.dentry->d_inode);
 	path_put(&parent);
 #else
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 1, 0)
@@ -287,8 +529,15 @@ static inline ssize_t kmodcov_compat_file_read(struct file *file, char *buf, siz
 #endif
 
 /* KMODCOV_WITHIN_MODULE(addr, mod): true when ADDR lies in MOD's core or init range. */
+/* within_module_core: 2.6.29, read from v2.6.29 include/linux/module.h */
 #ifndef KMODCOV_WITHIN_MODULE
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 17, 0)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 29)
+#define KMODCOV_WITHIN_MODULE(addr, mod)                                         \
+	(((addr) >= (unsigned long)(mod)->module_core &&                         \
+	  (addr) < (unsigned long)(mod)->module_core + (mod)->core_size) ||      \
+	 ((mod)->module_init && (addr) >= (unsigned long)(mod)->module_init &&   \
+	  (addr) < (unsigned long)(mod)->module_init + (mod)->init_size))
+#elif LINUX_VERSION_CODE < KERNEL_VERSION(3, 17, 0)
 #define KMODCOV_WITHIN_MODULE(addr, mod)                                         \
 	(within_module_core((addr), (mod)) || within_module_init((addr), (mod)))
 #else
@@ -303,6 +552,21 @@ static inline ssize_t kmodcov_compat_file_read(struct file *file, char *buf, siz
 #endif
 
 /* The list helpers the vendored clang backend uses. */
+
+/* list_first_entry: 2.6.22, read from v2.6.22 include/linux/list.h */
+#ifndef list_first_entry
+#define list_first_entry(ptr, type, member) list_entry((ptr)->next, type, member)
+#endif
+/* list_is_last: 2.6.18, read from v2.6.18 include/linux/list.h */
+#ifndef KMODCOV_HAVE_LIST_IS_LAST
+#define KMODCOV_HAVE_LIST_IS_LAST (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 18))
+#endif
+#if !KMODCOV_HAVE_LIST_IS_LAST
+static inline int list_is_last(const struct list_head *list, const struct list_head *head)
+{
+	return list->next == head;
+}
+#endif
 
 #ifndef list_first_entry_or_null /* 3.10 */
 #define list_first_entry_or_null(ptr, type, member)                            \

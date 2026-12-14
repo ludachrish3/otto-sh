@@ -151,6 +151,12 @@ struct gcov_info {
  * in sizeof(void *) and sizeof(unsigned int) terms, so the same rows are the
  * 64-bit and the 32-bit table; every member the backend dereferences is
  * asserted. gcc 16 and later stop at the #error above.
+ *
+ * The offset rows restate the natural layout of the struct as declared
+ * above, so they are not independent evidence of what gcc emits: they catch
+ * an edit that reorders or retypes a member, not a wrong declaration. The
+ * real checks are the per-arm GCOV_COUNTERS rows and the checksum flag,
+ * which are written from the gcc sources apart from the arms they check.
  */
 #define KMODCOV_LAYOUT_P	sizeof(void *)
 #define KMODCOV_LAYOUT_U	sizeof(unsigned int)
@@ -228,9 +234,6 @@ KMODCOV_STATIC_ASSERT(sizeof(struct gcov_ctr_info) ==
 		      KMODCOV_LAYOUT_UP(KMODCOV_LAYOUT_U) + KMODCOV_LAYOUT_P,
 		      kmodcov_layout_ctr_size);
 
-/* More functions than this in one unit is a misread count, not a unit. */
-#define KMODCOV_MAX_UNIT_FUNCTIONS 100000
-
 /*
  * The load-time half of the table: before the first unit of a consumer is
  * kept, check that what this build reads from it is plausible — a function
@@ -239,18 +242,17 @@ KMODCOV_STATIC_ASSERT(sizeof(struct gcov_ctr_info) ==
  * catch reads garbage here and is refused with -EINVAL and a message naming
  * the suspect, rather than surfacing as an allocation failure (#1963).
  */
-static int kmodcov_info_plausible(const struct gcov_info *info, const struct module *mod)
+static int kmodcov_info_plausible(const struct gcov_info *info, struct module *mod)
 {
-	struct module *m = (struct module *)mod;
 	unsigned int i;
 
 	if (info->n_functions == 0 || info->n_functions > KMODCOV_MAX_UNIT_FUNCTIONS)
 		goto refuse;
-	if (!KMODCOV_WITHIN_MODULE((unsigned long)info->filename, m) ||
-	    !KMODCOV_WITHIN_MODULE((unsigned long)info->functions, m))
+	if (!KMODCOV_WITHIN_MODULE((unsigned long)info->filename, mod) ||
+	    !KMODCOV_WITHIN_MODULE((unsigned long)info->functions, mod))
 		goto refuse;
 	for (i = 0; i < info->n_functions; i++)
-		if (!KMODCOV_WITHIN_MODULE((unsigned long)info->functions[i], m))
+		if (!KMODCOV_WITHIN_MODULE((unsigned long)info->functions[i], mod))
 			goto refuse;
 	return 0;
 refuse:
@@ -318,18 +320,6 @@ void gcov_info_unlink(struct gcov_info *prev, struct gcov_info *info)
 		prev->next = info->next;
 	else
 		gcov_info_head = info->next;
-}
-
-/**
- * gcov_info_within_module - check if a profiling data set belongs to a module
- * @info: profiling data set
- * @mod: module
- *
- * Returns true if profiling data belongs module, false otherwise.
- */
-bool gcov_info_within_module(struct gcov_info *info, struct module *mod)
-{
-	return KMODCOV_WITHIN_MODULE((unsigned long)info, mod);
 }
 
 /* Symbolic links to be created for each profiling data file. */

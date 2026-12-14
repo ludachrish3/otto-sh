@@ -47,6 +47,7 @@ SHIPPED_FILES = (
     "kmodcov_gcc.c",
     "kmodcov_gcc_abi.c",
     "kmodcov_clang.c",
+    "plt32_to_pc32.py",
     "README.md",
 )
 """Every file an export writes verbatim, and every file a check compares."""

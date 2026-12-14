@@ -11,6 +11,7 @@ created third_party/otto_kmodcov/kmodcov_gcov.h
 created third_party/otto_kmodcov/kmodcov_gcc.c
 created third_party/otto_kmodcov/kmodcov_gcc_abi.c
 created third_party/otto_kmodcov/kmodcov_clang.c
+created third_party/otto_kmodcov/plt32_to_pc32.py
 created third_party/otto_kmodcov/README.md
 created third_party/otto_kmodcov/kmodcov_version.h
 created third_party/otto_kmodcov-consumer/kmodcov_begin.c

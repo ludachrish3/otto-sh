@@ -1,0 +1,6 @@
+# The sentinels go FIRST and LAST, as in ../demo/Kbuild: ld -r keeps this
+# order, and that is what brackets the gcov constructors otto_kmodcov walks.
+-include $(KMODCOV)/consumer.mk
+obj-m := otto_kmod_demo2.o
+otto_kmod_demo2-y := kmodcov_begin.o demo2_main.o kmodcov_end.o
+CFLAGS_demo2_main.o += $(KMODCOV_CFLAGS)

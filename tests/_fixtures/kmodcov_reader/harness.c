@@ -19,6 +19,7 @@
 
 struct task_struct kshim_task;
 int kshim_read_error;
+bool kshim_within_module_result = true;
 
 void kshim_log(const char *level, const char *fmt, ...)
 {
@@ -154,6 +155,9 @@ int main(int argc, char **argv)
 			r = kc_loop(atoi(op + 4));
 		} else if (!strcmp(op, "dump") || !strcmp(op, "reset")) {
 			r = store(op);
+		} else if (!strcmp(op, "outside-module")) {
+			kshim_within_module_result = false;
+			r = 0;
 		} else if (!strncmp(op, "fail-read:", 10)) {
 			kshim_read_error = -atoi(op + 10);
 			r = 0;

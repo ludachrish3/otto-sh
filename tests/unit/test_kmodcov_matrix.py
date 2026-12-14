@@ -9,21 +9,26 @@ from jsonschema import Draft202012Validator
 
 from scripts.render_kmodcov_matrix import main as render_main
 from scripts.render_kmodcov_matrix import render
+from tests._fixtures import kmodcov_matrix
 from tests._fixtures.kmodcov_matrix import (
     BED,
     BUILD,
+    COMPILED,
     CONTROL_SURFACE,
     CROSS_PROFILE,
     FORMAT,
+    GUEST,
     KMODCOV_TESTS,
     RENAMED_ROWS,
     SCHEMA_PATH,
     SURFACES,
+    Surface,
     axes_mismatch,
     bed_profile_ids,
     build_matrix,
     build_profile_ids,
     discover_contracts,
+    guest_profiles,
     load_matrix,
     profiles,
     validation_errors,
@@ -64,13 +69,15 @@ def test_exactly_one_bed_surface_is_the_control(committed):
     assert controls[0]["venue"] == BED
 
 
-def test_the_column_axis_is_the_two_makefile_defaults_bed_then_build(committed):
+def test_the_column_axis_is_the_two_makefile_defaults_then_the_guests(committed):
     makefile = (CHECKOUT_ROOT / "Makefile").read_text(encoding="utf-8")
     bed = re.search(r"^KMODCOV_TOOLCHAINS \?= (.+)$", makefile, re.MULTILINE)
     build = re.search(r"^KMODCOV_KERNELS \?= (.+)$", makefile, re.MULTILINE)
     assert bed, "the Makefile no longer declares KMODCOV_TOOLCHAINS ?= …"
     assert build, "the Makefile no longer declares KMODCOV_KERNELS ?= …"
-    expected = [*bed.group(1).split(","), *build.group(1).split(",")]
+    guests = [p.id for p in guest_profiles()]
+    assert guests[:2] == ["kg2616-64-gcc", "kg2616-64-clang"]
+    expected = [*bed.group(1).split(","), *build.group(1).split(","), *guests]
     assert [p["id"] for p in committed["profiles"]] == expected
     assert bed_profile_ids() == bed.group(1).split(",")
     assert build_profile_ids() == build.group(1).split(",")
@@ -79,6 +86,7 @@ def test_the_column_axis_is_the_two_makefile_defaults_bed_then_build(committed):
     venues = {p["id"]: p["venue"] for p in committed["profiles"]}
     assert all(venues[p] == BUILD for p in build_profile_ids())
     assert all(venues[p] == BED for p in bed_profile_ids())
+    assert all(venues[p] == GUEST for p in guests)
 
 
 def test_the_cross_rows_are_gone_and_every_build_row_has_its_new_id(committed):
@@ -97,6 +105,7 @@ def test_the_cross_rows_are_gone_and_every_build_row_has_its_new_id(committed):
         "build-library-warning-free",
         "build-clang-backend-compiles",
         "build-ctors-convention-bracketed",
+        "build-no-debugfs-symbol",
     ]
     assert set(RENAMED_ROWS.values()) <= ids
 
@@ -497,3 +506,88 @@ def test_a_column_whose_control_did_not_pass_is_caveated_by_name(committed):
 def test_a_column_whose_control_passed_is_not_caveated(committed):
     page = render(committed, rendered_on=dt.date(2026, 9, 19))
     assert _CAVEAT not in page
+
+
+#: The provisioned kernels whose build columns are built for arm64 on the dev VM.
+ARM64_COLUMNS = ("3.13", "4.4", "5.4", "5.15", "6.17")
+
+
+def test_renderer_separates_loaded_and_compiled_cells(committed):
+    page = render(committed, rendered_on=dt.date(2026, 12, 12))
+    loaded = page.index("## Loaded on a booted kernel")
+    compiled = page.index("## Compiled only")
+    assert loaded < compiled
+    loaded_part, compiled_part = page[loaded:compiled], page[compiled:]
+    for p in committed["profiles"]:
+        inside, outside = (
+            (compiled_part, loaded_part) if p["proof"] == COMPILED else (loaded_part, compiled_part)
+        )
+        assert f"| `{p['id']}`" in inside or f"`{p['id']}` |" in inside, p["id"]
+        assert f"`{p['id']}` |" not in outside.split("## Provenance")[0], p["id"]
+
+
+def test_arm64_columns_are_compile_only(committed):
+    by_id = {p["id"]: p for p in committed["profiles"]}
+    for column in ARM64_COLUMNS:
+        assert by_id[column]["venue"] == BUILD
+        assert by_id[column]["proof"] == COMPILED
+    page = render(committed, rendered_on=dt.date(2026, 12, 12))
+    compiled_part = page[page.index("## Compiled only") :].split("## Provenance")[0]
+    for column in ARM64_COLUMNS:
+        assert f"`{column}`" in compiled_part
+
+
+_GUEST_CONTRACT = "tests/e2e/cov/test_kmodcov_guests_e2e.py::test_the_library_loads"
+
+
+def test_the_guest_section_says_which_guest_columns_were_measured(monkeypatch):
+    row = Surface("guest-library-loads", "guest: the library loads", GUEST, _GUEST_CONTRACT)
+    monkeypatch.setattr(kmodcov_matrix, "SURFACES", (*SURFACES, row))
+    doc = build_matrix(None)
+    doc["cells"]["guest-library-loads"]["kg2625-64-gcc"] = {
+        **_OK,
+        "nodeid": _GUEST_CONTRACT,
+        "venue": GUEST,
+        "compiler_version": "4.7.3",
+        "kernel_release": "2.6.25.20",
+        "control": None,
+    }
+    assert validation_errors(doc) == []
+    page = render(doc, rendered_on=dt.date(2026, 12, 12))
+    lines = page.splitlines()
+    loaded = page[page.index("## Loaded on a booted kernel") : page.index("## Compiled only")]
+
+    grid = next(line for line in lines if line.startswith("| guest: the library loads |"))
+    assert grid.count("✅") == 1
+    assert grid.count("○") == len(kmodcov_matrix.guest_profiles()) - 1
+
+    def guest_row(column):
+        return next(line for line in loaded.splitlines() if line.startswith(f"| `{column}` | kg"))
+
+    assert "measured, as of 2026-09-19" in guest_row("kg2625-64-gcc")
+    assert "not measured yet" in guest_row("kg2625-64-clang")
+    assert "not measured yet" in guest_row("kg2616-64-gcc")
+    assert "FINDINGS-5 missing" in guest_row("kg2616-64-gcc")
+    assert "not needed" in guest_row("kg2625-64-gcc")
+
+    noted = json.loads(json.dumps(doc))
+    next(p for p in noted["profiles"] if p["id"] == "kg2616-64-gcc")["attribution"] = "FINDINGS-5"
+    assert validation_errors(noted) == []
+    noted_page = render(noted, rendered_on=dt.date(2026, 12, 12))
+    noted_row = next(
+        line for line in noted_page.splitlines() if line.startswith("| `kg2616-64-gcc` | kg")
+    )
+    assert "FINDINGS-5 present" in noted_row
+    assert "missing" not in noted_row
+
+    def provenance_row(column):
+        return next(line for line in lines if line.startswith(f"| `{column}` | guest |"))
+
+    measured = provenance_row("kg2625-64-gcc")
+    assert "| loaded |" in measured
+    assert "4.7.3" in measured
+    assert "2.6.25.20" in measured
+    assert "loaded on the guest's booted kernel" in measured
+    never = provenance_row("kg2625-64-clang")
+    assert "not measured yet" in never
+    assert "| loaded |" not in never
