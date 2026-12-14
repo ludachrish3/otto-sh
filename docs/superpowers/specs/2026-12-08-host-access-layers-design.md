@@ -1871,6 +1871,39 @@ traced shell; the first `expect`; a backreference in `expects`. The
 frame instrument already runs around every item, so a stimulus here
 that leaks the frame fails as a leak.
 
+**As built (2026-12-14).** Five bed surfaces, each a module of its own
+since their domains differ, and one double. On the bed a surface runs on
+one cell per host and term: 23 cells for the follow-up, the 16 with a
+POSIX shell for the prior trace and the backreference, the 5 that take a
+setup hook for the shell tracing at open, and 25 for `expect` (two more
+cells kept because their first read was measured to differ). What the bed
+measured, each carried as an expected failure bounded by the exact parts
+that fail, so a timeout, a frame marker or a wrong part is never taken
+for the known break:
+
+- The follow-up alone passes everywhere, on `run`, `exec`, a named
+  session and an application's `cmd`, and on the Zephyr shells after a
+  rejected command: #1987 did not reproduce.
+- #1906 on every POSIX cell: after `set -x`, calls read as never run or
+  return an earlier call's answer and exit code, and otto's begin record
+  reaches the console and the logs. The four calls exit with different
+  codes, so a code is right only for its own call.
+- #1986 on every hooked cell, where it is now carried, not claimed: the
+  same lag, with the begin and ready records in the logs.
+- #1890 on every cell, Zephyr included: the first `expect` after a `send`
+  returns what the handshake left, a waiting prompt on a POSIX shell and
+  the end of the handshake's own answer on Zephyr. Later rounds are
+  judged only when the first passes.
+- #1683 on `run` and `exec`: the pattern does not compile once otto
+  wraps it.
+- #1668 on the double: a notice printed before otto's begin record or
+  after its end record stays out of both values; one printed inside the
+  frame reaches the value, with bash's wording and with ksh's.
+
+Not written here: the `sudo` password row, since no bed cell has a sudo
+that asks one (it goes with landing 2), and the rows that wait on a
+ruling (#1605, #1682, #1981, #1876).
+
 ### A failure says what failed
 
 Goal 13, tracked in #2031. Five outcomes: ran and failed; timed out;
