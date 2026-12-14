@@ -6,6 +6,7 @@ exactly the calls the operation would make to uv.
 """
 
 import dataclasses
+import logging
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -372,13 +373,62 @@ def test_an_old_env_left_by_a_killed_run_is_cleared_before_the_next(acquired, en
     """A SIGKILL between the move aside and the swap leaves the old env beside the new
     one; the next ``create --force`` drops it rather than refusing over it."""
     _env_with_marker(env)
-    leftover = manage._aside(env)
-    leftover.mkdir()
+    leftover = manage._set_aside(env)
+    env.mkdir()
     (leftover / "stale").write_text("from a killed run")
 
     create_env(force=True)
 
     assert sorted(p.name for p in env.parent.iterdir()) == ["env", "proj"]
+
+
+@pytest.mark.parametrize("force", [False, True], ids=["create", "force"])
+@pytest.mark.parametrize("succeeds", [True, False], ids=["succeeds", "fails"])
+def test_a_create_never_touches_a_sibling_it_did_not_make(
+    acquired, exec_seam, env, force, succeeds
+):
+    """A user's own ``.env.previous`` is not otto's aside: it is never deleted, and a
+    failed build never moves it into the env's place."""
+    if force:
+        _env_with_marker(env)
+    theirs = env.with_name(".env.previous")
+    theirs.mkdir()
+    (theirs / "data").write_text("not otto's")
+    if not succeeds:
+        _fail_the_otto_install(exec_seam, "exit")
+
+    if succeeds:
+        create_env(force=force)
+    else:
+        with pytest.raises(OttoError):
+            create_env(force=force)
+
+    assert (theirs / "data").read_text() == "not otto's"
+    assert succeeds or force or not env.exists()
+
+
+def test_a_failed_undo_keeps_the_builds_error_and_names_the_kept_env(
+    acquired, exec_seam, env, monkeypatch, caplog
+):
+    """Removing the half-made env can fail too: the build's error still surfaces, and
+    the log says where the old env was kept rather than losing it silently."""
+    _env_with_marker(env)
+    _fail_the_otto_install(exec_seam, "exit")
+    real_rmtree = manage.shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path) == env:
+            raise PermissionError(13, "Permission denied", str(path))
+        real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(manage.shutil, "rmtree", rmtree)
+
+    with caplog.at_level(logging.ERROR), pytest.raises(OttoError):
+        create_env(force=True)
+
+    (kept,) = manage._stale_asides(env)
+    assert (kept / "env" / "marker").read_text() == "still here"
+    assert str(kept / "env") in caplog.text, caplog.text
 
 
 def _write_project(tmp_path, name, pyproject):

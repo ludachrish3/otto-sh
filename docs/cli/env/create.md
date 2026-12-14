@@ -64,10 +64,12 @@ back where it was and still works; without it, no environment is left. Run the
 command again once the cause is fixed.
 
 A venv records its own location, so it cannot be built elsewhere and moved into
-place. `--force` therefore moves the *old* environment aside, to
-`.env.previous` beside it, builds the new one where it belongs, and deletes the
-old one only once the new one is complete. If otto is killed before it can clean
-up, the next `otto env create --force` deletes the leftover `.env.previous`.
+place. `--force` therefore moves the *old* environment aside, into a new
+directory beside it named `.env.previous-` plus a unique suffix, builds the new
+one where it belongs, and deletes the old one only once the new one is complete.
+If otto is killed before it can clean up, the next `otto env create --force`
+deletes the leftover `.env.previous-*` directory. Nothing else beside the
+environment is touched.
 
 (env-self-rebuild)=
 
