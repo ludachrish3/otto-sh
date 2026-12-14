@@ -570,3 +570,23 @@ def test_a_line_as_long_as_its_column_and_one_either_side_are_the_table_s_bytes(
         return console.file.getvalue()
 
     assert printed(_ConsoleHandler) == printed(_TableRows)
+
+
+def test_a_message_of_one_line_is_not_copied_to_be_split(monkeypatch):
+    """A message is split into a row per line; one with no newline is its own one row."""
+    split: list[str] = []
+    stock = Text.split
+
+    def counting(self, *args, **kwargs):
+        split.append(self.plain)
+        return stock(self, *args, **kwargs)
+
+    monkeypatch.setattr(Text, "split", counting)
+    console = Console(file=io.StringIO(), width=120, height=25, force_terminal=False)
+    handler = _handler(_ConsoleHandler, console)
+    handler.handle(_host_line("one line"))
+    assert split == []
+    two = logging.LogRecord("otto.host", logging.INFO, __file__, 7, "one\ntwo", None, None)
+    handler.handle(two)
+    assert split[0] == "one\ntwo"
+    assert console.file.getvalue().count("INFO") == 3

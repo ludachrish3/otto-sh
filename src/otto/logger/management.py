@@ -1477,9 +1477,12 @@ class _ConsoleHandler(RichHandler):
         from rich.console import ConsoleRenderable, Group
         from rich.text import Text
 
-        lines: list[ConsoleRenderable] = list(message.split("\n", allow_blank=True)) or [message]
-        if len(lines) > 1 and isinstance(lines[-1], Text) and not lines[-1].plain:
-            lines.pop()
+        # Splitting copies the text, and nearly every message is one line.
+        lines: list[ConsoleRenderable] = [message]
+        if "\n" in message.plain:
+            lines = list(message.split("\n", allow_blank=True)) or [message]
+            if len(lines) > 1 and isinstance(lines[-1], Text) and not lines[-1].plain:
+                lines.pop()
         if under_last is not None:
             lines[-1] = Group(lines[-1], under_last)
         rows = [self._row(record, line) for line in lines]
