@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import import_budget
+from scripts import gate_stamp_common, import_budget
 from scripts import import_budget_delta as delta
 from scripts.import_budget_delta import (
     BUCKET_NOISE,
@@ -1899,7 +1899,7 @@ def test_the_jobs_default_to_the_cpus_and_refuse_zero(tmp_path: Path, monkeypatc
     repo, _b, _t = _repo(tmp_path)
     seen = []
     monkeypatch.setattr(delta, "measure", lambda s, runner: seen.append(s.jobs) or 0)
-    monkeypatch.setattr(delta, "default_jobs", lambda: 7)
+    monkeypatch.setattr(gate_stamp_common, "nproc", lambda: 7)
     argv = ["measure", "--repo", str(repo.root), "--out", str(tmp_path / "out")]
     assert main(argv) == 0
     assert main([*argv, "--jobs", "3"]) == 0
@@ -1908,7 +1908,6 @@ def test_the_jobs_default_to_the_cpus_and_refuse_zero(tmp_path: Path, monkeypatc
         main([*argv, "--jobs", "0"])
     assert refused.value.code == 2
     assert "0 is not a positive count" in capsys.readouterr().err
-    assert delta.default_jobs() >= 1
 
 
 @pytest.mark.parametrize(

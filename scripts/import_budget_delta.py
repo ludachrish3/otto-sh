@@ -1734,14 +1734,6 @@ def measure(s: Settings, runner: Runner) -> int:
     return conclude(s.base, approvals, results)
 
 
-def default_jobs() -> int:
-    """One job per CPU this process may run on: each side's measurement is one busy process."""
-    try:
-        return len(os.sched_getaffinity(0))
-    except AttributeError:  # not Linux
-        return os.cpu_count() or 1
-
-
 def _positive(text: str) -> int:
     value = int(text)
     if value < 1:
@@ -1853,7 +1845,13 @@ def main(argv: "list[str] | None" = None) -> int:
             return 2
         approvals = args.approvals or APPROVALS_PATH
         approvals = approvals if approvals.is_absolute() else repo / approvals
-        jobs = args.jobs or default_jobs()
+        # One job per CPU this process may run on: each side's measurement is one busy
+        # process. The count is the gates' one (nproc), never restated here.
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        from scripts.gate_stamp_common import nproc
+
+        jobs = args.jobs or nproc()
         return measure(Settings(repo, out, base, args.tip, args.minors, approvals, jobs=jobs), _run)
     if args.verb == "base-tag":
         try:
