@@ -2308,10 +2308,20 @@ docs-inventories:
 # the REAL frontend through headless Chromium, so without these the docs build
 # happily photographs whatever stale bundle is lying around — or, on a fresh
 # worktree, none at all.
+#
+# -j: Sphinx reads the documents in DOCS_JOBS processes and writes the pages in
+# DOCS_JOBS - 1 beside the one that resolves them. 2 is the most a machine that
+# also runs gates should give a docs build; DOCS_JOBS=1 is the serial build. The
+# built site is the same at any count: every extension docs/conf.py loads says it
+# is safe to read and write in parallel, conf.py's own hooks keep nothing on the
+# environment, and a pydantic class's signature no longer depends on which
+# process read what first (scripts/docs_api_reference.py, complete_deferred_build).
+# A command-line DOCS_JOBS wins, one in the environment does not.
+DOCS_JOBS := $(if $(filter command line,$(origin DOCS_JOBS)),$(DOCS_JOBS),2)
 docs/_build/html/index.html: $(SPHINX_SRCS) $(DASHBOARD_DIST) $(COVAPP_DIST)
-	@$(SAY) "sphinx-build html (clean rebuild, warnings are errors)"
+	@$(SAY) "sphinx-build html (clean rebuild, warnings are errors, -j $(DOCS_JOBS))"
 	@rm -rf docs/_build/html
-	@uv run sphinx-build -E -a -W -b html docs/ docs/_build/html
+	@uv run sphinx-build -E -a -W -j $(DOCS_JOBS) -b html docs/ docs/_build/html
 
 # The tag state the release-notes pages depend on, as the renderer itself spells it
 # (--print-tag-state; never re-spell the git query here). The rule runs on every make

@@ -1023,6 +1023,19 @@ def setup(app):
     app.connect("autodoc-process-bases", _drop_private_bases)
     render_release_notes.sphinx_setup(app)
     docs_search.sphinx_setup(app)
+    # Safe to read and write in several processes (``sphinx-build -j``, the Makefile's
+    # DOCS_JOBS). No hook above, in scripts/docs_search.py or in
+    # scripts/render_release_notes.py keeps anything on the environment, so there is
+    # nothing for ``env-merge-info`` or ``env-purge-doc`` to carry. The builder-inited
+    # hooks run once, before Sphinx forks; the missing-reference hooks run in the one
+    # process that resolves; the source-read, autodoc and html-page-context hooks run
+    # in the workers and compute from the document, the imported object and the
+    # declaration files alone. The documenters change imported classes (a pydantic
+    # build, an annotation taken back out) to a state that does not depend on what
+    # was read before. Sphinx 8 does not read this declaration from conf.py (it
+    # checks loaded extensions only), so it records the audit; a hook that starts to
+    # keep data on the environment must add the two events and say so here.
+    return {"parallel_read_safe": True, "parallel_write_safe": True}
 
 
 # -- napoleon -----------------------------------------------------------------
