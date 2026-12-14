@@ -748,6 +748,20 @@ def _interval_at(interval: float | Callable[[int], float], sleep_index: int) -> 
     return value
 
 
+def ramped_interval(fast: float, *, interval: float, fast_polls: int) -> Callable[[int], float]:
+    """Return a poll schedule: *fast* for the first *fast_polls* sleeps, then *interval*.
+
+    For :func:`wait_for`'s *interval*: the one spelling of "probe quickly while
+    the condition usually turns true, then back off", so a condition usually
+    met moments after the first probe does not pay a whole *interval* for its
+    first miss. *fast* is never slower than *interval*. ``0.0`` is one loop
+    turn (``asyncio.sleep(0)``), for a condition a callback already queued on
+    the loop will make true.
+    """
+    first = min(fast, interval)
+    return lambda sleep_index: first if sleep_index < fast_polls else interval
+
+
 def wait_for(
     predicate: Callable[[], bool],
     timeout: float,

@@ -33,7 +33,7 @@ from .._terminal import interactive_terminal_size
 from ..cancel_safe import await_within
 from ..errors import OttoError
 from ..models.base import as_secret
-from ..utils import WaitTimeoutError, wait_for_async
+from ..utils import WaitTimeoutError, ramped_interval, wait_for_async
 from .options import ConsoleOptions, TelnetOptions
 from .secret_wire import reveal, settle_before_password
 
@@ -345,6 +345,17 @@ def abort_console_transports() -> int:
     return count
 
 
+_RELEASE_POLL = ramped_interval(0.0, interval=0.02, fast_polls=1)
+"""How a release polls what it waits for: one loop turn first, then every 20 ms.
+
+The socket wait is why: asyncio closes a flushed socket from a callback
+``close()`` queued, so the release is there one loop turn after the first
+probe missed it, and a first sleep of 20 ms made every telnet close pay that
+much for nothing. A stream still flushing, and the read gate's wait for a
+read in flight, go on at 20 ms. Only the first sleep is shorter: no
+deadline changes."""
+
+
 CONSOLE_QUIESCE_QUIET_WINDOW: float = 0.2
 """How long a single-client console's line must stay silent before otto closes it.
 
@@ -486,7 +497,7 @@ class ReadGate:
             await wait_for_async(
                 lambda: self.in_flight == 0,
                 max(0.0, deadline - loop.time()),
-                interval=0.02,
+                interval=_RELEASE_POLL,
                 on_timeout="a read of the stream did not finish before its release",
             )
         except WaitTimeoutError:
@@ -558,7 +569,7 @@ async def _await_local_release(transport: Any, sock: Any, deadline: float) -> bo
         await wait_for_async(
             lambda: _locally_released(transport, sock),
             max(0.0, deadline - loop.time()),
-            interval=0.02,
+            interval=_RELEASE_POLL,
             on_timeout="the telnet stream's socket was not released",
         )
     except WaitTimeoutError:
