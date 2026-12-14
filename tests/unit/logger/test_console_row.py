@@ -19,10 +19,21 @@ from rich.highlighter import NullHighlighter
 from rich.logging import RichHandler
 from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
+from rich.theme import Theme
 
+from otto.logger import management
 from otto.logger.formatters import capture_exception, format_log_time
 from otto.logger.management import _ConsoleHandler
 from otto.logger.relay import escape_relayed
+
+
+@pytest.fixture(autouse=True)
+def _no_cell_kept_from_another_test():
+    """The cells a row keeps are the process's: each test starts and ends with none."""
+    management._CELL_MEMO.clear()
+    yield
+    management._CELL_MEMO.clear()
 
 
 class _TableRows(_ConsoleHandler):
@@ -107,6 +118,8 @@ def _shown(handler_class: type[_ConsoleHandler], *, terminal: bool, width: int, 
         width=width,
         force_terminal=terminal,
         color_system="truecolor" if terminal else None,
+        no_color=False,
+        height=25,
     )
     handler = handler_class(
         level="DEBUG",
@@ -152,7 +165,9 @@ def _tables_rendered(monkeypatch, *, width: int = 120, **shown) -> int:
         return stock(self, console, options)
 
     monkeypatch.setattr(Table, "__rich_console__", counting)
-    console = Console(file=io.StringIO(), width=width, force_terminal=False, color_system=None)
+    console = Console(
+        file=io.StringIO(), width=width, height=25, force_terminal=False, color_system=None
+    )
     handler = _ConsoleHandler(
         level="DEBUG",
         console=console,
@@ -205,3 +220,133 @@ def test_a_level_name_that_is_not_plain_ascii_is_still_the_table(monkeypatch):
         lambda _self, _record: __import__("rich.text").text.Text("情報"),
     )
     assert _tables_rendered(monkeypatch, show_time=False, show_path=False) == 1
+
+
+def _handler(handler_class: type[_ConsoleHandler], console: Console, **shown) -> _ConsoleHandler:
+    shown = {"show_time": False, "show_path": False, **shown}
+    return handler_class(
+        level="DEBUG",
+        console=console,
+        markup=False,
+        highlighter=NullHighlighter(),
+        enable_link_path=False,
+        log_time_format=format_log_time,
+        omit_repeated_times=False,
+        **shown,
+    )
+
+
+def _host_line(text: str = "a line", level: int = logging.INFO) -> logging.LogRecord:
+    record = logging.LogRecord(
+        "otto.host", level, __file__, 7, f"[yellow]@host > | {text}", None, None
+    )
+    record.created = 1_800_000_000.25
+    record.__dict__.update(markup=True, emoji=False, relayed=text)
+    return record
+
+
+def test_the_level_cell_is_rendered_once_for_a_run_of_records(monkeypatch):
+    """Every line a host prints carries the same level: its cell is rendered for the first."""
+    wrapped: list[str] = []
+    stock = Text.wrap
+
+    def counting(self, *args, **kwargs):
+        wrapped.append(self.plain)
+        return stock(self, *args, **kwargs)
+
+    monkeypatch.setattr(Text, "wrap", counting)
+    console = Console(
+        file=io.StringIO(),
+        width=120,
+        force_terminal=True,
+        color_system="truecolor",
+        no_color=False,
+        height=25,
+    )
+    handler = _handler(_ConsoleHandler, console)
+    for number in range(5):
+        handler.handle(_host_line(f"line {number}"))
+    handler.handle(_host_line("a warning", logging.WARNING))
+    handler.handle(_host_line("line 6"))
+    assert wrapped.count("INFO    ") == 1
+    assert len([plain for plain in wrapped if plain.startswith("WARN")]) == 1
+    assert console.file.getvalue().count("INFO") == 6
+
+
+def _retheme_the_level(console: Console) -> None:
+    console.push_theme(Theme({"logging.level.info": "bold red on white"}))
+
+
+def _retheme_the_column(console: Console) -> None:
+    console.push_theme(Theme({"log.level": "on blue", "log.message": "italic"}))
+
+
+def _narrow(console: Console) -> None:
+    console.width = 31
+
+
+def _no_color(console: Console) -> None:
+    console.no_color = True
+
+
+def _legacy_windows(console: Console) -> None:
+    console.legacy_windows = True
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["pipe", "terminal"])
+@pytest.mark.parametrize(
+    "change", [_retheme_the_level, _retheme_the_column, _narrow, _no_color, _legacy_windows]
+)
+def test_a_console_that_changes_between_records_never_shows_a_kept_cell(terminal, change):
+    """A theme, a width or a colour switch changed mid-run shows in the next row."""
+    shown: list[str] = []
+    for handler_class in (_ConsoleHandler, _TableRows):
+        console = Console(
+            file=io.StringIO(),
+            width=80,
+            height=25,
+            force_terminal=terminal,
+            color_system="truecolor" if terminal else None,
+            no_color=False,
+        )
+        handler = _handler(handler_class, console)
+        handler.handle(_host_line("before"))
+        change(console)
+        handler.handle(_host_line("after"))
+        if change in (_retheme_the_level, _retheme_the_column):
+            console.pop_theme()
+        handler.handle(_host_line("and back"))
+        shown.append(console.file.getvalue())
+    assert shown[0] == shown[1]
+
+
+def test_two_consoles_in_one_process_each_show_their_own_cell():
+    """The kept cells are the process's, so what one console rendered is never another's row."""
+    consoles = {
+        "truecolor": {"force_terminal": True, "color_system": "truecolor", "width": 80},
+        "standard": {"force_terminal": True, "color_system": "standard", "width": 80},
+        "themed": {
+            "force_terminal": True,
+            "color_system": "truecolor",
+            "width": 80,
+            "theme": Theme({"logging.level.info": "green"}),
+        },
+        "pipe": {"force_terminal": False, "color_system": None, "width": 80},
+        "wide": {"force_terminal": True, "color_system": "truecolor", "width": 100},
+    }
+
+    def shown(handler_class: type[_ConsoleHandler]) -> list[str]:
+        made = [
+            Console(file=io.StringIO(), no_color=False, height=25, **options)
+            for options in consoles.values()
+        ]
+        handlers = [_handler(handler_class, console) for console in made]
+        for _ in range(2):
+            for handler in handlers:
+                handler.handle(_host_line())
+        return [console.file.getvalue() for console in made]
+
+    ours = shown(_ConsoleHandler)
+    assert ours == shown(_TableRows)
+    truecolor, _standard, themed, pipe, wide = ours
+    assert len({truecolor, themed, pipe, wide}) == 4

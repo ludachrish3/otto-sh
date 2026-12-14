@@ -72,6 +72,8 @@ if TYPE_CHECKING:
         RenderableType,
         RenderResult,
     )
+    from rich.segment import Segment
+    from rich.style import Style
     from rich.text import Text
     from rich.traceback import Traceback
 
@@ -1095,6 +1097,65 @@ def _without_locals(trace: Any) -> Any:
     )
 
 
+_CELL_MEMO: "dict[tuple[Any, ...], tuple[ConsoleOptions, list[list[Segment]]]]" = {}
+"""The cells :func:`_kept_cell` has rendered, by what was in them; see there."""
+
+_CELL_MEMO_ENTRIES = 64
+"""How many cells are kept. A run shows a handful (one per level); past this, all are dropped."""
+
+
+def _kept_cell(
+    console: "Console",
+    options: "ConsoleOptions",
+    text: "Text",
+    column_style: "Style",
+    render: "Callable[[], list[list[Segment]]]",
+) -> "list[list[Segment]]":
+    """Return the lines *render* makes of *text* in its column, rendered once per distinct cell.
+
+    Every line a host prints carries the same level, and rendering that cell
+    again for each (wrap, pad, crop) is a fifth of what a console line costs.
+    A cell is kept under everything its segments are made from:
+
+    - the text: its characters, its spans and its own settings;
+    - every style it names, resolved against the console's theme as it is
+      now, with the column's style and the style Rich pads a cell with, so a
+      theme pushed or popped mid-run is a different cell;
+    - *options*, compared whole, which hold the console's width, whether it
+      is a terminal, its encoding and Rich's legacy Windows switch.
+
+    What is kept is segments (text and a style), not bytes: the console turns
+    them into escape codes on every print, so its colour system and
+    ``no_color`` never enter. The lines are shared between rows and must not be
+    changed by a caller; segments are immutable.
+    """
+    from rich.style import Style
+
+    null = Style.null()
+    get_style = console.get_style
+    key = (
+        text.plain,
+        get_style(text.style, default=null),
+        tuple([(start, end, get_style(style, default=null)) for start, end, style in text.spans]),
+        text.justify,
+        text.overflow,
+        text.no_wrap,
+        text.end,
+        text.tab_size,
+        console.tab_size,
+        column_style,
+        get_style("none", default=null),
+    )
+    kept = _CELL_MEMO.get(key)
+    if kept is not None and kept[0] == options:
+        return kept[1]
+    lines = render()
+    if len(_CELL_MEMO) >= _CELL_MEMO_ENTRIES:
+        _CELL_MEMO.clear()
+    _CELL_MEMO[key] = (options, lines)
+    return lines
+
+
 class _LogRow:
     """One console row of a level and a message, rendered as Rich's log table renders that row.
 
@@ -1156,10 +1217,17 @@ class _LogRow:
 
         level_style = console.get_style("log.level")
         message_style = console.get_style("log.message")
-        level_lines = console.render_lines(
-            Padding(self.level, (0, 1, 0, 0)),
-            in_column(level_width, "ellipsis"),
-            style=level_style,
+        level = self.level
+        level_lines = _kept_cell(
+            console,
+            options,
+            level,
+            level_style,
+            lambda: console.render_lines(
+                Padding(level, (0, 1, 0, 0)),
+                in_column(level_width, "ellipsis"),
+                style=level_style,
+            ),
         )
         message_lines = console.render_lines(
             Padding(Renderables([self.message]), (0, 0, 0, 0)),
