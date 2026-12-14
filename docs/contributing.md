@@ -1423,6 +1423,15 @@ that `make coverage` run as overridden, so the run is not stamped, and
 `make gate-tip` refuses it outright. The caps are separate from pytest-timeout's
 per-test limit (`timeout` in `pyproject.toml`).
 
+A test's limit times its own work, not its wait for a lab host. Workers share
+the lab's Unix hosts through the host lease (`lease_unix_host` in
+`tests/_fixtures/_host_pool.py`), and a test that waits there for a host
+another worker holds is not charged for the wait: pytest-timeout's clock stops
+while it waits and runs again once the host is leased. The wait has a bound of
+its own, 15 minutes (`LEASE_WAIT_SECONDS`). Past it the lease fails, naming
+the holder's process, the line that took the lease, its test and how long it
+has held the host.
+
 (slower-machines)=
 
 ### On a slower machine

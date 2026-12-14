@@ -7,6 +7,7 @@ import fcntl
 import getpass
 import multiprocessing as mp
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,6 @@ import textwrap
 import time
 from contextlib import ExitStack
 from pathlib import Path
-from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
@@ -405,16 +405,12 @@ def test_the_lock_call_scanner_sees_the_shapes_it_judges() -> None:
 
 
 def _refuse_polling(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make a lease that would poll fail at once, rather than wait for pytest-timeout.
+    """Make a lease that would poll fail at once, rather than wait.
 
-    ``time.sleep`` between rounds is the lease loop's only use of ``time``, and
-    it is reached only when every candidate it tried was busy.
+    With no wait budget the lease probes its candidates once and, if every
+    one it tried was busy, fails instead of polling again.
     """
-    monkeypatch.setattr(
-        _host_pool,
-        "time",
-        SimpleNamespace(sleep=lambda _s: pytest.fail("the lease polled on a busy host")),
-    )
+    monkeypatch.setattr(_host_pool, "LEASE_WAIT_SECONDS", 0)
 
 
 def test_a_lease_of_a_host_this_process_holds_raises_at_once(
@@ -463,3 +459,120 @@ def test_the_chaos_bed_never_draws_the_docker_host(monkeypatch: pytest.MonkeyPat
             held.enter_context(lease_unix_host([element]))
         with pytest.raises(SelfLeaseError), leased_bed():
             pass
+
+
+def _hold_host(lock_dir: str, element: str, secs: float, q) -> None:
+    with lease_unix_host([element], lock_dir=Path(lock_dir)):
+        q.put("held")
+        time.sleep(secs)
+
+
+def _start_holder(lock_dir: Path, element: str, secs: float) -> mp.Process:
+    """Hold *element*'s lease from another process for *secs*; return once it is held."""
+    q = mp.Queue()
+    holder = mp.Process(target=_hold_host, args=(str(lock_dir), element, secs, q))
+    holder.start()
+    assert q.get(timeout=10) == "held"
+    return holder
+
+
+# Run under pytest-timeout's signal method with the suite's func_only, as the
+# bed lanes do. Another process holds each test's host for longer than the
+# test's whole budget.
+_TIMED_LEASES = textwrap.dedent("""
+    import time
+
+    import pytest
+
+    from tests._fixtures._host_pool import lease_unix_host
+
+    @pytest.mark.timeout(2)
+    def test_the_wait_is_not_the_tests_time():
+        with lease_unix_host(["test1"]):
+            time.sleep(0.5)
+
+    @pytest.mark.timeout(2)
+    def test_the_clock_runs_again_after_the_wait():
+        with lease_unix_host(["test2"]):
+            time.sleep(5)
+""")
+
+
+@pytest.mark.serial_timing
+def test_waiting_for_a_lease_spends_none_of_the_tests_timeout(tmp_path: Path) -> None:
+    """A lease wait longer than the test's timeout is not the test's timeout (#2104).
+
+    The second test proves the timer is paused, not dropped: once the host is
+    leased the test's own work is timed again, and a body that overruns its
+    budget still times out.
+    """
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    (tmp_path / "test_timed.py").write_text(_TIMED_LEASES)
+    holders = [_start_holder(locks, "test1", 3.5), _start_holder(locks, "test2", 6.5)]
+    try:
+        inner = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "-p",
+                "no:randomly",
+                "-o",
+                "addopts=",
+                "-o",
+                "timeout_method=signal",
+                "-o",
+                "timeout_func_only=true",
+                "--rootdir",
+                str(tmp_path),
+                str(tmp_path / "test_timed.py"),
+            ],
+            env={
+                **{k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"},
+                BED_LOCK_ROOT_ENV: str(locks),
+                "PYTHONPATH": str(CHECKOUT_ROOT),
+            },
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    finally:
+        for holder in holders:
+            holder.join(timeout=10)
+    out = inner.stdout + inner.stderr
+    assert "::test_the_wait_is_not_the_tests_time" not in out, out
+    assert re.search(r"^1 failed, 1 passed", out, re.MULTILINE), out
+    assert re.search(
+        r"^FAILED .*::test_the_clock_runs_again_after_the_wait\b", out, re.MULTILINE
+    ), out
+    # It timed out in its own work, after the lease, not in the wait.
+    assert re.search(r">\s+time\.sleep\(5\)\nE\s+Failed: Timeout", out), out
+
+
+def test_a_lease_that_never_frees_fails_naming_its_holder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wait past the lease's own bound fails, naming who holds the host and for how long."""
+    monkeypatch.setattr(_host_pool, "LEASE_WAIT_SECONDS", 0.3)
+    holder = _start_holder(tmp_path, "test1", 30)
+    try:
+        with (
+            pytest.raises(WaitTimeoutError) as refused,
+            lease_unix_host(["test1"], lock_dir=tmp_path),
+        ):
+            pass
+    finally:
+        holder.terminate()
+        holder.join(timeout=10)
+    message = str(refused.value)
+    assert "test1" in message, message
+    assert f"pid {holder.pid}" in message, message
+    assert "_hold_host" in message, message
+    assert "test_a_lease_that_never_frees_fails_naming_its_holder" in message, message
+    assert re.search(r"held for \d+ s", message), message
