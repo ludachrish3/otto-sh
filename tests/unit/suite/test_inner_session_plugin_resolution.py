@@ -111,3 +111,67 @@ def test_a_plugin_installed_after_a_miss_is_found_by_the_next_run(one_project, s
     os.utime(site, ns=(before.st_atime_ns, before.st_mtime_ns))
     assert _run(tmp_path) == 0
     sys.modules.pop("otto_late_plugin", None)
+
+
+# ── a plugin that is there but fails to load ─────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("files", "cause"),
+    [
+        ({"pck/__init__.py": "raise RuntimeError('parent broke')\n"}, RuntimeError),
+        ({"pck/__init__.py": "import otto_no_such_dependency\n"}, ImportError),
+        ({"pck/__init__.py": "raise ValueError('parent refused')\n"}, ValueError),
+        ({"pck/plug.py": "import otto_no_such_dependency\n"}, ImportError),
+        ({"pck/plug.py": "raise RuntimeError('plugin broke')\n"}, RuntimeError),
+    ],
+    ids=[
+        "parent-raises",
+        "parent-lacks-a-dependency",
+        "parent-value-error",
+        "plugin-lacks-a-dependency",
+        "plugin-raises",
+    ],
+)
+def test_a_plugin_that_fails_to_load_is_reported_with_its_project_and_cause(
+    files, cause, one_project, site, tmp_path
+):
+    """Not "not installed", and not a bare traceback: the entry, the project, and why."""
+    _write(site, {"pck/__init__.py": "", "pck/plug.py": "", **files})
+    one_project(files={"tests/test_passes.py": _PASSES}, extra='pytest_plugins = ["pck.plug"]')
+    with pytest.raises(PytestPluginsError) as raised:
+        _run(tmp_path)
+    message = str(raised.value)
+    assert "project 'sut'" in message
+    assert "pytest_plugins" in message
+    assert "'pck.plug'" in message
+    assert "failed to load" in message
+    assert "not an installed" not in message
+    chain = []
+    error: BaseException | None = raised.value
+    while error is not None:
+        chain.append(error)
+        error = error.__cause__
+    assert any(isinstance(e, cause) for e in chain[1:])
+
+
+def test_a_plugin_module_already_imported_without_a_spec_loads(one_project, tmp_path, monkeypatch):
+    """A module an embedder put in ``sys.modules`` is loaded by ``-p`` as it is: found, not refused."""
+    import types
+
+    import pytest as _pytest
+
+    module = types.ModuleType("otto_embedded_plugin")
+    module.__spec__ = None
+
+    @_pytest.fixture
+    def embedded():
+        return "embedded"
+
+    module.embedded = embedded
+    monkeypatch.setitem(sys.modules, "otto_embedded_plugin", module)
+    one_project(
+        files={"tests/test_e.py": "def test_e(embedded):\n    assert embedded == 'embedded'\n"},
+        extra='pytest_plugins = ["otto_embedded_plugin"]',
+    )
+    assert _run(tmp_path) == 0

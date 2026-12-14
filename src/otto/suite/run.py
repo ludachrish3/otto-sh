@@ -73,13 +73,16 @@ class NoTestsMatchedError(OttoError, ValueError):
 
 
 class PytestPluginsError(OttoError, ValueError):
-    """A project's ``pytest_plugins`` setting names a plugin that is not installed.
+    """A project's ``pytest_plugins`` names a plugin that is not installed, or fails to load.
 
-    Raised before any pytest session starts, by a run, a listing or a
-    refresh of the test-names cache alike, so a run of several projects
-    never stops partway for it. The message has one line per entry that is
-    not installed, in every project the call searches, each naming the
-    project, its settings file and the entry.
+    A plugin that is not installed is found before any pytest session
+    starts, by a run, a listing or a refresh of the test-names cache alike,
+    so a run of several projects never stops partway for it: the message has
+    one line per such entry, in every project the call searches. A plugin
+    that is installed but raises as its session imports it (or a package
+    above it does) ends that session: the message names it, and the
+    original exception is its ``__cause__``. Each line names the project,
+    its settings file and the entry.
     """
 
 
@@ -1215,7 +1218,14 @@ def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ..
             if module in seen:
                 continue
             if name not in modules and not _importable(name, project.libs):
-                missing.append(_missing_plugin(project, name))
+                missing.append(
+                    _plugin_line(
+                        project,
+                        name,
+                        "which is not an installed pytest plugin: no pytest11 entry point "
+                        "and no importable module has that name",
+                    )
+                )
                 continue
             seen.add(module)
             kept.append(name)
@@ -1239,15 +1249,57 @@ def _importable(module: str, libs: "Sequence[Path]") -> bool:
     return module in sys.modules or find_init_module(module, list(libs)) is not None
 
 
-def _missing_plugin(project: "Project", name: str) -> str:
-    """Return the line of :class:`PytestPluginsError` for *project*'s entry *name*."""
+def _plugin_line(project: "Project", name: str, what: str) -> str:
+    """Return the line of :class:`PytestPluginsError` saying *what* of *project*'s entry *name*."""
     from ..config.scope import TOML_SETTINGS_PATH
 
     return (
         f"project {project.name!r}: pytest_plugins in {project.root / TOML_SETTINGS_PATH} "
-        f"names {name!r}, which is not an installed pytest plugin: no pytest11 entry "
-        "point and no importable module has that name"
+        f"names {name!r}, {what}"
     )
+
+
+class _ProjectPluginLoads:
+    """A session's pytest plugin that tells which of the project's plugins failed to load.
+
+    pytest imports each ``-p`` plugin in the order of
+    :func:`_session_plugin_args`, otto's first, and registers it under the
+    name it was given; an exception out of one ends ``pytest.main`` before
+    any test, naming neither the project nor the setting. When every one of
+    otto's plugins is in and one of the project's *names* is not (neither
+    registered nor blocked), that one was loading: :meth:`failure` says so.
+    Only the pluginmanager's public ``get_plugin`` and ``is_blocked`` are read.
+    """
+
+    def __init__(self, project: "Project", names: Sequence[str]) -> None:
+        self.project = project
+        self.names = tuple(names)
+        self.manager: Any = None
+
+    def pytest_plugin_registered(self, plugin: object, plugin_name: str, manager: Any) -> None:
+        """Keep the session's plugin manager: the first call is this plugin's own registration."""
+        del plugin, plugin_name
+        self.manager = manager
+
+    def failure(self, exc: Exception) -> "PytestPluginsError | None":
+        """Return the error naming the project plugin *exc* stopped, or ``None`` if none did."""
+        manager = self.manager
+        if manager is None:
+            return None
+
+        def loaded(name: str) -> bool:
+            return manager.get_plugin(name) is not None or manager.is_blocked(name)
+
+        if not all(loaded(name) for name in (*_RUNTIME_PLUGINS, _ORDER_PLUGIN)):
+            return None
+        pending = [name for name in self.names if not loaded(name)]
+        if not pending:
+            return None
+        return PytestPluginsError(
+            _plugin_line(
+                self.project, pending[0], f"which failed to load: {type(exc).__name__}: {exc}"
+            )
+        )
 
 
 def _session_plugin_args(project_plugins: Sequence[str], *, random_order: bool) -> list[str]:
@@ -1274,11 +1326,14 @@ def _session_plugin_args(project_plugins: Sequence[str], *, random_order: bool) 
     :data:`otto.models.settings.NEVER_LOADED_PYTEST_PLUGINS` out even then.
     """
     args = ["--disable-plugin-autoload"]
-    for name in project_plugins:
-        args += ["-p", name]
+    # otto's own first: pytest loads -p plugins in order, so a project plugin
+    # that fails to load is the first of the project's not yet loaded
+    # (_ProjectPluginLoads).
     for name in _RUNTIME_PLUGINS:
         args += ["-p", name]
     args += ["-p", _ORDER_PLUGIN if random_order else f"no:{_ORDER_PLUGIN}"]
+    for name in project_plugins:
+        args += ["-p", name]
     # The plugins otto keeps out of every session, and why: the settings model's
     # NEVER_LOADED_PYTEST_PLUGINS, which a project's pytest_plugins may not name
     # (a test pins this list to it). Neither loads unless something names it,
@@ -1408,15 +1463,16 @@ def _pytest_session(
         kept=kept,
         silent=collect_only,
     )
-    plugins: list[object] = [otto_plugin, fixtures_plugin]
+    loads = _ProjectPluginLoads(project, plugins)
+    session_plugins: list[object] = [loads, otto_plugin, fixtures_plugin]
     if final_junit is not None:
         from .plugin import JUnitPromotion
 
-        plugins.append(JUnitPromotion(final_name=final_junit.name, kept=kept))
+        session_plugins.append(JUnitPromotion(final_name=final_junit.name, kept=kept))
 
     import pytest
 
-    from ..registry import loading_test_files
+    from ..registry import RegistrationRefused, loading_test_files
 
     # Capture the exit code so we can propagate it after post-run steps. The
     # session imports the project's test files and conftests, and those may not
@@ -1430,7 +1486,15 @@ def _pytest_session(
             loading_test_files(),
             contextlib.redirect_stdout(stream),  # type: ignore[type-var]
         ):
-            rc = pytest.main([*base_args, *cache_args], plugins=plugins)
+            try:
+                rc = pytest.main([*base_args, *cache_args], plugins=session_plugins)
+            except RegistrationRefused:
+                raise
+            except Exception as exc:
+                failure = loads.failure(exc)
+                if failure is None:
+                    raise
+                raise failure from exc
     finally:
         # The next session in this process imports the files as they are
         # then: pytest would serve these modules from the last import.
