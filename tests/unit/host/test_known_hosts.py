@@ -192,6 +192,98 @@ def test_match_result_is_what_asyncssh_accepts_from_a_known_hosts_callable(tmp_p
 
 
 # ---------------------------------------------------------------------------
+# One parse per text, a fresh read per check
+# ---------------------------------------------------------------------------
+
+
+def _parses_of(monkeypatch: pytest.MonkeyPatch, text: str) -> list[str]:
+    """Record every time asyncssh parses *text* (a probe line is another text)."""
+    seen: list[str] = []
+    real = asyncssh.import_known_hosts
+
+    def spy(data: str) -> asyncssh.SSHKnownHosts:
+        if data == text:
+            seen.append(data)
+        return real(data)
+
+    monkeypatch.setattr(asyncssh, "import_known_hosts", spy)
+    return seen
+
+
+def test_an_unchanged_file_is_parsed_once_for_every_host_and_check(tmp_path, monkeypatch):
+    """Four hosts' connects ask the file eight times (the algorithm choice and
+    the handshake's callable each); the file is read every time and its text,
+    unchanged, is parsed once. A 1000-line file cost about 34 ms a parse."""
+    from otto.host.host_key_client import HostKeyCheck
+
+    keys = {name: _key() for name in ("r1", "r2", "r3", "r4")}
+    f = tmp_path / "known_hosts"
+    f.write_text("".join(f"{name} {_pub(key)}\n" for name, key in keys.items()))
+    parses = _parses_of(monkeypatch, f.read_text())
+    reads: list[Path] = []
+    real_read = KnownHosts._read
+
+    def counted_read(self: KnownHosts) -> str:
+        reads.append(self.path)
+        return real_read(self)
+
+    monkeypatch.setattr(KnownHosts, "_read", counted_read)
+    for name, key in keys.items():
+        check = HostKeyCheck.for_options(SshOptions(known_hosts=str(f)), name)
+        assert check.connect_kwargs()["server_host_key_algs"][0] == key.sig_algorithms[0].decode()
+        assert list(check(name, "10.0.0.5", None).host_keys) == [key]
+    assert KnownHosts(f).judge("r1", 22, keys["r1"]) is HostKeyVerdict.TRUSTED
+    assert len(reads) == 9
+    assert len(parses) == 1
+
+
+def test_a_same_size_rewrite_keeping_the_mtime_is_seen_by_the_next_check(tmp_path):
+    """The parse is reused only for the same text, never for the same stat: a
+    rewrite to another key of the same length, with the file's mtime put back,
+    is what the very next check judges."""
+    old, new = _key(), _key()
+    f = tmp_path / "known_hosts"
+    f.write_text(f"router1 {_pub(old)}\n")
+    before = f.stat()
+    store = KnownHosts(f)
+    assert store.judge("router1", 22, old) is HostKeyVerdict.TRUSTED
+    f.write_text(f"router1 {_pub(new)}\n")
+    os.utime(f, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert f.stat().st_size == before.st_size
+    assert f.stat().st_mtime_ns == before.st_mtime_ns
+    assert store.judge("router1", 22, old) is HostKeyVerdict.CHANGED
+    assert list(store.match("router1", 22).host_keys) == [new]
+
+
+def test_a_revocation_appended_between_two_checks_refuses_the_second(tmp_path):
+    """A line added after a check (another otto, or the user) counts at the next one."""
+    key = _key()
+    f = tmp_path / "known_hosts"
+    f.write_text(f"router1 {_pub(key)}\n")
+    store = KnownHosts(f)
+    assert store.judge("router1", 22, key) is HostKeyVerdict.TRUSTED
+    with f.open("a") as out:
+        out.write(f"@revoked router1 {_pub(key)}\n")
+    assert store.judge("router1", 22, key) is HostKeyVerdict.REVOKED
+
+
+def test_a_file_that_stops_parsing_refuses_every_check(tmp_path):
+    """A parse error is never remembered as a result: each check that reads
+    the broken text refuses, and the check after a repair passes."""
+    key = _key()
+    f = tmp_path / "known_hosts"
+    f.write_text(f"router1 {_pub(key)}\n")
+    store = KnownHosts(f)
+    assert store.judge("router1", 22, key) is HostKeyVerdict.TRUSTED
+    f.write_text(f"@bogus router1 {_pub(key)}\n")
+    for _ in range(2):
+        with pytest.raises(KnownHostsError, match=re.escape(str(f))):
+            store.judge("router1", 22, key)
+    f.write_text(f"router1 {_pub(key)}\n")
+    assert store.judge("router1", 22, key) is HostKeyVerdict.TRUSTED
+
+
+# ---------------------------------------------------------------------------
 # Recording
 # ---------------------------------------------------------------------------
 

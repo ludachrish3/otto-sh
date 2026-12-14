@@ -23,6 +23,7 @@ import contextlib
 import enum
 import errno
 import fcntl
+import functools
 import os
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass
@@ -167,6 +168,33 @@ def _unwritable(path: Path, err: OSError) -> KnownHostsUnwritableError:
     )
 
 
+_PARSED_TEXTS = 4
+"""How many distinct known-hosts texts :func:`_parsed` keeps: a command names
+one file, or a few when hosts set their own ``known_hosts``."""
+
+
+@functools.lru_cache(maxsize=_PARSED_TEXTS)
+def _parsed(text: str) -> asyncssh.SSHKnownHosts:
+    """Return asyncssh's parse of *text*: the one place a known-hosts file is parsed.
+
+    Remembered by the text itself, never by the file's name or stat: every
+    check still reads the file (:meth:`KnownHosts._read`), and only a read
+    that returns exactly the text already parsed reuses its parse. A file
+    rewritten in place, even to the same length within one mtime tick, is
+    another text and is parsed afresh, so nothing judged here is older than
+    the read that asked. The parse is a pure function of the text and asyncssh
+    only reads it to match, so sharing it changes no answer. A text asyncssh
+    cannot parse raises each time (an exception is not remembered).
+
+    Each connect asks the file twice (the host-key algorithms otto offers,
+    then the handshake's own check) and a first use twice more, so a command
+    opening several hosts asked asyncssh to parse the same file over and over:
+    a 300-line file cost about 18 ms a parse and a 1000-line one about 34 ms,
+    on the event loop. The memo lives in this process's memory only.
+    """
+    return asyncssh.import_known_hosts(text)
+
+
 def _matches(parsed: asyncssh.SSHKnownHosts, name: str) -> HostKeyMatch:
     """Return asyncssh's match for *name* alone: no address, no port fallback."""
     return HostKeyMatch(*parsed.match(name, "", None))
@@ -234,7 +262,7 @@ class KnownHosts:
         names = list(dict.fromkeys([entry_name(alias, port), alias, _bracketed_name(alias, port)]))
         self._refuse_subject_lines(text, names)
         try:
-            parsed = asyncssh.import_known_hosts(text)
+            parsed = _parsed(text)
         except ValueError as err:
             raise KnownHostsError(f"{self.path}: {err}") from err
         found = [_matches(parsed, name) for name in names]
