@@ -1388,9 +1388,10 @@ class KeptOutPytestPlugin:
     """Its top-level package. A ``pytest_plugins`` entry naming any module of
     it is refused, and so is an entry point that loads one."""
     names: tuple[str, ...]
-    """Every name pytest loads it by: its ``pytest11`` entry-point name and its
-    plugin module. The session blocks each with ``-p no:<name>``."""
+    """Every name pytest loads it by, which is its ``pytest11`` entry-point name
+    and its plugin module. The session blocks each with ``-p no:<name>``."""
     why: str
+    """The reason, as the error refusing a ``pytest_plugins`` entry gives it."""
 
 
 NEVER_LOADED_PYTEST_PLUGINS: tuple[KeptOutPytestPlugin, ...] = (
