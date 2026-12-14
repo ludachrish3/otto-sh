@@ -321,4 +321,19 @@ static inline void __list_del_entry(struct list_head *entry)
 }
 #endif
 
+/* ---- compile-time assertions ------------------------------------------- */
+
+/*
+ * KMODCOV_STATIC_ASSERT(cond, name): fails the build when COND is false, with
+ * NAME in the compiler's message ("size of array 'NAME' is negative"). A
+ * negative-array typedef rather than _Static_assert or BUILD_BUG_ON_MSG: gcc
+ * 4.7 under a 2.6 kbuild's -std=gnu89 has neither, and the typedef works at
+ * file scope on every gcc and clang the library builds with. NAME must be
+ * unique in its file.
+ */
+#ifndef KMODCOV_STATIC_ASSERT
+#define KMODCOV_STATIC_ASSERT(cond, name) \
+	typedef char name[(cond) ? 1 : -1] __attribute__((unused))
+#endif
+
 #endif /* OTTO_KMODCOV_COMPAT_H */

@@ -175,6 +175,17 @@ is build-proven (compiled against that kernel's tree, never loaded) on the
 kernel columns of the {ref}`compatibility matrix <kmodcov-matrix>`, and the
 two untested arms are proven by nothing yet.
 
+gcc 4.7 and 4.8 lay out 8 counter kinds per unit, not the 9 of gcc 4.9.
+A library built with gcc 4.7 or 4.8 by an earlier otto counted 9, misread
+every unit and failed every consumer load with `-ENOMEM`; rebuild it with
+this otto. The library now checks its gcc's layout when it compiles (a
+wrong table stops the build with `size of array 'kmodcov_layout_...' is
+negative`) and checks a consumer's first unit when it loads: a unit it
+would misread fails the load with `-EINVAL` and the kernel log line
+`otto_kmodcov: <module>: the first unit's coverage data is not laid out as
+this library expects`. gcc 4.8 is build-proven only; no load with it has
+been checked yet.
+
 | name | what it does | arms by kernel version | proven by |
 |---|---|---|---|
 | `KMODCOV_MKDIR(path)` | create the last component of an absolute path whose parents exist; `-EEXIST` counts as success | below 2.6.39 `path_lookup` + `lookup_create`; 2.6.39–3.0 the same with `kern_path_parent` (untested); 3.1–3.5 `kern_path_create` with `done_path_create` written out (untested); 3.6–4.0 `kern_path_create` with `->d_inode`; 4.1–5.11 `d_inode()`; 5.12–6.2 `mnt_user_ns`; 6.3–6.14 `mnt_idmap`; 6.15+ `vfs_mkdir` returns the dentry | `2.6.32`, `3.13`, `4.4`, `5.15`, the beds' 6.8 live, and the 6.8 tree (`x86_64-cross`), `6.17`, the untested arms: none |

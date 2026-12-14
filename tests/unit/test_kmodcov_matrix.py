@@ -93,6 +93,7 @@ def test_the_cross_rows_are_gone_and_every_build_row_has_its_new_id(committed):
         "build-instrumented-bracketed",
         "build-fixture-untouched",
         "build-linked-against-library",
+        "build-gcc-layout-assertions",
         "build-library-warning-free",
         "build-clang-backend-compiles",
         "build-ctors-convention-bracketed",

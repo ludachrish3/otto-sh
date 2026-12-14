@@ -377,6 +377,15 @@ void kmodcov_ctor_info(struct gcov_info *info)
 		gcov_info_forget(info);
 		return;
 	}
+	if (!c->n_objs) {
+		int err = gcov_info_plausible(info, c->mod);
+
+		if (err) {
+			c->err = err;
+			gcov_info_forget(info);
+			return;
+		}
+	}
 	if (kmodcov_version && gcov_info_version(info) != kmodcov_version) {
 		pr_err("%s: gcov format %#x differs from the format already registered (%#x); build every consumer and the library with one compiler\n",
 		       c->mod->name, gcov_info_version(info), kmodcov_version);

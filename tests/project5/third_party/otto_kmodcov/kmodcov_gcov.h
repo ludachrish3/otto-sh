@@ -115,6 +115,15 @@ bool gcov_info_built_by_this_compiler(struct gcov_info *info, const char *mod,
 				      int *have, int *want);
 
 /*
+ * 0 when what this build reads from *info is plausible for a unit of MOD (a
+ * function count in range, its pointers inside MOD), else -EINVAL after
+ * logging the refusal. Asked of a consumer's first unit only, after
+ * gcov_info_built_by_this_compiler() said yes: a layout this build gets
+ * wrong is refused by name instead of misread.
+ */
+int gcov_info_plausible(struct gcov_info *info, struct module *mod);
+
+/*
  * Release whatever the backend allocated to present a LIVE unit — never its
  * counters or filename, which are the consumer's own. A no-op where the
  * live gcov_info is the consumer's static data (gcc).
