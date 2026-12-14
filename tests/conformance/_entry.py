@@ -54,8 +54,10 @@ the leg (:data:`~tests.conformance._sample.PROXIED_SUFFIX`).
 
 import ast
 import contextlib
+import contextvars
 import copy
 import dataclasses
+import functools
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager
 from typing import Any
@@ -564,16 +566,44 @@ async def issue(
     The value is judged here, by :func:`~tests.conformance._framing.clean`,
     because a frame that reaches only the value is seen by no log sink.
     """
-    if resolved.entry == EXEC:
-        result = await host.exec(cmd, **kwargs)
-    else:
-        result = (await host.run(cmd, **kwargs)).only
+    result = await issued(host, resolved.entry, cmd, **kwargs)
     return clean(result, resolved, cmd if isinstance(cmd, str) else cmd.cmd)
+
+
+async def issued(
+    host: BaseHost, entry: str, cmd: "str | ShellCommand", **kwargs: Any
+) -> CommandResult:
+    """*cmd*'s value through *entry*, ``exec`` or ``run``, unjudged: its caller judges it."""
+    if entry == EXEC:
+        return await host.exec(cmd, **kwargs)  # value judged by issue or the answer judges
+    return (await host.run(cmd, **kwargs)).only  # value judged by issue or the answer judges
 
 
 async def _mark(session: Any, _ctx: Any) -> None:
     """Run :data:`HOOK_MARK` on the session being set up, through the handle the hook gets."""
     clean_labelled((await session.run(HOOK_MARK)).only, MARKING_SETUP_HOOK, HOOK_MARK)
+
+
+_SETUP_ALSO: "contextvars.ContextVar[str | None]" = contextvars.ContextVar(
+    "_SETUP_ALSO", default=None
+)
+"""A command the marking hook also runs after its mark, set by :func:`setup_also_runs`."""
+
+
+@contextlib.contextmanager
+def setup_also_runs(command: str) -> Iterator[None]:
+    """Have a hooked host opened inside this block also run *command* on each session it sets up."""
+    token = _SETUP_ALSO.set(command)
+    try:
+        yield
+    finally:
+        _SETUP_ALSO.reset(token)
+
+
+async def _mark_then(command: str, session: Any, ctx: Any) -> None:
+    """:func:`_mark`, then *command* on the same session."""
+    await _mark(session, ctx)
+    clean_labelled((await session.run(command)).only, MARKING_SETUP_HOOK, command)
 
 
 @contextlib.contextmanager
@@ -582,9 +612,12 @@ def marking_session_setup() -> Iterator[str]:
 
     :func:`tests._fixtures.session_setup_hooks.temporary_session_setup`, under
     a name of this context's own, so two overlapping hooked hosts never share
-    (and never remove) one registry entry.
+    (and never remove) one registry entry. Inside :func:`setup_also_runs`,
+    the hook also runs that block's command after its mark.
     """
-    with temporary_session_setup(MARKING_SETUP_HOOK, hook=_mark) as name:
+    also = _SETUP_ALSO.get()
+    hook = _mark if also is None else functools.partial(_mark_then, also)
+    with temporary_session_setup(MARKING_SETUP_HOOK, hook=hook) as name:
         yield name
 
 

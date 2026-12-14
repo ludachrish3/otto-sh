@@ -82,7 +82,7 @@ _PYTEST_TIMEOUT_FLOOR_S = 60
 # The fourth: the Makefile's session-wide wrap. Derived below, next to its test.
 _MAKE_SESSION_CAP_FLOOR_S = 1800
 # The conformance bed lane has its own wrap. Derived below, next to its test.
-_CONFORMANCE_BED_CAP_FLOOR_S = 2461
+_CONFORMANCE_BED_CAP_FLOOR_S = 2519
 # coverage-python's legs have their own wrap. Derived below, next to its test.
 _COVERAGE_CAP_FLOOR_S = 3000
 # A CI job that invokes a wrapped lane must outlast the wrap AND the setup
@@ -373,7 +373,7 @@ def test_make_declares_a_session_cap_far_above_the_leg() -> None:
 # the whole lane took 1788 s on a quiet machine, 1980 s beside another
 # session's emulated build and 2083 s beside two other sessions' work, a
 # spread of 295 s. With the path contracts folded in it took 2212 s and 2311 s on
-# a quiet machine. The floor
+# a quiet machine, and with the answer contracts 2369 s. The floor
 # is the slowest of them plus 150 s: a cap under it is inside the lane's own
 # spread, and a slow guest would end a healthy run as exit 124 with no failing
 # test behind it. A lane that grows past the floor's premise re-measures and
