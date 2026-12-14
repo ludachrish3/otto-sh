@@ -275,7 +275,7 @@ from otto.host.unix_host import UnixHost
 from otto.invocation import RegistrySnapshot
 from otto.labs.loader import Lab
 from otto.run_context import OttoContext, reset_context, set_context
-from otto.suite import _alarm
+from otto.suite import _retry
 from otto.suite._retry import report_retries, retry_hookwrapper
 from tests._fixtures import _conftest_rebind
 from tests._fixtures._coverage_preinit import (
@@ -359,10 +359,10 @@ def pytest_configure(config):  # type: ignore[no-untyped-def]
     if not config.pluginmanager.has_plugin("otto-conftest-rebind"):
         config.pluginmanager.register(_conftest_rebind, name="otto-conftest-rebind")
     # The per-test timeout's handler for async tests, the one `otto test`
-    # registers too (otto.suite._alarm: why raising from the handler leaves a
+    # registers too (otto.suite._retry: why raising from the handler leaves a
     # hung async test hung, #2036).
     if not config.pluginmanager.has_plugin("otto-alarm"):
-        config.pluginmanager.register(_alarm, name="otto-alarm")
+        config.pluginmanager.register(_retry, name="otto-alarm")
     from otto import invocation
 
     invocation._FORGET_OBSERVER = _archive_closed_wider_loop  # test support seam

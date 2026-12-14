@@ -5,20 +5,21 @@ thread is in. For an async test parked in the loop's ``select`` that ends the
 test; for one whose alarm lands inside a task step or a callback, asyncio keeps
 the exception (as that task's result, or a logged callback error) and the test
 hangs on with its timeout spent — a conformance-bed item held its lane to the
-wall limit that way (#2036). :mod:`otto.suite._alarm` cancels the test's task
+wall limit that way (#2036). :mod:`otto.suite._retry` cancels the test's task
 instead and dumps every task's await chain first.
 
 Each pin materializes a tiny tree and runs it in a subprocess with its own
 rootdir, as ``test_retry_semantics.py`` does, registering the plugin the way
 ``tests/conftest.py`` and ``otto test`` do.
 
-Proven red against the tree without ``otto.suite._alarm`` registered: the busy
+Proven red against the tree without the alarm plugin (``otto.suite._retry``) registered: the busy
 pins run into the subprocess's own timeout (the test never ends), and the dump
 pin finds no await chain.
 """
 
 import ast
 import os
+import re
 import subprocess
 import sys
 import time
@@ -46,12 +47,12 @@ _INNER_CONFTEST = dedent(
     """\
     import pytest
 
-    from otto.suite import _alarm
+    from otto.suite import _retry
     from otto.suite._retry import retry_hookwrapper
 
 
     def pytest_configure(config):
-        config.pluginmanager.register(_alarm, name="otto-alarm")
+        config.pluginmanager.register(_retry, name="otto-alarm")
 
 
     @pytest.hookimpl(hookwrapper=True)
@@ -79,6 +80,10 @@ _BUSY_PRELUDE = dedent(
         await asyncio.get_running_loop().create_future()
     """
 )
+
+# pytest-timeout's own failure at a 1 s timeout: "Timeout >1.0s" at its
+# declared floor (2.3.1), "Timeout (>1.0s) from pytest-timeout" from 2.4.
+_TIMED_OUT = re.compile(r"Failed: Timeout \(?>1\.0s")
 
 # Bound on a pin's subprocess: a test the alarm fails to end hangs into it.
 _SUBPROCESS_BOUND_S = 60
@@ -142,7 +147,7 @@ def test_a_busy_async_test_fails_on_its_timeout_instead_of_hanging(tmp_path):
     )
     assert result is not None, f"the hung test outlived its timeout ({elapsed:.0f}s)"
     assert "1 failed" in result.stdout, result.stdout + result.stderr
-    assert "Timeout (>1.0s) from pytest-timeout" in result.stdout, result.stdout
+    assert _TIMED_OUT.search(result.stdout), result.stdout
     assert "CancelledError" not in result.stdout.split("short test summary")[-1], result.stdout
     assert elapsed < 20, f"the timeout ended the test only after {elapsed:.1f}s"
 
@@ -188,7 +193,30 @@ def test_a_test_that_refuses_its_cancellation_still_fails(tmp_path):
     )
     assert result is not None, f"the test outlived its timeout and its grace ({elapsed:.0f}s)"
     assert "1 failed" in result.stdout, result.stdout + result.stderr
-    assert "Timeout (>1.0s) from pytest-timeout" in result.stdout, result.stdout
+    assert _TIMED_OUT.search(result.stdout), result.stdout
+
+
+@pytest.mark.serial_timing
+def test_a_sync_test_keeps_pytest_timeouts_own_failure(tmp_path):
+    """No task to cancel: the handler leaves the alarm to pytest-timeout's own
+    path, whole, at whichever version is installed — the floor run reads no
+    attribute its floor lacks (the wheel smoke at the floors found one)."""
+    result, elapsed = _run_inner(
+        tmp_path,
+        """\
+        import time
+
+
+        @pytest.mark.timeout(1)
+        def test_sleeps_past_its_timeout():
+            time.sleep(30)
+        """,
+    )
+    assert result is not None, f"the sync test outlived its timeout ({elapsed:.0f}s)"
+    assert "1 failed" in result.stdout, result.stdout + result.stderr
+    assert _TIMED_OUT.search(result.stdout), result.stdout
+    assert "pending asyncio task(s)" not in result.stderr, result.stderr
+    assert elapsed < 20
 
 
 @pytest.mark.serial_timing
@@ -226,7 +254,7 @@ def test_a_retried_async_attempt_is_bounded_too(tmp_path):
 def test_otto_test_registers_the_alarm_plugin():
     """``otto test``'s session hands pytest the module as a plugin."""
     source = (CHECKOUT_ROOT / "src" / "otto" / "suite" / "run.py").read_text()
-    assert "plugins: list[object] = [otto_plugin, fixtures_plugin, _alarm]" in source
+    assert "plugins: list[object] = [otto_plugin, fixtures_plugin, _retry]" in source
 
 
 def test_the_dev_conftest_registers_the_alarm_plugin():
@@ -243,6 +271,6 @@ def test_the_dev_conftest_registers_the_alarm_plugin():
         if isinstance(node, ast.Call)
         and getattr(node.func, "attr", None) == "register"
         and node.args
-        and getattr(node.args[0], "id", None) == "_alarm"
+        and getattr(node.args[0], "id", None) == "_retry"
     ]
-    assert registered, "tests/conftest.py's pytest_configure must register otto.suite._alarm"
+    assert registered, "tests/conftest.py's pytest_configure must register otto.suite._retry"
