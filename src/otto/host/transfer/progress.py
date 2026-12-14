@@ -103,9 +103,53 @@ class _LiteralEmojiTextColumn(TextColumn):
         return text
 
 
+class _TransferProgress(Progress):
+    """A :class:`~rich.progress.Progress` whose new rows wait for the next timed refresh.
+
+    Rich's ``add_task`` redraws the whole table at once, and a transfer adds
+    one task per file, so N files cost 1 + 2 + ... + N row renders -- 0.5
+    CPU seconds of rendering for 100 small files, 6.8 for 400 (#455). This
+    Progress always auto-refreshes (:func:`make_transfer_progress` builds it
+    that way), so the timed refresh paints a new row within one tick anyway:
+    the redraw ``add_task`` asks for is skipped, and the rendering cost is
+    linear in the file count. Every other refresh, explicit or timed, and the
+    final frame on ``stop`` are untouched.
+    """
+
+    _adding_task: bool = False
+
+    @override
+    def add_task(
+        self,
+        description: str,
+        start: bool = True,
+        total: float | None = 100.0,
+        completed: int = 0,
+        visible: bool = True,
+        **fields: object,
+    ) -> TaskID:
+        self._adding_task = True
+        try:
+            return super().add_task(
+                description,
+                start=start,
+                total=total,
+                completed=completed,
+                visible=visible,
+                **fields,
+            )
+        finally:
+            self._adding_task = False
+
+    @override
+    def refresh(self) -> None:
+        if not self._adding_task:
+            super().refresh()
+
+
 def make_transfer_progress() -> Progress:
     """Return a pre-configured Rich Progress suited for file transfers."""
-    return Progress(
+    return _TransferProgress(
         _LiteralEmojiTextColumn("[bold blue]{task.description}"),
         BarColumn(),
         DownloadColumn(),

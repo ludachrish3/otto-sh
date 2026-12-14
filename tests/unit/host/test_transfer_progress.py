@@ -227,3 +227,83 @@ class TestBaseFileTransferProgressWiring:
         assert set(result.value.keys()) == {short, long}
         assert not result.value[short].is_ok
         assert not result.value[long].is_ok
+
+
+# ---------------------------------------------------------------------------
+# A multi-file transfer's progress costs linear, not quadratic, rendering
+# ---------------------------------------------------------------------------
+
+
+class TestProgressRenderingIsLinearInFileCount:
+    """Each file's row must not redraw every earlier file's row.
+
+    Rich's ``Progress.add_task`` redraws the whole Live table, and every
+    file of a transfer adds a task, so a transfer of N files rendered
+    1 + 2 + ... + N rows: 0.5 CPU seconds of rendering for 100 stubbed files,
+    6.8 for 400. Counted in rows rendered rather than seconds, so the test is
+    deterministic: the Live's timed refresh (the one that paints new rows on
+    a terminal) is switched off, leaving only the renders the transfer itself
+    asks for.
+    """
+
+    async def _rows_rendered(self, count: int, *, terminal: bool) -> "tuple[int, str]":
+        from rich.console import Console
+
+        console = Console(
+            record=True, width=120, height=25, force_terminal=terminal, color_system=None
+        )
+        rows = 0
+        real_render = transfer_mod._LiteralEmojiTextColumn.render
+        real_make = transfer_mod.make_transfer_progress
+
+        def counting_render(column, task):
+            nonlocal rows
+            rows += 1
+            return real_render(column, task)
+
+        def untimed_progress():
+            progress = real_make()
+            progress.live.auto_refresh = False
+            return progress
+
+        class Stub(BaseFileTransfer):
+            async def run_put(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+                for s in src_files:
+                    handler = progress_factory()
+                    handler(str(s), str(dest_dir / s.name), 2048, 4096)
+                    handler(str(s), str(dest_dir / s.name), 4096, 4096)
+                return {
+                    s: Result(status=Status.Success, value=dest_dir / s.name) for s in src_files
+                }
+
+            async def run_get(self, src_files, dest_dir, progress_factory, *, concurrent=True):
+                raise NotImplementedError
+
+        files = [Path(f"/src/f{i:04}.bin") for i in range(count)]
+        with (
+            patch.object(transfer_mod, "CONSOLE", console),
+            patch.object(transfer_mod, "make_transfer_progress", new=untimed_progress),
+            patch.object(transfer_mod._LiteralEmojiTextColumn, "render", new=counting_render),
+        ):
+            result = await Stub(name="stub").put_files(src_files=files, dest_dir=Path("/dest"))
+        assert result.is_ok
+        return rows, console.export_text()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("terminal", [True, False], ids=["terminal", "not-a-terminal"])
+    async def test_twice_the_files_render_about_twice_the_rows(self, terminal):
+        small, _ = await self._rows_rendered(40, terminal=terminal)
+        large, _ = await self._rows_rendered(80, terminal=terminal)
+        assert large <= 2.5 * small, (
+            f"40 files rendered {small} rows, 80 rendered {large}: "
+            "the progress table is redrawn whole for every file"
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("terminal", [True, False], ids=["terminal", "not-a-terminal"])
+    async def test_the_final_frame_still_shows_every_file_finished(self, terminal):
+        _, text = await self._rows_rendered(30, terminal=terminal)
+        last_frame = text.split("f0000.bin")[-1]
+        for i in range(1, 30):
+            assert f"f{i:04}.bin" in last_frame, f"f{i:04}.bin is missing from the final frame"
+        assert last_frame.count("4.1/4.1 kB") == 30  # f0000.bin's own bar included
