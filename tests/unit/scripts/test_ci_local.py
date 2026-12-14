@@ -337,6 +337,27 @@ def test_a_step_that_outlives_its_timeout_is_ended_with_its_children(tmp_path: P
     )
 
 
+def test_a_timed_out_step_that_obeys_sigterm_ends_without_waiting_out_the_grace(
+    tmp_path: Path,
+) -> None:
+    """The step's shell is reaped while waiting: a zombie would hold its group the whole grace."""
+    started = time.monotonic()
+    with (tmp_path / "log").open("w") as out, pytest.raises(subprocess.TimeoutExpired):
+        ci_local.bash("sleep 60 & wait", {"PATH": "/usr/bin:/bin"}, out, 1)
+    assert time.monotonic() - started < 1 + ci_local.TERM_GRACE_S / 2
+
+
+def test_a_step_that_ignores_sigterm_is_killed_after_the_grace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ci_local, "TERM_GRACE_S", 0.5)
+    script = f"trap '' TERM; sleep 60 & echo $! > {tmp_path}/child; wait"
+    with (tmp_path / "log").open("w") as out, pytest.raises(subprocess.TimeoutExpired):
+        ci_local.bash(script, {"PATH": "/usr/bin:/bin"}, out, 1)
+    child = int((tmp_path / "child").read_text())
+    assert not Path(f"/proc/{child}").exists()
+
+
 # ─── artifacts ──────────────────────────────────────────────────────────────
 
 

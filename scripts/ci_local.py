@@ -77,6 +77,12 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+from scripts.process_group import (  # noqa: E402 -- path set up above
+    UndrainedError,
+    drain_after_kill,
+    group_alive,
+    signal_group,
+)
 from tests._fixtures.gha_matrix import matrix_rows, render  # noqa: E402 -- path set up above
 
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -747,16 +753,29 @@ _LIVE_LOCK = threading.Lock()
 _STOPPING = threading.Event()
 
 
+TERM_GRACE_S = 10.0
+"""How long a step's process group has to leave after SIGTERM before SIGKILL."""
+
+
 def _end_group(proc: "subprocess.Popen[bytes]") -> None:
-    """Stop every process left in *proc*'s group: TERM, then KILL after ten seconds."""
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(proc.pid, signal.SIGTERM)
-        for _ in range(100):
-            os.killpg(proc.pid, 0)  # raises once the group is empty
-            time.sleep(0.1)
-        os.killpg(proc.pid, signal.SIGKILL)
-    with contextlib.suppress(subprocess.TimeoutExpired):
-        proc.wait(timeout=10)
+    """Stop every process left in *proc*'s group: TERM, then the shared SIGKILL drain.
+
+    The wait reaps the step's own shell as it goes: unreaped, it is a zombie
+    that keeps its group alive, and the grace would always run out. Past the
+    grace, scripts/process_group.py's :func:`drain_after_kill` kills and drains
+    the group, raising :class:`UndrainedError` naming what survived.
+    """
+    from otto.utils import WaitTimeoutError, wait_for  # the one poll-until-deadline spelling
+
+    def gone() -> bool:
+        return proc.poll() is not None and not group_alive(proc.pid)
+
+    with contextlib.suppress(PermissionError):  # a member we may not signal: the drain names it
+        signal_group(proc.pid, signal.SIGTERM)
+    try:
+        wait_for(gone, TERM_GRACE_S, on_timeout="step group still running after SIGTERM")
+    except WaitTimeoutError:
+        drain_after_kill(proc)
 
 
 def bash(script: str, env: "Mapping[str, str]", out: IO[str], timeout: float) -> int:
@@ -793,7 +812,15 @@ def end_every_step() -> None:
         _STOPPING.set()
         procs = list(_LIVE)
     for proc in procs:
+        _end_group_reporting(proc)
+
+
+def _end_group_reporting(proc: "subprocess.Popen[bytes]") -> None:
+    """:func:`_end_group`, printing an undrained group so the other steps still get ended."""
+    try:
         _end_group(proc)
+    except UndrainedError as exc:
+        print(f"ci-local: {exc}", file=sys.stderr)
 
 
 def run_unit(unit: Unit, env0: "Mapping[str, str]", ctx: Context, stop: threading.Event) -> Result:
