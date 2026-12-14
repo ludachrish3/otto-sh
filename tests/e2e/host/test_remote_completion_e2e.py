@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+from otto.config.completion_cache import install_dirname
 from otto.config.home import workspace_key
 from otto.utils import WaitTimeoutError, wait_for
 from tests._fixtures._host_pool import UNIX_POOL as _UNIX_POOL
@@ -135,7 +136,15 @@ def test_remote_completion_lists_live_host(monkeypatch, tmp_path: Path, unix_hos
     # -- pinning OTTO_XDIR no longer relocates it, and without OTTO_HOME this
     # test would read and write the developer's real ~/.otto.
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "otto-home"))
-    cache_file = tmp_path / "otto-home" / workspace_key([PROJECT1]) / "remote_completion_cache.json"
+    # Beside this install's completion cache: the workspace home holds one
+    # directory per otto install (the otto under test is this interpreter's).
+    cache_file = (
+        tmp_path
+        / "otto-home"
+        / workspace_key([PROJECT1])
+        / install_dirname()
+        / "remote_completion_cache.json"
+    )
 
     nonce = f"otto-completion-{uuid.uuid4().hex[:8]}"
     remote_dir = f"/tmp/{nonce}"
