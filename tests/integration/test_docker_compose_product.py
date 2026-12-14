@@ -36,6 +36,7 @@ from otto.utils import wait_for_async
 # docker parent), ``lab``, ``suffix`` and the autouse ``_deployment_config``,
 # which installs a run on ``lab`` and hands ``deploy`` the ``projects`` fixture
 # below in place of the bootstrapped projects.
+from tests._fixtures.docker_base import SAMPLE_BASE_IMAGE
 from tests._fixtures.project_scaffold import make_project
 from tests.integration import test_docker_use_case as use_case_module
 from tests.integration.test_docker_use_case import LAB, _reap
@@ -86,7 +87,7 @@ def _write_project(root: Path, suffix: str, payload: str) -> Path:
         files={
             "payload/payload.txt": payload,
             "docker/Dockerfile": (
-                f"FROM alpine:3.20\nCOPY payload.txt /payload.txt\nCMD {_SLEEPER}\n"
+                f"FROM {SAMPLE_BASE_IMAGE}\nCOPY payload.txt /payload.txt\nCMD {_SLEEPER}\n"
             ),
             "docker/compose.yml": (
                 f"services:\n  {SERVICE}:\n    image: {image}:latest\n    command: {_SLEEPER}\n"
@@ -301,7 +302,7 @@ async def test_the_health_probe_reads_real_daemon_output(parent, suffix):
 
     async def up(shape: str) -> str:
         compose = "services:\n" + "".join(
-            f"  {svc}:\n    image: alpine:3.20\n    command: {cmd}\n"
+            f"  {svc}:\n    image: {SAMPLE_BASE_IMAGE}\n    command: {cmd}\n"
             for svc, cmd in shapes[shape].items()
         )
         path = f"{work}/{shape}.yml"

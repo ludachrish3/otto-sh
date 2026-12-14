@@ -37,6 +37,7 @@ from otto import layout
 from otto.coverage.capture.model import Capture
 from otto.coverage.store.model import CoverageStore
 from tests._fixtures._host_pool import docker_host_lease
+from tests._fixtures.docker_base import SAMPLE_BASE_IMAGE
 from tests.e2e._otto_subprocess import PROJECT5, SHARED_BED_CLEANUP, run_otto
 from tests.e2e.cov._project5_build import (
     DOCKER3_LAB,
@@ -169,7 +170,7 @@ class TestDockerImageCoverage:
         # in the daemon's cache (the suite's teardown removes only the loaded image),
         # so an all-absent listing (a broken `docker images` call, a wrong
         # host) reads the same as a genuinely clean one without this.
-        assert "alpine:3.20" in listings["images"]
+        assert SAMPLE_BASE_IMAGE in listings["images"]
 
     def test_cleanup_removes_the_root_owned_cov_dirs_through_sudo(self, tmp_path):
         """#777: cleanup sweeps the root-owned bind-mount ``cov_dir``s, elevated.
