@@ -13,16 +13,25 @@ so with the lookup held to the linker cache.
 These tests run in a clean subprocess because ``sys.modules`` is
 process-global: asyncssh loaded by any earlier test would make the import under
 test a no-op. Each one replaces the three legs of the stdlib lookup with
-recorders that find nothing, and refuses every ``ctypes.CDLL`` load by absolute
+recorders that find nothing, refuses every ``ctypes.CDLL`` load by absolute
 path (asyncssh tries nettle in the Python installation's ``lib`` directories
-before asking ``find_library``). That is the worst case (every name a miss) and
-needs no library, compiler or ``ldconfig`` on the machine running it.
+before asking ``find_library``) and refuses the one ``ldconfig -p`` listing
+otto runs itself, so every name reaches the cache leg. That is the worst case
+(every name a miss) and needs no library, compiler or ``ldconfig`` on the
+machine running it.
+
+The listing (``_linker_cache_lookup``'s prefilter) is pinned in process, with
+a listing the test writes.
 """
 
+import ctypes.util
 import json
 import subprocess
 import sys
 
+import pytest
+
+from otto.host import _asyncssh
 from tests.e2e._otto_subprocess import CHECKOUT_ROOT, coverage_subprocess_env
 
 PROBED_LIBRARIES = [
@@ -79,6 +88,8 @@ ctypes.CDLL = RefuseByPath
 def audit(event, args):
     if event == "subprocess.Popen":
         spawned.append(str(args[0]))
+        if str(args[0]).endswith("ldconfig"):
+            raise OSError("listing refused by the test")
 
 sys.addaudithook(audit)
 platform_lookup = ctypes.util.find_library
@@ -117,7 +128,8 @@ def test_the_connect_path_asks_only_the_linker_cache() -> None:
     assert seen["loaded"] is True
     assert seen["asked"]["gcc"] == []
     assert seen["asked"]["ld"] == []
-    assert seen["spawned"] == []
+    # The one listing the prefilter asks for, never a compiler or a linker.
+    assert seen["spawned"] == ["/sbin/ldconfig"]
 
 
 def test_the_probed_names_are_the_pinned_set() -> None:
@@ -174,3 +186,67 @@ def test_the_platform_lookup_is_put_back_when_the_import_fails() -> None:
 
     assert seen["loaded"] is False
     assert seen["restored"] is True
+
+
+# ---------------------------------------------------------------------------
+# One listing for every name asyncssh asks
+# ---------------------------------------------------------------------------
+
+_LISTING = (
+    b"1234 libs found in cache `/etc/ld.so.cache'\n"
+    b"\tlibnettle.so.8 (libc6,x86-64) => /lib/x86_64-linux-gnu/libnettle.so.8\n"
+    b"\tlibc.so.6 (libc6,x86-64) => /lib/x86_64-linux-gnu/libc.so.6\n"
+)
+"""An ``ldconfig -p`` listing holding nettle 8 and no liboqs."""
+
+
+@pytest.fixture
+def cache_leg(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Replace the stdlib's cache leg with a recorder that finds ``libnettle.so.8``."""
+    asked: list[str] = []
+
+    def leg(name: str) -> str | None:
+        asked.append(name)
+        return "libnettle.so.8" if name == "nettle" else None
+
+    monkeypatch.setattr(ctypes.util, "_findSoname_ldconfig", leg)
+    return asked
+
+
+def test_a_name_the_listing_lacks_is_answered_without_the_cache_leg(cache_leg) -> None:
+    """asyncssh's five lookups ran ``ldconfig -p`` five times; one listing now
+    answers every name it does not hold, and only a listed name runs the
+    stdlib's own leg, which decides it as before."""
+    listings: list[None] = []
+
+    def listing() -> bytes:
+        listings.append(None)
+        return _LISTING
+
+    with _asyncssh._linker_cache_lookup(listing=listing):
+        names = ("oqs", "liboqs", "nettle-9", "nettle-8", "nettle")
+        found = [ctypes.util.find_library(n) for n in names]
+
+    assert found == [None, None, None, None, "libnettle.so.8"]
+    assert cache_leg == ["nettle"]
+    assert len(listings) == 1
+
+
+def test_no_listing_leaves_every_name_to_the_cache_leg(cache_leg) -> None:
+    """A listing that cannot be had (no ``ldconfig``, a failed run, empty
+    output) decides nothing: each name asks the stdlib's leg, as before."""
+    with _asyncssh._linker_cache_lookup(listing=lambda: None):
+        found = [ctypes.util.find_library(n) for n in ("oqs", "nettle")]
+
+    assert found == [None, "libnettle.so.8"]
+    assert cache_leg == ["oqs", "nettle"]
+
+
+def test_the_listing_runs_only_when_a_name_is_asked(cache_leg) -> None:
+    """asyncssh already imported elsewhere looks nothing up: no listing runs."""
+
+    def listing() -> bytes:
+        raise AssertionError("listed with no name asked")
+
+    with _asyncssh._linker_cache_lookup(listing=listing):
+        pass

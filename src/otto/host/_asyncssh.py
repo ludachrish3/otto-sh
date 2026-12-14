@@ -48,8 +48,10 @@ installs the filters that silence exactly those
 
 import contextlib
 import ctypes.util
+import os
+import subprocess
 import warnings
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from typing import Any, cast
 
 __all__ = ["asyncssh"]
@@ -147,9 +149,40 @@ def install_asyncssh_warning_filters() -> None:
     ]
 
 
+_LINKER_CACHE_LISTING = ("/sbin/ldconfig", "-p")
+"""The listing the stdlib's cache leg searches, run as that leg runs it.
+
+CPython 3.10 to 3.15 run exactly this, with ``LC_ALL=C`` and ``LANG=C``, once
+per name asked (``ctypes.util._findSoname_ldconfig``)."""
+
+
+def _linker_cache_listing() -> bytes | None:
+    """Return one ``ldconfig -p`` listing, or ``None`` when it cannot be had.
+
+    ``None`` (no ``ldconfig``, a failed run, empty output) makes the
+    prefilter of :func:`_linker_cache_lookup` decide nothing.
+    """
+    try:
+        listed = subprocess.run(  # noqa: S603 — fixed argv, the stdlib's own listing, no shell
+            list(_LINKER_CACHE_LISTING),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={"LC_ALL": "C", "LANG": "C"},
+            check=False,
+        )
+    except OSError:
+        return None
+    if listed.returncode != 0 or not listed.stdout:
+        return None
+    return listed.stdout
+
+
 @contextlib.contextmanager
-def _linker_cache_lookup() -> Generator[None, None, None]:
-    """Hold ``ctypes.util.find_library`` to the dynamic linker's cache.
+def _linker_cache_lookup(
+    listing: Callable[[], bytes | None] = _linker_cache_listing,
+) -> Generator[None, None, None]:
+    """Hold ``ctypes.util.find_library`` to the dynamic linker's cache, listed once.
 
     The cache leg is the stdlib's own function, so what it finds and how it
     reads ``ldconfig`` stay the stdlib's. Only the glibc branch of
@@ -157,13 +190,31 @@ def _linker_cache_lookup() -> Generator[None, None, None]:
     CPython that renamed it) the lookup is left as the platform has it; on
     Linux the SSH surfaces of the import budget would then show the compiler
     runs coming back.
+
+    That leg runs ``ldconfig -p`` once per name, and asyncssh asks five names
+    (eight where nettle is missing). One *listing* is taken at the first
+    name and answers every name it does not hold: the leg's pattern can only
+    match a line holding ``lib<name>.``, so a listing without those bytes is
+    the leg's own ``None``, without another run. A name the listing holds is
+    still decided by the leg itself, and no listing (*listing* returns
+    ``None``) leaves every name to it, as before.
     """
     cache_leg = getattr(ctypes.util, "_findSoname_ldconfig", None)
     if cache_leg is None:
         yield
         return
+    listed: list[bytes | None] = []
+
+    def lookup(name: str) -> str | None:
+        if not listed:
+            listed.append(listing())
+        text = listed[0]
+        if text is not None and b"lib" + os.fsencode(name) + b"." not in text:
+            return None
+        return cache_leg(name)
+
     platform_lookup = ctypes.util.find_library
-    ctypes.util.find_library = cache_leg
+    ctypes.util.find_library = cast("Any", lookup)
     try:
         yield
     finally:
