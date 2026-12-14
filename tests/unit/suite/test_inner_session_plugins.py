@@ -106,9 +106,20 @@ def test_two_projects_in_one_run_each_load_their_own_plugins(two_projects, tmp_p
     _install_plugin(site, monkeypatch, "otto_probe_b", "probe_b", "probe_b")
     monkeypatch.syspath_prepend(str(site))
     test = """\
+import sys
+
+import pytest
+
+
 def test_{own}(request, probe_{own}):
     assert probe_{own} == "from the plugin"
-    assert not request.config.pluginmanager.has_plugin("probe_{other}")
+    plugins = request.config.pluginmanager
+    assert not plugins.has_plugin("probe_{other}")
+    assert not plugins.has_plugin("otto_probe_{other}")
+    other = sys.modules.get("otto_probe_{other}")
+    assert other is None or not plugins.is_registered(other)
+    with pytest.raises(pytest.FixtureLookupError):
+        request.getfixturevalue("probe_{other}")
 """
     two_projects(
         a={"tests/test_a.py": test.format(own="a", other="b")},
@@ -245,12 +256,18 @@ def test_one_project_s_missing_plugin_stops_the_run_before_any_project_s_session
     assert sessions == []
 
 
-def test_every_missing_plugin_of_every_project_is_named_at_once(two_projects, tmp_path):
+def test_every_missing_plugin_of_every_project_is_named_at_once(
+    two_projects, probe_plugin, tmp_path
+):
+    """Only the missing entries are named: an installed one beside them is not.
+
+    The installed one is the test's own plugin, so no other distribution need be.
+    """
     two_projects(
         a={"tests/test_a.py": _PASSES},
         b={"tests/test_b.py": _PASSES},
         a_extra='pytest_plugins = ["pytest_mok"]',
-        b_extra='pytest_plugins = ["xdist", "pytest_mokk"]',
+        b_extra=f'pytest_plugins = ["{probe_plugin}", "pytest_mokk"]',
     )
     with pytest.raises(PytestPluginsError) as raised:
         _run(["test_passes"], tmp_path / "out")
@@ -259,7 +276,7 @@ def test_every_missing_plugin_of_every_project_is_named_at_once(two_projects, tm
     assert "'pytest_mok'" in message
     assert "project 'project_b'" in message
     assert "'pytest_mokk'" in message
-    assert "'xdist'" not in message
+    assert repr(probe_plugin) not in message
 
 
 def test_the_completion_child_stamps_the_missing_plugin_as_its_reason(
