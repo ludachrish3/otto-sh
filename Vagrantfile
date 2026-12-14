@@ -584,6 +584,7 @@ Vagrant.configure("2") do |config|
             provision_data_plane(node, ip)
             provision_docker(node, name)
             provision_mysql(node, name)
+            provision_ftp_jail(node, name) if name == "test3"
 
             # test2's serial console, served by ser2net on test1 over a socat
             # null-modem across the lab network (see provision_console_host).
@@ -1816,6 +1817,15 @@ GRANT ALL PRIVILEGES ON otto_test.* TO 'mysql'@'localhost';
 FLUSH PRIVILEGES;
 SQL
         SHELL
+    end
+
+    # A second vsftpd whose logins are chrooted, beside the one on port 21: the
+    # conformance bed's ftp server whose root is not the host's. The script
+    # holds its port and paths and is idempotent; on a guest built before it
+    # existed: `vagrant provision test3 --provision-with "test3 ftp-jail"`.
+    def provision_ftp_jail(vm, name)
+        vm.vm.provision "shell", name: "#{name} ftp-jail", keep_color: true,
+            path: "tests/_fixtures/guest/ftp_jail.sh"
     end
 
     # test2's serial console, as a virtual null-modem built inside the guests.

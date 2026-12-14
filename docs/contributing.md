@@ -128,6 +128,14 @@ checkout; see the next subsection):
 | `tests/firmware/zephyr/snmp_agent/`                                 | Out-of-tree SNMP-agent module, registered on the x86 builds       |
 | `tests/firmware/zephyr/ext_svc/`                                    | Out-of-tree module registered on the ARM builds                   |
 
+`test3` also runs a second `vsftpd`, beside the one on port 21: the
+conformance bed's ftp server that shows each login only its own directory
+tree. A script in the checkout,
+`tests/_fixtures/guest/ftp_jail.sh`, provisions it and states its port and
+paths. On a `test3` built before the script existed, run
+`vagrant provision test3 --provision-with "test3 ftp-jail"`; it restarts
+only that server, never the guest.
+
 The `zephyr` VM builds **unmodified** Zephyr samples seven times, once per
 guest. The four x86 guests build `samples/subsys/shell/shell_module`, layering
 `common/otto-overlay.conf`, the per-version supplement when one exists, and the

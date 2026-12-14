@@ -1734,30 +1734,30 @@ def test_the_hostless_catchall_collects_the_conformance_tree_and_deselects_it():
     )
 
 
-def _selection_of(line: str) -> str:
-    """The selection words of a per-selection draw line: ``entries=...``, then any ``legs=...``
-    and ``+containers``, which are each part of what the draw is memoised on."""
-    words = line.split(" entries=", 1)[1].split()
-    rest = [word for word in words[1:3] if word.startswith("legs=") or word == "+containers"]
-    return " ".join([words[0], *rest])
+def _selection_of(line: str) -> "tuple[str, ...]":
+    """The selection words of a draw line: its ``entries=...``, ``legs=...`` and each
+    ``+<extra>``, which are each part of what the draw is memoised on; none for the
+    session's draw."""
+    words = line.split("conformance: venue=", 1)[1].split()[1:]
+    return tuple(word for word in words if word.startswith(("entries=", "legs=", "+")))
 
 
 def _session_draws(output: str) -> "list[str]":
-    """The session-start draw lines in *output*, after checking the per-entries ones.
+    """The session-start draw lines in *output*, after checking the per-selection ones.
 
     ``tests/conformance/conftest.py`` logs the session's draw once
     (``pytest_sessionstart``) and, beside it, one draw per distinct
-    selection (``_drawn_for``, ``venue=<v> entries=... [legs=...]``). The
-    per-selection draws are memoised, so each selection, its entries and its
-    legs together, must appear at most once; the session draw is what says
-    the tree was collected, and is returned.
+    selection and extras (``_drawn_for``, ``venue=<v> [entries=...]
+    [legs=...] [+<extra>...]``). Those draws are memoised, so each must appear
+    at most once; the session draw is what says the tree was collected, and
+    is returned.
     """
     venue = [line for line in output.splitlines() if "conformance: venue=" in line]
-    per_entries = [_selection_of(line) for line in venue if " entries=" in line]
-    assert len(per_entries) == len(set(per_entries)), (
-        f"an entries draw was logged twice, so its memo did not hold: {per_entries}"
+    selections = [_selection_of(line) for line in venue if _selection_of(line)]
+    assert len(selections) == len(set(selections)), (
+        f"a per-selection draw was logged twice, so its memo did not hold: {selections}"
     )
-    return [line for line in venue if " entries=" not in line]
+    return [line for line in venue if not _selection_of(line)]
 
 
 def test_no_labless_lane_can_select_the_bed_marked_conformance_tests():

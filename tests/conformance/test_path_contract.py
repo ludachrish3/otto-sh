@@ -15,6 +15,14 @@ Every name carries the worker and a token unique to the test
 satisfy or break a test; a killed run can leave names with its own token. A
 test removes what it created, then checks in its own part, ``left-clean``,
 that none of it is left, whatever else failed.
+
+The module also draws the bed's chrooted ftp cell
+(``tests/conformance/_ftp_jail_cell.py``), whose server does not share the
+host's paths. The checksum and spaced-name contracts fail there as declared
+below. The duplicate contract passes there because the server refuses both
+sources, so on that cell it says nothing about same-named sources. The
+controls make their own transfers by the server's path (``transfer_dir``)
+and read at the host path, which is what they read on every other cell.
 """
 
 from collections.abc import Awaitable, Callable
@@ -30,6 +38,7 @@ from tests.conformance._controls import (
     remove_dirs,
     remove_landed,
 )
+from tests.conformance._ftp_jail_cell import BED_FTP_JAIL, transfer_dir
 from tests.conformance._halves import (
     assert_all_absent,
     assert_dirs_gone,
@@ -62,15 +71,22 @@ from tests.conformance._path_domain import (
 )
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._roundtrip import PAYLOAD
+from tests.conformance.conftest import extras_of
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
+
+FTP_JAIL_CELLS = True
+"""Draws the chrooted ftp cell too (``tests/conformance/conftest.py``)."""
+
+_EXTRAS = extras_of(globals())
+"""The extra cells this module draws, read once from its own flags."""
 
 _CHANGED_PAYLOAD = bytes([PAYLOAD[0] ^ 0x01]) + PAYLOAD[1:]
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """A host with somewhere to put a file, sampled per kind (:func:`in_path_domain`)."""
-    return in_path_domain(resolved)
+    return in_path_domain(resolved, _EXTRAS)
 
 
 _DUPLICATE_PARTS = (
@@ -85,7 +101,31 @@ _DUPLICATE_PARTS = (
 
 _DUPLICATES_BREAK = "both of two same-named sources report success and one replaces the other"
 
-_KNOWN: "dict[tuple[str, str], Known]" = {
+_JAIL_BREAK = (
+    "an ftp server whose root is not the host's: otto sends the host path, and holds no "
+    "mapping to the server's"
+)
+
+_JAIL_PARTS: "dict[str, tuple[str, ...]]" = {
+    "test_each_half_of_a_transfer_is_the_source": ("put", "get"),
+    "test_a_name_with_a_space_is_one_file": ("put", "get"),
+    # Both sources are refused, so it passes and says nothing about same-named sources;
+    # this row replaces the transfer's own row for the cell.
+    "test_two_sources_with_one_name_do_not_replace_each_other": (),
+}
+"""The parts each contract fails on the chrooted ftp cell, whose server refuses every host path.
+
+None for the duplicate contract: its judges take a clean refusal of both
+sources, and its transfer's own known break is never reached there.
+"""
+
+_KNOWN: "dict[tuple[str, str], Known | None]" = {
+    **{
+        (test_name, BED_FTP_JAIL): (
+            Known(issue="#2062", what=_JAIL_BREAK, parts=parts) if parts else None
+        )
+        for test_name, parts in _JAIL_PARTS.items()
+    },
     **{
         ("test_two_sources_with_one_name_do_not_replace_each_other", transfer): Known(
             issue="#1670", what=_DUPLICATES_BREAK, parts=_DUPLICATE_PARTS
@@ -109,7 +149,7 @@ _KNOWN: "dict[tuple[str, str], Known]" = {
 
 
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The known break of *test_name* on *resolved*'s transfer backend, if there is one."""
+    """The known break of *test_name* on *resolved*'s kind or transfer backend, if there is one."""
     return known_item_failure(_KNOWN, resolved, test_name)
 
 
@@ -221,6 +261,7 @@ async def test_control_a_byte_changed_on_one_side_is_refused(
     changed = placed_bytes(token, b"x")
     landed = remote_scratch / put_name
     held = remote_scratch / get_name
+    via = transfer_dir(resolved_cell, remote_scratch)
 
     async def landed_read() -> None:
         await assert_put_landed(host, resolved_cell, source=source, landed=landed, label=label)
@@ -230,7 +271,7 @@ async def test_control_a_byte_changed_on_one_side_is_refused(
 
     async with resolved_cell.open_host() as host:
         try:
-            assert_ok(await host.put(source, remote_scratch), "put", label)
+            assert_ok(await host.put(source, via), "put", label)
             await landed_read()
             await overwrite_first_byte(
                 host, resolved_cell, landed, _CHANGED_PAYLOAD[0], label=label
@@ -238,12 +279,12 @@ async def test_control_a_byte_changed_on_one_side_is_refused(
             changed_landing_refused = await refuses(landed_read)
 
             await place_on_host(host, resolved_cell, held, placed, label=label)
-            assert_ok(await host.get(held, first), "get", label)
+            assert_ok(await host.get(via / get_name, first), "get", label)
             assert_got(local=first / get_name, placed=placed, label=label)
             off_by_one_refused = await refuses(off_by_one_read)
 
             await place_on_host(host, resolved_cell, held, changed, label=label)
-            assert_ok(await host.get(held, second), "a fresh get", label)
+            assert_ok(await host.get(via / get_name, second), "a fresh get", label)
         finally:
             await remove_all(host, resolved_cell, [landed, held])
         left = await files_left(host, resolved_cell, [landed, held])
@@ -684,7 +725,9 @@ async def test_control_the_first_file_replaced_is_refused(
         }
         refused: "dict[str, bool]" = {}
         try:
-            assert_ok(await host.put(first, remote_scratch), "put", label)
+            assert_ok(
+                await host.put(first, transfer_dir(resolved_cell, remote_scratch)), "put", label
+            )
             for judged, judge in judges.items():
                 await place_on_host(host, resolved_cell, landed, held_bytes["first"], label=label)
                 await judge(correct)

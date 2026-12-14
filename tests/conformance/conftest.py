@@ -48,7 +48,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conformance import _container_cells, _controls, _entry
+from tests.conformance import _container_cells, _controls, _entry, _ftp_jail_cell
 from tests.conformance._cells import resolve_space
 from tests.conformance._console_safety import (
     SharedCpuLock,
@@ -131,13 +131,31 @@ if not _SPACE:
     )
 
 
-def venue_space() -> "list[ResolvedCell]":
+#: The names a contract module may set True to also draw an extra space of
+#: cells, each with that space and the word its draw is logged with. Absent or
+#: False: the module draws exactly what it would if the extra cells did not exist.
+_EXTRA_CELLS: "dict[str, tuple[Callable[[], list[ResolvedCell]], str]]" = {
+    "CONTAINER_CELLS": (_container_cells.container_space, "containers"),
+    "FTP_JAIL_CELLS": (_ftp_jail_cell.ftp_jail_space, "ftp-jail"),
+}
+
+
+def extras_of(names: "Mapping[str, object]") -> "tuple[str, ...]":
+    """The names of :data:`_EXTRA_CELLS` a module's *names* set True, in that table's order."""
+    return tuple(name for name in _EXTRA_CELLS if names.get(name, False) is True)
+
+
+def venue_space(extras: "tuple[str, ...]" = ()) -> "list[ResolvedCell]":
     """The venue's resolved space, the one every draw here is taken from.
 
-    A contract module that judges a cell against the whole space reads this
-    rather than resolving a second time.
+    With *extras* (names of :data:`_EXTRA_CELLS`), a copy of it with those
+    spaces added; the venue's own list is never widened. A contract module
+    that judges a cell against the whole space reads this rather than
+    resolving a second time.
     """
-    return _SPACE
+    if not extras:
+        return _SPACE
+    return [*_SPACE, *(cell for name in extras for cell in _EXTRA_CELLS[name][0]())]
 
 
 _DRAWN_KEY = pytest.StashKey["list[ResolvedCell]"]()
@@ -176,18 +194,26 @@ def _drawn_cells(config) -> "list[ResolvedCell]":
 
 _DRAWN_FOR_SELECTION_KEY = pytest.StashKey["dict[_entry.Selection, list[ResolvedCell]]"]()
 
-#: The draws of the modules that opt in to the container cells, per selection:
-#: a memo of their own, so an opted-in module and an ordinary one with the same
-#: selection never share a draw, whichever is collected first.
-_DRAWN_WITH_CONTAINERS_KEY = pytest.StashKey["dict[_entry.Selection, list[ResolvedCell]]"]()
+#: The draws of the modules whose extra cells add a cell here, per extras and
+#: selection: a memo of their own, so an opted-in module and an ordinary one
+#: with the same selection never share a draw, whichever is collected first.
+_DRAWN_WITH_EXTRAS_KEY = pytest.StashKey[
+    "dict[tuple[tuple[str, ...], _entry.Selection], list[ResolvedCell]]"
+]()
 
-#: The name a contract module sets True to also draw the container cells
-#: (``tests/conformance/_container_cells.py``). Absent or False: the module
-#: draws exactly what it would if the container cells did not exist.
-_CONTAINER_HOOK = "CONTAINER_CELLS"
+#: Which of a module's extras add a cell in this venue, per extras asked.
+_ADDING_EXTRAS_KEY = pytest.StashKey["dict[tuple[str, ...], tuple[str, ...]]"]()
 
 
-def _drawn_for(config, contract: str, *, containers: bool = False) -> "list[ResolvedCell]":
+def _adding(config, extras: "tuple[str, ...]") -> "tuple[str, ...]":
+    """The names of *extras* whose space holds a cell in this venue, asked once per session."""
+    memo = config.stash.setdefault(_ADDING_EXTRAS_KEY, {})
+    if extras not in memo:
+        memo[extras] = tuple(name for name in extras if _EXTRA_CELLS[name][0]())
+    return memo[extras]
+
+
+def _drawn_for(config, contract: str, *, extras: "tuple[str, ...]" = ()) -> "list[ResolvedCell]":
     """The cells *contract* measures: the full draw, or its selection's projected one.
 
     An UNMARKED contract gets :func:`_drawn_cells` itself, so the draw every
@@ -203,27 +229,34 @@ def _drawn_for(config, contract: str, *, containers: bool = False) -> "list[Reso
     (``_drawn_cells`` keeps its own). A contract with legs and no entries
     raises here, at collection (:func:`~tests.conformance._entry.selection_of`).
 
-    *containers* (a module's ``CONTAINER_CELLS``) draws from the venue's space
-    with the container cells added to a COPY of it, never to ``_SPACE``,
-    under a memo of its own; marked or not, such a draw is logged once per
-    selection, naming the container cells.
+    *extras* (the names of :data:`_EXTRA_CELLS` a module sets, :func:`extras_of`)
+    draws from :func:`venue_space` with those cells added to a COPY of the
+    venue's space, never to ``_SPACE``, memoised per extras and selection;
+    marked or not, such a draw is logged once, naming each extra. An extra
+    whose space is empty in this venue adds nothing and is not one: a module
+    whose extras all are draws exactly what it would without them, the
+    session's own draw when unmarked.
     """
     selection = _entry.selection_of(contract)
-    if not selection.entries and not containers:
+    extras = _adding(config, extras) if extras else ()
+    if not selection.entries and not extras:
         return _drawn_cells(config)
-    key = _DRAWN_WITH_CONTAINERS_KEY if containers else _DRAWN_FOR_SELECTION_KEY
-    memo = config.stash.setdefault(key, {})
-    drawn = memo.get(selection)
+    if extras:
+        memo = config.stash.setdefault(_DRAWN_WITH_EXTRAS_KEY, {})
+        key = (extras, selection)
+    else:
+        memo = config.stash.setdefault(_DRAWN_FOR_SELECTION_KEY, {})
+        key = selection
+    drawn = memo.get(key)
     if drawn is None:
-        base = [*_SPACE, *_container_cells.container_space()] if containers else _SPACE
-        space = _entry.space_for(contract, base)
+        space = _entry.space_for(contract, venue_space(extras))
         seed = root_seed(config)
         drawn = draw(space, cell_budget(), seed)
-        memo[selection] = drawn
+        memo[key] = drawn
         entries = f" entries={','.join(selection.entries)}" if selection.entries else ""
         legs = f" legs={','.join(selection.legs)}" if selection.legs else ""
-        with_containers = " +containers" if containers else ""
-        log_draw(f"{current_venue()}{entries}{legs}{with_containers}", space, drawn, seed)
+        added = "".join(f" +{_EXTRA_CELLS[name][1]}" for name in extras)
+        log_draw(f"{current_venue()}{entries}{legs}{added}", space, drawn, seed)
     return drawn
 
 
@@ -358,8 +391,8 @@ def pytest_generate_tests(metafunc):
     over its entries' projected draw instead (:func:`_drawn_for`), and the
     domain and expected-failure hooks then receive each cell WITH its entry.
 
-    A module that sets :data:`_CONTAINER_HOOK` True also draws the bed's
-    container cells (:func:`_drawn_for`); any other module draws none.
+    A module that sets a name of :data:`_EXTRA_CELLS` True also draws that
+    space's cells (:func:`_drawn_for`); any other module draws none.
 
     A domain that narrows the draw to NOTHING raises rather than
     parametrizing over an empty list. pytest's answer to an empty parameter
@@ -379,7 +412,7 @@ def pytest_generate_tests(metafunc):
     drawn = _drawn_for(
         metafunc.config,
         metafunc.definition.nodeid,
-        containers=getattr(metafunc.module, _CONTAINER_HOOK, False) is True,
+        extras=extras_of(vars(metafunc.module)),
     )
     applies = getattr(metafunc.module, _DOMAIN_HOOK, None)
     expected = getattr(metafunc.module, _XFAIL_HOOK, None)
