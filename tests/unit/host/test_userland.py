@@ -12,6 +12,7 @@ qualifies -- see the block below for which ones do and why the rest do not.
 
 import ast
 import asyncio
+import itertools
 import json
 import logging
 import math
@@ -21,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from otto.host import userland as userland_module
-from otto.host.command_frame import AshFrame
+from otto.host.command_frame import AshFrame, ExecInput
 from otto.host.option_specs import UserlandOptionsSpec
 from otto.host.options import UserlandOptions
 from otto.host.session import refuse_if_typed_line_would_be_cut
@@ -38,7 +39,7 @@ from otto.result import CommandResult, Status
 # ── the probe spellings, as Tier 1 measured them ────────────────────────────
 #
 # THREE COPIES of these spellings exist and all three must agree: the product
-# issues them inline in `src/otto/host/userland.py`, Tier 1 measures them
+# keeps them in `_ROUND_PROBES` in `src/otto/host/userland.py`, Tier 1 measures them
 # against real binaries in `tests/busybox/test_applet_contracts.py`, and this
 # block is the copy the product is compared against. They are not coupled by
 # an import on purpose — a product that imported the test's list could not be
@@ -357,6 +358,29 @@ def _emulate_applet_batch(cmd: str, present) -> str:
     return "".join(f"{n}={'1' if n in present else '0'}\n" for n in names)
 
 
+# The round batch: every probe of a resolution in ONE command, each followed
+# by its own exit status. THIS FILE'S OWN COPY of the spelling, like every
+# constant above; the product builds it in `_round_batch_command`.
+_ROUND_MARK = "@@"
+_ROUND_OPEN = "("
+_ROUND_CLOSE = ") 2>/dev/null"
+_ROUND_EACH = f";echo {_ROUND_MARK}$?"
+
+
+def _round_batch(commands) -> str:
+    return _ROUND_OPEN + ";".join(f"{c}{_ROUND_EACH}" for c in commands) + _ROUND_CLOSE
+
+
+def _round_commands(cmd: str) -> list[str] | None:
+    """The commands a round batch carries, in order, or ``None`` for any other command."""
+    if not (cmd.startswith(_ROUND_OPEN) and cmd.endswith(_ROUND_EACH + _ROUND_CLOSE)):
+        return None
+    body = cmd[len(_ROUND_OPEN) : -len(_ROUND_CLOSE)]
+    parts = body.split(_ROUND_EACH)
+    assert parts[-1] == "", f"a round batch that does not end with a mark: {cmd!r}"
+    return [p.removeprefix(";") for p in parts[:-1]]
+
+
 class _Runner:
     """Records every command, its LogMode and its kwargs; answers a scripted device.
 
@@ -379,8 +403,16 @@ class _Runner:
         applet_control: bool = True,
         applet_stdout: str | None = None,
         applet_retcode: int = 0,
+        batches: bool = True,
     ):
         self.calls: list[str] = []
+        # The commands each round batch carried, in the order it carried them.
+        self.batches: list[list[str]] = []
+        # Whether this device's shell runs the round batch. `False` is a shell
+        # that cannot parse it, which is what sends the round down the
+        # one-at-a-time path: the guards that pin THAT path's order, spellings
+        # and budget arithmetic build their device with it.
+        self._batches = batches
         self.modes: list[LogMode] = []
         self.kwargs: list[dict] = []
         # Mutable on purpose: a blip is something that STOPS, and the recovery
@@ -425,11 +457,51 @@ class _Runner:
             self.clock.now += kw.get("timeout", 0.0)
         if self._raises is not None:
             raise self._raises
+        embedded = _round_commands(cmd)
+        if embedded is not None:
+            return await self._round(embedded, **kw)
         if cmd in self.unreachable:
             # The transport failing, NOT the device answering. The distinction
             # is the whole subject of the guards below: this must never be
             # recorded as a "no".
             raise OSError(f"channel refused before {cmd!r} was delivered")
+        return await self._device(cmd, **kw)
+
+    @property
+    def singles(self) -> list[str]:
+        """The commands sent one at a time: every call but the round batches."""
+        return [c for c in self.calls if _round_commands(c) is None]
+
+    @property
+    def asked(self) -> list[str]:
+        """Every command the device was asked, alone or inside a batch, in order."""
+        out: list[str] = []
+        for c in self.calls:
+            out.extend(_round_commands(c) or [c])
+        return out
+
+    async def _round(self, embedded: list[str], **kw) -> CommandResult:
+        """Answer a round batch the way a device's shell would: each command through `_device`.
+
+        So every script below means on the batch what it means one command at
+        a time. A command scripted as UNREACHABLE refuses the whole batch:
+        unreachability is the channel's, and the batch is one channel.
+        """
+        self.batches.append(embedded)
+        if not self._batches:
+            return CommandResult(status=Status.Error, output="sh: syntax error", retcode=2)
+        out = []
+        for c in embedded:
+            if c in self.unreachable:
+                raise OSError(f"channel refused before the batch carrying {c!r} was delivered")
+            answer = await self._device(c, **kw)
+            text = answer.output
+            out.append(f"{text}{'' if not text or text.endswith(chr(10)) else chr(10)}")
+            out.append(f"{_ROUND_MARK}{answer.retcode}\n")
+        return _ok("".join(out))
+
+    async def _device(self, cmd, **kw) -> CommandResult:
+        """The scripted device's answer to one command, wherever it was asked from."""
         if cmd.startswith(_APPLET_BATCH_PREFIX):
             # The loop's own exit code is the LAST `echo`'s, so a real device
             # answers 0 even when every name is absent. A device with none of
@@ -487,9 +559,9 @@ async def test_a_declared_answer_is_never_probed(field_name):
     await userland.resolve()
 
     assert _settled(userland)[field_name] == "DECLARED"
-    assert set(runner.calls) < set(baseline.calls), (
-        f"declaring {field_name} removed no probe: declared run issued "
-        f"{runner.calls}, undeclared run issued {baseline.calls}"
+    assert set(runner.asked) < set(baseline.asked), (
+        f"declaring {field_name} removed no probe: declared run asked "
+        f"{runner.asked}, undeclared run asked {baseline.asked}"
     )
 
 
@@ -523,8 +595,8 @@ async def test_a_declared_applet_is_never_asked_about(applet):
         f"command however many names are open"
     )
     expected = _p_applets([a for a in PROBED_APPLETS if a != applet])
-    assert runner.calls[-1] == expected, (
-        f"the batch was {runner.calls[-1]!r}; declaring {applet!r} must drop that "
+    assert runner.asked[-1] == expected, (
+        f"the batch was {runner.asked[-1]!r}; declaring {applet!r} must drop that "
         f"one name and no other"
     )
 
@@ -770,7 +842,9 @@ async def test_every_logger_call_site_is_exercised_at_debug(caplog, monkeypatch)
         # A host that swallows probes whole: the budget-spent line.
         clock = _FakeClock()
         monkeypatch.setattr(userland_module, "_monotonic", clock)
-        await Userland(UserlandOptions(), _Runner({_P_TIMEOUT}, clock=clock)).resolve()
+        await Userland(
+            UserlandOptions(), _Runner({_P_TIMEOUT}, clock=clock, batches=False)
+        ).resolve()
 
     emitted = {r.msg for r in caplog.records if r.name == "otto.host.userland"}
     assert emitted == templates, (
@@ -797,11 +871,17 @@ async def test_the_probe_spellings_and_their_order_are_the_measured_ones():
     The order is part of the pin: the elevation and stat arms are
     PREFERENCES, so reversing them changes the answer on a host that has both.
     """
-    runner = _Runner(_ANSWERS_THE_PRESENCE_PROBE)
+    runner = _Runner(_ANSWERS_THE_PRESENCE_PROBE, batches=False)
 
     await Userland(UserlandOptions(), runner).resolve()
 
-    assert runner.calls == _EVERY_PROBE_IN_ORDER
+    assert runner.singles == _EVERY_PROBE_IN_ORDER
+
+    # The round batch carries the same spellings in the same order, every
+    # one of them: a batch asks all of a capability's arms at once.
+    batching = _Runner(_ANSWERS_THE_PRESENCE_PROBE)
+    await Userland(UserlandOptions(), batching).resolve()
+    assert batching.calls == [_round_batch(_EVERY_PROBE_IN_ORDER)]
 
 
 @pytest.mark.asyncio
@@ -1326,7 +1406,7 @@ async def test_the_bound_the_wrapper_enforces_is_the_one_it_advertises(monkeypat
         return await real_wait_for(awaitable, timeout)
 
     monkeypatch.setattr(asyncio, "wait_for", _recording_wait_for)
-    runner = _Runner({_P_TIMEOUT}, clock=clock)
+    runner = _Runner({_P_TIMEOUT}, clock=clock, batches=False)
 
     await Userland(UserlandOptions(), runner).resolve()
 
@@ -1348,12 +1428,13 @@ async def test_the_bound_the_wrapper_enforces_is_the_one_it_advertises(monkeypat
         (None, None, {"elevation": "none"}),
         (25.0, 10.0, {"elevation": "none"}),
         (35.0, 10.0, {"elevation": "none"}),
-        # The only row whose budget reaches BOTH timeout spellings, so the
-        # "absent" it records is measured rather than assumed — and the one
-        # row where the pasteable table is bigger than the elevation answer.
-        (30.0, 7.0, {"elevation": "none", "timeout_style": "absent"}),
+        # The only row whose budget reaches BOTH timeout spellings after the
+        # batch's grant, so the "absent" it records is measured rather than
+        # assumed — and the one row where the pasteable table is bigger than
+        # the elevation answer.
+        (30.0, 5.5, {"elevation": "none", "timeout_style": "absent"}),
     ],
-    ids=["as-shipped", "25-over-10", "35-over-10", "30-over-7"],
+    ids=["as-shipped", "25-over-10", "35-over-10", "30-over-5.5"],
 )
 async def test_resolution_stops_once_the_whole_budget_is_spent(
     monkeypatch, budget, probe, pasteable
@@ -1394,7 +1475,10 @@ async def test_resolution_stops_once_the_whole_budget_is_spent(
     probe = userland_module._PROBE_TIMEOUT_S
     clock = _FakeClock()
     monkeypatch.setattr(userland_module, "_monotonic", clock)
-    runner = _Runner({_P_TIMEOUT}, clock=clock)
+    # A shell that cannot run the round batch: the batch costs one grant and
+    # the rest of the budget goes to the one-at-a-time path, which is the
+    # path whose arithmetic this guard is about.
+    runner = _Runner({_P_TIMEOUT}, clock=clock, batches=False)
     userland = Userland(UserlandOptions(), runner)
 
     await userland.resolve()
@@ -1590,7 +1674,10 @@ async def test_a_probe_that_raises_degrades_instead_of_escaping(caplog):
     # The degrade path logs too, and a broken host is exactly when someone is
     # tempted to promote it to warning — which would put it on the console.
     _assert_debug_only(caplog)
-    assert len(runner.calls) == len(_EVERY_PROBE_IN_ORDER) - 2, (
+    assert runner.calls[0] == _round_batch(_EVERY_PROBE_IN_ORDER), (
+        "the round did not try its one batch first"
+    )
+    assert len(runner.singles) == len(_EVERY_PROBE_IN_ORDER) - 2, (
         "a raising probe stopped the others; every arm should still be tried -- minus "
         "the TWO that are structurally unreachable once their own presence arm cannot "
         "be asked: the two `timeout` spellings"
@@ -1714,18 +1801,17 @@ async def test_a_decode_that_exits_zero_without_printing_hi_is_absent(printed):
     """
 
     class _ZeroExitDecoder(_Runner):
-        async def __call__(self, cmd, **kw):
+        async def _device(self, cmd, **kw):
             if cmd in _DECODE_PROBES:
-                self.calls.append(cmd)
                 return CommandResult(status=Status.Success, output=printed, retcode=0)
-            return await super().__call__(cmd, **kw)
+            return await super()._device(cmd, **kw)
 
     runner = _ZeroExitDecoder()
     userland = Userland(UserlandOptions(), runner)
     await userland.resolve()
     assert userland.base64_flag == "absent"
     assert userland.is_settled(name="base64_flag")
-    assert [c for c in runner.calls if c in _DECODE_PROBES] == [
+    assert [c for c in runner.asked if c in _DECODE_PROBES] == [
         _P_BASE64_SHORT,
         _P_BASE64_LONG,
     ]
@@ -1736,12 +1822,11 @@ async def test_a_decode_beside_shell_chatter_still_measures_the_flag():
     """The ``hi`` line is the measurement; a session's other lines do not hide it."""
 
     class _ChattyDecoder(_Runner):
-        async def __call__(self, cmd, **kw):
+        async def _device(self, cmd, **kw):
             if cmd == _P_BASE64_SHORT:
-                self.calls.append(cmd)
                 out = "sh: warning: setlocale: LC_ALL: cannot change locale\r\nhi\r\n"
                 return CommandResult(status=Status.Success, output=out, retcode=0)
-            return await super().__call__(cmd, **kw)
+            return await super()._device(cmd, **kw)
 
     userland = Userland(UserlandOptions(), _ChattyDecoder())
     await userland.resolve()
@@ -1945,7 +2030,7 @@ async def test_the_whole_applet_list_costs_exactly_one_round_trip():
         f"and asking about 1 cost {len(narrow.calls)}; the cost must not scale with "
         f"the list"
     )
-    batches = [c for c in wide.calls if c.startswith(_APPLET_BATCH_PREFIX)]
+    batches = [c for c in wide.asked if c.startswith(_APPLET_BATCH_PREFIX)]
     assert batches == [_P_APPLETS], (
         f"the applet round was {batches}; it must be exactly one command naming every open applet"
     )
@@ -1971,8 +2056,8 @@ async def test_the_batch_asks_about_every_applet_and_reports_each_one():
 
     await userland.resolve()
 
-    assert runner.calls[-1] == _P_APPLETS, (
-        f"the applet batch was {runner.calls[-1]!r}, not the measured spelling"
+    assert runner.asked[-1] == _P_APPLETS, (
+        f"the applet batch was {runner.asked[-1]!r}, not the measured spelling"
     )
     assert {a: userland.has_applet(applet=a) for a in PROBED_APPLETS} == {
         a: APPLET_PRESENT if a in present else APPLET_ABSENT for a in PROBED_APPLETS
@@ -2087,12 +2172,12 @@ async def test_the_six_that_predate_applets_are_asked_exactly_as_before():
     no applet capability is asked exactly what it was asked before the batch
     existed.
     """
-    runner = _Runner(_ANSWERS_THE_PRESENCE_PROBE)
+    runner = _Runner(_ANSWERS_THE_PRESENCE_PROBE, batches=False)
 
     await Userland(UserlandOptions(), runner).resolve()
 
-    assert runner.calls[: len(_PROBES_BEFORE_APPLETS)] == _PROBES_BEFORE_APPLETS
-    assert runner.calls[len(_PROBES_BEFORE_APPLETS) :] == [_P_APPLETS], (
+    assert runner.singles[: len(_PROBES_BEFORE_APPLETS)] == _PROBES_BEFORE_APPLETS
+    assert runner.singles[len(_PROBES_BEFORE_APPLETS) :] == [_P_APPLETS], (
         "only the applet batch may follow the eleven"
     )
 
@@ -2158,3 +2243,217 @@ def test_one_userland_serves_contending_resolvers_on_a_second_loop(monkeypatch):
 
     asyncio.run(both())
     asyncio.run(both())  # raised "bound to a different event loop" before the fix
+
+
+# ── the round batch: every probe in one round trip ──────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", sorted(userland_module._ROUND_PROBES))
+async def test_every_command_a_probe_asks_is_in_the_round_table(name):
+    """The batch and the one-at-a-time path ask the same commands, from one table.
+
+    Each capability's probe is walked down EVERY answer path (each command it
+    lists answering yes, no or not at all), and the commands it asked are
+    compared with its entry in ``_ROUND_PROBES``, the table the batch is built
+    from. A command a probe asks that the table does not list would never be
+    batched (a round trip the batch was meant to save); one the table lists
+    that no path asks is a question the batch pays for and nobody reads.
+    Either reds here.
+    """
+    listed = userland_module._ROUND_PROBES[name]
+    probe = {
+        "elevation": "_probe_elevation",
+        "timeout_style": "_probe_timeout",
+        "base64_flag": "_probe_base64",
+        "stat_size": "_probe_stat",
+        "checksum": "_probe_checksum",
+        "command_frame": "_probe_dialect",
+    }[name]
+    asked: set[str] = set()
+
+    for answers in itertools.product((True, False, None), repeat=len(listed)):
+        script = dict(zip(listed, answers, strict=True))
+        userland = Userland(UserlandOptions(), _Runner())
+
+        async def send(cmd, script=script):
+            asked.add(cmd)
+            answer = script.get(cmd)
+            if answer is None:
+                return None
+            return _ok("hi") if answer else CommandResult(status=Status.Error, retcode=1)
+
+        userland._send = send  # type: ignore[method-assign]
+        await getattr(userland, probe)()
+
+    assert asked == set(listed), (
+        f"{name}'s probe asked {sorted(asked)}; the round table lists {sorted(listed)}"
+    )
+
+
+def test_the_round_table_names_exactly_the_fixed_capabilities():
+    """A fixed capability with no entry would be asked outside the batch, every time."""
+    assert sorted(userland_module._ROUND_PROBES) == sorted(_fixed_field_names())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("device", _DEVICES, ids=lambda d: d.name)
+async def test_the_batch_resolves_what_the_one_at_a_time_path_resolves(device):
+    """Same facts, same decisions, one round trip instead of up to twelve.
+
+    Per scripted device: the batching device answers the whole round in ONE
+    call, and what it settles is exactly what a device whose shell refuses the
+    batch settles one command at a time.
+    """
+    batching = _Runner(device.works, applets=device.applets)
+    batched = Userland(UserlandOptions(), batching)
+    await batched.resolve()
+
+    alone = _Runner(device.works, applets=device.applets, batches=False)
+    one_at_a_time = Userland(UserlandOptions(), alone)
+    await one_at_a_time.resolve()
+
+    assert batching.calls == [_round_batch(_EVERY_PROBE_IN_ORDER)]
+    assert len(alone.singles) > 1
+    assert _settled(batched) == _settled(one_at_a_time) == device.all_expected
+
+
+@pytest.mark.asyncio
+async def test_a_partly_declared_host_batches_only_what_is_still_open():
+    """Declared capabilities leave the batch; what is left still rides one call."""
+    runner = _Runner()
+    userland = Userland(
+        UserlandOptions(elevation="sudo", base64_flag="-d", applet_nc=APPLET_ABSENT), runner
+    )
+    await userland.resolve()
+
+    open_applets = [a for a in PROBED_APPLETS if a != "nc"]
+    expected = [
+        c
+        for c in _EVERY_PROBE_IN_ORDER[:-1]
+        if c not in {_P_SUDO, _P_SU, _P_BASE64_SHORT, _P_BASE64_LONG}
+    ] + [_p_applets(open_applets)]
+    assert runner.calls == [_round_batch(expected)]
+
+
+@pytest.mark.asyncio
+async def test_one_open_command_is_sent_alone_not_batched():
+    """A batch of one is one round trip anyway, so the command goes as it is."""
+    declared = dict.fromkeys(_fixed_field_names(), "DECLARED")
+    runner = _Runner()
+    await _declaring(declared, runner).resolve()
+
+    assert runner.calls == [_P_APPLETS]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("output", "retcode"),
+    [
+        ("", 0),
+        ('sh: syntax error: unexpected "("', 2),
+        # A line cut short: the shell ran only the first few commands.
+        (f"/usr/bin/sudo\n{_ROUND_MARK}0\n{_ROUND_MARK}1\n", 0),
+        # One mark too many: a command printed a line that reads like one.
+        ("".join(f"{_ROUND_MARK}0\n" for _ in range(len(_EVERY_PROBE_IN_ORDER) + 1)), 0),
+        # Every mark there, but the batch itself did not exit 0.
+        ("".join(f"{_ROUND_MARK}0\n" for _ in _EVERY_PROBE_IN_ORDER), 1),
+    ],
+    ids=["empty", "unparsed", "cut", "extra-mark", "non-zero"],
+)
+async def test_an_unreadable_batch_answer_falls_back_to_one_at_a_time(output, retcode):
+    """All or nothing: a batch answer that cannot be read is never guessed from.
+
+    The round goes down the one-at-a-time path instead, and resolves exactly
+    what a device whose shell refuses the batch resolves.
+    """
+    device = next(d for d in _DEVICES if d.name == "busybox-1.28.1")
+
+    class _Garbled(_Runner):
+        async def _round(self, embedded, **kw):
+            self.batches.append(embedded)
+            return CommandResult(
+                status=Status.Success if retcode == 0 else Status.Error,
+                output=output,
+                retcode=retcode,
+            )
+
+    runner = _Garbled(device.works, applets=device.applets)
+    userland = Userland(UserlandOptions(), runner)
+    await userland.resolve()
+
+    assert runner.calls[0] == _round_batch(_EVERY_PROBE_IN_ORDER)
+    assert len(runner.singles) > 1, "an unreadable batch answer was read anyway"
+    assert _settled(userland) == device.all_expected
+
+
+@pytest.mark.asyncio
+async def test_a_batch_that_hangs_costs_one_probe_grant_and_the_round_falls_back(monkeypatch):
+    """A command that hangs in the batch costs the round one ``_PROBE_TIMEOUT_S``, no more.
+
+    The batch is granted what one probe is granted, so the hang is bounded
+    like a single probe's, and the one-at-a-time path then spends what is
+    left of the same ``_RESOLVE_BUDGET_S``: the round as a whole never
+    overruns its budget.
+    """
+    clock = _FakeClock()
+    monkeypatch.setattr(userland_module, "_monotonic", clock)
+
+    class _HangsInTheBatch(_Runner):
+        async def _round(self, embedded, **kw):
+            self.batches.append(embedded)
+            raise TimeoutError
+
+    device = next(d for d in _DEVICES if d.name == "gnu-coreutils-bash")
+    runner = _HangsInTheBatch(device.works, applets=device.applets, clock=clock)
+    userland = Userland(UserlandOptions(), runner)
+    await userland.resolve()
+
+    assert runner.kwargs[0]["timeout"] == userland_module._PROBE_TIMEOUT_S
+    assert clock.now <= userland_module._RESOLVE_BUDGET_S
+    assert runner.singles, "the round did not go on one command at a time after the hang"
+    assert userland.elevation == device.expected["elevation"]
+
+
+def test_the_round_batch_fits_the_line_bound_the_tighter_transport_imposes():
+    """The whole round, every capability and every applet open, fits a console's line.
+
+    Run through otto's own guard rather than measured against a number here:
+    the tightest ceiling is an ash terminal that still echoes, and the batch
+    is typed as an exec of a command otto wrote, so it is measured rendered,
+    in the exec frame, inside the own-command wrapper.
+    """
+    batch = _round_batch(_EVERY_PROBE_IN_ORDER)
+    refuse_if_typed_line_would_be_cut(AshFrame(), batch, echoes=True, host="probe")
+    refuse_if_typed_line_would_be_cut(
+        AshFrame(),
+        batch,
+        echoes=True,
+        host="probe",
+        owned=True,
+        exec_input=ExecInput(stdin_eof=True),
+    )
+
+
+def test_the_product_builds_the_round_batch_this_file_pins():
+    """The product's builder against this file's own copy of the spelling."""
+    assert userland_module._round_batch_command(_EVERY_PROBE_IN_ORDER) == _round_batch(
+        _EVERY_PROBE_IN_ORDER
+    )
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        (f"/usr/bin/sudo\n{_ROUND_MARK}0\nhi{_ROUND_MARK}0\n", [("/usr/bin/sudo", 0), ("hi", 0)]),
+        (f"{_ROUND_MARK}127\r\n{_ROUND_MARK}1\n", [("", 127), ("", 1)]),
+        (
+            f"a{_ROUND_MARK}5{_ROUND_MARK}0\nb\n{_ROUND_MARK}2\n",
+            [(f"a{_ROUND_MARK}5", 0), ("b", 2)],
+        ),
+        (f"{_ROUND_MARK}0\n", None),
+    ],
+    ids=["glued-output", "carriage-return", "mark-like-output", "too-few"],
+)
+def test_the_batch_answer_is_split_at_the_end_of_each_line(output, expected):
+    assert userland_module._parse_round_batch(output, 2) == expected
