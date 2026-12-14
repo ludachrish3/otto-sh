@@ -292,6 +292,17 @@ def test_the_demo_linked_against_the_library(kernel_build):
     assert not bad, bad
 
 
+def test_the_gcc_layout_assertions_hold(kernel_build):
+    """kmodcov_gcc.c's compile-time layout table held for this column's gcc.
+
+    A KMODCOV_STATIC_ASSERT that fails stops the library's build with
+    "size of array 'kmodcov_layout_...' is negative", so the fixture itself
+    errors on a broken table; this row states the claim and catches a log
+    that names one anyway.
+    """
+    assert "kmodcov_layout_" not in kernel_build.lib_output
+
+
 def test_the_library_compiled_without_a_warning_of_its_own(kernel_build):
     assert warnings_under(kernel_build.lib_output, kernel_build.lib_dir) == []
 

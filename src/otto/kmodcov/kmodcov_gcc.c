@@ -4,7 +4,9 @@
  * original: the include name; the counter table below; every allocation,
  * free and within-module check routed through the KMODCOV_ macros in
  * kmodcov_compat.h, so a build may replace them; gcov_info_import(), the
- * reader of what convert_to_gcda() writes, after it; and store_gcov_u32()/
+ * reader of what convert_to_gcda() writes, after it; the gcc 4.7/4.8
+ * counter arm, the layout table and kmodcov_info_plausible() after the
+ * structures; and store_gcov_u32()/
  * store_gcov_u64() at the end of the file, vendored verbatim from
  * kernel/gcov/base.c — convert_to_gcda() calls them, but upstream they live
  * in base.c, which is not vendored (see their own comment).
@@ -49,8 +51,17 @@
 #define GCOV_COUNTERS			9
 #elif (__GNUC__ > 5) || (__GNUC__ == 5 && __GNUC_MINOR__ >= 1)
 #define GCOV_COUNTERS			10
-#else
+#elif (__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 9)
 #define GCOV_COUNTERS			9
+#else
+/*
+ * gcc 4.7 and 4.8: arcs, interval, pow2, single, delta, indirect_call,
+ * average, ior. Linux's own table never carried this arm (its gcc 4.7
+ * support predates the table and was dropped before anyone split it), so
+ * an earlier otto counted 9 here and every consumer load failed with
+ * -ENOMEM on a misread unit (#1963).
+ */
+#define GCOV_COUNTERS			8
 #endif
 
 #define GCOV_TAG_FUNCTION_LENGTH	3
@@ -129,6 +140,129 @@ struct gcov_info {
 	unsigned int n_functions;
 	struct gcov_fn_info **functions;
 };
+
+/*
+ * The layout table: what each gcc release's libgcc/libgcov.h (gcov-io.h for
+ * 4.7 and 4.8) and gcc/gcov-counter.def say struct gcov_info and its parts
+ * look like, written down apart from the arms above so a wrong arm fails the
+ * build here ("size of array 'kmodcov_layout_...' is negative") instead of
+ * misreading every unit at load. One row per gcc arm: its counter-kind count
+ * and whether gcov_info carries the checksum word (gcc 12 on). Offsets are
+ * in sizeof(void *) and sizeof(unsigned int) terms, so the same rows are the
+ * 64-bit and the 32-bit table; every member the backend dereferences is
+ * asserted. gcc 16 and later stop at the #error above.
+ */
+#define KMODCOV_LAYOUT_P	sizeof(void *)
+#define KMODCOV_LAYOUT_U	sizeof(unsigned int)
+#define KMODCOV_LAYOUT_UP(x) \
+	(((x) + KMODCOV_LAYOUT_P - 1) / KMODCOV_LAYOUT_P * KMODCOV_LAYOUT_P)
+
+#if __GNUC__ == 4 && __GNUC_MINOR__ < 9
+KMODCOV_STATIC_ASSERT(GCOV_COUNTERS == 8, kmodcov_layout_counters_gcc47);
+#define KMODCOV_LAYOUT_CHECKSUM 0
+#elif __GNUC__ == 4 || (__GNUC__ == 5 && __GNUC_MINOR__ < 1)
+KMODCOV_STATIC_ASSERT(GCOV_COUNTERS == 9, kmodcov_layout_counters_gcc49);
+#define KMODCOV_LAYOUT_CHECKSUM 0
+#elif __GNUC__ <= 6
+KMODCOV_STATIC_ASSERT(GCOV_COUNTERS == 10, kmodcov_layout_counters_gcc51);
+#define KMODCOV_LAYOUT_CHECKSUM 0
+#elif __GNUC__ <= 9
+KMODCOV_STATIC_ASSERT(GCOV_COUNTERS == 9, kmodcov_layout_counters_gcc7);
+#define KMODCOV_LAYOUT_CHECKSUM 0
+#elif __GNUC__ <= 11
+KMODCOV_STATIC_ASSERT(GCOV_COUNTERS == 8, kmodcov_layout_counters_gcc10);
+#define KMODCOV_LAYOUT_CHECKSUM 0
+#elif __GNUC__ <= 13
+KMODCOV_STATIC_ASSERT(GCOV_COUNTERS == 8, kmodcov_layout_counters_gcc12);
+#define KMODCOV_LAYOUT_CHECKSUM 1
+#elif __GNUC__ == 14
+KMODCOV_STATIC_ASSERT(GCOV_COUNTERS == 9, kmodcov_layout_counters_gcc14);
+#define KMODCOV_LAYOUT_CHECKSUM 1
+#else
+KMODCOV_STATIC_ASSERT(GCOV_COUNTERS == 10, kmodcov_layout_counters_gcc15);
+#define KMODCOV_LAYOUT_CHECKSUM 1
+#endif
+
+#define KMODCOV_LAYOUT_NEXT	KMODCOV_LAYOUT_UP(KMODCOV_LAYOUT_U)
+#define KMODCOV_LAYOUT_STAMP	(KMODCOV_LAYOUT_NEXT + KMODCOV_LAYOUT_P)
+#define KMODCOV_LAYOUT_FILENAME \
+	KMODCOV_LAYOUT_UP(KMODCOV_LAYOUT_STAMP + (1 + KMODCOV_LAYOUT_CHECKSUM) * KMODCOV_LAYOUT_U)
+#define KMODCOV_LAYOUT_MERGE	(KMODCOV_LAYOUT_FILENAME + KMODCOV_LAYOUT_P)
+#define KMODCOV_LAYOUT_N_FUNCTIONS (KMODCOV_LAYOUT_MERGE + GCOV_COUNTERS * KMODCOV_LAYOUT_P)
+#define KMODCOV_LAYOUT_FUNCTIONS \
+	KMODCOV_LAYOUT_UP(KMODCOV_LAYOUT_N_FUNCTIONS + KMODCOV_LAYOUT_U)
+
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_info, version) == 0, kmodcov_layout_info_version);
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_info, next) == KMODCOV_LAYOUT_NEXT,
+		      kmodcov_layout_info_next);
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_info, stamp) == KMODCOV_LAYOUT_STAMP,
+		      kmodcov_layout_info_stamp);
+#if KMODCOV_LAYOUT_CHECKSUM
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_info, checksum) ==
+		      KMODCOV_LAYOUT_STAMP + KMODCOV_LAYOUT_U, kmodcov_layout_info_checksum);
+#endif
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_info, filename) == KMODCOV_LAYOUT_FILENAME,
+		      kmodcov_layout_info_filename);
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_info, merge) == KMODCOV_LAYOUT_MERGE,
+		      kmodcov_layout_info_merge);
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_info, n_functions) == KMODCOV_LAYOUT_N_FUNCTIONS,
+		      kmodcov_layout_info_n_functions);
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_info, functions) == KMODCOV_LAYOUT_FUNCTIONS,
+		      kmodcov_layout_info_functions);
+
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_fn_info, key) == 0, kmodcov_layout_fn_key);
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_fn_info, ident) == KMODCOV_LAYOUT_P,
+		      kmodcov_layout_fn_ident);
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_fn_info, lineno_checksum) ==
+		      KMODCOV_LAYOUT_P + KMODCOV_LAYOUT_U, kmodcov_layout_fn_lineno_checksum);
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_fn_info, cfg_checksum) ==
+		      KMODCOV_LAYOUT_P + 2 * KMODCOV_LAYOUT_U, kmodcov_layout_fn_cfg_checksum);
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_fn_info, ctrs) ==
+		      KMODCOV_LAYOUT_UP(KMODCOV_LAYOUT_P + 3 * KMODCOV_LAYOUT_U),
+		      kmodcov_layout_fn_ctrs);
+
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_ctr_info, num) == 0, kmodcov_layout_ctr_num);
+KMODCOV_STATIC_ASSERT(offsetof(struct gcov_ctr_info, values) ==
+		      KMODCOV_LAYOUT_UP(KMODCOV_LAYOUT_U), kmodcov_layout_ctr_values);
+KMODCOV_STATIC_ASSERT(sizeof(struct gcov_ctr_info) ==
+		      KMODCOV_LAYOUT_UP(KMODCOV_LAYOUT_U) + KMODCOV_LAYOUT_P,
+		      kmodcov_layout_ctr_size);
+
+/* More functions than this in one unit is a misread count, not a unit. */
+#define KMODCOV_MAX_UNIT_FUNCTIONS 100000
+
+/*
+ * The load-time half of the table: before the first unit of a consumer is
+ * kept, check that what this build reads from it is plausible — a function
+ * count in range, and the filename, the function table and each function
+ * record inside the consumer module. A wrong layout the table above did not
+ * catch reads garbage here and is refused with -EINVAL and a message naming
+ * the suspect, rather than surfacing as an allocation failure (#1963).
+ */
+static int kmodcov_info_plausible(const struct gcov_info *info, const struct module *mod)
+{
+	struct module *m = (struct module *)mod;
+	unsigned int i;
+
+	if (info->n_functions == 0 || info->n_functions > KMODCOV_MAX_UNIT_FUNCTIONS)
+		goto refuse;
+	if (!KMODCOV_WITHIN_MODULE((unsigned long)info->filename, m) ||
+	    !KMODCOV_WITHIN_MODULE((unsigned long)info->functions, m))
+		goto refuse;
+	for (i = 0; i < info->n_functions; i++)
+		if (!KMODCOV_WITHIN_MODULE((unsigned long)info->functions[i], m))
+			goto refuse;
+	return 0;
+refuse:
+	pr_err("otto_kmodcov: %s: the first unit's coverage data is not laid out as this library expects (built by gcc %d.%d?); refusing it\n",
+	       mod->name, __GNUC__, __GNUC_MINOR__);
+	return -EINVAL;
+}
+
+int gcov_info_plausible(struct gcov_info *info, struct module *mod)
+{
+	return kmodcov_info_plausible(info, mod);
+}
 
 /**
  * gcov_info_filename - return info filename

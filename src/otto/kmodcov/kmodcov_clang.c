@@ -7,7 +7,8 @@
  * (otto_kmodcov keeps its own per-client list in kmodcov.c); local
  * prototypes for the llvm_* entry points; gcov_info_import(), the reader of
  * what convert_to_gcda() writes, after it; the two other backend hooks
- * kmodcov_gcov.h declares, at the end of the file; every allocation, free,
+ * kmodcov_gcov.h declares, at the end of the file; the size assertions and
+ * kmodcov_clang_plausible() before gcov_info_filename(); every allocation, free,
  * lock and within-module check routed through the KMODCOV_ macros in
  * kmodcov_compat.h, so a build may replace them; the dropped
  * <linux/printk.h> include (2.6.37; <linux/kernel.h> above it already
@@ -185,6 +186,75 @@ void llvm_gcda_end_file(void)
 {
 }
 EXPORT_SYMBOL(llvm_gcda_end_file);
+
+/*
+ * What the llvm_gcda_* callbacks store, sized as LLVM passes it (the
+ * callback signatures above, the same for every clang major this backend
+ * takes): u32 words and a u64 counter array, on 64-bit and 32-bit alike.
+ */
+KMODCOV_STATIC_ASSERT(sizeof(((struct gcov_info *)0)->version) == 4, kmodcov_layout_clang_version);
+KMODCOV_STATIC_ASSERT(sizeof(((struct gcov_info *)0)->checksum) == 4, kmodcov_layout_clang_checksum);
+KMODCOV_STATIC_ASSERT(sizeof(((struct gcov_info *)0)->filename) == sizeof(void *),
+		      kmodcov_layout_clang_filename);
+KMODCOV_STATIC_ASSERT(sizeof(((struct gcov_fn_info *)0)->ident) == 4, kmodcov_layout_clang_ident);
+KMODCOV_STATIC_ASSERT(sizeof(((struct gcov_fn_info *)0)->checksum) == 4,
+		      kmodcov_layout_clang_fn_checksum);
+KMODCOV_STATIC_ASSERT(sizeof(((struct gcov_fn_info *)0)->cfg_checksum) == 4,
+		      kmodcov_layout_clang_cfg_checksum);
+KMODCOV_STATIC_ASSERT(sizeof(((struct gcov_fn_info *)0)->num_counters) == 4,
+		      kmodcov_layout_clang_num_counters);
+KMODCOV_STATIC_ASSERT(sizeof(((struct gcov_fn_info *)0)->counters) == sizeof(void *),
+		      kmodcov_layout_clang_counters);
+KMODCOV_STATIC_ASSERT(sizeof(*((struct gcov_fn_info *)0)->counters) == 8,
+		      kmodcov_layout_clang_counter);
+
+#ifdef __clang__
+#define KMODCOV_CC_NAME "clang"
+#define KMODCOV_CC_MAJOR __clang_major__
+#define KMODCOV_CC_MINOR __clang_minor__
+#else
+#define KMODCOV_CC_NAME "gcc"
+#define KMODCOV_CC_MAJOR __GNUC__
+#define KMODCOV_CC_MINOR __GNUC_MINOR__
+#endif
+
+/* More functions than this in one unit is a misread count, not a unit. */
+#define KMODCOV_MAX_UNIT_FUNCTIONS 100000
+
+/*
+ * The load-time check of a consumer's first unit, as the gcc backend's: the
+ * filename LLVM passed and every function's counter array inside the
+ * consumer module, and a function count in range. printk rather than
+ * pr_err, so the refusal does not carry this file's "gcov: " prefix.
+ */
+static int kmodcov_clang_plausible(const struct gcov_info *info, const struct module *mod)
+{
+	struct module *m = (struct module *)mod;
+	struct gcov_fn_info *fn;
+	unsigned long n = 0;
+
+	if (!KMODCOV_WITHIN_MODULE((unsigned long)info->filename, m))
+		goto refuse;
+	list_for_each_entry(fn, &info->functions, head) {
+		if (++n > KMODCOV_MAX_UNIT_FUNCTIONS)
+			goto refuse;
+		if (fn->num_counters &&
+		    !KMODCOV_WITHIN_MODULE((unsigned long)fn->counters, m))
+			goto refuse;
+	}
+	if (!n)
+		goto refuse;
+	return 0;
+refuse:
+	printk(KERN_ERR "otto_kmodcov: %s: the first unit's coverage data is not laid out as this library expects (built by %s %d.%d?); refusing it\n",
+	       mod->name, KMODCOV_CC_NAME, KMODCOV_CC_MAJOR, KMODCOV_CC_MINOR);
+	return -EINVAL;
+}
+
+int gcov_info_plausible(struct gcov_info *info, struct module *mod)
+{
+	return kmodcov_clang_plausible(info, mod);
+}
 
 /**
  * gcov_info_filename - return info filename

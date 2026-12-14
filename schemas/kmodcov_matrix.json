@@ -129,6 +129,13 @@
       "control": false
     },
     {
+      "id": "build-gcc-layout-assertions",
+      "title": "build: the gcc layout assertions hold",
+      "venue": "build",
+      "contract": "tests/e2e/cov/test_kmodcov_kernel_builds.py::test_the_gcc_layout_assertions_hold",
+      "control": false
+    },
+    {
       "id": "build-library-warning-free",
       "title": "build: the library compiled without a warning of its own",
       "venue": "build",
@@ -1517,6 +1524,29 @@
         "compiler_version": "15.2.0",
         "kernel_release": "6.17.0-41-generic",
         "control": null
+      }
+    },
+    "build-gcc-layout-assertions": {
+      "x86_64-cross": {
+        "status": "untested"
+      },
+      "2.6.32": {
+        "status": "untested"
+      },
+      "3.13": {
+        "status": "untested"
+      },
+      "4.4": {
+        "status": "untested"
+      },
+      "5.4": {
+        "status": "untested"
+      },
+      "5.15": {
+        "status": "untested"
+      },
+      "6.17": {
+        "status": "untested"
       }
     },
     "build-library-warning-free": {

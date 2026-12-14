@@ -194,6 +194,12 @@ SURFACES: "tuple[Surface, ...]" = (
         f"{_BUILD_MODULE}::test_the_demo_linked_against_the_library",
     ),
     Surface(
+        "build-gcc-layout-assertions",
+        "build: the gcc layout assertions hold",
+        BUILD,
+        f"{_BUILD_MODULE}::test_the_gcc_layout_assertions_hold",
+    ),
+    Surface(
         "build-library-warning-free",
         "build: the library compiled without a warning of its own",
         BUILD,
