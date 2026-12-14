@@ -133,12 +133,14 @@ jobs:
           scripts/ci_drop_unused_apt_sources.sh
           uv run playwright install --with-deps chromium
 
-      # Same flags as the nox `docs` session's HTML build (-E fresh env, -a
-      # write all, -W warnings are errors). The session's lint gates and
-      # doctests are not repeated here — ci.yml already ran them on this
-      # commit; this job only needs the artifact.
+      # The same build as the nox `docs` session and `make docs-html`: one
+      # script spells the command and decides the job count. The session's
+      # lint gates and doctests are not repeated here — ci.yml already ran
+      # them on this commit; this job only needs the artifact. Not through
+      # `make docs-html`: that target also runs the built-site checks and
+      # carries make's prerequisites, which this job has set up by hand above.
       - name: Build HTML docs
-        run: uv run sphinx-build -E -a -W -b html docs/ docs/_build/html
+        run: uv run python scripts/build_docs_html.py
 
       - name: Derive the offline (relative-link) copy
         run: uv run python scripts/relativize_docs_links.py docs/_build/html docs/_build/offline
