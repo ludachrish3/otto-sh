@@ -1,12 +1,14 @@
-"""A console row of a level and a message is rendered without a table, to the same bytes (#455).
+"""A console row is rendered without a table, to the same bytes (#455).
 
 Rich prints a log record as a one-row table, and builds, measures and renders
 that table for every record: most of what otto spends on a line of a host's
-output. A console that shows the level and the message alone (no ``-t``
-timestamps, no ``DEBUG`` path column) needs no measuring, so
-``_ConsoleHandler`` renders that row itself, with the calls a table makes for
-it. These tests hold the two to the same bytes, on a terminal and off one, at
-every width, and prove which records take which path.
+output. A table measures its cells to size its columns, and otto's rows need
+no measuring: the time (``-t``), the level and the path (``DEBUG``) are one
+line of printable ASCII each, as wide as they are long, and the message takes
+the rest. So ``_ConsoleHandler`` renders the row itself, with the calls a
+table makes for it. These tests hold the two to the same bytes, on a terminal
+and off one, at every width and column layout, and prove which records take
+which path.
 """
 
 import io
@@ -74,7 +76,10 @@ _LINES = [
     "\n\n",
 ]
 
-_WIDTHS = [200, 80, 40, 12, 10, 9, 8, 3, 1]
+# The last width with no column left for the message and the first with one: 9 and 10 for a row
+# with a level, 31 and 32 with a path as well, 37 and 38 with a time and a level, 50 and 51 with
+# a time and a path, 59 and 60 with all three.
+_WIDTHS = [200, 80, 60, 59, 51, 50, 40, 38, 37, 32, 31, 12, 10, 9, 8, 3, 1]
 
 
 def _raised() -> "tuple[type[BaseException], BaseException, TracebackType | None]":
@@ -102,6 +107,17 @@ def _records() -> list[logging.LogRecord]:
         add(logging.ERROR, f"[green]ok[/green] :tada: {escape(line)}", markup=True)
     add(logging.CRITICAL, "critical")
     add(25, "a level with no name of its own")
+    # What the path column is made of: no line number, no file, a name that is not ASCII.
+    add(logging.INFO, "logged from line 0")
+    records[-1].lineno = 0
+    add(logging.INFO, "logged from no file")
+    records[-1].pathname = ""
+    add(logging.INFO, "logged from a directory")
+    records[-1].pathname = "/srv/lib/"
+    add(logging.INFO, "logged from a file whose name is not ASCII")
+    records[-1].pathname = "/srv/模块.py"
+    add(logging.INFO, "logged from a file whose name holds a space and a tab")
+    records[-1].pathname = "/srv/my module\t.py"
     failed = logging.LogRecord(
         "otto.host", logging.ERROR, __file__, 7, "it failed\nbadly", None, _raised()
     )
@@ -144,9 +160,11 @@ def _shown(handler_class: type[_ConsoleHandler], *, terminal: bool, width: int, 
         {"show_time": False, "show_path": False},
         {"show_time": True, "show_path": False},
         {"show_time": False, "show_path": True},
+        {"show_time": True, "show_path": True},
         {"show_time": False, "show_path": False, "show_level": False},
+        {"show_time": True, "show_path": True, "show_level": False},
     ],
-    ids=["level", "time-level", "level-path", "message-only"],
+    ids=["level", "time-level", "level-path", "time-level-path", "message-only", "time-path"],
 )
 def test_a_row_is_the_bytes_of_the_table_row(terminal, width, shown):
     """Styles, wrapping, padding and the traceback under the last row: all as the table's."""
@@ -155,7 +173,7 @@ def test_a_row_is_the_bytes_of_the_table_row(terminal, width, shown):
     assert ours == table
 
 
-def _tables_rendered(monkeypatch, *, width: int = 120, **shown) -> int:
+def _tables_rendered(monkeypatch, record=None, *, width: int = 120, **shown) -> int:
     """How many tables one host output line costs a console built with *shown*."""
     rendered: list[Table] = []
     stock = Table.__rich_console__
@@ -168,48 +186,106 @@ def _tables_rendered(monkeypatch, *, width: int = 120, **shown) -> int:
     console = Console(
         file=io.StringIO(), width=width, height=25, force_terminal=False, color_system=None
     )
-    handler = _ConsoleHandler(
-        level="DEBUG",
-        console=console,
-        markup=False,
-        highlighter=NullHighlighter(),
-        log_time_format=format_log_time,
-        omit_repeated_times=False,
+    shown = {
+        "enable_link_path": False,
+        "log_time_format": format_log_time,
+        "omit_repeated_times": False,
         **shown,
+    }
+    handler = _ConsoleHandler(
+        level="DEBUG", console=console, markup=False, highlighter=NullHighlighter(), **shown
     )
-    record = logging.LogRecord(
-        "otto.host", logging.INFO, __file__, 7, "[yellow]@host > | a line", None, None
-    )
-    record.__dict__.update(markup=True, emoji=False, relayed="a line")
-    handler.handle(record)
-    # Whatever the width wrapped it to, the line was printed.
-    assert "@host>|aline" in "".join(console.file.getvalue().split())
+    handler.handle(record or _host_line())
+    assert console.file.getvalue().strip()
     return len(rendered)
-
-
-def test_a_level_and_message_row_builds_no_table(monkeypatch):
-    assert _tables_rendered(monkeypatch, show_time=False, show_path=False) == 0
 
 
 @pytest.mark.parametrize(
     "shown",
     [
+        {"show_time": False, "show_path": False},
         {"show_time": True, "show_path": False},
         {"show_time": False, "show_path": True},
+        {"show_time": True, "show_path": True},
         {"show_time": False, "show_path": False, "show_level": False},
-        {},
     ],
-    ids=["time", "path", "no-level", "rich-defaults"],
+    ids=["level", "time", "path", "time-path", "no-level"],
 )
-def test_a_row_with_another_column_is_still_the_table(monkeypatch, shown):
-    """A time or a path column is measured from its text, which only the table does."""
+def test_a_row_builds_no_table(monkeypatch, shown):
+    """The default console, ``-t`` and ``--log-level DEBUG``: none measures a cell."""
+    assert _tables_rendered(monkeypatch, **shown) == 0
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        {"show_time": True, "show_path": False, "omit_repeated_times": True},
+        {"show_time": True, "show_path": False, "log_time_format": "[%x %X]"},
+        {"show_time": False, "show_path": True, "enable_link_path": True},
+        {"show_time": True, "show_path": False, "log_time_format": lambda _when: Text("時刻")},
+        {"show_time": True, "show_path": False, "log_time_format": lambda _when: Text("")},
+        {"show_time": True, "show_path": False, "log_time_format": lambda _when: Text("a\tb")},
+    ],
+    ids=["times-omitted", "strftime", "linked-path", "wide-time", "empty-time", "tab-in-time"],
+)
+def test_a_row_rich_alone_knows_how_to_fill_is_still_the_table(monkeypatch, shown):
+    """What a repeated time shows, a linked path, and a cell whose width is not its length."""
     assert _tables_rendered(monkeypatch, **shown) == 1
 
 
-def test_a_console_too_narrow_for_the_message_is_still_the_table(monkeypatch):
+def test_rich_s_own_defaults_are_still_the_table(monkeypatch):
+    """A handler told nothing of its columns shows what Rich's shows."""
+    rendered: list[Table] = []
+    stock = Table.__rich_console__
+
+    def counting(self, console, options):
+        rendered.append(self)
+        return stock(self, console, options)
+
+    monkeypatch.setattr(Table, "__rich_console__", counting)
+    console = Console(file=io.StringIO(), width=120, height=25, force_terminal=False)
+    _ConsoleHandler(console=console).handle(_host_line())
+    assert len(rendered) == 1
+
+
+def test_a_formatter_s_date_format_is_still_the_table(monkeypatch):
+    """Rich lets a formatter's ``datefmt`` replace the time format; the row leaves that to it."""
+    rendered: list[Table] = []
+    stock = Table.__rich_console__
+
+    def counting(self, console, options):
+        rendered.append(self)
+        return stock(self, console, options)
+
+    monkeypatch.setattr(Table, "__rich_console__", counting)
+    console = Console(file=io.StringIO(), width=120, height=25, force_terminal=False)
+    handler = _handler(_ConsoleHandler, console, show_time=True)
+    handler.setFormatter(logging.Formatter(datefmt="%H:%M"))
+    handler.handle(_host_line())
+    assert len(rendered) == 1
+    assert "] INFO" not in console.file.getvalue()
+
+
+def test_a_path_that_is_not_plain_ascii_is_still_the_table(monkeypatch):
+    record = _host_line()
+    record.pathname = "/srv/模块.py"
+    assert _tables_rendered(monkeypatch, record, show_time=False, show_path=True) == 1
+
+
+@pytest.mark.parametrize(
+    ("shown", "narrowest"),
+    [
+        ({"show_time": False, "show_path": False}, 10),
+        ({"show_time": True, "show_path": False}, 38),
+        ({"show_time": False, "show_path": True}, 32),
+        ({"show_time": True, "show_path": True}, 60),
+    ],
+    ids=["level", "time-level", "level-path", "time-level-path"],
+)
+def test_a_console_too_narrow_for_the_message_is_still_the_table(monkeypatch, shown, narrowest):
     """With no column left for the message the table shrinks its columns; the row does not."""
-    assert _tables_rendered(monkeypatch, width=9, show_time=False, show_path=False) == 1
-    assert _tables_rendered(monkeypatch, width=10, show_time=False, show_path=False) == 0
+    assert _tables_rendered(monkeypatch, width=narrowest - 1, **shown) == 1
+    assert _tables_rendered(monkeypatch, width=narrowest, **shown) == 0
 
 
 def test_a_level_name_that_is_not_plain_ascii_is_still_the_table(monkeypatch):

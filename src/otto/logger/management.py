@@ -32,6 +32,7 @@ import atexit
 import contextlib
 import copy
 import logging
+import os
 import sys
 import threading
 import time
@@ -43,7 +44,7 @@ from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
 from queue import Queue
 from shutil import rmtree
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from rich.highlighter import NullHighlighter
 from rich.logging import RichHandler
@@ -1100,18 +1101,20 @@ def _without_locals(trace: Any) -> Any:
 _CELL_MEMO: "dict[tuple[Any, ...], tuple[ConsoleOptions, list[list[Segment]]]]" = {}
 """The cells :func:`_kept_cell` has rendered, by what was in them; see there."""
 
-_CELL_MEMO_ENTRIES = 64
-"""How many cells are kept. A run shows a handful (one per level); past this, all are dropped."""
+_CELL_MEMO_ENTRIES = 256
+"""How many cells are kept: a level each, and at ``DEBUG`` a path per logging call. Past this, all
+are dropped."""
 
 
 def _kept_cell(
     console: "Console",
     options: "ConsoleOptions",
-    text: "Text",
+    cell: "_Cell",
     column_style: "Style",
+    pad: int,
     render: "Callable[[], list[list[Segment]]]",
 ) -> "list[list[Segment]]":
-    """Return the lines *render* makes of *text* in its column, rendered once per distinct cell.
+    """Return the lines *render* makes of *cell* in its column, rendered once per distinct cell.
 
     Every line a host prints carries the same level, and rendering that cell
     again for each (wrap, pad, crop) is a fifth of what a console line costs.
@@ -1121,6 +1124,7 @@ def _kept_cell(
     - every style it names, resolved against the console's theme as it is
       now, with the column's style and the style Rich pads a cell with, so a
       theme pushed or popped mid-run is a different cell;
+    - *pad*, the blank columns to its right;
     - *options*, compared whole, which hold the console's width, whether it
       is a terminal, its encoding and Rich's legacy Windows switch.
 
@@ -1131,6 +1135,7 @@ def _kept_cell(
     """
     from rich.style import Style
 
+    text = cell.text
     null = Style.null()
     get_style = console.get_style
     key = (
@@ -1145,6 +1150,7 @@ def _kept_cell(
         console.tab_size,
         column_style,
         get_style("none", default=null),
+        pad,
     )
     kept = _CELL_MEMO.get(key)
     if kept is not None and kept[0] == options:
@@ -1156,38 +1162,61 @@ def _kept_cell(
     return lines
 
 
+class _Cell(NamedTuple):
+    """One cell of a console row beside the message: the time, the level or the path."""
+
+    text: "Text"
+    """One line of printable ASCII, so that its width is its length and nothing measures it."""
+    style: str
+    """The style Rich gives the cell's column (``log.time``, ``log.level``, ``log.path``)."""
+    repeats: bool
+    """Whether a run of records shows the same cell, so that rendering it once pays (a level, a
+    path); a time differs in every record."""
+
+
+def _as_wide_as_long(text: "Text") -> bool:
+    """Whether a table would make *text*'s column as wide as *text* is long: printable ASCII."""
+    plain = text.plain
+    return bool(plain) and plain.isascii() and plain.isprintable()
+
+
 class _LogRow:
-    """One console row of a level and a message, rendered as Rich's log table renders that row.
+    """One console row of a record, rendered as Rich's log table renders that row.
 
     Rich prints a record as a one-row table (``rich.logging.RichHandler.render``),
     and building, measuring and rendering that table is most of what a console
     line costs. Every line a host prints is a record, so a command that prints
     a lot pays it per line. A table measures its cells to size its columns;
-    this row has nothing to measure: the level column is as wide as the level
-    text and one space, and the message column takes the rest of the console.
-    So the row renders the same two cells with the calls a table makes for a
-    row (the cell's padding, ``Console.render_lines`` at the column's width
-    with the column's style, ``Segment.set_shape``) and yields the same
-    segments, without the table.
+    this row has nothing to measure: each cell beside the message (the time,
+    the level, the path) is as wide as its text is long, every column but the
+    row's last is followed by one blank, and the message column takes the rest
+    of the console. So the row renders the same cells with the calls a table
+    makes for a row (the cell's padding, ``Console.render_lines`` at the
+    column's width with the column's style, ``Segment.set_shape``) and yields
+    the same segments, without the table.
 
-    The widths are the table's only while both columns fit. A console with no
+    The widths are the table's only while every column fits. A console with no
     column left for the message makes the table shrink its columns, so there
     the row yields *table*, the table itself.
     ``tests/unit/logger/test_console_row.py`` holds this row to the table's
-    bytes, on a terminal and off one, at every width.
+    bytes, on a terminal and off one, at every width and column layout.
     """
 
-    __slots__ = ("level", "message", "table")
+    __slots__ = ("before", "message", "path", "table")
 
     def __init__(
         self,
-        level: "Text",
+        before: "tuple[_Cell, ...]",
         message: "ConsoleRenderable",
+        path: "_Cell | None",
         table: "Callable[[], ConsoleRenderable]",
     ) -> None:
-        self.level = level
-        """The level text: printable ASCII, so its width is its length."""
+        self.before = before
+        """The cells left of the message, in order: the time, the level."""
         self.message = message
+        self.path = path
+        """The cell right of the message, the row's last, or None for a row that ends with the
+        message."""
         self.table = table
         """Builds the table Rich's handler prints for this row."""
 
@@ -1196,60 +1225,76 @@ class _LogRow:
         from rich.padding import Padding
         from rich.segment import Segment
 
-        level_width = len(self.level.plain) + 1
-        message_width = options.max_width - level_width
-        if message_width < 1:
+        path = self.path
+        # Rich's log table puts one blank after every column but the last.
+        message_pad = 0 if path is None else 1
+        message_width = options.max_width - sum([len(cell.text.plain) + 1 for cell in self.before])
+        if path is not None:
+            message_width -= len(path.text.plain)
+        if message_width - message_pad < 1:
             yield self.table()
             return
         # A table renders its cells with its own highlight setting and no
         # height; each column then sets its own width and overflow.
         in_table = options.update(width=options.max_width, highlight=False, height=None)
 
-        def in_column(width: int, overflow: "OverflowMethod") -> "ConsoleOptions":
-            return in_table.update(
-                width=width,
-                justify="left",
-                no_wrap=False,
-                overflow=overflow,
-                height=None,
-                highlight=False,
-            )
+        def lines_of(
+            renderable: "RenderableType", width: int, pad: int, overflow: "OverflowMethod"
+        ) -> "Callable[[Style], list[list[Segment]]]":
+            def render(style: "Style") -> "list[list[Segment]]":
+                return console.render_lines(
+                    Padding(renderable, (0, pad, 0, 0)),
+                    in_table.update(
+                        width=width,
+                        justify="left",
+                        no_wrap=False,
+                        overflow=overflow,
+                        height=None,
+                        highlight=False,
+                    ),
+                    style=style,
+                )
 
-        level_style = console.get_style("log.level")
+            return render
+
+        # Each column of the row: its lines, its width and its style.
+        columns: "list[tuple[list[list[Segment]], int, Style]]" = []
+
+        def add(cell: "_Cell", pad: int) -> None:
+            width = len(cell.text.plain) + pad
+            style = console.get_style(cell.style)
+            render = lines_of(cell.text, width, pad, "ellipsis")
+            if cell.repeats:
+                lines = _kept_cell(console, options, cell, style, pad, lambda: render(style))
+            else:
+                lines = render(style)
+            columns.append((lines, width, style))
+
+        for cell in self.before:
+            add(cell, 1)
         message_style = console.get_style("log.message")
-        level = self.level
-        level_lines = _kept_cell(
-            console,
-            options,
-            level,
-            level_style,
-            lambda: console.render_lines(
-                Padding(level, (0, 1, 0, 0)),
-                in_column(level_width, "ellipsis"),
-                style=level_style,
-            ),
+        columns.append(
+            (
+                lines_of(Renderables([self.message]), message_width, message_pad, "fold")(
+                    message_style
+                ),
+                message_width,
+                message_style,
+            )
         )
-        message_lines = console.render_lines(
-            Padding(Renderables([self.message]), (0, 0, 0, 0)),
-            in_column(message_width, "fold"),
-            style=message_style,
-        )
-        row_height = max(len(level_lines), len(message_lines))
+        if path is not None:
+            add(path, 0)
+
+        row_height = max([len(lines) for lines, _, _ in columns])
         height = max(1, row_height)
-        level_lines = Segment.set_shape(
-            Segment.align_top(level_lines, level_width, row_height, level_style),
-            level_width,
-            height,
-        )
-        message_lines = Segment.set_shape(
-            Segment.align_top(message_lines, message_width, row_height, message_style),
-            message_width,
-            height,
-        )
+        shaped = [
+            Segment.set_shape(Segment.align_top(lines, width, row_height, style), width, height)
+            for lines, width, style in columns
+        ]
         new_line = Segment.line()
-        for level_line, message_line in zip(level_lines, message_lines, strict=True):
-            yield from level_line
-            yield from message_line
+        for row_line in zip(*shaped, strict=True):
+            for cell_line in row_line:
+                yield from cell_line
             yield new_line
 
 
@@ -1276,8 +1321,21 @@ class _ConsoleHandler(RichHandler):
         super().__init__(
             *args, show_time=show_time, show_level=show_level, show_path=show_path, **kwargs
         )
-        self._level_and_message_only = show_level and not show_time and not show_path
-        """Whether a row is the level and the message alone, which :class:`_LogRow` renders."""
+        self._show_time = show_time
+        self._show_level = show_level
+        self._show_path = show_path
+        time_format = kwargs.get("log_time_format")
+        self._time_text: "Callable[[datetime], Text] | None" = (
+            time_format
+            if callable(time_format) and kwargs.get("omit_repeated_times") is False
+            else None
+        )
+        """What makes the time cell of a row, when it is a function of the record's time alone.
+
+        None leaves a row with a time to Rich's table: a ``strftime`` format,
+        and a console that blanks a time equal to the row's above (Rich's
+        default, which a handler turns off by passing
+        ``omit_repeated_times=False``), are Rich's to apply."""
 
     @override
     def get_level_text(self, record: LogRecord) -> "Text":
@@ -1340,9 +1398,9 @@ class _ConsoleHandler(RichHandler):
     def _row(self, record: LogRecord, message: "ConsoleRenderable") -> "ConsoleRenderable":
         """Return the row that shows *message* beside *record*'s time, level and path.
 
-        Rich's own one-row table, unless the row is a level and a message
-        alone and the level is printable ASCII (so that its width is its
-        length): :class:`_LogRow` then renders the same bytes without a table.
+        A :class:`_LogRow`, which renders the bytes of Rich's one-row table
+        without the table, when :meth:`_cells` can say what the table's other
+        cells hold; Rich's own table otherwise.
         """
 
         def table() -> "ConsoleRenderable":
@@ -1350,13 +1408,50 @@ class _ConsoleHandler(RichHandler):
                 record=record, traceback=None, message_renderable=message
             )
 
-        if not self._level_and_message_only:
+        cells = self._cells(record)
+        if cells is None:
             return table()
-        level = self.get_level_text(record)
-        name = level.plain
-        if not (name and name.isascii() and name.isprintable()):
-            return table()
-        return _LogRow(level, message, table)
+        before, path = cells
+        return _LogRow(before, message, path, table)
+
+    def _cells(self, record: LogRecord) -> "tuple[tuple[_Cell, ...], _Cell | None] | None":
+        """Return the cells of *record*'s row left of the message, and its path cell, if any.
+
+        These are the cells ``rich.logging.RichHandler.render`` puts in its
+        table, for the settings otto's console uses. None, which leaves the row
+        to that table, when a cell is Rich's to fill (see ``_time_text``; a
+        formatter's ``datefmt``, which replaces the time format; a path that
+        links to its file) or is not as wide as it is long (see
+        :class:`_Cell`).
+        """
+        from rich.text import Text
+
+        before: list[_Cell] = []
+        if self._show_time:
+            if self._time_text is None or (self.formatter and self.formatter.datefmt):
+                return None
+            # The local time, and the name after the last slash, as Rich's handler takes them.
+            when = datetime.fromtimestamp(record.created)  # noqa: DTZ006 — Rich's own call
+            before.append(_Cell(self._time_text(when), "log.time", False))
+        if self._show_level:
+            before.append(_Cell(self.get_level_text(record), "log.level", True))
+        path: _Cell | None = None
+        name = os.path.basename(record.pathname) if self._show_path else ""  # noqa: PTH119
+        if name:
+            if self.enable_link_path:
+                return None
+            text = Text()
+            text.append(name)
+            if record.lineno:
+                text.append(":")
+                text.append(f"{record.lineno}")
+            path = _Cell(text, "log.path", True)
+        for cell in (*before, path):
+            if cell is not None and not (
+                isinstance(cell.text, Text) and _as_wide_as_long(cell.text)
+            ):
+                return None
+        return tuple(before), path
 
     @override
     def render_message(self, record: LogRecord, message: str) -> "Text":
