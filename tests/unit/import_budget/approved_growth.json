@@ -16,6 +16,46 @@
         "workspace": 1
       },
       "why": "One more stat of the generated project's library directory (genproject/pylib 4 -> 5), on CPython 3.10 and 3.11 only. The stat is the failed import probe `from org.python.core import PyStringMap` at the top of 3.10's and 3.11's pickle.py (3.12 removed it): a top-level name found nowhere walks every sys.path entry, and the path finder stats each entry's directory to check its cache. pickle is first imported by rich.style. Before #455, otto.cli.invoke imported rich.markup at module level, which loads rich.style and so pickle while the CLI starts, before the project appends pylib to sys.path (Project.add_libs_to_pythonpath). #455 defers that import into _build_lab_run; on this TAB nothing loads Rich until the host-summary enumeration imports otto.host.unix_host and otto.host.embedded_host (through otto.logger.formatters and otto.host.transfer.progress), after pylib is on sys.path, so the probe now crosses one more entry. Measured locally: with only that deferral reverted the count is back at 4; with only the DEFAULT_COMMAND_TIMEOUT move reverted it stays at 5, so the move plays no part. Loading Rich before the project would remove this stat but give back the deferral's 127 to 157 file operations on ten other surfaces, so the stat is approved rather than avoided."
+    },
+    {
+      "surface": "test_project",
+      "minor": "3.10",
+      "buckets": {
+        "site:gojsonnet": 6
+      },
+      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet."
+    },
+    {
+      "surface": "test_project",
+      "minor": "3.11",
+      "buckets": {
+        "site:gojsonnet": 6
+      },
+      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet."
+    },
+    {
+      "surface": "test_project",
+      "minor": "3.12",
+      "buckets": {
+        "site:gojsonnet": 6
+      },
+      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet."
+    },
+    {
+      "surface": "test_project",
+      "minor": "3.13",
+      "buckets": {
+        "site:gojsonnet": 6
+      },
+      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet."
+    },
+    {
+      "surface": "test_project",
+      "minor": "3.14",
+      "buckets": {
+        "site:gojsonnet": 6
+      },
+      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet."
     }
   ]
 }

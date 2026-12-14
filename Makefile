@@ -2095,7 +2095,7 @@ lock-check: ## (Quality) The lock file matches pyproject.toml (uv lock --check);
 
 # Reaches PyPI (uv pip compile), so it is no static lane of the local gate:
 # CI's lint-python runs it once per pull request.
-check-jsonnet-markers: ## (Quality) Fail unless pyproject.toml's markers install the documented Jsonnet binding on each target platform and Python, and the two documented gaps fail naming theirs (scripts/check_jsonnet_markers.py; reaches PyPI)
+check-jsonnet-markers: ## (Quality) Fail unless pyproject.toml's markers install the documented Jsonnet binding on each target platform and Python, and the documented musl gap fails naming its binding (scripts/check_jsonnet_markers.py; reaches PyPI)
 	@$(SAY) "Jsonnet binding markers: a binary-only uv pip compile per target and Python"
 	@uv run python -m scripts.check_jsonnet_markers
 

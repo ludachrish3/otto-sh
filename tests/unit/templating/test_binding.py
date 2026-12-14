@@ -52,28 +52,28 @@ def test_load_binding_names_the_platform_and_python_when_none_is_installed(
     )
 
 
-def test_the_cpp_binding_wins_when_both_import(
+def test_the_go_binding_wins_when_both_import(
     monkeypatch: pytest.MonkeyPatch, fresh_binding_cache: None
 ) -> None:
     monkeypatch.setitem(sys.modules, "_jsonnet", _fake_binding("_jsonnet"))
     monkeypatch.setitem(sys.modules, "_gojsonnet", _fake_binding("_gojsonnet"))
-    assert binding.load_binding().name == "jsonnet"
+    assert binding.load_binding().name == "gojsonnet"
 
 
-def test_the_go_binding_loads_when_the_cpp_one_is_absent(
+def test_the_cpp_binding_loads_when_the_go_one_is_absent(
     monkeypatch: pytest.MonkeyPatch, fresh_binding_cache: None
 ) -> None:
-    monkeypatch.setitem(sys.modules, "_jsonnet", None)
-    monkeypatch.setitem(sys.modules, "_gojsonnet", _fake_binding("_gojsonnet"))
-    assert binding.load_binding().name == "gojsonnet"
+    monkeypatch.setitem(sys.modules, "_gojsonnet", None)
+    monkeypatch.setitem(sys.modules, "_jsonnet", _fake_binding("_jsonnet"))
+    assert binding.load_binding().name == "jsonnet"
 
 
 def test_load_binding_is_memoized(
     monkeypatch: pytest.MonkeyPatch, fresh_binding_cache: None
 ) -> None:
-    monkeypatch.setitem(sys.modules, "_jsonnet", _fake_binding("_jsonnet"))
+    monkeypatch.setitem(sys.modules, "_gojsonnet", _fake_binding("_gojsonnet"))
     first = binding.load_binding()
-    monkeypatch.setitem(sys.modules, "_jsonnet", None)
+    monkeypatch.setitem(sys.modules, "_gojsonnet", None)
     assert binding.load_binding() is first
 
 

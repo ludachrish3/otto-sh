@@ -27,7 +27,7 @@ def locked_version(lock_path: Path, package: str = "playwright") -> str:
     """Return the single *package* version in ``lock_path``, or exit saying why not.
 
     The one reader of a locked version: the browser jobs' Playwright image here,
-    and ``noxfile.py``'s ``templating_go``, which installs the locked ``gojsonnet``.
+    and ``noxfile.py``'s ``templating_cpp``, which installs the locked ``jsonnet``.
     """
     packages = tomli.loads(lock_path.read_text())["package"]
     versions = sorted({p["version"] for p in packages if p["name"] == package})

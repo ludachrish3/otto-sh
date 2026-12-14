@@ -23,7 +23,7 @@ It reads three committed sources of truth and cross-checks four claims:
 4. Each such package really has an installable wheel for every supported minor
    on the documented Linux target, wherever the dependency markers select it
    there. A package reached only behind a marker the target does not satisfy
-   (``gojsonnet`` is Linux aarch64 only) is not installed on it, so it owes the
+   (``jsonnet`` is Windows-only below 3.15) is not installed on it, so it owes the
    target no wheel; the lock records no wheel for it there either.
 
 Claim 4 is the one that matters inside the gap: a missing wheel there does not

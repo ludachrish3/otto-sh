@@ -459,9 +459,9 @@ handful of wheels unique to it. A project created inside the gap must then name 
 same versions in its `requires-python`; see
 {ref}`Creating the project inside the gap <air-gap-create-project>`. One shared `./wheels` directory is correct and
 intended: wheel filenames encode their own compatibility, identical files collapse, and
-`--find-links` serves the whole set to every interpreter. For the five versions above
-otto resolves to roughly 56 wheels, of which `pydantic-core`, `cffi`, and `tomli`
-contribute five each and `uv` one, since its wheel serves every Python.
+`--find-links` serves the whole set to every interpreter. A per-version dependency such
+as `pydantic-core`, `cffi` or `gojsonnet` contributes one wheel for each version, and
+`uv` one in all, since its wheel serves every Python.
 
 Without uv on the staging machine, run the same `pip download` under each interpreter
 directly (`python3.12 -m pip download …`); the rule is the interpreter, not the tool.
@@ -477,18 +477,16 @@ which. Common platform tags, each set given as repeated `--platform` flags in on
 (pip takes a wheel that matches any of them):
 
 - `--platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64` — Linux x86-64
-  with glibc 2.28 or newer (glibc older than 2.28 is a
+  (Alpine and other musl Linux are a {ref}`known gap <jsonnet-known-gaps>`)
+- `--platform manylinux2014_aarch64` — Linux ARM64 (musl here too is a
   {ref}`known gap <jsonnet-known-gaps>`)
-- `--platform manylinux2014_aarch64` — Linux ARM64
-- `--platform musllinux_1_2_x86_64 --platform musllinux_1_1_x86_64` — Alpine and
-  other musl Linux on x86-64 (musl on ARM64 is a {ref}`known gap <jsonnet-known-gaps>`)
 - `--platform macosx_11_0_arm64` — macOS Apple Silicon
 - `--platform win_amd64` — Windows 64-bit
 
 Run each set's pass on a machine of that platform, never on another one: `--platform`
 changes which wheel files fit, but pip still evaluates the dependency markers, which
 choose the Jsonnet binding, on the machine running the download. A pass staged on
-Linux ARM64 for Linux x86-64 hosts fetches `gojsonnet` instead of `jsonnet`, and the
+Linux for Windows hosts fetches `gojsonnet` instead of `jsonnet`, and the
 install inside the gap fails. Hosts on more than one platform need one pass per
 platform, each on that platform, into the same directory, as
 {ref}`Known gaps <jsonnet-known-gaps>` says. otto's nightly CI runs this recipe the same
@@ -647,18 +645,17 @@ download. So without `environments`, `uv add otto-sh` fails with:
     versions of pytest depend on colorama{sys_platform == 'win32'}>=0.4, ...
 ```
 
-`environments` narrows the lock to the platforms you list, and within Linux it must
-name the machine type too. otto depends on one Jsonnet binding per machine type:
-`jsonnet` on x86-64 and `gojsonnet` on ARM64. This is the `colorama` problem again,
-between machine types instead of operating systems: `"sys_platform == 'linux'"` alone
-covers both machine types, so `uv add` and `uv lock` need the other machine type's
-binding, which a Step 1 pass on one machine type never downloads. On an x86-64 host the error names `gojsonnet`; on an ARM64 host
-it names `jsonnet`, as here (the lines are cut short):
+`environments` narrows the lock to the platforms you list. `"sys_platform == 'linux'"`
+alone is enough when Step 1 staged one machine type. An entry that names a machine
+type makes uv check that every platform-specific dependency has a wheel for it, so
+name only machine types Step 1 staged: one listed but never staged fails, naming the
+first dependency it finds no wheel for, often `gojsonnet`, otto's Jsonnet binding
+(the lines are cut short):
 
 ```text
 error: Failed to add dependencies
-  cause: No solution found when resolving dependencies for split (markers: sys_platform == 'linux')
-  cause: Because only the following versions of jsonnet{... platform_machine == 'x86_64' and sys_platform == 'linux' ...} are available: ...
+  cause: No solution found when resolving dependencies for split (markers: platform_machine == 'aarch64' and sys_platform == 'linux')
+  cause: Because gojsonnet{...}==0.22.0 has no `platform_machine == 'aarch64' and sys_platform == 'linux'`-compatible wheels and ...
 ```
 
 So set `environments` for the hosts you have:

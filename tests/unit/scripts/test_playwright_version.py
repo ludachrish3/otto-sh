@@ -28,11 +28,11 @@ def test_reads_the_locked_version_from_this_lock() -> None:
 
 
 def test_reads_another_package_the_lock_holds() -> None:
-    # templating_go (noxfile.py) installs the locked gojsonnet through this reader.
+    # templating_cpp (noxfile.py) installs the locked jsonnet through this reader.
     lock = CHECKOUT_ROOT / "uv.lock"
     packages = tomli.loads(lock.read_text())["package"]
-    assert [p["version"] for p in packages if p["name"] == "gojsonnet"] == [
-        pv.locked_version(lock, "gojsonnet")
+    assert [p["version"] for p in packages if p["name"] == "jsonnet"] == [
+        pv.locked_version(lock, "jsonnet")
     ]
 
 

@@ -107,11 +107,11 @@ jobs:
     name: ${{ matrix.session }}-3.10
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # The x86_64 runner installs the C++ Jsonnet binding by marker; the
+    # The x86_64 runner installs the Go Jsonnet binding by marker; the
     # templating conftest fails the run unless that is the binding that loaded.
-    # The `templating_go` step below sets `gojsonnet` for its own run.
+    # The `templating_cpp` step below sets `jsonnet` for its own run.
     env:
-      OTTO_TEST_JSONNET_BINDING: jsonnet
+      OTTO_TEST_JSONNET_BINDING: gojsonnet
     strategy:
       fail-fast: false
       matrix:
@@ -143,13 +143,13 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-      # The Jsonnet template tests again under the Go binding: the session
-      # swaps the C++ `jsonnet` the markers installed for `gojsonnet`, so every
+      # The Jsonnet template tests again under the C++ binding: the session
+      # swaps the Go `gojsonnet` the markers installed for `jsonnet`, so every
       # pull request exercises both bindings. Once, on the unit leg, and after
       # the upload, so a failure here cannot skip the leg's coverage data.
-      - name: templating-go
+      - name: templating-cpp
         if: matrix.session == 'tests_hostless_unit'
-        run: uv run nox -s templating_go
+        run: uv run nox -s templating_cpp
 
   # THE CHANGED-TEST REPEAT, one job per hostless family beside its lane job.
   # A test that fails only sometimes is caught here, on the pull request that
@@ -187,7 +187,7 @@ jobs:
     # The lane's env, for the same reason: a repeated template test asserts
     # the binding its lane asserts.
     env:
-      OTTO_TEST_JSONNET_BINDING: jsonnet
+      OTTO_TEST_JSONNET_BINDING: gojsonnet
     strategy:
       fail-fast: false
       matrix:

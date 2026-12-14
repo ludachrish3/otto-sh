@@ -46,15 +46,23 @@ dependencies = [
     "fastapi>=0.135.1,<0.163",
     # Jsonnet lab and inventory templates (`otto.templating`), one binding per
     # platform, imported only inside `otto.templating.binding.load_binding`.
-    # The C++ `jsonnet` ships abi3 wheels for Linux x86_64 (glibc >= 2.28 and
-    # musl), Windows AMD64 and Apple-silicon macOS, and no Linux aarch64 wheel;
-    # `gojsonnet` ships per-version manylinux2014 aarch64 wheels there. Every
-    # other platform gets no binding: otto installs, and a template fails with
-    # the one "no binding" error (docs/installation.md, "Known gaps").
-    # The `python_version < '3.15'` clause: gojsonnet 0.22.0 publishes no cp315
-    # wheel. Drop it once one ships (#1210).
-    "gojsonnet>=0.22.0,<0.23; python_version < '3.15' and sys_platform == 'linux' and platform_machine == 'aarch64'",
-    "jsonnet>=0.22.0,<0.23; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    # Speed first: the Go `gojsonnet` renders a large lab about six times faster
+    # than the C++ `jsonnet`, so it is used wherever it ships a wheel (per-version
+    # manylinux2014 wheels for Linux x86_64 and aarch64, and Apple-silicon
+    # macOS). The C++ `jsonnet` (abi3 wheels) covers what gojsonnet does not:
+    # Windows AMD64, and Python 3.15 on x86_64 and macOS. Every other platform
+    # gets no binding: otto installs, and a template fails with the one
+    # "no binding" error (docs/dependencies.md, "Known gaps").
+    # The `python_version` clauses: gojsonnet 0.22.0 publishes no cp315 wheel.
+    # Move 3.15 to gojsonnet once one ships (#1210). `jsonnet` is two lines, not
+    # one `or`: uv prunes a requirement line whose marker the lock's
+    # `requires-python` excludes, but not one branch of a line. As one line, an
+    # air-gapped x86-64 project locked for Python below 3.15
+    # (docs/installation.md, "Creating the project inside the gap") would still
+    # need the Windows `jsonnet`, which its Step 1 never downloads.
+    "gojsonnet>=0.22.0,<0.23; python_version < '3.15' and ((sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64'))",
+    "jsonnet>=0.22.0,<0.23; sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "jsonnet>=0.22.0,<0.23; python_version >= '3.15' and ((sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'darwin' and platform_machine == 'arm64'))",
     # Requirement/marker/specifier evaluation for the dependency preflight
     # (`otto.env.preflight`). Already resolved transitively (pytest);
     # declared directly because we now import it directly.

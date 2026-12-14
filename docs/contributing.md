@@ -2179,7 +2179,7 @@ rather than the next air-gapped install.
 Its *Known gaps* claims about the Jsonnet bindings are checked by
 `make check-jsonnet-markers` (`scripts/check_jsonnet_markers.py`): a binary-only
 `uv pip compile` per target platform and Python must install the binding the
-page names, and the two documented gaps must fail naming theirs. It reaches
+page names, and the documented musl gap must fail naming its binding. It reaches
 PyPI, so it is not part of `make docs-lint` or the local gate; CI's
 `lint-python` job runs it on every pull request, and
 `tests/unit/test_jsonnet_markers.py` drives the same logic offline.

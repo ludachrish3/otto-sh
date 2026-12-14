@@ -1282,13 +1282,6 @@ OFFLINE_CELLS: "tuple[OfflineCell, ...]" = (
     ),
     OfflineCell(
         sys_platform="linux",
-        machine="x86_64",
-        musl=True,
-        target="x86_64-unknown-linux-musl",
-        platforms=("musllinux_1_2_x86_64", "musllinux_1_1_x86_64"),
-    ),
-    OfflineCell(
-        sys_platform="linux",
         machine="aarch64",
         musl=False,
         target="aarch64-manylinux2014",
@@ -1332,7 +1325,8 @@ def _host_cell(session: nox.Session) -> OfflineCell:
 # `python -c` puts the checkout on sys.path, as for LOCKED_VERSION below, so
 # scripts/check_jsonnet_markers.py, the one table of which binding each target
 # installs, imports. EXPECTED_BINDING prints the binding a target's marker
-# installs on every supported Python; CANARY_RESOLVE
+# installs on every supported Python (EXPECTED is one binding per target, which
+# holds while the next Python's differing pins stay in EXPECTED_315); CANARY_RESOLVE
 # checks a target's binary-only resolve on the next Python (EXPECTED_315),
 # which has no interpreter to install on.
 EXPECTED_BINDING = (
@@ -1836,9 +1830,9 @@ def tests_uv_floor(session: nox.Session) -> None:
     )
 
 
-# The Jsonnet template tests under the Go binding. Every path that renders a
+# The Jsonnet template tests under the C++ binding. Every path that renders a
 # real template is listed here, so both bindings run it.
-TEMPLATING_GO_PATHS = (
+TEMPLATING_CPP_PATHS = (
     "tests/unit/templating",
     "tests/unit/init/test_init_doctor.py",
     "tests/unit/init/test_next_steps.py",
@@ -1878,16 +1872,17 @@ def _locked_version(session: nox.Session, package: str) -> str:
 
 
 @nox_uv.session(python=[PRIMARY_PYTHON], uv_groups=["dev"])
-def templating_go(session: nox.Session) -> None:
-    """Run the Jsonnet template tests under the Go binding, ``gojsonnet``.
+def templating_cpp(session: nox.Session) -> None:
+    """Run the Jsonnet template tests under the C++ binding, ``jsonnet``.
 
-    The markers in pyproject.toml install one binding per platform: the C++
-    ``jsonnet`` on an x86_64 CI runner, ``gojsonnet`` on Linux aarch64. This
-    session swaps the C++ binding out for the ``gojsonnet`` uv.lock pins (it
-    ships manylinux2014 x86_64 wheels for every Python otto supports), so every pull request
-    exercises both. ``OTTO_TEST_JSONNET_BINDING`` makes the templating
-    conftest assert the swap took. Where ``jsonnet`` is not installed (the
-    aarch64 dev VM), the uninstall is a no-op and the same suite runs.
+    The markers in pyproject.toml install one binding per platform: the Go
+    ``gojsonnet`` wherever it ships a wheel (an x86_64 CI runner, Linux
+    aarch64, macOS), the C++ ``jsonnet`` on Windows and on Python 3.15. This
+    session swaps the Go binding out for the ``jsonnet`` uv.lock pins (it ships
+    abi3 manylinux x86_64 wheels; on Linux aarch64, where it ships none, pip
+    builds it from source), so every pull request exercises both.
+    ``OTTO_TEST_JSONNET_BINDING`` makes the templating conftest assert the swap
+    took.
 
     ``pytest`` runs directly, never ``uv run pytest``, which would re-sync the
     project and undo the swap. The selection is ``HOSTLESS_CLAUSES``, run
@@ -1898,19 +1893,25 @@ def templating_go(session: nox.Session) -> None:
     than ``-n auto`` over these ~540 tests.
     """
     session.run_install(
-        "uv", "pip", "uninstall", "--python", session.virtualenv.location, "jsonnet", external=True
+        "uv",
+        "pip",
+        "uninstall",
+        "--python",
+        session.virtualenv.location,
+        "gojsonnet",
+        external=True,
     )
-    # The locked gojsonnet, so a bump of the lock moves the swap with it.
-    session.install(f"gojsonnet=={_locked_version(session, 'gojsonnet')}")
-    env = {"OTTO_TEST_JSONNET_BINDING": "gojsonnet"}
+    # The locked jsonnet, so a bump of the lock moves the swap with it.
+    session.install(f"jsonnet=={_locked_version(session, 'jsonnet')}")
+    env = {"OTTO_TEST_JSONNET_BINDING": "jsonnet"}
     session.run(
         "pytest",
-        *TEMPLATING_GO_PATHS,
+        *TEMPLATING_CPP_PATHS,
         "-m",
         HOSTLESS_CLAUSES,
         "-n0",
         "--no-cov",
-        _junitxml(session, "nox-templating-go"),
+        _junitxml(session, "nox-templating-cpp"),
         *session.posargs,
         env=env,
     )

@@ -124,8 +124,8 @@ def test_the_audit_is_clean_when_every_case_holds() -> None:
     ("override", "fragment"),
     [
         pytest.param(
-            {("x86_64-manylinux_2_28", "3.11"): _resolved("gojsonnet")},
-            "expected jsonnet, resolved gojsonnet",
+            {("x86_64-manylinux_2_28", "3.11"): _resolved("jsonnet")},
+            "expected gojsonnet, resolved jsonnet",
             id="wrong-binding",
         ),
         pytest.param(
@@ -134,13 +134,13 @@ def test_the_audit_is_clean_when_every_case_holds() -> None:
             id="binding-where-none-is-expected",
         ),
         pytest.param(
-            {("aarch64-apple-darwin", "3.10"): _failure("jsonnet")},
-            "expected jsonnet, but no binary-only resolution",
+            {("aarch64-apple-darwin", "3.10"): _failure("gojsonnet")},
+            "expected gojsonnet, but no binary-only resolution",
             id="expected-binding-fails",
         ),
         pytest.param(
-            {("x86_64-manylinux2014", "3.10"): _resolved("jsonnet")},
-            "expected the binary-only resolve to fail naming jsonnet",
+            {("x86_64-unknown-linux-musl", "3.10"): _resolved("gojsonnet")},
+            "expected the binary-only resolve to fail naming gojsonnet",
             id="gap-resolves",
         ),
         pytest.param(
