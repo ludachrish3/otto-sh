@@ -98,7 +98,7 @@ def _names_static_key_paths(projects: list[Project]) -> list[Path]:
     or edited in place (an upgrade into the same directory, an edit to a
     built-in command) moves the digest and the shim's stat pass alike.
     Another install of otto never reads this entry: each keeps its own
-    (:func:`~otto.config.completion_cache.install_identity`). A project's entry
+    (:func:`~otto.home_root.install_identity`). A project's entry
     is not keyed on otto's files: there an upgrade into the same directory is
     dropped only by ``SCHEMA_VERSION`` or the entry's TTL.
     """
@@ -197,7 +197,7 @@ def otto_source_paths() -> list[Path]:
     an existing one, which is keyed, imports it. An install elsewhere
     (another venv, another directory) is not seen here, and need not be: it
     keeps its own entry
-    (:func:`~otto.config.completion_cache.install_dirname`). Empty when otto
+    (:func:`~otto.home_root.install_dirname`). Empty when otto
     runs from no module file on disk (a zip archive): then no project-free
     entry is kept at all (:func:`~otto.config.completion_cache.keeps_entries`).
     The package is walked once per process (:func:`_listed_otto_sources`).

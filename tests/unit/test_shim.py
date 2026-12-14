@@ -446,9 +446,11 @@ def test_the_resolver_imports_exactly_the_eight_cheap_stdlib_modules():
     a project's declared scope or an `-I`/`-E` word can filter reaches.
 
     First-party imports have their own exact allowlist: `otto.home_root`, the
-    one derivation of otto's home, which imports only `os` and `typing` at
-    module level and `pathlib` only inside its `Path`-returning functions
-    (pinned by the next test), so reaching it costs the TAB one small file.
+    one derivation of otto's home and of the install's entry directory, which
+    imports only `os`, `sys` and `typing` at module level, `pathlib` only inside
+    its `Path`-returning functions and `hashlib` (already loaded here) only
+    inside `install_dirname` (pinned by the next test), so reaching it costs the
+    TAB one small file.
     """
     module_level, deferred = _shim_imports("_shim_complete.py")
 
@@ -474,20 +476,22 @@ def _module_level_imports_outside_type_checking(filename: str) -> "tuple[set, se
     return runtime, typing_only
 
 
-def test_home_root_imports_only_os_and_typing():
+def test_home_root_imports_only_os_sys_and_typing():
     """`otto/home_root.py` is reached on every TAB through the resolver, so it is as bare.
 
-    `os` and `typing` at module level, `pathlib` only under `TYPE_CHECKING`
-    (for annotations) and inside the functions that return a `Path`. `home_dir`,
-    the one the shim calls, works in `os.path` and so pays for nothing more.
+    `os`, `sys` (always loaded) and `typing` at module level, `pathlib` only
+    under `TYPE_CHECKING` (for annotations) and inside the functions that return
+    a `Path`, and `hashlib` only inside `install_dirname` (the resolver has
+    already loaded it). `home_dir` and `install_identity`, which the shim calls,
+    work in `os.path` and `sys` and so pay for nothing more.
     """
     module_level, deferred = _shim_imports("home_root.py")
     runtime, typing_only = _module_level_imports_outside_type_checking("home_root.py")
 
-    assert runtime == {"os", "typing"}
+    assert runtime == {"os", "sys", "typing"}
     assert typing_only <= {"pathlib", "collections"}
     assert module_level == runtime | typing_only
-    assert deferred == {"pathlib"}
+    assert deferred == {"pathlib", "hashlib"}
 
 
 def test_pre_lab_scope_imports_only_re_and_typing():

@@ -2,7 +2,7 @@
 
 ``otto_home()`` shards by :func:`otto.config.home.workspace_key`, and every
 key directory holds one directory per install of otto
-(:func:`otto.config.completion_cache.install_dirname`, matched by
+(:func:`otto.home_root.install_dirname`, matched by
 :data:`_INSTALL_RE`) with up to two REBUILDABLE cache files in it
 (:data:`otto.config.completion_cache.CACHE_FILENAME`,
 :data:`otto.config.remote_completion_cache.REMOTE_CACHE_FILENAME`) and their
@@ -70,7 +70,7 @@ exactly the mutation `test_prune_ignores_non_matching_names` exists to catch.
 """
 
 _INSTALL_RE = re.compile(r"install-[0-9a-f]{8}")
-"""Matches an install's directory in a workspace (``completion_cache.install_dirname``).
+"""Matches an install's directory in a workspace (``otto.home_root.install_dirname``).
 
 As narrow as :data:`_KEY_RE`, for the same reason: a pass enters only a
 directory this pattern names, and never a symlink to one."""

@@ -2,7 +2,7 @@
 
 Every worktree venv, a pipx copy and another otto version all read and write the same
 home. Each install's entry lives under its own directory of the workspace home
-(``otto.config.completion_cache.install_dirname``), and the identity it was written by
+(``otto.home_root.install_dirname``), and the identity it was written by
 is stored in it and compared before anything in it is served, by the shim and the
 full path alike: an entry another install wrote is never answered from.
 
@@ -23,6 +23,7 @@ import pytest
 
 import otto
 from otto import _shim_complete as sc
+from otto import home_root
 from otto.config import completion_cache as cc
 from tests._fixtures.entry_runner import bash_tab
 
@@ -104,12 +105,20 @@ def test_two_installs_sharing_a_home_each_keep_and_serve_their_own_tree(two_inst
     assert shim(b)["items"] == ["rumble", "run"]
 
 
-def test_the_install_identity_is_the_shims_and_the_products_alike():
-    """The shim mirrors ``completion_cache.install_identity`` and the directory it names."""
-    assert sc.install_identity() == cc.install_identity()
-    assert sc.install_dirname(sc.install_identity()) == cc.install_dirname()
-    assert cc.install_identity()["package"] == str(Path(otto.__file__).parent)
-    assert cc.install_identity()["prefix"] == sys.prefix
+def test_the_install_identity_is_one_function_the_shim_and_the_writers_share():
+    """The shim and the cache's writers call the same ``otto.home_root`` functions.
+
+    One implementation, not a mirror kept equal by a parity check: each name is
+    the leaf's own function object, so the shim cannot look in another
+    ``install-<hash8>`` directory than the one the writer used.
+    """
+    for module in (sc, cc):
+        assert module.install_identity is home_root.install_identity, module.__name__
+        assert module.install_dirname is home_root.install_dirname, module.__name__
+    identity = home_root.install_identity()
+    assert identity["package"] == str(Path(otto.__file__).parent)
+    assert identity["prefix"] == sys.prefix
+    assert home_root.install_dirname() == home_root.install_dirname(identity)
 
 
 @pytest.fixture

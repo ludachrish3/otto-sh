@@ -85,6 +85,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeGuard
 
+from ..home_root import install_identity
 from . import corpus_snapshot
 from .completion_cache import (
     CACHE_TTL_SECONDS,
@@ -93,7 +94,6 @@ from .completion_cache import (
     _atomic_write_json,
     _cache_path,
     ancestor_conftests,
-    install_identity,
 )
 from .project import pytest_config_paths, selectable_names
 from .scope import TOML_SETTINGS_PATH
@@ -498,7 +498,7 @@ def _installation() -> Installation:
     """Read once per process: two distribution lookups, no import of either package.
 
     The interpreter's fields are the install's identity
-    (:func:`otto.config.completion_cache.install_identity`), which also names the
+    (:func:`otto.home_root.install_identity`), which also names the
     directory of the cache file the tables are stored in.
     """
     from importlib import metadata

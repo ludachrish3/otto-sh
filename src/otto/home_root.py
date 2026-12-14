@@ -9,16 +9,24 @@ EXCEPT ``otto-xdir/``, which holds run outputs and is pruned only by
 ``--log-days`` retention, inside itself, and ``tls/``, the per-user location a
 ``[monitor]`` table's certificate settings point at, which otto never creates.
 
+Below each workspace's directory, every install of otto keeps its own entry
+directory, named by :func:`install_dirname` from :func:`install_identity`: the one
+derivation the completion cache's writers (``otto.config.completion_cache``)
+and the completion shim (``otto._shim_complete``) both call, so the shim
+always looks in the directory the writer used.
+
 A foundation leaf on purpose. The host layer (``Host.log_dest``) needs the
 default xdir and sits below the configuration layer, so the owner lives down
-here rather than being derived twice. It imports only :mod:`os` and
-:mod:`typing` at module level, because the completion shim calls
-:func:`home_dir` on every TAB and must not pay for :mod:`pathlib`
-(``.ruff.toml`` exempts this file from ``PTH``); the functions that return a
-:class:`~pathlib.Path` import it when they run.
+here rather than being derived twice. It imports only :mod:`os`, :mod:`sys`
+(always loaded) and :mod:`typing` at module level, because the completion shim
+calls :func:`home_dir` and :func:`install_identity` on every TAB and must not pay
+for :mod:`pathlib` (``.ruff.toml`` exempts this file from ``PTH``); the functions
+that return a :class:`~pathlib.Path` import it when they run, and
+:func:`install_dirname` imports :mod:`hashlib` when it runs.
 """
 
 import os
+import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -81,3 +89,49 @@ def default_xdir() -> "Path":
     directory is created by the first run that writes into it.
     """
     return otto_home() / XDIR_DIRNAME
+
+
+def install_identity() -> dict[str, str]:
+    """Return what tells this install of otto from another sharing the same home, by value.
+
+    ``package``: the directory the ``otto`` package is imported from, as
+    imported (this module's directory; no file is touched to find it).
+    ``prefix``: ``sys.prefix``, the venv. ``python``: the interpreter's
+    version. Two worktree venvs, a pipx copy and another otto version differ in
+    at least one, and an entry one of them wrote describes ITS command tree and
+    ITS test tables, never another's.
+
+    The one decision of "this entry belongs to this install": it names the
+    entry's directory (:func:`install_dirname`), is stored in the file by every
+    writer (``otto.config.completion_cache.write_sections``) and compared by
+    every reader, the full path's and the shim's; the test tables' ``env``
+    (``otto.config.collected_tests.current_env``) takes its interpreter
+    fields from it.
+
+    It does not see an upgrade made in place (the same directory, venv and
+    Python): there the project-free entry's key set, otto's own module files
+    (``otto.config.cache_sections.otto_source_paths``), stales it, and a
+    project's entry is dropped only by
+    ``otto.config.completion_cache.SCHEMA_VERSION`` or its TTL.
+    """
+    major, minor, micro = sys.version_info[:3]
+    return {
+        "package": os.path.dirname(__file__),
+        "prefix": sys.prefix,
+        "python": f"{major}.{minor}.{micro}",
+    }
+
+
+def install_dirname(identity: "dict[str, str] | None" = None) -> str:
+    """Return the workspace home's directory for *identity*'s entry (default: this install's).
+
+    ``install-`` and the first eight hex digits of the SHA-256 of the
+    identity's fields, one per line, so two installs sharing a home keep
+    separate entries instead of overwriting each other's. A collision is
+    harmless: the stored identity is compared before anything is served.
+    """
+    import hashlib
+
+    ident = install_identity() if identity is None else identity
+    fields = "\n".join(ident[key] for key in ("package", "prefix", "python"))
+    return f"install-{hashlib.sha256(fields.encode()).hexdigest()[:8]}"

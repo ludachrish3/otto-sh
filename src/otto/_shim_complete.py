@@ -4,8 +4,9 @@ Specified in section 4 of the shim-completion spec. This
 module is imported by ``otto._shim`` BEFORE anything else in otto, on every TAB,
 so it imports ``hashlib``, ``json``, ``os``, ``re``, ``shlex``, ``sys``, ``time``
 and ``typing`` (already loaded by ``otto/__init__``, so free), plus one sibling,
-:mod:`otto.home_root` (the one derivation of otto's home, which itself imports
-only ``os`` and ``typing``), and nothing else: not
+:mod:`otto.home_root` (the one derivation of otto's home and of this install's
+entry directory, which itself imports only ``os``, ``sys`` and ``typing`` at module
+level, and ``hashlib``, already loaded here, when it hashes), and nothing else: not
 ``dataclasses`` (which drags in ``inspect``, ``dis`` and ``ast``; measured +74 file
 syscalls per TAB on an NFS home) and not ``pathlib`` (``os.path`` by design;
 ``.ruff.toml`` exempts this file from ``PTH``). ``subprocess`` is imported only by
@@ -47,7 +48,7 @@ import sys
 import time
 from typing import Any
 
-from .home_root import HOME_ENV_VAR, home_dir
+from .home_root import HOME_ENV_VAR, home_dir, install_dirname, install_identity
 
 CACHE_FILENAME = "completion_cache.json"
 SCHEMA = 39
@@ -1206,26 +1207,10 @@ def complete(
 # --- locate and validate (spec sections 4.1-4.2) --------------------------------
 
 
-def install_identity() -> dict[str, str]:
-    """Mirror ``otto.config.completion_cache.install_identity``: no file is touched.
-
-    This module is ``otto/_shim_complete.py``, so its directory is the
-    ``otto`` package's as imported.
-    """
-    package = os.path.dirname(__file__)
-    return {"package": package, "prefix": sys.prefix, "python": _python_version()}
-
-
-def install_dirname(identity: dict[str, str]) -> str:
-    """Mirror ``otto.config.completion_cache.install_dirname``."""
-    fields = "\n".join(identity[key] for key in ("package", "prefix", "python"))
-    return f"install-{hashlib.sha256(fields.encode()).hexdigest()[:8]}"
-
-
 def locate_cache(environ: dict[str, str]) -> str:
     """Locate ``<OTTO_HOME or ~/.otto>/<workspace_key>/install-<hash8>/completion_cache.json``.
 
-    From *environ*, and this install's identity (:func:`install_dirname`):
+    From *environ*, and this install's identity (:func:`~otto.home_root.install_dirname`):
     installs sharing a home each read their own entry.
 
     An ``OTTOPATH`` that names no root is the project-free workspace: its key
@@ -1235,7 +1220,7 @@ def locate_cache(environ: dict[str, str]) -> str:
     """
     raw = environ.get(OTTOPATH_VAR, "")
     roots = collapse_path_list([kept_path_spelling(p) for p in _PATH_LIST_SEP.split(raw) if p])
-    install = install_dirname(install_identity())
+    install = install_dirname()
     return os.path.join(home_dir(environ), workspace_key(roots), install, CACHE_FILENAME)
 
 
@@ -1388,18 +1373,13 @@ def selectable_names(classes: list[str], name: str) -> list[str]:
     return [base, *classes, *([f"{classes[-1]}::{base}"] if classes else [])]
 
 
-def _python_version() -> str:
-    major, minor, micro = sys.version_info[:3]
-    return f"{major}.{minor}.{micro}"
-
-
 def _env_pass(root: str, env: dict[str, Any], stat: Any) -> None:
     """Mirror ``classify``'s ``env`` comparison (``collected_tests.current_env``), by stat.
 
     The interpreter's own fields are compared by value with the install's
-    identity (:func:`install_identity`): the Python version, and
+    identity (:func:`~otto.home_root.install_identity`): the Python version, and
     ``sys.prefix``, the venv (worktree venvs share one Python and one
-    ``OTTO_HOME``, and each keeps its own cache file, :func:`install_dirname`).
+    ``OTTO_HOME``, and each keeps its own cache file, :func:`~otto.home_root.install_dirname`).
     The pytest and otto versions are not read here (that needs the installed
     distributions' metadata): installing either moves the stat of the
     site-packages directory it lands in, which is.

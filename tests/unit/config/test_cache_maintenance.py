@@ -620,7 +620,7 @@ def test_clear_workspace_never_reaches_the_lab_name_records(tmp_path):
 # --- the per-install directories (#455) -----------------------------------------
 #
 # Each install of otto keeps its cache files in its own directory of the workspace
-# (`completion_cache.install_dirname`); a pass reaches them there by the same rules.
+# (`otto.home_root.install_dirname`); a pass reaches them there by the same rules.
 
 
 def _mk_install(ws, *, age: float, name: "str | None" = None):

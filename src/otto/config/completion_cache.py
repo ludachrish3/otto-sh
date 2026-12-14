@@ -29,7 +29,7 @@ Cache location
 --------------
 
 ``<workspace home>/install-<hash8>/completion_cache.json`` -- see
-:mod:`otto.config.home` and :func:`install_dirname`. The workspace home is keyed
+:mod:`otto.config.home` and :func:`otto.home_root.install_dirname`. The workspace home is keyed
 by the normalized ``OTTOPATH`` set under ``~/.otto`` (relocatable with
 ``OTTO_HOME``), so caching needs no ``OTTO_XDIR`` and one workspace has exactly
 one cache per install of otto however many directories otto is invoked from.
@@ -40,7 +40,7 @@ Cache schema
 ------------
 
 One top-level ``"schema"`` stamp, the ``"install"`` that wrote the file
-(:func:`install_identity`) and one ``"sections"`` map — see
+(:func:`otto.home_root.install_identity`) and one ``"sections"`` map — see
 :mod:`otto.config.cache_sections` for the registry defining the sections and
 their key sets. Each section carries its OWN stat-digest, the wall-clock time
 it was generated, and a taint flag::
@@ -145,6 +145,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, get_args, get_origin
 
+from ..home_root import install_dirname, install_identity
 from . import corpus_snapshot
 
 if TYPE_CHECKING:
@@ -477,58 +478,11 @@ def _cache_path(home: Path | None = None) -> Path | None:
     return (home if home is not None else workspace_home()) / install_dirname() / CACHE_FILENAME
 
 
-def install_identity() -> dict[str, str]:
-    """Return what tells this install of otto from another sharing the same home, by value.
-
-    ``package``: the directory the ``otto`` package is imported from, as
-    imported (``otto.__path__``; no file is touched to find it). ``prefix``:
-    ``sys.prefix``, the venv. ``python``: the interpreter's version. Two
-    worktree venvs, a pipx copy and another otto version differ in at least
-    one, and an entry one of them wrote describes ITS command tree and ITS
-    test tables, never another's.
-
-    The one decision of "this entry belongs to this install": it names the
-    entry's directory (:func:`install_dirname`), is stored in the file by
-    every writer (:func:`write_sections`) and compared by every reader
-    (:func:`_is_current`); the test tables' ``env``
-    (:func:`otto.config.collected_tests.current_env`) takes its interpreter
-    fields from it. Mirrored by ``otto._shim_complete.install_identity``.
-
-    It does not see an upgrade made in place (the same directory, venv and
-    Python): there the project-free entry's key set, otto's own module files
-    (:func:`otto.config.cache_sections.otto_source_paths`), stales it, and a
-    project's entry is dropped only by :data:`SCHEMA_VERSION` or its TTL.
-    """
-    import sys
-
-    major, minor, micro = sys.version_info[:3]
-    return {
-        # os.path, not pathlib: the shim's spelling of the same string, verbatim
-        "package": os.path.dirname(os.path.dirname(__file__)),  # noqa: PTH120
-        "prefix": sys.prefix,
-        "python": f"{major}.{minor}.{micro}",
-    }
-
-
-def install_dirname(identity: "dict[str, str] | None" = None) -> str:
-    """Return the workspace home's directory for *identity*'s entry (default: this install's).
-
-    ``install-`` and the first eight hex digits of the SHA-256 of the
-    identity's fields, one per line, so two installs sharing a home keep
-    separate entries instead of overwriting each other's. A collision is
-    harmless: the stored identity is compared before anything is served.
-    Mirrored by ``otto._shim_complete.install_dirname``.
-    """
-    ident = install_identity() if identity is None else identity
-    fields = "\n".join(ident[key] for key in ("package", "prefix", "python"))
-    return f"install-{hashlib.sha256(fields.encode()).hexdigest()[:8]}"
-
-
 def _is_current(data: object) -> bool:
     """Whether a parsed cache file is this otto's to read: its schema and its install.
 
     The one check every reader of the sections applies before trusting a
-    byte of the file (:data:`SCHEMA_VERSION`, :func:`install_identity`); a
+    byte of the file (:data:`SCHEMA_VERSION`, :func:`~otto.home_root.install_identity`); a
     writer keeps the stored sections only when it holds too.
     """
     return (
