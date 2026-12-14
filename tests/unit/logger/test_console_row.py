@@ -322,29 +322,30 @@ def _host_line(text: str = "a line", level: int = logging.INFO) -> logging.LogRe
 
 def test_the_level_cell_is_rendered_once_for_a_run_of_records(monkeypatch):
     """Every line a host prints carries the same level: its cell is rendered for the first."""
-    wrapped: list[str] = []
-    stock = Text.wrap
+    rendered: list[str] = []
+    stock = Text.render
 
     def counting(self, *args, **kwargs):
-        wrapped.append(self.plain)
+        rendered.append(self.plain)
         return stock(self, *args, **kwargs)
 
-    monkeypatch.setattr(Text, "wrap", counting)
+    monkeypatch.setattr(Text, "render", counting)
     console = Console(
         file=io.StringIO(),
         width=120,
+        height=25,
         force_terminal=True,
         color_system="truecolor",
         no_color=False,
-        height=25,
     )
     handler = _handler(_ConsoleHandler, console)
     for number in range(5):
         handler.handle(_host_line(f"line {number}"))
     handler.handle(_host_line("a warning", logging.WARNING))
     handler.handle(_host_line("line 6"))
-    assert wrapped.count("INFO    ") == 1
-    assert len([plain for plain in wrapped if plain.startswith("WARN")]) == 1
+    assert len([plain for plain in rendered if plain.startswith("INFO")]) == 1
+    assert len([plain for plain in rendered if plain.startswith("WARN")]) == 1
+    assert len([plain for plain in rendered if plain.startswith("@host")]) == 7
     assert console.file.getvalue().count("INFO") == 6
 
 
@@ -499,3 +500,73 @@ def test_a_cell_whose_text_has_settings_of_its_own_is_the_bytes_of_the_table_s(
     shown = {"show_time": True, "log_time_format": _a_time_with_settings_of_its_own(**settings)}
     ours = _shown(_ConsoleHandler, terminal=terminal, width=width, **shown)
     assert ours == _shown(_TableRows, terminal=terminal, width=width, **shown)
+
+
+def _wraps(monkeypatch, line: str, *, width: int = 120, **shown) -> list[str]:
+    """The texts Rich was asked to wrap while one host line was printed."""
+    wrapped: list[str] = []
+    stock = Text.wrap
+
+    def counting(self, *args, **kwargs):
+        wrapped.append(self.plain)
+        return stock(self, *args, **kwargs)
+
+    monkeypatch.setattr(Text, "wrap", counting)
+    console = Console(file=io.StringIO(), width=width, height=25, force_terminal=False)
+    _handler(_ConsoleHandler, console, **shown).handle(_host_line(line))
+    assert line[:3] in console.file.getvalue()
+    return wrapped
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [{}, {"show_time": True}, {"show_path": True}, {"show_time": True, "show_path": True}],
+    ids=["level", "time", "path", "time-path"],
+)
+def test_a_line_of_plain_ascii_that_fits_its_column_is_not_wrapped(monkeypatch, shown):
+    """Nothing is searched for a place to break a line that needs no break."""
+    assert _wraps(monkeypatch, "usb 1-1: new high-speed USB device", **shown) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["x" * 200, "tab\there", "wide 日本語", "accent e\u0301", "nbsp\xa0"],
+    ids=["too-long", "tab", "wide", "combining", "not-ascii"],
+)
+def test_a_line_that_may_need_a_break_is_wrapped_by_rich(monkeypatch, line):
+    """A line longer than its column, or whose width is not its length, is Rich's to wrap."""
+    assert _wraps(monkeypatch, line) == [f"@host > | {line}"]
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["pipe", "terminal"])
+@pytest.mark.parametrize(
+    "shown",
+    [
+        {"show_time": False, "show_path": False},
+        {"show_time": True, "show_path": False},
+        {"show_time": False, "show_path": True},
+        {"show_time": True, "show_path": True},
+    ],
+    ids=["level", "time", "path", "time-path"],
+)
+def test_a_line_as_long_as_its_column_and_one_either_side_are_the_table_s_bytes(terminal, shown):
+    """The last line that fits, the first that does not, and trailing blanks at that edge."""
+
+    def printed(handler_class: type[_ConsoleHandler]) -> str:
+        console = Console(
+            file=io.StringIO(),
+            width=100,
+            height=25,
+            force_terminal=terminal,
+            color_system="truecolor" if terminal else None,
+            no_color=False,
+        )
+        handler = _handler(handler_class, console, **shown)
+        # The prefix is ten characters; the message column is 91 wide at most and 41 at least.
+        for length in range(25, 85):
+            handler.handle(_host_line("x" * length))
+            handler.handle(_host_line("x" * (length - 3) + "   "))
+            handler.handle(_host_line("word " * (length // 5) + "y" * (length % 5)))
+        return console.file.getvalue()
+
+    assert printed(_ConsoleHandler) == printed(_TableRows)

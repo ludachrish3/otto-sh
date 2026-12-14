@@ -1218,7 +1218,8 @@ def _text_cell(
     public call, made here once and in the same order:
 
     - ``Text.__rich_console__``: wrap to the column left-justified, join the
-      lines, render them;
+      lines, render them. A line of printable ASCII that fits the column is
+      not searched for a place to break it; it is padded as wrapping pads it;
     - ``Console.render_lines`` for the padding's child: the padding's style
       (``none``), then ``Segment.split_and_crop_lines`` at the text's width;
     - ``Padding.__rich_console__``: the blanks on the right;
@@ -1230,14 +1231,25 @@ def _text_cell(
     from rich.text import Text
 
     content = width - pad
-    lines = text.wrap(
-        console,
-        content,
-        justify="left",
-        overflow=overflow,
-        tab_size=console.tab_size or 8,
-        no_wrap=False,
-    )
+    plain = text.plain
+    lines: Iterable[Text]
+    if len(plain) <= content and plain.isascii() and plain.isprintable():
+        # One line, no tab, as wide as it is long and no wider than the
+        # column: wrapping finds nowhere to break it and leaves it whole, so
+        # only the last step of ``Text.wrap`` changes it, the one that pads a
+        # left-justified line to the column.
+        line = text.copy()
+        line.truncate(content, overflow=overflow, pad=True)
+        lines = (line,)
+    else:
+        lines = text.wrap(
+            console,
+            content,
+            justify="left",
+            overflow=overflow,
+            tab_size=console.tab_size or 8,
+            no_wrap=False,
+        )
     segments = Text("\n").join(lines).render(console, end=text.end)
     pad_style = console.get_style("none")
     if pad_style:
