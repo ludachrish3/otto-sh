@@ -1398,7 +1398,8 @@ class TestReplayProxyHops:
         leftover "Password:". Proven by counting read_remote calls — a 2-hop
         chain must read the prompt twice (once per hop) for its password, plus
         once more per hop for the engine's post-transition resync (Task: resync
-        fix) — 4 reads total. A leftover buffer would let a later expect()
+        fix), plus one for the landing shell's proof before the first hop
+        (#2080) — 5 reads total. A leftover buffer would let a later expect()
         re-match stale bytes instead of reading fresh, undershooting this
         count."""
         read_calls = 0
@@ -1430,9 +1431,10 @@ class TestReplayProxyHops:
             via_login="admin",
             host_id="h1",
         )
-        # 2 hops x (1 password prompt + 1 resync marker) = 4 reads. A leftover
-        # buffer would let a later expect() re-match stale bytes, undershooting.
-        assert read_calls == 4
+        # 1 landing proof + 2 hops x (1 password prompt + 1 resync marker) = 5
+        # reads. A leftover buffer would let a later expect() re-match stale
+        # bytes, undershooting.
+        assert read_calls == 5
 
     @pytest.mark.asyncio
     async def test_via_is_sourced_from_the_previous_hops_login(self):

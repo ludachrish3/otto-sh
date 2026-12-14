@@ -521,6 +521,12 @@ _SETUP_MISMATCH_CAUSE = (
 )
 """Why the post-setup proof (:func:`prove_identity`) usually fails."""
 
+_LANDING_MISMATCH_CAUSE = (
+    "The shell the login landed in is not the account the transport authenticated as: "
+    "its profile or the login program started another one."
+)
+"""Why the landing proof (:func:`prove_landing`) fails."""
+
 
 def _identity_probe(
     m: SessionMarkers,
@@ -998,3 +1004,34 @@ async def prove_identity(
         mismatch_cause=_SETUP_MISMATCH_CAUSE,
     )
     return answer.user == user
+
+
+async def prove_landing(io: ProxyIO, *, host_id: str, user: str) -> None:
+    """Prove a fresh login's shell is *user* and reading its input, before any hop is typed.
+
+    A transport's login returns once the password is written
+    (:meth:`~otto.host.telnet.TelnetClient.login`), while ``login(1)`` is
+    still opening the session and printing the message of the day. A line
+    typed then is thrown away unechoed, so a hop's ``su`` sent at once never
+    runs: its resync probe is answered by this very shell, and the switch is
+    refused as one that "did not take" (#2080). A session's own handshake is
+    this proof on every other path; the ``login --user`` bridge, which has no
+    session, runs it here.
+
+    The switch's identity proof (:func:`_resync_shell`) with no settle:
+    nothing was typed that a transition could flush. Its probes carry fresh
+    markers, so only the shell that ran one answers it, and once one is
+    answered the shell is reading: a line typed after it reaches that shell,
+    in order. An empty *user* is not checked.
+
+    Raises:
+        LoginProxyError: the shell answered as someone else, or not at all.
+    """
+    await _resync_shell(
+        io,
+        host_id,
+        user,
+        expect_user=user,
+        settle=0.0,
+        mismatch_cause=_LANDING_MISMATCH_CAUSE,
+    )

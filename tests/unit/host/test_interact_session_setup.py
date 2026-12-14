@@ -597,7 +597,9 @@ async def _residual_after_the_hops(tail: bytes) -> bytes:
 
     async def read_remote() -> bytes:
         if sent and _is_resync_probe(sent[-1]):
-            return _resync_reply(sent) + (pending.pop() if pending else b"")
+            # The tail follows the hop's resync, not the landing proof before it.
+            switched = any(w.startswith(b"su ") for w in sent)
+            return _resync_reply(sent) + (pending.pop() if pending and switched else b"")
         return b"Password:"
 
     return await interact._replay_proxy_hops(

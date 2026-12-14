@@ -38,6 +38,7 @@ from otto.host.session import LocalSession, _SessionProxyIO
 from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
 from otto.models.base import Cred
+from tests._fixtures.fake_shell import probe_marker
 from tests.unit.host._sessions import proxy_io
 from tests.unit.host.test_console_client import ScriptedReader, ScriptedWriter
 
@@ -327,7 +328,17 @@ async def _sudo_answer(monkeypatch: pytest.MonkeyPatch, received: _Received) -> 
 async def _interact_write(monkeypatch: pytest.MonkeyPatch, received: _Received) -> None:
     proc = MagicMock()
     proc.stdin.write = received.take
-    proc.stdout.read = AsyncMock(side_effect=[b"Password: ", b""])
+    replies = [b"Password: ", b""]
+
+    async def read(_n: int = -1) -> bytes:
+        # The landing shell answers its proof (#2080), then `su` prompts.
+        last = received.values[-1] if received.values else b""
+        marker = probe_marker(last.decode()) if isinstance(last, bytes) else None
+        if marker is not None and replies == [b"Password: ", b""]:
+            return f"\n{marker}0__admin__\n".encode()
+        return replies.pop(0) if replies else b""
+
+    proc.stdout.read = read
     proc.returncode = None
     conn = MagicMock()
     conn.create_process = AsyncMock(return_value=proc)
