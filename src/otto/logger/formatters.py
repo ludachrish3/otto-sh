@@ -138,18 +138,75 @@ def _render_markup(msg: object, emoji: "bool | None", rich: bool) -> str:
     return capture.get()
 
 
+@functools.lru_cache(maxsize=32)
+def _prefix_text(prefix: str) -> str:
+    """Return what a plain log file shows for *prefix*, the markup a relayed line starts with.
+
+    Kept per prefix: a run has one per host and kind of line (its output, its
+    commands), and each stands before every line of that kind.
+    """
+    return _render_markup(prefix, False, False).removesuffix("\n")
+
+
+def _relayed_text(msg: str, relayed: str) -> "str | None":
+    """Return what a plain log file shows for a relayed line, when that is its prefix and the line.
+
+    *msg* is a record's markup and *relayed* its ``relayed`` attribute, the
+    foreign text as given (:func:`~otto.logger.relay.log_relayed`). In a plain
+    file the prefix's style leaves nothing, and the line is escaped so that
+    Rich prints it as written: the render of the whole is the render of the
+    prefix followed by the line. That holds unless Rich does more than print
+    the line, so None, which leaves the record to the capture console, when:
+
+    - the line holds a backslash (Rich reads one before a bracket as an
+      escape), a tab (expanded to its column), a newline, or a control code
+      Rich deletes;
+    - *msg* is not a prefix followed by the escaped line (a carriage return
+      was shown as line breaks, :func:`display_text`; the record was not made
+      by ``log_relayed``);
+    - the prefix could make a tag with the start of the line: it ends in a
+      backslash, or holds a ``[`` after its last ``]``.
+    """
+    from rich.control import strip_control_codes
+
+    from .relay import escape_relayed
+
+    if (
+        "\\" in relayed
+        or "\t" in relayed
+        or "\n" in relayed
+        or strip_control_codes(relayed) != relayed
+    ):
+        return None
+    escaped = escape_relayed(relayed)
+    if not msg.endswith(escaped):
+        return None
+    prefix = msg[: len(msg) - len(escaped)]
+    if prefix.endswith("\\") or "[" in prefix[prefix.rfind("]") + 1 :]:
+        return None
+    return f"{_prefix_text(prefix)}{relayed}\n"
+
+
 @functools.lru_cache(maxsize=1)
-def _markup_text(msg: str, emoji: bool, rich: bool) -> str:
-    """Return what :func:`_render_markup` returns for *msg*, rendered once for both log files.
+def _markup_text(msg: str, emoji: bool, rich: bool, relayed: "str | None" = None) -> str:
+    """Return what :func:`_render_markup` returns for *msg*, made once for both log files.
 
     ``console.log`` and ``verbose.log`` each have a :class:`RichFormatter` of
     their own, and the listener hands them one record in turn, so the second
-    asks for the render the first just made. What a capture console prints
+    asks for the text the first just made. What a capture console prints
     depends on the text, the emoji switch and the mode alone (it reads nothing
-    from the environment, see :func:`_file_console`), so the last render is
+    from the environment, see :func:`_file_console`), so the last text is
     kept and given again: one entry, replaced by the next record. Every line a
     host prints is such a record.
+
+    *relayed* is the record's ``relayed`` attribute, if it has one: a relayed
+    line bound for a plain file is put together without the capture console
+    when :func:`_relayed_text` can.
     """
+    if relayed is not None and not rich and not emoji:
+        text = _relayed_text(msg, relayed)
+        if text is not None:
+            return text
     return _render_markup(msg, emoji, rich)
 
 
@@ -734,7 +791,10 @@ class RichFormatter(MultilineFormatter):
             return record
         emoji = getattr(record, "emoji", True)
         if isinstance(record.msg, str) and isinstance(emoji, bool):
-            record.msg = _markup_text(record.msg, emoji, self.rich)
+            relayed = getattr(record, "relayed", None)
+            record.msg = _markup_text(
+                record.msg, emoji, self.rich, relayed if isinstance(relayed, str) else None
+            )
         else:
             record.msg = _render_markup(record.msg, emoji, self.rich)
         return record

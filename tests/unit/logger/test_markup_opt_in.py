@@ -168,6 +168,7 @@ def _count_markup_renders(monkeypatch) -> list[str]:
         monkeypatch.setattr(console, "print", counting)
     # The memo outlives a test: start each count from an empty one.
     formatters._markup_text.cache_clear()
+    formatters._prefix_text.cache_clear()
     return rendered
 
 
@@ -181,19 +182,24 @@ def test_the_two_log_files_render_one_records_markup_once(tmp_path, monkeypatch)
 
     def emit() -> None:
         log = logging.getLogger("otto")
-        log_relayed(log, logging.INFO, "[yellow]@h > | ", "first [x] line")
-        log_relayed(log, logging.INFO, "[yellow]@h > | ", "second line")
-        log_relayed(log, logging.INFO, "[yellow]@h > | ", "first [x] line")
+        # A backslash in a relayed line is Rich's to read; see the relayed-line tests below.
+        log_relayed(log, logging.INFO, "[yellow]@h > | ", "first [x] \\ line")
+        log.info("[yellow]@h > | second line", extra={"markup": True})
+        log_relayed(log, logging.INFO, "[yellow]@h > | ", "first [x] \\ line")
 
     sinks = _log_and_read(tmp_path, monkeypatch, emit)
     assert rendered == [
-        "[yellow]@h > | first \\[x] line",
+        "[yellow]@h > | first \\[x] \\ line",
         "[yellow]@h > | second line",
-        "[yellow]@h > | first \\[x] line",
+        "[yellow]@h > | first \\[x] \\ line",
     ]
     for name in ("console.log", "verbose.log"):
         lines = [line.split("] ", 1)[1] for line in sinks[name].splitlines()]
-        assert lines == ["@h > | first [x] line", "@h > | second line", "@h > | first [x] line"]
+        assert lines == [
+            "@h > | first [x] \\ line",
+            "@h > | second line",
+            "@h > | first [x] \\ line",
+        ]
 
 
 @pytest.mark.parametrize("rich", [False, True])
@@ -218,3 +224,114 @@ def test_a_markup_render_is_not_reused_across_modes_or_emoji(rich):
     assert _ANSI.sub("", without) == "ok :tada:"
     assert ("\x1b[" in with_emoji) is rich
     assert ("\x1b[" in other.format(record(emoji=True))) is (not rich)
+
+
+def test_a_relayed_line_reaches_the_plain_log_files_without_a_render(tmp_path, monkeypatch):
+    """A host's line in a plain log file is its prefix and the line: only the prefix is markup.
+
+    Every line a host prints is such a record, and rendering each through a
+    capture console was most of what the two files cost per line.
+    """
+    rendered = _count_markup_renders(monkeypatch)
+    lines = ["first [x] line", "", "[    0.1] usb 1-1: new [/device] :warning: 日本語 🎉", "last"]
+
+    def emit() -> None:
+        log = logging.getLogger("otto")
+        for line in lines:
+            log_relayed(log, logging.INFO, "[yellow]@h > | ", line)
+        log_relayed(log, logging.INFO, "[bold]@other   | ", "a [command]")
+
+    sinks = _log_and_read(tmp_path, monkeypatch, emit)
+    assert rendered == ["[yellow]@h > | ", "[bold]@other   | "]
+    for name in ("console.log", "verbose.log"):
+        shown = [line.split("] ", 1)[1] for line in sinks[name].splitlines()]
+        assert shown == [*(f"@h > | {line}" for line in lines), "@other   | a [command]"]
+
+
+def test_a_relayed_line_in_a_rich_log_file_is_still_rendered(monkeypatch):
+    """A rich log file carries the prefix's style as escape codes around the line: Rich's work."""
+    rendered = _count_markup_renders(monkeypatch)
+    formatter = RichFormatter()
+    formatter.rich = True
+    record = logging.LogRecord("otto", logging.INFO, __file__, 1, "[yellow]@h > | a", None, None)
+    record.markup, record.emoji, record.relayed = True, False, "a"
+    assert "\x1b[33m@h > | a\x1b[0m" in formatter.format(record)
+    assert rendered == ["[yellow]@h > | a"]
+
+
+# What a relayed line may hold that Rich reads, deletes, expands or measures.
+_PIECES = [
+    *"[]\\/=#@:.,-(){}%'\" 10",
+    "red",
+    "bold",
+    "link=http://x",
+    "smile",
+    "\t",
+    "\r",
+    "\n",
+    "\x00",
+    "\x07",
+    "\x08",
+    "\x0b",
+    "\x0c",
+    "\x1b",
+    "\x1b[31m",
+    "\x7f",
+    "\x85",
+    "\xa0",
+    "\xad",
+    "é",
+    "e\u0301",
+    "日",
+    "🎉",
+    "\u200d",
+    "\ufe0f",
+    "\ufffd",
+    "\udcff",
+]
+
+# Otto's own (a host's output, a host's command, a session's), and ones no prefix of otto's is:
+# a tag left open, a trailing backslash, an escaped bracket, none.
+_PREFIXES = [
+    "[yellow]@localhost > | ",
+    "[bold]@h   | ",
+    "[yellow]@a/b > | ",
+    "[yellow]@h\\[1] > | ",
+    "[bold]",
+    "",
+    "open [",
+    "[yellow",
+    "ends in a backslash \\",
+    "[yellow]tab\there > | ",
+]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_a_relayed_line_is_the_text_rich_renders_it_to(seed):
+    """Whatever the line and the prefix, the file gets what the capture console would print."""
+    import random
+
+    from rich.errors import MarkupError
+
+    from otto.logger import formatters
+    from otto.logger.relay import escape_relayed
+
+    rng = random.Random(seed)  # noqa: S311 — a repeatable sample, not a secret
+    direct = 0
+    for _ in range(1500):
+        line = "".join(rng.choice(_PIECES) for _ in range(rng.randint(0, 10)))
+        prefix = rng.choice(_PREFIXES)
+        message = prefix + escape_relayed(line)
+        try:
+            rendered = formatters._render_markup(message, False, False)
+        except MarkupError:
+            # A prefix that is not otto's can make a tag Rich refuses; so it is refused still.
+            with pytest.raises(MarkupError):
+                formatters._markup_text(message, False, False, line)
+            continue
+        assert formatters._markup_text(message, False, False, line) == rendered, (prefix, line)
+        direct += formatters._relayed_text(message, line) is not None
+        # A record whose ``relayed`` is not the text its message ends with is rendered.
+        assert formatters._markup_text(message, False, False, line + "x") == rendered
+    # The comparison above is of the direct path, not of the render with itself.
+    assert direct > 300
