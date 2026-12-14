@@ -2,7 +2,8 @@
 
 Every checkout on a dev box shares its one docker daemon, and the container
 fixtures tag their images with fixed names. ``docker_build_save.sh`` holds a
-host-wide lock across build, save and id record, so a checkout's tarball and
+host-wide lock, at one fixed path whatever each checkout's cache directory, across
+build, save and id record, so a checkout's tarball and
 recorded id are its own build even while another checkout builds the same tag.
 """
 
@@ -45,16 +46,18 @@ def _env(tmp_path: Path) -> dict[str, str]:
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_DOCKER_STATE": str(state),
-        "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        "OTTO_DOCKER_LOCK_DIR": str(tmp_path),
     }
 
 
 def test_two_checkouts_each_save_and_record_their_own_build(tmp_path: Path) -> None:
+    """Each checkout has its own cache directory, yet both take the one lock."""
     env = _env(tmp_path)
     runs = []
     for name in ("checkout_a", "checkout_b"):
         context = tmp_path / name
         context.mkdir()
+        checkout_env = {**env, "XDG_CACHE_HOME": str(context / "cache")}
         tarball = context / "image.tar"
         argv = [
             str(DOCKER_BUILD_SAVE),
@@ -64,7 +67,7 @@ def test_two_checkouts_each_save_and_record_their_own_build(tmp_path: Path) -> N
             "linux/arm64",
             str(context),
         ]
-        runs.append((name, tarball, subprocess.Popen(argv, env=env)))
+        runs.append((name, tarball, subprocess.Popen(argv, env=checkout_env)))
     try:
         for _, _, proc in runs:
             assert proc.wait(timeout=30) == 0

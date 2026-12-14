@@ -17,8 +17,15 @@
 # whose binary no longer matches its .gcno. The lock makes build-then-save
 # atomic across checkouts.
 #
-# The lock is host-wide, so never under /tmp, which a bed may have private: it
-# is under the user's cache directory, which every bed of the dev box shares.
+# The lock has to be the one every client of this daemon takes, so it sits at a
+# fixed path, not under the user's cache directory: two checkouts with
+# different XDG_CACHE_HOME (or different accounts) would otherwise take
+# separate locks and race the tag again. It is under /var/tmp, not /tmp, which
+# a bed may have private. It is created world-writable and opened read-only,
+# since flock needs no write access, so a second account can take a lock the
+# first one created. OTTO_DOCKER_LOCK_DIR moves it, for a test of the lock.
+# A remote daemon (DOCKER_HOST) shared between machines is out of reach of any
+# local lock.
 set -euo pipefail
 if [ $# -lt 2 ]; then
     echo "usage: $0 TAG TARBALL [docker build arguments...]" >&2
@@ -28,9 +35,11 @@ tag=$1
 tarball=$2
 shift 2
 
-lock_dir="${XDG_CACHE_HOME:-$HOME/.cache}/otto"
-mkdir -p "$lock_dir"
-exec 9>"$lock_dir/docker-build-save.lock"
+lock="${OTTO_DOCKER_LOCK_DIR:-/var/tmp}/otto-docker-build-save.lock"
+if [ ! -e "$lock" ]; then
+    (umask 0 && : >>"$lock") 2>/dev/null || true
+fi
+exec 9<"$lock"
 flock 9
 docker build -q -t "$tag" "$@" >/dev/null
 docker save -o "$tarball" "$tag"
