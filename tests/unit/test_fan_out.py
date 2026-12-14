@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 
+import otto
+from otto.cancel_safe import gather_cancelling
 from otto.fan_out import (
     concurrency_enabled,
     fan_out,
@@ -142,6 +144,55 @@ async def test_a_branch_that_is_no_awaitable_is_refused_before_anything_starts(
     assert flight.started == []
 
 
+async def _through_fan_out(given: list[Any], concurrency: bool, recancel: bool) -> object:
+    return await fan_out(given, concurrency=concurrency, recancel=recancel)
+
+
+async def _through_gather(given: list[Any], concurrency: bool, _recancel: bool) -> object:
+    return await otto.gather(*given, concurrency=concurrency)
+
+
+async def _through_gather_cancelling(given: list[Any], _c: bool, _r: bool) -> object:
+    return await gather_cancelling(given)
+
+
+_ENTRY_POINTS = pytest.mark.parametrize(
+    ("enter", "concurrency", "recancel"),
+    [
+        pytest.param(_through_fan_out, True, False, id="fan_out-concurrent"),
+        pytest.param(_through_fan_out, False, False, id="fan_out-in-order"),
+        pytest.param(_through_fan_out, True, True, id="fan_out-recancel"),
+        pytest.param(_through_gather, True, False, id="otto.gather-concurrent"),
+        pytest.param(_through_gather, False, False, id="otto.gather-in-order"),
+        pytest.param(_through_gather_cancelling, True, False, id="gather_cancelling"),
+    ],
+)
+
+
+@_ENTRY_POINTS
+@pytest.mark.parametrize("wrong", [None, 3, "text"], ids=["None", "int", "str"])
+@pytest.mark.parametrize("position", ["first", "last"])
+@pytest.mark.asyncio
+async def test_every_entry_point_refuses_the_same_malformed_input_before_anything_starts(
+    enter: Callable[[list[Any], bool, bool], Coroutine[Any, Any, object]],
+    concurrency: bool,
+    recancel: bool,
+    wrong: object,
+    position: str,
+) -> None:
+    """One validator decides what is no awaitable, ``None`` included, for every way in."""
+    flight = _Flight()
+    valid = flight.branch("a")
+    given = [wrong, valid] if position == "first" else [valid, wrong]
+    before = asyncio.all_tasks()
+    with pytest.raises(TypeError, match=f"takes awaitables; got {type(wrong).__name__}"):
+        await enter(given, concurrency, recancel)
+    await asyncio.sleep(0)
+    assert flight.started == []
+    assert valid.cr_frame is None, "the coroutine it will never run was not closed"
+    assert asyncio.all_tasks() == before, "the refusal left a task running"
+
+
 @pytest.mark.asyncio
 async def test_a_raise_while_the_branches_are_built_discards_the_ones_already_made() -> None:
     flight = _Flight()
@@ -160,11 +211,16 @@ async def test_a_raise_while_the_branches_are_built_discards_the_ones_already_ma
 
 
 @pytest.mark.asyncio
-async def test_recancel_takes_no_return_exceptions() -> None:
+async def test_recancel_preserves_host_failures_as_values() -> None:
     flight = _Flight()
-    with pytest.raises(ValueError, match="recancel takes no return_exceptions"):
-        await fan_out([flight.branch("a")], return_exceptions=True, recancel=True)  # ty: ignore[no-matching-overload]
-    assert flight.started == []
+    failure = RuntimeError("host failed")
+    results = await fan_out(
+        [flight.branch("a", fail=failure), flight.branch("b")],
+        return_exceptions=True,
+        recancel=True,
+        concurrency=True,
+    )
+    assert results == [failure, "b"]
 
 
 @pytest.mark.asyncio

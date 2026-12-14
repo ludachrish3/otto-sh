@@ -2663,7 +2663,9 @@ async def test_is_clean_decided_at_a_dirty_first_host_waits_out_no_later_host(co
     hung = _FakeHost("h1", products=[never])
     binding = install_policy(RunPolicy(concurrency=concurrency))
     try:
-        assert await asyncio.wait_for(_actions(_FakeCtx([dirty, hung])).is_clean(), timeout=5) is False
+        assert (
+            await asyncio.wait_for(_actions(_FakeCtx([dirty, hung])).is_clean(), timeout=5) is False
+        )
     finally:
         reset_binding(binding)
     assert never.cancelled.is_set() is concurrency

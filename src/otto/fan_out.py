@@ -53,12 +53,17 @@ module, which the import budget counts on every surface.
 """
 
 import asyncio
-import inspect
-from collections.abc import AsyncIterator, Awaitable, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Iterable
 from contextlib import asynccontextmanager
 from typing import Any, Literal, TypeVar, overload
 
-from .cancel_safe import gather_cancelling, in_argument_order, outcome
+from .cancel_safe import (
+    close_unawaited,
+    gather_cancelling,
+    in_argument_order,
+    outcome,
+    require_awaitables,
+)
 
 _T = TypeVar("_T")
 
@@ -77,10 +82,10 @@ def resolve_concurrency(explicit: "bool | None") -> bool:
 
 def _discard(branch: Awaitable[Any]) -> None:
     """Drop a branch that will never be awaited: close a coroutine, cancel a future."""
-    if inspect.iscoroutine(branch):
-        branch.close()
-    elif isinstance(branch, asyncio.Future):
+    if isinstance(branch, asyncio.Future):
         branch.cancel()
+    else:
+        close_unawaited(branch)
 
 
 async def _in_order(
@@ -104,7 +109,9 @@ async def _in_order(
 
 
 @asynccontextmanager
-async def ordered_results(branches: Iterable[Awaitable[_T]]) -> AsyncIterator[AsyncIterator[_T]]:
+async def ordered_results(
+    branches: Iterable[Awaitable[_T]],
+) -> "AsyncGenerator[AsyncIterator[_T], None]":
     """Read lazy probes in order until the caller has its answer.
 
     Concurrent probes are cancelled and joined on exit. In serial mode the
@@ -121,12 +128,9 @@ async def _together(
     branches: "list[Awaitable[_T]]", *, return_exceptions: bool
 ) -> "list[_T | BaseException]":
     """Gather *branches*; on a raise, cancel the others once and wait for them to finish."""
-    if return_exceptions:
-        async with in_argument_order(branches) as answers:
-            return [outcome(answer) async for answer in answers]
     tasks = [asyncio.ensure_future(branch) for branch in branches]
     try:
-        return list(await asyncio.gather(*tasks))
+        return list(await asyncio.gather(*tasks, return_exceptions=return_exceptions))
     except BaseException:
         # A raise (a branch's own, or the caller's cancellation) must not
         # leave the other branches running detached: cancel them, then drain
@@ -183,14 +187,14 @@ async def fan_out(
 
     *recancel* cancels a branch again for as long as it keeps running after a
     raise (``otto.cancel_safe.gather_cancelling``), for branches that can
-    drop a cancellation. It takes no *return_exceptions*. Leave it off for a
+    drop a cancellation. With *return_exceptions*, only caller cancellation
+    stops the other branches. Leave it off for a
     branch whose own cancellation cleanup awaits: a second cancel would cut
     that cleanup short.
 
     Raises:
         TypeError: a branch is not awaitable. Nothing is started, and each
             coroutine among the branches is closed.
-        ValueError: *recancel* together with *return_exceptions*.
     """
     given: list[Awaitable[_T]] = []
     try:
@@ -201,13 +205,7 @@ async def fan_out(
         for branch in given:
             _discard(branch)
         raise
-    refused = next((b for b in given if not inspect.isawaitable(b)), None)
-    if refused is not None or (recancel and return_exceptions):
-        for branch in given:
-            _discard(branch)
-        if refused is not None:
-            raise TypeError(f"fan_out takes awaitables; got {type(refused).__name__}")
-        raise ValueError("fan_out: recancel takes no return_exceptions")
+    require_awaitables(given, taker="fan_out", discard=_discard)
     # One awaitable named twice is one piece of work, as it is to
     # ``asyncio.gather``: it runs once and its result fills each of its slots.
     slots: dict[int, int] = {}
@@ -219,6 +217,9 @@ async def fan_out(
     order = [slots[id(branch)] for branch in given]
     if not resolve_concurrency(concurrency):
         results = await _in_order(once, return_exceptions=return_exceptions)
+    elif recancel and return_exceptions:
+        async with in_argument_order(once) as answers:
+            results = [outcome(answer) async for answer in answers]
     elif recancel:
         results = await gather_cancelling(once)
     else:

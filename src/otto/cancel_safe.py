@@ -21,7 +21,7 @@ A leaf below ``otto.host``: it imports none of otto's modules, so
 
 import asyncio
 import inspect
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, Generic, TypeVar
 
@@ -103,6 +103,33 @@ async def cancel_until_done(inner: "asyncio.Future[Any]") -> None:
         inner.exception()  # retrieved, so the loop never reports it as unhandled
     if held is not None:
         raise held
+
+
+def close_unawaited(awaitable: object) -> None:
+    """Close *awaitable* when it is a coroutine it will never run, so none is left never awaited."""
+    if inspect.iscoroutine(awaitable):
+        awaitable.close()
+
+
+def require_awaitables(
+    given: Sequence[object], *, taker: str, discard: Callable[[Any], None] = close_unawaited
+) -> None:
+    """Refuse *given* when any member is not awaitable, before anything is started.
+
+    The one check behind every fan-out's entry (:func:`gather_cancelling`,
+    ``otto.fan_out.fan_out``): what counts as malformed, and what the refusal
+    says, is decided here. ``None`` is as malformed as any other value.
+    On a refusal *discard* is called on every member first, so none of the
+    work is left never awaited, and *taker* names the caller in the message.
+
+    Raises:
+        TypeError: a member is not awaitable; it names the first one's type.
+    """
+    for member in given:
+        if not inspect.isawaitable(member):
+            for each in given:
+                discard(each)
+            raise TypeError(f"{taker} takes awaitables; got {type(member).__name__}")
 
 
 async def gather_cancelling(awaitables: Iterable[Awaitable[_R]]) -> list[_R]:
@@ -187,12 +214,7 @@ def _started(awaitables: Iterable[Awaitable[_R]], caller: str) -> "list[asyncio.
     awaited.
     """
     given = list(awaitables)
-    refused = next((a for a in given if not inspect.isawaitable(a)), None)
-    if refused is not None:
-        for a in given:
-            if inspect.iscoroutine(a):
-                a.close()
-        raise TypeError(f"{caller} takes awaitables; got {type(refused).__name__}")
+    require_awaitables(given, taker=caller)
     return [asyncio.ensure_future(a) for a in given]
 
 
