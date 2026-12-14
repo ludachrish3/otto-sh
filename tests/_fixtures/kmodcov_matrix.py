@@ -21,12 +21,15 @@ release.
     in the bed venue; and its default KMODCOV_KERNELS (build_profile_ids), one
     column each, in the build venue — x86_64-cross first, the 6.8 source
     tree built on the host, then each provisioned kernel built in an image
-    of its own era. A column id is the NAME the lane selects by, so the
-    ``clang`` column keeps its id when the VM's clang changes; the measured
-    full version is provenance on the cell.
+    of its own era; then one ``guest`` column per QEMU guest of
+    ``scripts/kmodcov_guests/recipe.json`` and build route (gcc 4.7 with
+    kbuild, clang 21 without). Each column says what its cells prove:
+    ``loaded`` (bed, guest) or ``compiled`` (build). A column id is the
+    NAME the lane selects by, so the ``clang`` column keeps its id when the
+    VM's clang changes; the measured full version is provenance on the cell.
 
-A row and a column meet only in the same venue, so the grid holds bed rows
-by bed columns and build rows by the build columns, and nothing else.
+A row and a column meet only in the same venue, so the grid holds each
+venue's rows by that venue's columns, and nothing else.
 
 REGENERATING THE AXES, when a contract or the Makefile default changes::
 
@@ -52,11 +55,18 @@ SCHEMA_PATH = CHECKOUT_ROOT / "schemas" / "kmodcov-matrix.schema.json"
 MATRIX_PATH = CHECKOUT_ROOT / "schemas" / "kmodcov_matrix.json"
 PAGE_PATH = CHECKOUT_ROOT / "docs" / "cli" / "cov" / "instrumenting" / "kmodcov-matrix.md"
 MAKEFILE_PATH = CHECKOUT_ROOT / "Makefile"
+RECIPE_PATH = CHECKOUT_ROOT / "scripts" / "kmodcov_guests" / "recipe.json"
 KMODCOV_TESTS = sorted((CHECKOUT_ROOT / "tests" / "e2e" / "cov").glob("test_kmodcov_*.py"))
 
 FORMAT = 1
 BED = "bed"
 BUILD = "build"
+GUEST = "guest"
+LOADED = "loaded"
+COMPILED = "compiled"
+PROOF_OF_VENUE = {BED: LOADED, GUEST: LOADED, BUILD: COMPILED}
+"""What a column's cells can prove, by venue: a bed or a guest loads the module on a
+booted kernel; a build only compiles it. Fixed by the venue, never by a record."""
 CROSS_PROFILE = "x86_64-cross"
 MEASURED_OK = "measured-ok"
 MEASURED_BROKEN = "measured-broken"
@@ -64,10 +74,23 @@ UNTESTED_STATUS = "untested"
 STATUSES = (MEASURED_OK, MEASURED_BROKEN, UNTESTED_STATUS)
 
 #: The fixtures a test takes to be a contract, and the venue each one measures in.
-CONTRACT_FIXTURES = {"built_with": BED, "coverage_run": BED, "kernel_build": BUILD}
+CONTRACT_FIXTURES = {
+    "built_with": BED,
+    "coverage_run": BED,
+    "kernel_build": BUILD,
+    "kmodcov_guest": GUEST,
+}
+
+#: The two ways a guest cell is built: gcc 4.7 through kbuild, clang 21 without it.
+GUEST_ROUTES = (("gcc", "gcc 4.7.3", "kbuild"), ("clang", "clang 21.1.8", "nokbuild"))
+#: How otto reaches every guest: its lab entry's login terminals.
+GUEST_ACCESS = ("telnet", "ssh")
+#: Guest-id prefixes whose measured-ok cells stand only on the column's attribution note.
+ATTRIBUTION_REQUIRED = {"kg2616-": "FINDINGS-5"}
 
 _BED_MODULE = "tests/e2e/cov/test_kmodcov_toolchains_e2e.py"
 _BUILD_MODULE = "tests/e2e/cov/test_kmodcov_kernel_builds.py"
+_GUEST_MODULE = "tests/e2e/cov/test_kmodcov_conformance_e2e.py"
 
 
 @dataclass(frozen=True)
@@ -217,6 +240,90 @@ SURFACES: "tuple[Surface, ...]" = (
         BUILD,
         f"{_BUILD_MODULE}::test_a_ctors_convention_demo_is_bracketed_too",
     ),
+    Surface(
+        "build-no-debugfs-symbol",
+        "build: the library references no debugfs symbol",
+        BUILD,
+        f"{_BUILD_MODULE}::test_the_library_references_no_debugfs_symbol",
+    ),
+    Surface(
+        "guest-library-version",
+        "guest: the library loads with the version and interface of its build",
+        GUEST,
+        f"{_GUEST_MODULE}::test_library_loads_with_the_version_and_interface_of_its_build",
+    ),
+    Surface(
+        "guest-control-file-modes",
+        "guest: the consumer's control files have the documented modes",
+        GUEST,
+        f"{_GUEST_MODULE}::test_consumer_control_files_have_documented_modes",
+    ),
+    Surface(
+        "guest-dump-one-file-per-unit",
+        "guest: a dump writes one file per unit with exact counts",
+        GUEST,
+        f"{_GUEST_MODULE}::test_exercise_then_dump_writes_one_file_per_unit_with_exact_counts",
+    ),
+    Surface(
+        "guest-reset-zeroes",
+        "guest: reset zeroes, then the counts are exact",
+        GUEST,
+        f"{_GUEST_MODULE}::test_reset_zeroes_then_counts_are_exact",
+    ),
+    Surface(
+        "guest-no-double-count",
+        "guest: a mid-run dump and the unload dump do not double count",
+        GUEST,
+        f"{_GUEST_MODULE}::test_mid_run_dump_then_unload_dump_does_not_double_count",
+    ),
+    Surface(
+        "guest-unload-writes",
+        "guest: unloading writes the counters and leaves nothing loaded",
+        GUEST,
+        f"{_GUEST_MODULE}::test_unload_writes_counters_and_leaves_nothing",
+    ),
+    Surface(
+        "guest-library-held",
+        "guest: the library does not unload while a consumer holds it",
+        GUEST,
+        f"{_GUEST_MODULE}::test_library_cannot_unload_while_a_consumer_holds_it",
+    ),
+    Surface(
+        "guest-loads-sum",
+        "guest: loading again sums with the earlier capture",
+        GUEST,
+        f"{_GUEST_MODULE}::test_loading_again_sums_with_the_earlier_capture",
+    ),
+    Surface(
+        "guest-two-consumers",
+        "guest: two consumers keep independent counts",
+        GUEST,
+        f"{_GUEST_MODULE}::test_two_consumers_keep_independent_counts",
+    ),
+    Surface(
+        "guest-other-family-refused",
+        "guest: a consumer of the other compiler family is refused",
+        GUEST,
+        f"{_GUEST_MODULE}::test_a_consumer_from_the_other_compiler_family_is_refused",
+    ),
+    Surface(
+        "guest-unwritable-cov-dir",
+        "guest: an unwritable cov_dir fails the dump and leaves the modules working",
+        GUEST,
+        f"{_GUEST_MODULE}::test_an_unwritable_cov_dir_reports_and_leaves_modules_working",
+    ),
+    Surface(
+        "guest-no-debugfs",
+        "guest: debugfs is not mounted while the module method runs",
+        GUEST,
+        f"{_GUEST_MODULE}::test_debugfs_is_not_mounted_during_module_method_tests",
+    ),
+    Surface(
+        "guest-otto-test-cov",
+        "guest: otto test --cov reports exact hits end to end",
+        GUEST,
+        f"{_GUEST_MODULE}::test_otto_test_cov_end_to_end_report_has_exact_hits",
+    ),
 )
 
 CONTROL_SURFACE = next(s for s in SURFACES if s.control)
@@ -250,6 +357,52 @@ class Profile:
     id: str
     title: str
     venue: str
+    guest: "str | None" = None
+    word: "int | None" = None
+    compiler: "str | None" = None
+    route: "str | None" = None
+    checks: "tuple[str, ...]" = ()
+
+    def as_json(self, existing: "dict | None" = None) -> dict:
+        """The artifact's form of this column; a guest keeps an attribution note it carries."""
+        doc: dict = {"id": self.id, "title": self.title, "venue": self.venue}
+        doc["proof"] = PROOF_OF_VENUE[self.venue]
+        if self.venue == GUEST:
+            doc.update(
+                guest=self.guest,
+                word=self.word,
+                compiler=self.compiler,
+                route=self.route,
+                checks=list(self.checks),
+                access=list(GUEST_ACCESS),
+            )
+            if existing and "attribution" in existing:
+                doc["attribution"] = existing["attribution"]
+        return doc
+
+
+def required_attribution(profile_id: str) -> "str | None":
+    """The attribution note a guest column's measured-ok cells need, or None."""
+    return next((n for pre, n in ATTRIBUTION_REQUIRED.items() if profile_id.startswith(pre)), None)
+
+
+def guest_profiles() -> "list[Profile]":
+    """One column per guest and build route, in the guest recipe's order."""
+    kernels = json.loads(RECIPE_PATH.read_text(encoding="utf-8"))["kernels"]
+    return [
+        Profile(
+            f"{guest}-{name}",
+            f"{guest} {compiler} ({route})",
+            GUEST,
+            guest=guest,
+            word=64 if spec["arch"] == "x86_64" else 32,
+            compiler=compiler,
+            route=route,
+            checks=tuple(spec["checks"]),
+        )
+        for guest, spec in kernels.items()
+        for name, compiler, route in GUEST_ROUTES
+    ]
 
 
 def _makefile_default(variable: str) -> "list[str]":
@@ -275,10 +428,11 @@ def _build_title(kernel_id: str) -> str:
 
 
 def profiles() -> "list[Profile]":
-    """Every matrix column: the Makefile's bed toolchains, then its build kernels."""
+    """Every matrix column: the Makefile's bed toolchains, its build kernels, then the guests."""
     return [
         *(Profile(n, n, BED) for n in bed_profile_ids()),
         *(Profile(k, _build_title(k), BUILD) for k in build_profile_ids()),
+        *guest_profiles(),
     ]
 
 
@@ -349,6 +503,7 @@ def build_matrix(existing: "dict | None" = None) -> dict:
             carried[profile_id] = cell
         old.setdefault(new_id, {}).update(carried)
     cols = profiles()
+    old_profiles = {p["id"]: p for p in (existing or {}).get("profiles", [])}
     return {
         "$schema": "./kmodcov-matrix.schema.json",
         "format": FORMAT,
@@ -362,7 +517,7 @@ def build_matrix(existing: "dict | None" = None) -> dict:
             }
             for s in SURFACES
         ],
-        "profiles": [{"id": p.id, "title": p.title, "venue": p.venue} for p in cols],
+        "profiles": [p.as_json(old_profiles.get(p.id)) for p in cols],
         "cells": {
             s.id: {
                 p.id: dict(old.get(s.id, {}).get(p.id, UNTESTED))
@@ -420,6 +575,9 @@ def axes_mismatch(matrix: dict) -> "list[str]":
         problems.append(f"the surface table names {gone}, which the tree no longer declares")
     want_cols = [(p.id, p.venue) for p in profiles()]
     have_cols = [(p["id"], p["venue"]) for p in matrix["profiles"]]
+    for p in matrix["profiles"]:
+        if p.get("proof") != PROOF_OF_VENUE.get(p["venue"]):
+            problems.append(f"profile {p['id']}: proof {p.get('proof')!r} is not its venue's")
     if have_cols != want_cols:
         problems.append(f"profiles differ from the Makefile default: {have_cols} != {want_cols}")
     return problems

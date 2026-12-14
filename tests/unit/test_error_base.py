@@ -549,6 +549,11 @@ _SWEEP_EXCLUSIONS = frozenset(
         # otto.labs.documents) re-raise it as their domain error; it never
         # escapes.
         "JsonFileError",
+        # plt32_to_pc32.py's format refusal. The script ships with the C library
+        # and runs on its own on old build hosts (Python 3.6, stdlib only, no
+        # otto installed), so OttoError is unreachable there by design. main()
+        # catches it and exits 2 with its message; it never escapes.
+        "NotAModuleError",
     }
 )
 

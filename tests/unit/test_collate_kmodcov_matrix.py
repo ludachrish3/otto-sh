@@ -1,19 +1,27 @@
 """The kmodcov observation hook and collator, over synthetic items and records."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from scripts.collate_kmodcov_matrix import collate
+from scripts.collate_kmodcov_matrix import collate, report
 from scripts.collate_kmodcov_matrix import main as collate_main
+from tests._fixtures import kmodcov_matrix
 from tests._fixtures.kmodcov_matrix import (
     BED,
     BUILD,
+    COMPILED,
     CONTROL_SURFACE,
     CROSS_PROFILE,
+    GUEST,
+    LOADED,
+    RECIPE_PATH,
     SURFACES,
+    Surface,
     build_matrix,
+    validation_errors,
 )
 from tests.e2e.cov._kmodcov_observation import (
     FORMAT,
@@ -32,6 +40,11 @@ PARSE = "tests/e2e/cov/test_kmodcov_toolchains_e2e.py::TestCoverage::test_parse_
 CROSS = (
     "tests/e2e/cov/test_kmodcov_kernel_builds.py::test_both_modules_are_objects_for_the_columns_isa"
 )
+
+
+# A guest contract the tree does not declare yet: the guest rows arrive with the
+# conformance suite, so the guest tests add one row of their own to the table.
+GUEST_CONTRACT = "tests/e2e/cov/test_kmodcov_guests_e2e.py::test_the_library_loads"
 
 
 class _Config:
@@ -88,6 +101,17 @@ def test_a_build_item_is_placed_by_its_kernel_build_param():
 def test_a_build_item_for_a_provisioned_kernel_is_its_own_column():
     item = _item(f"{CROSS}[3.13]", config=_Config(), params={"kernel_build": "3.13"})
     assert profile_of_item(item) == ("3.13", BUILD)
+
+
+def test_a_guest_item_is_placed_by_its_kmodcov_guest_param(monkeypatch):
+    row = Surface("guest-library-loads", "guest: the library loads", GUEST, GUEST_CONTRACT)
+    monkeypatch.setattr(kmodcov_matrix, "SURFACES", (*SURFACES, row))
+    item = _item(
+        f"{GUEST_CONTRACT}[kg2625-64-gcc]",
+        config=_Config(),
+        params={"kmodcov_guest": "kg2625-64-gcc"},
+    )
+    assert profile_of_item(item) == ("kg2625-64-gcc", GUEST)
 
 
 def test_an_item_with_neither_is_not_placed():
@@ -191,7 +215,7 @@ def test_read_records_answers_every_record_sorted(tmp_path):
 
 def test_every_surface_is_a_contract_the_hook_would_place():
     for surface in SURFACES:
-        assert surface.venue in (BED, BUILD)
+        assert surface.venue in (BED, BUILD, GUEST)
     assert CONTROL_SURFACE.venue == BED
 
 
@@ -200,6 +224,12 @@ def _item_for_surface(surface, *, config, profile="gcc-12"):
         return (
             _item(f"{surface.contract}[{profile}]", config=config, params={"built_with": profile}),
             profile,
+        )
+    if surface.venue == GUEST:
+        guest = "kg2625-64-gcc"
+        return (
+            _item(f"{surface.contract}[{guest}]", config=config, params={"kmodcov_guest": guest}),
+            guest,
         )
     return (
         _item(
@@ -550,3 +580,121 @@ def test_main_exits_two_on_an_artifact_that_fails_its_schema_after_collation(tmp
     before = matrix.read_bytes()
     assert collate_main(["--records", str(records), "--matrix", str(matrix), "--write"]) == 2
     assert matrix.read_bytes() == before
+
+
+@pytest.fixture
+def guest_matrix(monkeypatch):
+    row = Surface("guest-library-loads", "guest: the library loads", GUEST, GUEST_CONTRACT)
+    monkeypatch.setattr(kmodcov_matrix, "SURFACES", (*SURFACES, row))
+    return build_matrix(None)
+
+
+def _profile(matrix, profile_id):
+    return next(p for p in matrix["profiles"] if p["id"] == profile_id)
+
+
+def test_a_guest_record_lands_in_a_loaded_cell(guest_matrix):
+    record = _record(GUEST_CONTRACT, "kg2625-64-gcc", "passed", venue=GUEST, version="4.7.3")
+    record["kernel_release"] = "2.6.25.20"
+    result = collate(guest_matrix, [record])
+    cell = result.matrix["cells"]["guest-library-loads"]["kg2625-64-gcc"]
+    assert cell["status"] == "measured-ok"
+    assert cell["venue"] == GUEST
+    assert cell["control"] is None
+    assert result.ok
+    recipe = json.loads(RECIPE_PATH.read_text(encoding="utf-8"))["kernels"]
+    assert _profile(result.matrix, "kg2625-64-gcc") == {
+        "id": "kg2625-64-gcc",
+        "title": "kg2625-64 gcc 4.7.3 (kbuild)",
+        "venue": GUEST,
+        "proof": LOADED,
+        "guest": "kg2625-64",
+        "word": 64,
+        "compiler": "gcc 4.7.3",
+        "route": "kbuild",
+        "checks": recipe["kg2625-64"]["checks"],
+        "access": ["telnet", "ssh"],
+    }
+    clang32 = _profile(result.matrix, "kg2625-32-clang")
+    assert (clang32["word"], clang32["compiler"], clang32["route"]) == (
+        32,
+        "clang 21.1.8",
+        "nokbuild",
+    )
+    assert validation_errors(result.matrix) == []
+
+
+def test_a_build_record_never_marks_a_cell_loaded():
+    result = collate(_fresh(), [_record(CROSS, "3.13", "passed", venue=BUILD, version="4.8.4")])
+    assert result.matrix["cells"]["build-target-isa"]["3.13"]["status"] == "measured-ok"
+    assert _profile(result.matrix, "3.13")["proof"] == COMPILED
+    assert {p["proof"] for p in result.matrix["profiles"] if p["venue"] == BUILD} == {COMPILED}
+    claimed = json.loads(json.dumps(result.matrix))
+    _profile(claimed, "3.13")["proof"] = LOADED
+    assert validation_errors(claimed), "a build column claiming loaded must not validate"
+
+
+def test_a_2_6_16_cell_requires_its_attribution_note(guest_matrix, tmp_path, capsys):
+    record = _record(GUEST_CONTRACT, "kg2616-64-gcc", "passed", venue=GUEST, version="4.7.3")
+    refused = collate(guest_matrix, [record])
+    # The module did not break: a pass the note does not back is no claim either way.
+    cell = refused.matrix["cells"]["guest-library-loads"]["kg2616-64-gcc"]
+    assert cell == {"status": "untested"}
+    assert not refused.ok
+    assert refused.refused_reasons == [
+        (
+            "guest-library-loads x kg2616-64-gcc: kg2616-64-gcc: no attribution note FINDINGS-5 "
+            "on the column -- its cells are not claimed until that note clears them"
+        )
+    ]
+    assert validation_errors(refused.matrix) == []
+
+    records = tmp_path / "records"
+    records.mkdir()
+    (records / "a.json").write_text(json.dumps(record))
+    path = tmp_path / "kmodcov_matrix.json"
+    path.write_text(json.dumps(guest_matrix))
+    assert collate_main(["--records", str(records), "--matrix", str(path), "--write"]) == 1
+    assert "no attribution note FINDINGS-5" in capsys.readouterr().out
+    written = json.loads(path.read_text())
+    assert written["cells"]["guest-library-loads"]["kg2616-64-gcc"] == {"status": "untested"}
+
+    attributed = json.loads(json.dumps(guest_matrix))
+    _profile(attributed, "kg2616-64-gcc")["attribution"] = "FINDINGS-5"
+    accepted = collate(attributed, [record])
+    assert accepted.matrix["cells"]["guest-library-loads"]["kg2616-64-gcc"]["status"] == (
+        "measured-ok"
+    )
+    assert accepted.ok
+    assert validation_errors(accepted.matrix) == []
+
+
+def test_a_refused_2_6_16_pass_leaves_an_earlier_verdict_exactly_as_it_was(guest_matrix):
+    earlier = {
+        "status": "measured-broken",
+        "nodeid": GUEST_CONTRACT,
+        "venue": GUEST,
+        "as_of": "2026-12-01",
+        "outcome": "failed",
+        "compiler_version": "4.7.3",
+        "kernel_release": "2.6.16.62",
+        "control": None,
+        "failure_summary": "call: E   assert 0 == 3",
+    }
+    guest_matrix["cells"]["guest-library-loads"]["kg2616-64-gcc"] = dict(earlier)
+    record = _record(GUEST_CONTRACT, "kg2616-64-gcc", "passed", venue=GUEST, version="4.7.3")
+    result = collate(guest_matrix, [record])
+    kept = result.matrix["cells"]["guest-library-loads"]["kg2616-64-gcc"]
+    assert json.dumps(kept) == json.dumps(earlier)
+    assert result.changed == {}
+    assert not result.ok
+
+
+def test_a_refused_2_6_16_pass_is_not_counted_as_re_measured(guest_matrix):
+    record = _record(GUEST_CONTRACT, "kg2616-64-gcc", "passed", venue=GUEST, version="4.7.3")
+    result = collate(guest_matrix, [record])
+    assert result.unchanged_with_records == []
+    assert len(result.refused_reasons) == 1
+    lines = report(result, records_dir=Path("records"), writing=False)
+    assert not any("re-measured" in line for line in lines)
+    assert any("no attribution note FINDINGS-5" in line for line in lines)

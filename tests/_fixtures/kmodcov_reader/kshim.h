@@ -151,11 +151,19 @@ struct task_struct {
 };
 extern struct task_struct kshim_task;
 #define current (&kshim_task)
+/*
+ * The harness is one process holding both the library and the "consumer"
+ * units, so every address is the module's: the load-time plausibility
+ * check (gcov_info_plausible) then judges the counts, not the ranges.
+ * The `outside-module` op clears kshim_within_module_result so a test can
+ * drive that check's refusal.
+ */
+extern bool kshim_within_module_result; /* false: no address is the module's */
 static inline bool within_module(unsigned long addr, const struct module *mod)
 {
 	(void)addr;
 	(void)mod;
-	return false;
+	return kshim_within_module_result;
 }
 
 struct attribute {

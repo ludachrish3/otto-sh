@@ -47,7 +47,7 @@ if [ -e "$BUILD_DIR/lib" ] && [ ! -e "$BUILD_DIR/lib/kmodcov.c" ]; then
 fi
 rm -rf "$BUILD_DIR/lib"
 mkdir -p "$BUILD_DIR/lib"
-cp "$SRC_DIR"/{Kbuild,Makefile,consumer.mk,kmodcov.lds,kmodcov.c,kmodcov.h,kmodcov_compat.h,kmodcov_gcov.h,kmodcov_gcc.c,kmodcov_gcc_abi.c,kmodcov_clang.c,kmodcov_version.h} "$BUILD_DIR/lib/"
+cp "$SRC_DIR"/{Kbuild,Makefile,consumer.mk,kmodcov.lds,kmodcov.c,kmodcov.h,kmodcov_compat.h,kmodcov_gcov.h,kmodcov_gcc.c,kmodcov_gcc_abi.c,kmodcov_clang.c,kmodcov_version.h,plt32_to_pc32.py} "$BUILD_DIR/lib/"
 [ -f "$SRC_DIR/kmodcov_local.h" ] && cp "$SRC_DIR/kmodcov_local.h" "$BUILD_DIR/lib/"
 
 # CC goes on the command line: the kernel's own Makefile assigns CC and only
@@ -55,7 +55,7 @@ cp "$SRC_DIR"/{Kbuild,Makefile,consumer.mk,kmodcov.lds,kmodcov.c,kmodcov.h,kmodc
 # from the environment by kbuild itself. KMAKEFLAGS is split on whitespace on
 # purpose — it is a list of make arguments.
 # shellcheck disable=SC2086
-make -C "$BUILD_DIR/lib" KDIR="$KDIR" ${CC:+CC=$CC} ${KMAKEFLAGS:-}
+make -C "$BUILD_DIR/lib" KDIR="$KDIR" ${CC:+"CC=$CC"} ${KMAKEFLAGS:-}
 
 vermagic="$(modinfo -F vermagic "$BUILD_DIR/lib/otto_kmodcov.ko")"
 case "$vermagic" in "$RELEASE "*) ;; *) echo "lib/otto_kmodcov.ko: vermagic '$vermagic' is not for $RELEASE" >&2; exit 1 ;; esac

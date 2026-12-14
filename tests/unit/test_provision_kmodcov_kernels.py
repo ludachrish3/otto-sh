@@ -62,13 +62,41 @@ def test_list_needs_neither_the_network_nor_docker(tmp_path: Path):
     assert rows, "--list printed nothing"
 
 
+GUEST_TREES = {
+    "2.6.16-x86_64": ("kg2616-64", "x86_64"),
+    "2.6.16-i386": ("kg2616-32", "i386"),
+    "2.6.25-x86_64": ("kg2625-64", "x86_64"),
+    "2.6.25-i386": ("kg2625-32", "i386"),
+    "2.6.32-guest": ("kg2632-64", "x86_64"),
+}
+
+
 def test_list_prints_id_image_compiler_and_tree_per_line():
     for row in listed():
-        assert len(row) == 4, row
-        kernel_id, image, cc, tree = row
-        assert image == f"otto-kmodcov-kernel:{kernel_id}", row
+        kernel_id, image, cc, tree = row[:4]
+        if kernel_id in GUEST_TREES:
+            assert len(row) == 6, row
+            assert image == "otto-kmodcov-kernel:2.6.32", row
+        else:
+            assert len(row) == 4, row
+            assert image == f"otto-kmodcov-kernel:{kernel_id}", row
         assert cc.startswith("gcc"), row
         assert not tree.startswith("/"), f"{tree} is not relative to <id>/"
+
+
+def test_list_names_the_guest_tree_ids():
+    """Each guest tree's row: id, the 2.6.32 image, gcc 4.7, the tree, kbuild's ARCH, and
+    where its bytes are pinned."""
+    rows = {row[0]: row for row in listed()}
+    for kernel_id, (gid, arch) in GUEST_TREES.items():
+        assert rows[kernel_id] == [
+            kernel_id,
+            "otto-kmodcov-kernel:2.6.32",
+            "gcc-4.7",
+            f"{gid}-buildtree",
+            arch,
+            "kmodcov_guest_pins.json",
+        ]
 
 
 def test_list_ids_equal_the_makefile_default_minus_the_cross_build():
@@ -80,7 +108,7 @@ def test_the_2_6_32_column_builds_with_gcc_4_7_and_the_headers_columns_with_the_
     assert by_id["2.6.32"][2] == "gcc-4.7"
     assert by_id["2.6.32"][3] == "src/linux-2.6.32.71"
     for kernel_id, row in by_id.items():
-        if kernel_id != "2.6.32":
+        if kernel_id != "2.6.32" and kernel_id not in GUEST_TREES:
             assert row[2] == "gcc", row
             assert re.fullmatch(r"root/usr/src/linux-headers-\d+\.\d+\.\d+-\d+-generic", row[3]), (
                 row
@@ -243,8 +271,224 @@ def test_list_agrees_with_the_kernel_column_table_id_by_id():
 
     assert [row[0] for row in listed()] == KERNEL_IDS[1:]
     kernels = Path("/k")
-    for kernel_id, image, cc, tree in listed():
+    for row in listed():
+        kernel_id, image, cc, tree = row[:4]
         column = kernel_column(kernel_id, kernels_dir=kernels, cross_kdir=Path("/x"))
         assert column.image == image, kernel_id
-        assert (column.cc or "gcc") == cc, kernel_id
+        assert (column.cc or "gcc").split()[0] == cc, kernel_id
         assert column.tree == kernels / kernel_id / tree, kernel_id
+        if len(row) == 6:
+            assert column.arch == row[4], kernel_id
+
+
+def _guest_run(tmp_path: Path, *args: str) -> "tuple[subprocess.CompletedProcess, Path]":
+    """The script on a guest id with docker present and a fetch helper that always fails."""
+    run_dir = tmp_path / f"run-{len(list(tmp_path.glob('run-*')))}"
+    run_dir.mkdir()
+    bin_dir = _bin_dir_with_real_tools(
+        run_dir,
+        (
+            "sha256sum",
+            "dpkg",
+            "tar",
+            "xz",
+            "mkdir",
+            "cat",
+            "sed",
+            "cp",
+            "rm",
+            "mv",
+            "chmod",
+            "basename",
+            "dirname",
+            "tr",
+            "grep",
+            "tail",
+        ),
+    )
+    _stub_tool(bin_dir, "docker")
+    _stub_tool(bin_dir, "curl")
+    _stub_tool(bin_dir, "python3")
+    kernels = tmp_path / "kernels"
+    result = subprocess.run(
+        ["/bin/bash", str(SCRIPT), *args],
+        env={
+            "PATH": str(bin_dir),
+            "OTTO_KMODCOV_KERNELS_DIR": str(kernels),
+            "HOME": str(tmp_path),
+            "OTTO_KMODCOV_BINFMT_CHECK": str(SCRIPT),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result, kernels
+
+
+def test_the_gcov47_wrapper_is_written(tmp_path: Path):
+    result, kernels = _guest_run(tmp_path, "2.6.25-i386")
+    assert result.returncode == 1, result.stderr  # the stubbed fetch fails after the wrapper
+    wrapper = kernels / "gcov-4.7-wrapper"
+    assert wrapper.is_file(), result.stderr
+    assert stat.S_IMODE(wrapper.stat().st_mode) == 0o755
+    text = wrapper.read_text()
+    assert "otto-kmodcov-kernel:2.6.32" in text
+    assert 'gcov-4.7 "$@"' in text
+    assert 'mounts="-v $PWD:$PWD"' in text
+
+
+def _wrapper_args(tmp_path: Path, argv: "list[str]", cwd: Path) -> "list[str]":
+    """The arguments the generated gcov 4.7 wrapper hands docker (a stub that prints them)."""
+    _result, kernels = _guest_run(tmp_path, "2.6.25-i386")
+    stub = tmp_path / "stub"
+    stub.mkdir(exist_ok=True)
+    (stub / "docker").write_text('#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done\n')
+    (stub / "docker").chmod(0o755)
+    run = subprocess.run(
+        [str(kernels / "gcov-4.7-wrapper"), *argv],
+        cwd=cwd,
+        env={**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return run.stdout.splitlines()
+
+
+def _mounts(args: "list[str]") -> "list[str]":
+    return [args[i + 1] for i, a in enumerate(args) if a == "-v"]
+
+
+def test_the_gcov47_wrapper_mounts_the_directory_of_each_absolute_file(tmp_path: Path):
+    """otto runs gcov from a work directory on a ``.gcda`` it names by absolute path
+    elsewhere, beside a ``.gcno`` it links to the build's own: both directories are
+    mounted, read-only, since gcov writes only in its working directory."""
+    work = tmp_path / "work"
+    work.mkdir()
+    gcda = tmp_path / "stage" / "deep" / "demo_main.gcda"
+    gcda.parent.mkdir(parents=True)
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "demo_main.gcno").write_bytes(b"oncg")
+    (gcda.parent / "demo_main.gcno").symlink_to(build / "demo_main.gcno")
+    args = _wrapper_args(tmp_path, ["-b", "-p", str(gcda)], work)
+    assert _mounts(args) == [
+        f"{work}:{work}",
+        f"{gcda.parent}:{gcda.parent}:ro",
+        f"{build}:{build}:ro",
+    ]
+    assert args[-3:] == ["-b", "-p", str(gcda)]
+
+
+def test_the_gcov47_wrapper_mounts_each_directory_once_and_never_one_that_is_absent(
+    tmp_path: Path,
+):
+    """Two files of one directory, a file in the working directory and a directory that
+    does not exist (docker would create it, owned by root) add no mount of their own."""
+    work = tmp_path / "work"
+    work.mkdir()
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    argv = [
+        str(stage / "a.gcda"),
+        str(stage / "b.gcda"),
+        str(work / "c.gcda"),
+        str(tmp_path / "absent" / "d.gcda"),
+    ]
+    args = _wrapper_args(tmp_path, argv, work)
+    assert _mounts(args) == [f"{work}:{work}", f"{stage}:{stage}:ro"]
+    assert args[-4:] == argv
+
+
+def test_clear_trees_removes_tree_and_stamp(tmp_path: Path):
+    kernels = tmp_path / "kernels"
+    for kernel_id, (gid, _arch) in GUEST_TREES.items():
+        (kernels / kernel_id / f"{gid}-buildtree" / "scripts").mkdir(parents=True)
+        (kernels / kernel_id / f".prepared-{gid}-buildtree").write_text("x\n")
+    keep = kernels / "clang-21" / "usr"
+    keep.mkdir(parents=True)
+    result, _ = _guest_run(tmp_path, "--clear-trees", "2.6.16-i386", "2.6.32-guest")
+    assert result.returncode == 0, result.stderr
+    for kernel_id, (gid, _arch) in GUEST_TREES.items():
+        gone = kernel_id in ("2.6.16-i386", "2.6.32-guest")
+        assert (kernels / kernel_id / f"{gid}-buildtree").exists() is not gone, kernel_id
+        assert (kernels / kernel_id / f".prepared-{gid}-buildtree").exists() is not gone
+    assert keep.is_dir(), "clang 21 is tooling, never cleared with the trees"
+    refused, _ = _guest_run(tmp_path, "--clear-trees", "3.13")
+    assert refused.returncode == 1
+    assert "3.13" in refused.stderr
+
+
+def _clang_run(tmp_path: Path, *, clang_exit: int, libs: bool) -> subprocess.CompletedProcess:
+    """Provision 2.6.25-x86_64 with every clang deb fetched and unpacked by a fake dpkg."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    bin_dir = _bin_dir_with_real_tools(
+        run_dir,
+        (
+            "sha256sum",
+            "tar",
+            "xz",
+            "mkdir",
+            "cat",
+            "sed",
+            "cp",
+            "rm",
+            "mv",
+            "chmod",
+            "ln",
+            "basename",
+            "dirname",
+            "tr",
+            "grep",
+            "tail",
+            "touch",
+        ),
+    )
+    _stub_tool(bin_dir, "docker")
+    _stub_tool(bin_dir, "curl")
+    fetched = tmp_path / "fetched"
+    fetched.mkdir()
+    fake_fetch = bin_dir / "python3"
+    fake_fetch.write_text(f'#!/bin/sh\ntouch "{fetched}/$4"\necho "{fetched}/$4"\n')
+    fake_fetch.chmod(0o755)
+    fake_dpkg = bin_dir / "dpkg"
+    fake_dpkg.write_text(
+        "#!/bin/sh\n"
+        'mkdir -p "$3/usr/lib/llvm-21/bin" "$3/usr/lib/llvm-21/lib"\n'
+        'mkdir -p "$3/usr/lib/aarch64-linux-gnu"\n'
+        f"printf '#!/bin/sh\\nexit {clang_exit}\\n' > \"$3/usr/lib/llvm-21/bin/clang\"\n"
+        + ('touch "$3/usr/lib/aarch64-linux-gnu/libLLVM.so.21.1"\n' if libs else "")
+        + 'chmod 755 "$3/usr/lib/llvm-21/bin/clang"\n'
+    )
+    fake_dpkg.chmod(0o755)
+    kernels = tmp_path / "kernels"
+    return subprocess.run(
+        ["/bin/bash", str(SCRIPT), "2.6.25-x86_64"],
+        env={
+            "PATH": str(bin_dir),
+            "OTTO_KMODCOV_KERNELS_DIR": str(kernels),
+            "HOME": str(tmp_path),
+            "OTTO_KMODCOV_BINFMT_CHECK": str(SCRIPT),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_an_unpacked_clang_that_does_not_run_is_refused(tmp_path: Path):
+    result = _clang_run(tmp_path, clang_exit=127, libs=True)
+    assert result.returncode == 1, result.stderr
+    assert "the unpacked clang does not run" in result.stderr, result.stderr
+    assert not (tmp_path / "kernels" / ".prepared-clang-21").exists()
+
+
+def test_clang_packages_without_their_libraries_are_refused(tmp_path: Path):
+    """No lib*.so.21.1 under the triplet directory: a clear refusal, never a dangling link."""
+    result = _clang_run(tmp_path, clang_exit=0, libs=False)
+    assert result.returncode == 1, result.stderr
+    assert "no lib*.so.21.1" in result.stderr, result.stderr
+    lib_dir = tmp_path / "kernels" / "clang-21" / "usr" / "lib" / "llvm-21" / "lib"
+    assert [p for p in lib_dir.iterdir() if p.is_symlink()] == []
+    assert not (tmp_path / "kernels" / ".prepared-clang-21").exists()

@@ -12,7 +12,17 @@ otto_kmodcov-y += kmodcov_clang.o
 else
 otto_kmodcov-y += kmodcov_gcc.o kmodcov_gcc_abi.o
 endif
+# kbuild before 2.6.24 reads only EXTRA_CFLAGS/EXTRA_LDFLAGS; ccflags-y and
+# ldflags-y arrived in 2.6.24 (which still honours the EXTRA_ names). Every
+# later kernel keeps the ccflags-y/ldflags-y arm unchanged.
+ifeq ($(VERSION).$(PATCHLEVEL),2.6)
+KMODCOV_OLD_KBUILD := $(shell test $(SUBLEVEL) -lt 24 && echo old)
+endif
 # A kmodcov_local.h beside the sources replaces kernel-facing names (see the
 # KMODCOV_ macros in kmodcov_compat.h); force-included first so it wins the
 # #ifndef defaults. Absent, nothing changes.
+ifeq ($(KMODCOV_OLD_KBUILD),old)
+EXTRA_CFLAGS += $(if $(wildcard $(src)/kmodcov_local.h),-include $(src)/kmodcov_local.h)
+else
 ccflags-y += $(if $(wildcard $(src)/kmodcov_local.h),-include $(src)/kmodcov_local.h)
+endif

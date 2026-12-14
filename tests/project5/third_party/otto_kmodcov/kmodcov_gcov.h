@@ -54,7 +54,6 @@ unsigned int gcov_info_version(struct gcov_info *info);
 struct gcov_info *gcov_info_next(struct gcov_info *info);
 void gcov_info_link(struct gcov_info *info);
 void gcov_info_unlink(struct gcov_info *prev, struct gcov_info *info);
-bool gcov_info_within_module(struct gcov_info *info, struct module *mod);
 size_t convert_to_gcda(char *buffer, struct gcov_info *info);
 
 /* Base interface. */
@@ -87,7 +86,6 @@ struct gcov_link {
 extern const struct gcov_link gcov_link[];
 
 extern int gcov_events_enabled;
-extern struct mutex gcov_lock;
 
 /*
  * otto_kmodcov's additions to the vendored interface: the one call a backend
@@ -122,6 +120,9 @@ bool gcov_info_built_by_this_compiler(struct gcov_info *info, const char *mod,
  * wrong is refused by name instead of misread.
  */
 int gcov_info_plausible(struct gcov_info *info, struct module *mod);
+
+/* More functions than this in one unit is a misread count, not a unit. */
+#define KMODCOV_MAX_UNIT_FUNCTIONS 100000
 
 /*
  * Release whatever the backend allocated to present a LIVE unit — never its

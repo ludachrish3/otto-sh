@@ -48,6 +48,7 @@ from tests.e2e.cov._kmod_assertions import (
 )
 from tests.e2e.cov._project5_build import (
     BUILD,
+    DEMO2_SRC,
     DEMO_SRC,
     build_foreign_demo,
     ensure_kmod_artifacts,
@@ -68,6 +69,7 @@ _GCOV_CONSTRUCTORS = {"_sub_I_00100_0", "__llvm_gcov_init"}
 _CONTROL_HOST = "test1"
 _LIBRARY = "otto_kmodcov"
 _DEMO = "otto_kmod_demo"
+_DEMO2 = "otto_kmod_demo2"
 # The runtime symbol a library of the OTHER family does not export, one name
 # per family: what the loader's own refusal has to be about under the family
 # rule (kmodcov-reference.md, "Another kernel, ISA or compiler").
@@ -129,13 +131,13 @@ async def _refusal_on_the_bed(foreign_ko) -> "tuple[bool, str, list[str]]":
 
     Answers ``(demo_load_ok, kernel log after the marker, lsmod names)``.
     Everything the control leaves behind is undone before it returns: the
-    demo (never resident, but ``unload`` is idempotent) and the library, so
+    demo (never resident, but ``unload`` is idempotent), the second consumer and the library, so
     the coverage run that follows reloads a library of its own.
     """
     host = create_host_from_dict(dict(host_data(_CONTROL_HOST)), element=element_for(_CONTROL_HOST))
     async with host:
         await host.verify_connection()
-        for name in (_DEMO, _LIBRARY):
+        for name in (_DEMO, _DEMO2, _LIBRARY):
             unload = await host.unload(name)
             assert unload.is_ok, f"{name}: {unload.msg}"
         try:
@@ -164,7 +166,7 @@ async def _refusal_on_the_bed(foreign_ko) -> "tuple[bool, str, list[str]]":
             assert listing.is_ok, listing.msg
             return demo.is_ok, after, list(listing.value)
         finally:
-            for name in (_DEMO, _LIBRARY):
+            for name in (_DEMO, _DEMO2, _LIBRARY):
                 await host.unload(name)
 
 
@@ -208,7 +210,11 @@ def _comment(ko) -> str:
 
 class TestBuild:
     def test_both_modules_name_the_requested_compiler(self, built_with):
-        for ko in (BUILD / "lib" / "otto_kmodcov.ko", DEMO_SRC / "otto_kmod_demo.ko"):
+        for ko in (
+            BUILD / "lib" / "otto_kmodcov.ko",
+            DEMO_SRC / "otto_kmod_demo.ko",
+            DEMO2_SRC / "otto_kmod_demo2.ko",
+        ):
             comment = _comment(ko)
             if built_with.name == "clang":
                 assert "clang version" in comment, comment

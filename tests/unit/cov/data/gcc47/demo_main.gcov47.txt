@@ -1,0 +1,180 @@
+        -:    0:Source:/work/m3/pg-2.6.25.20/demo/demo_main.c
+        -:    0:Programs:0
+        -:    1:// SPDX-License-Identifier: GPL-2.0
+        -:    2:/*
+        -:    3: * otto_kmod_demo: a bounded queue driven from debugfs, instrumented with
+        -:    4: * otto_kmodcov. Write a command to /sys/kernel/debug/otto_kmod_demo/ctl and
+        -:    5: * read the counters back; a rejected command is reported in `err=`, not as
+        -:    6: * a failed write.
+        -:    7: */
+        -:    8:#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+        -:    9:
+        -:   10:#include <linux/debugfs.h>
+        -:   11:#include <linux/module.h>
+        -:   12:#include <linux/mutex.h>
+        -:   13:#include <linux/version.h>
+        -:   14:#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 18)
+        -:   15:#include <linux/uaccess.h>
+        -:   16:#endif
+        -:   17:
+        -:   18:#include "demo.h"
+        -:   19:#include "demo_compat.h"
+        -:   20:#include "kmodcov.h"
+        -:   21:
+        -:   22:KMODCOV_DECLARE();
+        -:   23:
+        -:   24:static struct demo_queue queue;
+        -:   25:static DEFINE_MUTEX(demo_lock);
+        -:   26:static struct dentry *demo_dir;
+        -:   27:static int last_error;
+        -:   28:static long last_sum;
+        -:   29:
+        -:   30:/* SPIKE: the command body, shared by the debugfs file and the module parameter. */
+function demo_apply called 6 returned 100% blocks executed 85%
+        6:   31:static void demo_apply(char *line, size_t n)
+        -:   32:{
+        6:   33:	struct demo_request req = {};
+        -:   34:	int err;
+        -:   35:
+        6:   36:	err = demo_parse(line, n, &req);
+call    0 returned 6
+        6:   37:	mutex_lock(&demo_lock);
+call    0 returned 6
+        6:   38:	if (!err) {
+branch  0 taken 5 (fallthrough)
+branch  1 taken 1
+        5:   39:		switch (req.cmd) {
+branch  0 taken 3
+branch  1 taken 1
+branch  2 taken 1
+branch  3 taken 0
+branch  4 taken 0
+        -:   40:		case DEMO_CMD_ENQUEUE:
+        3:   41:			err = demo_enqueue(&queue, (int)req.arg);
+call    0 returned 3
+        3:   42:			break;
+        -:   43:		case DEMO_CMD_DRAIN:
+        1:   44:			demo_drain(&queue, &last_sum);
+call    0 returned 1
+        1:   45:			break;
+        -:   46:		case DEMO_CMD_POLICY:
+        1:   47:			queue.policy = req.policy;
+        1:   48:			break;
+        -:   49:		case DEMO_CMD_LIMIT:
+    #####:   50:			err = demo_set_limit(&queue, (size_t)req.arg);
+call    0 never executed
+    #####:   51:			break;
+        -:   52:		}
+        -:   53:	}
+        6:   54:	last_error = err;
+        6:   55:	mutex_unlock(&demo_lock);
+call    0 returned 6
+        6:   56:}
+        -:   57:
+        -:   58:static ssize_t ctl_write(struct file *f, const char __user *ubuf, size_t n, loff_t *off)
+        -:   59:{
+        -:   60:	char line[32];
+        -:   61:
+        -:   62:	if (n >= sizeof(line))
+        -:   63:		return -E2BIG;
+        -:   64:	if (copy_from_user(line, ubuf, n))
+        -:   65:		return -EFAULT;
+        -:   66:	demo_apply(line, n);
+        -:   67:	return n;
+        -:   68:}
+        -:   69:
+        -:   70:/* SPIKE: the same commands through /sys/module/otto_kmod_demo/parameters/cmd: no debugfs needed. */
+        -:   71:#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 36)
+function demo_cmd_set called 6 returned 100% blocks executed 100%
+        6:   72:static int demo_cmd_set(const char *val, struct kernel_param *kp)
+        -:   73:#else
+        -:   74:static int demo_cmd_set(const char *val, const struct kernel_param *kp)
+        -:   75:#endif
+        -:   76:{
+        -:   77:	char line[32];
+        6:   78:	size_t n = strlen(val);
+        -:   79:
+        6:   80:	if (n >= sizeof(line))
+branch  0 taken 6 (fallthrough)
+branch  1 taken 0
+        -:   81:		return -E2BIG;
+        6:   82:	memcpy(line, val, n);
+        6:   83:	demo_apply(line, n);
+call    0 returned 6
+        -:   84:	return 0;
+        -:   85:}
+        -:   86:module_param_call(cmd, demo_cmd_set, NULL, NULL, 0200);
+        -:   87:
+        -:   88:static ssize_t ctl_read(struct file *f, char __user *ubuf, size_t n, loff_t *off)
+        -:   89:{
+        -:   90:	char out[160];
+        -:   91:	int len;
+        -:   92:
+        -:   93:	mutex_lock(&demo_lock);
+        -:   94:	len = scnprintf(out, sizeof(out),
+        -:   95:			"len=%zu cap=%zu policy=%d enqueued=%lu dropped=%lu drained=%lu sum=%ld err=%d\n",
+        -:   96:			queue.len, queue.cap, queue.policy, queue.enqueued, queue.dropped,
+        -:   97:			queue.drained, last_sum, last_error);
+        -:   98:	mutex_unlock(&demo_lock);
+        -:   99:	return simple_read_from_buffer(ubuf, n, off, out, len);
+        -:  100:}
+        -:  101:
+        -:  102:static const struct file_operations ctl_fops = {
+        -:  103:	.owner = THIS_MODULE,
+        -:  104:	.open = simple_open,
+        -:  105:	.read = ctl_read,
+        -:  106:	.write = ctl_write,
+        -:  107:	.llseek = default_llseek,
+        -:  108:};
+        -:  109:
+function demo_init called 1 returned 100% blocks executed 78%
+        1:  110:static int __init demo_init(void)
+        -:  111:{
+        1:  112:	int err = KMODCOV_INIT();
+call    0 returned 1
+        -:  113:
+        1:  114:	if (err)
+branch  0 taken 1 (fallthrough)
+branch  1 taken 0
+        -:  115:		return err;
+        1:  116:	err = demo_queue_init(&queue, 8);
+call    0 returned 1
+        1:  117:	if (err) {
+branch  0 taken 0 (fallthrough)
+branch  1 taken 1
+    #####:  118:		KMODCOV_EXIT();
+call    0 never executed
+    #####:  119:		return err;
+        -:  120:	}
+        1:  121:	demo_dir = debugfs_create_dir("otto_kmod_demo", NULL);
+        -:  122:	debugfs_create_file("ctl", 0600, demo_dir, NULL, &ctl_fops);
+        1:  123:	pr_info("loaded, queue capacity %zu\n", queue.cap);
+call    0 returned 1
+        1:  124:	return 0;
+        -:  125:}
+        -:  126:
+function demo_exit called 0 returned 0% blocks executed 0%
+    #####:  127:static void __exit demo_exit(void)
+        -:  128:{
+        -:  129:	long sum;
+        -:  130:
+    #####:  131:	debugfs_remove_recursive(demo_dir);
+    #####:  132:	if (queue.len)
+branch  0 never executed
+branch  1 never executed
+    #####:  133:		pr_info("draining %zu item(s) left at exit\n", demo_drain(&queue, &sum));
+call    0 never executed
+call    1 never executed
+    #####:  134:	demo_queue_free(&queue);
+call    0 never executed
+    #####:  135:	pr_info("unloaded after %lu enqueue(s), %lu dropped\n", queue.enqueued, queue.dropped);
+call    0 never executed
+    #####:  136:	KMODCOV_EXIT();
+call    0 never executed
+    #####:  137:}
+        -:  138:
+        -:  139:module_init(demo_init);
+        -:  140:module_exit(demo_exit);
+        -:  141:MODULE_LICENSE("GPL");
+        -:  142:MODULE_DESCRIPTION("otto coverage demo: a bounded queue with three eviction policies");
+        -:  143:MODULE_AUTHOR("otto");

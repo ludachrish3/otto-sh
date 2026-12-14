@@ -1,0 +1,438 @@
+{
+  "kernels": {
+    "kg2616-64": {
+      "version": "2.6.16.62",
+      "source": {
+        "url": "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/snapshot/linux-2.6.16.62.tar.gz",
+        "sha256": "4f317112f6662b32018ac3ad2a8bfed7105322cfb5a6beeb920298d04c8d7487"
+      },
+      "arch": "x86_64",
+      "cc": "gcc-4.7",
+      "patches": [
+        "linux-2.6.16.62-gcc47.patch"
+      ],
+      "frags": [
+        "base.frag",
+        "net.frag",
+        "debug-2.6.16.frag"
+      ],
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "DETECT_SOFTLOCKUP",
+        "DEBUG_SLAB",
+        "DEBUG_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_SPINLOCK_SLEEP",
+        "DEBUG_VM"
+      ],
+      "check_notes": {
+        "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
+        "DEBUG_PAGEALLOC": "not offered by 2.6.16 on x86_64 (i386 only until 2.6.24)"
+      }
+    },
+    "kg2616-32": {
+      "version": "2.6.16.62",
+      "source": {
+        "url": "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/snapshot/linux-2.6.16.62.tar.gz",
+        "sha256": "4f317112f6662b32018ac3ad2a8bfed7105322cfb5a6beeb920298d04c8d7487"
+      },
+      "arch": "i386",
+      "cc": "gcc-4.7 -m32",
+      "patches": [
+        "linux-2.6.16.62-gcc47.patch",
+        "linux-2.6.16.62-i386-gcc47.patch"
+      ],
+      "frags": [
+        "base.frag",
+        "net.frag",
+        "debug-2.6.16.frag",
+        "i386.frag"
+      ],
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "DETECT_SOFTLOCKUP",
+        "DEBUG_SLAB",
+        "DEBUG_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_SPINLOCK_SLEEP",
+        "DEBUG_VM",
+        "M686",
+        "HIGHMEM4G",
+        "DEBUG_HIGHMEM"
+      ],
+      "check_notes": {
+        "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
+        "DEBUG_PAGEALLOC": "off. With it 3 of 3 smokes and 3 of 3 boots with a file serial console never printed login: (last line 'e1000: eth0: e1000_watchdog_task: NIC Link is Up 1000 Mbps Full Duplex'; logs boots/kg2616-32-smoke-r2-01..03.log, kg2616-32-plain-1..3.log). The guest was alive: a network telnet login worked, getty -L ttyS0 was running, and /proc/tty/driver/serial showed ttyS0 'tx:0 rx:0' (nothing userland wrote had left the UART; kernel console output, written by polling, still came through; boots/kg2616-32-probe-01.log, -02.log, -02.txt). With a telnet serial backend login: did appear. Cause not attributed. Without it (only that option changed) 10 of 10 boots and the smoke were clean"
+      }
+    },
+    "kg2625-64": {
+      "version": "2.6.25.20",
+      "source": {
+        "url": "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/snapshot/linux-2.6.25.20.tar.gz",
+        "sha256": "cb798a7c8800505424005a35bb69049a5efd0541f771ddbe31e844b7d2b1d70f"
+      },
+      "arch": "x86_64",
+      "cc": "gcc-4.7",
+      "patches": [
+        "linux-2.6.25.20-gcc47.patch"
+      ],
+      "frags": [
+        "base.frag",
+        "net.frag",
+        "debug-2.6.25.frag"
+      ],
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "DETECT_SOFTLOCKUP",
+        "DEBUG_SLAB",
+        "DEBUG_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_SPINLOCK_SLEEP",
+        "DEBUG_VM",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_RT_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_PAGEALLOC"
+      ],
+      "check_notes": {
+        "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
+        "DEBUG_PAGEALLOC": "on. kg2625-64 measured with and without it, 3 smokes each beside a loaded machine: login 2.0 s in all six, smoke wall time 43.1-45.1 s without and 43.3-44.4 s with. kg2625-32: 10 of 10 clean boots with it (boots/kg2625-32-pa.txt)"
+      }
+    },
+    "kg2625-32": {
+      "version": "2.6.25.20",
+      "source": {
+        "url": "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/snapshot/linux-2.6.25.20.tar.gz",
+        "sha256": "cb798a7c8800505424005a35bb69049a5efd0541f771ddbe31e844b7d2b1d70f"
+      },
+      "arch": "i386",
+      "cc": "gcc-4.7 -m32",
+      "patches": [
+        "linux-2.6.25.20-gcc47.patch"
+      ],
+      "frags": [
+        "base.frag",
+        "net.frag",
+        "debug-2.6.25.frag",
+        "i386.frag"
+      ],
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "DETECT_SOFTLOCKUP",
+        "DEBUG_SLAB",
+        "DEBUG_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_SPINLOCK_SLEEP",
+        "DEBUG_VM",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_RT_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_PAGEALLOC",
+        "M686",
+        "HIGHMEM4G",
+        "DEBUG_HIGHMEM"
+      ],
+      "check_notes": {
+        "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
+        "DEBUG_PAGEALLOC": "on. kg2625-64 measured with and without it, 3 smokes each beside a loaded machine: login 2.0 s in all six, smoke wall time 43.1-45.1 s without and 43.3-44.4 s with. kg2625-32: 10 of 10 clean boots with it (boots/kg2625-32-pa.txt)"
+      }
+    },
+    "kg2632-64": {
+      "version": "2.6.32.71",
+      "source": {
+        "url": "https://cdn.kernel.org/pub/linux/kernel/v2.6/longterm/v2.6.32/linux-2.6.32.71.tar.xz",
+        "sha256": "60a5ffe0206a0ea8997c29ccc595aa7dae55f6cb20c7d92aab88029ca4fef598"
+      },
+      "arch": "x86_64",
+      "cc": "gcc-4.7",
+      "patches": [],
+      "frags": [
+        "base.frag",
+        "net.frag",
+        "debug-2.6.32.frag",
+        "clock-2.6.32.frag"
+      ],
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "DETECT_SOFTLOCKUP",
+        "DEBUG_SLAB",
+        "DEBUG_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_SPINLOCK_SLEEP",
+        "DEBUG_VM",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_RT_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_WRITECOUNT",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DETECT_HUNG_TASK",
+        "DEBUG_KMEMLEAK",
+        "PM",
+        "ACPI",
+        "X86_PM_TIMER",
+        "HPET_TIMER"
+      ],
+      "check_notes": {
+        "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
+        "DEBUG_KMEMLEAK": "on by default although it slows boot: login on the serial console measured about 20 s with it (18-23 s over 20 boots) and 3 s with kmemleak=off on the kernel command line. kmemleak=off is the documented fallback if per-test time proves too high; it is not applied",
+        "ACPI": "on for a clock calibration reference (PM timer, HPET): without it 7 of 20 boots failed to calibrate the TSC against the PIT, cpu_khz stayed 0 and every one of those boots printed WARNING at apic.c:1261 (setup_local_APIC); with it 20 of 20 boots calibrated (against HPET when the PIT failed) and none warned. PM, ACPI, X86_PM_TIMER and HPET_TIMER are required symbols",
+        "DEBUG_PAGEALLOC": "off. With it every boot oopsed (1 smoke and 10 boots, logs boots/kg2632-64-final-01..10.log and kg2632-64-smoke-r2-01.log under the build output): 'BUG: unable to handle kernel paging request at 000000008131e030', 'IP: vprintk+0x37/0x4d0', 'Thread overran stack, or stack corrupted', 'Oops: 0002 [#1] PREEMPT SMP DEBUG_PAGEALLOC', then 'Kernel panic'. It is the boot path: 'Pid: 0, comm: swapper', and 'Modules linked in:' is empty in the log, so no module (kmodcov or other) was loaded. The trace passes through kmemleak create_object, kmem_cache_alloc/cache_alloc_refill and warn_slowpath, but the cause inside the kernel is not attributed: a debug option that breaks boot on this version under emulation. Without it (only that option changed) 10 of 10 boots and the smoke were clean"
+      }
+    }
+  },
+  "userland": {
+    "64": {
+      "busybox": "busybox-1.35.0-x86_64",
+      "dropbear": "2012.55"
+    },
+    "32": {
+      "busybox": "busybox-1.21.1-i686",
+      "dropbear": "2012.55"
+    }
+  },
+  "userland_sources": {
+    "busybox-1.35.0-x86_64": [
+      {
+        "url": "https://busybox.net/downloads/busybox-1.35.0.tar.bz2",
+        "sha256": "faeeb244c35a348a334f4a59e44626ee870fb07b6884d68c10ae8bc19f83a694"
+      },
+      {
+        "url": "https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/config",
+        "sha256": "bc04f0222c39f0edf35eeb034fae3dc35a6e38a048c259d4c977ba915b9d57a6",
+        "name": "busybox-1.35.0-x86_64.config"
+      }
+    ],
+    "busybox-1.21.1-i686": [
+      {
+        "url": "https://busybox.net/downloads/busybox-1.21.1.tar.bz2",
+        "sha256": "cd5be0912ec856110ae12c76c3ec9cd5cba1df45b5a9da2b095b8284d1481303"
+      }
+    ],
+    "dropbear-2012.55": [
+      {
+        "url": "https://matt.ucc.asn.au/dropbear/releases/dropbear-2012.55.tar.bz2",
+        "sha256": "04982af2a10b220fa940f9f72f276d612c9bb643cfbb5ee1416e5a0f00de9b0f"
+      }
+    ]
+  },
+  "images": {
+    "kernel": "otto-kmodcov-kernel:2.6.32",
+    "dropbear-64": "alpine@sha256:66952b313e51c3bd1987d7c4ddf5dba9bc0fb6e524eed2448fa660246b3e76ec",
+    "dropbear-32": "i386/alpine@sha256:5549962c7e629fe49e644fc91046b906bb494cea9c000d8a6621cb2b3456c77b",
+    "kernel_pins": "built by scripts/provision_kmodcov_kernels.sh, column 2.6.32: the Ubuntu 12.04 base pinned by digest and nine .deb files pinned by sha256 there; the image carries the hash of that recipe as its label otto.kmodcov.recipe, and each build records the image ID and label it ran in",
+    "kernel_column": "2.6.32"
+  },
+  "build_env": {
+    "SOURCE_DATE_EPOCH": "1796947200",
+    "KBUILD_BUILD_USER": "otto",
+    "KBUILD_BUILD_HOST": "otto",
+    "KBUILD_BUILD_TIMESTAMP": "Fri Dec 11 00:00:00 UTC 2026",
+    "KBUILD_BUILD_VERSION": "1"
+  },
+  "dropbear_apks": {
+    "64": [
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/binutils-2.27-r1.apk",
+        "sha256": "e2be13798d9376d5c8c6c7af8fcb6ace824f63905c45b9f6d6b97a40578db2d1",
+        "name": "alpine-v3.5-x86_64-binutils-2.27-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/binutils-libs-2.27-r1.apk",
+        "sha256": "9de1595f9d8786fb4ddccc0a7880a3c177958917b959ca2d327c8d75474a9f4f",
+        "name": "alpine-v3.5-x86_64-binutils-libs-2.27-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/build-base-0.4-r1.apk",
+        "sha256": "9bef59b7c05b974697e2290bf406026667600364dc8f09fe8a015af41e70a463",
+        "name": "alpine-v3.5-x86_64-build-base-0.4-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/fortify-headers-0.8-r0.apk",
+        "sha256": "87cd1cfa5330afab4b2cbe1e3992bf848ff527fe694df8ef92f03565518af705",
+        "name": "alpine-v3.5-x86_64-fortify-headers-0.8-r0.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/g++-6.2.1-r1.apk",
+        "sha256": "1ae0cd93caffad6a38e84344a85390ac870d72fa1644ff6a8881aa11e24ca255",
+        "name": "alpine-v3.5-x86_64-g++-6.2.1-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/gcc-6.2.1-r1.apk",
+        "sha256": "1508e4313176d32ec89b886e6d6d5ee557273352c0a78420e9d94e83af4f293a",
+        "name": "alpine-v3.5-x86_64-gcc-6.2.1-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/gmp-6.1.1-r0.apk",
+        "sha256": "3437889778af433b8320896a592c2ab0ca5d664152a5823b0f232c3a6a6140f4",
+        "name": "alpine-v3.5-x86_64-gmp-6.1.1-r0.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/isl-0.17.1-r0.apk",
+        "sha256": "0899ad85b6b95b076a7b5592e35319d53d17fb7d9bb3a7b300f3807fbdf96cdd",
+        "name": "alpine-v3.5-x86_64-isl-0.17.1-r0.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/libatomic-6.2.1-r1.apk",
+        "sha256": "1b5ad4b6a4b33838d8cccce0e9516c28ff2d751f6a6f26f98663035ecdb9ef55",
+        "name": "alpine-v3.5-x86_64-libatomic-6.2.1-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/libc-dev-0.7-r1.apk",
+        "sha256": "4283356fbd873075610642cb4ab72ddf77eab0cbe1cc626e0b5f8d05cc1cc06f",
+        "name": "alpine-v3.5-x86_64-libc-dev-0.7-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/libgcc-6.2.1-r1.apk",
+        "sha256": "2c5b7797976fdd19ceb745e7e0dee180f700500533641970e5e0b9c5eae10a9a",
+        "name": "alpine-v3.5-x86_64-libgcc-6.2.1-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/libgomp-6.2.1-r1.apk",
+        "sha256": "674042fc49bac923cff06e1161fba27420d57f735ff79c3ee47c27758507a09d",
+        "name": "alpine-v3.5-x86_64-libgomp-6.2.1-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/libstdc++-6.2.1-r1.apk",
+        "sha256": "948d75a39b0b56651616ed15efaf97bb85b73a526f5cfaff1966480780ed235f",
+        "name": "alpine-v3.5-x86_64-libstdc++-6.2.1-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/make-4.2.1-r0.apk",
+        "sha256": "aa33c591bd4f6fbf34c19a0d2d588cfd6349d64a0b8069784801b9b7ac762c53",
+        "name": "alpine-v3.5-x86_64-make-4.2.1-r0.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/mpc1-1.0.3-r0.apk",
+        "sha256": "222b5ba130d76571728f40879bd16f35fa7ccdfa59796f733323748a6452da2d",
+        "name": "alpine-v3.5-x86_64-mpc1-1.0.3-r0.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/mpfr3-3.1.5-r0.apk",
+        "sha256": "5c98732967c2aeb63eaa79cb7b6ea3dadc0892291b4b3cf6a4c4b8decb3a7da2",
+        "name": "alpine-v3.5-x86_64-mpfr3-3.1.5-r0.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/musl-dev-1.1.15-r8.apk",
+        "sha256": "e40dfa1dc7ab2510294081719ca73d3627e6427b2ad008916cec82e48aca3da3",
+        "name": "alpine-v3.5-x86_64-musl-dev-1.1.15-r8.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86_64/pkgconf-1.0.2-r0.apk",
+        "sha256": "efd0f649b1d62e0dcd285e1096b6c4b2419beacd21feb1b49595c4fde66a7c45",
+        "name": "alpine-v3.5-x86_64-pkgconf-1.0.2-r0.apk"
+      }
+    ],
+    "32": [
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/binutils-2.27-r1.apk",
+        "sha256": "110d86bd39770df8970f09288212ca1883c4ef40ea11b884eb85c96c6097f991",
+        "name": "alpine-v3.5-x86-binutils-2.27-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/binutils-libs-2.27-r1.apk",
+        "sha256": "d2cf30f9bf43e75f9534cb5447c5c5d50fcfe72d6579c0dd66728a4be8882aa8",
+        "name": "alpine-v3.5-x86-binutils-libs-2.27-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/build-base-0.4-r1.apk",
+        "sha256": "e477e56e28a1425e135dc7eaa337ba110ed7c730336cee1eb0423a3a998c7b15",
+        "name": "alpine-v3.5-x86-build-base-0.4-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/fortify-headers-0.8-r0.apk",
+        "sha256": "ea7182c158c4fbeb23d4e1c55894d3e78375e007ce1626fe1fa0dbd106f39853",
+        "name": "alpine-v3.5-x86-fortify-headers-0.8-r0.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/g++-6.2.1-r1.apk",
+        "sha256": "138c0bdd4dbce5774e3abd8eccf906dd237f35c88fa6cda513616bd3ec8e0c19",
+        "name": "alpine-v3.5-x86-g++-6.2.1-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/gcc-6.2.1-r1.apk",
+        "sha256": "2327ee4216d26ee32f0bb2f3a2f48871fbd63d719647604fb2a3081d904fd2ea",
+        "name": "alpine-v3.5-x86-gcc-6.2.1-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/gmp-6.1.1-r0.apk",
+        "sha256": "cd7067519d3f7b2efdea863383025539288074fe960ef5595f9878cbe99b059c",
+        "name": "alpine-v3.5-x86-gmp-6.1.1-r0.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/isl-0.17.1-r0.apk",
+        "sha256": "3bd6d6d0960ee249c3ecf011da56294f42a34a24a07e57d786caef4f45739560",
+        "name": "alpine-v3.5-x86-isl-0.17.1-r0.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/libatomic-6.2.1-r1.apk",
+        "sha256": "c175c54dffdf101a7f5ef2efa08b0a1eefcbc50ed69ea867c348839f57438a16",
+        "name": "alpine-v3.5-x86-libatomic-6.2.1-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/libc-dev-0.7-r1.apk",
+        "sha256": "6788110fe8b4592abb30ad6e735ace660e167bf8fcc64ce361273b3d7c867243",
+        "name": "alpine-v3.5-x86-libc-dev-0.7-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/libgcc-6.2.1-r1.apk",
+        "sha256": "4dbe272486f1948d8fecbbfb4035a88fe9e24d8f9ac97a9282748a2b89b516c4",
+        "name": "alpine-v3.5-x86-libgcc-6.2.1-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/libgomp-6.2.1-r1.apk",
+        "sha256": "4eed417d7c9520f6d563a35eaa4a2f4cf2b940b8dbad9e7344c1371836f81ae7",
+        "name": "alpine-v3.5-x86-libgomp-6.2.1-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/libstdc++-6.2.1-r1.apk",
+        "sha256": "44241a1576fe52d1d4adeabbdbf4afd965f70ff06d90a124037d7bcd29670179",
+        "name": "alpine-v3.5-x86-libstdc++-6.2.1-r1.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/make-4.2.1-r0.apk",
+        "sha256": "0c578590d74c2d455d1298a084a741efc56c0c23b2c4445381d6d1ac0cc91ecc",
+        "name": "alpine-v3.5-x86-make-4.2.1-r0.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/mpc1-1.0.3-r0.apk",
+        "sha256": "536a306d87bb8abee88c3fb0f1d84bc475768e12ad5ae1f7f6cbc318c211bca9",
+        "name": "alpine-v3.5-x86-mpc1-1.0.3-r0.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/mpfr3-3.1.5-r0.apk",
+        "sha256": "85a21a92468f2558ec2ce8fde3b410d72f084989e47e76ad6599762a59cbe00d",
+        "name": "alpine-v3.5-x86-mpfr3-3.1.5-r0.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/musl-1.1.15-r8.apk",
+        "sha256": "d2fa97c0632551a052dc3579fa5f5b94477849895ca6fcb9e0fe99990fca4c09",
+        "name": "alpine-v3.5-x86-musl-1.1.15-r8.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/musl-dev-1.1.15-r8.apk",
+        "sha256": "22c39d64bbb525da5d15bc839e008ea37c0c36d665050963a9ec445131db5ea0",
+        "name": "alpine-v3.5-x86-musl-dev-1.1.15-r8.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/musl-utils-1.1.15-r8.apk",
+        "sha256": "cf337fb392e2047c56972eabb3768ba0e6a03ba9c80a9c07a425d30bd2aa360e",
+        "name": "alpine-v3.5-x86-musl-utils-1.1.15-r8.apk"
+      },
+      {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.5/main/x86/pkgconf-1.0.2-r0.apk",
+        "sha256": "46c8b1b39fcdaa91016d839b48985f5791f865daf9f1b6ccf9d098af84dcb1e8",
+        "name": "alpine-v3.5-x86-pkgconf-1.0.2-r0.apk"
+      }
+    ]
+  }
+}

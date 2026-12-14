@@ -32,7 +32,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._fixtures.kmodcov_matrix import BED, BUILD, surface_for
+from tests._fixtures.kmodcov_matrix import BED, BUILD, GUEST, required_attribution, surface_for
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.conformance._observation import failure_summary, outcome_of, today
 from tests.e2e.cov._project5_build import TOOLCHAINS_KEY
@@ -43,6 +43,19 @@ DEFAULT_OBSERVATIONS_DIR = CHECKOUT_ROOT / "reports" / "kmodcov-observations"
 
 BED_PARAM = "built_with"
 BUILD_FIXTURE = "kernel_build"
+GUEST_FIXTURE = "kmodcov_guest"
+
+ATTRIBUTION_FINDINGS = (
+    CHECKOUT_ROOT
+    / "docs"
+    / "superpowers"
+    / "specs"
+    / "2026-12-10-kmodcov-kernels-2-6-16-spike"
+    / "FINDINGS-5-attribution.md"
+)
+"""The note whose first line clears the 2.6.16 guest cells; a record names it only then."""
+CLEARED = "2.6.16 cells: CLEARED"
+"""What that first line begins with while the note clears them (``CLEARED TO RUN, ...``)."""
 
 _PHASE_REPORTS = pytest.StashKey["dict[str, object]"]()
 _RUN = pytest.StashKey["dict[str, object]"]()
@@ -111,6 +124,8 @@ def profile_of_item(item) -> "tuple[str, str] | None":
         placed = str(params[BED_PARAM]), BED
     elif BUILD_FIXTURE in params:
         placed = str(params[BUILD_FIXTURE]), BUILD
+    elif GUEST_FIXTURE in params:
+        placed = str(params[GUEST_FIXTURE]), GUEST
     else:
         return None
     surface = surface_for(contract_of(item.nodeid))
@@ -124,8 +139,22 @@ def profile_of_item(item) -> "tuple[str, str] | None":
     return placed
 
 
+def attribution_cleared(findings: Path = ATTRIBUTION_FINDINGS) -> bool:
+    """Whether *findings*' first line clears the 2.6.16 cells; an absent note does not."""
+    if not findings.is_file():
+        return False
+    lines = findings.read_text(encoding="utf-8").splitlines()
+    return bool(lines) and lines[0].startswith(CLEARED)
+
+
 def observation_record(
-    *, item, profile: str, venue: str, outcome: str, summary: "str | None"
+    *,
+    item,
+    profile: str,
+    venue: str,
+    outcome: str,
+    summary: "str | None",
+    findings: Path = ATTRIBUTION_FINDINGS,
 ) -> dict:
     """The JSON-able document for one placed item's outcome.
 
@@ -136,6 +165,10 @@ def observation_record(
     to run at all outside a test session. Absent (``tc is None``) is a real
     outcome, not a bug -- see the null-provenance test -- and is carried
     through as ``None`` rather than guessed.
+
+    A column whose cells stand on an attribution note (the 2.6.16 guests) gets
+    ``"attribution"`` naming it, but only while *findings*' first line clears
+    those cells: the record then says which note it was measured under.
     """
     tc = (item.config.stash.get(TOOLCHAINS_KEY, None) or {}).get(profile)
     record = {
@@ -153,6 +186,9 @@ def observation_record(
     }
     if summary is not None:
         record["failure_summary"] = summary
+    note = required_attribution(profile)
+    if note is not None and attribution_cleared(findings):
+        record["attribution"] = note
     return record
 
 

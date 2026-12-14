@@ -602,6 +602,7 @@ Vagrant.configure("2") do |config|
                     vb.memory = 2560
                 end
                 provision_busybox_bed(node)
+                provision_kmodcov_guests(node)
             end
         end
     end
@@ -2260,6 +2261,135 @@ EOF
                     systemctl restart busybox-qemu-${entry}.service
                 fi
             done
+        SHELL
+    end
+
+    # The old-kernel kmodcov guests on test1 (docs/architecture/subsystems/
+    # kmodcov-guests.md): five QEMU guests, one per kernel the kmodcov suite
+    # proves, each on its own /30 through a TAP. Booted on demand by the suite
+    # through the kmodcov-guest@<id> template, never at boot, so nothing here is
+    # enabled or started. Images come from the pinned release only, through
+    # tests/_fixtures/kmodcov_guests.py, which reads and checks
+    # tests/_fixtures/kmodcov_guest_pins.json itself: no hash is restated here.
+    # Idempotent: the helper refetches only a file whose sha256 is not the pin,
+    # a copy is replaced only when it differs, and a TAP is added only if absent.
+    def provision_kmodcov_guests(vm)
+        vm.vm.provision "shell", name: "kmodcov-guests", keep_color: true, inline: <<-SHELL
+            set -e
+            export DEBIAN_FRONTEND=noninteractive
+            # test1 also runs the BusyBox bed's guests under QEMU: an install that
+            # upgraded the qemu packages let needrestart restart them. So qemu is
+            # installed only when a binary is missing, never upgraded, and
+            # needrestart restarts nothing.
+            export NEEDRESTART_SUSPEND=1
+            if ! command -v qemu-system-x86_64 >/dev/null 2>&1 \
+                || ! command -v qemu-system-i386 >/dev/null 2>&1; then
+                # Its own update, so `--provision-with kmodcov-guests` works alone.
+                apt-get update
+                apt-get -y install --no-upgrade qemu-system-x86
+            fi
+
+            D=/home/vagrant/kmodcov-guests
+            FETCH=/vagrant/tests/_fixtures/kmodcov_guests.py
+            install -d -o vagrant -g vagrant "$D"
+
+            # Adds the TAP only if absent and (re)states test1's address on it.
+            # A device of that name that is not a tap owned by vagrant is refused,
+            # never reused: qemu (as vagrant) could not open it anyway.
+            # The template's ExecStartPre runs it too, so a guest still starts
+            # after test1 reboots and its TAPs are gone.
+            cat > /usr/local/sbin/kmodcov-guest-tap <<'EOF'
+#!/bin/sh
+# kmodcov-guest-tap <tap> <test1 address>: the guest's TAP, owned by vagrant.
+set -e
+if ip link show "$1" >/dev/null 2>&1; then
+    # IFF_TAP is 0x0002 in tun_flags; owner is the uid the tap was made for.
+    flags=$(cat "/sys/class/net/$1/tun_flags" 2>/dev/null || echo 0)
+    owner=$(cat "/sys/class/net/$1/owner" 2>/dev/null || echo -1)
+    if [ $((flags & 2)) -eq 0 ] || [ "$owner" != "$(id -u vagrant)" ]; then
+        echo "kmodcov-guest-tap: $1 exists but is not a tap device owned by vagrant" >&2
+        exit 1
+    fi
+else
+    ip tuntap add dev "$1" mode tap user vagrant
+fi
+ip addr replace "$2/30" dev "$1"
+ip link set "$1" up
+EOF
+            chmod 0755 /usr/local/sbin/kmodcov-guest-tap
+
+            # id:arch:test1 address:guest address:tap:console port. The lab's
+            # copy is kmodcovGuests in tests/_fixtures/lab_data/tech1/lab.jsonnet;
+            # tests/unit/host/test_kmodcov_guest_lab_entries.py holds the two equal
+            # and each arch to scripts/kmodcov_guests/recipe.json.
+            for entry in "kg2616-64:x86_64:203.0.113.65:203.0.113.66:kgeth-1:2460" \
+                         "kg2616-32:i386:203.0.113.69:203.0.113.70:kgeth-2:2461" \
+                         "kg2625-64:x86_64:203.0.113.73:203.0.113.74:kgeth-3:2462" \
+                         "kg2625-32:i386:203.0.113.77:203.0.113.78:kgeth-4:2463" \
+                         "kg2632-64:x86_64:203.0.113.81:203.0.113.82:kgeth-5:2464"; do
+                IFS=: read -r id arch hip gip tap port <<< "$entry"
+                case "$id" in *-32) word=32 ;; *) word=64 ;; esac
+                install -d -o vagrant -g vagrant "$D/$id"
+                for pair in "$id.bzImage:bzImage" "initramfs-$word.cpio.gz:initramfs"; do
+                    asset=${pair%%:*}; dest="$D/$id/${pair#*:}"
+                    src=$(sudo -u vagrant python3 "$FETCH" asset "$asset")
+                    # A temp name in the same directory, then a rename: a guest never
+                    # boots a half-copied image.
+                    if ! cmp -s "$src" "$dest"; then
+                        install -m 0644 -o vagrant -g vagrant "$src" "$dest.part"
+                        mv -f "$dest.part" "$dest"
+                    fi
+                done
+
+                /usr/local/sbin/kmodcov-guest-tap "$tap" "$hip"
+                printf 'TAP=%s\\nHOP_IP=%s\\n' "$tap" "$hip" > "$D/$id/tap.env"
+
+                # The machine options are the ones the images were proven with
+                # (scripts/build_kmodcov_guest_images.py smoke): two sockets, not
+                # two cores in one, since 2.6.16 brings up one CPU of a two-core
+                # socket; ACPI left on, since kg2632-64 calibrates its clock
+                # through it. The console is a telnet listener on loopback (the
+                # console term speaks telnet) and every byte of it is also
+                # appended to the log file, each boot behind a marker line.
+                cat > "$D/$id/run.sh" <<EOF
+#!/bin/sh
+# Boot kmodcov guest $id on TAP $tap (telnet $gip:23, console 127.0.0.1:$port).
+echo "=== kmodcov-guest $id boot \\$(date -u +%Y-%m-%dT%H:%M:%SZ) ===" >> /var/log/kmodcov-guests/$id.serial
+exec qemu-system-${arch} \\\\
+    -m 256 \\\\
+    -smp 2,sockets=2,cores=1,threads=1 \\\\
+    -nographic \\\\
+    -no-reboot \\\\
+    -kernel $D/$id/bzImage \\\\
+    -initrd $D/$id/initramfs \\\\
+    -append "console=ttyS0 panic=1 otto.ip=${gip} otto.mask=255.255.255.252 otto.gw=${hip} otto.host=$id" \\\\
+    -netdev tap,id=n0,ifname=$tap,script=no,downscript=no \\\\
+    -device e1000,netdev=n0 \\\\
+    -chardev socket,id=con0,host=127.0.0.1,port=$port,server=on,wait=off,telnet=on,logfile=/var/log/kmodcov-guests/${id}.serial,logappend=on \\\\
+    -serial chardev:con0 \\\\
+    -monitor unix:/run/kmodcov-guests/$id.mon,server,nowait
+EOF
+                chown vagrant:vagrant "$D/$id/run.sh"
+                chmod 0755 "$D/$id/run.sh"
+            done
+
+            cat > /etc/systemd/system/kmodcov-guest@.service <<'EOF'
+[Unit]
+Description=kmodcov guest %i under QEMU on test1
+After=network.target
+
+[Service]
+Type=simple
+User=vagrant
+RuntimeDirectory=kmodcov-guests
+RuntimeDirectoryPreserve=yes
+LogsDirectory=kmodcov-guests
+EnvironmentFile=/home/vagrant/kmodcov-guests/%i/tap.env
+ExecStartPre=+/usr/local/sbin/kmodcov-guest-tap ${TAP} ${HOP_IP}
+ExecStart=/home/vagrant/kmodcov-guests/%i/run.sh
+Restart=no
+EOF
+            systemctl daemon-reload
         SHELL
     end
 

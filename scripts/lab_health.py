@@ -73,6 +73,7 @@ from otto.host.remote_host import make_host_id  # noqa: E402
 from otto.host.secret_wire import reveal  # noqa: E402
 from otto.utils import WaitTimeoutError, wait_for  # noqa: E402
 from scripts._lab_document import cell_hosts as _load_hosts  # noqa: E402 — the one host walk
+from tests._fixtures.kmodcov_guests import GUESTS as _ON_DEMAND_GUESTS  # noqa: E402
 
 DEFAULT_HOSTS = Path("tests/_fixtures/lab_data/tech1/lab.jsonnet")
 
@@ -654,6 +655,9 @@ def _check_embedded(host: dict, hops: dict[str, dict]) -> dict:
     # the term menu cannot tell them apart. `_own_row_dials_console` is that
     # rule, and `_has_console_row` reads it too, so the credential-less
     # console this row dials is never dialled a second time.
+    stopped = _on_demand_stopped(host, hops)
+    if stopped is not None:
+        return stopped
     if _own_row_dials_console(host):
         console = host["console_options"]
         hop_name = console["server"]
@@ -713,6 +717,45 @@ def _check_embedded(host: dict, hops: dict[str, dict]) -> dict:
     if out.startswith("NOOUT"):
         return {"ok": False, "status": "WEDGED", "info": "TCP open, no shell output"}
     return {"ok": False, "status": "DOWN", "info": out[:40] or "no console"}
+
+
+# The kmodcov guests behind test1 run only while a test needs one: each is the
+# instance ``kmodcov-guest@<element>`` of a template nothing enables
+# (see docs/architecture/subsystems/kmodcov-guests.md, section Lifetime). Stopped is their
+# normal state, so it is reported and never fails the check, nor the bed reap's
+# console reset; a started one is probed like any other guest. Any state but
+# `active` reads as stopped, `failed` (a guest that crashed) and a test1 never
+# provisioned (`inactive`) included: a state other than `inactive` is named in
+# the info column.
+_ON_DEMAND_UNIT = "kmodcov-guest@{}.service"
+_ON_DEMAND_STOPPED = "STOPPED"
+
+
+def _on_demand_stopped(host: dict, hops: dict[str, dict]) -> dict | None:
+    """Return the row of an on-demand guest whose unit is not active, else None.
+
+    None means "probe it normally": the host is not an on-demand guest, or its
+    unit is active. A hop that cannot be asked is a failed row, never a pass.
+    """
+    if host["element"] not in _ON_DEMAND_GUESTS:
+        return None
+    hop_name = host.get("hop", "")
+    hop = hops.get(hop_name)
+    if hop is None:
+        return {"ok": False, "status": "NO-HOP", "info": f"hop {hop_name!r} not in lab"}
+    user, password = _ssh_user_pass(hop["creds"])
+    unit = _ON_DEMAND_UNIT.format(host["element"])
+    rc, out, err = _run_ssh(hop["ip"], user, password, f"systemctl is-active {shlex.quote(unit)}")
+    state = out.strip()
+    if state == "active":
+        return None
+    # `systemctl is-active` exits 3 for a unit that is not running; an empty
+    # answer is ssh failing, not the unit's state.
+    if not state:
+        return {"ok": False, "status": "HOP-FAIL", "info": err or f"rc={rc}"}
+    # Within the 18-wide info column, so the row stays aligned.
+    info = "on demand" if state == "inactive" else f"on demand, {state}"[:17]
+    return {"ok": True, "status": _ON_DEMAND_STOPPED, "info": info}
 
 
 def _has_console_row(host: dict) -> bool:
@@ -780,6 +823,9 @@ def _check_console(host: dict, hops: dict[str, dict], *, logout: bool) -> dict:
     if _own_row_dials_console(host):
         msg = f"{host.get('element', '?')}: a credential-less console is probed by its own row"
         raise ValueError(msg)
+    stopped = _on_demand_stopped(host, hops)
+    if stopped is not None:
+        return stopped
     console = host["console_options"]
     server_name = console["server"]
     server = hops.get(server_name)

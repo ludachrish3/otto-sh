@@ -22,12 +22,14 @@ from tests._fixtures.kmodcov_matrix import (
     BED,
     BUILD,
     CONTROL_SURFACE,
+    GUEST,
     MATRIX_PATH,
     MEASURED_BROKEN,
     MEASURED_OK,
     PAGE_PATH,
     UNTESTED_STATUS,
     axes_mismatch,
+    required_attribution,
     validation_errors,
 )
 
@@ -59,6 +61,12 @@ def _grid(matrix: dict, venue: str) -> "list[str]":
     """One venue's grid: its contracts down the side, its compilers across the top."""
     rows = [s for s in matrix["surfaces"] if s["venue"] == venue]
     cols = [p for p in matrix["profiles"] if p["venue"] == venue]
+    if not rows:
+        return [
+            "No contract measures in this venue yet, so its columns hold no cells: "
+            + ", ".join(f"`{p['id']}`" for p in cols)
+            + "."
+        ]
     out = [
         "| contract | " + " | ".join(f"`{p['id']}`" for p in cols) + " |",
         "|---|" + "---|" * len(cols),
@@ -106,22 +114,60 @@ def _control_caveats(matrix: dict) -> "list[str]":
     return ["", *out] if out else []
 
 
+def _measured(matrix: dict, profile: dict) -> "list[dict]":
+    """Every cell of *profile*'s column a run has drawn."""
+    return [
+        c
+        for s in matrix["surfaces"]
+        if s["venue"] == profile["venue"]
+        for c in [matrix["cells"][s["id"]][profile["id"]]]
+        if c["status"] != UNTESTED_STATUS
+    ]
+
+
+NOT_MEASURED = "not measured yet"
+
+
+def _attribution(profile: dict) -> str:
+    note = required_attribution(profile["id"])
+    if note is None:
+        return "not needed"
+    if profile.get("attribution") == note:
+        return f"{note} present"
+    return f"{note} missing — no cell of this column is claimed"
+
+
+def _guests(matrix: dict) -> "list[str]":
+    """Say what each guest column is, whether it was measured, and its attribution note."""
+    out = [
+        (
+            "| column | guest | word | compiler | build route | measured | attribution note | "
+            "kernel checks | access |"
+        ),
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for p in matrix["profiles"]:
+        if p["venue"] != GUEST:
+            continue
+        measured = _measured(matrix, p)
+        state = f"measured, as of {max(c['as_of'] for c in measured)}" if measured else NOT_MEASURED
+        out.append(
+            f"| `{p['id']}` | {p['guest']} | {p['word']}-bit | {p['compiler']} | {p['route']} | "
+            f"{state} | {_attribution(p)} | {', '.join(p['checks'])} | {', '.join(p['access'])} |"
+        )
+    return out
+
+
 def _provenance(matrix: dict) -> "list[str]":
     """Say what each column's verdicts were measured with, read off the cells themselves."""
     out = [
-        "| column | venue | compiler version | kernel release | as of | control |",
-        "|---|---|---|---|---|---|",
+        "| column | venue | proof | compiler version | kernel release | as of | control |",
+        "|---|---|---|---|---|---|---|",
     ]
     for p in matrix["profiles"]:
-        measured = [
-            c
-            for s in matrix["surfaces"]
-            if s["venue"] == p["venue"]
-            for c in [matrix["cells"][s["id"]][p["id"]]]
-            if c["status"] != UNTESTED_STATUS
-        ]
+        measured = _measured(matrix, p)
         if not measured:
-            out.append(f"| `{p['id']}` | {p['venue']} | — | — | — | — |")
+            out.append(f"| `{p['id']}` | {p['venue']} | {NOT_MEASURED} | — | — | — | — |")
             continue
         versions = sorted({c["compiler_version"] for c in measured})
         releases = sorted({c["kernel_release"] for c in measured})
@@ -129,10 +175,12 @@ def _provenance(matrix: dict) -> "list[str]":
         if p["venue"] == BED:
             control = matrix["cells"][CONTROL_SURFACE.id][p["id"]]
             control_text = f"{SYMBOL[control['status']]} {control['status']}"
+        elif p["venue"] == GUEST:
+            control_text = "none — the module was loaded on the guest's booted kernel"
         else:
             control_text = "none — a build-only column proves what a build can prove"
         out.append(
-            f"| `{p['id']}` | {p['venue']} | {', '.join(versions)} | "
+            f"| `{p['id']}` | {p['venue']} | {p['proof']} | {', '.join(versions)} | "
             f"{', '.join(releases)} | {as_of} | {control_text} |"
         )
     return out
@@ -171,7 +219,12 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
         "vendored table's own claim, and compilers this VM cannot run are not measured here",
         "and have no column.",
         "",
-        "## Bed columns",
+        "## Loaded on a booted kernel",
+        "",
+        "Every cell in this section loaded the module on a running kernel: the bed's 6.8",
+        "kernel, or an old-kernel QEMU guest.",
+        "",
+        "### Bed columns",
         "",
         "Each column's library and demo were built with that compiler for the bed's running",
         "kernel, loaded on the bed, and driven through `otto test --cov`. The *control* row is",
@@ -181,11 +234,23 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
         *_grid(matrix, BED),
         *_control_caveats(matrix),
         "",
-        "## Build columns",
+        "### Guest columns",
         "",
-        "One column per kernel of the set: the library and the demo built against that",
-        "kernel's tree with its era's compiler, never loaded. A build column has no control,",
-        "and its cells prove what a build can prove.",
+        "One column per guest kernel and build route: gcc 4.7 through kbuild, clang 21",
+        "without it. A measured cell loaded the module on the guest and was driven by otto;",
+        "a column marked *not measured yet* below proves nothing so far. A 2.6.16 cell is",
+        "✅ only when its attribution note backs it; a pass without the note stays ○.",
+        "",
+        *_grid(matrix, GUEST),
+        "",
+        *_guests(matrix),
+        "",
+        "## Compiled only",
+        "",
+        "These cells only compiled the module; none of them loaded it. One column per kernel",
+        "of the set: the library and the demo built against that kernel's tree with its era's",
+        "compiler. The arm64 columns (3.13 to 6.17) are among them. A build column has no",
+        "control, and its cells prove what a build can prove.",
         "",
         *_grid(matrix, BUILD),
         "",

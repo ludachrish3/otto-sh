@@ -1908,3 +1908,131 @@ def test_a_restarted_guest_unit_does_not_change_the_health_checks_exit_status(
     monkeypatch.setattr(lab_health, "_read_guest_units", lambda hosts, hops: ([unit], []))
     assert lab_health.main(["--hosts", str(lab)]) == (0 if healthy else 1)
     assert "z.service  9 restart(s)" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# On-demand guests: the kmodcov guests behind test1 are stopped unless a test
+# started one. Stopped is reported as such and keeps vm-health green; a
+# started one is probed like any other guest.
+# ---------------------------------------------------------------------------
+
+_KMODCOV_GUEST_IPS = {
+    "203.0.113.66",
+    "203.0.113.70",
+    "203.0.113.74",
+    "203.0.113.78",
+    "203.0.113.82",
+}
+
+
+def _report_with_unit_state(monkeypatch, state: str, rc: int):
+    sent: list[str] = []
+
+    def fake_run_ssh(ip, user, password, cmd, timeout=25.0):
+        sent.append(cmd)
+        if cmd.startswith("systemctl is-active kmodcov-guest@"):
+            return rc, state, ""
+        return 0, "OK 140860", ""
+
+    monkeypatch.setattr(lab_health, "_run_ssh", fake_run_ssh)
+    monkeypatch.setattr(
+        lab_health, "_check_unix", lambda host: {"ok": True, "status": "up", "info": ""}
+    )
+    monkeypatch.setattr(
+        lab_health,
+        "_check_console",
+        lambda host, hops, *, logout: {"ok": True, "status": "AT-LOGIN", "info": ""},
+    )
+    hosts = _load_hosts(DEFAULT_HOSTS)
+    return _print_report(hosts, _hop_index(hosts)), sent
+
+
+def test_a_stopped_on_demand_guest_is_reported_stopped_and_keeps_the_check_green(
+    monkeypatch, capsys
+):
+    ok, sent = _report_with_unit_state(monkeypatch, "inactive", 3)
+    table = capsys.readouterr().out
+
+    assert ok is True, table
+    stopped = [line for line in table.splitlines() if line.split()[3:5] == ["STOPPED", "on"]]
+    assert sorted(line.split()[0] for line in stopped) == sorted(
+        ["kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64"]
+    ), table
+    probed = [cmd for cmd in sent if any(f" {ip} " in f"{cmd} " for ip in _KMODCOV_GUEST_IPS)]
+    assert probed == [], "a stopped guest was dialled"
+
+
+def test_a_started_on_demand_guest_is_probed_normally(monkeypatch, capsys):
+    ok, sent = _report_with_unit_state(monkeypatch, "active", 0)
+    table = capsys.readouterr().out
+
+    assert ok is True, table
+    assert " STOPPED " not in table
+    for ip in _KMODCOV_GUEST_IPS:
+        assert any(f" {ip} " in f"{cmd} " for cmd in sent), f"{ip} was not probed"
+
+
+def test_an_unanswered_unit_query_fails_the_row(monkeypatch, capsys):
+    ok, _ = _report_with_unit_state(monkeypatch, "", 255)
+    assert ok is False
+    assert "HOP-FAIL" in capsys.readouterr().out
+
+
+def _real_consoles_with_unit_state(monkeypatch, state: str, rc: int):
+    """Fake only the ssh: the units answer *state*; any console that is dialled is not there."""
+    sent: list[str] = []
+
+    def fake_run_ssh(ip, user, password, cmd, timeout=25.0):
+        sent.append(cmd)
+        if cmd.startswith("systemctl is-active kmodcov-guest@"):
+            return rc, state, ""
+        if _kmodcov_console_dials([cmd]):
+            return 0, "CONNFAIL [Errno 111] Connection refused", ""
+        if shlex.quote(lab_health._CONSOLE_STATE_PROBE) in cmd:
+            return 0, "AT-LOGIN", ""
+        return 0, "OK 140860", ""
+
+    monkeypatch.setattr(lab_health, "_run_ssh", fake_run_ssh)
+    monkeypatch.setattr(
+        lab_health, "_check_unix", lambda host: {"ok": True, "status": "up", "info": ""}
+    )
+    return sent
+
+
+def _kmodcov_console_dials(sent: "list[str]") -> "list[str]":
+    probe = shlex.quote(lab_health._CONSOLE_STATE_PROBE)
+    ports = [f" 127.0.0.1 {p} " for p in range(2460, 2465)]
+    return [c for c in sent if probe in c and any(p in c + " " for p in ports)]
+
+
+def test_vm_health_never_dials_the_console_of_a_stopped_on_demand_guest(monkeypatch, capsys):
+    sent = _real_consoles_with_unit_state(monkeypatch, "inactive", 3)
+    hosts = _load_hosts(DEFAULT_HOSTS)
+    ok = _print_report(hosts, _hop_index(hosts))
+    table = capsys.readouterr().out
+    kg_down = [line for line in table.splitlines() if line.startswith("kg") and "DOWN" in line]
+    assert kg_down == [], table
+    assert _kmodcov_console_dials(sent) == []
+    assert ok is True, table
+
+
+def test_the_reap_does_not_count_a_stopped_on_demand_guests_console(monkeypatch):
+    sent = _real_consoles_with_unit_state(monkeypatch, "inactive", 3)
+    results = dict(lab_health.reset_logged_in_consoles(DEFAULT_HOSTS))
+    for guest in ("kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64"):
+        assert results[guest]["ok"] is True, results[guest]
+        assert results[guest]["status"] == "STOPPED"
+        assert results[guest]["info"] == "on demand"
+    assert _kmodcov_console_dials(sent) == []
+
+
+def test_the_reap_resets_the_console_of_a_started_on_demand_guest(monkeypatch):
+    sent = _real_consoles_with_unit_state(monkeypatch, "active", 0)
+    results = dict(lab_health.reset_logged_in_consoles(DEFAULT_HOSTS))
+    assert results["kg2616-64"]["status"] == "DOWN"
+    assert len(_kmodcov_console_dials(sent)) == 5
+
+
+def test_the_stopped_status_fits_its_column():
+    """The STATUS column is 13 wide: a longer status runs into the info column."""
+    assert len(lab_health._ON_DEMAND_STOPPED) <= 12

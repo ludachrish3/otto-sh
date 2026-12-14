@@ -1,6 +1,7 @@
 """otto_kmodcov built for every kernel of the set: the library and the demo, build-only, per kernel.
 
-    OTTO_KMODCOV_KERNELS=x86_64-cross,2.6.32,3.13,4.4,5.4,5.15,6.17 \\
+    OTTO_KMODCOV_KERNELS=x86_64-cross,2.6.16-x86_64,2.6.16-i386,2.6.25-x86_64,\\
+2.6.25-i386,2.6.32,2.6.32-guest,3.13,4.4,5.4,5.15,6.17 \\
     OTTO_KMODCOV_KERNELS_DIR=/home/vagrant/build/kmodcov-kernels \\
         uv run pytest tests/e2e/cov/test_kmodcov_kernel_builds.py -n0 --no-cov
 
@@ -25,6 +26,13 @@ OTTO_KMODCOV_KERNELS means ``x86_64-cross`` alone, the one column that needs
 neither docker nor provisioning. Carries `kmodcov`: excluded from every
 default lane, selected by `make kmodcov`.
 
+The guest-tree columns (``2.6.16-x86_64``, ``2.6.16-i386``, ``2.6.25-x86_64``,
+``2.6.25-i386``, ``2.6.32-guest``) build against the published build tree of
+an old-kernel QEMU guest, fetched by pin and unpacked by the provisioning
+script, with gcc 4.7 in the 2.6.32 column's image; the i386 ones pass ``-m32``
+in CC. Those trees carry the kernel build's own Module.symvers, so modpost is
+strict there.
+
 The two source trees (``x86_64-cross``, ``2.6.32``) come from
 ``defconfig modules_prepare`` and have no Module.symvers, so modpost cannot
 resolve the core kernel's own exports there and those columns build with
@@ -46,9 +54,11 @@ from tests.e2e.cov._project5_build import (
     CTORS_SECTION,
     DEFAULT_KERNELS_DIR,
     DEMO_SRC,
+    GUEST_TREES,
     ISA_MACHINE,
     ISA_OBJCOPY,
     KMODCOV,
+    PROVISION,
     TOOLCHAINS_KEY,
     KernelColumn,
     Toolchain,
@@ -59,6 +69,7 @@ from tests.e2e.cov._project5_build import (
     elf_sections,
     init_array_symbols,
     kernel_column,
+    kernel_release,
     note_toolchain,
     rename_constructor_section,
     run_in_column,
@@ -154,6 +165,10 @@ def _image_present(column: KernelColumn) -> bool:
 
 
 def _demo_make(column: KernelColumn, demo: Path, lib_dir: Path) -> str:
+    if column.external_symbols == "copy":
+        # Before 2.6.26 there is no KBUILD_EXTRA_SYMBOLS: the documented route is the
+        # library's Module.symvers copied beside the consumer.
+        shutil.copy(lib_dir / "Module.symvers", demo / "Module.symvers")
     argv = ["make", "-C", str(demo), f"KDIR={column.tree}", f"KMODCOV={lib_dir}"]
     return _run(column, argv, cwd=demo, mounts=[demo.parent, tree_mount(column)])
 
@@ -185,7 +200,7 @@ def kernel_build(request, tmp_path_factory) -> KernelBuild:
     )
     assert problem is None, problem
     root = tmp_path_factory.mktemp(f"kmodcov_{column.id.replace('.', '_')}")
-    release = (column.tree / "include" / "config" / "kernel.release").read_text().strip()
+    release = kernel_release(column.tree)
     note_toolchain(
         request.config,
         Toolchain(
@@ -276,6 +291,9 @@ def test_the_demo_linked_against_the_library(kernel_build):
     headers column builds with modpost strict, where an undefined symbol
     would have failed the build already.
     """
+    if kernel_build.column.external_symbols == "none":
+        _assert_the_2_6_16_link_shape(kernel_build)
+        return
     assert _host(["modinfo", "-F", "depends", str(kernel_build.demo_ko)]).strip() == "otto_kmodcov"
     symvers = (kernel_build.lib_dir / "Module.symvers").read_text()
     for symbol in ("kmodcov_register", "kmodcov_unregister"):
@@ -290,6 +308,38 @@ def test_the_demo_linked_against_the_library(kernel_build):
         if m.group(1).startswith(_LIBRARY_SYMBOL_PREFIXES):
             bad.append(line)
     assert not bad, bad
+
+
+_UNDEFINED = re.compile(r'^\*\*\* Warning: "(\S+)" \[\S+\.ko\] undefined!$')
+_MODPOST_WARNING = re.compile(r"\*\*\* Warning|^WARNING:")
+
+
+def _assert_the_2_6_16_link_shape(kernel_build: KernelBuild) -> None:
+    """2.6.16's modpost reads the kernel's Module.symvers alone (``-i $(objtree)/Module.symvers``,
+    nothing for another external module), so no ``depends`` can be written: what the reference
+    documents instead. The demo built (the fixture would have raised otherwise); modpost's only
+    warnings are ``undefined!`` lines, each naming a symbol the library exports (its
+    ``__ksymtab_`` entries), at least one of them; and the demo depends on nothing."""
+    # 2.6.16's modpost writes no Module.symvers for an external module either, so the
+    # library's exports are read off its own export table: one __ksymtab_<name> each.
+    nm = ISA_OBJCOPY[kernel_build.column.isa].replace("objcopy", "nm")
+    exported = {
+        name.removeprefix("__ksymtab_")
+        for name in _host([nm, str(kernel_build.lib_ko)]).split()
+        if name.startswith("__ksymtab_")
+    }
+    assert not (kernel_build.lib_dir / "Module.symvers").exists()
+    undefined, other = set(), []
+    for line in kernel_build.demo_output.splitlines():
+        m = _UNDEFINED.match(line.strip())
+        if m:
+            undefined.add(m.group(1))
+        elif _MODPOST_WARNING.search(line):
+            other.append(line)
+    assert other == [], other
+    assert undefined, kernel_build.demo_output
+    assert undefined <= exported, sorted(undefined - exported)
+    assert _host(["modinfo", "-F", "depends", str(kernel_build.demo_ko)]).strip() == ""
 
 
 def test_the_gcc_layout_assertions_hold(kernel_build):
@@ -390,3 +440,34 @@ def test_a_ctors_convention_demo_is_bracketed_too(kernel_build):
     assert not [n for n in sections if n.startswith(".ctors")], sections
     assert_bracketed(init_array_symbols(ko), len(INSTRUMENTED_UNITS))
     _assert_fixture_untouched(kernel_build)
+
+
+def test_the_library_references_no_debugfs_symbol(kernel_build):
+    """The library's control files are sysfs: nothing it links against is debugfs."""
+    nm = ISA_OBJCOPY[kernel_build.column.isa].replace("objcopy", "nm")
+    undefined = _host([nm, "-u", str(kernel_build.lib_ko)]).split()
+    assert undefined, "nm -u listed nothing: not a module that links against the kernel"
+    assert [s for s in undefined if s.startswith("debugfs_")] == []
+
+
+GUEST_KERNELS = [k for k in KERNELS if k in GUEST_TREES]
+
+
+# Defined only when a guest-tree id is selected: an empty parametrization would
+# still collect one row, a skip, which this lane never reports.
+if GUEST_KERNELS:
+
+    @pytest.mark.parametrize("kernel_id", GUEST_KERNELS)
+    def test_the_gcov47_wrapper_runs(kernel_id, tmp_path):
+        """The gcov 4.7 wrapper the provisioning script writes for the guest-tree columns runs.
+
+        Collected only for the guest-tree ids in OTTO_KMODCOV_KERNELS: a run without
+        them has no such row at all, rather than one that passes on nothing.
+        """
+        wrapper = KERNELS_DIR / "gcov-4.7-wrapper"
+        assert wrapper.is_file(), f"[{kernel_id}] no {wrapper}; run `{PROVISION} {kernel_id}`"
+        run = subprocess.run(
+            [str(wrapper), "--version"], cwd=tmp_path, capture_output=True, text=True, check=False
+        )
+        assert run.returncode == 0, run.stderr
+        assert "4.7.3" in run.stdout, run.stdout

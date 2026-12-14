@@ -44,6 +44,7 @@ GCC13_LE_GCDA = b"adcg*33B" + b"\x28\x88\xf5\x39"
 GCC12_LE_GCDA = b"adcg*42B" + b"\x28\x88\xf5\x39"
 GCC9_LE_GCDA = b"adcg*59A" + b"\x28\x88\xf5\x39"
 CLANG_LE_GCDA = b"adcg*804" + b"\xa2\x1c\x9d\x13"
+GCC47_LE_GCDA = b"adcg*704" + b"\x00\x00\x00\x00"  # gcc 4.7: a digit lead
 GCC13_BE_GCDA = b"gcdaB33*" + b"\x28\x88\xf5\x39"
 
 # B11* files shaped the way gcc 11.1.0 writes them: notes with an absolute cwd
@@ -346,14 +347,14 @@ class TestDiscoverToolchainFromGcda:
         assert tc.gcov_bin == str(gcov_13)
 
     def test_an_undecodable_stamp_is_the_default_with_a_warning(self, tmp_path, caplog):
-        d = _gcda_dir(tmp_path, "test1", "app", b"adcg*704" + b"\x00" * 4)  # gcc 4.7
+        d = _gcda_dir(tmp_path, "test1", "app", b"adcg*904" + b"\x00" * 4)  # gcc 4.9
 
         with caplog.at_level(logging.WARNING):
             assert discover_toolchain_from_gcda(d, system_major=13) is None
 
         assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
             (
-                f"{d}: gcov stamp '407*' (from main.gcda) decodes to no GCC major; "
+                f"{d}: gcov stamp '409*' (from main.gcda) decodes to no GCC major; "
                 "using the default gcov"
             )
         ]
@@ -386,6 +387,38 @@ class TestDiscoverToolchainFromGcda:
             "toolchain.gcov",
         ):
             assert part in message, part
+
+    def test_407_stamp_maps_to_gcov_4_7(self, tmp_path, monkeypatch):
+        d = _gcda_dir(tmp_path, "test2", "otto_kmod_demo", GCC47_LE_GCDA)
+        gcov_47 = _fake_tool(tmp_path / "bin", "gcov-4.7")
+        _fake_tool(tmp_path / "bin", "gcov-4")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+        tc = discover_toolchain_from_gcda(d, system_major=13)
+
+        assert tc is not None
+        assert tc.gcov_bin == str(gcov_47)
+
+    def test_407_stamp_without_gcov_4_7_raises(self, tmp_path, monkeypatch):
+        d = _gcda_dir(tmp_path, "test2", "otto_kmod_demo", GCC47_LE_GCDA)
+        _fake_tool(tmp_path / "bin", "gcov")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+        with pytest.raises(CoverageToolMissingError) as info:
+            discover_toolchain_from_gcda(d, system_major=None)
+
+        message = str(info.value)
+        for part in (
+            "test2",
+            "otto_kmod_demo",
+            "'407*'",
+            "gcc 4.7",
+            "`gcov-4.7`",
+            "toolchain.gcov",
+        ):
+            assert part in message, part
+        # No current distribution packages gcc 4.7: the remedy is the host setting alone.
+        assert "apt install" not in message
 
     def test_a_missing_llvm_cov_is_a_named_failure(self, tmp_path, monkeypatch):
         d = _gcda_dir(tmp_path, "test1", "app", CLANG_LE_GCDA)
@@ -471,7 +504,7 @@ class TestGcovForStampSubject:
 
     def test_the_system_major_and_an_undecodable_stamp_mean_the_default(self, tmp_path):
         assert gcov_for_stamp("B33*", tmp_path / "a", system_major=13, subject=_UNIT) is None
-        assert gcov_for_stamp("407*", tmp_path / "a", system_major=13, subject=_UNIT) is None
+        assert gcov_for_stamp("409*", tmp_path / "a", system_major=13, subject=_UNIT) is None
 
 
 DATA = Path(__file__).parent / "data"

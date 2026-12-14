@@ -122,6 +122,9 @@ TRIGGER_FILES = frozenset(
 )
 TRIGGER_GLOBS = ("src/otto/_shim*.py", "src/otto/*/__init__.py", "tests/_fixtures/*", ".githooks/*")
 DOCS_EXCLUDED = ("docs/conf.py", "docs/_ext/*", "docs/examples/*")
+EXAMPLE_AREAS = {"docs/examples/kmodcov-clang-nokbuild/*": "kmodcov"}
+"""Example trees a package's own tests drive: a change runs that `UNIT_TREES` row, as a src
+leaf of the package would, and the docs lane, since a page includes the file."""
 EXAMPLE_GLOBS = (
     "docs/examples/quickstart-*",
     "docs/examples/captures.toml",
@@ -217,13 +220,26 @@ UNIT_TREES = {
         "tests/e2e/cov",
         "tests/integration/cov",
         "tests/unit/test_collate_kmodcov_matrix.py",
+        "tests/unit/test_kmodcov_cc_with_flags.py",
+        "tests/unit/test_kmodcov_cells.py",
+        "tests/unit/test_kmodcov_compat_overrides.py",
+        "tests/unit/test_kmodcov_cov_dir_param.py",
         "tests/unit/test_kmodcov_export.py",
+        "tests/unit/test_kmodcov_guest_kernel_log.py",
         "tests/unit/test_kmodcov_kernel_columns.py",
+        "tests/unit/test_kmodcov_lds.py",
+        "tests/unit/test_kmodcov_log_watch.py",
         "tests/unit/test_kmodcov_matrix.py",
+        "tests/unit/test_kmodcov_nokbuild_example.py",
+        "tests/unit/test_kmodcov_observation.py",
+        "tests/unit/test_kmodcov_plt32_rewrite.py",
         "tests/unit/test_provision_kmodcov_kernels.py",
+        "tests/unit/scripts/test_build_kmodcov_guest_images.py",
         # a module under another package's tree, not found by name: it tests the
         # kmod tool kind `kmodcov` builds (the standalone-name pin cannot see it)
         "tests/unit/host/test_kmod_tool_kind.py",
+        # the guests' lab entries and Vagrant provisioner, under the host tree
+        "tests/unit/host/test_kmodcov_guest_lab_entries.py",
     ],
     "vendoring": [
         "tests/unit/test_vendoring.py",
@@ -406,6 +422,7 @@ WORKFLOW_READERS = [
     "tests/unit/api_snapshot/test_api_gate_wiring.py",
     "tests/unit/host/test_busybox_artifacts.py",
     "tests/unit/host/test_cut_sweep_shards.py",
+    "tests/unit/host/test_kmodcov_guest_assets.py",
     "tests/unit/scripts/test_ci_apt_install.py",
     "tests/unit/scripts/test_ci_breaking_marks_checkout.py",
     "tests/unit/scripts/test_ci_failure_report.py",
@@ -434,6 +451,7 @@ the others to `make quick`."""
 WORKFLOW_ROWS = {
     ".github/workflows/actions-cache-prune.yml": WORKFLOW_READERS,
     ".github/workflows/dependabot-local-gate.yml": WORKFLOW_READERS,
+    ".github/workflows/kmodcov-guest-images.yml": WORKFLOW_READERS,
     ".github/workflows/nightly.yml": WORKFLOW_READERS,
     ".github/workflows/owner-approval.yml": WORKFLOW_READERS,
     ".github/workflows/owner-approval-trigger.yml": WORKFLOW_READERS,
@@ -861,7 +879,7 @@ def _is_test_module(path: str) -> bool:
     )
 
 
-def classify_path(path: str) -> "str | None":
+def classify_path(path: str) -> "str | None":  # noqa: PLR0911 — one return per path class
     """Return the class of one path by its location alone; None is "no row" (→ full)."""
     if _match(path, NONE_GLOBS):
         return NONE
@@ -872,6 +890,8 @@ def classify_path(path: str) -> "str | None":
     ):
         return ESCALATE
     if path.startswith("docs/"):
+        if _example_area(path) is not None:
+            return SRC_LEAF
         excluded = _match(path, DOCS_EXCLUDED) and not _match(path, EXAMPLE_GLOBS)
         return None if excluded else DOCS
     if "/" not in path and path.endswith(".md"):
@@ -1317,7 +1337,19 @@ def _surviving_root(
     return None
 
 
+def _example_area(path: str) -> "str | None":
+    return next((area for glob, area in EXAMPLE_AREAS.items() if _match(path, (glob,))), None)
+
+
+def _example_docs(path: str) -> "set[str]":
+    """Return the docs class for an example tree a page includes; nothing for a src path."""
+    return {DOCS} if _example_area(path) is not None else set()
+
+
 def _src_key(path: str) -> str:
+    area = _example_area(path)
+    if area is not None:
+        return area
     parts = path.split("/")  # src/otto/<pkg>/… or src/otto/<module>.py
     return parts[2] if len(parts) > _SRC_PATH_DEPTH else parts[2].removesuffix(".py")
 
@@ -1583,6 +1615,7 @@ def classify(
                 full_commit.append(f"{path}: none of its test trees survives at head")
             quick.update(alive)
             quick.update(r for r in GUARD_RIDERS if runnable(r))
+            classes.update(_example_docs(path))
         elif cls == ESCALATE and _is_src(path) and "/" in path[len("src/otto/") :]:
             packages.add(_src_key(path))
         classes.add(cls)

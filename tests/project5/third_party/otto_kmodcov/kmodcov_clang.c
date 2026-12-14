@@ -74,7 +74,6 @@
 
 #include <linux/kernel.h>
 #include <linux/list.h>
-#include <linux/ratelimit.h>
 #include <linux/slab.h>
 #include <linux/mm.h>
 #include "kmodcov_gcov.h"
@@ -102,12 +101,25 @@ struct gcov_fn_info {
 	u64 *counters;
 };
 
-void llvm_gcov_init(llvm_gcov_callback writeout, llvm_gcov_callback flush);
-void llvm_gcda_start_file(const char *orig_filename, u32 version, u32 checksum);
-void llvm_gcda_emit_function(u32 ident, u32 func_checksum, u32 cfg_checksum);
-void llvm_gcda_emit_arcs(u32 num_counters, u64 *counters);
-void llvm_gcda_summary_info(void);
-void llvm_gcda_end_file(void);
+/*
+ * The calls clang 21's gcov pass inserts into instrumented code pass every
+ * argument on the stack, whatever -mregparm the unit is built with (other
+ * clang versions were not checked). On an i386 kernel built with
+ * -mregparm=3 these hooks would otherwise read their arguments from
+ * registers, so each one is pinned to the stack convention.
+ */
+#ifdef __i386__
+#define KMODCOV_LLVM_ABI __attribute__((regparm(0)))
+#else
+#define KMODCOV_LLVM_ABI
+#endif
+
+KMODCOV_LLVM_ABI void llvm_gcov_init(llvm_gcov_callback writeout, llvm_gcov_callback flush);
+KMODCOV_LLVM_ABI void llvm_gcda_start_file(const char *orig_filename, u32 version, u32 checksum);
+KMODCOV_LLVM_ABI void llvm_gcda_emit_function(u32 ident, u32 func_checksum, u32 cfg_checksum);
+KMODCOV_LLVM_ABI void llvm_gcda_emit_arcs(u32 num_counters, u64 *counters);
+KMODCOV_LLVM_ABI void llvm_gcda_summary_info(void);
+KMODCOV_LLVM_ABI void llvm_gcda_end_file(void);
 
 static struct gcov_info *current_info;
 
@@ -125,7 +137,7 @@ KMODCOV_DEFINE_LOCK(llvm_gcov_writeout_lock);
 
 static LIST_HEAD(clang_gcov_list);
 
-void llvm_gcov_init(llvm_gcov_callback writeout, llvm_gcov_callback flush)
+KMODCOV_LLVM_ABI void llvm_gcov_init(llvm_gcov_callback writeout, llvm_gcov_callback flush)
 {
 	struct gcov_info *info = KMODCOV_ALLOC(sizeof(*info));
 
@@ -144,7 +156,7 @@ void llvm_gcov_init(llvm_gcov_callback writeout, llvm_gcov_callback flush)
 }
 EXPORT_SYMBOL(llvm_gcov_init);
 
-void llvm_gcda_start_file(const char *orig_filename, u32 version, u32 checksum)
+KMODCOV_LLVM_ABI void llvm_gcda_start_file(const char *orig_filename, u32 version, u32 checksum)
 {
 	current_info->filename = orig_filename;
 	current_info->version = version;
@@ -152,7 +164,7 @@ void llvm_gcda_start_file(const char *orig_filename, u32 version, u32 checksum)
 }
 EXPORT_SYMBOL(llvm_gcda_start_file);
 
-void llvm_gcda_emit_function(u32 ident, u32 func_checksum, u32 cfg_checksum)
+KMODCOV_LLVM_ABI void llvm_gcda_emit_function(u32 ident, u32 func_checksum, u32 cfg_checksum)
 {
 	struct gcov_fn_info *info = KMODCOV_ALLOC(sizeof(*info));
 
@@ -167,7 +179,7 @@ void llvm_gcda_emit_function(u32 ident, u32 func_checksum, u32 cfg_checksum)
 }
 EXPORT_SYMBOL(llvm_gcda_emit_function);
 
-void llvm_gcda_emit_arcs(u32 num_counters, u64 *counters)
+KMODCOV_LLVM_ABI void llvm_gcda_emit_arcs(u32 num_counters, u64 *counters)
 {
 	struct gcov_fn_info *info = list_last_entry(&current_info->functions,
 			struct gcov_fn_info, head);
@@ -177,12 +189,12 @@ void llvm_gcda_emit_arcs(u32 num_counters, u64 *counters)
 }
 EXPORT_SYMBOL(llvm_gcda_emit_arcs);
 
-void llvm_gcda_summary_info(void)
+KMODCOV_LLVM_ABI void llvm_gcda_summary_info(void)
 {
 }
 EXPORT_SYMBOL(llvm_gcda_summary_info);
 
-void llvm_gcda_end_file(void)
+KMODCOV_LLVM_ABI void llvm_gcda_end_file(void)
 {
 }
 EXPORT_SYMBOL(llvm_gcda_end_file);
@@ -218,38 +230,45 @@ KMODCOV_STATIC_ASSERT(sizeof(*((struct gcov_fn_info *)0)->counters) == 8,
 #define KMODCOV_CC_MINOR __GNUC_MINOR__
 #endif
 
-/* More functions than this in one unit is a misread count, not a unit. */
-#define KMODCOV_MAX_UNIT_FUNCTIONS 100000
-
 /*
- * The load-time check of a consumer's first unit, as the gcc backend's: the
- * filename LLVM passed and every function's counter array inside the
- * consumer module, and a function count in range. printk rather than
- * pr_err, so the refusal does not carry this file's "gcov: " prefix.
+ * The load-time check of a consumer's first unit. Unlike gcc's, the
+ * gcov_info and gcov_fn_info here are not the consumer's data: this backend
+ * builds them itself from the values LLVM's constructor passes to
+ * llvm_gcda_start_file() and llvm_gcda_emit_function(), so their layout
+ * cannot be wrong and is not what this checks. What it can catch is a
+ * constructor ABI this build misreads — the filename pointer and each
+ * function's counter array landing outside the consumer module, or a
+ * runaway function list. It cannot catch a wrong counter count or checksum
+ * that still points inside the module. A unit with no functions is
+ * accepted: clang emits a constructor for a unit with only data, so zero is
+ * a real count. pr_err under a bare pr_fmt for this one function (restored
+ * after it), so the refusal does not carry this file's "gcov: " prefix and
+ * goes through the same pr_err every other message here uses.
  */
-static int kmodcov_clang_plausible(const struct gcov_info *info, const struct module *mod)
+#undef pr_fmt
+#define pr_fmt(fmt) fmt
+static int kmodcov_clang_plausible(const struct gcov_info *info, struct module *mod)
 {
-	struct module *m = (struct module *)mod;
 	struct gcov_fn_info *fn;
 	unsigned long n = 0;
 
-	if (!KMODCOV_WITHIN_MODULE((unsigned long)info->filename, m))
+	if (!KMODCOV_WITHIN_MODULE((unsigned long)info->filename, mod))
 		goto refuse;
 	list_for_each_entry(fn, &info->functions, head) {
 		if (++n > KMODCOV_MAX_UNIT_FUNCTIONS)
 			goto refuse;
 		if (fn->num_counters &&
-		    !KMODCOV_WITHIN_MODULE((unsigned long)fn->counters, m))
+		    !KMODCOV_WITHIN_MODULE((unsigned long)fn->counters, mod))
 			goto refuse;
 	}
-	if (!n)
-		goto refuse;
 	return 0;
 refuse:
-	printk(KERN_ERR "otto_kmodcov: %s: the first unit's coverage data is not laid out as this library expects (built by %s %d.%d?); refusing it\n",
+	pr_err("otto_kmodcov: %s: the first unit's coverage data is not laid out as this library expects (built by %s %d.%d?); refusing it\n",
 	       mod->name, KMODCOV_CC_NAME, KMODCOV_CC_MAJOR, KMODCOV_CC_MINOR);
 	return -EINVAL;
 }
+#undef pr_fmt
+#define pr_fmt(fmt)	"gcov: " fmt
 
 int gcov_info_plausible(struct gcov_info *info, struct module *mod)
 {
@@ -309,18 +328,6 @@ void gcov_info_unlink(struct gcov_info *prev, struct gcov_info *info)
 {
 	/* Generic code unlinks while iterating. */
 	__list_del_entry(&info->head);
-}
-
-/**
- * gcov_info_within_module - check if a profiling data set belongs to a module
- * @info: profiling data set
- * @mod: module
- *
- * Returns true if profiling data belongs module, false otherwise.
- */
-bool gcov_info_within_module(struct gcov_info *info, struct module *mod)
-{
-	return KMODCOV_WITHIN_MODULE((unsigned long)info->filename, mod);
 }
 
 /* Symbolic links to be created for each profiling data file. */

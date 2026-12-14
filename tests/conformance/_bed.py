@@ -115,7 +115,10 @@ BED_LABS: list[str] = ["unix", "busybox", "embedded"]
 # `NETCAT_ONLY_ELEMENTS` below, not by crossing this lab.
 # `test_bed_labs_names_every_lab_the_bed_data_declares` holds every declared
 # lab to one list or the other, so a new lab still has to be placed by hand.
-LABS_NOT_CROSSED: frozenset[str] = frozenset({"chaos"})
+# `kmodcov` holds the old-kernel guests behind test1
+# (docs/architecture/subsystems/kmodcov-guests.md): booted on demand by the
+# kmodcov suite, never by default, so no conformance cell may reach them.
+LABS_NOT_CROSSED: frozenset[str] = frozenset({"chaos", "kmodcov"})
 
 # The bed's sudo facts, per (element, login), from the guests' provisioning
 # (Vagrantfile, `sudo_policy` in `provision_test_vm`): `test` is a password

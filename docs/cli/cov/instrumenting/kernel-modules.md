@@ -130,7 +130,9 @@ on an example.
   walk only the list of files this otto currently ships — so a re-export
   after an upgrade can leave such a file behind, for the project's own diff to
   catch.
-- **Kernel differences**: the library builds from 2.6.32 on; the 2.6.39 to
+- **Kernel differences**: the library builds from 2.6.16 on (below 2.6.32
+  otto's conformance suite loads it on 2.6.16.62 and 2.6.25.20, x86_64 and
+  i386, built by gcc 4.7 through kbuild and by clang 21 without it); the 2.6.39 to
   3.5 window builds from arms no kernel in the proof set has run, marked
   untested in the header, and a `kmodcov_local.h` beside the sources replaces
   one kernel-facing name at a time. `Kbuild` force-includes that file with
@@ -138,6 +140,10 @@ on an example.
   defaults, so a rebuild is all that is needed. See
   [Kernel versions](kmodcov-reference.md#kernel-versions) for the range, the names and the
   contract. `check` ignores the file and `export` never overwrites it.
+- **Your own makefiles, no kbuild**: the library and a consumer build with
+  plain compiler and linker commands too. What such a build must do, with a
+  worked clang example, is in
+  [Building without kbuild](kmodcov-reference.md#building-without-kbuild).
 - **What otto checks**: the built `.ko`'s `MODULE_VERSION`
   (`<otto version>+kmodcov<n>`, read directly off the file, no host tool)
   must carry this otto's interface number — checked at lab load when the

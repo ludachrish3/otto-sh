@@ -57,6 +57,7 @@ collect_marker_sets = _lane_invariants.collect_marker_sets
         ("docs/examples/getting-started/libs/gs_example/__init__.py", None),
         ("docs/examples/quickstart-shell/src/main.cpp", gs.DOCS),
         ("docs/examples/quickstart-shell/.otto/settings.toml", gs.DOCS),
+        ("docs/examples/kmodcov-clang-nokbuild/build.sh", gs.SRC_LEAF),
         ("web/src/App.tsx", gs.WEB),
         ("web/src/__tests__/topology.test.ts", gs.WEB),
         ("web/src/api/types.gen.ts", None),
@@ -1062,18 +1063,34 @@ _RIDERS = [
 
 
 def test_a_kmodcov_change_runs_its_direct_tests():
-    # the row's family-marked modules (collate, kernel columns, matrix, provision) hold
-    # nothing quick's legs select: `make quick-guards`, which a src-leaf commit runs, is theirs
+    # the row's family-marked modules (collate, cov dir param, kernel columns, matrix, provision)
+    # hold nothing quick's legs select: `make quick-guards`, which a src-leaf commit runs, is theirs
     assert _src_leaf_quick("src/otto/kmodcov/library.py") == sorted(
         [
             "tests/e2e/cov",
             "tests/integration/cov",
             "tests/unit/cov",
             "tests/unit/host/test_kmod_tool_kind.py",
+            "tests/unit/host/test_kmodcov_guest_lab_entries.py",
+            "tests/unit/scripts/test_build_kmodcov_guest_images.py",
+            "tests/unit/test_kmodcov_compat_overrides.py",
             "tests/unit/test_kmodcov_export.py",
+            "tests/unit/test_kmodcov_guest_kernel_log.py",
+            "tests/unit/test_kmodcov_nokbuild_example.py",
+            "tests/unit/test_kmodcov_plt32_rewrite.py",
             *_RIDERS,
         ]
     )
+
+
+def test_an_edit_to_the_kmodcov_example_runs_the_kmodcov_row_and_the_docs():
+    path = "docs/examples/kmodcov-clang-nokbuild/build.sh"
+    assert _src_leaf_quick(path) == _src_leaf_quick("src/otto/kmodcov/library.py")
+    scope = gs.classify(
+        [gs.Change(path, "M")], _at_head(path, "x = 1\n"), "base", "head", _head_paths()
+    )
+    assert gs.DOCS in scope.classes
+    assert "tests/unit/test_kmodcov_nokbuild_example.py" in scope.quick_paths
 
 
 def test_a_fleet_change_runs_its_direct_tests():
@@ -1201,6 +1218,7 @@ def test_the_reader_census_is_one_function_for_matrices_and_workflows():
 _WORKFLOW_QUICK = (
     'make quick PATHS="tests/unit/host/test_busybox_artifacts.py '
     "tests/unit/host/test_cut_sweep_shards.py "
+    "tests/unit/host/test_kmodcov_guest_assets.py "
     'tests/unit/test_declared_harness_bounds.py"'
 )
 

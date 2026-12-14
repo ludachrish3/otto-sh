@@ -139,7 +139,8 @@ format: another GCC major's gcov, or GNU gcov on clang's `408*` files, fails
    | `402*`, `408*`, `B11*` | `llvm-cov gcov` (`llvm-cov`, or the highest `llvm-cov-<N>`, on `PATH`) |
    | a GCC stamp of the system `gcov`'s major | that `gcov` |
    | any other GCC stamp | `gcov-<major>` from `PATH` — `apt install gcc-12` ships `gcov-12` |
-   | a stamp that decodes to no GCC major (GCC 4.x's `407*` form) | the system gcov, with one warning naming the directory and the word |
+   | `407*` (gcc 4.7) | `gcov-4.7` from `PATH`; without one, `otto cov report` fails and names the remedy. No current distribution packages gcc 4.7, so name a gcov 4.7 in the host record's `toolchain.gcov` (step 1) |
+   | any other stamp that decodes to no GCC major | the system gcov, with one warning naming the directory and the word |
 
    clang writes `408*` up to clang 20 and `B11*` from clang 21
    ({doc}`instrumenting/clang`). **gcc 11.1.0 writes `B11*` too**, and

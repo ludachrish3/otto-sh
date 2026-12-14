@@ -15,6 +15,7 @@
 #ifndef OTTO_KMODCOV_H
 #define OTTO_KMODCOV_H
 
+#include <linux/limits.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 
@@ -66,10 +67,18 @@ void kmodcov_unregister(struct module *mod);
 extern const kmodcov_ctor_fn __kmodcov_ctors_begin;
 extern const kmodcov_ctor_fn __kmodcov_ctors_end;
 
-/* File scope, once per consumer: the cov_dir parameter otto passes to insmod. */
+/* File scope, once per consumer: the cov_dir parameter otto passes to insmod.
+ * A fixed buffer the kernel copies into, not a charp: a charp value is
+ * allocated by the kernel at load and, on some kernels (2.6.32), never freed.
+ * KMODCOV_COV_DIR_MAX counts the terminator, so the longest cov_dir is
+ * PATH_MAX - 2 bytes; a longer value fails the load with the kernel's own
+ * parameter error. Unset, it is the empty string, which KMODCOV_INIT() refuses.
+ * One byte under PATH_MAX: a sysfs read appends "\n" in a one-page buffer.
+ */
+#define KMODCOV_COV_DIR_MAX (PATH_MAX - 1)
 #define KMODCOV_DECLARE()                                                        \
-	static char *cov_dir;                                                 \
-	module_param(cov_dir, charp, 0444);                                   \
+	static char cov_dir[KMODCOV_COV_DIR_MAX];                             \
+	module_param_string(cov_dir, cov_dir, sizeof(cov_dir), 0444);         \
 	MODULE_PARM_DESC(cov_dir, "absolute directory the module's coverage files are written under")
 
 /*

@@ -11,6 +11,7 @@ release on the dev VM, gcc and gcov on the dev VM. The modules are built by
 hosts' modules and /var/cov/otto_kmod_demo are shared bed state.
 """
 
+import shutil
 import subprocess
 
 import pytest
@@ -35,6 +36,7 @@ from tests.e2e.cov._kmod_assertions import (
 )
 from tests.e2e.cov._project5_build import (
     BUILD,
+    DEMO2_SRC,
     DEMO_SRC,
     _hits,
     _line_of,
@@ -200,3 +202,108 @@ class TestKmodLineAndBranchHits:
 
     def test_the_mid_suite_dump_does_not_double_count_against_the_exit_dump(self, coverage_run):
         assert_mid_suite_dump_does_not_double_count(coverage_run[1])
+
+
+_PARAM_HOST = "test1"
+_DEBUGFS = "/sys/kernel/debug"
+
+
+def _host(argv: list[str], *, xdir, timeout: int = 120):
+    argv = ["host", _PARAM_HOST, *argv]
+    return run_otto(argv, xdir=xdir, roots=PROJECT5, lab=_LAB, timeout=timeout)
+
+
+def _host_ok(argv: list[str], *, xdir, timeout: int = 120) -> str:
+    result = _host(argv, xdir=xdir, timeout=timeout)
+    assert result.returncode == 0, f"host {_PARAM_HOST} {argv}: {result.stdout}\n{result.stderr}"
+    return result.stdout
+
+
+@pytest.mark.integration
+@pytest.mark.xdist_group("coverage_e2e")
+def test_the_demo_is_driven_through_its_parameter(built_modules, tmp_path):
+    """A kernel without debugfs still drives the demo: ``parameters/cmd`` takes ctl's commands.
+
+    On test1, with debugfs unmounted for the test: one ``enqueue 1`` through
+    the parameter and a dump leave the enqueue line counted once.
+    """
+    xdir = tmp_path / "xdir"
+    xdir.mkdir()
+    sh = ["exec", "--sudo", "--"]
+    _host_ok(["uninstall"], xdir=xdir)
+    _host_ok(["uninstall-dev-tools"], xdir=xdir)
+    _host_ok(["remove-coverage-dirs"], xdir=xdir)
+    _host_ok([*sh, f"umount {_DEBUGFS}"], xdir=xdir)
+    try:
+        assert _host([*sh, f"test -e {_DEBUGFS}/otto_kmod_demo"], xdir=xdir).returncode != 0
+        _host_ok(["install"], xdir=xdir, timeout=300)
+        param = "/sys/module/otto_kmod_demo/parameters/cmd"
+        _host_ok([*sh, f"sh -c 'echo enqueue 1 > {param}'"], xdir=xdir)
+        _host_ok([*sh, "sh -c 'echo 1 > /sys/module/otto_kmod_demo/kmodcov/dump'"], xdir=xdir)
+        gcda = f"/var/cov/otto_kmod_demo{DEMO_SRC}/demo_policy.gcda"
+        work = tmp_path / "gcov"
+        work.mkdir()
+        _host_ok(["get", "--user", "root", gcda, str(work)], xdir=xdir)
+        shutil.copy(DEMO_SRC / "demo_policy.gcno", work / "demo_policy.gcno")
+        subprocess.run(
+            ["gcov", "-o", str(work), str(DEMO_SRC / "demo_policy.c")],
+            cwd=work,
+            check=True,
+            capture_output=True,
+        )
+        lineno = _line_of(DEMO_SRC / "demo_policy.c", "q->enqueued++;")
+        rows = (work / "demo_policy.c.gcov").read_text().splitlines()
+        counts = {int(p[1]): p[0].strip() for p in (row.split(":", 2) for row in rows)}
+        assert counts[lineno] == "1", (lineno, counts[lineno])
+    finally:
+        _host([*sh, f"mountpoint -q {_DEBUGFS} || mount -t debugfs none {_DEBUGFS}"], xdir=xdir)
+        _host(["uninstall"], xdir=xdir, timeout=300)
+        _host(["uninstall-dev-tools"], xdir=xdir)
+        _host(["remove-coverage-dirs"], xdir=xdir)
+
+
+@pytest.mark.integration
+@pytest.mark.xdist_group("coverage_e2e")
+def test_two_products_build(built_modules):
+    """kmod/build.sh builds both consumers, each depending on the library alone."""
+    for ko in (DEMO_SRC / f"{DEMO}.ko", DEMO2_SRC / "otto_kmod_demo2.ko"):
+        assert ko.is_file(), ko
+        depends = subprocess.run(
+            ["modinfo", "-F", "depends", str(ko)], check=True, capture_output=True, text=True
+        ).stdout.strip()
+        assert depends == "otto_kmodcov", (ko.name, depends)
+
+
+@pytest.mark.integration
+@pytest.mark.xdist_group("coverage_e2e")
+@pytest.mark.parametrize(
+    ("ko", "command"),
+    [
+        (DEMO_SRC / f"{DEMO}.ko", 'cmd="enqueue 1"'),
+        (DEMO_SRC / f"{DEMO}.ko", "cmd"),
+        (DEMO2_SRC / "otto_kmod_demo2.ko", 'cmd="tick 3"'),
+        (DEMO2_SRC / "otto_kmod_demo2.ko", "cmd"),
+    ],
+    ids=["demo-command", "demo-bare", "demo2-command", "demo2-bare"],
+)
+def test_a_cmd_on_the_insmod_line_is_refused_cleanly(built_modules, tmp_path, ko, command):
+    """A ``cmd`` on the insmod line runs before init: refused (-EBUSY; bare, -EINVAL), no oops."""
+    xdir = tmp_path / "xdir"
+    xdir.mkdir()
+    sh = ["exec", "--sudo", "--"]
+    _host_ok(["uninstall"], xdir=xdir)
+    _host_ok(["install-dev-tools"], xdir=xdir)
+    try:
+        _host_ok([*sh, "dmesg -C"], xdir=xdir)
+        params = f"cov_dir=/var/cov/{ko.stem} {command}"
+        loaded = _host(["load", str(ko), "--params", params], xdir=xdir)
+        assert loaded.returncode != 0, loaded.stdout
+        assert _host([*sh, f"grep -q '^{ko.stem} ' /proc/modules"], xdir=xdir).returncode != 0
+        log = _host_ok([*sh, "dmesg"], xdir=xdir)
+        assert "invalid for parameter `cmd'" in log, log
+        for marker in ("Oops", "BUG:", "general protection", "Call Trace"):
+            assert marker not in log, log
+    finally:
+        _host(["unload", ko.stem], xdir=xdir)
+        _host(["uninstall-dev-tools"], xdir=xdir)
+        _host(["remove-coverage-dirs"], xdir=xdir)

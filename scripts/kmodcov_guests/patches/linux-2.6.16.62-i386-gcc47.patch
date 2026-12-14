@@ -1,0 +1,11 @@
+--- a/arch/i386/kernel/Makefile	2026-12-11 14:50:47.471875186 -0600
++++ b/arch/i386/kernel/Makefile	2026-12-11 14:50:47.472875686 -0600
+@@ -51,7 +51,7 @@
+ 
+ # The DSO images are built using a special linker script.
+ quiet_cmd_syscall = SYSCALL $@
+-      cmd_syscall = $(CC) -m elf_i386 -nostdlib $(SYSCFLAGS_$(@F)) \
++      cmd_syscall = $(CC) -m32 -nostdlib $(SYSCFLAGS_$(@F)) \
+ 		          -Wl,-T,$(filter-out FORCE,$^) -o $@
+ 
+ export CPPFLAGS_vsyscall.lds += -P -C -U$(ARCH)

@@ -4,8 +4,8 @@
 
 The rules behind {doc}`kernel-modules`, the how-to for collecting a kernel
 module's coverage: what the `module` method's library does, how its counts add
-up across loads, and which kernels, ISAs and compilers it builds for; then the
-init and exit routines and what the report shows, which hold for either
+up across loads, which kernels, ISAs and compilers it builds for, and how to
+build it without kbuild; then the init and exit routines and what the report shows, which hold for either
 method. The example module is `qs_wordcount`, from the
 {doc}`kernel-module track <../../../setup/tracks/kmod>`.
 
@@ -39,6 +39,18 @@ one load add correctly instead of double-counting. Writing to `reset` zeroes
 both. A module registered twice without an unregister between is refused
 (`-EBUSY`), and a control file that cannot be created fails the
 registration, so an `insmod` that succeeds has both files.
+
+A dump that cannot write a `.gcda` file fails the write to `dump` with that
+error, and the kernel log names each file, as in
+`otto_kmod_demo: writing /ro/cov/<object path>.gcda failed: -30` for a
+`cov_dir` on a read-only file system (`-EROFS`; the shell reports
+`write error: Read-only file system`). The counts stay in the accumulator and
+the module keeps working: once the directory is writable, the next dump
+writes them all.
+
+`cov_dir` is an absolute path of at most 4094 bytes. A longer value fails
+the `insmod` with the kernel's own parameter error, `cov_dir: string doesn't
+fit in 4094 chars.` in the kernel log and `-ENOSPC` from `insmod`.
 
 ### Counts across loads
 
@@ -108,7 +120,7 @@ would, and pass them to kbuild unchanged:
 | `KDIR` | the kernel tree: a distro headers package or a prepared source tree, anywhere (default `/lib/modules/<release>/build`) |
 | `ARCH`, `CROSS_COMPILE` | the target architecture and the cross toolchain prefix, as kbuild takes them |
 | `LLVM=1` | build with clang, lld and the LLVM binutils |
-| `CC` | one specific compiler, such as `gcc-12` (passed on kbuild's command line, where it overrides the kernel's own choice) |
+| `CC` | one specific compiler, such as `gcc-12` (passed on kbuild's command line, where it overrides the kernel's own choice); a compiler with flags, such as `"gcc-4.7 -m32"`, is accepted and reaches kbuild as one value |
 | `KMAKEFLAGS` | extra `make` arguments, verbatim: the place for `CONFIG_*` overrides |
 
 A module for another architecture is built against a kernel tree prepared
@@ -154,9 +166,46 @@ never the module's own files, and they need no setting.
 
 ## Kernel versions
 
-The library builds against every kernel from 2.6.32 on, proven through 6.17,
+The library builds against every kernel from 2.6.16 on, proven through 6.17,
 each compiled with a gcc of its kernel's own era, 4.7 for 2.6.32 up to 15
-for 6.17. Every kernel-facing call goes through a `KMODCOV_` name whose
+for 6.17. From 2.6.16 to 2.6.32 it is loaded as well as built: otto's
+conformance suite for the library runs on emulated two-CPU guests of x86_64
+2.6.16.62, 2.6.25.20 and 2.6.32.71 and i386 2.6.16.62 and 2.6.25.20, once
+with the library and two consumers built by gcc 4.7 through kbuild and once
+with them built by clang 21 as in [Building without
+kbuild](#building-without-kbuild), and every test passes on all ten (the
+{ref}`compatibility matrix <kmodcov-matrix>` lists each). No other kernel
+from 2.6.16 to 2.6.31 has been loaded. Each boundary of the arms for
+those kernels was read from the tagged upstream header and is recorded
+beside its arm in `kmodcov_compat.h`. On 2.6.16 the module version magic names the compiler
+(`2.6.16.62 SMP preempt gcc-4.7`), so a module kbuild builds for that kernel
+needs the gcc major.minor the kernel was built with; a build without kbuild
+passes the kernel's string itself ([Building without kbuild](#building-without-kbuild)).
+
+kbuild before 2.6.24 reads only `EXTRA_CFLAGS` and `EXTRA_LDFLAGS`, not
+`ccflags-y` and `ldflags-y`; the library's `Kbuild` and `consumer.mk` detect
+such a kernel and append to those names instead, so a consumer's `Kbuild`
+stays the same on every kernel. On those kernels, put any compiler flags of
+your own in the consumer's `Kbuild` (`EXTRA_CFLAGS += ...`), never on the
+command line: `make EXTRA_CFLAGS=...` replaces the value `consumer.mk` adds to,
+and silently drops the library's include path and force-included header.
+
+`KBUILD_EXTRA_SYMBOLS` arrived in 2.6.26. Before it, copy the library's
+`Module.symvers` into the consumer's directory before building it. On 2.6.25
+modpost reads the module directory's `Module.symvers` and writes it back, and
+the consumer's `depends` names `otto_kmodcov` as on newer kernels. 2.6.16's
+modpost reads only the kernel's own `Module.symvers` (its `Makefile.modpost`
+passes `-i $(objtree)/Module.symvers` and nothing else for an external
+module) and writes none for an external module, so the library has no
+`Module.symvers` there and no copy can help. The consumer still builds; the
+only modpost warnings are one per library symbol it uses, as in
+`*** Warning: "kmodcov_register" [.../otto_kmod_demo.ko] undefined!`
+(and the same for `kmodcov_unregister`, `__gcov_init` and
+`__gcov_merge_add`), and its `depends` is empty, so load `otto_kmodcov`
+first yourself. Without `CONFIG_MODVERSIONS` the warnings are harmless:
+the symbols resolve when the module loads after `otto_kmodcov`.
+
+Every kernel-facing call goes through a `KMODCOV_` name whose
 default `kmodcov_compat.h` chooses by `LINUX_VERSION_CODE`, and a
 `kmodcov_local.h` beside the sources defines a name first to replace its
 default outright (see [Getting the library](kernel-modules.md#getting-the-library)). The
@@ -188,14 +237,25 @@ been checked yet.
 
 | name | what it does | arms by kernel version | proven by |
 |---|---|---|---|
-| `KMODCOV_MKDIR(path)` | create the last component of an absolute path whose parents exist; `-EEXIST` counts as success | below 2.6.39 `path_lookup` + `lookup_create`; 2.6.39–3.0 the same with `kern_path_parent` (untested); 3.1–3.5 `kern_path_create` with `done_path_create` written out (untested); 3.6–4.0 `kern_path_create` with `->d_inode`; 4.1–5.11 `d_inode()`; 5.12–6.2 `mnt_user_ns`; 6.3–6.14 `mnt_idmap`; 6.15+ `vfs_mkdir` returns the dentry | `2.6.32`, `3.13`, `4.4`, `5.15`, the beds' 6.8 live, and the 6.8 tree (`x86_64-cross`), `6.17`, the untested arms: none |
+| `KMODCOV_MKDIR(path)` | create the last component of an absolute path whose parents exist; `-EEXIST` counts as success | below 2.6.25 `nd.dentry` and `path_release` (loaded on 2.6.16.62); 2.6.25 `nd.path` without `mnt_want_write` (loaded on 2.6.25.20); 2.6.26–2.6.38 `path_lookup` + `lookup_create`; 2.6.39–3.0 the same with `kern_path_parent` (untested); 3.1–3.5 `kern_path_create` with `done_path_create` written out (untested); 3.6–4.0 `kern_path_create` with `->d_inode`; 4.1–5.11 `d_inode()`; 5.12–6.2 `mnt_user_ns`; 6.3–6.14 `mnt_idmap`; 6.15+ `vfs_mkdir` returns the dentry | `2.6.32`, `3.13`, `4.4`, `5.15`, the beds' 6.8 live, and the 6.8 tree (`x86_64-cross`), `6.17`, the untested arms: none; 2.6.16.62 and 2.6.25.20 guest loads (see below the table) |
 | `KMODCOV_FILE_WRITE(file, buf, len, ppos)` | write a kernel buffer at `*ppos`, advancing it | below 3.9 `vfs_write` under `set_fs`; 3.9–4.13 `kernel_write` with the offset by value; 4.14+ `kernel_write` by pointer | `2.6.32`, `3.13`, `5.4` |
 | `KMODCOV_FILE_READ(file, buf, len, ppos)` | read into a kernel buffer from `*ppos`, advancing it — the seed of [counts across loads](#counts-across-loads) | below 4.14 `kernel_read` with the offset by value; 4.14+ `kernel_read` by pointer | `2.6.32`, `3.13`, `4.4`, `5.4` |
 | `KMODCOV_BIG_ALLOC` / `KMODCOV_BIG_FREE` | the `.gcda` image buffer | below 4.12 `vmalloc`/`vfree`; 4.12+ `kvmalloc`/`kvfree` | `4.4`, `5.4` |
-| `KMODCOV_WITHIN_MODULE(addr, mod)` | whether an address is the module's | below 3.17 `within_module_core` or `within_module_init`; 3.17+ `within_module` | `3.13`, `4.4` |
+| `KMODCOV_WITHIN_MODULE(addr, mod)` | whether an address is the module's | below 2.6.29 the `module_core`/`core_size` and `module_init`/`init_size` ranges compared directly (loaded on 2.6.16.62 and 2.6.25.20); 2.6.29–3.16 `within_module_core` or `within_module_init`; 3.17+ `within_module` | `3.13`, `4.4`; 2.6.16.62 and 2.6.25.20 guest loads |
 | `list_first_entry_or_null`, `list_last_entry`, `list_next_entry`, `__list_del_entry` | the list helpers the clang backend uses | provided below 3.10, 3.13, 3.13 and 2.6.38 | `2.6.32`, `3.13` (the "build: the clang backend's unit compiles with the column's gcc" row) |
 | `pr_warn` | the kernel-log warnings of [counts across loads](#counts-across-loads) | `pr_warning` where the kernel has no `pr_warn` (below 2.6.37) | `2.6.32` |
-| `KMODCOV_ALLOC`, `KMODCOV_ALLOC_ARRAY`, `KMODCOV_STRDUP`, `KMODCOV_MEMDUP`, `KMODCOV_ASPRINTF`, `KMODCOV_FREE`, `KMODCOV_DEFINE_LOCK`, `KMODCOV_LOCK`, `KMODCOV_UNLOCK`, `KMODCOV_SYSFS_DIR`, `KMODCOV_SYSFS_DIR_PUT`, `KMODCOV_SYSFS_GROUP`, `KMODCOV_SYSFS_GROUP_REMOVE` | allocation, the lock, the sysfs control files | one default each, unchanged since 2.6.32 | every column |
+| `pr_fmt`, `pr_err`, `pr_warning`, `list_first_entry` | kernel-log and list names older kernels lack, each defined only where the kernel has none | provided below 2.6.28, 2.6.24, 2.6.24 and 2.6.22 | 2.6.16.62 guest loads (all four provided); 2.6.25.20 guest loads (`pr_fmt` only, the kernel has the rest) |
+| `KMODCOV_HAVE_BOOL`, `KMODCOV_HAVE_KMEMDUP`, `KMODCOV_HAVE_KASPRINTF`, `KMODCOV_HAVE_LIST_IS_LAST`, `KMODCOV_HAVE_KOBJ_ATTRIBUTE` | switches: `1` when the kernel has the facility, `0` to compile the library's own shim (`bool`, `kmemdup`, `kasprintf`, `list_is_last`, and `struct kobj_attribute` with its sysfs directory object) | `0` below 2.6.19, 2.6.19, 2.6.18, 2.6.18 and 2.6.25 | the shims: 2.6.16.62 guest loads; on 2.6.25.20 every switch is `1` |
+| `KMODCOV_ATTR_TYPE`, `KMODCOV_ATTR(name, mode, show, store)` | the control files' attribute type and its initializer | `struct kobj_attribute` and `__ATTR` (the shim's own `struct kobj_attribute` below 2.6.25) | every column |
+| `KMODCOV_INODE_UNLOCK(inode)` | release the parent directory's lock that `KMODCOV_MKDIR`'s default takes | `mutex_unlock` of `i_mutex` | `2.6.32`, `3.13` |
+| `KMODCOV_ALLOC`, `KMODCOV_ALLOC_ARRAY`, `KMODCOV_STRDUP`, `KMODCOV_MEMDUP`, `KMODCOV_ASPRINTF`, `KMODCOV_FREE`, `KMODCOV_DEFINE_LOCK`, `KMODCOV_LOCK`, `KMODCOV_UNLOCK`, `KMODCOV_SYSFS_DIR`, `KMODCOV_SYSFS_DIR_PUT`, `KMODCOV_SYSFS_GROUP`, `KMODCOV_SYSFS_GROUP_REMOVE` | allocation, the lock, the sysfs control files | one default each, unchanged since 2.6.32; below 2.6.19 `KMODCOV_MEMDUP`, below 2.6.18 `KMODCOV_ASPRINTF`, and below 2.6.25 `KMODCOV_SYSFS_DIR`/`KMODCOV_SYSFS_DIR_PUT` use the shims above (loaded on 2.6.16.62) | every column |
+
+A "2.6.16.62 and 2.6.25.20 guest load" is the conformance suite of
+[Kernel versions](#kernel-versions) on the x86_64 and i386 guests of those
+kernels: the library and two consumers built with gcc 4.7 through kbuild,
+or with clang 21.1.8 by the script of [Building without
+kbuild](#building-without-kbuild), loaded, and their counts checked exactly.
+The arm named for each kernel is the one that kernel compiled in.
 
 The contract an override must keep: `KMODCOV_ALLOC` and `KMODCOV_ALLOC_ARRAY`
 return zeroed memory; `KMODCOV_FREE` and `KMODCOV_BIG_FREE` accept `NULL`;
@@ -214,6 +274,188 @@ lies about its APIs, or to replace an untested arm that misbehaves:
 /* kmodcov_local.h */
 #define KMODCOV_MKDIR(path) my_mkdir(path)
 ```
+
+## Building without kbuild
+
+Some teams build kernel modules with their own makefiles: each `.o` compiled
+by one compiler command, the `.ko` linked by the linker, and no kbuild or
+modpost anywhere. The library and its consumers build that way too. This is
+the worked example, for clang 21 and an x86_64 or 32-bit x86 (i386) kernel
+older than 2.6.32. It builds the library and one consumer and checks the
+result:
+
+```{literalinclude} ../../../examples/kmodcov-clang-nokbuild/build.sh
+:language: bash
+:caption: docs/examples/kmodcov-clang-nokbuild/build.sh
+```
+
+Point `--lib` at the library's sources (`otto cov kmodcov export <dir>`
+writes them) and `--demo` at a directory holding the two sentinel files and
+your module's own `.c` files. Against a 2.6.16 tree built for SMP with
+preemption:
+
+```console
+$ ./build.sh --clang clang --ld ld.lld --kdir ~/linux-2.6.16.62 \
+    --lib ~/otto_kmodcov --demo ~/mymodule --name mymodule --out build \
+    --vermagic "2.6.16.62 SMP preempt gcc-4.7"
+built build/otto_kmodcov.ko and build/mymodule.ko
+```
+
+The `--vermagic` string must match the target kernel's own string exactly,
+every word of it: the release, then the kernel's options (`SMP`, `preempt`,
+and on 32-bit x86 the processor, such as `686`), then the compiler. A
+2.6.16.62 kernel built for SMP with preemption and gcc 4.7 has
+`2.6.16.62 SMP preempt gcc-4.7` on x86_64 and
+`2.6.16.62 SMP preempt 686 gcc-4.7` on i386. Copy it from any module that
+kernel's own build produced, on the target or in the build tree:
+
+```console
+$ modinfo -F vermagic /lib/modules/2.6.16.62/kernel/fs/ext2/ext2.ko
+2.6.16.62 SMP preempt gcc-4.7
+```
+
+When you have no module of that kernel to read, because neither the target nor
+its build tree holds one, compose the string from the kernel's release and
+build options as described above. For a 2.6.16.62 kernel built for SMP with
+preemption by gcc 4.7, that is `2.6.16.62 SMP preempt gcc-4.7` on x86_64 and
+`2.6.16.62 SMP preempt 686 gcc-4.7` on i386 (a `686` kernel):
+
+```console
+$ ./build.sh ... --vermagic "2.6.16.62 SMP preempt 686 gcc-4.7"
+```
+
+The script reads the target from the `--kdir` tree's generated
+configuration header: `CONFIG_X86_64` builds x86_64 modules, `CONFIG_X86_32`
+builds i386 ones (`--target=i386-linux-gnu -m32 -march=i686 -msoft-float
+-mstack-alignment=4 -ffreestanding`, linked with `-m elf_i386`), and a tree
+that sets neither is refused. For i386 it also takes from the tree what the
+kernel's own Makefile does: `-mregparm=3 -freg-struct-return` from 2.6.21
+on, `-mregparm=3` alone in 2.6.20, and before that `-mregparm=3` only when
+`CONFIG_REGPARM` is set (a branch no load has exercised yet). It puts the
+tree's `include/asm-i386/mach-default` (to 2.6.23) or
+`include/asm-x86/mach-default` (2.6.24 to 2.6.27) on the include path and
+refuses an i386 tree that has neither. It handles the default
+sub-architecture only: a kernel configured for one with its own headers
+(`voyager`, `visws`, `numaq`, `bigsmp`, `summit`, `generic`, `es7000`, `rdc321x`) is
+refused. Change `-march=i686` if your kernel is configured for another processor.
+If you build an i386 library by hand, keep the attribute `kmodcov_clang.c`
+puts on its `llvm_gcov_init` and `llvm_gcda_*` functions: clang 21's
+coverage code calls them with every argument on the stack, even in a kernel that
+passes arguments in registers.
+
+Each `.gcno` the example writes names its source by its absolute path, with
+symbolic links resolved (`/home/me/mymodule/main.c`), wherever you run the
+script from. That is the work of `-fdebug-compilation-dir=/` on the
+consumer's compile lines: without it, clang 21 records a source that lies
+under the directory it runs in relative to that directory (`mymodule/main.c`),
+and a coverage tool run from anywhere else does not find the file. Keep the
+option if you adapt the script.
+
+Apart from the choices above, the compile flags in the script are fixed,
+not read from the kernel tree: they are the flags of an x86 module on a 2.6
+kernel. For another kernel or architecture, replace them with the flags
+your kernel's own kbuild passes when it compiles a module (`make V=1` prints
+them), and change `--target` and the `-m` emulation of each link to match.
+
+Modules built by this script with clang 21.1.8 and ld.lld 21.1.8, its
+PLT32 rewrite included, loaded and counted exactly on emulated two-CPU
+guests: x86_64 2.6.16.62, 2.6.25.20 and 2.6.32.71, and i386 2.6.16.62 and
+2.6.25.20. On each of the five, otto's conformance suite for the library
+ran against the library and two consumers built by the script, and every
+test passed: exact counts after a dump, a reset, a second dump and an
+unload, counts summed across two loads, two consumers counted apart, a gcc
+4.7 consumer refused with `Unknown symbol`, an unwritable `cov_dir`
+reported, and `otto test --cov` loading the library on demand and reporting
+exact hits, with counters read by `llvm-cov` 21.1.8 named as the guest's
+`toolchain.gcov`. On the i386 guests the modules were built with
+`-mregparm=3 -freg-struct-return` (2.6.25.20) and without either (2.6.16.62, whose kernel is not
+configured with `CONFIG_REGPARM`). The module loader of those kernels is
+unmodified; the guests carry the build fixes needed to compile those
+kernels with gcc 4.7. No other kernel has been tried with this script
+([Kernel versions](#kernel-versions)). On those trees clang prints
+warnings such as `macro expansion producing 'defined' has undefined
+behavior`; they come from the kernel's own headers and are harmless.
+
+Whatever your own build looks like, it must do what the example does:
+
+- **Sources.** The library is `kmodcov.c` plus `kmodcov_clang.c` under
+  clang, or plus `kmodcov_gcc.c` and `kmodcov_gcc_abi.c` under gcc. Never both
+  families.
+- **Compile.** Use the kernel's own flags for a module: `-D__KERNEL__
+  -DMODULE`, the tree's include paths, and its generated configuration
+  header force-included. Define `KBUILD_MODNAME` and `KBUILD_BASENAME`. When
+  you have a `kmodcov_local.h`, force-include it first (`--local` in the
+  example).
+- **Coverage flags.** `-fprofile-arcs -ftest-coverage` go on the consumer's
+  own files only. Never on the library, the two sentinel files or a module
+  descriptor.
+- **Link.** The consumer's objects go through one `ld -r -T kmodcov.lds`,
+  with `kmodcov_begin.o` first and `kmodcov_end.o` last. A second `ld -r`
+  adds the module descriptor.
+- **Module descriptor.** Without modpost, you write the `.mod.c` file it
+  would have written: `__this_module` in the `.gnu.linkonce.this_module`
+  section, the `vermagic` string, and `depends=otto_kmodcov` for a consumer.
+  The library has no init or exit routine, so its descriptor must not name
+  `init_module` or `cleanup_module`: a descriptor that does leaves two
+  undefined symbols, and the library does not load.
+- **Version tag.** The library's `.modinfo` must keep
+  `version=<otto version>+kmodcov<n>`, which `kmodcov.c` declares. otto reads
+  it and refuses a library without it. The example checks that it is there.
+- **Symbols.** Without modpost, nothing checks undefined symbols when you
+  build. The example does: every undefined symbol of each `.ko` must be
+  exported by the kernel (its `Module.symvers`, or the `__ksymtab_` entries
+  of its `System.map`) or, for a consumer, by the library. A failure reads
+  `undefined symbol <name> in <module>.ko is exported by neither the kernel
+  nor otto_kmodcov`.
+- **Version magic.** A kernel whose version magic names its compiler (2.6.16
+  does: `2.6.16.62 SMP preempt gcc-4.7`) rejects a module whose string differs, and clang
+  reports itself as gcc 4.2, so the string cannot come from the headers.
+  Pass the kernel's exact string with `--vermagic`; for such a kernel the
+  example stops with `this kernel's version magic names its compiler; pass
+  --vermagic with the target kernel's exact string, as modinfo -F vermagic
+  prints it for one of that kernel's modules (for example "2.6.16.62 SMP
+  preempt gcc-4.7")` until you do. Otherwise it
+  uses the tree's own string.
+- **Relocations.** clang, and any GNU assembler from binutils 2.31 on, emits
+  `R_X86_64_PLT32` relocations for calls in an x86_64 module. x86_64 kernels
+  before 4.16 refuse them: `insmod` fails and the kernel log says
+  `module otto_kmodcov: Unknown rela relocation: 4`. The library ships
+  `plt32_to_pc32.py`, which rewrites each such relocation in a built `.ko`
+  to `R_X86_64_PC32` (type 2), in place, and prints how many it rewrote in
+  each file:
+
+  ```console
+  $ python3 ~/otto_kmodcov/plt32_to_pc32.py build/otto_kmodcov.ko build/mymodule.ko
+  ```
+
+  A module has no procedure linkage table, so both types address the same
+  place, and kernels from 4.16 compute them alike. Only the type of each
+  such relocation changes; every other byte of the file stays as built, and
+  a second run rewrites nothing. It needs Python 3.6 or newer and nothing
+  else. It is for x86_64 kernels before 4.16 and harmless on later ones.
+  Run it on each `.ko` after its last link and before you sign the module:
+  it changes the file, so a signature made earlier no longer verifies. The
+  example runs it on both modules when the `--kdir` tree's `Makefile` names
+  an x86_64 kernel older than 4.16, and always for an i386 tree, and prints
+  what it did; `--keep-plt32` skips
+  it. The kernels it has been loaded on are those listed above.
+
+  On 32-bit x86, clang 21 compiles a plain call as `R_386_PC32`, but the
+  calls its coverage instrumentation adds to the runtime (`llvm_gcda_*`)
+  come out as `R_386_PLT32` (type 4). The i386 module loaders of 2.6.16.62,
+  2.6.25.20 and 2.6.32.71 refuse it (`Unknown relocation: 4`); the 6.8
+  loader handles it exactly as `R_386_PC32`. Which version first accepts
+  it has not been established. The same script rewrites `R_386_PLT32` to
+  `R_386_PC32`, and the example always does so for an i386 tree; rewritten
+  i386 modules loaded on 2.6.16.62 and 2.6.25.20 kernels whose module loader
+  is unmodified.
+
+  A module built by kbuild (`consumer.mk`) with clang, or with a gcc whose
+  assembler is binutils 2.31 or newer, for such a kernel carries the same
+  relocations and meets the same refusal. kbuild does not run the rewrite
+  for you: run the same command on the `.ko` files `make` wrote. The
+  library's own `build.sh` copies the script beside its build, into
+  `<build-dir>/lib/`.
 
 (kmod-init-coverage)=
 ## The init and exit routines

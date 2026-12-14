@@ -14,7 +14,8 @@ gcov *format version stamp* its writer chose: GCC stamps its own release
   ``gcov-11`` by hand;
 * **every other stamp** names a GCC major, and gcov reads only its own
   major's record format, so a stamp from another major than the system
-  gcov's is read by that major's ``gcov-<major>`` from ``PATH``.
+  gcov's is read by that major's ``gcov-<major>`` from ``PATH``; gcc 4.7's
+  digit-led ``407*`` is read by ``gcov-4.7``.
 
 A cross toolchain cannot be *located* from a stamp (it names a compiler,
 never a target) and must be named by hand: in the host's ``toolchain`` for a
@@ -35,7 +36,13 @@ from pathlib import Path
 from ..host.toolchain import Toolchain
 from ..layout import product_label
 from .errors import CoverageToolMissingError
-from .gcovformat import LLVM_COV_STAMPS, gcov_stamp_major, is_llvm_stamp, read_gcov_version
+from .gcovformat import (
+    GCC_407_STAMP,
+    LLVM_COV_STAMPS,
+    gcov_stamp_major,
+    is_llvm_stamp,
+    read_gcov_version,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -145,16 +152,26 @@ def _build_subject(gcno_dir: Path) -> StampSubject:
 
 
 def _missing_tool(
-    subject: StampSubject, stamp: str, major: int | None, tool: str, package: str
+    subject: StampSubject, stamp: str, release: str | None, tool: str, package: str | None
 ) -> CoverageToolMissingError:
-    """Name the stamp and the reader it needs: a GCC *major*'s ``gcov-<major>``, or llvm-cov."""
-    if major is None:
+    """Name the stamp and the reader it needs: gcc *release*'s ``gcov-<release>``, or llvm-cov.
+
+    *release* is a GCC major (``"12"``) or, for gcc 4, major and minor
+    (``"4.7"``); ``None`` names an llvm-cov stamp. *package* is the one to
+    install for *tool*, or ``None`` when no current distribution ships one.
+    """
+    if release is None:
         needs = f"has gcov stamp {stamp!r}, read by `{tool}`,"
     else:
-        needs = f"was written by gcc {major} (gcov stamp {stamp!r}) and needs `{tool}` to read it,"
+        needs = (
+            f"was written by gcc {release} (gcov stamp {stamp!r}) and needs `{tool}` to read it,"
+        )
+    if package is None:
+        way_out = f"No current distribution packages it: {subject.remedy}."
+    else:
+        way_out = f"Install it (`apt install {package}`), or {subject.remedy}."
     return CoverageToolMissingError(
-        f"Coverage data for {subject.name} {needs} but no `{tool}` is on PATH. Install it "
-        f"(`apt install {package}`), or {subject.remedy}."
+        f"Coverage data for {subject.name} {needs} but no `{tool}` is on PATH. {way_out}"
     )
 
 
@@ -164,10 +181,11 @@ def gcov_for_stamp(
     """Return the reader a gcov *stamp* needs, or ``None`` for the default ``gcov``.
 
     One of llvm-cov's stamps (``402*``, ``408*``, ``B11*``) resolves
-    ``llvm-cov`` from ``PATH``; a GCC stamp whose major is *system_major*
-    (the system gcov's, or ``None`` when it could not be probed) returns
-    ``None``; any other GCC major resolves ``gcov-<major>`` from ``PATH``; a
-    stamp that decodes to no major returns ``None`` with one warning naming
+    ``llvm-cov`` from ``PATH``; gcc 4.7's ``407*`` resolves ``gcov-4.7``
+    from ``PATH``, whatever *system_major* is; a GCC stamp whose major is
+    *system_major* (the system gcov's, or ``None`` when it could not be
+    probed) returns ``None``; any other GCC major resolves ``gcov-<major>``
+    from ``PATH``; a stamp that decodes to no major returns ``None`` with one warning naming
     the subject's directory and *sample*, the file it came from. Every
     diagnostic names *subject*.
 
@@ -186,6 +204,8 @@ def gcov_for_stamp(
             llvm_cov,
         )
         return llvm_cov
+    if stamp == GCC_407_STAMP:
+        return _gcc_gcov(subject, stamp, "4.7")
     major = gcov_stamp_major(stamp)
     if major is None:
         logger.warning(
@@ -197,15 +217,22 @@ def gcov_for_stamp(
         return None
     if major == system_major:
         return None
-    tool = f"gcov-{major}"
+    return _gcc_gcov(subject, stamp, str(major))
+
+
+def _gcc_gcov(subject: StampSubject, stamp: str, release: str) -> Path:
+    """Resolve ``gcov-<release>`` from ``PATH`` for gcc *release*'s *stamp*."""
+    tool = f"gcov-{release}"
     found = shutil.which(tool)
     if found is None:
-        raise _missing_tool(subject, stamp, major, tool, f"gcc-{major}")
+        # gcc 4.7 left the distributions long ago; its gcov is named by hand.
+        package = None if release == "4.7" else f"gcc-{release}"
+        raise _missing_tool(subject, stamp, release, tool, package)
     logger.info(
-        "%s: gcov stamp %r is gcc %d's; reading counters with %s",
+        "%s: gcov stamp %r is gcc %s's; reading counters with %s",
         subject.log,
         stamp,
-        major,
+        release,
         found,
     )
     return Path(found)

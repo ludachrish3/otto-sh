@@ -2,6 +2,16 @@
 
 The real files under ``data/`` come from clang 18.1.3 (``408*``, and ``B11*``
 forced), clang 21.1.8 (``B11*`` by default) and gcc 15.2.0 (``B52*``).
+
+``data/gcc47`` holds gcc 4.7.3's (``407*``) notes and data for ``demo_main.c``
+of otto_kmodcov's demo module, and ``gcov-4.7 -b -c``'s text report of them:
+the first phase of boot 1 of the spike's ``g25`` run (the module built by
+kbuild with gcc 4.7 in ``otto-kmodcov-kernel:2.6.32`` and loaded on a booted
+2.6.25.20 x86_64 guest), the data's md5 checked in the guest and outside.
+``i386_demo_policy.gcno``/``.gcda`` are the same compiler's 32-bit files for
+``demo_policy.c``: the module built with ``gcc-4.7 -m32`` and loaded on a
+booted 2.6.16.62 i686 guest, first phase of the spike's 32-bit run 5, the
+data's md5 checked in the guest and outside.
 """
 
 import shutil
@@ -11,10 +21,13 @@ from pathlib import Path
 
 import pytest
 
+from otto.coverage.capture.gcov_text import parse_text
+from otto.coverage.merge.gcovfile import gcno_functions
 from otto.host.gcovformat import (
     GCC_8,
     GCC_9,
     GCC_12,
+    GCC_407,
     LLVM_402,
     LLVM_408,
     function_records,
@@ -44,6 +57,7 @@ class TestLayout:
         ("version", "layout"),
         [
             ("402*", LLVM_402),
+            ("407*", GCC_407),
             ("408*", LLVM_408),
             ("A80*", GCC_8),
             ("A95*", GCC_9),
@@ -56,7 +70,7 @@ class TestLayout:
     def test_the_version_alone_picks_the_layout(self, version, layout):
         assert layout_for(version) is layout
 
-    @pytest.mark.parametrize("version", ["407*", "A73*", "????", ""])
+    @pytest.mark.parametrize("version", ["406*", "409*", "A50*", "A73*", "????", ""])
     def test_an_unsupported_version_has_no_layout(self, version):
         assert layout_for(version) is None
 
@@ -187,3 +201,67 @@ def test_real_gcc_notes_and_data_walk(tmp_path):
         walked.append(set(records))
     assert len(walked[1]) == 2
     assert walked[1] <= walked[0]
+
+
+GCC47 = DATA / "gcc47"
+
+
+def test_gcc47_notes_parse_with_their_layout():
+    walked = []
+    for path in (GCC47 / "demo_main.gcno", GCC47 / "demo_main.gcda"):
+        raw = path.read_bytes()
+        header = parse_header(raw)
+        assert header is not None
+        assert header.version == "407*"
+        layout = layout_for(header.version)
+        assert layout is not None
+        records = function_records(raw, header, layout)
+        assert records is not None  # every record whole, no bytes trailing
+        walked.append(records)
+    notes, data = walked
+    assert set(data) <= set(notes)  # ident and both checksums agree
+    functions = gcno_functions(GCC47 / "demo_main.gcno")
+    assert functions is not None
+    named = {ident: f.name for (ident, *_), f in zip(notes, functions, strict=True)}
+    # the data holds the functions that ran; the rest are written empty and skipped
+    assert sorted(named[ident] for ident, *_ in data) == sorted(
+        ["demo_cmd_set", "demo_apply", "demo_init", "demo_exit"]
+    )
+
+
+def test_gcc47_shares_llvm_408s_record_shape():
+    assert GCC_407 is LLVM_408
+
+
+def test_gcov47_text_output_parses():
+    functions = gcno_functions(GCC47 / "demo_main.gcno")
+    assert functions is not None
+    report = (GCC47 / "demo_main.gcov47.txt").read_text()
+    records = parse_text([report], functions, "/d")
+    (record,) = (r for path, r in records.items() if path.endswith("/demo_main.c"))
+    assert record.lines[54] == 6  # demo_apply, called six times in the first phase
+    assert record.lines[123] == 1  # demo_init
+    assert record.lines[135] == 0  # demo_exit, not yet run
+
+
+def test_gcc47_i386_notes_and_data_walk_in_the_same_layout():
+    walked = []
+    for path in (GCC47 / "i386_demo_policy.gcno", GCC47 / "i386_demo_policy.gcda"):
+        raw = path.read_bytes()
+        header = parse_header(raw)
+        assert header is not None
+        assert (header.version, header.big_endian) == ("407*", False)
+        records = function_records(raw, header, GCC_407)
+        assert records is not None  # every record whole, no bytes trailing
+        walked.append(records)
+    notes, data = walked
+    assert data == notes  # every function of the unit ran
+    functions = gcno_functions(GCC47 / "i386_demo_policy.gcno")
+    assert functions is not None
+    assert [f.name for f in functions] == [
+        "demo_set_limit",
+        "demo_drain",
+        "demo_enqueue",
+        "demo_queue_free",
+        "demo_queue_init",
+    ]

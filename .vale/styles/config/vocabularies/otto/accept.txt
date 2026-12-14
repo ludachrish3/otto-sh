@@ -152,6 +152,7 @@ Lantronix
 (?i)libs
 (?i)lld
 MACs
+(?i)makefiles
 (?i)mbit
 (?i)metacharacter
 (?i)metavar
@@ -230,6 +231,7 @@ Registrability
 (?i)reimaged
 (?i)reindent
 (?i)reindentation
+(?i)relocations?
 (?i)remapper
 (?i)renderable
 REPLs
@@ -335,6 +337,7 @@ Unmirrored
 (?i)unsuffixed
 (?i)untag
 (?i)untimed
+(?i)unwritable
 (?i)userland
 (?i)userlands
 (?i)uuencode

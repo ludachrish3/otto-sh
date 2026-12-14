@@ -225,6 +225,29 @@ class TestResolveToolchains:
         with pytest.raises(CoverageToolMissingError, match=r"gcov-12.*apt install gcc-12"):
             self._resolve([d])
 
+    def test_a_configured_host_gcov_wins_over_the_stamp_on_the_kmod_path(
+        self, tmp_path, bin_dir, monkeypatch
+    ):
+        """A host whose ``toolchain.gcov`` names a wrapper reads gcc 4.7's data through it.
+
+        The data is the real ``407*`` file of ``data/gcc47``; no ``gcov-4.7`` is
+        on ``PATH`` (an empty ``bin_dir``) and the stamp is never consulted.
+        """
+
+        def never(*a, **k):
+            raise AssertionError("the stamp must not choose for a configured gcov")
+
+        monkeypatch.setattr("otto.host.toolchain_discovery.discover_toolchain_from_gcda", never)
+        d = tmp_path / "cov" / "test2" / "otto_kmod_demo"
+        d.mkdir(parents=True)
+        shutil.copy(Path(__file__).parent / "data" / "gcc47" / "demo_main.gcda", d)
+        wrapper = Toolchain(gcov=Path("/opt/wrap/gcov47"))
+
+        (tc,) = self._resolve([d], {"test2": wrapper})
+
+        assert tc is wrapper
+        assert tc.gcov_bin == "/opt/wrap/gcov47"
+
 
 class TestReadCovToolchains:
     """The cov metadata is where a deferred ``otto cov report`` gets its

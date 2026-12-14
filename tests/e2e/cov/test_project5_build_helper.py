@@ -18,6 +18,7 @@ import tomli
 from otto.host.product import gcov_prefix_strip
 from tests._fixtures.labdata import tech1_document
 from tests.e2e.cov import _project5_build as helper
+from tests.e2e.cov._kmod_assertions import DEMO2_TICK_LINE, DEMO_POLICY_SWITCH_LINE
 
 pytestmark = pytest.mark.hostless
 
@@ -602,3 +603,13 @@ def test_a_stop_around_startup_never_hangs(serve_build, tmp_path):
         assert code in (0, -signal.SIGTERM), (n, code)
         if code == 0:
             assert (cov / "product-main.gcda").is_file(), n
+
+
+def test_the_demo_line_constants_name_their_statements():
+    """DEMO2_TICK_LINE and DEMO_POLICY_SWITCH_LINE point at the lines the tests mean."""
+    tick = helper.DEMO2_SRC / "demo2_main.c"
+    assert helper._line_of(tick, "ticks++;") == DEMO2_TICK_LINE
+    body = tick.read_text().splitlines()
+    assert body[DEMO2_TICK_LINE - 3].startswith("static noinline void demo2_tick(void)")
+    switch = helper.DEMO_SRC / "demo_policy.c"
+    assert helper._line_of(switch, "switch (q->policy) {") == DEMO_POLICY_SWITCH_LINE
