@@ -32,6 +32,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Testing",
     "Topic :: System :: Systems Administration",
 ]
@@ -236,6 +237,13 @@ dev = [
     # The docs prose lint (`make docs-prose`, .vale.ini). The wheel fetches the
     # Vale binary on first run; the rules in .vale/ are tuned against Vale 3.
     "vale>=3.29,<4",
+    # Contributors only: the runtime markers above give Linux aarch64 no Jsonnet
+    # binding on Python 3.15 (docs/dependencies.md, "Known gaps"), but the test
+    # suite renders a Jsonnet lab at collection, so a 3.15 dev environment there
+    # builds the C++ binding from its source distribution (a C++ compiler is
+    # needed). The specifier is the runtime line's: check_docs_dependency_table
+    # refuses a group line that names a runtime dependency with another one.
+    "jsonnet>=0.22.0,<0.23; python_version >= '3.15' and sys_platform == 'linux' and platform_machine == 'aarch64'",
 ]
 # Architecture-gate tools, kept OUT of the dev group on purpose: tach ships a
 # `pytest11` entry-point plugin whose Rust extension installs a C-level Ctrl-C

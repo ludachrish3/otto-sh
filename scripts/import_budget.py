@@ -351,7 +351,7 @@ class Surface:
     """The most this surface's ``file_ops`` may be, as a multiple of :data:`RATIO_FLOOR`'s.
 
     ``None`` sets no target. Each value is derived from the LARGEST ratio
-    measured across the supported CPython minors (3.10 to 3.14) when it was
+    measured across the CPython minors supported when it was
     set, rounded UP to one decimal, plus 10%, kept to two decimals: a largest
     measured 4.003 becomes 4.1, then 4.51. One target serves every interpreter
     because both sides of the ratio are measured in the same run
@@ -953,8 +953,9 @@ SURFACES: list[Surface] = [
     # table is a hint and never narrows a run (#592). Seeded with root help
     # instead, it would measure the first run in a fresh home, which also
     # seeds the table. 11.66: the whole-tree session's ratio on 3.10 (11.10x,
-    # the highest minor; 9.98x on 3.14) plus 5%, as 9.46 was for the session
-    # the table used to narrow to one file. The cost of a verdict pytest
+    # the highest of the minors measured then, 3.10 to 3.14; 9.98x on 3.14)
+    # plus 5%, as 9.46 was for the session the table used to narrow to one
+    # file. The cost of a verdict pytest
     # would agree with (#592).
     _verb_surface(
         "test_project",

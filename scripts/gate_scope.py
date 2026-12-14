@@ -419,8 +419,8 @@ WORKFLOW_READERS = [
     "tests/unit/test_ci_web_gate.py",
     "tests/unit/test_declared_harness_bounds.py",
     "tests/unit/test_dependency_floor_lanes.py",
-    "tests/unit/test_jsonnet_markers.py",
     "tests/unit/test_packaging_offline_cells.py",
+    "tests/unit/test_python_matrix_tiering.py",
     "tests/unit/test_support_matrix.py",
     "tests/unit/test_tach_layers.py",
     "tests/unit/test_tier_marker_invariants.py",
@@ -445,7 +445,26 @@ WORKFLOW_ROWS = {
 over the non-family readers, `make quick-guards` for the family ones), and the tip adds
 nothing of its own. `ci.yml` is not here: it decides what pull-request CI
 runs, so it stays a trigger and build file, and escalates."""
-READER_ROWS = {**MEASURED_ROWS, **WORKFLOW_ROWS}
+CONFIG_ROWS = {
+    ".github/required_contexts.json": [
+        "tests/unit/scripts/test_local_gate_status.py",
+        "tests/unit/scripts/test_owner_approval.py",
+        "tests/unit/scripts/test_release_record.py",
+        "tests/unit/scripts/test_release_stages.py",
+        "tests/unit/test_changed_repeat_lanes.py",
+        "tests/unit/test_ci_gate_admission.py",
+        "tests/unit/test_landing_ruleset.py",
+        "tests/unit/test_make_release_lanes.py",
+    ],
+    ".python-versions": [
+        "tests/unit/test_python_matrix_tiering.py",
+        "tests/unit/test_workflow_interpreter_selection.py",
+    ],
+}
+"""Data files no gate runs and tests pin: the required pull-request contexts, and uv's
+interpreter list (whose lines are noxfile.py's PYTHON_VERSIONS). A commit of one is a
+tests-leaf change over its readers (:func:`config_readers`), never a full gate."""
+READER_ROWS = {**MEASURED_ROWS, **WORKFLOW_ROWS, **CONFIG_ROWS}
 """Every path that is no test module but is read by tests: a change runs its surviving readers."""
 
 _BUMP_CONFIG_VERSION = re.compile(r'^current_version = "([^"\n]+)"$', re.MULTILINE)
@@ -570,6 +589,13 @@ def _imports_a_gate_pin(source: str) -> bool:
     return tree is not None and any(n in _GATE_PIN_MODULES for n in _imported_names(tree))
 
 
+def _naming(sources: "dict[str, str]", names: "list[str]") -> "Iterator[tuple[str, str]]":
+    """Yield each test module among *sources*, with its text, that names any of *names*."""
+    for path, text in sources.items():
+        if _is_test_module(path) and any(name in text for name in names):
+            yield path, text
+
+
 def readers_of(sources: "dict[str, str]", names: "list[str]") -> "list[str]":
     """Return the test modules among *sources* whose text names any of *names*.
 
@@ -577,13 +603,21 @@ def readers_of(sources: "dict[str, str]", names: "list[str]") -> "list[str]":
     it; the pins import the oracle or the runner, the readers do not. An unparsable module
     that names one counts as a reader (judged conservatively, as `_parse` callers do).
     """
-    return sorted(
-        path
-        for path, text in sources.items()
-        if _is_test_module(path)
-        and any(name in text for name in names)
-        and not _imports_a_gate_pin(text)
-    )
+    return sorted(path for path, text in _naming(sources, names) if not _imports_a_gate_pin(text))
+
+
+ORACLE_TEST = "tests/unit/scripts/test_gate_scope.py"
+"""This oracle's own test module: it names every row's path to pin the row, and reads none."""
+
+
+def config_readers(sources: "dict[str, str]", names: "list[str]") -> "list[str]":
+    """Return the test modules among *sources* that name a :data:`CONFIG_ROWS` file.
+
+    Unlike :func:`readers_of`, importing the oracle or the runner does not make a module a
+    pin here: the gate's own status and release tests read the required contexts the gate
+    posts. Only :data:`ORACLE_TEST`, which names every row, is left out.
+    """
+    return sorted(path for path, _text in _naming(sources, names) if path != ORACLE_TEST)
 
 
 def matrix_readers(sources: "dict[str, str]") -> "list[str]":
@@ -705,7 +739,7 @@ because the tip stamps `check-python` and runs no TypeScript lane (CI's `check-t
 TEST_SUITE_LANES = ["make coverage-bed"]
 """The full commit column's lanes that run test suites; every static lane precedes them.
 
-The hostless half (`tests_hostless-3.10` … `3.14`) is not here: it is the pull request's
+The hostless half (`tests_hostless-3.10` … `3.15`) is not here: it is the pull request's
 CI, which runs before the landing (#795). The local gate owns what CI cannot run: the bed
 half of the coverage selection and the diff's bed lanes."""
 FULL_GATE = STATIC_LANES + TEST_SUITE_LANES
@@ -845,7 +879,7 @@ def classify_path(path: str) -> "str | None":
     if path.startswith("web/src/"):
         return None if _match(path, WEB_EXCLUDED) else WEB
     if path in READER_ROWS:  # read by tests, run by none
-        return TESTS_LEAF if path in MEASURED_ROWS else WORKFLOW
+        return WORKFLOW if path in WORKFLOW_ROWS else TESTS_LEAF
     if path.startswith("tests/"):
         return TESTS_LEAF if _is_test_module(path) else None
     if path.startswith("src/otto/"):

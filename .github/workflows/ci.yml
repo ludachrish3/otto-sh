@@ -214,7 +214,7 @@ jobs:
   # by interpreter. Same timeout reasoning as `tests-primary`.
   tests-canary:
     needs: [gate-admission]
-    name: ${{ matrix.session }}-3.14
+    name: ${{ matrix.session }}-3.15
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -226,17 +226,17 @@ jobs:
 
       - uses: ./.github/actions/hostless-setup
         with:
-          python: "3.14"
+          python: "3.15"
 
-      - name: Run ${{ matrix.session }} under Python 3.14
-        run: uv run nox -s ${{ matrix.session }}-3.14
+      - name: Run ${{ matrix.session }} under Python 3.15
+        run: uv run nox -s ${{ matrix.session }}-3.15
 
   # The canary legs' changed-test repeat, shaped as `repeat-primary` is, with
   # its limit.
   repeat-canary:
     needs: [gate-admission]
     if: github.event_name == 'pull_request'
-    name: ${{ matrix.repeat }}-3.14
+    name: ${{ matrix.repeat }}-3.15
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -254,10 +254,10 @@ jobs:
 
       - uses: ./.github/actions/hostless-setup
         with:
-          python: "3.14"
+          python: "3.15"
 
       - name: Repeat the test files this pull request adds or changes
-        run: uv run nox -s ${{ matrix.repeat }}-3.14
+        run: uv run nox -s ${{ matrix.repeat }}-3.15
 
   # The interior Pythons run the unit session alone. Their required
   # `tests_hostless-<python>` contexts are `hostless-interior`'s, which needs
@@ -270,7 +270,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -293,7 +293,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -337,7 +337,7 @@ jobs:
         run: make coverage-hostless-fold
 
   # THE HOSTLESS CERTIFICATES keep the required contexts `tests_hostless-3.10`
-  # … `tests_hostless-3.14`: each needs its family's lane job and its repeat
+  # … `tests_hostless-3.15`: each needs its family's lane job and its repeat
   # job. GitHub treats a SKIPPED required check as passing, so a certificate
   # must never be skipped: `if: always()` makes it run whatever its needs did,
   # and its one step fails unless every need's result is `success` (`failure`,
@@ -362,7 +362,7 @@ jobs:
   # The same certificate over the canary legs.
   hostless-canary:
     needs: [gate-admission, tests-canary, repeat-canary]
-    name: tests_hostless-3.14
+    name: tests_hostless-3.15
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -371,8 +371,8 @@ jobs:
         run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.tests-canary.result }}" = success && { test "${{ needs.repeat-canary.result }}" = success || test "${{ needs.repeat-canary.result }}" = skipped; }
 
   # The same certificate over the interior legs, one context per Python. A
-  # `needs:` names a whole matrix job, so each of the three needs all three
-  # Pythons' legs: a red on one Python reds all three contexts, and the failed
+  # `needs:` names a whole matrix job, so each of the four needs all four
+  # Pythons' legs: a red on one Python reds all four contexts, and the failed
   # leg's own check names the Python.
   hostless-interior:
     needs: [gate-admission, tests, repeat-interior]
@@ -383,7 +383,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - name: Every interior leg and every repeat succeeded
         run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.tests.result }}" = success && { test "${{ needs.repeat-interior.result }}" = success || test "${{ needs.repeat-interior.result }}" = skipped; }
@@ -942,7 +942,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Set up uv
@@ -1050,7 +1050,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v7.0.1
         with:

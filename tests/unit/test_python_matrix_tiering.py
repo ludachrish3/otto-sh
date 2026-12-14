@@ -2,13 +2,13 @@
 
 ``make nox`` runs the full suite on the PRIMARY (3.10, the floor), every
 product test (the suite minus the ``interpreter_agnostic`` family) on the
-CANARY (3.14, the newest), and a hostless leg on the versions between.
+CANARY (3.15, the newest), and a hostless leg on the versions between.
 Measured on 2026-09-11, that hostless leg cost ~1,420 s of CPU per interior
 Python, and 65 % of it was work whose subject is not otto-under-THIS-
 interpreter at all: the ``tests/e2e`` tier (real ``otto`` subprocesses,
 real ``pip`` venv builds) and the repository-policy guards that re-collect the
 whole tree in a subprocess. Those tests prove the same thing on every
-Python, so the PRIMARY runs everything; every other interpreter, the 3.14
+Python, so the PRIMARY runs everything; every other interpreter, the 3.15
 canary included, deselects the ``interpreter_agnostic`` family (#566 Q2:
 the family proves the same thing on every Python and stays in ``make
 coverage`` on 3.10). The interior versions also drop the ``tests/e2e``
@@ -33,6 +33,7 @@ import ast
 import re
 
 import pytest
+import yaml
 
 try:
     import tomllib  # Python 3.11+
@@ -148,6 +149,17 @@ def test_the_bookends_are_the_floor_and_the_ceiling(noxfile_tree: ast.Module) ->
     assert bundles["BOOKEND_PYTHONS"] == [min(versions, key=key), max(versions, key=key)]
 
 
+def test_the_python_versions_file_is_the_supported_window(noxfile_tree: ast.Module) -> None:
+    """``.python-versions`` lists PYTHON_VERSIONS, oldest first: uv reads its first line.
+
+    uv takes a bare ``uv run``'s interpreter from the file's first line, and
+    ``uv python install`` with no argument installs every line, so the file
+    and noxfile.py's window are one list written twice; this pins them together.
+    """
+    lines = (CHECKOUT_ROOT / ".python-versions").read_text().split()
+    assert lines == _bundles(noxfile_tree)["PYTHON_VERSIONS"]
+
+
 def test_the_middle_pair_narrows_its_bookend_twin(noxfile_tree: ast.Module) -> None:
     """The interior pair is the primary's UNIT pair with only the coverage flags changed."""
     bundles = _bundles(noxfile_tree)
@@ -233,7 +245,7 @@ def test_the_canary_runs_the_middle_pair_and_the_e2e_pair_uninstrumented(
         ("tests_hostless_e2e", _E2E_CANARY_PAIR),
     ):
         seen = _python_pytest_invocations(
-            _NOXFILE, resolve_names=True, scope=session, python="3.14"
+            _NOXFILE, resolve_names=True, scope=session, python="3.15"
         )
         assert seen == [["pytest", *bundles[name]] for name in pair], (session, seen)
         for name in pair:
@@ -598,7 +610,7 @@ def test_every_catch_all_session_runs_the_family_on_the_primary_only(
 
 _SYNTHETIC = """
 PRIMARY_PYTHON = "3.10"
-CANARY_PYTHON = "3.14"
+CANARY_PYTHON = "3.15"
 P_TEST_ARGS = ("tests/unit", "-m", "not busybox and not serial_timing")
 P_SERIAL_ARGS = ("tests/unit", "-m", "serial_timing and not busybox", "-n0", "--cov-append")
 N_TEST_ARGS = (
@@ -848,9 +860,32 @@ def test_the_make_nox_target_keeps_the_middle_on_the_hostless_session() -> None:
     recipe = re.search(r"^nox:.*?\n((?:\t.*\n)+)", live, re.MULTILINE)
     assert recipe is not None, "Makefile has no `nox` recipe"
     assert "tests_hostless_unit-$(v)" in recipe.group(1), recipe.group(1)
-    assert re.search(r"^NOX_MIDDLE\s*:?=\s*3\.11 3\.12 3\.13\s*$", live, re.MULTILINE), (
-        "NOX_MIDDLE is no longer the three interior versions"
-    )
+
+
+def test_the_makefile_s_nox_pythons_mirror_the_noxfile(noxfile_tree: ast.Module) -> None:
+    """NOX_PRIMARY, NOX_MIDDLE and NOX_CANARY are the noxfile's floor, interior and ceiling.
+
+    Make cannot read a Python constant, so the Makefile restates the window; this
+    holds the copy to PRIMARY_PYTHON, PYTHON_VERSIONS and CANARY_PYTHON.
+    """
+    text = (CHECKOUT_ROOT / "Makefile").read_text()
+    var = {
+        k: m.group(1).split()
+        for k in ("NOX_PRIMARY", "NOX_MIDDLE", "NOX_CANARY")
+        if (m := re.search(rf"^{k}\s*:?=\s*(.*)$", text, re.MULTILINE))
+    }
+    constants = _string_constants(noxfile_tree)
+    versions = _bundles(noxfile_tree)["PYTHON_VERSIONS"]
+    assert var["NOX_PRIMARY"] == [constants["PRIMARY_PYTHON"]]
+    assert var["NOX_CANARY"] == [constants["CANARY_PYTHON"]]
+    assert var["NOX_MIDDLE"] == versions[1:-1]
+
+
+def test_the_nightly_canary_is_one_past_the_supported_ceiling(noxfile_tree: ast.Module) -> None:
+    """nightly's next-Python canary watches the minor after CANARY_PYTHON, and no other."""
+    nightly = yaml.safe_load((CHECKOUT_ROOT / ".github" / "workflows" / "nightly.yml").read_text())
+    major, minor = _string_constants(noxfile_tree)["CANARY_PYTHON"].split(".")
+    assert nightly["jobs"]["python-canary"]["env"]["CANARY_PYTHON"] == f"{major}.{int(minor) + 1}"
 
 
 def test_the_make_nox_release_target_runs_no_primary_session() -> None:

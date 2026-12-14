@@ -195,6 +195,8 @@ A fresh `git clone` on the host has all the files above by default — this
 workflow only matters when you are iterating on overlays from a different
 checkout.
 
+(contributing-dev-setup)=
+
 ## Development setup
 
 Otto uses [uv](https://docs.astral.sh/uv/) for dependency management. Once
@@ -236,6 +238,13 @@ If the archive no longer has them, do what `dev-root` does: from
 of `/proc/version_signature`, up to the flavour, e.g. `6.8.0-86.87`), then the
 common headers deb its `Depends` names, and install both with `apt-get install
 ./<file>.deb`.
+
+On Linux ARM64, a Python 3.15 environment also needs a C++ compiler (`g++`).
+Neither `make dev` nor the `dev-root` step installs one; the dev VM already has
+one, and a machine without it needs `sudo apt-get install g++`. No Jsonnet
+binding publishes a wheel there yet, so the `dev` dependency group builds the
+C++ `jsonnet` from source (the test suite renders a Jsonnet lab). Users get no
+binding there, the {ref}`documented gap <jsonnet-known-gaps>`.
 
 The test suite caches its bytecode under `$XDG_CACHE_HOME/otto/pytest-pycache`
 (falling back to `~/.cache`, then the system temp dir), never in `src/otto` —
@@ -569,7 +578,7 @@ only, never from the environment.
 A landing is a pull request, and its checks are split by who can run them.
 **The PR's CI runs everything that needs no lab**: every validation job in
 `.github/workflows/ci.yml`, the hostless matrix (the `tests_hostless-3.10` …
-`3.14` contexts: `tests/unit` and the no-VM e2e, one nox session per tier,
+`3.15` contexts: `tests/unit` and the no-VM e2e, one nox session per tier,
 each on the Pythons [the session table](architecture/testing.md#other-axes-typescript-doctests-cross-python)
 gives it; each context is a certificate over its Python's lane jobs and their
 changed-test repeat jobs, and the 3.10 one also needs the coverage fold, see
@@ -1717,7 +1726,7 @@ what you want to exercise:
 | Host-contract conformance, real bed venue (opt-in, dev VM only) | `make conformance-bed` (`CONFORMANCE_CELLS=N` to sample); verifies against `schemas/support_matrix.json` and leaves the tree clean; the release certifies (`make release-matrix`) | full lab: test1–test4, the five BusyBox guests, the seven Zephyr guests |
 | otto_kmodcov toolchain proofs (opt-in, dev VM only; `make release` runs it) | `make kmodcov` (`KMODCOV_TOOLCHAINS=gcc-9,…,clang`, `KMODCOV_CROSS_KDIR=<prepared kernel source tree>`, `KMODCOV_KERNELS=x86_64-cross,2.6.32,…,6.17` — the host's own cross build plus the six kernels `scripts/provision_kmodcov_kernels.sh` provisions under `KMODCOV_KERNELS_DIR` (the script itself reads `OTTO_KMODCOV_KERNELS_DIR`), idempotently: re-runs are cheap, and a re-pin rebuilds only what it changes); verifies against `schemas/kmodcov_matrix.json` (the {ref}`compatibility matrix <kmodcov-matrix>`) and leaves the tree clean; the release certifies (`make release-kmodcov-matrix`) | test1/test2, plus gcc 9–14, clang 18, the 6.8 source tree, docker with the qemu-x86_64 binfmt (`qemu-user-static` with `binfmt-support`) and the provisioned kernel set on the dev VM |
 | Everything (the dev-VM contract) | `make all` | lab VMs |
-| Cross-Python matrix | `make nox-unit` (quick, no VMs) / `make nox` (full on 3.10 + 3.14, trimmed hostless on the middle versions) / `make nox-full` (full, all Pythons) | `nox`/`nox-full` need VMs |
+| Cross-Python matrix | `make nox-unit` (quick, no VMs) / `make nox` (full on 3.10 + 3.15, trimmed hostless on the middle versions) / `make nox-full` (full, all Pythons) | `nox`/`nox-full` need VMs |
 
 `make stability-tunnel` soaks the tunnel machinery against the live bed:
 add/remove churn (2- and 3-hop), concurrent populations, racing adds,
@@ -1916,22 +1925,22 @@ hosts are excluded by the pattern rather than by inference.
 
 `make ci` runs the no-testbed CI gate under one Python (whichever uv resolves by
 default). To exercise the full matrix the way CI does — Python 3.10
-through 3.14 — use `nox`:
+through 3.15 — use `nox`:
 
 ```bash
 make nox-unit                      # unit level tier across all Pythons (no VMs; family on 3.10 only)
 make nox-integration               # unit + integration tiers across all Pythons (full lab; family on 3.10 only)
-make nox                           # tiered matrix: full suite on 3.10 (the oldest supported interpreter; uninstrumented — the floor is make coverage's); every product test, minus the interpreter_agnostic family, on 3.14 (warning canary); trimmed hostless on 3.11-3.13 (needs VMs)
+make nox                           # tiered matrix: full suite on 3.10 (the oldest supported interpreter; uninstrumented — the floor is make coverage's); every product test, minus the interpreter_agnostic family, on 3.15 (warning canary); trimmed hostless on 3.11-3.14 (needs VMs)
 make nox-full                      # every tier on all Pythons; the interpreter_agnostic family on 3.10 only (needs VMs)
 uv run nox -s tests_hostless_unit-3.10  # one tier of the no-testbed CI gate under one Python (no floor)
-uv run nox -s tests_unit-3.14 -- -k test_session   # forward args to pytest
+uv run nox -s tests_unit-3.15 -- -k test_session   # forward args to pytest
 uv run nox --list                  # show every available session
 ```
 
 Nox sessions are defined in `noxfile.py` and use uv as the venv backend
 via `nox-uv`, so each session reuses the same lockfile-resolved deps as
 local development. The toolchains themselves come from
-`uv python install 3.10 3.11 3.12 3.13 3.14` (run once per machine).
+`uv python install 3.10 3.11 3.12 3.13 3.14 3.15` (run once per machine).
 `make all` is unchanged and remains the dev-VM contract — `nox` covers
 the cross-Python axis that `make all` doesn't.
 
@@ -1966,7 +1975,7 @@ so a test is repeated in the lanes that ordinarily run it:
 |---|---|---|---|
 | `tests_changed_repeat_unit` | `tests/unit` | 20 | a job beside every Python's unit leg |
 | `tests_changed_repeat_guards` | `tests/unit` (the `interpreter_agnostic` family) | 5 | a job beside the 3.10 guards leg |
-| `tests_changed_repeat_e2e` | `tests/e2e` | 20 | a job beside the 3.10 and 3.14 e2e legs |
+| `tests_changed_repeat_e2e` | `tests/e2e` | 20 | a job beside the 3.10 and 3.15 e2e legs |
 | `tests_changed_repeat_browser` | the two browser suites | 10 | a step of each engine's `dashboard-e2e` job |
 
 One failure in any repeat fails the job. Nothing is retried, and the fix is
@@ -3038,7 +3047,9 @@ make import-snapshot ONLY=help_project_warm   # rewrite only these surfaces' ent
   names it and writes nothing, and it writes no file until every minor has
   measured clean. A new minor first needs a file of its own in that
   directory (any content; the run replaces it). The next Python's file,
-  read by nightly's `python-canary`, is regenerated with the rest.
+  read by nightly's `python-canary`, is regenerated with the rest. That job
+  tracks the next Python from its first release candidate, never its alphas
+  or betas, so the next Python gets a file once a candidate is out.
   The run needs an interpreter for every minor that has a ceilings file,
   the next Python's included (`uv python install <minor>` adds one), and
   takes about 30 minutes, measuring the minors one after another.
