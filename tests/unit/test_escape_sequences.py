@@ -177,7 +177,7 @@ def test_stripping_changes_nothing_but_the_sequences_in_many_lines() -> None:
     ids=["colour", "private-mode", "title-mode-charset", "erase-line"],
 )
 def test_ready_is_found_behind_any_sequence(lead: str) -> None:
-    markers = SessionMarkers.for_session(session_id="c0ffee15dead")
+    markers = SessionMarkers.for_session(session_id="e5cabe5e0001")
     assert ready_pattern(markers, line_ending=False).search(f"junk\n{lead}{markers.ready}")
     assert ready_pattern(markers, line_ending=True).search(f"{lead}{markers.ready}\r\n")
 
