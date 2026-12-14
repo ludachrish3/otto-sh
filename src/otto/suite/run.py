@@ -1181,10 +1181,12 @@ def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ..
     """Return what each of *projects* adds to otto's plugins: its ``pytest_plugins``, resolved.
 
     An entry is what pytest's ``-p`` takes: a ``pytest11`` entry-point name or
-    a module. Two entries that name one plugin, one by its entry point and
-    one by the module that entry point loads, are one plugin: pytest
-    registers each ``-p`` under the name it was given, and pluggy refuses a
-    module already registered under another name. So an entry naming one of
+    a module, the entry point first, as pytest looks. Each entry is resolved
+    to the object it loads, ``(module, attribute)``: an entry point's target
+    as pluggy loads it (:func:`_pytest11_targets`), a module ``(module, None)``.
+    Two entries that load one object are one plugin: pytest
+    registers each ``-p`` under the name it was given, and pluggy refuses an
+    object already registered under another name. So an entry naming one of
     otto's own plugins (:data:`_RUNTIME_PLUGINS`, :data:`_ORDER_PLUGIN`) is
     dropped, as otto loads it (or, for a session in file order, blocks it)
     under its entry-point name, and an entry naming a plugin an earlier entry
@@ -1204,20 +1206,18 @@ def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ..
     """
     if not any(project.pytest_plugins for project in projects):
         return [() for _ in projects]
-    from importlib.metadata import entry_points
-
-    modules = {ep.name: ep.module for ep in entry_points(group="pytest11")}
-    ottos = {modules.get(name, name) for name in (*_RUNTIME_PLUGINS, _ORDER_PLUGIN)}
+    entry_points = _pytest11_targets()
+    ottos = {entry_points.get(name, (name, None)) for name in (*_RUNTIME_PLUGINS, _ORDER_PLUGIN)}
     resolved: list[tuple[str, ...]] = []
     missing: list[str] = []
     for project in projects:
         seen = set(ottos)
         kept: list[str] = []
         for name in project.pytest_plugins:
-            module = modules.get(name, name)
-            if module in seen:
+            target = entry_points.get(name, (name, None))
+            if target in seen:
                 continue
-            if name not in modules and not _importable(name, project.libs):
+            if name not in entry_points and not _importable(name, project.libs):
                 missing.append(
                     _plugin_line(
                         project,
@@ -1227,12 +1227,33 @@ def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ..
                     )
                 )
                 continue
-            seen.add(module)
+            seen.add(target)
             kept.append(name)
         resolved.append(tuple(kept))
     if missing:
         raise PytestPluginsError("\n".join(missing))
     return resolved
+
+
+def _pytest11_targets() -> dict[str, tuple[str, str | None]]:
+    """Return what each ``pytest11`` entry-point name loads, as pluggy loads it.
+
+    Each target is ``(module, attribute)``, the attribute ``None`` for a
+    module plugin.
+
+    pluggy walks ``importlib.metadata.distributions()`` in order and loads
+    the first entry point of a name, skipping any later one. That walk, not
+    ``entry_points()``, which keeps one distribution of each normalised name
+    and so can miss a plugin pytest loads, is followed here.
+    """
+    from importlib.metadata import distributions
+
+    targets: dict[str, tuple[str, str | None]] = {}
+    for dist in distributions():
+        for ep in dist.entry_points:
+            if ep.group == "pytest11":
+                targets.setdefault(ep.name, (ep.module, ep.attr))
+    return targets
 
 
 def _importable(module: str, libs: "Sequence[Path]") -> bool:

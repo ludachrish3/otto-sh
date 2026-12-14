@@ -156,15 +156,13 @@ def test_a_plugin_that_fails_to_load_is_reported_with_its_project_and_cause(
 
 
 def test_a_plugin_module_already_imported_without_a_spec_loads(one_project, tmp_path, monkeypatch):
-    """A module an embedder put in ``sys.modules`` is loaded by ``-p`` as it is: found, not refused."""
+    """A module an embedder put in ``sys.modules`` is loaded by ``-p`` as it is, not refused."""
     import types
-
-    import pytest as _pytest
 
     module = types.ModuleType("otto_embedded_plugin")
     module.__spec__ = None
 
-    @_pytest.fixture
+    @pytest.fixture
     def embedded():
         return "embedded"
 
@@ -173,5 +171,110 @@ def test_a_plugin_module_already_imported_without_a_spec_loads(one_project, tmp_
     one_project(
         files={"tests/test_e.py": "def test_e(embedded):\n    assert embedded == 'embedded'\n"},
         extra='pytest_plugins = ["otto_embedded_plugin"]',
+    )
+    assert _run(tmp_path) == 0
+
+
+# ── entry points resolve as pluggy resolves them ─────────────────────────────
+
+
+def _fixture_module(name: str) -> str:
+    """A plugin module defining fixture *name*, returning its own name."""
+    return f"import pytest\n\n\n@pytest.fixture\ndef {name}():\n    return {name!r}\n"
+
+
+def _distribution(site: Path, dist: str, entry_points: dict[str, str], files: dict[str, str]):
+    """Install distribution *dist* under *site*: ``pytest11`` *entry_points*, and *files*."""
+    info = site / f"{dist}-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {dist}\nVersion: 1.0\n")
+    lines = "".join(f"{name} = {target}\n" for name, target in entry_points.items())
+    (info / "entry_points.txt").write_text(f"[pytest11]\n{lines}")
+    _write(site, files)
+
+
+@pytest.fixture
+def two_sites(tmp_path, monkeypatch) -> tuple[Path, Path]:
+    """Two directories on ``sys.path``, the first ahead of the second."""
+    first, second = tmp_path / "site1", tmp_path / "site2"
+    first.mkdir()
+    second.mkdir()
+    monkeypatch.syspath_prepend(str(second))
+    monkeypatch.syspath_prepend(str(first))
+    return first, second
+
+
+@pytest.fixture
+def dupes(two_sites) -> None:
+    """Two distributions with an entry point ``dupe`` each: the first on the path wins (pluggy)."""
+    first, second = two_sites
+    _distribution(
+        first, "dupe_one", {"dupe": "firstplug"}, {"firstplug.py": _fixture_module("first")}
+    )
+    _distribution(
+        second, "dupe_two", {"dupe": "secondplug"}, {"secondplug.py": _fixture_module("second")}
+    )
+
+
+def test_an_entry_point_and_the_module_it_loads_are_one_plugin_however_installed(
+    dupes, one_project, tmp_path
+):
+    """``dupe`` loads the first distribution's ``firstplug``: ``firstplug`` is the same plugin."""
+    one_project(
+        files={"tests/test_d.py": "def test_d(first):\n    assert first == 'first'\n"},
+        extra='pytest_plugins = ["dupe", "firstplug"]',
+    )
+    assert _run(tmp_path) == 0
+
+
+def test_the_module_a_shadowed_entry_point_names_is_a_plugin_of_its_own(
+    dupes, one_project, tmp_path
+):
+    """The second ``dupe`` never loads, so ``secondplug`` is not the plugin ``dupe`` names."""
+    one_project(
+        files={
+            "tests/test_d.py": (
+                "def test_d(first, second):\n    assert (first, second) == ('first', 'second')\n"
+            )
+        },
+        extra='pytest_plugins = ["dupe", "secondplug"]',
+    )
+    assert _run(tmp_path) == 0
+
+
+def test_two_entry_points_into_one_module_are_two_plugins(site, one_project, tmp_path):
+    """``bundle:one`` and ``bundle:two`` are two objects; ``pytest -p one -p two`` loads both."""
+    bundle = (
+        "import pytest\n\n\n"
+        "class One:\n    @pytest.fixture\n    def one_fixture(self):\n        return 1\n\n\n"
+        "class Two:\n    @pytest.fixture\n    def two_fixture(self):\n        return 2\n\n\n"
+        "one = One()\ntwo = Two()\n"
+    )
+    _distribution(site, "bundle", {"one": "bundle:one", "two": "bundle:two"}, {"bundle.py": bundle})
+    one_project(
+        files={
+            "tests/test_b.py": (
+                "def test_b(one_fixture, two_fixture):\n    assert one_fixture + two_fixture == 3\n"
+            )
+        },
+        extra='pytest_plugins = ["one", "two"]',
+    )
+    assert _run(tmp_path) == 0
+
+
+def test_an_entry_point_of_a_second_distribution_of_one_name_is_found(
+    two_sites, one_project, tmp_path
+):
+    """Two distributions whose names normalise alike, on two path entries: pytest loads both."""
+    first, second = two_sites
+    _distribution(
+        first, "Otto_Twin", {"twin_a": "twin_a_mod"}, {"twin_a_mod.py": _fixture_module("twin_a")}
+    )
+    _distribution(
+        second, "otto_twin", {"twin_b": "twin_b_mod"}, {"twin_b_mod.py": _fixture_module("twin_b")}
+    )
+    one_project(
+        files={"tests/test_t.py": "def test_t(twin_b):\n    assert twin_b == 'twin_b'\n"},
+        extra='pytest_plugins = ["twin_b"]',
     )
     assert _run(tmp_path) == 0
