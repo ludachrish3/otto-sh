@@ -142,7 +142,10 @@ commit_parsers = [
 ]
 
 filter_commits = false
-tag_pattern = "v[0-9]*"
+# A regular expression to git-cliff, anchored: an unanchored `v[0-9]*`
+# matches any tag holding a "v" (ci-assets-kmodcov-inputs-1 did). git's
+# readers take it as the glob `v[0-9]*` (release_events.release_tag_glob).
+tag_pattern = "^v[0-9]"
 sort_commits = "newest"
 
 # NO `[remote.github]`, deliberately. Declaring it makes git-cliff fetch

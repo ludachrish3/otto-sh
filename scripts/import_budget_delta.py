@@ -3,7 +3,7 @@
 `make profile` gates every surface against a ceiling, a recorded baseline plus
 10 % headroom. Growth that stays under the ceiling passes it silently, release
 after release. This script is the release's answer: it measures the base (the
-last release tag, `git describe --tags --abbrev=0`) and the tip (HEAD), one
+last release tag cliff.toml names, found by `git describe`) and the tip (HEAD), one
 throwaway venv per Python minor synced from each tree, with ONE instrument —
 the tip's `scripts/import_budget.py`, which measures the venv interpreter it
 is handed (the base's venv holds the base's otto) — and STOPS the release on
@@ -1170,8 +1170,21 @@ def _git(repo: Path, *args: str, env: "dict[str, str] | None" = None) -> str:
 
 
 def base_ref(repo: Path, rev: str = "HEAD") -> str:
-    """Return the previous release: the nearest tag reachable from *rev*."""
-    return _git(repo, "describe", "--tags", "--abbrev=0", rev)
+    """Return the previous release: the nearest release tag reachable from *rev*.
+
+    A release tag is what ``cliff.toml`` says (``release_events.release_tag_glob``),
+    so a nearer tag that is no release, such as an asset tag, is passed over.
+    """
+    return _git(repo, "describe", "--tags", "--abbrev=0", "--match", _release_tag_glob(), rev)
+
+
+def _release_tag_glob() -> str:
+    """Return ``release_events.release_tag_glob()``, the one decision of what a release tag is."""
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from scripts import release_events
+
+    return release_events.release_tag_glob()
 
 
 def measured_tree(repo: Path, sha: str) -> str:
@@ -1633,8 +1646,8 @@ def main(argv: "list[str] | None" = None) -> int:
         "--base",
         default=None,
         metavar="TAG",
-        help="the base release tag (default: git describe --tags --abbrev=0); a value that "
-        "does not describe as itself is refused",
+        help="the base release tag (default: the nearest release tag, by git describe); "
+        "a value that does not describe as itself is refused",
     )
     which.add_argument(
         "--base-rev",

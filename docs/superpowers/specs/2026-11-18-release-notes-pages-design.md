@@ -141,7 +141,13 @@ All of these are additions next to the parser. The existing contract stays:
   would break the glob reader. A stray local tag such as
   `pre-squash-exec-cli-verb` also steals commits from the real release in
   git-cliff's grouping, so the honest answer is to refuse, not to filter.
-  CI and Read the Docs never carry such tags. Releases below
+  CI and Read the Docs never carry such tags.
+  *Amended 2026-12-14 (#2083):* asset tags such as
+  `ci-assets-kmodcov-inputs-1` are pushed to the remote, so CI does carry
+  them. `tag_pattern` is now anchored (`^v[0-9]`), and
+  `release_tag_glob` derives git's glob from it, so a tag without the
+  `v<digit>` prefix is not a release to either reader. A `v<digit>` tag
+  that is not `v<X.Y.Z>` is still refused. Releases below
   `FIRST_RELEASE` are read for corrections but get no page.
 - **Errors (exit 1, with the fix named):**
   - git-cliff missing or failing;

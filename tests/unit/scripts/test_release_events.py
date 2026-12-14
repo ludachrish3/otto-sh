@@ -12,12 +12,14 @@ The correction tests build throwaway repositories under ``tmp_path`` with
 """
 
 import json
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+import tomli
 
 from scripts import release_events
 from scripts.check_breaking_marks import main as check_main
@@ -801,14 +803,53 @@ def test_describe_names_each_corrected_commit_under_the_event() -> None:
 
 
 def test_the_release_tag_glob_is_cliff_s_tag_pattern_and_selects_only_release_tags(tmp_path):
-    """One owner for "what is a release tag": cliff.toml. git reads the pattern as a glob."""
+    """One owner for "what is a release tag": cliff.toml. git reads it as a glob."""
     config = tmp_path / "cliff.toml"
-    config.write_text('[git]\ntag_pattern = "release-*"\n')
+    config.write_text('[git]\ntag_pattern = "^release-"\n')
     assert release_events.release_tag_glob(config) == "release-*"
     repo = TmpGitRepo(tmp_path / "repo")
     repo.write("a.txt", "a\n")
     repo.commit("feat: first")
-    for tag in ("v0.9.0", "v0.10.0", "plans-archive-2026-08-03", "pre-rebase-item2", "vendor"):
+    tags = ("v0.9.0", "v0.10.0", "plans-archive-2026-08-03", "pre-rebase-item2", "vendor")
+    tags += ("ci-assets-kmodcov-inputs-1", "ci-assets-kmodcov-guests-1")
+    for tag in tags:
         repo.git("tag", tag)
     listed = repo.git("tag", "--list", release_events.release_tag_glob()).split()
     assert sorted(listed) == ["v0.10.0", "v0.9.0"]
+    # git-cliff searches with the pattern itself: it selects the same tags.
+    cliff = tomli.loads(release_events.CLIFF_CONFIG.read_text(encoding="utf-8"))
+    pattern = re.compile(cliff["git"]["tag_pattern"])
+    assert sorted(t for t in tags if pattern.search(t)) == ["v0.10.0", "v0.9.0"]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "glob"),
+    [
+        ("^v[0-9]", "v[0-9]*"),
+        ("^release-candidate-[0-9]", "release-candidate-[0-9]*"),
+        ("^v", "v*"),
+    ],
+)
+def test_an_anchored_plain_prefix_becomes_git_s_glob(tmp_path, pattern, glob):
+    config = tmp_path / "cliff.toml"
+    config.write_text(f'[git]\ntag_pattern = "{pattern}"\n')
+    assert release_events.release_tag_glob(config) == glob
+
+
+@pytest.mark.parametrize(
+    ("pattern", "refusal"),
+    [
+        ("v[0-9]*", "not anchored"),  # matched ci-assets-kmodcov-inputs-1 in git-cliff
+        ("^v[0-9].", "plain prefix"),  # '.' is any character to git-cliff
+        ("^v[0-9]+", "plain prefix"),
+        ("^", "plain prefix"),
+        ("^v[0-9--5]", "plain prefix"),  # regex class subtraction; the glob would keep 5
+        ("^v[^0]", "plain prefix"),
+        ("^v[9-0]", "plain prefix"),  # git-cliff refuses it; git's glob matches nothing
+    ],
+)
+def test_a_tag_pattern_the_two_readers_would_read_apart_is_refused(tmp_path, pattern, refusal):
+    config = tmp_path / "cliff.toml"
+    config.write_text(f'[git]\ntag_pattern = "{pattern}"\n')
+    with pytest.raises(ValueError, match=refusal):
+        release_events.release_tag_glob(config)
