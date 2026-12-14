@@ -92,6 +92,26 @@ def test_parse_dependencies_refuses_one_dependency_with_two_specifiers():
     assert "foo>=1.1,<2" in str(raised.value)
 
 
+_GROUPS = (
+    '[project]\nname = "x"\ndependencies = ["foo>=1.0,<2; sys_platform == \'win32\'"]\n'
+    "[dependency-groups]\ndev = [\n  {include-group = 'docs'},\n  'bar>=3',\n  %r,\n]\n"
+    "docs = []\n"
+)
+
+
+def test_a_group_line_naming_a_runtime_dependency_adds_no_entry():
+    mod = _load()
+    parsed = mod.parse_dependencies(_GROUPS % "foo>=1.0,<2; platform_machine == 'aarch64'")
+    assert list(parsed) == ["foo"]
+
+
+def test_a_group_line_naming_a_runtime_dependency_must_carry_its_specifier():
+    mod = _load()
+    with pytest.raises(SystemExit, match="foo is declared twice with different versions") as raised:
+        mod.parse_dependencies(_GROUPS % "foo>=1.0,<3; platform_machine == 'aarch64'")
+    assert "foo>=1.0,<3" in str(raised.value)
+
+
 def test_parse_table_scoped_to_direct_section():
     mod = _load()
     parsed = mod.parse_table(TABLE_DOC)

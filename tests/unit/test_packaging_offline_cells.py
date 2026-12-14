@@ -137,3 +137,39 @@ def test_the_air_gap_project_requires_the_step_1_loops_pythons():
     last_minor = int(versions[-1].split(".")[1])
     expected = f'requires-python = ">={versions[0]},<3.{last_minor + 1}"'
     assert expected in _air_gap_project_section(), expected
+
+
+# The cell each nightly runner is: GitHub's image names, which nothing in the checkout
+# derives, matched to the OFFLINE_CELLS row (sys_platform, machine) that runner reports.
+_RUNNER_CELL = {
+    "ubuntu-latest": ("linux", "x86_64"),
+    "ubuntu-24.04-arm": ("linux", "aarch64"),
+    "macos-15": ("darwin", "arm64"),
+    "windows-latest": ("win32", "AMD64"),
+}
+
+
+def test_nightly_runs_every_cell_on_every_python_that_installs_a_binding_there():
+    """The matrix's Pythons are PYTHON_VERSIONS, and it excludes exactly the binding-less pairs.
+
+    A cell renders a template under the installed binding, so it cannot run where the
+    markers install none (`expected_for` is None); everywhere else it must. The day a
+    binding starts publishing there and the markers move, the exclusion must go too.
+    """
+    from noxfile import OFFLINE_CELLS
+    from scripts.check_jsonnet_markers import expected_for
+
+    matrix = yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))["jobs"]["packaging-offline"][
+        "strategy"
+    ]["matrix"]
+    assert matrix["python"] == _python_versions()
+    assert set(matrix["runner"]) == set(_RUNNER_CELL)
+    cell_of = {(c.sys_platform, c.machine): c for c in OFFLINE_CELLS}
+    binding_less = {
+        (runner, python)
+        for runner, key in _RUNNER_CELL.items()
+        for python in _python_versions()
+        if expected_for(python).get(cell_of[key].target) is None
+    }
+    excluded = {(e["runner"], e["python"]) for e in matrix.get("exclude", [])}
+    assert excluded == binding_less

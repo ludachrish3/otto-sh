@@ -77,21 +77,33 @@ def parse_dependencies(text: str) -> dict[str, Dependency]:
     A name may be declared on more than one line, each behind its own marker
     (``jsonnet`` is: one line for Windows, one for Python 3.15). Every such line
     must carry the same version specifier, so the one entry each check reads
-    speaks for all of them; lines that differ are refused, naming both.
+    speaks for all of them; lines that differ are refused, naming both. A
+    ``[dependency-groups]`` line naming a runtime dependency (the contributors'
+    ``jsonnet`` on Linux aarch64) is held to the same rule, and is otherwise not
+    an entry: it installs nothing for a user.
     """
+    document = tomli.loads(text)
     dependencies: dict[str, Dependency] = {}
     written: dict[str, str] = {}  # each name's first line, as written, to name in a refusal
-    for spec in tomli.loads(text)["project"]["dependencies"]:
-        requirement = Requirement(spec)
+
+    def refuse_a_second_specifier(spec: str, requirement: Requirement) -> bool:
+        """Report whether *requirement* names an entry already read; refuse another specifier."""
         key = canonicalize_name(requirement.name)
         earlier = dependencies.get(key)
-        if earlier is not None:
-            if earlier.requirement.specifier != requirement.specifier:
-                raise SystemExit(
-                    f"{requirement.name} is declared twice with different versions: "
-                    f"{written[key]!r} and {spec!r}; give every line of one "
-                    "dependency the same specifier"
-                )
+        if earlier is None:
+            return False
+        if earlier.requirement.specifier != requirement.specifier:
+            raise SystemExit(
+                f"{requirement.name} is declared twice with different versions: "
+                f"{written[key]!r} and {spec!r}; give every line of one "
+                "dependency the same specifier"
+            )
+        return True
+
+    for spec in document["project"]["dependencies"]:
+        requirement = Requirement(spec)
+        key = canonicalize_name(requirement.name)
+        if refuse_a_second_specifier(spec, requirement):
             continue
         written[key] = spec
         floors = [s.version for s in requirement.specifier if s.operator == ">="]
@@ -106,6 +118,10 @@ def parse_dependencies(text: str) -> dict[str, Dependency]:
             other_upper=others[0] if others else None,
             requirement=requirement,
         )
+    for group in document.get("dependency-groups", {}).values():
+        for spec in group:
+            if isinstance(spec, str):  # an {include-group = ...} table names no package
+                refuse_a_second_specifier(spec, Requirement(spec))
     return dependencies
 
 

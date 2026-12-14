@@ -77,7 +77,7 @@ per host: which one a host gets is under [Known gaps](#jsonnet-known-gaps).
 | `charset-normalizer` | requests (direct) | per-version + pure fallback | HTTP body charset detection |
 | `cryptography` | asyncssh | abi3 | SSH encryption; links against OpenSSL |
 | `gojsonnet` | otto (direct) | per-version | Go Jsonnet binding; Linux x86_64 and aarch64 (manylinux2014, glibc 2.17 or newer) and Apple-silicon macOS |
-| `jsonnet` | otto (direct) | abi3 | C++ Jsonnet binding; Windows AMD64, and Python 3.15 on Linux x86_64 (glibc 2.28 or newer) and Apple-silicon macOS |
+| `jsonnet` | otto (direct) | abi3 | C++ Jsonnet binding; Windows AMD64, and Python 3.15 on Linux x86_64 (glibc 2.24 or newer) and Apple-silicon macOS |
 | `pydantic-core` | pydantic | per-version | Rust-based data validation |
 | `pyyaml` | otto (direct) | per-version | LibYAML-backed C parser; no pure wheel is published |
 | `tomli` | otto (direct) | per-version + pure fallback | TOML parsing |
@@ -129,8 +129,17 @@ binding, or one with no wheel to install:
 - **Alpine and other musl Linux, Python 3.14 and older.** The marker selects
   `gojsonnet`, which publishes no musllinux wheel. pip builds it from its source
   distribution, which needs a Go toolchain and a C++ compiler, or the install fails.
+- **Linux x86_64 with a C library older than glibc 2.24, Python 3.15.** The marker
+  selects the C++ `jsonnet`, whose Linux wheels need glibc 2.24 or newer. On an older
+  one, such as RHEL 7, pip builds it from its source distribution, which needs a C++
+  compiler, or the install fails. Python 3.14 and older get `gojsonnet`, whose wheels
+  reach back to glibc 2.17.
 - **Linux aarch64 on Python 3.15.** No binding yet: neither binding publishes a wheel
   for it. otto installs, and a template fails with the "no binding" error below.
+  otto's own development environment is the exception: its `dev` dependency group
+  builds the C++ `jsonnet` from source there, because the test suite renders a
+  Jsonnet lab, so a contributor on Linux ARM64 needs a C++ compiler for a 3.15
+  environment ({ref}`contributing <contributing-dev-setup>`).
 - **Intel macOS is unsupported.** otto makes no claim there and tests nothing on it.
 - **Every other architecture.** Windows on ARM64, and Linux on ppc64le, s390x,
   armv7 or any other machine, get no binding either: no marker selects one there.

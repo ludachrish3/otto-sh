@@ -169,3 +169,10 @@ def test_escalate_stops_on_first_dirty(tmp_path, monkeypatch):
     )
     assert sc.main(["escalate"]) == 1
     assert ran == ["fake"]  # stopped after the first (count=1) stage
+
+
+def test_the_campaign_pythons_are_the_supported_minors():
+    """One list: the campaign's PYTHONS is the window import_budget_delta pins to the Makefile."""
+    from scripts import import_budget_delta, stability_campaign
+
+    assert stability_campaign.PYTHONS == import_budget_delta.SUPPORTED_MINORS

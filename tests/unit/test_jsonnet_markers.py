@@ -9,13 +9,20 @@ one network entry point.
 from pathlib import Path
 
 import pytest
+from packaging.markers import Marker
+from packaging.requirements import Requirement
+
+try:
+    import tomllib  # Python 3.11+
+except ModuleNotFoundError:  # pragma: no cover - 3.10 only, otto's floor
+    import tomli as tomllib
 
 from scripts import check_jsonnet_markers as cjm
 from scripts.check_docs_wheel_matrix import supported_minors
 from scripts.check_jsonnet_markers import Compiled
 from tests._fixtures.paths import CHECKOUT_ROOT
 
-MINORS = ["3.10", "3.11"]
+MINORS = ["3.10", "3.11", "3.15"]
 NEXT = "3.15"
 _PYPROJECT = Path("/checkout/pyproject.toml")
 
@@ -48,7 +55,7 @@ class _World:
             (case.target, case.minor): (
                 _failure(case.binding) if case.fails and case.binding else _resolved(case.binding)
             )
-            for case in cjm.cases(MINORS, NEXT)
+            for case in cjm.cases(MINORS)
         }
         self.answers.update(overrides or {})
         self.argvs: list[list[str]] = []
@@ -106,18 +113,51 @@ def test_resolve_refuses_a_resolution_holding_both_bindings() -> None:
 
 
 def test_the_cases_cover_every_table_entry() -> None:
-    expected = len(cjm.EXPECTED) * len(MINORS) + len(cjm.EXPECTED_315)
-    expected += len(cjm.NO_WHEEL) * len(MINORS)
-    all_cases = cjm.cases(MINORS, NEXT)
+    below = [m for m in MINORS if m != NEXT]
+    expected = len(cjm.EXPECTED) * len(below) + len(cjm.EXPECTED_315)
+    expected += len(cjm.NO_WHEEL) * len(below) + len(cjm.NO_WHEEL_315)
+    all_cases = cjm.cases(MINORS)
     assert len(all_cases) == expected
-    assert {c.target for c in all_cases if c.minor == NEXT} == set(cjm.EXPECTED_315)
-    assert {(c.target, c.binding) for c in all_cases if c.fails} == set(cjm.NO_WHEEL.items())
+    assert {c.target for c in all_cases if c.minor == NEXT and not c.fails} == set(cjm.EXPECTED_315)
+    fails = {(c.target, c.binding) for c in all_cases if c.fails and c.minor != NEXT}
+    assert fails == set(cjm.NO_WHEEL.items())
+    fails_315 = {(c.target, c.binding) for c in all_cases if c.fails and c.minor == NEXT}
+    assert fails_315 == set(cjm.NO_WHEEL_315.items())
+
+
+@pytest.mark.parametrize("minor", ["3.10", "3.15"])
+def test_each_minor_gets_its_own_copy_of_the_tables(minor: str) -> None:
+    for table in (cjm.expected_for(minor), cjm.no_wheel_for(minor)):
+        table["probe"] = None  # type: ignore[assignment]
+    for pinned in (cjm.EXPECTED, cjm.EXPECTED_315, cjm.NO_WHEEL, cjm.NO_WHEEL_315):
+        assert "probe" not in pinned
+
+
+@pytest.mark.parametrize(
+    ("minor", "table"),
+    [
+        ("3.10", "EXPECTED"),
+        ("3.14", "EXPECTED"),
+        ("3.15", "EXPECTED_315"),
+        ("3.16", "EXPECTED_315"),
+    ],
+)
+def test_each_minor_reads_the_table_its_markers_select(minor: str, table: str) -> None:
+    assert cjm.expected_for(minor) == dict(getattr(cjm, table))
+
+
+def test_the_supported_minors_include_315_so_its_pins_are_audited() -> None:
+    supported = [
+        f"{major}.{minor}"
+        for major, minor in supported_minors((CHECKOUT_ROOT / "pyproject.toml").read_text())
+    ]
+    assert NEXT in supported
 
 
 def test_the_audit_is_clean_when_every_case_holds() -> None:
     world = _World()
-    assert cjm.audit(MINORS, NEXT, run=world) == []
-    assert len(world.argvs) == len(cjm.cases(MINORS, NEXT))
+    assert cjm.audit(MINORS, run=world) == []
+    assert len(world.argvs) == len(cjm.cases(MINORS))
 
 
 @pytest.mark.parametrize(
@@ -144,6 +184,11 @@ def test_the_audit_is_clean_when_every_case_holds() -> None:
             id="gap-resolves",
         ),
         pytest.param(
+            {("x86_64-manylinux2014", NEXT): _resolved("jsonnet")},
+            "expected the binary-only resolve to fail naming jsonnet",
+            id="315-old-glibc-gap-resolves",
+        ),
+        pytest.param(
             {("aarch64-unknown-linux-musl", "3.11"): _failure("jsonnet")},
             "without naming gojsonnet alone",
             id="gap-fails-naming-the-other-binding",
@@ -153,7 +198,7 @@ def test_the_audit_is_clean_when_every_case_holds() -> None:
 def test_the_audit_names_each_contradiction(
     override: "dict[tuple[str, str], Compiled]", fragment: str
 ) -> None:
-    problems = cjm.audit(MINORS, NEXT, run=_World(override))
+    problems = cjm.audit(MINORS, run=_World(override))
     assert len(problems) == 1, problems
     assert fragment in problems[0]
 
@@ -163,33 +208,8 @@ def test_main_takes_no_arguments(capsys: pytest.CaptureFixture[str]) -> None:
     assert "python -m scripts.check_jsonnet_markers" in capsys.readouterr().err
 
 
-def test_the_canary_python_is_read_from_nightlys_python_canary_job() -> None:
-    nightly = (CHECKOUT_ROOT / ".github" / "workflows" / "nightly.yml").read_text()
-    canary = cjm.canary_python(nightly)
-    supported = [
-        f"{major}.{minor}"
-        for major, minor in supported_minors((CHECKOUT_ROOT / "pyproject.toml").read_text())
-    ]
-    assert canary not in supported, "the canary is one past the supported minors"
-    major, minor = (int(part) for part in canary.split("."))
-    assert f"{major}.{minor - 1}" == supported[-1]
-
-
-@pytest.mark.parametrize(
-    ("value", "accepted"),
-    [('"3.16"', True), ("3.16", False), ('"3"', False), ('"next"', False)],
-)
-def test_the_canary_python_must_be_a_quoted_minor(value: str, *, accepted: bool) -> None:
-    nightly = f"jobs:\n  python-canary:\n    env:\n      CANARY_PYTHON: {value}\n"
-    if accepted:
-        assert cjm.canary_python(nightly) == "3.16"
-    else:
-        with pytest.raises(ValueError, match=r"quoted MAJOR\.MINOR"):
-            cjm.canary_python(nightly)
-
-
 # --------------------------------------------------------------------------
-# --published: what PyPI publishes for a binding-less canary target, markers aside
+# --published: what PyPI publishes for a binding-less 3.15 target, markers aside
 # --------------------------------------------------------------------------
 
 
@@ -228,7 +248,7 @@ def test_published_resolves_each_binding_alone_markers_aside(tmp_path: Path) -> 
     assert index.sources == ["jsonnet\n", "gojsonnet\n"]
 
 
-def test_the_published_pin_covers_exactly_the_binding_less_canary_architectures() -> None:
+def test_the_published_pin_covers_exactly_the_binding_less_315_architectures() -> None:
     def arch(target: str) -> str:
         return target.split("-", 1)[0]
 
@@ -241,7 +261,7 @@ def test_the_published_probe_asks_for_a_current_glibc(tmp_path: Path) -> None:
     # 2.17) target would never see them, and the watcher would stay green the
     # day they ship (google/jsonnet#1355).
     index = _Index(set())
-    cjm.published_drift(NEXT, tmp_path, run=index)
+    cjm.published_drift(tmp_path, run=index)
     assert set(index.targets) == {"aarch64-manylinux_2_28"}
 
 
@@ -264,14 +284,14 @@ def test_a_probe_that_fails_for_any_other_reason_raises(tmp_path: Path, answer: 
 
 
 def test_published_drift_is_quiet_while_pypi_matches_the_pin(tmp_path: Path) -> None:
-    assert cjm.published_drift(NEXT, tmp_path, run=_Index(set())) == []
+    assert cjm.published_drift(tmp_path, run=_Index(set())) == []
 
 
 @pytest.mark.parametrize("binding", ["jsonnet", "gojsonnet"])
 def test_published_drift_names_a_binding_that_starts_publishing(
     tmp_path: Path, binding: str
 ) -> None:
-    (problem,) = cjm.published_drift(NEXT, tmp_path, run=_Index({binding}))
+    (problem,) = cjm.published_drift(tmp_path, run=_Index({binding}))
     assert problem.startswith(
         f"aarch64-manylinux_2_28 on Python {NEXT}: PyPI now publishes a binary wheel for {binding} "
     )
@@ -281,3 +301,63 @@ def test_published_drift_names_a_binding_that_starts_publishing(
 def test_main_accepts_only_the_published_flag(capsys: pytest.CaptureFixture[str]) -> None:
     assert cjm.main(["--published", "extra"]) == 2
     assert "[--published]" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------
+# the contributors' jsonnet: the dev group fills exactly the runtime gap
+# --------------------------------------------------------------------------
+
+# The marker environment each pinned target reports: what `uv pip compile
+# --python-platform` evaluates the markers against. musl shares glibc's.
+_TARGET_ENV = {
+    "x86_64-manylinux_2_28": ("linux", "x86_64"),
+    "x86_64-manylinux2014": ("linux", "x86_64"),
+    "x86_64-unknown-linux-musl": ("linux", "x86_64"),
+    "aarch64-manylinux2014": ("linux", "aarch64"),
+    "aarch64-unknown-linux-musl": ("linux", "aarch64"),
+    "aarch64-apple-darwin": ("darwin", "arm64"),
+    "x86_64-pc-windows-msvc": ("win32", "AMD64"),
+}
+
+
+def _dev_binding_lines() -> "list[str]":
+    document = tomllib.loads((CHECKOUT_ROOT / "pyproject.toml").read_text())
+    return [
+        spec
+        for group in document["dependency-groups"].values()
+        for spec in group
+        if isinstance(spec, str) and spec.split(">", 1)[0].split(";", 1)[0].strip() in cjm.BINDINGS
+    ]
+
+
+def test_the_dev_group_builds_a_binding_exactly_where_users_get_none() -> None:
+    """The dev group's binding line covers the runtime gap, and nothing else.
+
+    The suite renders a Jsonnet lab, so otto's own environment needs a binding where
+    the runtime markers give users none (Linux aarch64 on 3.15). The day a runtime
+    binding reaches a target, the dev line there is dead weight: drop it.
+    """
+    (line,) = _dev_binding_lines()
+    marker = Requirement(line).marker
+    assert isinstance(marker, Marker), line
+    supported = [
+        f"{major}.{minor}"
+        for major, minor in supported_minors((CHECKOUT_ROOT / "pyproject.toml").read_text())
+    ]
+    wrong = []
+    for minor in supported:
+        for target, binding in cjm.expected_for(minor).items():
+            sys_platform, machine = _TARGET_ENV[target]
+            env = {
+                "python_version": minor,
+                "python_full_version": f"{minor}.0",
+                "sys_platform": sys_platform,
+                "platform_machine": machine,
+            }
+            if marker.evaluate(env) != (binding is None):
+                wrong.append(f"{target} on {minor}: runtime binding {binding}")
+    assert wrong == [], (
+        f"the dev group's {line!r} must apply exactly where the runtime markers install no "
+        f"binding (scripts/check_jsonnet_markers.py); where a runtime binding now exists, "
+        f"narrow or drop it: {wrong}"
+    )

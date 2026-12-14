@@ -21,9 +21,9 @@ lowest ranks is taken -- the standard min-hash sample, uniform over subsets
 and without replacement.
 
 THE REASON IS THE REPRODUCE HANDLE'S SHELF LIFE, and it is about Python
-versions rather than about processes. This repository supports five interpreters
-and gates on all of them (``.python-versions``, and ci.yml's matrix: 3.10
-through 3.14), while the seed a failing run prints carries no interpreter
+versions rather than about processes. This repository supports several
+interpreters and gates on all of them (``.python-versions``, and ci.yml's
+matrix), while the seed a failing run prints carries no interpreter
 with it -- so the run that redraws those cells may well be a different Python
 from the run that failed, months and a bump later. A digest is fixed by its
 specification: same bytes in, same bytes out, on any conforming

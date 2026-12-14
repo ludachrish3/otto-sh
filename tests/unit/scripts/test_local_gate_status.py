@@ -466,7 +466,7 @@ def test_the_cli_post_uses_gh_on_path(tmp_path):
 
 def test_required_contexts_is_the_committed_list():
     got = lgs.required_contexts(CHECKOUT_ROOT / ".github/required_contexts.json")
-    assert len(got) == 23
+    assert len(got) == 25
     assert lgs.OWNER_APPROVAL in got
     assert "import-budget" in got
     assert "local-gate" in got

@@ -26,7 +26,7 @@ import nox_uv
 from packaging.tags import sys_tags
 from packaging.utils import canonicalize_name
 
-PYTHON_VERSIONS = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+PYTHON_VERSIONS = ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
 
 # The single-interpreter ("pinned") Python for sessions that don't span the
 # matrix. 3.10 — the oldest supported interpreter — deliberately: it is what
@@ -40,7 +40,7 @@ PRIMARY_PYTHON = "3.10"
 # filterwarnings=error a warning only fails on versions that actually run the
 # affected code, and the newest emits them first. The Makefile's NOX_CANARY
 # mirrors this value (hand-kept, like PRIMARY_PYTHON).
-CANARY_PYTHON = "3.14"
+CANARY_PYTHON = "3.15"
 
 # The floor and the ceiling. The floor runs everything, instrumented (the
 # HOSTLESS_UNIT, HOSTLESS_E2E and HOSTLESS_GUARDS bundles below); the ceiling
@@ -1324,31 +1324,32 @@ def _host_cell(session: nox.Session) -> OfflineCell:
 
 # `python -c` puts the checkout on sys.path, as for LOCKED_VERSION below, so
 # scripts/check_jsonnet_markers.py, the one table of which binding each target
-# installs, imports. EXPECTED_BINDING prints the binding a target's marker
-# installs on every supported Python (EXPECTED is one binding per target, which
-# holds while the next Python's differing pins stay in EXPECTED_315); CANARY_RESOLVE
-# checks a target's binary-only resolve on the next Python (EXPECTED_315),
-# which has no interpreter to install on.
+# installs under each Python, imports. EXPECTED_BINDING prints the binding a
+# target's marker installs under one Python (`expected_for`), or nothing where
+# it installs none (Linux aarch64 on 3.15, the documented gap).
 EXPECTED_BINDING = (
-    "import sys; from scripts.check_jsonnet_markers import EXPECTED; print(EXPECTED[sys.argv[1]])"
-)
-CANARY_RESOLVE = (
-    "import sys; from scripts.check_jsonnet_markers import EXPECTED_315, NIGHTLY, Case, "
-    "canary_python, check; target = sys.argv[1]; minor = canary_python(NIGHTLY.read_text()); "
-    "problem = check(Case(target, minor, EXPECTED_315[target])) if target in EXPECTED_315 "
-    "else None; print(problem or f'{target} on Python {minor}: ' + "
-    "('resolves as EXPECTED_315 pins' if target in EXPECTED_315 else 'no EXPECTED_315 pin')); "
-    "sys.exit(problem is not None)"
+    "import sys; from scripts.check_jsonnet_markers import expected_for; "
+    "print(expected_for(sys.argv[2]).get(sys.argv[1]) or '')"
 )
 
 
 def _expected_binding(session: nox.Session, cell: OfflineCell) -> str:
-    """Return the binding *cell*'s marker installs (``jsonnet`` or ``gojsonnet``)."""
+    """Return the binding *cell*'s marker installs under this session's Python."""
     said = session.run(
-        sys.executable, "-c", EXPECTED_BINDING, cell.target, silent=True, external=True
+        sys.executable,
+        "-c",
+        EXPECTED_BINDING,
+        cell.target,
+        str(session.python),
+        silent=True,
+        external=True,
     )
     if not isinstance(said, str) or not said.strip():
-        session.error(f"scripts/check_jsonnet_markers.py pins no binding for {cell.target}")
+        session.error(
+            f"scripts/check_jsonnet_markers.py pins no binding for {cell.target} on Python "
+            f"{session.python}: otto installs no Jsonnet binding there (docs/dependencies.md, "
+            "'Known gaps'), so this cell is not run on it"
+        )
     return said.strip()
 
 
@@ -1488,9 +1489,7 @@ def packaging_offline(session: nox.Session) -> None:
     The fresh venv's ``site-packages`` size is printed. Then the page's
     project flow ("Creating the project inside the gap", :func:`_air_gap_project`)
     runs over the same directory, with no index and no network, and the
-    project's ``.venv`` gets the same check. On the primary Python the
-    cell's target is also resolved, binary-only, for the next Python
-    (``EXPECTED_315``), which no interpreter here can install on.
+    project's ``.venv`` gets the same check.
 
     Nightly's `packaging-offline` jobs run it on every cell and Python. Like
     :func:`wheel_smoke`, it needs a built wheel (``make wheel-check``).
@@ -1500,8 +1499,6 @@ def packaging_offline(session: nox.Session) -> None:
     cell = _host_cell(session)
     binding = _expected_binding(session, cell)
     session.log(f"cell {cell.target}: {wheel.name} sha256 {digest}, binding {binding}")
-    if session.python == PRIMARY_PYTHON:
-        session.run(sys.executable, "-c", CANARY_RESOLVE, cell.target, external=True)
     root = _scratch(session, "offline")
     wheels = root / "wheels"
     session.install("pip")
@@ -1761,7 +1758,7 @@ def api_dump_invariance(session: nox.Session) -> None:
 
     One leg per interpreter, each under its own PYTHONHASHSEED (the version's
     digits, so never the gate's fixed 0): the committed golden must be
-    byte-identical to all five. Runtime dependencies only, and otto is not
+    byte-identical to every one. Runtime dependencies only, and otto is not
     installed, as `check-breaking` regenerates a commit (dump spec §5.2): the
     dump child puts `src` first on its own path.
     """

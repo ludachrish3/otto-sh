@@ -1201,8 +1201,7 @@ def test_the_reader_census_is_one_function_for_matrices_and_workflows():
 _WORKFLOW_QUICK = (
     'make quick PATHS="tests/unit/host/test_busybox_artifacts.py '
     "tests/unit/host/test_cut_sweep_shards.py "
-    "tests/unit/test_declared_harness_bounds.py "
-    'tests/unit/test_jsonnet_markers.py"'
+    'tests/unit/test_declared_harness_bounds.py"'
 )
 
 
@@ -3238,3 +3237,21 @@ def test_the_host_record_flag_runs_the_lane_only_for_a_diff_reaching_an_input(
     args = argparse.Namespace(repo=Path(), base="b", tip="t")
     assert gs._eligible_verb(args, None, "--host-record-eligible", gs.host_record_reach) == 0
     assert capsys.readouterr().out == f"run={'true' if eligible else 'false'}\n"
+
+
+@pytest.mark.parametrize(
+    ("path", "names"),
+    [
+        (".github/required_contexts.json", ["required_contexts.json", "REQUIRED_CONTEXTS_FILE"]),
+        (".python-versions", [".python-versions"]),
+    ],
+)
+def test_a_config_row_is_every_reader_of_its_file(path, names):
+    """A pinned data file routes to the tests that read it, and the row names every one."""
+    sources = {
+        p: (CHECKOUT_ROOT / p).read_text()
+        for p in _head_paths()
+        if p.startswith("tests/") and p.endswith(".py")
+    }
+    assert gs.classify_path(path) == gs.TESTS_LEAF
+    assert gs.config_readers(sources, names) == gs.CONFIG_ROWS[path]

@@ -379,8 +379,8 @@ verb should go. A gated surface may also carry a `target_ratio`: its
 command can cost), with both measured in the same run. A ratio survives a
 dependency update that makes every import cheaper or dearer, because both
 sides move together, so one target serves every interpreter. Each target is
-derived from the largest ratio measured across CPython 3.10 to 3.14 when it
-was set, rounded up to one decimal, plus 10%. A breach lists the surface's
+derived from the largest ratio measured across the CPython minors otto
+supported when it was set, rounded up to one decimal, plus 10%. A breach lists the surface's
 largest groups and every child process. The current targets sit beside each
 surface in `SURFACES`.
 
