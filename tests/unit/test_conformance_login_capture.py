@@ -517,3 +517,19 @@ def test_a_read_ending_inside_the_escape_after_a_prompt_still_settles():
     capture = _ChunkedTerminal(b"motd\r\n~ # ", b"\x1b[6", b"n")
     _login_contract._prompt_settled(capture, time.monotonic() + 5)  # type: ignore[arg-type]
     assert capture.terminal == b"motd\r\n~ # \x1b[6n"
+
+
+def test_no_other_test_spells_the_id_the_stimuli_keep_as_never_minted() -> None:
+    """Only the stimuli module states the never-minted id.
+
+    A test that builds a session with that id records it as minted on its
+    worker, and every lookalike a frame contract then prints is judged a leak.
+    """
+    stated = sorted(
+        str(path.relative_to(CHECKOUT_ROOT))
+        for path in (CHECKOUT_ROOT / "tests").rglob("*.py")
+        if NEVER_MINTED_ID in path.read_text(encoding="utf-8")
+    )
+    assert stated == ["tests/conformance/_frame_stimuli.py"], (
+        f"{NEVER_MINTED_ID} is spelled outside the stimuli module: {stated}"
+    )
