@@ -1316,6 +1316,73 @@ class TestSingleClientConsoleIsDeclared:
         assert ZephyrSerialFrame.single_client_console is True
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_plain", [False, True])
+async def test_close_all_stops_at_the_first_failed_default(fail_plain):
+    """Gathering the defaults would start later closes even when the first raises.
+
+    Only SSH can have a plain default, and its channel close is synchronous.
+    A console drains its one line and cannot have a second session.
+    """
+    mgr = session_manager(name="h")
+    mgr._session = default = AsyncMock(spec=ShellSession)
+    mgr._plain_session = plain = AsyncMock(spec=ShellSession)
+    mgr._baseline_user = "alice"
+    mgr._named_sessions["work"] = named = AsyncMock(spec=HostSession)
+    error = RuntimeError("channel close failed")
+    failing = plain if fail_plain else default
+    failing.close.side_effect = error
+
+    with pytest.raises(RuntimeError, match="channel close failed") as caught:
+        await mgr.close_all()
+
+    assert caught.value is error
+    default.close.assert_awaited_once_with()
+    assert plain.close.await_count == int(fail_plain)
+    named.close.assert_not_called()
+    assert mgr._session is (None if fail_plain else default)
+    assert mgr._baseline_user == (None if fail_plain else "alice")
+    assert mgr._plain_session is plain
+    assert mgr._named_sessions == {"work": named}
+
+
+@pytest.mark.asyncio
+async def test_close_all_cancelled_during_release_leaves_later_sessions_untouched():
+    from otto.cancel_safe import result_within
+    from tests._fixtures.clock import LONG_DEADLINE
+
+    async def release():
+        # Deliver cancellation at the first suspension inside the default close.
+        closing = asyncio.current_task()
+        assert closing is not None
+        closing.cancel()
+        await asyncio.Event().wait()
+
+    mgr = session_manager(name="h")
+    mgr._session = default = AsyncMock(spec=ShellSession)
+    default.close.side_effect = release
+    mgr._named_sessions["work"] = named = AsyncMock(spec=HostSession)
+    with pytest.raises(asyncio.CancelledError):
+        await result_within(mgr.close_all(), LONG_DEADLINE)
+
+    default.close.assert_awaited_once_with()
+    assert mgr._session is default
+    named.close.assert_not_called()
+    assert mgr._named_sessions == {"work": named}
+
+
+@pytest.mark.asyncio
+async def test_close_all_releases_a_lone_default_once():
+    mgr = session_manager(name="h")
+    mgr._session = default = AsyncMock(spec=ShellSession)
+    mgr._baseline_user = "alice"
+    await mgr.close_all()
+    await mgr.close_all()
+    default.close.assert_awaited_once_with()
+    assert mgr._session is None
+    assert mgr._baseline_user is None
+
+
 def test_session_manager_current_user_falls_back_to_login():
 
     conn = MagicMock(spec=["credentials"])
