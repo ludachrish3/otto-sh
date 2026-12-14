@@ -24,6 +24,7 @@ from otto.host.login_proxy import Cred
 from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
 from otto.logger.mode import LogMode
+from tests._collection import items_under
 from tests._fixtures._host_pool import DOCKER_HOST, docker_host_lease
 from tests._fixtures.docker_reap import reap_docker
 from tests._fixtures.env_guard import preserved_env_var
@@ -72,9 +73,8 @@ def pytest_collection_modifyitems(config, items):
     lane. Only ``tests/integration/host/`` distinguishes the lanes today,
     via per-param marks.
     """
-    for item in items:
-        if _INTEGRATION_ROOT in item.path.parents:
-            item.add_marker("integration")
+    for item in items_under(items, _INTEGRATION_ROOT):
+        item.add_marker("integration")
 
 
 def _default_ottopath_env_impl():

@@ -28,6 +28,7 @@ from otto.logger.mode import LogMode
 # tests/unit/scripts/test_lab_health.py. Reused so the hop-id index and the
 # password-SSH invocation exist once for the whole repository.
 from scripts.lab_health import _hop_index, _load_hosts, _run_ssh, _ssh_user_pass
+from tests._collection import items_under
 from tests._fixtures._console_lock import console_access
 from tests._fixtures.fd_watermark import fd_watermark_bracket
 from tests._fixtures.labdata import lab_data_path
@@ -416,9 +417,7 @@ def pytest_collection_modifyitems(config, items) -> None:
     ``bb1161`` param) in the bed's group, which a ``tests/unit`` run never
     did: the same item scheduled differently by invocation shape (#753).
     """
-    for item in items:
-        if _INTEGRATION_ROOT not in item.path.parents:
-            continue
+    for item in items_under(items, _INTEGRATION_ROOT):
         if "embedded" in item.keywords:
             # Don't override an explicit group (e.g. the fan-out tests).
             if item.get_closest_marker("xdist_group") is not None:

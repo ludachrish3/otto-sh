@@ -31,6 +31,7 @@ import subprocess
 import sys
 from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -49,23 +50,35 @@ _STABILITY_CAMPAIGN = CHECKOUT_ROOT / "scripts" / "stability_campaign.py"
 _VM_MARKERS = {"integration", "embedded", "hops"}
 
 
+class _FakeItem:
+    def __init__(self, path: Path, *marks, guest=False, file=None):
+        self.path = path
+        self.file = file or SimpleNamespace(path=path, stash=pytest.Stash())
+        self.keywords = {mark.name: mark for mark in marks}
+        self.callspec = SimpleNamespace(params={"host": "bb1161"} if guest else {})
+
+    def getparent(self, cls):
+        assert cls is pytest.File
+        return self.file
+
+    def add_marker(self, mark):
+        if isinstance(mark, str):
+            mark = getattr(pytest.mark, mark)
+        self.keywords[mark.name] = mark
+
+    def get_closest_marker(self, name):
+        return self.keywords.get(name)
+
+
 def test_integration_conftest_autostamps_integration():
     """G1: the integration/ conftest stamps `integration` by directory."""
     from tests.integration import conftest as integ
 
     integ_root = Path(integ.__file__).parent
 
-    class _FakeItem:
-        def __init__(self, path: Path) -> None:
-            self.path = path
-            self.added: list[str] = []
-
-        def add_marker(self, marker) -> None:
-            self.added.append(getattr(marker, "name", str(marker)))
-
     item = _FakeItem(integ_root / "host" / "test_example.py")
     integ.pytest_collection_modifyitems(config=None, items=[item])
-    assert "integration" in item.added
+    assert "integration" in item.keywords
 
 
 def test_busybox_conftest_autostamps_busybox():
@@ -82,24 +95,58 @@ def test_busybox_conftest_autostamps_busybox():
 
     bb_root = Path(bb.__file__).parent
 
-    class _FakeItem:
-        def __init__(self, path: Path) -> None:
-            self.path = path
-            self.added: list[str] = []
-
-        def add_marker(self, marker) -> None:
-            self.added.append(getattr(marker, "name", str(marker)))
-
     item = _FakeItem(bb_root / "test_example.py")
     bb.pytest_collection_modifyitems(config=None, items=[item])
-    assert "busybox" in item.added
+    assert "busybox" in item.keywords
 
     outsider = _FakeItem(TESTS_ROOT / "unit" / "test_example.py")
     bb.pytest_collection_modifyitems(config=None, items=[outsider])
-    assert "busybox" not in outsider.added, (
+    assert "busybox" not in outsider.keywords, (
         "the stamp must be scoped to its own tree — a hook that marks every "
         "item it is handed would deselect the whole suite from the default lanes"
     )
+
+
+def test_tier_hooks_preserve_exact_markers_in_a_mixed_collection(pytestconfig):
+    """All six hooks see the same paths, including distinct rows of one file."""
+    from tests.busybox import conftest as busybox
+    from tests.conformance import conftest as conformance
+    from tests.conftest import BUSYBOX_BED_GROUP
+    from tests.e2e import conftest as e2e
+    from tests.integration import conftest as integration
+    from tests.integration.busybox_bed import conftest as bed
+    from tests.integration.host import conftest as host
+
+    host_row = _FakeItem(TESTS_ROOT / "integration/host/test_example.py", guest=True)
+    items = [
+        host_row,
+        _FakeItem(
+            host_row.path, pytest.mark.xdist_group("explicit"), guest=True, file=host_row.file
+        ),
+        _FakeItem(TESTS_ROOT / "integration/busybox_bed/nested/test_example.py"),
+        _FakeItem(TESTS_ROOT / "busybox/nested/test_example.py"),
+        _FakeItem(TESTS_ROOT / "conformance/nested/test_example.py", pytest.mark.conformance),
+        _FakeItem(TESTS_ROOT / "e2e/nested/test_example.py"),
+        _FakeItem(TESTS_ROOT / "unit/test_example.py", guest=True),
+        _FakeItem(TESTS_ROOT / "integration_extra/test_example.py", guest=True),
+    ]
+    wrapper = e2e.pytest_collection_modifyitems(pytestconfig, items)
+    next(wrapper)
+    for suite in (bed, host, integration, busybox, conformance):
+        suite.pytest_collection_modifyitems(pytestconfig, items)
+    with pytest.raises(StopIteration):
+        next(wrapper)
+
+    assert [{name: mark.args for name, mark in item.keywords.items()} for item in items] == [
+        {"integration": (), "xdist_group": (BUSYBOX_BED_GROUP,)},
+        {"integration": (), "xdist_group": ("explicit",)},
+        {"integration": (), "xdist_group": (BUSYBOX_BED_GROUP,)},
+        {"busybox": ()},
+        {"conformance": ()},
+        {"e2e": ()},
+        {},
+        {},
+    ]
 
 
 def _decorator_marker_names(node: "ast.FunctionDef | ast.AsyncFunctionDef") -> set[str]:
@@ -1293,14 +1340,6 @@ def test_e2e_conftest_autostamps_e2e():
 
     e2e_root = Path(e2e.__file__).parent
 
-    class _FakeItem:
-        def __init__(self, path: Path) -> None:
-            self.path = path
-            self.added: list[str] = []
-
-        def add_marker(self, marker) -> None:
-            self.added.append(getattr(marker, "name", str(marker)))
-
     item = _FakeItem(e2e_root / "config" / "test_example.py")
     # The e2e hook is a wrapper (wrapper=True): the stamp runs pre-yield, the
     # offender re-append post-yield — drive both halves like pluggy would.
@@ -1308,7 +1347,7 @@ def test_e2e_conftest_autostamps_e2e():
     next(gen)
     with contextlib.suppress(StopIteration):
         gen.send(None)
-    assert "e2e" in item.added
+    assert "e2e" in item.keywords
 
 
 # --- The host-contract conformance tier (tests/conformance/) ------------------
@@ -1364,21 +1403,13 @@ def test_conformance_conftest_autostamps_conformance():
 
     conf_root = Path(conf.__file__).parent
 
-    class _FakeItem:
-        def __init__(self, path: Path) -> None:
-            self.path = path
-            self.added: list[str] = []
-
-        def add_marker(self, marker) -> None:
-            self.added.append(getattr(marker, "name", str(marker)))
-
     item = _FakeItem(conf_root / "test_example.py")
     conf.pytest_collection_modifyitems(config=None, items=[item])
-    assert "conformance" in item.added
+    assert "conformance" in item.keywords
 
     outsider = _FakeItem(TESTS_ROOT / "unit" / "test_example.py")
     conf.pytest_collection_modifyitems(config=None, items=[outsider])
-    assert "conformance" not in outsider.added, (
+    assert "conformance" not in outsider.keywords, (
         "the stamp must be scoped to its own tree — a hook that marks every "
         "item it is handed would deselect the whole suite from the default lanes"
     )
