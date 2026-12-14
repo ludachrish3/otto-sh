@@ -2649,6 +2649,8 @@ class _FakeHost:
         self.put_dirs_made: "list[str]" = []
         # Every destination a one-file or batch put was asked for, as given.
         self.put_dirs: "list[Path]" = []
+        # What a server whose root is not the host's landed, under that root.
+        self.server_root_files: "dict[str, bytes]" = {}
 
     #: Which shell answers ``session_pid_command``: a cancel closes the session it ran on.
     session = 4242
@@ -3065,6 +3067,8 @@ class _FakeHost:
             return self._put_tree(src, dest_dir)
         srcs = list(src) if isinstance(src, list) else [src]
         self.put_dirs.append(dest_dir)
+        if (elsewhere := self._a_server_root_put(srcs, dest_dir)) is not None:
+            return elsewhere
         resolved_dir = self._remote_dir(dest_dir, put=True)
         if resolved_dir is None:
             if "a-named-home-lands-in-the-scratch-directory" in self._twists:
@@ -3134,6 +3138,33 @@ class _FakeHost:
             )
         )
 
+    def _a_server_root_put(self, srcs: "list[Path]", dest_dir: Path) -> "Result | None":
+        """A put to a server whose root is not the host's; ``None`` on any other host.
+
+        One twisted server lands the files under its own root, where no host
+        path names them, and reports success; the other refuses the host path,
+        which it does not have.
+        """
+        if "the-server-lands-a-put-under-its-own-root" in self._twists:
+            for one in srcs:
+                self.server_root_files[f"/server-root{dest_dir}/{one.name}"] = one.read_bytes()
+            return aggregate_transfer(per_file={one: Result(status=Status.Success) for one in srcs})
+        if "the-server-refuses-every-host-path" in self._twists:
+            return self._server_refuses(srcs, dest_dir)
+        return None
+
+    @staticmethod
+    def _refuse_each(srcs: "list[Path]", msg: str) -> Result:
+        """A transfer that refuses every one of *srcs* with *msg*."""
+        return aggregate_transfer(
+            per_file={one: Result(status=Status.Error, msg=msg) for one in srcs}
+        )
+
+    @classmethod
+    def _server_refuses(cls, srcs: "list[Path]", where: Path) -> Result:
+        """Every one of *srcs* refused, as a server refuses a path it does not have."""
+        return cls._refuse_each(srcs, f"550 {where}: No such file or directory")
+
     def _a_later_source(self, landed: str, sent: "set[str]") -> "Result | None":
         """A refusal for a source whose name an earlier source of the call already took.
 
@@ -3169,13 +3200,10 @@ class _FakeHost:
             base = self.scratch or base
         return base / path
 
-    @staticmethod
-    def _a_named_home(srcs: "list[Path]", path: Path) -> Result:
+    @classmethod
+    def _a_named_home(cls, srcs: "list[Path]", path: Path) -> Result:
         """The refusal of a remote path that names another login's home."""
-        msg = f"{path}: a named home is not taken"
-        return aggregate_transfer(
-            per_file={one: Result(status=Status.Error, msg=msg) for one in srcs}
-        )
+        return cls._refuse_each(srcs, f"{path}: a named home is not taken")
 
     def _is_a_directory(self, dest_dir: Path) -> bool:
         """Whether a put may land in *dest_dir*: a directory this host holds.
@@ -3204,10 +3232,7 @@ class _FakeHost:
                 self._files[str(dest_dir)] = one.read_bytes()
                 per_file[one] = Result(status=Status.Success, value=dest_dir / one.name)
             return aggregate_transfer(per_file=per_file)
-        msg = f"{dest_dir}: No such file or directory"
-        return aggregate_transfer(
-            per_file={one: Result(status=Status.Error, msg=msg) for one in srcs}
-        )
+        return self._refuse_each(srcs, f"{dest_dir}: No such file or directory")
 
     def _report_progress(self, src: Path, landed: str, total: int) -> None:
         """Drive the progress handler the way ``BaseFileTransfer.put_files`` does.
@@ -3247,6 +3272,11 @@ class _FakeHost:
         if recursive:
             return self._get_tree(src, dest_dir)
         srcs = list(src) if isinstance(src, list) else [src]
+        if self._twists & {
+            "the-server-lands-a-put-under-its-own-root",
+            "the-server-refuses-every-host-path",
+        }:
+            return self._server_refuses(srcs, Path(srcs[0]).parent)
         if not dest_dir.is_dir():
             return self._get_into_a_missing_dir(srcs, dest_dir)
         sent: "set[str]" = set()
@@ -3303,10 +3333,7 @@ class _FakeHost:
                 dest_dir.write_bytes(data)
                 per_file[one] = Result(status=Status.Success, value=dest_dir / Path(one).name)
             return aggregate_transfer(per_file=per_file)
-        msg = f"{dest_dir}: No such file or directory"
-        return aggregate_transfer(
-            per_file={one: Result(status=Status.Error, msg=msg) for one in srcs}
-        )
+        return self._refuse_each(srcs, f"{dest_dir}: No such file or directory")
 
     def _put_tree(self, src: Path, dest_dir: Path):
         """Store every file AND every directory under *src*, keyed by its landed path."""
@@ -4081,6 +4108,56 @@ async def test_a_path_contract_fails_as_exactly_the_parts_a_break_reaches(
     assert host._files == {}, sorted(host._files)
     if "rmdir-succeeds-and-removes-nothing" not in twists:
         assert host._dirs == set(), sorted(host._dirs)
+
+
+_MISLANDED_PARTS = {
+    "checksum": ("put", "get"),
+    "space": ("put", "get"),
+    "duplicate": ("put-concurrent", "put-serial-later-refused", "put-serial-bytes"),
+}
+"""The parts each path contract fails when the server lands a put under its own root."""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("contract", sorted(_PATH_CONTRACTS))
+@pytest.mark.parametrize(
+    "twist", ["the-server-refuses-every-host-path", "the-server-lands-a-put-under-its-own-root"]
+)
+async def test_a_path_contract_fails_on_a_server_whose_root_is_not_the_host_s(
+    contract, twist, tmp_path
+):
+    """A server that refuses the host path fails each contract as the chrooted cell declares.
+
+    It fails no part of the duplicate contract, whose judges take a clean
+    refusal. One that lands a put under its own root fails every put the host
+    reads back, and its gets as the refusing server's do. Neither leaves a
+    file at a host path.
+    """
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    local = tmp_path / "local"
+    local.mkdir()
+    host = _FakeHost(twist)
+    failed = (
+        _path_contract._JAIL_PARTS[_PATH_CONTRACTS[contract].__name__]
+        if twist == "the-server-refuses-every-host-path"
+        else _MISLANDED_PARTS[contract]
+    )
+    kwargs = {
+        "resolved_cell": _fake_cell(host),
+        "remote_scratch": remote,
+        "tmp_path": local,
+        "worker_id": "gw10",
+    }
+    if not failed:
+        await _PATH_CONTRACTS[contract](**kwargs)
+    else:
+        with pytest.raises(AssertionError) as caught:
+            await _PATH_CONTRACTS[contract](**kwargs)
+        assert type(caught.value) is parts_failed(*failed), caught.value
+    assert host._files == {}, sorted(host._files)
+    assert host._dirs == set(), sorted(host._dirs)
+    assert bool(host.server_root_files) is (twist == "the-server-lands-a-put-under-its-own-root")
 
 
 @pytest.mark.asyncio

@@ -1946,7 +1946,7 @@ def _domain(
     module: types.ModuleType, space: "list[ResolvedCell]", monkeypatch: pytest.MonkeyPatch
 ) -> "list[str]":
     """The labels of *space* *module*'s ``applicable_cell`` takes, with *space* as the venue."""
-    monkeypatch.setattr(_path_domain, "_venue_domain", lambda: path_domain(space))
+    monkeypatch.setattr(_path_domain, "_venue_domain", lambda extras: path_domain(space))
     return sorted(cell_label(rc) for rc in space if module.applicable_cell(rc))
 
 

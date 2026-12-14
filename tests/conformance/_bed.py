@@ -516,6 +516,15 @@ def bed_lab_of(element: str) -> str:
     raise ValueError(f"{element!r} is in none of the bed's labs {BED_LABS}")
 
 
+def bed_login(element: str, term: str, host: "BaseHost | None" = None) -> "str | None":
+    """The login *element*'s session over *term* authenticates as, read off its lab entry.
+
+    *host* is *element*'s unpinned host when the caller has built it already.
+    """
+    built = _unpinned_bed_host(element) if host is None else host
+    return login_on(dict(host_data(element, BED_TECH)), term, family=family_of(built))
+
+
 def ssh_default_cell(element: str) -> "Cell":
     """*element*'s cell over ``ssh`` with the transfer its lab entry defaults to.
 
@@ -801,7 +810,7 @@ def bed_space() -> "list[ResolvedCell]":
         entry = dict(host_data(cell.element, BED_TECH))
         proxied = proxied_on(entry, cell.term, family=family_of(host))
         switch_user = switch_user_on(entry, cell.term, family=family_of(host))
-        login = login_on(entry, cell.term, family=family_of(host))
+        login = bed_login(cell.element, cell.term, host)
         if switch_user is not None and switch_user == login:
             raise RuntimeError(
                 f"{cell.element}: the second user {switch_user!r} is the login itself"

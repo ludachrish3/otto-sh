@@ -47,13 +47,18 @@ def path_domain(space: "Sequence[ResolvedCell]") -> "frozenset[str]":
 
 
 @functools.cache
-def _venue_domain() -> "frozenset[str]":
-    return path_domain(_conformance_conftest.venue_space())
+def _venue_domain(extras: "tuple[str, ...]") -> "frozenset[str]":
+    return path_domain(_conformance_conftest.venue_space(extras))
 
 
-def in_path_domain(resolved: ResolvedCell) -> bool:
-    """Whether *resolved* is in the path domain of the venue's whole space."""
-    return cell_label(resolved) in _venue_domain()
+def in_path_domain(resolved: ResolvedCell, extras: "tuple[str, ...]" = ()) -> bool:
+    """Whether *resolved* is in the path domain of the venue's whole space.
+
+    *extras* are the extra cells the asking module draws
+    (``tests/conformance/conftest.py``, ``extras_of``): its space is the
+    venue's with those added.
+    """
+    return cell_label(resolved) in _venue_domain(extras)
 
 
 def run_token() -> str:
@@ -73,7 +78,7 @@ def use_name(suffixes: "Mapping[str, str]", worker_id: str, token: str, use: str
 
 @dataclass(frozen=True)
 class Known:
-    """A known product break of one item on one transfer backend."""
+    """A known product break of one item on one transfer backend or one kind of cell."""
 
     issue: str
     """The issue that tracks it, as ``#NNNN``."""
@@ -86,13 +91,17 @@ class Known:
 
 
 def known_item_failure(
-    table: "Mapping[tuple[str, str], Known]", resolved: ResolvedCell, test_name: str
+    table: "Mapping[tuple[str, str], Known | None]", resolved: ResolvedCell, test_name: str
 ) -> "KnownFailure | None":
-    """The known break *table* names for *test_name* on *resolved*'s transfer backend.
+    """The known break *table* names for *test_name* on *resolved*'s kind or transfer backend.
 
-    The expected failure is bounded by the break's exact set of failed parts.
+    A row keyed by the cell's kind is the cell's own and wins over its
+    transfer's; a kind's row of ``None`` says the item has no known break
+    there. The expected failure is bounded by the break's exact set of
+    failed parts.
     """
-    known = table.get((test_name, resolved.cell.transfer))
+    key = (test_name, resolved.kind)
+    known = table[key] if key in table else table.get((test_name, resolved.cell.transfer))
     if known is None:
         return None
     return KnownFailure(reason=f"{known.what} ({known.issue})", raises=parts_failed(*known.parts))
