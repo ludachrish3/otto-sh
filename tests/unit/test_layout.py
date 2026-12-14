@@ -220,6 +220,17 @@ def test_is_run_dir_truth_table(tmp_path, name, marker, expected):
     assert is_run_dir(_dir(tmp_path, name, marker=marker)) is expected
 
 
+def test_is_run_name_is_the_name_step_of_is_run_dir(tmp_path):
+    """The file-free test a walk asks first is the one is_run_dir itself starts with."""
+    from otto.layout import is_run_dir, is_run_name, run_dir_name
+
+    assert is_run_name(run_dir_name(_T))
+    assert is_run_name(run_dir_name(_T, "get"))
+    assert not is_run_name("notes")
+    # A marked directory without the name is not a run: the name is required.
+    assert not is_run_dir(_dir(tmp_path, "notes", marker="file"))
+
+
 def test_is_run_dir_of_a_missing_path_is_false(tmp_path):
     from otto.layout import is_run_dir
 

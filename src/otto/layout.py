@@ -140,23 +140,29 @@ def command_file(run: Path) -> Path:
     return run / COMMAND_FILE
 
 
+def is_run_name(name: str) -> bool:
+    """Whether *name* is one :func:`run_dir_name` writes: the test that reads no file.
+
+    The first step of :func:`is_run_dir`, on its own for a walk that has a
+    cheaper question to ask of a run-named entry before the full test (the
+    ``--log-days`` prune reads the entry's age first).
+    """
+    return bool(RUN_DIR_NAME_RE.match(name))
+
+
 def is_run_dir(path: Path) -> bool:
     """Whether *path* is a run dir otto made: run-named, not a symlink, and marked.
 
     The one test of "this is a run", for the ``--log-days`` prune and every
-    reader that looks for runs. The name is matched first and costs nothing;
-    only a run-named entry is asked about the filesystem. A symlink is never a
-    run (:func:`otto.utils.is_real_dir`, the one rule a deleting walk enters
-    by), so a walk that trusts this answer cannot reach through a link into
-    another tree.
+    reader that looks for runs. The name is matched first and costs nothing
+    (:func:`is_run_name`); only a run-named entry is asked about the
+    filesystem. A symlink is never a run (:func:`otto.utils.is_real_dir`, the
+    one rule a deleting walk enters by), so a walk that trusts this answer
+    cannot reach through a link into another tree.
     """
     from .utils import is_real_dir
 
-    return (
-        bool(RUN_DIR_NAME_RE.match(path.name))
-        and is_real_dir(path)
-        and (path / RUN_MARKER).is_file()
-    )
+    return is_run_name(path.name) and is_real_dir(path) and (path / RUN_MARKER).is_file()
 
 
 def host_logs_dir(base: Path, host_id: str) -> Path:
