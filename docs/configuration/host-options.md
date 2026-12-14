@@ -792,7 +792,9 @@ has no ``extra`` — all netcat knobs are curated fields.
 
 ``scp_options`` and ``sftp_options`` also carry ``max_concurrent_transfers``
 (default ``null``): how many files of one transfer are in flight at once, one
-SSH session each. ``null`` derives a bound that fits a default sshd — see
+SSH session each. An ``scp`` get of several files counts batches instead: it
+fetches them over at most that many sessions, several files to each.
+``null`` derives a bound that fits a default sshd — see
 {ref}`transfer-channel-budget` below.
 
 Each of these backends reports transfer progress at a fixed stride — the most
@@ -1207,6 +1209,11 @@ file, and the 8 is halved to 4 rather than spent: a full fan-out then takes
 only half the usable budget and the other half is still there for whatever
 else you run on that connection while the batch is in flight — your own
 ``run`` calls, a second transfer on another backend, an interactive session.
+An ``scp`` get of several files spends the same budget on batches: each
+session fetches a share of the files, so a 200-file get opens 4 sessions
+rather than 200, and the device starts 4 ``scp`` processes rather than 200.
+A source name the remote shell would read as more than one plain word (a
+space, a quote, ``~``, a wildcard) is still fetched in a session of its own.
 (A ``user=`` transfer authenticates separately and rides its own SSH
 connection, so it does not share this budget; it has one of its own.) Set
 ``max_concurrent_transfers`` on the protocol's own options table when the
