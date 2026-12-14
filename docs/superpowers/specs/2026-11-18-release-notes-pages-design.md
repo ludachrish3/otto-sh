@@ -138,10 +138,13 @@ All of these are additions next to the parser. The existing contract stays:
   is an error naming the tag ("delete the stray local tag"). Here is why:
   `cliff.toml`'s `tag_pattern` is read as an unanchored regex by git-cliff
   and as a glob by git (`release_events.release_tag_glob`), so anchoring it
-  would break the glob reader. A stray local tag such as
-  `pre-squash-exec-cli-verb` also steals commits from the real release in
+  would break the glob reader. The pattern is therefore written so both
+  readers select the same tags (`v`, a digit, then a digit or a dot): a tag
+  that merely contains a `v`, such as the `ci-assets-kmodcov-inputs-1` asset
+  tag the repository carries, is a release to neither. A stray tag that does
+  match, such as `pre-v1.x`, also steals commits from the real release in
   git-cliff's grouping, so the honest answer is to refuse, not to filter.
-  CI and Read the Docs never carry such tags. Releases below
+  Releases below
   `FIRST_RELEASE` are read for corrections but get no page.
 - **Errors (exit 1, with the fix named):**
   - git-cliff missing or failing;

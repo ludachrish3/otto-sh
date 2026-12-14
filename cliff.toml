@@ -142,7 +142,12 @@ commit_parsers = [
 ]
 
 filter_commits = false
-tag_pattern = "v[0-9]*"
+# Two readers: git-cliff takes this as an UNANCHORED regular expression, git
+# as a glob (`release_events.release_tag_glob`). It is written so both select
+# the same tags: a `v`, a digit, then a digit or a dot. `v[0-9]*` did not: as
+# a regex a lone `v` satisfies it, so an asset tag on the tip
+# (`ci-assets-kmodcov-inputs-1`) was read as a release.
+tag_pattern = "v[0-9][0-9.]*"
 sort_commits = "newest"
 
 # NO `[remote.github]`, deliberately. Declaring it makes git-cliff fetch

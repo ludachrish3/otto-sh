@@ -500,8 +500,9 @@ def release_tag_glob(config: Path = CLIFF_CONFIG) -> str:
 
     git-cliff reads it as a regular expression and git as a glob (``git
     describe --match``, ``git tag --list``). ``cliff.toml`` writes it so that
-    both select otto's ``v<digit>...`` tags, and every reader that asks git for
-    a release tag takes the pattern from here.
+    both select otto's ``v<digit>...`` tags and neither selects a tag that
+    merely contains a ``v``, and every reader that asks git for a release tag
+    takes the pattern from here.
     """
     return tomli.loads(config.read_text(encoding="utf-8"))["git"]["tag_pattern"]
 

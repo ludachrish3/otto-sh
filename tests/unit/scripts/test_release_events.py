@@ -12,6 +12,7 @@ The correction tests build throwaway repositories under ``tmp_path`` with
 """
 
 import json
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -812,3 +813,31 @@ def test_the_release_tag_glob_is_cliff_s_tag_pattern_and_selects_only_release_ta
         repo.git("tag", tag)
     listed = repo.git("tag", "--list", release_events.release_tag_glob()).split()
     assert sorted(listed) == ["v0.10.0", "v0.9.0"]
+
+
+_RELEASE_TAGS = ("v0.9.0", "v0.10.0", "v1.0.0rc1", "v10.2.3")
+_OTHER_TAGS = (
+    "ci-assets-kmodcov-inputs-1",
+    "ci-assets-kmodcov-guests-1",
+    "ci-assets-busybox-1",
+    "plans-archive-2026-08-03",
+    "pre-squash-exec-cli-verb",
+    "vendor",
+)
+
+
+def test_both_readers_of_the_tag_pattern_select_the_same_tags(tmp_path):
+    """git reads cliff.toml's pattern as a glob and git-cliff as an unanchored regex.
+
+    One string has two readers, so it is written to select the same tags under
+    both: a tag that merely contains a ``v`` is a release to neither.
+    """
+    pattern = release_events.release_tag_glob()
+    as_regex = re.compile(pattern)
+    assert [t for t in _RELEASE_TAGS + _OTHER_TAGS if as_regex.search(t)] == list(_RELEASE_TAGS)
+    repo = TmpGitRepo(tmp_path / "repo")
+    repo.write("a.txt", "a\n")
+    repo.commit("feat: first")
+    for tag in _RELEASE_TAGS + _OTHER_TAGS:
+        repo.git("tag", tag)
+    assert sorted(repo.git("tag", "--list", pattern).split()) == sorted(_RELEASE_TAGS)

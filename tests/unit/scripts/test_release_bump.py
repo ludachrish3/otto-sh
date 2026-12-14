@@ -606,7 +606,7 @@ def test_real_git_cliff_new_version_survives_a_census_that_cannot_parse_the_rc_t
 def test_git_last_tag_ignores_a_non_version_tag_via_match(tmp_path_factory) -> None:
     """A non-version tag (e.g. an archive marker) newer than the last release
 
-    must not be picked -- ``--match 'v[0-9]*'`` mirrors cliff.toml's own
+    must not be picked -- ``--match`` mirrors cliff.toml's own
     ``tag_pattern``.
     """
     repo = TmpGitRepo(tmp_path_factory.mktemp("matchrepo"), dates="2026-01-01T00:00:00Z")

@@ -295,9 +295,26 @@ def test_a_stray_v_tag_is_refused_by_name(tmp_path: Path) -> None:
     c("one", "feat(cli): one")
     c.tag("v0.1.0")
     c("two", "feat(cli): two")
-    c.tag("pre-v-x")
-    with pytest.raises(rn.RenderError, match="pre-v-x"):
+    c.tag("pre-v1.x")
+    with pytest.raises(rn.RenderError, match=r"pre-v1\.x"):
         rn.render(repo.root)
+
+
+def test_a_tag_that_only_contains_a_v_is_no_release(tmp_path: Path) -> None:
+    """An asset tag on the tip (``ci-assets-kmodcov-inputs-1``) takes nothing from a release.
+
+    git-cliff reads ``tag_pattern`` as an unanchored regular expression, so a
+    pattern that a lone ``v`` satisfies selects every tag with a ``v`` in it.
+    """
+    repo = _seed(tmp_path / "asset")
+    c = _Writer(repo)
+    c("one", "feat(cli): one")
+    c.tag("v0.1.0")
+    c("two", "feat(cli): two")
+    for tag in ("ci-assets-kmodcov-inputs-1", "ci-assets-kmodcov-guests-1", "vendor"):
+        c.tag(tag)
+    pages = rn.render(repo.root)
+    assert not any("kmodcov" in name or "vendor" in name for name in pages), sorted(pages)
 
 
 def test_no_tagged_release_is_refused(tmp_path: Path) -> None:
