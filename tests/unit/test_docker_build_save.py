@@ -22,6 +22,7 @@ state="$FAKE_DOCKER_STATE/tag"
 case "$1" in
 build)
     for ctx in "$@"; do :; done
+    printf '%s\\n' "$@" >"$ctx/build-args"
     echo "$(basename "$ctx")" >"$state.new"
     sleep 0.4
     mv "$state.new" "$state"
@@ -55,7 +56,14 @@ def test_two_checkouts_each_save_and_record_their_own_build(tmp_path: Path) -> N
         context = tmp_path / name
         context.mkdir()
         tarball = context / "image.tar"
-        argv = [str(DOCKER_BUILD_SAVE), "img:e2e", str(tarball), str(context)]
+        argv = [
+            str(DOCKER_BUILD_SAVE),
+            "img:e2e",
+            str(tarball),
+            "--platform",
+            "linux/arm64",
+            str(context),
+        ]
         runs.append((name, tarball, subprocess.Popen(argv, env=env)))
     try:
         for _, _, proc in runs:
@@ -67,6 +75,8 @@ def test_two_checkouts_each_save_and_record_their_own_build(tmp_path: Path) -> N
     for name, tarball, _ in runs:
         assert tarball.read_text().strip() == name
         assert saved_image_id(tarball) == name
+        args = (tarball.parent / "build-args").read_text().splitlines()
+        assert args[args.index("--platform") + 1] == "linux/arm64"
 
 
 def test_every_image_fixture_builds_through_the_helper() -> None:

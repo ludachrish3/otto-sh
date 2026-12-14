@@ -18,11 +18,13 @@ guards are what keeps the next lab from drifting the same way.
 """
 
 import re
+import shlex
 
 import pytest
 
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.conformance import _vocabulary
+from tests.e2e.cov._project5_build import DOCKER_BUILD_SAVE
 
 _TABLE_ROW = re.compile(r"^(v\d+_\d+)\|([^|\n]+)", re.MULTILINE)
 
@@ -81,5 +83,8 @@ def test_project_ctr_builds_its_runtime_image_for_the_platform_its_base_names():
     build = (CHECKOUT_ROOT / "tests" / "project_ctr" / "build.sh").read_text()
     dockerfile = (CHECKOUT_ROOT / "tests" / "project_ctr" / "docker" / "Dockerfile").read_text()
     assert re.search(r"^FROM arm64v8/", dockerfile, re.MULTILINE)
-    (build_line,) = [line for line in build.splitlines() if "docker build" in line]
-    assert "--platform linux/arm64" in build_line
+    commands = build.replace("\\\n", "").splitlines()
+    (build_line,) = [line for line in commands if DOCKER_BUILD_SAVE.name in line]
+    args = shlex.split(build_line, comments=True)
+    build_args = args[3:]  # The helper consumes the tag and tarball first.
+    assert build_args[build_args.index("--platform") + 1] == "linux/arm64"
