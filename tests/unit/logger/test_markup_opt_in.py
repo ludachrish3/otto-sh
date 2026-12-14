@@ -150,3 +150,71 @@ def test_the_file_formatter_renders_an_opted_in_record():
     # The record is restored, so the second file renders the same thing.
     assert record.msg == "[bold]ok[/bold]"
     assert formatter.format(record) == first
+
+
+def _count_markup_renders(monkeypatch) -> list[str]:
+    """Record every message the file formatters hand to a capture console to render."""
+    from otto.logger import formatters
+
+    rendered: list[str] = []
+    for rich in (False, True):
+        console = formatters._capture_console(rich)
+        stock = console.print
+
+        def counting(*objects, _stock=stock, **kwargs):
+            rendered.extend(str(obj) for obj in objects)
+            return _stock(*objects, **kwargs)
+
+        monkeypatch.setattr(console, "print", counting)
+    # The memo outlives a test: start each count from an empty one.
+    formatters._markup_text.cache_clear()
+    return rendered
+
+
+def test_the_two_log_files_render_one_records_markup_once(tmp_path, monkeypatch):
+    """``console.log`` and ``verbose.log`` show one record: its markup is rendered for both at once.
+
+    Every line a host prints is such a record, so a second render is paid per
+    line of output.
+    """
+    rendered = _count_markup_renders(monkeypatch)
+
+    def emit() -> None:
+        log = logging.getLogger("otto")
+        log_relayed(log, logging.INFO, "[yellow]@h > | ", "first [x] line")
+        log_relayed(log, logging.INFO, "[yellow]@h > | ", "second line")
+        log_relayed(log, logging.INFO, "[yellow]@h > | ", "first [x] line")
+
+    sinks = _log_and_read(tmp_path, monkeypatch, emit)
+    assert rendered == [
+        "[yellow]@h > | first \\[x] line",
+        "[yellow]@h > | second line",
+        "[yellow]@h > | first \\[x] line",
+    ]
+    for name in ("console.log", "verbose.log"):
+        lines = [line.split("] ", 1)[1] for line in sinks[name].splitlines()]
+        assert lines == ["@h > | first [x] line", "@h > | second line", "@h > | first [x] line"]
+
+
+@pytest.mark.parametrize("rich", [False, True])
+def test_a_markup_render_is_not_reused_across_modes_or_emoji(rich):
+    """A plain file and a rich one, or an emoji pass on and off, each get their own render."""
+    from otto.logger import formatters
+
+    formatters._markup_text.cache_clear()
+    formatter, other = RichFormatter(), RichFormatter()
+    formatter.rich, other.rich = rich, not rich
+
+    def record(*, emoji: bool) -> logging.LogRecord:
+        made = logging.LogRecord(
+            "otto", logging.INFO, __file__, 1, "[bold]ok[/bold] :tada:", None, None
+        )
+        made.markup, made.emoji = True, emoji
+        return made
+
+    with_emoji = formatter.format(record(emoji=True)).split("] ", 1)[1]
+    without = formatter.format(record(emoji=False)).split("] ", 1)[1]
+    assert _ANSI.sub("", with_emoji) == "ok 🎉"
+    assert _ANSI.sub("", without) == "ok :tada:"
+    assert ("\x1b[" in with_emoji) is rich
+    assert ("\x1b[" in other.format(record(emoji=True))) is (not rich)

@@ -130,6 +130,29 @@ def _capture_console(rich: bool) -> Console:
     return _file_console(rich)
 
 
+def _render_markup(msg: object, emoji: "bool | None", rich: bool) -> str:
+    """Return *msg* rendered as Rich markup by the capture console of mode *rich*."""
+    console = _capture_console(rich)
+    with console.capture() as capture:
+        console.print(msg, markup=True, emoji=emoji, soft_wrap=True)
+    return capture.get()
+
+
+@functools.lru_cache(maxsize=1)
+def _markup_text(msg: str, emoji: bool, rich: bool) -> str:
+    """Return what :func:`_render_markup` returns for *msg*, rendered once for both log files.
+
+    ``console.log`` and ``verbose.log`` each have a :class:`RichFormatter` of
+    their own, and the listener hands them one record in turn, so the second
+    asks for the render the first just made. What a capture console prints
+    depends on the text, the emoji switch and the mode alone (it reads nothing
+    from the environment, see :func:`_file_console`), so the last render is
+    kept and given again: one entry, replaced by the next record. Every line a
+    host prints is such a record.
+    """
+    return _render_markup(msg, emoji, rich)
+
+
 def format_log_time(dt: datetime) -> Text:
     """Format a datetime as a bracketed ``[ YYYY-MM-DD HH:MM:SS.mmm ]`` Rich Text."""
     return Text(f"[ {dt.strftime('%Y-%m-%d %H:%M:%S')}.{dt.microsecond // 1000:03d} ]")
@@ -709,16 +732,11 @@ class RichFormatter(MultilineFormatter):
         """
         if not getattr(record, "markup", False):
             return record
-        console = _capture_console(self.rich)
-        with console.capture() as capture:
-            console.print(
-                record.msg,
-                markup=True,
-                emoji=getattr(record, "emoji", True),
-                soft_wrap=True,
-            )
-
-        record.msg = capture.get()
+        emoji = getattr(record, "emoji", True)
+        if isinstance(record.msg, str) and isinstance(emoji, bool):
+            record.msg = _markup_text(record.msg, emoji, self.rich)
+        else:
+            record.msg = _render_markup(record.msg, emoji, self.rich)
         return record
 
     @property
