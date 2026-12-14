@@ -1277,8 +1277,10 @@ def _importable(module: str, libs: "Sequence[Path]") -> bool:
     code runs before the session's guards are up. What this process has
     already imported does not count, so the answer is the same in every
     process: a module an embedding program put only in ``sys.modules`` is
-    not installed (docs/contributing.md, "Never branch on import state").
+    not installed.
     """
+    # The rule behind the last sentence: docs/contributing.md, "Never branch
+    # on import state".
     from ..config.project import find_init_module
 
     return find_init_module(module, list(libs)) is not None
