@@ -159,7 +159,20 @@ def project_root(request, tmp_path) -> Path:
 
 
 @pytest.fixture
-def _generated_modules_evicted(tmp_path, project_root, monkeypatch):
+def inner_pytest_env(monkeypatch):
+    """Keep the outer run's pytest environment out of an in-process pytest session.
+
+    ``PYTEST_ADDOPTS`` and ``PYTEST_PLUGINS`` reach an inner ``pytest.main``
+    despite its ``addopts=`` override, so ``PYTEST_ADDOPTS=-n0 pytest ...``
+    would hand xdist's ``-n0`` to a session that does not load xdist. Both
+    are removed: the inner session takes only the arguments it is given.
+    """
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.delenv("PYTEST_PLUGINS", raising=False)
+
+
+@pytest.fixture
+def _generated_modules_evicted(tmp_path, project_root, inner_pytest_env):
     """Drop the modules an in-process session imported from this test's roots; restore sys.path.
 
     ``run_tests`` runs its pytest sessions in THIS interpreter, and pytest's
@@ -167,13 +180,11 @@ def _generated_modules_evicted(tmp_path, project_root, monkeypatch):
     module ``test_c``. A later test that writes its own ``test_c.py`` elsewhere
     would then collide with the stale entry, so every module whose file lives
     under this test's *tmp_path*, or under its :func:`project_root` when that
-    is elsewhere, is evicted afterwards. ``PYTEST_ADDOPTS`` reaches an inner
-    ``pytest.main`` despite its ``addopts=`` override, so the outer run's is
-    removed: the inner session takes only the arguments otto gives it.
+    is elsewhere, is evicted afterwards. The outer run's pytest environment
+    stays out of the session (:func:`inner_pytest_env`).
     """
     import sys
 
-    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     saved_path = list(sys.path)
     yield
     sys.path[:] = saved_path

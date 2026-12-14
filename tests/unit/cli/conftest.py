@@ -36,6 +36,7 @@ from tests._fixtures.labdata import write_lab_json
 from tests._fixtures.project_scaffold import make_project
 from tests._fixtures.run_projects import (  # noqa: F401 — fixtures, shared with tests/unit/suite
     _generated_modules_evicted,
+    inner_pytest_env,
     one_project,
     project_root,
     tmpfs_root,

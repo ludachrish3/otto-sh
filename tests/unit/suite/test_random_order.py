@@ -129,6 +129,7 @@ def _inner_session(suite_path, plugin, *, seed=None):
         sys.modules.pop(suite_path.stem, None)
 
 
+@pytest.mark.usefixtures("inner_pytest_env")
 class TestSeedIsAnnounced:
     def test_random_run_logs_the_reproduce_flag(self, tmp_path, caplog):
         from otto.suite.plugin import OttoPlugin
