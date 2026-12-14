@@ -65,6 +65,8 @@ from .session import (
     _PatternReaderTransport,
     _SessionProxyIO,
     identity_fold,
+    open_ssh_process,
+    readiness_seconds,
 )
 from .telnet import TELNET_EOL, telnet_line_ends
 
@@ -870,6 +872,7 @@ async def run_ssh_login(
     via_login: str = "",
     host_id: str = "",
     bridge_setup: "BridgeSetup | None" = None,
+    open_deadline: float | None = None,
 ) -> int | None:
     """Open a PTY-backed SSH shell on ``conn`` and bridge it to the terminal.
 
@@ -910,6 +913,11 @@ async def run_ssh_login(
     (``SessionManager._bridge_setup()``) and is read only on
     that path. The host's ``shell_history`` is
     NOT among them: ``login`` never suppresses a human's shell history.
+
+    The channel's open is bounded by *open_deadline*, the host's readiness
+    deadline (``None``: the default), through
+    :func:`~otto.host.session.open_ssh_process`, so a server that never
+    opens it fails the login with a :class:`ConnectionError`.
     """
     from ._asyncssh import asyncssh
 
@@ -925,7 +933,11 @@ async def run_ssh_login(
     }
     if command is not None:
         process_kwargs["command"] = command
-    process = await conn.create_process(**process_kwargs)
+    # Bounded by the host's readiness deadline (*open_deadline*, its
+    # SessionManager's; None for the default), as its sessions' opens are.
+    process = await open_ssh_process(
+        conn, deadline=readiness_seconds(open_deadline), what=host_name, **process_kwargs
+    )
 
     async def write_remote(data: bytes | SecretBytes) -> None:
         process.stdin.write(reveal_bytes(data))

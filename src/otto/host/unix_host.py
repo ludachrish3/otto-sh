@@ -913,6 +913,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 via_login=via_login,
                 host_id=self.id,
                 bridge_setup=bridge,
+                open_deadline=self._live_session_mgr()._readiness_deadline(),  # noqa: SLF001 — intra-package: the host's own manager resolves it
             )
             return
 
