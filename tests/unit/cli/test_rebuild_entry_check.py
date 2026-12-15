@@ -17,7 +17,6 @@ whose cache is stale (``entry(cache_stale=True)``).
 """
 
 import logging
-import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -25,12 +24,11 @@ from typing import Any
 import pytest
 
 import otto
-from otto.config.env import is_otto_env_var
 from otto.params import register_options
 from otto.registry import registering_project
 from tests._fixtures import bootstrap_seam
 from tests._fixtures.bootstrap_seam import fake_bootstrap_result, install_composed
-from tests._fixtures.entry_runner import bash_tab, complete, run_entry
+from tests._fixtures.entry_runner import bash_tab, clear_ambient_otto_env, complete, run_entry
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.host_dispatch import invoke_host
 from tests.unit.cli.test_host import _make_host_with_session
@@ -53,11 +51,9 @@ def project_a(tmp_path: Path) -> Any:
 
 
 @pytest.fixture
-def result(monkeypatch: pytest.MonkeyPatch, project_a: Any) -> Any:
+def result(monkeypatch: pytest.MonkeyPatch, project_a: Any, _hermetic_otto_home_dir: Path) -> Any:
     """The published result every run here answers with, ``invoke_host``'s included."""
-    for key in list(os.environ):
-        if is_otto_env_var(key):
-            monkeypatch.delenv(key)
+    clear_ambient_otto_env(monkeypatch, _hermetic_otto_home_dir)
     monkeypatch.setenv("COLUMNS", "200")
     published = install_composed(monkeypatch, fake_bootstrap_result([project_a]))
     monkeypatch.setattr(bootstrap_seam, "fake_bootstrap_result", lambda *a, **k: published)
