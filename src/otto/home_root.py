@@ -141,7 +141,7 @@ def install_dirname(identity: "dict[str, str] | None" = None) -> str:
 
 
 CODE_PACKAGES = ("otto", "typer")
-"""The packages whose code a completion entry records: what builds its command tree.
+"""Each completion entry records the packages that build its command tree.
 
 The cached command tree, every command, flag, default and completion row, is
 built by otto's own modules and by Typer from them. Typer vendors click
