@@ -307,3 +307,66 @@ class TestProgressRenderingIsLinearInFileCount:
         for i in range(1, 30):
             assert f"f{i:04}.bin" in last_frame, f"f{i:04}.bin is missing from the final frame"
         assert last_frame.count("4.1/4.1 kB") == 30  # f0000.bin's own bar included
+
+
+class TestRichAddTaskRedrawIsPinned:
+    """Pin, by behaviour, the Rich assumption ``_TransferProgress`` rests on.
+
+    ``_TransferProgress`` skips the redraw that a stock ``Progress.add_task``
+    asks for by calling ``refresh()``. That call is Rich's behaviour, not its
+    documented contract. If a Rich upgrade drops it, the override is dead
+    weight (output stays correct, nothing is lost). If an upgrade redraws
+    some other way, the override stops working and the transfer's rendering
+    goes back to quadratic. Either way the first test below goes red, which
+    says it is time to revisit the override instead of leaving it to fail
+    silently. Rows are counted through a column's ``render``, using public
+    Rich API only, on a Live with its timed refresh off. That leaves only the
+    redraws that ``add_task`` itself causes.
+    """
+
+    @staticmethod
+    def _rows_rendered_per_add(progress_cls: type, monkeypatch) -> list[int]:
+        from rich.console import Console
+        from rich.progress import Task, TextColumn
+        from rich.text import Text
+
+        # tests/conftest.py sets TERM=dumb, and a dumb terminal's Live never
+        # paints, so nothing would render either way.
+        monkeypatch.setenv("TERM", "xterm-256color")
+        rows = 0
+
+        class CountingColumn(TextColumn):
+            def render(self, task: Task) -> Text:
+                nonlocal rows
+                rows += 1
+                return super().render(task)
+
+        console = Console(
+            width=120, height=25, force_terminal=True, color_system=None, file=MagicMock()
+        )
+        progress = progress_cls(
+            CountingColumn("{task.description}"), console=console, auto_refresh=False
+        )
+        per_add = []
+        with progress:
+            for i in range(4):
+                before = rows
+                progress.add_task(f"f{i}", total=1)
+                per_add.append(rows - before)
+        return per_add
+
+    def test_a_stock_rich_add_task_redraws_every_row(self, monkeypatch):
+        from rich.progress import Progress
+
+        assert self._rows_rendered_per_add(Progress, monkeypatch) == [1, 2, 3, 4], (
+            "Rich's Progress.add_task no longer redraws the whole table on each add: "
+            "revisit _TransferProgress in otto/host/transfer/progress.py (#455)"
+        )
+
+    def test_a_transfer_progress_add_task_redraws_no_row(self, monkeypatch):
+        assert self._rows_rendered_per_add(transfer_mod._TransferProgress, monkeypatch) == [
+            0,
+            0,
+            0,
+            0,
+        ]

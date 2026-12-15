@@ -114,6 +114,13 @@ class _TransferProgress(Progress):
     the redraw ``add_task`` asks for is skipped, and the rendering cost is
     linear in the file count. Every other refresh, explicit or timed, and the
     final frame on ``stop`` are untouched.
+
+    That ``add_task`` redraws through ``refresh()`` is Rich's behaviour, not
+    its documented contract, so the override uses public API only (it wraps
+    ``add_task`` and ``refresh``, and its flag is its own). A test in
+    tests/unit/host/test_transfer_progress.py checks that behaviour on a
+    stock Progress, so a Rich upgrade that changes it fails a test instead of
+    making this override do nothing without anyone noticing.
     """
 
     _adding_task: bool = False
