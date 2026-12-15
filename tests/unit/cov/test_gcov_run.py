@@ -16,10 +16,10 @@ from otto.coverage.capture.gcov_run import (
     run_argv,
     source_base,
 )
-from otto.host import process_stop
 from otto.host.toolchain_discovery import gcov_help_capabilities
 from otto.utils import wait_for_async
 from tests._fixtures.gcov_records import FIXTURE_IDS, GCOV_FIXTURES, manifest
+from tests._fixtures.process_stop import short_term_grace
 
 
 def _help_caps(fixture_id: str) -> frozenset[str]:
@@ -231,15 +231,6 @@ def _group_alive(pgid: int) -> bool:
     return False
 
 
-def _short_term_grace(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give a stopped group 0.5 s after ``TERM`` before ``KILL``, not the 5 s default.
-
-    The child ignores ``TERM``, so it is the ``KILL`` that ends it, whatever
-    the grace; the default grace is only the time the test waits for it.
-    """
-    monkeypatch.setattr(process_stop, "_EXEC_REAP_TIMEOUT", 0.5)
-
-
 def _leader_with_a_term_ignoring_child(pid_file: Path, *, then: str) -> list[str]:
     """A ``sh`` leader starting a child that ignores ``TERM`` and holds the pipes, then *then*."""
     return [
@@ -263,7 +254,7 @@ async def _wait_for_pid(pid_file: Path) -> int:
 @pytest.mark.parametrize("then", ["sleep 30", "exit 0"])
 async def test_the_deadline_stops_a_term_ignoring_descendant(tmp_path, then, monkeypatch):
     """A child that ignores TERM and holds the pipes neither outlives nor holds the call."""
-    _short_term_grace(monkeypatch)
+    short_term_grace(monkeypatch)
     loop = asyncio.get_running_loop()
     pid_file = tmp_path / "pid"
     started = loop.time()
@@ -283,7 +274,7 @@ async def test_the_deadline_stops_a_term_ignoring_descendant(tmp_path, then, mon
 @pytest.mark.asyncio
 @pytest.mark.parametrize("then", ["sleep 30", "exit 0"])
 async def test_cancelling_stops_a_term_ignoring_descendant(tmp_path, then, monkeypatch):
-    _short_term_grace(monkeypatch)
+    short_term_grace(monkeypatch)
     loop = asyncio.get_running_loop()
     pid_file = tmp_path / "pid"
     task = asyncio.ensure_future(
