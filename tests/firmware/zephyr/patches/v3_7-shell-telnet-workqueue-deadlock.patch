@@ -1,0 +1,26 @@
+diff --git a/subsys/shell/backends/shell_telnet.c b/subsys/shell/backends/shell_telnet.c
+--- a/subsys/shell/backends/shell_telnet.c
++++ b/subsys/shell/backends/shell_telnet.c
+@@ -60,8 +60,20 @@ static void telnet_end_client_connection(void)
+ 	sh_telnet->fds[SOCK_ID_CLIENT].fd = -1;
+ 	sh_telnet->output_lock = false;
+ 
+-	k_work_cancel_delayable_sync(&sh_telnet->send_work,
+-				     &sh_telnet->work_sync);
++	/* otto bed patch: the deferred flush (send_work, on the system work
++	 * queue) ends the connection itself when its send fails. Waiting there
++	 * for send_work to finish waits for this very call: the system work
++	 * queue blocks for good, the service is never registered again, and the
++	 * next client's output (whose write waits for send_work too) and close
++	 * never complete. On that thread send_work is either this call or not
++	 * running, so cancelling without waiting is enough.
++	 */
++	if (k_current_get() == k_work_queue_thread_get(&k_sys_work_q)) {
++		(void)k_work_cancel_delayable(&sh_telnet->send_work);
++	} else {
++		k_work_cancel_delayable_sync(&sh_telnet->send_work,
++					     &sh_telnet->work_sync);
++	}
+ 
+ 	ret = net_socket_service_register(&telnet_server, sh_telnet->fds,
+ 					  ARRAY_SIZE(sh_telnet->fds), NULL);

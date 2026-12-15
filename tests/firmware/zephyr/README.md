@@ -201,33 +201,41 @@ To check a guest, run `kernel stacks` on it (`kernel thread stacks` on 4.4)
 and read the `unused` column. The count is a high-water mark since boot, and
 0 means the thread has used its whole stack or more.
 
-## Known guest defects (kept on purpose)
+## Known guest defects
 
-The 3.7 guests carry two Zephyr-side bugs that otto users with real 3.7
-hardware can hit. They are **not** worked around on the bed: a flaky host is
-the cheapest way to keep otto honest about the shapes it must survive. Read
-from `subsys/shell/backends/shell_telnet.c` at `799e7a82` and verified by
-packet capture on the hop, 2026-09-13.
+Stock Zephyr 3.7 has two telnet-console bugs that otto users with real 3.7
+hardware can hit. The bed patches the first: it takes the console away for
+every later test until the guest is restarted. The second is kept on purpose,
+because a flaky host is the cheapest way to keep otto honest about the shapes
+it must survive. It was read from `subsys/shell/backends/shell_telnet.c` at
+`799e7a82` and verified by packet capture on the hop, 2026-09-13.
 
-- **A connection closing mid-send can kill the telnet backend for the guest's
-  life.** If any close (FIN *or* RST) lands while `shell_telnet` still has
-  queued output, its next `telnet_send` fails — `net_tcp_queue` returns
-  `-ENOTCONN` for a socket no longer in `TCP_ESTABLISHED` — logging `Failed to
-  send N, shutting down` and closing the client fd. A `net_socket_service`
-  POLLERR for that same fd, already queued, then reads `SO_ERROR` on a closed
-  fd (`Telnet socket N error (0)`), no longer matches the client slot, and
-  drops into `telnet_restart_server()`. The rebind fails `EADDRINUSE (-112)` —
-  the just-closed contexts still hold port 23 and the code sets no
-  `SO_REUSEADDR` — and the backend is unregistered:
-  `Telnet fatal error, failed to restart server`. When the rebind happens to
-  succeed you get the other face: `Telnet shell backend initialized` followed
-  by `Telnet client already connected` forever (#260). Either way the only
-  recovery is `make qemu-restart` (or `systemctl restart
-  zephyr-qemu-<id>.service` on the hop for one guest). The guest itself stays
-  up: ICMP, SNMP `sysUpTime`, and the systemd unit all answer — only the
-  console is gone. otto's part of this — releasing a console connection while
-  the guest is still sending — is tracked as a tunnel-safe teardown in #324;
-  the restart-path defects below are Zephyr's.
+- **A failed deferred send kills the telnet console for the guest's life
+  (patched on the bed).** `shell_telnet` sends a full line at once, from the
+  shell thread, and the rest of its output (the prompt, for one) 100 ms later,
+  from a delayed work item on the system work queue. If the client's
+  connection is gone when that deferred send runs, the send fails (`Failed to
+  send 128, shutting down`, 128 being `ENOTCONN`) and the work item ends the
+  connection itself. Ending a connection waits for the work item to finish, so
+  the work item waits for itself, and the system work queue is blocked for
+  good. What follows depends on the poll set left behind. Stock 3.7 sees the
+  closed socket's error event (`Telnet socket N error (0)`) and restarts its
+  server. The rebind fails with `-112` (`Telnet fatal error, failed to restart
+  server`), or it succeeds and every later client is refused with
+  `Telnet client already connected` (#260). With the bed's patches up to
+  2026-12-14, the next client got the slot but no prompt, and once it had
+  filled the 512-byte receive buffer the slot was never freed: again
+  `Telnet client already connected` for everyone after. The tell is a
+  `Failed to send` line with no `Network disconnected, shutting down` or
+  `Error N, shutting down` after it. The shell thread logs that second line
+  after a failed send of its own, which the console survives. The guest itself
+  stays up: ICMP, SNMP `sysUpTime` and the systemd unit all answer. Only the
+  console is gone, and `make qemu-restart` (or `systemctl restart
+  zephyr-qemu-<id>.service` on the hop for one guest) brings it back. The bed
+  carries `patches/v3_7-shell-telnet-workqueue-deadlock.patch` for it (otto
+  issue 1283, mechanism and verification in `patches/README.md`). otto's part
+  of this, releasing a console connection while the guest is still sending, is
+  tracked as a tunnel-safe teardown in #324.
 
 - **3.7's RST-to-SYN is malformed, so a dead console reads as a hang, not a
   refusal.** With no listener, the guest answers a SYN to port 23 with an RST
