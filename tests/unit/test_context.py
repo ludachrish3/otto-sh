@@ -173,6 +173,34 @@ async def test_do_for_all_hosts_concurrent_captures_exceptions_per_host():
 
 
 @pytest.mark.asyncio
+async def test_do_for_all_hosts_cancels_each_host_again_during_cleanup():
+    lab = _lab_with("test1", "test2")
+    ctx = OttoContext(lab=lab)
+    started = {name: asyncio.Event() for name in lab.hosts}
+    interrupted = set()
+    blocked = asyncio.Event()
+
+    async def work(host):
+        started[host.id].set()
+        try:
+            await blocked.wait()
+        finally:
+            try:
+                await asyncio.wait_for(blocked.wait(), timeout=2)
+            except asyncio.CancelledError:
+                interrupted.add(host.id)
+                raise
+
+    caller = asyncio.create_task(ctx.do_for_all_hosts(work))
+    for event in started.values():
+        await event.wait()
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    assert interrupted == set(lab.hosts)
+
+
+@pytest.mark.asyncio
 async def test_do_for_all_hosts_serial_captures_exceptions():
     lab = _lab_with("test1", "test2")
     ctx = OttoContext(lab=lab)

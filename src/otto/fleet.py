@@ -215,6 +215,10 @@ async def do_for_all_hosts(
     selection options; this function forwards them to it and selects nothing
     itself.
 
+    If the caller is cancelled during concurrent execution, otto cancels
+    each host call repeatedly until it stops. Shield any cleanup that must
+    finish from repeated cancellation.
+
     Args:
         method: Async callable called as ``method(host, *args, **kwargs)``
             with each :class:`~otto.host.host.Host` the walk yields, e.g. an
@@ -224,8 +228,8 @@ async def do_for_all_hosts(
         filter: Host predicate, forwarded to :func:`all_hosts`. Like every
             name in ``otto.run_context.WALK_SELECTION`` it is the walk's own
             and never reaches *method*.
-        concurrent: When ``True`` (default), run all calls via
-            ``asyncio.gather`` with ``return_exceptions=True``.
+        concurrent: When ``True`` (default), run all calls at once and
+            return per-host exceptions as values.
             When ``False``, execute serially.
         include_containers: Forwarded to :func:`all_hosts`. When
             ``False`` (default), container hosts are excluded.
@@ -288,8 +292,8 @@ async def run_on_all_hosts(
         cmds: Command string or list of command strings.
         pattern: Compiled id regex, forwarded to :func:`all_hosts`.
         filter: Host predicate, forwarded to :func:`all_hosts`.
-        concurrent: When ``True`` (default), run all calls via
-            ``asyncio.gather``.  When ``False``, execute serially.
+        concurrent: When ``True`` (default), run all calls at once.
+            When ``False``, execute serially.
         timeout: Per-host timeout forwarded to ``run``. Defaults to
             :data:`~otto.host.host.DEFAULT_COMMAND_TIMEOUT`.
         include_containers: Forwarded to :func:`do_for_all_hosts`. When

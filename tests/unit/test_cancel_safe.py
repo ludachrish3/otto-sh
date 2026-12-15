@@ -407,9 +407,11 @@ async def test_in_argument_order_raises_an_awaits_error_when_it_is_read():
 
 @pytest.mark.asyncio
 async def test_in_argument_order_the_callers_cancel_reaches_every_await():
+    started = {name: asyncio.Event() for name in ("a", "b")}
     reached: list[str] = []
 
     async def loop(name: str) -> None:
+        started[name].set()
         try:
             await asyncio.sleep(3600)
         except asyncio.CancelledError:
@@ -422,7 +424,8 @@ async def test_in_argument_order_the_callers_cancel_reaches_every_await():
                 pass
 
     task = asyncio.create_task(read_all())
-    await asyncio.sleep(0.01)
+    for event in started.values():
+        await event.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
