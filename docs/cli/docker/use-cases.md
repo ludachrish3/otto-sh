@@ -588,8 +588,9 @@ its own fresh `docker exec -it` over the parent connection. See
 {meth}`~otto.host.host.BaseHost.run` and {doc}`../host/login`.
 
 The limit counts every container on the parent together, because each one's
-channels ride the same connection. `otto run install`, `otto run status` and
-`status --full`'s cleanliness check ask every container at once, so a parent holding more
+channels ride the same connection. `otto run install`, `install --ensure`,
+`otto run status`, the cleanliness check in `status --full` and the pre-test
+converge check all ask every container at once. A parent holding more
 containers than its `MaxSessions` allows has its checks refused past the
 limit. Raise `MaxSessions` in that parent's `sshd_config` to at least the
 number of containers it holds, and more if their channels stay open.

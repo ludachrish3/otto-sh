@@ -1662,6 +1662,10 @@ class OttoContext:
         *method* is called as ``method(host, *args, **kwargs)`` with each
         :class:`~otto.host.host.Host` the walk yields.
 
+        If the caller is cancelled during concurrent execution, otto cancels
+        each host call repeatedly until it stops. Shield any cleanup that must
+        finish from repeated cancellation.
+
         ``**kwargs`` holds two things told apart by name: the per-call host
         overrides of :class:`~otto.context.HostOverrides` (``HOST_OVERRIDE_KEYS``), which
         shape the walk and never reach *method*, and everything else, which
