@@ -261,7 +261,7 @@ of the code of the pytest the session runs (every file of its `pytest` and
 rewrote for its version only and checks it against the test's time and size,
 so a pytest patched in place, or another build of the same version, would
 otherwise run the modules the one before it rewrote. The same pytest
-installed in two venvs shares a tree. A tree of a pytest you no longer run
+installed in two virtual environments shares a tree. A tree of a pytest you no longer run
 stays until you clear the cache (below), which removes every tree at once.
 
 The caches the suite itself fills and serves from are named entries in
