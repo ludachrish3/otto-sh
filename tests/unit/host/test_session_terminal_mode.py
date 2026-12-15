@@ -94,6 +94,11 @@ class _PipeProcess:
         self.stdin = SimpleNamespace(write=self._write)
         self.stdout = proc.stdout if stdout is None else stdout
 
+    @property
+    def pid(self) -> int:
+        """The shell's pid."""
+        return self._proc.pid
+
     def _write(self, data: bytes) -> None:
         self.written.append(data)
         assert self._proc.stdin is not None
@@ -369,15 +374,23 @@ async def test_where_the_marked_stop_cannot_run_the_line_is_still_abandoned(
     """The channel's ``KILL`` ends the shell on either server, so the rest never runs.
 
     bash alone, signalled with ``INT``, would wait for its command and carry
-    on; so would a line that set its own handler.
+    on; so would a line that set its own handler. The line runs in the shell
+    the ``KILL`` reached (it says so, when it got as far as saying anything):
+    once that shell is gone, nothing is left to run the ``touch``, so the
+    file's absence is final without waiting out the ``sleep``.
     """
     session = _session(no_second_channel)
-    after = tmp_path / "after"
-    result = await session.run_cmd(cmd=f"trap : INT; sleep 2; touch {after}", timeout=0.3)
+    after, runner = tmp_path / "after", tmp_path / "runner"
+    result = await session.run_cmd(
+        cmd=f"echo $BASHPID > {runner}; trap : INT; sleep 2; touch {after}", timeout=0.3
+    )
     assert result.timed_out
     assert not session.alive
-    assert no_second_channel.processes[0].signals == ["KILL"]
-    await asyncio.sleep(2.5)
+    shell = no_second_channel.processes[0]
+    assert shell.signals == ["KILL"]
+    await _wait_gone(shell.pid)
+    if runner.exists():
+        assert runner.read_text() in ("", f"{shell.pid}\n"), "the line ran outside the shell"
     assert not after.exists()
 
 
