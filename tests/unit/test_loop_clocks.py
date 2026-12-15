@@ -17,6 +17,7 @@ from tests._fixtures.clock import (
     LONG_DEADLINE,
     VirtualClockError,
     expired_once,
+    stepped_loop_clock,
     virtual_loop_clock,
 )
 
@@ -173,3 +174,16 @@ async def test_the_loop_is_the_loop_it_was_and_an_earlier_timer_was_not_jumped()
     assert not {"time", "run_in_executor"} & set(vars(loop))
     assert earlier in loop._scheduled
     earlier.cancel()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("inner", [stepped_loop_clock, virtual_loop_clock])
+async def test_nested_clocks_restore_the_outer_loop_overrides(inner):
+    loop = asyncio.get_running_loop()
+    with virtual_loop_clock():
+        outer_time = loop.time
+        outer_executor = loop.run_in_executor
+        with pytest.raises(LookupError), inner():
+            raise LookupError("inner call failed")
+        assert loop.time is outer_time
+        assert loop.run_in_executor is outer_executor
