@@ -50,6 +50,7 @@ import contextlib
 import ctypes.util
 import os
 import subprocess
+import types
 import warnings
 from collections.abc import Callable, Generator
 from typing import Any, cast
@@ -178,9 +179,61 @@ def _linker_cache_listing() -> bytes | None:
     return listed.stdout
 
 
+_LIB_NAME_TEMPLATE = r"\s+(lib%s\.[^\s]+)\s+\(%s"
+"""The one pattern the stdlib's cache leg searches the listing with, before it
+fills in the escaped name and the ABI. Every match holds ``lib<name>.``, which
+is the premise of :func:`_linker_cache_lookup`'s prefilter."""
+
+
+def _code_constants(code: types.CodeType) -> Generator[object, None, None]:
+    """Yield every constant *code* holds, through nested code objects and tuples."""
+    pending: list[object] = list(code.co_consts)
+    while pending:
+        constant = pending.pop()
+        if isinstance(constant, types.CodeType):
+            pending.extend(constant.co_consts)
+        elif isinstance(constant, (tuple, frozenset)):
+            pending.extend(constant)
+        else:
+            yield constant
+
+
+def _code_names(code: types.CodeType) -> set[str]:
+    """Return the global and attribute names *code* and its nested code objects use."""
+    names = set(code.co_names)
+    for constant in code.co_consts:
+        if isinstance(constant, types.CodeType):
+            names |= _code_names(constant)
+    return names
+
+
+def _leg_needs_lib_name(leg: Callable[[str], str | None]) -> bool:
+    """Whether *leg* can find a name only in a listing line holding ``lib<name>.``.
+
+    Read from the leg's own compiled code, never from the Python version:
+    its one format template is :data:`_LIB_NAME_TEMPLATE`, it escapes the
+    name it is given (``re.escape``), and it searches the listing
+    :data:`_LINKER_CACHE_LISTING` names. CPython 3.10 to 3.15 write their leg
+    so. A leg of any other shape (another pattern, a second one, a pattern
+    built without ``%``, another listing, no Python code to read) is
+    ``False``, and :func:`_linker_cache_lookup` then asks it every name.
+    """
+    code = getattr(leg, "__code__", None)
+    if not isinstance(code, types.CodeType):
+        return False
+    strings = {c for c in _code_constants(code) if isinstance(c, str)}
+    templates = {s for s in strings if "%" in s}
+    return (
+        templates == {_LIB_NAME_TEMPLATE}
+        and set(_LINKER_CACHE_LISTING) <= strings
+        and "escape" in _code_names(code)
+    )
+
+
 @contextlib.contextmanager
 def _linker_cache_lookup(
     listing: Callable[[], bytes | None] = _linker_cache_listing,
+    premise: Callable[[Callable[[str], str | None]], bool] = _leg_needs_lib_name,
 ) -> Generator[None, None, None]:
     """Hold ``ctypes.util.find_library`` to the dynamic linker's cache, listed once.
 
@@ -198,6 +251,12 @@ def _linker_cache_lookup(
     the leg's own ``None``, without another run. A name the listing holds is
     still decided by the leg itself, and no listing (*listing* returns
     ``None``) leaves every name to it, as before.
+
+    That premise is checked on the leg itself (*premise*, by default
+    :func:`_leg_needs_lib_name`) before the first name is asked. A leg it does
+    not hold for is asked every name, one ``ldconfig -p`` each, so a rewritten
+    leg costs the runs this saves and never a library asyncssh would have
+    found.
     """
     cache_leg = getattr(ctypes.util, "_findSoname_ldconfig", None)
     if cache_leg is None:
@@ -205,7 +264,7 @@ def _linker_cache_lookup(
         return
     listed: list[bytes | None] = []
 
-    def lookup(name: str) -> str | None:
+    def prefiltered(name: str) -> str | None:
         if not listed:
             listed.append(listing())
         text = listed[0]
@@ -213,6 +272,7 @@ def _linker_cache_lookup(
             return None
         return cache_leg(name)
 
+    lookup = prefiltered if premise(cache_leg) else cache_leg
     platform_lookup = ctypes.util.find_library
     ctypes.util.find_library = cast("Any", lookup)
     try:
