@@ -25,6 +25,7 @@ from otto.result import CommandResult
 from otto.utils import Status
 from scripts import refresh_docs_captures as rdc
 from scripts.build_example_archives import build
+from tests._fixtures.declared_lists import example_list
 from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e._otto_subprocess import run_otto
@@ -57,8 +58,7 @@ def test_one_logic_source_builds_into_the_extension_and_the_unit_tests():
 
 
 def test_the_declared_artifact_is_where_ext_build_sh_puts_it():
-    settings = _settings()
-    (product,) = settings["products"]
+    (product,) = example_list(EXAMPLE, "products")
     assert product == product | {
         "kind": "embedded",
         "call_after_load": ["cov_init"],
@@ -72,7 +72,7 @@ def test_the_declared_artifact_is_where_ext_build_sh_puts_it():
     assert f"{product['name']}.stripped.llext" in script
     cmake = (EXAMPLE / "ext" / "CMakeLists.txt").read_text()
     assert f"add_llext_target({product['name']}" in cmake
-    assert settings["coverage"]["embedded"]["build_dir"] == "build/ext"
+    assert _settings()["coverage"]["embedded"]["build_dir"] == "build/ext"
 
 
 def test_the_unit_view_harvests_the_gtest_objects_never_the_extension_build():
@@ -182,6 +182,7 @@ def _archive_names(tmp_path: Path) -> set[str]:
 ARCHIVE_MEMBERS = [
     ".gitignore",
     ".otto/settings.toml",
+    ".otto/products.jsonnet",
     "lab_data/lab.json",
     "CMakeLists.txt",
     "logic/mathops.c",
@@ -195,7 +196,7 @@ ARCHIVE_MEMBERS = [
     "pylib/quickstart_embedded/__init__.py",
     "pylib/quickstart_embedded/options.py",
     "pylib/quickstart_embedded/custom_embedded.py",
-    "pylib/quickstart_embedded/custom_embedded.toml",
+    "pylib/quickstart_embedded/custom_embedded.jsonnet",
     "pylib/quickstart_embedded/custom_embedded.dry-run.out",
     "tests/test_mathops.py",
     "tests/test_option_kinds.py",
@@ -285,6 +286,7 @@ def test_otto_init_embedded_gcov_writes_the_patch_and_the_starter_the_example_co
 
 HOSTLESS_INPUTS = [
     ".otto/settings.toml",
+    ".otto/products.jsonnet",
     "lab_data/lab.json",
     "CMakeLists.txt",
     "tests/unit/CMakeLists.txt",

@@ -11,7 +11,7 @@ traceback rather than with "no module named".
 
 REMOVED_MESSAGE = (
     "DeclaredProduct was removed in otto 0.21.0: subclass otto.host.ShellProduct for a "
-    "[[products]] class, or otto.host.ShellTool for a [[dev_tools]] class"
+    "product class, or otto.host.ShellTool for a dev-tool class"
 )
 """The error importing ``DeclaredProduct`` raises, from this module or from :mod:`otto.host`."""
 

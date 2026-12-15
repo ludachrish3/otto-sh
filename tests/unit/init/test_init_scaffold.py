@@ -752,8 +752,8 @@ def test_kmodcov_scaffold_exports_the_library_and_appends_the_wiring_entry(
     assert kmodcov.check_tree(vendored).state == "current"
     assert vendored / "kmodcov.h" in _paths(report)
     settings = (tmp_path / ".otto" / "settings.toml").read_text()
-    assert '#kind = "kmodcov"' in settings
-    assert '#source = "third_party/otto_kmodcov"' in settings
+    assert "#     kind: 'kmodcov'," in settings
+    assert "#     source: 'third_party/otto_kmodcov'," in settings
     assert tmp_path / ".otto" / "settings.toml" in _paths(report, "appended")
     starter = tmp_path / "third_party" / "otto_kmodcov-consumer"
     assert (starter / "kmodcov_begin.c").read_text().strip().endswith("KMODCOV_SENTINEL_BEGIN;")
@@ -788,7 +788,7 @@ def test_kmodcov_scaffold_honours_the_configured_directory(tmp_path: Path) -> No
     scaffold(cfg, areas=["settings"])
     scaffold(cfg, areas=["kmodcov"])
     assert (tmp_path / "vendor" / "kmodcov" / "kmodcov.h").is_file()
-    assert '#source = "vendor/kmodcov"' in (tmp_path / ".otto" / "settings.toml").read_text()
+    assert "#     source: 'vendor/kmodcov'," in (tmp_path / ".otto" / "settings.toml").read_text()
 
 
 def test_kmodcov_detects_a_declared_entry_without_the_default_directory(tmp_path: Path) -> None:
@@ -839,7 +839,7 @@ def test_kmodcov_appends_the_documented_entry_to_existing_settings_once(tmp_path
     assert after.startswith(before)
     block = KMODCOV_DEV_TOOL_TEMPLATE.format(kmodcov_dir="third_party/otto_kmodcov")
     assert after[len(before) :].strip("\n") == block.strip("\n")
-    assert not [n for n in report.notices if "[[dev_tools]]" in n]
+    assert not [n for n in report.notices if "kind: 'kmodcov'" in n]
     # The appended block is TOML comments only: the settings still parse unchanged.
     import tomli
 
@@ -856,10 +856,39 @@ def test_kmodcov_appends_after_a_settings_file_with_no_trailing_newline(tmp_path
     settings.write_text(settings.read_text().rstrip("\n"))  # scaffold-exempt: in-place edit
     _scaffold(tmp_path, "kmodcov")
     text = settings.read_text()
-    assert "\n#[[dev_tools]]\n" in text
+    assert "\n#     kind: 'kmodcov',\n" in text
     import tomli
 
     tomli.loads(text)
+
+
+def test_kmodcov_block_uncommented_declares_no_toml_source(tmp_path: Path) -> None:
+    """The appended block shows the entry for .otto/dev_tools.jsonnet as prose comments:
+    removing every ``#`` a commented TOML key would lose (``#key``, ``#[table]``) declares
+    no [[dev_tools]] array, so following the block never makes a deprecated array, nor a
+    second source beside the list file."""
+    import re
+
+    import tomli
+
+    from otto.config.project import compile_settings
+    from otto.init.templates import KMODCOV_DEV_TOOL_TEMPLATE
+
+    _scaffold(tmp_path, "settings")
+    settings = tmp_path / ".otto" / "settings.toml"
+    before = settings.read_text()
+    _scaffold(tmp_path, "kmodcov")
+    block = KMODCOV_DEV_TOOL_TEMPLATE.format(kmodcov_dir="third_party/otto_kmodcov")
+    assert ".otto/dev_tools.jsonnet" in block
+    commented = re.compile(r"^#(?![ :])")  # "#key" / "#[table]"; "# prose" stays prose
+    uncommented = "\n".join(commented.sub("", line) for line in block.splitlines())
+    assert uncommented == block.rstrip("\n")
+    data = tomli.loads(before + uncommented)
+    assert "dev_tools" not in data
+    assert "products" not in data
+    compiled = compile_settings(data, tmp_path)
+    assert compiled.declared_dev_tools == []
+    assert compiled.declared_sources == {}
 
 
 def test_kmodcov_never_writes_through_a_symlinked_settings_file(tmp_path: Path) -> None:
@@ -872,8 +901,8 @@ def test_kmodcov_never_writes_through_a_symlinked_settings_file(tmp_path: Path) 
     report = _scaffold(tmp_path, "kmodcov")
     assert real.read_bytes() == before
     assert settings in _paths(report, "kept")
-    (notice,) = [n for n in report.notices if "[[dev_tools]]" in n]
-    assert '#kind = "kmodcov"' in notice
+    (notice,) = [n for n in report.notices if "kind: 'kmodcov'" in n]
+    assert "#     kind: 'kmodcov'," in notice
 
 
 def test_kmodcov_leaves_settings_alone_when_a_kmodcov_tool_is_declared(tmp_path: Path) -> None:
@@ -900,8 +929,8 @@ def test_fresh_settings_scaffolded_with_kmodcov_carry_the_block_and_no_notice(
 ) -> None:
     report = _scaffold(tmp_path, "kmodcov")
     assert "settings" in report.prerequisites
-    assert '#kind = "kmodcov"' in (tmp_path / ".otto" / "settings.toml").read_text()
-    assert not [n for n in report.notices if "[[dev_tools]]" in n]
+    assert "#     kind: 'kmodcov'," in (tmp_path / ".otto" / "settings.toml").read_text()
+    assert not [n for n in report.notices if "kind: 'kmodcov'" in n]
     # The settings area wrote the block itself: the area must not append it a second time.
     assert tmp_path / ".otto" / "settings.toml" not in _paths(report, "appended")
 
@@ -1173,7 +1202,7 @@ def test_a_declared_kmodcov_entry_needs_no_snippet_notice(tmp_path: Path) -> Non
         ),
     )
     report = _scaffold(tmp_path, "kmodcov")
-    assert not [n for n in report.notices if "[[dev_tools]]" in n]
+    assert not [n for n in report.notices if "kind: 'kmodcov'" in n]
 
 
 def test_instructions_pulled_in_by_new_settings_say_why(tmp_path: Path) -> None:
@@ -1341,9 +1370,9 @@ def test_fresh_settings_scaffolded_with_both_areas_carry_both_blocks_once_and_no
 ) -> None:
     report = _scaffold(tmp_path, "kmodcov", "embedded-gcov")
     text = (tmp_path / ".otto" / "settings.toml").read_text()
-    assert text.count('#kind = "kmodcov"') == 1
+    assert text.count("#     kind: 'kmodcov',") == 1
     assert text.count("#[coverage.embedded]") == 1
-    assert not [n for n in report.notices if "[[dev_tools]]" in n or "[coverage.embedded]" in n]
+    assert not [n for n in report.notices if "kind: 'kmodcov'" in n or "[coverage.embedded]" in n]
     assert (tmp_path / "third_party" / "otto_kmodcov" / "kmodcov.h").is_file()
     assert (tmp_path / _EGCOV / "embedded-gcov-zephyr-gcc12plus.patch").is_file()
     # The settings area wrote the block itself: the area must not append it a second time.
@@ -1354,7 +1383,7 @@ def test_existing_settings_get_both_blocks_when_both_areas_run_together(tmp_path
     _scaffold(tmp_path, "settings")
     _scaffold(tmp_path, "kmodcov", "embedded-gcov")
     text = (tmp_path / ".otto" / "settings.toml").read_text()
-    assert text.count('#kind = "kmodcov"') == 1
+    assert text.count("#     kind: 'kmodcov',") == 1
     assert text.count("#[coverage.embedded]") == 1
 
 
@@ -1396,7 +1425,7 @@ def test_an_unparseable_settings_file_declaring_the_table_is_left_alone(tmp_path
 # ── the shared vendored-area core ──────────────────────────────────────────────
 
 _VENDORED_AREAS = {
-    "kmodcov": ("kmodcov_dir", "vendor/kmod", '#kind = "kmodcov"'),
+    "kmodcov": ("kmodcov_dir", "vendor/kmod", "#     kind: 'kmodcov',"),
     "embedded-gcov": ("embedded_gcov_dir", "vendor/egcov", "#[coverage.embedded]"),
 }
 
@@ -1441,7 +1470,7 @@ def test_both_vendored_areas_paste_instead_of_writing_through_a_symlink(
     report = _scaffold(tmp_path, area)
     assert real.read_bytes() == before
     (notice,) = [n for n in report.notices if marker in n]
-    assert notice.startswith("add this commented")
+    assert notice.startswith("add this comment block to .otto/settings.toml:")
 
 
 def test_an_unparseable_settings_file_declaring_a_kmodcov_entry_is_left_alone(

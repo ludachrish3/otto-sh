@@ -52,6 +52,9 @@ line links to the one place that answers it.
 - install a different build or command on some hosts — {ref}`Several products, several hosts <several-products>`
 - run an extra install step that needs a value from each host — [When a command string is not enough](setup/defining-products-and-tools.md#when-a-command-string-is-not-enough)
 - install the field build instead of the debug build — {ref}`Variants <product-variants>`
+- declare many similar products (one per board, build or version) without repeating them — {ref}`Example: every board, in three builds <declared-worked-example>`
+- declare products on a machine with no Jsonnet binding — {ref}`The list files <declared-list-files>`
+- move `[[products]]` and `[[dev_tools]]` out of `settings.toml` — {ref}`init-migrate-declared`
 - see which product lands on which host — {ref}`Inspecting products and dev tools <list-products-flag>`
 - install everything on the lab with one command — [Zero effort: one project, one command](cli/run/defaults.md#zero-effort-one-project-one-command)
 - finish an install that stopped partway — {ref}`--recover-partial <recover-partial>`

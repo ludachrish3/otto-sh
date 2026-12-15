@@ -52,6 +52,7 @@ and the one caller that must resolve the *live* home --
 import os
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -93,7 +94,7 @@ workspace's cache: `clear` removes them, and `prune` removes them from a
 workspace it leaves no young cache file in."""
 
 LAB_NAMES_DIRNAME = "lab-names"
-"""The one home-level directory a pass reaches: scoped jsonnet sources' last known lab names.
+"""A home-level directory a pass reaches: scoped jsonnet sources' last known lab names.
 
 Its records (``otto.labs.last_good``) are rebuildable diagnostics keyed by
 source, not by workspace, so only the home-wide :func:`prune` (``otto cache
@@ -102,6 +103,21 @@ prune`` and ``otto cache clear --all``) removes them; bare
 reason as :data:`CACHE_FILE_NAMES`; pinned equal to
 :data:`otto.config.home.LAB_NAMES_CACHE_DIRNAME` by
 `test_lab_names_dirname_matches_the_home_constant`."""
+
+DECLARED_LISTS_DIRNAME = "declared-lists"
+"""The home-level directory of rendered declared lists (``otto.config.declared_cache``).
+
+Reached like :data:`LAB_NAMES_DIRNAME`: only the home-wide :func:`prune` (age
+over 24 h, or every record under ``age_blind``) and :func:`clear_declared` (the
+records of one workspace's projects) remove them. Pinned equal to
+:data:`otto.config.home.DECLARED_CACHE_DIRNAME` by
+`test_declared_dirname_matches_the_home_constant`."""
+
+DECLARED_LISTS_MAX_AGE_SECONDS = 86_400
+"""A declared-list record older than this is pruned: the age past which a lookup misses.
+
+Pinned equal to :data:`otto.config.declared_cache.MAX_AGE_SECONDS` by
+`test_declared_dirname_matches_the_home_constant`."""
 
 MARKER_FILENAMES = {"names": "completion_cache.names.ok", "tests": "completion_cache.tests.ok"}
 """The two markers beside the cache, each an mtime and nothing else.
@@ -469,11 +485,22 @@ def prune(
 
     The records under *home*'s :data:`LAB_NAMES_DIRNAME` go by the same rule
     as a cache file: each one older than the cutoff (any one, ``age_blind``)
-    is removed (:func:`_prune_lab_names`).
+    is removed (:func:`_prune_records`); so are the rendered declared lists' under
+    :data:`DECLARED_LISTS_DIRNAME`, aged over :data:`DECLARED_LISTS_MAX_AGE_SECONDS`
+    or *max_age_days*, whichever is younger.
     """
     cutoff = time.time() - max_age_days * 86400
     report = MaintenanceReport()
-    _prune_lab_names(home, cutoff=cutoff, dry_run=dry_run, age_blind=age_blind, report=report)
+    for dirname, dir_cutoff in (
+        (LAB_NAMES_DIRNAME, cutoff),
+        (
+            DECLARED_LISTS_DIRNAME,
+            max(cutoff, time.time() - DECLARED_LISTS_MAX_AGE_SECONDS),
+        ),
+    ):
+        _prune_records(
+            home / dirname, cutoff=dir_cutoff, dry_run=dry_run, age_blind=age_blind, report=report
+        )
     for ws in _candidates(home):
         touched = False
         young_here = False
@@ -539,12 +566,69 @@ def prune(
     return report
 
 
-def _prune_lab_names(
-    home: Path, *, cutoff: float, dry_run: bool, age_blind: bool, report: MaintenanceReport
-) -> None:
-    """Remove the last-known-lab-name records under *home* older than *cutoff* into *report*.
+def _record_files(directory: Path) -> "list[Path]":
+    """Return what sits directly in *directory* and is not a directory, sorted.
 
-    Only what sits directly in a real :data:`LAB_NAMES_DIRNAME` directory and
+    Empty when *directory* is not a real directory (a symlink to one is never
+    entered) or cannot be listed.
+    """
+    if not _is_real_dir(directory):
+        return []
+    try:
+        entries = sorted(directory.iterdir())
+    except OSError:
+        return []
+    return [entry for entry in entries if not _is_real_dir(entry)]
+
+
+def clear_declared(
+    home: Path,
+    project_roots: "Sequence[Path]",
+    *,
+    dry_run: bool = False,
+    report: "MaintenanceReport | None" = None,
+) -> MaintenanceReport:
+    """Remove the rendered declared lists under *home* whose project is one of *project_roots*.
+
+    Bare ``otto cache clear``: the records of the current workspace's projects,
+    never another workspace's. A record names its project root; one that cannot
+    be read or names no root of *project_roots* is left. A symlink is never
+    followed. A record that cannot be removed is left and listed in ``failures``,
+    as :func:`clear_workspace` does. With *report*, the result is added to it
+    (so a bare ``clear`` is one report) and it is returned.
+    """
+    import json
+
+    from ..utils import root_key
+
+    mine = {root_key(str(r)) for r in project_roots}
+    if report is None:
+        report = MaintenanceReport()
+    for entry in _record_files(home / DECLARED_LISTS_DIRNAME):
+        try:
+            if entry.is_symlink():
+                continue
+            root = json.loads(entry.read_bytes())["project_root"]
+            st = entry.lstat()
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if not isinstance(root, str) or root_key(root) not in mine:
+            continue
+        if not dry_run and _remove_entry(entry) is None:
+            report.failures.append(entry)
+            continue
+        report.files_removed.append(entry)
+        report.bytes_freed += st.st_size
+    return report
+
+
+def _prune_records(
+    directory: Path, *, cutoff: float, dry_run: bool, age_blind: bool, report: MaintenanceReport
+) -> None:
+    """Remove the records in *directory* older than *cutoff* into *report*.
+
+    Serves the last-known-lab-name records and the rendered declared lists.
+    Only what sits directly in a real *directory* and
     is not a directory itself is a candidate (a record, or a temporary an
     interrupted write left); a symlink is unlinked, never followed, and a
     symlinked directory is not entered. A record's age is its file's mtime:
@@ -552,16 +636,7 @@ def _prune_lab_names(
     is written again by its source's next complete read. The directory itself
     stays. A record that cannot be removed is left as it is and not reported.
     """
-    directory = home / LAB_NAMES_DIRNAME
-    if not _is_real_dir(directory):
-        return
-    try:
-        entries = sorted(directory.iterdir())
-    except OSError:
-        return
-    for entry in entries:
-        if _is_real_dir(entry):
-            continue
+    for entry in _record_files(directory):
         try:
             st = entry.lstat()
         except OSError:

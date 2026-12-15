@@ -18,7 +18,7 @@ differently:
 
 | Kind | Declared | Owned by | Installed by | Removed by |
 |------|----------|----------|--------------|------------|
-| **Dev tool** | in `settings.toml` (`[[dev_tools]]`, {doc}`../../../configuration/declared-products-tools`) or in code, via a provider | the project that declared/registered it | `install-tools` (on by default) | `uninstall-tools` (on by default), `cleanup` |
+| **Dev tool** | in `.otto/dev_tools.jsonnet` ({doc}`../../../configuration/declared-products-tools`) or in code, via a provider | the project that declared/registered it | `install-tools` (on by default) | `uninstall-tools` (on by default), `cleanup` |
 | **Toolchain tool** | in lab data, per host | the host — shared by every project | `install-tools --toolchain` | `uninstall-tools --toolchain`, `cleanup` |
 
 | Method | Behavior |

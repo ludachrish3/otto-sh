@@ -8,6 +8,18 @@ answers = ["configuration/declared-products-tools", "setup/defining-products-and
 source = "#594"
 
 [[task]]
+id = "products-generated-not-repeated"
+ask = "Every board we ship has a debug, a virtual and a sealed build, each with its own version. Can I generate those product entries instead of writing every one out by hand?"
+answers = ["configuration/declared-products-tools"]
+source = "#2118"
+
+[[task]]
+id = "products-array-deprecated"
+ask = "otto warns that the [[products]] array in my settings.toml is deprecated. How do I move my products to what replaces it?"
+answers = ["configuration/declared-products-tools", "cli/init"]
+source = "#2118"
+
+[[task]]
 id = "lab-in-several-files"
 ask = "Our lab description is getting long. Can I split it across several files or directories?"
 answers = ["configuration/host-sources", "configuration/lab/files-and-membership"]

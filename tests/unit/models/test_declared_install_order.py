@@ -60,7 +60,9 @@ def test_not_a_kind_param():
 
 def test_dev_tool_refused():
     spec = DeclaredEntrySpec(name="a", kind="shell", install_order=3)
-    with pytest.raises(ValueError, match=r"entry 'a'.*\[\[products\]\] only"):
+    with pytest.raises(
+        ValueError, match=r"entry 'a': install_order is for products only, not dev_tools"
+    ):
         spec.to_runtime(owner="r1", base_dir=Path("/sut"), seam="dev_tools")
 
 
@@ -90,7 +92,9 @@ def test_the_schema_refuses_install_order_on_a_dev_tool():
 def test_a_dev_tools_entry_with_install_order_fails_at_parse():
     from otto.models.settings import DevToolEntrySpec
 
-    with pytest.raises(ValidationError, match=r"entry 't'.*\[\[products\]\] only"):
+    with pytest.raises(
+        ValidationError, match=r"entry 't': install_order is for products only, not dev_tools"
+    ):
         DevToolEntrySpec.model_validate({"name": "t", "kind": "shell", "install_order": 1})
 
 

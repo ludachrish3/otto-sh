@@ -9,7 +9,7 @@ only when absent and never edited afterwards: once written, they are the user's.
 
 The one exception is :func:`append_block`: a block added at the END of an
 existing user file. In ``settings.toml`` it is a block of TOML comments (the
-kmodcov area's commented ``[[dev_tools]]`` entry, the embedded-gcov area's
+kmodcov area's dev-tool entry shown for ``.otto/dev_tools.jsonnet``, the embedded-gcov area's
 commented ``[coverage.embedded]`` block), which changes nothing the file
 means. Nothing already in the file is changed.
 """

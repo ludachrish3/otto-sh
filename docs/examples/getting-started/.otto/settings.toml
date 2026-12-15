@@ -28,26 +28,5 @@ lab_patterns = ["busybox", "unix", "embedded", "pyrepl"]
 host_patterns = ["bb.*-qemu", "test1", "test2", "test1-py", "zephyr.*"]
 # doc: end project
 
-# doc: begin product
-[[products]]
-name = "agent"
-class = "gs_example.products:AgentBinary"
-artifact = "build/agent"
-stage_dir = "/opt/agent"
-uninstall = "/opt/agent/agent --uninstall; rm -f /opt/agent/agent"
-check = "test -x /opt/agent/agent"
-cov_dir = "/var/cov/agent"
-match = { os_type = ["unix", "busybox"] }
-# doc: end product
-
-# doc: begin dev-tool
-[[dev_tools]]
-name = "trace-probe"
-kind = "shell"
-artifact = "tools/probe.sh"
-stage_dir = "/opt/agent/tools"
-install = "chmod +x /opt/agent/tools/probe.sh"
-uninstall = "rm -f /opt/agent/tools/probe.sh"
-check = "test -x /opt/agent/tools/probe.sh"
-match = { os_type = ["unix", "busybox"] }
-# doc: end dev-tool
+# The products and dev tools are in products.jsonnet and dev_tools.jsonnet,
+# beside this file.

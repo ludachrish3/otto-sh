@@ -213,8 +213,8 @@ host_patterns = ["devbox", "gw-\\d+"] # hosts it targets in them (default [".*"]
 Both are Python regexes matched against the whole name (`bench` does not match
 `bench2`; write `bench.*`). `lab_patterns` has no default: a `[project]` table
 without it applies to no lab at all. With no `[project]` table the project applies
-to every lab. A project that declares `[[products]]` or `[[dev_tools]]` must have
-a `[project]` table.
+to every lab. A project that declares a product or dev tool (in
+`.otto/products.jsonnet` or `.otto/dev_tools.jsonnet`) must have a `[project]` table.
 
 **Mistake: the lab's name matches no `lab_patterns`.** The project sits that lab out:
 `otto lab list` does not list it, and `otto --lab <lab> run <name>` says the

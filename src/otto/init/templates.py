@@ -43,30 +43,29 @@ init = ["{init_module}"]           # modules imported at startup (register instr
 #optional = ["nice-to-have-project"]
 
 # --- [project] — which labs and hosts this project targets -------------------
-# Optional until this project declares a [[products]] or [[dev_tools]] entry
-# below, or registers a product/dev-tool provider; REQUIRED after (bootstrap
-# fails loud without it). Regexes are FULL matches: "bench" does not match
-# "bench-2"; write "bench.*" to prefix-match.
+# Optional until this project declares a product or dev tool (below), or
+# registers a product/dev-tool provider; REQUIRED after (bootstrap fails loud
+# without it). Regexes are FULL matches: "bench" does not match "bench-2";
+# write "bench.*" to prefix-match.
 #[project]
 #lab_patterns = ["example_lab"]   # labs this project applies to
 #host_patterns = [".*"]           # hosts of interest within those labs
 
-# --- [[products]] / [[dev_tools]] — attach things to hosts without a provider -
-# Same schema, different seam. Declaring either one requires the [project]
-# table above: uncomment it too. See
-# https://otto-sh.readthedocs.io/en/stable/configuration/declared-products-tools.html
-#[[products]]
-#name = "firmware"
-#kind = "shell"
-#artifact = "build/fw.bin"
-#cov_dir = "/tmp/firmware"        # where it writes .gcda (GCOV_PREFIX); default /tmp/<name>
-#build_root = "build"             # where the build ran; default the project root
-#install = "GCOV_PREFIX={{cov_dir}} GCOV_PREFIX_STRIP={{gcov_prefix_strip}} ./fw.bin &"
-#match = {{ "metadata.hw_rev" = "rev2" }}
-#[[dev_tools]]
-#name = "trace-probe"
-#kind = "shell"
-#artifact = "tools/probe.sh"
+# --- Products and dev tools — attach things to hosts without a provider ------
+# Declare them in .otto/products.jsonnet and .otto/dev_tools.jsonnet, each an
+# ordered list of entries (plain .json where no Jsonnet binding is installed).
+# Declaring either one requires the [project] table above: uncomment it too.
+# A one-product .otto/products.jsonnet:
+#   [
+#     {{ name: 'firmware', kind: 'shell', artifact: 'build/fw.bin',
+#       match: {{ 'metadata.hw_rev': 'rev2' }} }},
+#   ]
+# A .jsonnet list imports from .otto/lib; [declared] adds import directories.
+# It can also name another file for a list, in place of the default one (a
+# list has one source):  products = "config/products.jsonnet"
+# See https://otto-sh.readthedocs.io/en/stable/configuration/declared-products-tools.html
+#[declared]
+#import_paths = ["lab_data/lib"]
 
 # --- [logging.levels] — the per-library noise floor --------------------------
 # Nothing needs registering: otto configures the root logger, so every logger
@@ -150,7 +149,7 @@ init = ["{init_module}"]           # modules imported at startup (register instr
 ## per `products` view. Name each build dir in ONE view, under the product it
 ## tests: a dir another product also reaches is refused at report time. A dir
 ## may be a glob pattern, e.g. app = ["build/app/test_*"]. Each view is named
-## after a [[products]] entry (any other name is refused), so one product
+## after a declared product (any other name is refused), so one product
 ## filter shows its e2e and unit evidence together.
 ## Each view needs its OWN build dir: .gcno sit beside the objects.
 ## Only the products' own sources count: build the products on this machine,
@@ -855,16 +854,24 @@ KMODCOV_DEV_TOOL_TEMPLATE = """\
 # upgrading otto). Your build system builds it against each kernel your
 # lab's hosts run — see
 # https://otto-sh.readthedocs.io/en/stable/cli/cov/instrumenting/kernel-modules.html
-# — and one [[dev_tools]] entry per kernel names the built .ko and the hosts it
-# belongs on. A `coverage = "module"` [[products]] kmod entry loads it on
-# demand; `cleanup` removes it after the products. Uncomment and fill in:
-#[[dev_tools]]
-#name = "kmodcov-<kernel release>"
-#kind = "kmodcov"
-#artifact = "build/kmodcov-<kernel release>/lib/otto_kmodcov.ko"
-#source = "{kmodcov_dir}"
-#match = {{ id = "<host id regex>" }}
+# — and one dev-tool entry per kernel names the built .ko and the hosts it
+# belongs on. A kmod product whose coverage is 'module' loads it on demand;
+# `cleanup` removes it after the products. Add an entry like this one, filled
+# in, to the list in .otto/dev_tools.jsonnet (not to this file):
+#   {{
+#     name: 'kmodcov-<kernel release>',
+#     kind: 'kmodcov',
+#     artifact: 'build/kmodcov-<kernel release>/lib/otto_kmodcov.ko',
+#     source: '{kmodcov_dir}',
+#     match: {{ id: '<host id regex>' }},
+#   }},
 """
+"""The block ``otto init --kmodcov`` appends to ``settings.toml``: prose comments only.
+
+The entry is shown in the dev-tool list's Jsonnet, every line a ``# `` comment,
+so no line uncomments into TOML (a ``[[dev_tools]]`` array would be deprecated,
+and a second source beside ``.otto/dev_tools.jsonnet``). Its ``kind: 'kmodcov'``
+line is how a second run finds it (``otto.init.areas._kmodcov_wired``)."""
 
 KMODCOV_STARTER_KBUILD_TEMPLATE = """\
 # A consumer of otto_kmodcov, next to its own sources. The sentinels go FIRST

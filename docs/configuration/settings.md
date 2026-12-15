@@ -90,7 +90,7 @@ Every path that otto itself interprets is expanded with `~` (your home
 directory), and if it is still relative it resolves against **the project
 root** — the directory containing `.otto/`.  Absolute paths are used as
 written.  (`ssh_options` values, merged `host_preferences` fields, and any
-path in the *host's* own domain — a `[[products]]` entry's `stage_dir` or
+path in the *host's* own domain — a product entry's `stage_dir` or
 `cov_dir` — are opaque to otto's settings layer; they are handled by
 whatever consumes them.)
 
@@ -184,21 +184,36 @@ version
   defaults to `[".*"]` and `lab_patterns` has no default.  It bounds every
   fleet walk the project drives and gates its product/dev-tool providers, and it
   becomes **required** the moment the project registers one of those providers —
-  or declares a non-empty `[[products]]`/`[[dev_tools]]` array (see below):
+  or declares at least one product or dev tool ({doc}`declared-products-tools`):
   either way the project is *providing*, and bootstrap refuses a providing project
   with no `[project]` scope. See {ref}`project-scope` for
   the full schema and {doc}`../cli/run/defaults` for what it does to a walk.
 
-\[\[products\]\]
-: Optional array of declared products — settings-declared software under
-  test, matched to hosts and bound to registered kinds. A product entry is
-  also where coverage is configured *per product*: `cov_dir` (the host
-  directory it writes its counters under), `debug_log_globs`, and
-  `instrumented`. See {doc}`declared-products-tools`.
+(settings-declared)=
+\[declared\]
+: Optional table saying where the project's product and dev-tool lists live
+  ({doc}`declared-products-tools`). By default they are
+  `.otto/products.jsonnet` and `.otto/dev_tools.jsonnet`, or `.json` files
+  of the same names. `products` and `dev_tools` each name a `.jsonnet` or
+  `.json` file to read instead, relative to the project root; the file must
+  exist, the default file must then not, since a list has one source, and
+  the two lists may not name one file.
+  `import_paths` is a list of directories a `.jsonnet` list imports from,
+  searched in order after the project's `.otto/lib/`. None may be, or
+  contain, the project's `.otto/` directory (`"."` is refused): otto writes
+  there, and every file under an import directory is checked on each command.
 
-\[\[dev_tools\]\]
-: Optional array of declared dev tools; the identical schema feeding the
-  dev-tool seam. See {doc}`declared-products-tools`.
+  ```toml
+  [declared]
+  products = "config/products.jsonnet"
+  import_paths = ["lab_data/lib"]
+  ```
+
+`[[products]]` and `[[dev_tools]]`
+: **Deprecated**, removed in otto 0.26.0: the products and dev tools as
+  arrays of tables in this file. They still load, with a warning at startup;
+  `otto init --migrate-declared` moves them into the list files
+  ({ref}`declared-toml-arrays`).
 
 \[os_profiles\]
 : Optional table of named OS-profile bundles.  Each `[os_profiles.<name>]`
@@ -408,7 +423,9 @@ occurs:
    roots.
 
 2. **Project discovery** -- For each path in `OTTOPATH`, otto creates a
-   `Project` object and reads its `.otto/settings.toml`.
+   `Project` object and reads its `.otto/settings.toml`, then its product
+   and dev-tool lists ({ref}`declared-list-loading`). A project whose
+   settings or lists fail to load is skipped with an error; the others load.
 
 3. **Apply settings** -- For each project, otto:
    - Adds `libs` directories to `sys.path`

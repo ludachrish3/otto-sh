@@ -132,7 +132,11 @@ layer = "entry"
 # ids and argvs. Function-local, so no verb's `--help` loads rich.console.
 # otto._agent_skills: skill.py's `otto skill install` is a thin layer over its
 # install_skills()/check_skills().
-depends_on = ["otto._agent_skills", "otto._shim_complete", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.params", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.config.corpus_snapshot", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope"]
+# otto.models.base: init.py's `--migrate-declared` prints a refused migration
+# through failure_reason, the one "error as a line" decision (a settings
+# ValidationError compacted). Function-local, in the error branch. A
+# foundation leaf: downward, no cycle.
+depends_on = ["otto._agent_skills", "otto._shim_complete", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.params", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.config.corpus_snapshot", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope", "otto.models.base"]
 
 [[modules]]
 path = "otto.config"
@@ -201,6 +205,15 @@ depends_on = [
     # through the same ones), and the tree writer marks its contexts with the
     # leaf's whole-universe key. A stdlib-only foundation leaf: no cycle.
     "otto.pre_lab_scope",
+    # otto.declared: the declared-list reader, its deprecation warnings and
+    # the migration name a settings.toml entry by toml_origin, the one
+    # spelling of a TOML entry's origin (entry_origin's fallback). Function
+    # scope. A foundation module that imports otto.config.scope only, never
+    # otto.config: downward, no cycle.
+    "otto.declared",
+    # otto.version: the declared-list render cache keys a record by otto's
+    # version, read once per process. A zero-import foundation leaf.
+    "otto.version",
 ]
 
 [[modules]]

@@ -13,7 +13,7 @@ quickstart-docker
                                                docker run -d --name quickstart-banner -v /tmp/quickstart-docker/banner:/tmp/quickstart-docker/banner -e GCOV_PREFIX=/tmp/quickstart-docker/banner -e GCOV_PREFIX_STRIP=3 quickstart-banner:latest
   not checked:
     docker-host: banner: that docker is on docker-host's PATH (command -v docker)
-    docker-host: banner: that quickstart-banner:latest is present on docker-host (docker image inspect); a missing image fails the install unless the entry sets `pull = true`
+    docker-host: banner: that quickstart-banner:latest is present on docker-host (docker image inspect); a missing image fails the install unless the entry sets pull to true
     docker-host: already installed: each product's is_installed and is_current are read first; an installed, current product is neither staged nor installed
     docker-host.quickstart.tools: already installed: each product's is_installed and is_current are read first; an installed, current product is neither staged nor installed
 dry run: no command body was run and no device was contacted

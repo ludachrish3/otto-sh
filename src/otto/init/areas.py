@@ -15,7 +15,7 @@ import re
 from collections.abc import Callable
 from importlib.machinery import ModuleSpec
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from .area_dirs import DEFAULT_EMBEDDED_GCOV_DIR, DEFAULT_KMODCOV_DIR
 from .config import InitConfig, LabSourceArg
@@ -48,6 +48,7 @@ from .write_policy import FileWrite, append_block, write_file
 if TYPE_CHECKING:
     import ast
 
+    from ..declared import DeclaredEntry
     from ..labs.sources import LabSourceState
 
 
@@ -227,19 +228,38 @@ def tests_init_module(root: Path, config: InitConfig) -> str:
     return _first_declared_module(root) or config.init_module
 
 
-def kmodcov_entries(root: Path) -> list[dict[str, Any]]:
-    """Every ``[[dev_tools]]`` entry of kind ``kmodcov`` the settings declare.
+def kmodcov_entries(root: Path) -> "list[DeclaredEntry]":
+    """Every dev-tools entry of kind ``kmodcov`` the project declares, as the loader builds it.
 
-    ``[]`` when there is no readable settings file — mirrors
-    :func:`~otto.init.settings_file.settings_data`.
+    One read, as :meth:`~otto.config.project.Project.load_declared_files`
+    takes the lists: the settings compiled by the loader's own compile
+    (:func:`~otto.config.project.compile_settings`), whose
+    ``[[dev_tools]]`` entries a ``.otto/dev_tools.jsonnet`` / ``.json`` file
+    replaces when the settings locate one, read by the loader's own reader
+    (:meth:`~otto.config.declared_lists.DeclaredCheck.read`). ``[]`` when
+    there is no readable settings file — mirrors
+    :func:`~otto.init.settings_file.settings_data` — or the settings or the
+    list do not load, which the settings area reports
+    (:func:`~otto.config.project.validate_settings`).
     """
     data = settings_data(root)
     if data is None:
         return []
-    entries = data.get("dev_tools", [])
-    if not isinstance(entries, list):
+    from ..config.declared_lists import declared_check
+    from ..config.project import compile_settings
+    from ..errors import is_containable
+
+    try:
+        compiled = compile_settings(data, root.absolute())
+        tools = compiled.declared_dev_tools
+        if "dev_tools" in compiled.declared_sources:
+            check = declared_check(root, data)
+            tools = [] if check is None else check.read("dev_tools")
+    except BaseException as e:  # the settings area reports why
+        if not is_containable(e):
+            raise
         return []
-    return [e for e in entries if isinstance(e, dict) and e.get("kind") == "kmodcov"]
+    return [entry for entry in tools if entry.kind == "kmodcov"]
 
 
 def _detect_settings(root: Path) -> bool:
@@ -665,9 +685,15 @@ def _text_declares(root: Path, pattern: str) -> bool:
     return re.search(pattern, text, re.MULTILINE) is not None
 
 
+_KMODCOV_KIND_LINE = r"""^\s*#?\s*kind\s*[=:]\s*["']kmodcov["']"""
+"""A settings line naming the kmodcov kind, commented or not: the TOML key (``kind = "kmodcov"``,
+which an earlier otto's appended block holds) or the Jsonnet one of today's block
+(``#     kind: 'kmodcov',``)."""
+
+
 def _kmodcov_wired(root: Path) -> bool:
-    """Return True when the settings declare a kmodcov entry or already carry the commented one."""
-    return bool(kmodcov_entries(root)) or _text_declares(root, r'^\s*#?\s*kind\s*=\s*"kmodcov"')
+    """Return True when the project declares a kmodcov entry or its settings carry the block."""
+    return bool(kmodcov_entries(root)) or _text_declares(root, _KMODCOV_KIND_LINE)
 
 
 def _embedded_gcov_wired(root: Path) -> bool:
@@ -715,9 +741,7 @@ def _scaffold_vendored_area(
         appended = append_block(settings, block)
         writes.append(appended)
         if appended.outcome == "kept":
-            paste = (
-                f"add this commented block to .otto/settings.toml and fill it in:\n{block.strip()}"
-            )
+            paste = f"add this comment block to .otto/settings.toml:\n{block.strip()}"
             return AreaWrite(writes, [paste])
     return AreaWrite(writes)
 

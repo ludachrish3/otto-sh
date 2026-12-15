@@ -319,7 +319,15 @@ CACHE_FILENAME = "completion_cache.json"
 #      the projects' files, not otto's code, so a surviving v37 entry would
 #      offer the removed flags and no `lab show` for up to the full TTL: it is
 #      dropped.
-SCHEMA_VERSION = 38
+# v39: layout unchanged — the ``names`` key set (and so the shim's ``keys``)
+#      gains the declared products and dev-tool list files: the ``.otto/``
+#      directory (its mtime moves when a default list file appears or goes),
+#      the file each list is read from, and, stored with
+#      the entry, every file a ``.jsonnet`` list's render may read. A v38 shim
+#      entry's ``keys`` lack them, so it would keep answering after a list
+#      file or one of its imports changed, until another key moved or the TTL
+#      ran out: it is dropped.
+SCHEMA_VERSION = 39
 
 # A conftest holds no test of its own, but pytest loads it before collecting
 # anything under its directory, so the per-file tables watch every one.
@@ -1521,7 +1529,9 @@ def write_sections(
 
     Each written entry stores its TTL class (``ttl_seconds``) and, for a
     lab-keyed section, its lab key paths (``lab_key_paths``), computed here
-    from the prepared lab sources, so a warm reader recomputes neither. This
+    from the prepared lab sources and the declared lists' import roots
+    (:func:`~otto.config.cache_sections.entry_key_paths`), so a warm reader
+    recomputes neither and never walks. This
     is the one place the TTL is decided: :func:`_cache_ttl_seconds`, capped at
     :data:`UNFINGERPRINTED_CACHE_TTL_SECONDS` for every section of a write
     whose ``names`` payload holds a host enumeration that missed its deadline
@@ -1530,7 +1540,7 @@ def write_sections(
     """
     from .cache_sections import (
         SECTIONS,
-        lab_key_paths,
+        entry_key_paths,
         needs_lab_keys,
         section_by_name,
         section_digests,
@@ -1568,7 +1578,7 @@ def write_sections(
     )
     lab_keyed = [section for section in SECTIONS if section.lab_keyed]
     lab = (
-        [str(path) for path in lab_key_paths(projects)]
+        [str(path) for path in entry_key_paths(projects)]
         if any(needs_lab_keys(section) for section in chosen)
         else []
     )

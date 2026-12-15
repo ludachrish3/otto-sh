@@ -1,7 +1,7 @@
 """A worked customization of the ``docker_compose`` product kind: one step after the teardown.
 
-Loaded only by ``custom_compose.toml`` beside it, never by this project's own
-``settings.toml``. The docs page that teaches it
+Loaded only by ``custom_compose.jsonnet`` beside it, never by this project's own
+lists. The docs page that teaches it
 (``docs/configuration/declared-products-tools.md``) includes this file.
 """
 

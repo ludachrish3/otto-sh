@@ -111,7 +111,7 @@ A narrow terminal folds long cells onto more lines rather than cutting them
 (see `COLUMNS` under [Environment variables](environment-variables.md)).
 
 Without `--lab` the table is what the projects **declare** — one row per
-`[[products]]` (or `[[dev_tools]]`) entry, in project then declaration order, with
+entry of their product (or dev-tool) lists, in project then list order, with
 the entry's host selector under `match` (`any host` when it has none) and its
 `install_dir` last when some entry sets one:
 

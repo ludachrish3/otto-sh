@@ -1,0 +1,80 @@
+# The docker deliverable example (Docker: a built image with lab data).
+# The page includes the sections between `# doc: begin <id>` and
+# `# doc: end <id>`.
+name = "docker-deliverable"
+version = "0.1.0"
+
+# Project-declared, not a user lab source: the lab files ship here so the example runs as is.
+[[lab.sources]]
+backend = "json"
+paths = ["lab_data"]
+
+[project]
+lab_patterns = ["example_lab"]
+
+# doc: begin image
+[docker]
+
+# The Dockerfile ADDs vendor/sdk.tar.gz, a path inside its context. The
+# tarball itself lives elsewhere in the project; context_files places it there
+# when otto stages the context. Every path on the right is anchored to the
+# project root, like dockerfile and context.
+[[docker.images]]
+name = "deliverable-api"
+dockerfile = "docker/api/Dockerfile"
+context = "docker/api"
+context_files = { "vendor/sdk.tar.gz" = "third_party/sdk/sdk-1.0.tar.gz" }
+# doc: end image
+
+# doc: begin compose
+[[docker.composes]]
+name = "api"
+path = "docker/api/compose.yml"
+services = ["api"]
+
+# The lab data: ${otto:...} is written here, in settings, and nowhere else.
+# Each key is a variable the compose file reads as plain ${EDGE_ADDR}. Each
+# reference is the path of a field in lab_data/lab.json.
+[[docker.use_cases]]
+name = "deliverable"
+composes = ["api"]
+
+[docker.use_cases.env]
+EDGE_ADDR = "${otto:host.edge.ip}"
+EDGE_DATA_ADDR = "${otto:host.edge.interfaces.eth1.ip}"
+EDGE_VLAN = "${otto:host.edge.metadata.vlan}"
+PARENT_ADDR = "${otto:parent.ip}"
+# doc: end compose
+
+# doc: begin products
+# The stack is a product of docker-host: `otto run install` builds the image,
+# stages the compose file and brings the stack up; cleanup takes it down.
+[[products]]
+name = "api-stack"
+kind = "docker_compose"
+use_case = "deliverable"
+env_files = ["docker/api/deliverable.env"]
+match = { id = "docker-host" }
+
+# The agent is an ordinary shell product of the api container, the lab host
+# docker-host.deliverable.api. Its cov_dir is under /cov, the directory the
+# compose file mounts. It is built with coverage on (instrumented). Its install
+# runs it once with coverage on, so there are counters to fetch right after an
+# install; in your project, your tests run it.
+[[products]]
+name = "agent"
+kind = "shell"
+artifact = "build/agent"
+stage_dir = "/opt/deliverable"
+instrumented = true
+cov_dir = "/cov/agent"
+install = "GCOV_PREFIX={cov_dir} GCOV_PREFIX_STRIP={gcov_prefix_strip} /opt/deliverable/agent"
+check = "test -x /opt/deliverable/agent"
+uninstall = "rm -f /opt/deliverable/agent"
+match = { id = "docker-host\\.deliverable\\.api" }
+# doc: end products
+
+# doc: begin coverage
+[coverage]
+hosts = "docker-host\\.deliverable\\.api"
+# doc: end coverage

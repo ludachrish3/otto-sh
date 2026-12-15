@@ -32,6 +32,10 @@ def register_builtin_commands() -> None:
         # Unscoped: the doctor checks every project and every lab source,
         # whatever the active projects declare.
         scoped=False,
+        # The body owns -n: `--migrate-declared` previews what it would write,
+        # and every other `otto init -n` stops before scaffolding anything
+        # (otto.cli.invoke.stop_dry_run), exactly as the seam stopped it.
+        dry_run_preview=True,
     )
     register_cli_command(
         "env",
@@ -43,9 +47,9 @@ def register_builtin_commands() -> None:
         # Unscoped: the environment serves every project in the workspace.
         scoped=False,
         # F5: deliberately NO dry_run_preview. The lab-free dry-run seam stops
-        # `otto env create -n` before the body and exits 0 -- creating nothing,
-        # exactly as `otto init -n` scaffolds nothing. Opting out of that seam
-        # would let -n build a venv.
+        # `otto env create -n` before the body and exits 0 -- creating nothing.
+        # Opting out of that seam would let -n build a venv. (`otto init` opts
+        # out, and its body keeps the same guarantee itself.)
     )
     register_cli_command(
         "host",

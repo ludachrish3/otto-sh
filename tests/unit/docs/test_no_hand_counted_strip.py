@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from otto.config.declared_lists import lazy_declared_view
 from otto.config.project import Project
 from otto.host.docker_image_kind import _docker_image_kind
 from scripts.docs_tree import docs_sources
@@ -33,7 +34,7 @@ def _teaching_files() -> list[Path]:
         p
         for p in EXAMPLES.rglob("*")
         if p.is_file()
-        and (p.suffix in (".py", ".toml", ".sh") or p.name == "Dockerfile")
+        and (p.suffix in (".py", ".toml", ".sh", ".jsonnet") or p.name == "Dockerfile")
         and "captures" not in p.relative_to(EXAMPLES).parts
     ]
     # The fixture projects' own build files: project5's build.sh and
@@ -93,9 +94,12 @@ def _docker_image_entries():
         p.parent.parent for p in (CHECKOUT_ROOT / "tests").glob("project*/.otto/settings.toml")
     ]
     for root in sorted(roots):
-        if 'kind = "docker_image"' not in (root / ".otto" / "settings.toml").read_text():
+        declaring = [root / ".otto" / "settings.toml", *(root / ".otto").glob("products.json*")]
+        if not any("docker_image" in path.read_text() for path in declaring):
             continue
-        for entry in Project(root=root).declared_products:
+        project = Project(root=root)
+        project.load_declared_files(view=lazy_declared_view([project]))  # as bootstrap reads lists
+        for entry in project.declared_products:
             if entry.kind == "docker_image":
                 yield pytest.param(entry, id=f"{root.relative_to(CHECKOUT_ROOT)}:{entry.name}")
 

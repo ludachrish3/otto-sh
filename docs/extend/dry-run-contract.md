@@ -100,6 +100,12 @@ dry run: no command body was run and no device was contacted
   lab: my_lab (3 hosts); references resolve: host 'dut1'
 ```
 
+`otto init` previews only with `--migrate-declared`, where it shows the files
+the migration would write. A plain `otto -n init` has nothing to preview, so
+it ends the way a command with no preview does: it prints the block above,
+says whether `--probe` dialed (the probe runs once, before the command), and
+exits 0.
+
 See {doc}`../cli/link/index` and {doc}`../cli/tunnel/index` for what each of those
 previews can and cannot tell you.
 

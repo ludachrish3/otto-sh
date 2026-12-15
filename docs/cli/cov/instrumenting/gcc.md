@@ -127,14 +127,15 @@ runs.
 its `install` command, and writes its counters when it exits, which only a
 clean exit does ({ref}`how a process must stop <coverage-process-exit>`):
 
-```toml
-[[products]]
-name = "myproduct"
-kind = "shell"
-artifact = "build/myproduct"
-stage_dir = "/opt/myproduct"         # where staging puts the artifact
-cov_dir = "/var/coverage/myproduct"
-install = "GCOV_PREFIX={cov_dir} GCOV_PREFIX_STRIP={gcov_prefix_strip} setsid /opt/myproduct/myproduct </dev/null >/tmp/myproduct.log 2>&1 &"
+```jsonnet
+{
+  name: 'myproduct',
+  kind: 'shell',
+  artifact: 'build/myproduct',
+  stage_dir: '/opt/myproduct',  // where staging puts the artifact
+  cov_dir: '/var/coverage/myproduct',
+  install: 'GCOV_PREFIX={cov_dir} GCOV_PREFIX_STRIP={gcov_prefix_strip} setsid /opt/myproduct/myproduct </dev/null >/tmp/myproduct.log 2>&1 &',
+}
 ```
 
 The `setsid … &` form starts a long-running product and returns; see
@@ -155,7 +156,7 @@ project-relative path and so always meets
 [the one build requirement](#the-one-build-requirement). A build that ran
 elsewhere (a CI checkout, or a build inside an image) sets `build_root` to
 that directory. A project at `/home/dev/agent` whose objects build under
-`/home/dev/agent/build` declares `build_root = "build"`: the object
+`/home/dev/agent/build` declares `build_root: 'build'`: the object
 `/home/dev/agent/build/src/main.cpp.o` then writes
 `<cov_dir>/src/main.cpp.gcda`. {ref}`The entry's reference <declared-build-root>`
 has the anchoring rules. `cov_dir` defaults to `/tmp/<name>`, so two products on one host stay apart

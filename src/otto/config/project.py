@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Any,
+    get_args,
 )
 
 from typing_extensions import final
@@ -28,12 +29,15 @@ from .scope import (
     DuplicateProjectError,
     MonitorSettings,
     ProjectScopeConfig,
+    Seam,
     applies_to_any,
     applies_to_lab,
+    present_defaults,
+    toml_list_keys,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from importlib.machinery import ModuleSpec
 
     import pytest
@@ -49,6 +53,7 @@ if TYPE_CHECKING:
     from ..models.dependencies import ParsedDependency
     from ..models.settings import OsProfileSpec, OttoEnvSettings
     from ..registry import RegistrationRefused
+    from .declared_lists import ListSource
     from .dependencies import ResolvedDependency
 
 logger = logging.getLogger(__name__)
@@ -161,6 +166,9 @@ class CompiledSettings:
     monitor_settings: MonitorSettings
     declared_products: list["DeclaredEntry"]
     declared_dev_tools: list["DeclaredEntry"]
+    declared_sources: dict["Seam", "ListSource"]
+    """File sources only (a ``[[products]]`` array is not listed)."""
+    declared_import_paths: list[Path]
 
 
 def compile_settings(data: dict[str, Any], root: Path) -> CompiledSettings:
@@ -197,6 +205,32 @@ def compile_settings(data: dict[str, Any], root: Path) -> CompiledSettings:
     ] + [parse_dependency_entry(e, required=False) for e in model.dependencies.optional]
     from .version import Version
 
+    declared_sources: dict[Seam, ListSource] = {}
+    declared: dict[Seam, list[DeclaredEntry]] = {seam: [] for seam in get_args(Seam)}
+    present = present_defaults(root)
+    in_toml = toml_list_keys(data)
+    overrides: dict[Seam, Path | None] = {
+        seam: getattr(model.declared, seam) for seam in get_args(Seam)
+    }
+    # Nothing to locate (no default file, no array, no override): every list is
+    # empty, and the lists' module, which most projects never need, stays unloaded.
+    if present or in_toml or any(overrides.values()):
+        from .declared_lists import locate_list, runtime_entries
+
+        for seam, override in overrides.items():
+            source = locate_list(
+                root,
+                seam=seam,
+                toml_key_present=seam in in_toml,
+                override=override,
+                present=present,
+            )
+            if source is not None and source.format != "toml":
+                declared_sources[seam] = source
+            declared[seam] = runtime_entries(
+                getattr(model, seam), seam=seam, owner=model.name, root=root
+            )
+
     return CompiledSettings(
         name=model.name,
         version=Version(model.version),
@@ -215,16 +249,16 @@ def compile_settings(data: dict[str, Any], root: Path) -> CompiledSettings:
         os_profiles=dict(model.os_profiles),
         docker_settings=model.docker.to_runtime(),
         monitor_settings=model.monitor.to_runtime(),
-        declared_products=[
-            e.to_runtime(owner=model.name, base_dir=root, seam="products") for e in model.products
-        ],
-        declared_dev_tools=[
-            e.to_runtime(owner=model.name, base_dir=root, seam="dev_tools") for e in model.dev_tools
-        ],
+        declared_products=declared["products"],
+        declared_dev_tools=declared["dev_tools"],
+        declared_sources=declared_sources,
+        declared_import_paths=list(model.declared.import_paths),
     )
 
 
-def validate_settings(root: Path) -> list[str]:
+def validate_settings(
+    root: Path, *, view: "Callable[[], InventoryView] | None" = None
+) -> list[str]:
     """Return ``[]`` when *root*'s settings load, else one problem line naming the file.
 
     Reads ``.otto/settings.toml`` and runs :func:`compile_settings` — the
@@ -233,10 +267,17 @@ def validate_settings(root: Path) -> list[str]:
     (rendered by :func:`~otto.models.base.compact_validation_error`, never
     ``str(ValidationError)``, whose ``input_value=`` can echo a secret), or
     the compile error.
+
+    A products or dev-tools list file is then read as bootstrap reads it
+    (:func:`~otto.config.declared_lists.read_declared`), at the root spelling
+    and under the view :func:`~otto.config.declared_lists.declared_check`
+    gives, unless *view* builds another: the protection bootstrap renders
+    under, never an operation's active catalog. Its line leads with
+    the list file. A project with no list file reads nothing more.
     """
     from pydantic import ValidationError
 
-    from ..models.base import compact_validation_error, load_toml_settings
+    from ..models.base import compact_validation_error, failure_reason, load_toml_settings
 
     # Absolute, as ``Project.__post_init__`` makes it, so anchored paths and the
     # file named in the problem line match what the loader sees.
@@ -249,11 +290,25 @@ def validate_settings(root: Path) -> list[str]:
     except (tomli.TOMLDecodeError, UnicodeDecodeError, OSError) as e:
         return [f"{path}: {e}"]
     try:
-        compile_settings(data, root)
+        compiled = compile_settings(data, root)
     except ValidationError as e:
         return [f"{path}: {compact_validation_error(e)}"]
     except ValueError as e:
         return [f"{path}: {e}"]
+    if not compiled.declared_sources:
+        return []
+    from .declared_lists import declared_check, list_failure_line
+
+    try:
+        check = declared_check(root, data)
+        if check is not None:
+            check.read_all(view=view)
+    except BootstrapError as e:  # a list failed to load (read_declared's frame)
+        return [list_failure_line(Path(e.root), e.source, e.__cause__ or e)]
+    except BaseException as e:  # discovery, or the project at *root*, could not be read
+        if not is_containable(e):
+            raise
+        return [f"{path}: {failure_reason(e)}"]
     return []
 
 
@@ -362,11 +417,21 @@ class Project:
     """Parsed ``[dependencies]`` entries — required first, then optional, declaration order."""
 
     declared_products: list["DeclaredEntry"] = field(default_factory=list, init=False)
-    """Parsed ``[[products]]`` entries, in runtime form (``owner``/``base_dir`` stamped
-    at parse time). Consumed by :func:`otto.declared.declared_for_host`."""
+    """The declared product entries, in runtime form (``owner``/``base_dir`` stamped).
+
+    A ``[[products]]`` array's are parsed with the settings; a list file's
+    (:attr:`declared_sources`) are read by :meth:`load_declared_files`, which
+    bootstrap calls after discovery, so until then this list is empty for a
+    file-sourced project. Consumed by :func:`otto.declared.declared_for_host`."""
 
     declared_dev_tools: list["DeclaredEntry"] = field(default_factory=list, init=False)
     """The identical schema's ``[[dev_tools]]`` twin — see :attr:`declared_products`."""
+
+    declared_sources: dict["Seam", "ListSource"] = field(default_factory=dict, init=False)
+    """Each seam's ``.json`` / ``.jsonnet`` list file, when it has one."""
+
+    declared_import_paths: list[Path] = field(default_factory=list, init=False)
+    """``[declared].import_paths``, anchored: extra Jsonnet import directories."""
 
     dependencies: list["ResolvedDependency"] = field(default_factory=list, init=False)
     """Per-dependency resolution outcome; populated by bootstrap's dependency pass.
@@ -632,6 +697,8 @@ class Project:
         self.monitor_settings = compiled.monitor_settings
         self.declared_products = compiled.declared_products
         self.declared_dev_tools = compiled.declared_dev_tools
+        self.declared_sources = compiled.declared_sources
+        self.declared_import_paths = compiled.declared_import_paths
 
     @property
     def reservation_settings(self) -> dict[str, Any]:
@@ -678,6 +745,34 @@ class Project:
         """Add configured library directories to the PYTHONPATH."""
         for lib in self.libs:
             sys.path.append(f"{lib}")
+
+    def load_declared_files(self, *, view: "Callable[[], InventoryView]") -> None:
+        """Replace each list a ``.json`` / ``.jsonnet`` file declares with that file's entries.
+
+        Bootstrap calls it right after discovery (which never renders). *view*
+        builds the declared lists' view
+        (:func:`~otto.config.declared_lists.lazy_declared_view`), and only a
+        ``.jsonnet`` list calls it. Every file is read before any list is
+        replaced (:func:`~otto.config.declared_lists.read_declared`), so a
+        failure leaves both lists as they were. With no file sources it does
+        nothing.
+
+        Raises:
+            BootstrapError: A list failed to load, naming the list file.
+        """
+        if not self.declared_sources:
+            return
+        from .declared_lists import read_declared
+
+        read = read_declared(
+            self.declared_sources,
+            owner=self.name,
+            root=self.root,
+            import_paths=self.declared_import_paths,
+            view=view,
+        )
+        self.declared_products = read.get("products", self.declared_products)
+        self.declared_dev_tools = read.get("dev_tools", self.declared_dev_tools)
 
     def import_init_modules(self) -> None:
         """Import each module path listed in ``self.init``.
@@ -774,6 +869,11 @@ def project_at(projects: "Sequence[Project]", *, root: Path) -> "Project | None"
 
 def discover() -> DiscoveryResult:
     """Phase 1: env + project discovery (settings parse only — no user code). Cached.
+
+    Nothing renders here: a project's ``.jsonnet`` / ``.json`` list files are
+    located (:attr:`Project.declared_sources`) but read only by bootstrap
+    (:meth:`Project.load_declared_files`), so warm TAB and root help, which
+    call this before the completion cache, never render or load a binding.
 
     Per-project config-data failures (unreadable or malformed ``settings.toml``)
     get the same containment as phase-2 user-code failures: the project is

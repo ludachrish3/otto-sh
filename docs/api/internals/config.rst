@@ -16,6 +16,15 @@ config internals
 .. automodule:: otto.config.project
    :ignore-module-all:
 
+.. automodule:: otto.config.declared_lists
+   :ignore-module-all:
+
+.. automodule:: otto.config.declared_cache
+   :ignore-module-all:
+
+.. automodule:: otto.config.declared_migrate
+   :ignore-module-all:
+
 .. automodule:: otto.config.user_settings
    :ignore-module-all:
 

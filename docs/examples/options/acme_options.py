@@ -9,8 +9,8 @@ includes the pieces between the ``# doc: begin`` and ``# doc: end`` markers;
 ``product`` snippet without the line that reads ``AcmeInstall`` (line 9 of
 the snippet), so that line stays on its own.
 
-``Agent`` is a declared product's class: the page's ``[[products]]`` entry
-names it with ``class =`` and sets its artifact and staging directory, and the
+``Agent`` is a declared product's class: the page's products-list entry
+names it with ``class`` and sets its artifact and staging directory, and the
 class replaces only ``install``.
 """
 
@@ -51,7 +51,7 @@ class AcmeInstall:
 
 # doc: begin product
 class Agent(ShellProduct):
-    """The agent; its [[products]] entry declares the artifact and the rest."""
+    """The agent; its products-list entry declares the artifact and the rest."""
 
     async def install(self, host: Host) -> Result:
         """Install the staged agent with the options the user gave."""

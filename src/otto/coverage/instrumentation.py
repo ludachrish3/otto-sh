@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 _LABEL = {True: "yes", False: "no", None: "unknown"}
 _REMEDY = (
     "unknown = the product cannot tell: override Product.instrumented(), or set "
-    "`instrumented = true` on the [[products]] entry"
+    "`instrumented` to true in the product's entry"
 )
 
 
@@ -86,12 +86,12 @@ class InstrumentationReport:
     def table(self) -> Table:
         """Build a Rich table of the verdicts (the console rendering).
 
-        Every string handed to Rich is ESCAPED first. The remedy caption ends
-        in ``the [[products]] entry``, and Rich reads ``[word]`` as a style tag
-        and deletes it — unescaped, the caption renders as "the [] entry",
-        which points the reader at nothing. Host ids and product names are
-        validated as single path segments, which does not exclude a bracket,
-        so they go through the same door rather than relying on that.
+        Every string handed to Rich is ESCAPED first: Rich reads ``[word]`` as
+        a style tag and deletes it. The remedy caption holds no bracket today,
+        but it goes through the same door as the rest, so a caption that names
+        a ``[table]`` cannot lose it. Host ids and product names are validated
+        as single path segments, which does not exclude a bracket, so they are
+        escaped too rather than relying on that.
         """
         from ..console import id_column, literal_cell
 

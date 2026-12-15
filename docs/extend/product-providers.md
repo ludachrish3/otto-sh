@@ -7,10 +7,10 @@ express them: one per version in the host's metadata, a different artifact
 per variant, or any rule of your own. For products and dev tools declared in data, see
 {doc}`../configuration/declared-products-tools`.
 
-A `[[products]]` entry is one product. A **provider** is a function otto runs
-once per host as the lab is ingested, returning the products that host should
-carry; a variant is, for example, a different artifact under `--field` than
-under `--debug`.
+A declared entry is one product, and a `.jsonnet` list can write many from a
+table. A **provider** is a function otto runs once per host as the lab is
+ingested, returning the products that host should carry; a variant is, for
+example, a different artifact under `--field` than under `--debug`.
 
 ```{literalinclude} ../examples/getting-started/libs/gs_example/versions.py
 :language: python
@@ -39,7 +39,7 @@ makes any of them a read-only property fails when the lab loads. The
 dev-tool provider seam stamps its instances the same way.
 ```
 
-A provider's name must not be one a `[[products]]` entry declares: a name is
+A provider's name must not be one a declared entry holds: a name is
 defined in data **or** in code, and the lab refuses to load when both define
 one. The rule, and what two providers returning one name do, are in
 {ref}`one-definition`.

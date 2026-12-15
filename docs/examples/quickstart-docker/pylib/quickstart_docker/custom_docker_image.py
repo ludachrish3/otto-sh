@@ -1,7 +1,7 @@
 """A worked customization of the ``docker_image`` product kind: one step after the run.
 
-Loaded only by ``custom_docker_image.toml`` beside it, never by this
-project's own ``settings.toml``. The docs page that teaches it
+Loaded only by ``custom_docker_image.jsonnet`` beside it, never by this
+project's own lists. The docs page that teaches it
 (``docs/configuration/declared-products-tools.md``) includes this file.
 """
 

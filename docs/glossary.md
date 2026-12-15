@@ -21,13 +21,13 @@ coverage tier
   {ref}`coverage-tier-kinds`.
 
 declared product
-  A product written as a `[[products]]` entry in `.otto/settings.toml`, rather
-  than computed by a {term}`provider`; a product name is defined in one or the
+  A product written as an entry of the project's product list,
+  `.otto/products.jsonnet`, rather than computed by a {term}`provider`; a product name is defined in one or the
   other, never both. See {doc}`configuration/declared-products-tools`.
 
 dev tool
   The project's own tooling that helps test a product, such as a trace probe.
-  It is declared like a product, in `[[dev_tools]]`, but goes on and comes off
+  It is declared like a product, in `.otto/dev_tools.jsonnet`, but goes on and comes off
   on its own schedule, and `otto run status` never counts it. See
   [A dev tool](setup/defining-products-and-tools.md#a-dev-tool).
 
@@ -161,7 +161,7 @@ project scope
   together decide the {term}`fleet`. See {ref}`project-scope`.
 
 provider
-  A function that computes a host's products when a `[[products]]` entry cannot
+  A function that computes a host's products when a declared entry cannot
   express them, such as one product per version in the host's metadata. otto
   runs it once per host as the lab loads. See {doc}`extend/product-providers`.
   Docker's "provider competition" is a different thing: two projects offering
@@ -213,8 +213,8 @@ tunnel
   builds one. See {doc}`cli/tunnel/index`.
 
 variant
-  Which build of a product a run installs. An entry marked `variant = "debug"`
-  or `"field"` matches only runs of that variant, and the root
+  Which build of a product a run installs. An entry marked `variant: 'debug'`
+  or `'field'` matches only runs of that variant, and the root
   `--field`/`--debug` flag picks the run's (`debug` by default). See
   {ref}`product-variants`.
 

@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import Self, override
 
-from ..declared import DeclaredEntry
+from ..declared import DeclaredEntry, entry_origin
 from ..result import Result
 from ..utils import Status, anchor_path
 from .kmod_tool_kind import (
@@ -147,7 +147,8 @@ class KmodProduct(ArtifactProduct):
         missing = [v for v in MODULE_VERBS if not callable(getattr(host, v, None))]
         if missing:
             raise ValueError(
-                f"[[products]] {entry.name!r}: {who} matched host {getattr(host, 'id', '?')}, "
+                f"{entry_origin(entry)} {entry.name!r}: {who} matched host "
+                f"{getattr(host, 'id', '?')}, "
                 f"which has no {'/'.join(MODULE_VERBS)} — only Unix hosts can carry a kernel module"
             )
         params = dict(entry.params)
@@ -155,7 +156,7 @@ class KmodProduct(ArtifactProduct):
         assert artifact is not None  # noqa: S101 — required=True raises above when missing
         if not artifact.endswith(".ko"):
             raise ValueError(
-                f"[[products]] {entry.name!r}: 'artifact' must be a .ko, got {artifact!r}"
+                f"{entry_origin(entry)} {entry.name!r}: 'artifact' must be a .ko, got {artifact!r}"
             )
         stage_dir = stage_dir_param(entry, params)
         install_dir = install_dir_param(entry, params)
@@ -165,27 +166,30 @@ class KmodProduct(ArtifactProduct):
         if coverage not in COVERAGE_METHODS:
             valid = ", ".join(COVERAGE_METHODS)
             raise ValueError(
-                f"[[products]] {entry.name!r}: 'coverage' must be one of {valid}, got {coverage!r}"
+                f"{entry_origin(entry)} {entry.name!r}: 'coverage' must be one of {valid}, "
+                f"got {coverage!r}"
             )
         gcov_path = str_param(entry, params, "gcov_path")
         if coverage == "kernel":
             if not gcov_path:
                 raise ValueError(
-                    f"[[products]] {entry.name!r}: 'gcov_path' is required with "
-                    'coverage = "kernel"'
+                    f"{entry_origin(entry)} {entry.name!r}: 'gcov_path' is required with "
+                    "coverage 'kernel'"
                 )
             if not gcov_path.startswith(KERNEL_GCOV_DEBUGFS + "/"):
                 raise ValueError(
-                    f"[[products]] {entry.name!r}: 'gcov_path' must be under "
+                    f"{entry_origin(entry)} {entry.name!r}: 'gcov_path' must be under "
                     f"{KERNEL_GCOV_DEBUGFS}/, got {gcov_path!r}"
                 )
         elif gcov_path is not None:
             raise ValueError(
-                f"[[products]] {entry.name!r}: 'gcov_path' only applies with coverage = \"kernel\""
+                f"{entry_origin(entry)} {entry.name!r}: 'gcov_path' only applies "
+                "with coverage 'kernel'"
             )
         if coverage == "module" and "cov_dir=" in insmod_params:
             raise ValueError(
-                f"[[products]] {entry.name!r}: 'params' must not set cov_dir — otto passes the "
+                f"{entry_origin(entry)} {entry.name!r}: 'params' must not set cov_dir — "
+                "otto passes the "
                 "entry's cov_dir"
             )
         cov = coverage_params(entry, params)
@@ -276,8 +280,8 @@ class KmodProduct(ArtifactProduct):
         if tool is None:
             return Result(
                 status=Status.Error,
-                msg=f'{self.name}: coverage = "module" needs otto_kmodcov on host '
-                f"{getattr(host, 'id', '?')}, and no [[dev_tools]] entry of kind 'kmodcov' "
+                msg=f"{self.name}: coverage 'module' needs otto_kmodcov on host "
+                f"{getattr(host, 'id', '?')}, and no dev-tool entry of kind 'kmodcov' "
                 "matches that host",
             )
         # The tool's own install short-circuits on a resident library too,
@@ -359,8 +363,8 @@ class KmodProduct(ArtifactProduct):
             tool = kmodcov_tool_for(host)
             if tool is None:
                 refused = (
-                    f'coverage = "module" needs otto_kmodcov on host {host_id}, and no '
-                    "[[dev_tools]] entry of kind 'kmodcov' matches that host: "
+                    f"coverage 'module' needs otto_kmodcov on host {host_id}, and no "
+                    "dev-tool entry of kind 'kmodcov' matches that host: "
                     "the install is refused"
                 )
                 return ProductPlan(

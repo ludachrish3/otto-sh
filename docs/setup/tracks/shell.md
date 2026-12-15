@@ -84,13 +84,12 @@ asks.
 
 ## Declare the products
 
-Each tool is a product: otto copies it to `dut` and checks that it is there.
+Each tool is a product, an entry of the project's product list: otto copies it
+to `dut` and checks that it is there.
 
-```{literalinclude} ../../examples/quickstart-shell/.otto/settings.toml
-:language: toml
-:caption: .otto/settings.toml
-:start-after: "# doc: begin products"
-:end-before: "# doc: end products"
+```{literalinclude} ../../examples/quickstart-shell/.otto/products.jsonnet
+:language: jsonnet
+:caption: .otto/products.jsonnet
 ```
 
 `match` puts each tool on the host whose id is `dut`

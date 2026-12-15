@@ -245,11 +245,9 @@ above lists, so the git repository stays clean.
 
 The extension is a product, of {term}`kind` `embedded`:
 
-```{literalinclude} ../../examples/quickstart-embedded/.otto/settings.toml
-:language: toml
-:caption: .otto/settings.toml
-:start-after: "# doc: begin declare"
-:end-before: "# doc: end declare"
+```{literalinclude} ../../examples/quickstart-embedded/.otto/products.jsonnet
+:language: jsonnet
+:caption: .otto/products.jsonnet
 ```
 
 `match` puts the product on the host whose id is `dut`

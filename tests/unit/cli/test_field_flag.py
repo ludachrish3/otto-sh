@@ -77,11 +77,14 @@ def test_the_root_options_carry_the_field_bit(monkeypatch):
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def test_the_help_shows_the_products_table_name_unmangled():
-    """Rich markup would eat an unescaped ``[[products]]`` and print ``a [] entry``."""
+def test_the_help_names_the_variant_in_words_both_list_forms_share():
+    """The flag's help says what a product entry's variant does, in words valid for a list
+    file entry and a deprecated ``[[products]]`` table alike (no ``variant = "field"``)."""
     result = runner.invoke(app, ["--help"], env={"OTTO_LAB": ""})
     assert result.exit_code == 0
     plain = _ANSI.sub("", result.output)
     for chrome in "│╭╮╰╯─":
         plain = plain.replace(chrome, " ")
-    assert "[[products]]" in " ".join(plain.split())
+    flat = " ".join(plain.split())
+    assert "a product entry whose variant is field is used only under --field" in flat
+    assert "variant =" not in flat

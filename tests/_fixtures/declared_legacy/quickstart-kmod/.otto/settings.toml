@@ -1,0 +1,74 @@
+# The kernel-module track's example project (Set up a project > Tracks >
+# Kernel module). The track page includes the sections between
+# `# doc: begin <id>` and `# doc: end <id>`.
+name = "quickstart-kmod"
+version = "0.1.0"
+
+# doc: begin libs
+libs = ["pylib"]
+init = ["quickstart_kmod"]
+tests = ["tests"]
+# doc: end libs
+
+# Project-declared, not a user lab source: the lab files ship here so the example runs as is.
+[[lab.sources]]
+backend = "json"
+paths = ["lab_data"]
+
+[project]
+lab_patterns = ["example_lab"]
+
+# doc: begin product
+# The module under test: otto loads it, unloads it and tests it from this
+# entry. Its class is the kmod kind with one addition, --kmod-line passed to
+# insmod (pylib/quickstart_kmod/products.py); a module of your own declares
+# kind = "kmod" instead, and the rest of the entry stays the same.
+[[products]]
+name = "qs_wordcount"
+class = "quickstart_kmod.products:QsWordcount"
+artifact = "module/qs_wordcount.ko"
+stage_dir = "/tmp"
+match = { id = "dut" }
+# Optional: how otto collects the module's coverage. A module built without
+# coverage leaves this line out and needs no otto_kmodcov. "module" has
+# otto_kmodcov write the counters under cov_dir (/tmp/qs_wordcount by default).
+coverage = "module"
+# doc: end product
+
+# doc: begin library
+# Needed only because qs_wordcount sets coverage = "module": the coverage
+# library, built from the vendored copy for dut's kernel, loaded on dut when
+# the module installs, and unloaded by `otto run uninstall-tools` or
+# `otto run cleanup`.
+[[dev_tools]]
+name = "otto_kmodcov"
+kind = "kmodcov"
+artifact = "build/kmodcov/lib/otto_kmodcov.ko"
+source = "third_party/otto_kmodcov"
+stage_dir = "/tmp"
+match = { id = "dut" }
+# doc: end library
+
+# doc: begin coverage
+[coverage]
+hosts = "dut"
+
+# What the e2e tests exercised, collected by `otto test --cov`.
+[coverage.tiers.system]
+kind = "e2e"
+precedence = 1
+
+# What someone exercised by hand, fetched by `otto cov get --tier manual`
+# and committed under .otto/coverage/manual/.
+[coverage.tiers.manual]
+kind = "manual"
+precedence = 2
+
+# What the unit tests exercised: their counters in the build tree, read at
+# report time. Only the module's own sources count.
+[coverage.tiers.unit]
+kind = "unit"
+precedence = 3
+[coverage.tiers.unit.products]
+qs_wordcount = ["build"]
+# doc: end coverage

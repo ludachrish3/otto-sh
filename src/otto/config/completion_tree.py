@@ -442,14 +442,16 @@ def build_shim_payload(
     (``otto.cli.main._completion_collectors``), because ``otto.config`` never
     imports the CLI. ``keys`` are the ``names``
     section's key paths as stat triples, its lab key paths included (computed
-    here, after init); ``tables`` are the projects whose per-file test tables a
+    here, after init), plus the shim-only keys: each project's ``.otto/``
+    (:func:`~otto.config.cache_sections.shim_only_key_paths`) and the user
+    settings file; ``tables`` are the projects whose per-file test tables a
     test-name TAB reads (their ``root``, the key each table is stored
     under), in order. The tables themselves are not read here: only a pytest
     collection writes them.
     """
     import typer
 
-    from .cache_sections import section_by_name, writer_key_paths
+    from .cache_sections import section_by_name, shim_only_key_paths, writer_key_paths
     from .user_settings import user_settings_path, user_settings_stat
 
     tree = serialize_tree(
@@ -463,10 +465,14 @@ def build_shim_payload(
     # in through the shared tail instead): the shim cannot read TOML, so it
     # compares the file's stat. Both sides take that stat from the settings
     # load's one memoized observation, so they cannot disagree about the file.
+    # Each project's .otto/ is shim-only too: a reader's discovery lists it,
+    # and the shim, which never discovers, stats it instead.
     settings_path = user_settings_path()
     triples = [
         _triple_of(p, user_settings_stat()) if p == settings_path else stat_triple(p)
-        for p in sorted({*writer_key_paths(names, projects), settings_path})
+        for p in sorted(
+            {*writer_key_paths(names, projects), *shim_only_key_paths(projects), settings_path}
+        )
     ]
     return {
         "keys": triples,

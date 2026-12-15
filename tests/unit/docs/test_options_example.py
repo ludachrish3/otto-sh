@@ -14,6 +14,7 @@ import importlib.machinery
 import importlib.util
 import re
 import sys
+import tempfile
 import types
 import warnings
 from pathlib import Path
@@ -27,6 +28,7 @@ from otto.models.settings import DeclaredEntrySpec
 from otto.params import OPTIONS, covering, options_key, registrations, verbs_for
 from otto.result import CommandResult, Result, Results
 from otto.utils import Status
+from tests._fixtures.declared_lists import list_objects
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 _EXAMPLE = CHECKOUT_ROOT / "docs" / "examples" / "options" / "acme_options.py"
@@ -65,22 +67,24 @@ def example():
 
 
 def _page_entry() -> "dict[str, object]":
-    """The page's ``[[products]]`` table for ``agent``, as ``.otto/settings.toml`` holds it."""
+    """The page's ``.otto/products.jsonnet`` entry for ``agent``, rendered as otto renders it."""
     page = _PAGE.read_text(encoding="utf-8")
-    (block,) = [
-        b
-        for b in re.findall(r"^```toml\n(.*?)^```$", page, re.MULTILINE | re.DOTALL)
-        if ":Agent" in b
-    ]
-    settings = tomli.loads(block)
-    # A project that declares [[products]] must scope itself, or otto exits 1 at startup.
-    assert settings["project"]["lab_patterns"]
-    (table,) = settings["products"]
+    blocks = re.findall(r"^```(\w+)\n(.*?)^```$", page, re.MULTILINE | re.DOTALL)
+    (listed,) = [text for language, text in blocks if language == "jsonnet" and ":Agent" in text]
+    # A project that declares a product must scope itself, or otto exits 1 at startup:
+    # the page's settings block right after the list says so.
+    following = blocks[[text for _, text in blocks].index(listed) + 1]
+    assert following[0] == "toml"
+    assert tomli.loads(following[1])["project"]["lab_patterns"]
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "products.jsonnet"
+        path.write_text(listed, encoding="utf-8")
+        (table,) = list_objects(path)
     return table
 
 
 def _agent(example):
-    """Build the page's entry as the registry builds a ``class =`` entry, from the example."""
+    """Build the page's entry as the registry builds a ``class`` entry, from the example."""
     spec = DeclaredEntrySpec.model_validate(_page_entry())
     entry = spec.to_runtime(owner="my-lab", base_dir=CHECKOUT_ROOT, seam="products")
     assert entry.cls == "my_lab_instructions.products:Agent"

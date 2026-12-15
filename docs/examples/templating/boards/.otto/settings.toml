@@ -1,0 +1,14 @@
+name = "boards"
+version = "0.1.0"
+
+# One lab source renders lab_data/lab.jsonnet: a shelf of real boards and its
+# virtual twin.
+[[lab.sources]]
+backend = "jsonnet"
+paths = ["lab_data"]
+
+[project]
+lab_patterns = ["shelf", "sim"]
+
+# The products are in products.jsonnet, beside this file; it imports the board
+# table from lib/boards.libsonnet.

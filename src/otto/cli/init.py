@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     # function-local import, except the import-free ``area_dirs`` leaf above.
     from rich.console import RenderableType
 
+    from ..config.declared_migrate import MigrationReport
     from ..config.user_settings import UserLabSourceWrite
     from ..init.config import InitConfig
     from ..init.doctor import DoctorReport
@@ -37,6 +38,7 @@ _FLAGS = {
 
 
 async def init_command(  # noqa: PLR0913, PLR0917 — one parameter per init flag, by design
+    ctx: typer.Context,
     all_areas: Annotated[
         bool, typer.Option("--all", help="Scaffold every missing area without prompting.")
     ] = False,
@@ -104,7 +106,7 @@ async def init_command(  # noqa: PLR0913, PLR0917 — one parameter per init fla
             "--kmodcov",
             help=(
                 "Scaffold (or refresh, if present) the kmodcov area: vendor the otto_kmodcov "
-                "library, a commented \\[\\[dev_tools]] entry, and a consumer starter."
+                "library, a comment showing its dev-tool entry, and a consumer starter."
             ),
         ),
     ] = False,
@@ -143,6 +145,17 @@ async def init_command(  # noqa: PLR0913, PLR0917 — one parameter per init fla
     path: Annotated[
         Path, typer.Option("--path", file_okay=False, help="Project root to operate on.")
     ] = Path(),
+    migrate_declared: Annotated[
+        bool,
+        typer.Option(
+            "--migrate-declared",
+            help=(
+                "Move \\[\\[products]] / \\[\\[dev_tools]] from .otto/settings.toml into "
+                ".otto/products.jsonnet / dev_tools.jsonnet (.json where no Jsonnet binding is "
+                "installed). Removed in otto 0.26.0."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Scaffold a new otto project, or validate an existing one's setup.
 
@@ -150,7 +163,22 @@ async def init_command(  # noqa: PLR0913, PLR0917 — one parameter per init fla
     as a plain ``async def`` it runs under the full command lifecycle via the
     leaf-invoke wrapper's coroutine bridge (``cli/invoke._wrap_invoke``) —
     registration is the only opt-in.
+
+    Registered ``dry_run_preview=True`` so ``-n --migrate-declared`` can show
+    what it would write; every other ``-n`` run stops here, before anything
+    is scaffolded or checked, as the dry-run seam stops a command that did
+    not opt in (:func:`~otto.cli.invoke.stop_dry_run`).
     """
+    from .invoke import dry_run_requested, stop_dry_run
+
+    if migrate_declared:
+        _migrate(ctx, path)
+        return
+    if dry_run_requested(ctx):
+        # A plain `otto init -n` writes, prompts and checks nothing: it ends
+        # as the seam ends a command that did not opt in, with the seam's own
+        # --probe outcome.
+        stop_dry_run(ctx)
     from ..init.doctor import check_project
     from ..init.errors import InitInputError
     from ..init.scaffolder import scaffold, scaffold_candidates
@@ -213,6 +241,61 @@ async def init_command(  # noqa: PLR0913, PLR0917 — one parameter per init fla
     console.print(steps.renderable, soft_wrap=steps.soft_wrap)
     if not doctor.ok:
         raise typer.Exit(code=1)
+
+
+def _migrate(ctx: typer.Context, path: Path) -> None:
+    """Run ``--migrate-declared`` on the project at *path*; under ``-n``, print what it would do.
+
+    Every other flag but ``--path`` scaffolds, so one given beside it is a
+    usage error. A refused or failed migration exits 1 naming the file
+    (:func:`otto.config.declared_migrate.migrate` leaves ``settings.toml``
+    as it was).
+    """
+    from ..config._typer import UsageError, given_names
+    from ..config.declared_migrate import migrate
+    from ..errors import OttoError
+    from .invoke import dry_run_requested
+
+    flags = {param.name: param.opts[0] for param in ctx.command.params if param.name}
+    others = given_names(ctx, [n for n in flags if n not in ("path", "migrate_declared")])
+    if others:
+        given = ", ".join(sorted(flags[n] for n in others))
+        raise UsageError(f"{flags['migrate_declared']} cannot be combined with {given}", ctx=ctx)
+
+    dry_run = dry_run_requested(ctx)
+    try:
+        report = migrate(path, dry_run=dry_run)
+    except (ValueError, OSError, OttoError) as e:
+        from ..models.base import failure_reason
+        from .invoke import fail
+
+        fail(failure_reason(e), soft_wrap=True)
+    _print_migration(report, dry_run=dry_run)
+
+
+def _print_migration(report: "MigrationReport", *, dry_run: bool) -> None:
+    """Say what the migration wrote, or under ``-n`` show each file and the settings diff.
+
+    Echoed, not rendered: the file texts and the diff print exactly as they
+    are, unwrapped, for a user to read or copy. A project with no array to
+    move (already migrated) says so: nothing to do is not a failure.
+    """
+    if not report.written:
+        typer.echo(f"nothing to migrate: {report.settings} has no [[products]] or [[dev_tools]]")
+        return
+    kind = "Jsonnet" if report.format == "jsonnet" else "JSON: no Jsonnet binding is installed"
+    for seam, written in report.written.items():
+        if dry_run:
+            typer.echo(f"would write {written} ({kind}):")
+            typer.echo(report.shown[seam], nl=False)
+        else:
+            typer.echo(f"wrote {written} ({kind})")
+    if dry_run:
+        typer.echo(f"would change {report.settings}:")
+        typer.echo(report.settings_diff, nl=False)
+        typer.echo("dry run: nothing was written")
+    else:
+        typer.echo(f"removed the arrays from {report.settings}")
 
 
 def _active_catalog(root: Path) -> "InventoryView | None":

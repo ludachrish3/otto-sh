@@ -3050,13 +3050,48 @@ def stop_at_dry_run_seam(ctx: typer.Context, spec: "CommandSpec") -> None:
     if _leaf_self_finishes_dry_run(ctx):
         return
 
-    prepared = prepared_options(ctx)
-    options = [] if prepared is None else list(prepared.instances.values())
     preview = spec.dry_run_preview or _leaf_declares_preview(ctx)
     step = _sync_probe_step(ctx)
+    if preview:
+        # Kept for the body: a previewing command that still stops on some
+        # invocations ends through `stop_dry_run`, with this probe's outcome.
+        ctx.meta[_SEAM_PROBE_KEY] = step
     _conclude_dry_run(
-        ctx, options, preview=preview, contacted=step.contacted, references=step.references
+        ctx,
+        _seam_options(ctx),
+        preview=preview,
+        contacted=step.contacted,
+        references=step.references,
     )
+
+
+def stop_dry_run(ctx: typer.Context) -> "NoReturn":
+    """End a previewing command's dry run as the seam ends one that did not opt in.
+
+    For a command registered ``dry_run_preview=True`` whose body decides,
+    from its own flags, that this invocation has nothing to preview (a plain
+    ``otto -n init``): it prints the same ``would run:`` / ``options:`` /
+    lab block :func:`stop_at_dry_run_seam` prints, with the outcome of the
+    ``--probe`` step the seam already ran (so the probe never runs twice and
+    the headline still says whether it dialed), and exits 0. The tail is
+    ``_conclude_dry_run``'s, the one authority for what a dry run's tail
+    prints.
+    """
+    step = ctx.meta.get(_SEAM_PROBE_KEY, _ProbeStep())
+    _conclude_dry_run(
+        ctx,
+        _seam_options(ctx),
+        preview=False,
+        contacted=step.contacted,
+        references=step.references,
+    )
+    raise AssertionError("unreachable: _conclude_dry_run exits when not previewing")
+
+
+def _seam_options(ctx: typer.Context) -> "list[Any]":
+    """Return the option instances a seam-stopped command's block shows: its prepared ones."""
+    prepared = prepared_options(ctx)
+    return [] if prepared is None else list(prepared.instances.values())
 
 
 @dataclasses.dataclass(frozen=True)
@@ -3066,6 +3101,12 @@ class _ProbeStep:
     contacted: bool = False
     references: "list[LabReference] | None" = None
     """The references the probe resolved, or ``None`` when no probe ran."""
+
+
+_SEAM_PROBE_KEY = "_otto_seam_probe_step"
+"""``ctx.meta`` slot: the seam's :class:`_ProbeStep` for a previewing command.
+
+Read by :func:`stop_dry_run`."""
 
 
 def refuse_probe_without_contact(ctx: typer.Context) -> None:

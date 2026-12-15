@@ -427,7 +427,7 @@ async def test_reference_without_pull_must_already_be_present():
     result = await _build(absent, image="app:1").install(absent)
     assert not result.is_ok
     assert "app:1 is not present on test3" in result.msg
-    assert "pull = true" in result.msg
+    assert "set the entry's pull to true" in result.msg
     assert not any(c.startswith("docker run") for c in absent.exec_calls)
     present = _DockerHost()
     assert (await _build(present, image="app:1").install(present)).is_ok

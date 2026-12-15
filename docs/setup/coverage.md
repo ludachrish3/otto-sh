@@ -35,17 +35,20 @@ at compile time, which are the build machine's, not the target's. `GCOV_PREFIX`
 redirects them at run time, and `cov_dir` is where a product declares the
 directory it redirects them to — the one place `otto cov` looks:
 
-```{code-block} toml
-:caption: .otto/settings.toml
+```{code-block} jsonnet
+:caption: .otto/products.jsonnet
 
-[[products]]
-name = "agent"
-kind = "shell"
-artifact = "build/agent"
-stage_dir = "/opt/agent"
-cov_dir = "/var/cov/agent"
-check = "test -x /opt/agent/agent"
-install = "chmod +x /opt/agent/agent && GCOV_PREFIX={cov_dir} GCOV_PREFIX_STRIP={gcov_prefix_strip} /opt/agent/agent --install"
+[
+  {
+    name: 'agent',
+    kind: 'shell',
+    artifact: 'build/agent',
+    stage_dir: '/opt/agent',
+    cov_dir: '/var/cov/agent',
+    check: 'test -x /opt/agent/agent',
+    install: 'chmod +x /opt/agent/agent && GCOV_PREFIX={cov_dir} GCOV_PREFIX_STRIP={gcov_prefix_strip} /opt/agent/agent --install',
+  },
+]
 ```
 
 `check` is how otto asks the host whether this product is already there: a
@@ -152,7 +155,7 @@ looks for those. That has a consequence worth knowing before it bites you — a
 missing or unreadable artifact is not "no", it is "cannot tell", and an
 unknown counts as not instrumented. **A product whose artifact your tests
 build during the run must be built before `otto test`,** or declare
-`instrumented = true` and skip the scan.
+`instrumented: true` and skip the scan.
 
 Three modes, because auto is not always what you want:
 
@@ -174,7 +177,7 @@ and what it concluded (an excerpt, at a narrow terminal):
 │ test2 │ agent   │ unknown      │
 ╰───────┴─────────┴──────────────╯
  unknown = the product cannot tell: override Product.instrumented(),
-        or set `instrumented = true` on the [[products]] entry
+        or set `instrumented` to true in the product's entry
 
 error: otto test --cov: no instrumented product — coverage cannot be collected.
 ```
@@ -229,11 +232,11 @@ from, and one of them can be pinned to narrow every page to its runs.
 (coverage-kernel-module)=
 ## A kernel module
 
-A Linux kernel module is a product too, declared with `kind = "kmod"`
-instead of `kind = "shell"`. The product entry is all otto needs to load,
+A Linux kernel module is a product too, declared with `kind: 'kmod'`
+instead of `kind: 'shell'`. The product entry is all otto needs to load,
 unload and test the module; coverage for it is a separate, optional choice,
-made by the entry's `coverage` field: `"none"` (the default), `"kernel"` or
-`"module"`
+made by the entry's `coverage` field: `'none'` (the default), `'kernel'` or
+`'module'`
 ([Choosing a method](../cli/cov/instrumenting/kernel-modules.md#choosing-a-method)).
 
 A module has no process to write `GCOV_PREFIX` counters on exit, so
@@ -241,25 +244,21 @@ something in the kernel has to keep them. Where the kernel has its own gcov,
 it does. Where it does not, `otto_kmodcov` does that job for your module
 alone: it is an optional convenience that makes coverage work on any kernel,
 needed only when the kernel cannot provide a gcov tree in debugfs
-(`/sys/kernel/debug/gcov`), which is what `coverage = "module"` is for. The example below uses it:
+(`/sys/kernel/debug/gcov`), which is what `coverage: 'module'` is for. The example below uses it:
 
-```{literalinclude} ../examples/quickstart-kmod/.otto/settings.toml
-:language: toml
-:start-after: "# doc: begin product"
-:end-before: "# doc: end product"
+```{literalinclude} ../examples/quickstart-kmod/.otto/products.jsonnet
+:language: jsonnet
 ```
 
-```{literalinclude} ../examples/quickstart-kmod/.otto/settings.toml
-:language: toml
-:start-after: "# doc: begin library"
-:end-before: "# doc: end library"
+```{literalinclude} ../examples/quickstart-kmod/.otto/dev_tools.jsonnet
+:language: jsonnet
 ```
 
 The library, `otto_kmodcov`, is not a product — nothing measures it — but a
-`[[dev_tools]]` entry of kind `kmodcov`, one per kernel: otto loads it on
+dev-tool entry of kind `kmodcov`, one per kernel: otto loads it on
 demand when a consumer installs; which command unloads it is under
 [Declaring the module and its library](../cli/cov/instrumenting/kernel-modules.md#declaring-the-module-and-its-library).
-The consumer module, `qs_wordcount`, sets `coverage = "module"`: on
+The consumer module, `qs_wordcount`, sets `coverage: 'module'`: on
 install, otto appends `cov_dir=<cov_dir>` to *its own* `insmod` line — the
 parameter `KMODCOV_DECLARE()` declares on the module — and the module hands
 that value to the `otto_kmodcov` runtime at `KMODCOV_INIT()`. A write to the
@@ -270,21 +269,19 @@ other product's.
 Which of a module's lines a run can count — its init and exit routines
 especially — is on {ref}`kmod-init-coverage`.
 {doc}`../cli/cov/instrumenting/kernel-modules` has the rest: choosing a
-method, the `coverage = "kernel"` method, and instrumenting a module of your
+method, the `coverage: 'kernel'` method, and instrumenting a module of your
 own for `otto_kmodcov`. {doc}`tracks/kmod` builds one module from start to
 finish.
 
 ## A Zephyr extension
 
 A loadable extension on a Zephyr board is a product too, declared with
-`kind = "embedded"`. The board has no filesystem for otto to fetch `.gcda`
+`kind: 'embedded'`. The board has no filesystem for otto to fetch `.gcda`
 files from, so the extension carries the embedded-gcov runtime and dumps its
 counters as a hexdump over the console, which otto decodes:
 
-```{literalinclude} ../examples/quickstart-embedded/.otto/settings.toml
-:language: toml
-:start-after: "# doc: begin declare"
-:end-before: "# doc: end declare"
+```{literalinclude} ../examples/quickstart-embedded/.otto/products.jsonnet
+:language: jsonnet
 ```
 
 {doc}`../cli/cov/instrumenting/embedded` has the rest: the runtime, its
@@ -294,17 +291,17 @@ patch for current compilers, and what the build must do.
 ## A container image
 
 A container image run by a docker daemon is a product too, declared with
-`kind = "docker_image"` instead of `kind = "shell"`. `install` checks that the
+`kind: 'docker_image'` instead of `kind: 'shell'`. `install` checks that the
 image is present (a reference, here) and runs it with `docker run -d`, the
 product's `cov_dir` bind-mounted at the same path inside the container:
 
-```{literalinclude} ../examples/quickstart-docker/.otto/settings.toml
-:language: toml
-:start-after: "# doc: begin image-product"
-:end-before: "# doc: end image-product"
+```{literalinclude} ../examples/quickstart-docker/.otto/products.jsonnet
+:language: jsonnet
+:start-after: "// doc: begin image-product"
+:end-before: "// doc: end image-product"
 ```
 
-`instrumented = true` because a reference has no local artifact for the scan
+`instrumented: true` because a reference has no local artifact for the scan
 to look at, so it answers *unknown* on its own. `cov_dir` is bind-mounted at
 the same path, so the counters land on the daemon host and the ordinary fetcher
 collects them ({ref}`the bind mount <coverage-container-bind-mount>`).
@@ -314,7 +311,7 @@ otto test --cov TestTools
 ```
 
 `image` can also be the path of a `docker save` tarball, which `install`
-stages and loads, and a reference can set `pull = true` to fetch it on every install
+stages and loads, and a reference can set `pull: true` to fetch it on every install
 rather than requiring it already present.
 {doc}`../cli/cov/instrumenting/containers` has the rest: the
 tarball/reference split, what `uninstall` removes, and how this differs from

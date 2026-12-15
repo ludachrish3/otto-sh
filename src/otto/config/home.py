@@ -49,6 +49,9 @@ SNAPSHOT_CACHE_DIRNAME = "inventory-cache"
 LAB_NAMES_CACHE_DIRNAME = "lab-names"
 """Directory of each scoped ``jsonnet`` source's last known lab names (``otto.labs.last_good``)."""
 
+DECLARED_CACHE_DIRNAME = "declared-lists"
+"""Directory of each rendered declared list's text (``otto.config.declared_cache``)."""
+
 PYCACHE_DIRNAME = "pycache"
 """Workspace directory where every pytest session otto starts writes its bytecode.
 
@@ -179,6 +182,19 @@ def lab_names_cache_dir() -> Path:
     PURE -- never creates the directory, same as :func:`otto_home`.
     """
     return otto_home() / LAB_NAMES_CACHE_DIRNAME
+
+
+def declared_cache_dir() -> Path:
+    """Return ``<otto home>/declared-lists``: one record per rendered declared list.
+
+    ``otto.config.declared_cache`` keeps each ``.otto/<seam>.jsonnet`` render's
+    text there, named by a hash of the project, seam, entry, ordered import roots
+    and catalog. Derived state like the rest of the home: deleted, the next
+    command renders again.
+
+    PURE -- never creates the directory, same as :func:`otto_home`.
+    """
+    return otto_home() / DECLARED_CACHE_DIRNAME
 
 
 def _normalized(roots: "list[Path]") -> "list[Path]":

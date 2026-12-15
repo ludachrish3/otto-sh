@@ -189,7 +189,15 @@ class TestWalkWithEverythingExcluded:
             xdir=tmp_path,
         )
         assert result.returncode == 0, result.stdout + result.stderr
-        assert result.stderr.startswith("warning: no host is in play")
+        # project1 keeps its [[products]] array until #2119 (the deprecated path's
+        # coverage), so bootstrap's deprecation line comes first, then the refusal.
+        deprecation, refusal = result.stderr.splitlines()[:2]
+        assert deprecation == (
+            f"warning: {PROJECT1 / '.otto' / 'settings.toml'}: [[products]] is deprecated "
+            "and will be removed in otto 0.26.0; move it to .otto/products.jsonnet "
+            "(or .json) with `otto init --migrate-declared`"
+        )
+        assert refusal.startswith("warning: no host is in play")
         assert re.findall(r"── (\S+)  ", result.stdout) == ["local"]
 
 

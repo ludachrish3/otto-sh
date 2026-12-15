@@ -46,7 +46,10 @@ its payload (built by `otto.config.completion_tree.build_shim_payload`):
 
 - `keys` — the `names` key set as `[path, mtime_ns, size]` triples
   (`stat_triple`), directories included, so the shim sees a new or removed
-  file by its directory's mtime without running any glob;
+  file by its directory's mtime without running any glob; plus two keys
+  only the shim stats: each project's `.otto/`, so a new products or
+  dev-tools list file is seen without discovering, and the user settings
+  file;
 - `inventory` — the inventory's freshness as a stat check can verify it:
   `none`, `stat` with the triples of the files a file-derived backend read,
   or `opaque`, which always hands over (`inventory_block`);

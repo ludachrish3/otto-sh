@@ -2,60 +2,1227 @@
   "base": "v0.23.0",
   "entries": [
     {
-      "surface": "completion_hosts_past_sep_handover",
+      "surface": "completion_docker_observed_warm",
       "minor": "3.10",
       "buckets": {
         "workspace": 1
       },
-      "why": "One more stat of the generated project's library directory (genproject/pylib 4 -> 5), on CPython 3.10 and 3.11 only. The stat is the failed import probe `from org.python.core import PyStringMap` at the top of 3.10's and 3.11's pickle.py (3.12 removed it): a top-level name found nowhere walks every sys.path entry, and the path finder stats each entry's directory to check its cache. pickle is first imported by rich.style. Before #455, otto.cli.invoke imported rich.markup at module level, which loads rich.style and so pickle while the CLI starts, before the project appends pylib to sys.path (Project.add_libs_to_pythonpath). #455 defers that import into _build_lab_run; on this TAB nothing loads Rich until the host-summary enumeration imports otto.host.unix_host and otto.host.embedded_host (through otto.logger.formatters and otto.host.transfer.progress), after pylib is on sys.path, so the probe now crosses one more entry. Measured locally: with only that deferral reverted the count is back at 4; with only the DEFAULT_COMMAND_TIMEOUT move reverted it stays at 5, so the move plays no part. Loading Rich before the project would remove this stat but give back the deferral's 127 to 157 file operations on ten other surfaces, so the stat is approved rather than avoided."
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_docker_observed_warm",
+      "minor": "3.11",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_docker_observed_warm",
+      "minor": "3.12",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_docker_observed_warm",
+      "minor": "3.13",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_docker_observed_warm",
+      "minor": "3.14",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_docker_observed_warm",
+      "minor": "3.15",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_host_warm",
+      "minor": "3.10",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_host_warm",
+      "minor": "3.11",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_host_warm",
+      "minor": "3.12",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_host_warm",
+      "minor": "3.13",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_host_warm",
+      "minor": "3.14",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_host_warm",
+      "minor": "3.15",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_hosts_past_sep_handover",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 3
+      },
+      "why": "Two causes. (1) One more stat of the generated project's library directory (genproject/pylib 4 -> 5), on CPython 3.10 and 3.11 only. The stat is the failed import probe `from org.python.core import PyStringMap` at the top of 3.10's and 3.11's pickle.py (3.12 removed it): a top-level name found nowhere walks every sys.path entry, and the path finder stats each entry's directory to check its cache. pickle is first imported by rich.style. Before #455, otto.cli.invoke imported rich.markup at module level, which loads rich.style and so pickle while the CLI starts, before the project appends pylib to sys.path (Project.add_libs_to_pythonpath). #455 defers that import into _build_lab_run; on this TAB nothing loads Rich until the host-summary enumeration imports otto.host.unix_host and otto.host.embedded_host (through otto.logger.formatters and otto.host.transfer.progress), after pylib is on sys.path, so the probe now crosses one more entry. Measured locally: with only that deferral reverted the count is back at 4; with only the DEFAULT_COMMAND_TIMEOUT move reverted it stays at 5, so the move plays no part. Loading Rich before the project would remove this stat but give back the deferral's 127 to 157 file operations on ten other surfaces, so the stat is approved rather than avoided. (2) Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
     },
     {
       "surface": "completion_hosts_past_sep_handover",
       "minor": "3.11",
       "buckets": {
+        "fd": 2,
+        "workspace": 3
+      },
+      "why": "Two causes. (1) One more stat of the generated project's library directory (genproject/pylib 4 -> 5), on CPython 3.10 and 3.11 only. The stat is the failed import probe `from org.python.core import PyStringMap` at the top of 3.10's and 3.11's pickle.py (3.12 removed it): a top-level name found nowhere walks every sys.path entry, and the path finder stats each entry's directory to check its cache. pickle is first imported by rich.style. Before #455, otto.cli.invoke imported rich.markup at module level, which loads rich.style and so pickle while the CLI starts, before the project appends pylib to sys.path (Project.add_libs_to_pythonpath). #455 defers that import into _build_lab_run; on this TAB nothing loads Rich until the host-summary enumeration imports otto.host.unix_host and otto.host.embedded_host (through otto.logger.formatters and otto.host.transfer.progress), after pylib is on sys.path, so the probe now crosses one more entry. Measured locally: with only that deferral reverted the count is back at 4; with only the DEFAULT_COMMAND_TIMEOUT move reverted it stays at 5, so the move plays no part. Loading Rich before the project would remove this stat but give back the deferral's 127 to 157 file operations on ten other surfaces, so the stat is approved rather than avoided. (2) Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_hosts_past_sep_handover",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_hosts_past_sep_handover",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_hosts_past_sep_handover",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_hosts_past_sep_handover",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_project_warm",
+      "minor": "3.10",
+      "buckets": {
         "workspace": 1
       },
-      "why": "One more stat of the generated project's library directory (genproject/pylib 4 -> 5), on CPython 3.10 and 3.11 only. The stat is the failed import probe `from org.python.core import PyStringMap` at the top of 3.10's and 3.11's pickle.py (3.12 removed it): a top-level name found nowhere walks every sys.path entry, and the path finder stats each entry's directory to check its cache. pickle is first imported by rich.style. Before #455, otto.cli.invoke imported rich.markup at module level, which loads rich.style and so pickle while the CLI starts, before the project appends pylib to sys.path (Project.add_libs_to_pythonpath). #455 defers that import into _build_lab_run; on this TAB nothing loads Rich until the host-summary enumeration imports otto.host.unix_host and otto.host.embedded_host (through otto.logger.formatters and otto.host.transfer.progress), after pylib is on sys.path, so the probe now crosses one more entry. Measured locally: with only that deferral reverted the count is back at 4; with only the DEFAULT_COMMAND_TIMEOUT move reverted it stays at 5, so the move plays no part. Loading Rich before the project would remove this stat but give back the deferral's 127 to 157 file operations on ten other surfaces, so the stat is approved rather than avoided."
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_project_warm",
+      "minor": "3.11",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_project_warm",
+      "minor": "3.12",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_project_warm",
+      "minor": "3.13",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_project_warm",
+      "minor": "3.14",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_project_warm",
+      "minor": "3.15",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_remote_path_hit",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_remote_path_hit",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_remote_path_hit",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_remote_path_hit",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_remote_path_hit",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_remote_path_hit",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_remote_path_hit_reserved",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_remote_path_hit_reserved",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_remote_path_hit_reserved",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_remote_path_hit_reserved",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_remote_path_hit_reserved",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_remote_path_hit_reserved",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118), on a TAB the shim hands over to the full CLI in the same process: first one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat; then one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The full CLI's names digest no longer stats genproject/.otto a second time (the first measurement's third workspace operation, removed before this approval). The total is unchanged on this surface: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "completion_test_warm",
+      "minor": "3.10",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_test_warm",
+      "minor": "3.11",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_test_warm",
+      "minor": "3.12",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_test_warm",
+      "minor": "3.13",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_test_warm",
+      "minor": "3.14",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "completion_test_warm",
+      "minor": "3.15",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Products and dev tools in .otto/products.jsonnet|.json and .otto/dev_tools.jsonnet|.json (#2118): one stat of the generated project's .otto/ directory (genproject/.otto) by the console-script shim's stat pass. The shim answers a warm TAB without discovering, so it cannot list .otto/; the directory's mtime moves when a file in it is created, deleted or renamed, so this one stored key (otto.config.cache_sections.shim_only_key_paths) is what makes the cached entry stale when a products or dev-tools list file appears, goes or gains a competitor. Without it a new .otto/products.jsonnet would go unseen by TAB until the entry's TTL ran out. One stat per project replaces the four a stat per default candidate would cost, and the settings.toml key cannot carry it: creating a sibling file does not move settings.toml's own stat."
+    },
+    {
+      "surface": "dispatch_local_warm",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "dispatch_local_warm",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "dispatch_local_warm",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "dispatch_local_warm",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "dispatch_local_warm",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "dispatch_local_warm",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "dispatch_project_warm",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "dispatch_project_warm",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "dispatch_project_warm",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "dispatch_project_warm",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "dispatch_project_warm",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "dispatch_project_warm",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "help_project",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read; and one stat of genproject/.otto by the cache writer, which stores that stat triple as the shim's key for the directory (the warm TAB's key, see the completion_*_warm entries). Root help in a project with a cold cache writes the cache, so it pays both. The total is unchanged: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "help_project",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read; and one stat of genproject/.otto by the cache writer, which stores that stat triple as the shim's key for the directory (the warm TAB's key, see the completion_*_warm entries). Root help in a project with a cold cache writes the cache, so it pays both. The total is unchanged: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "help_project",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read; and one stat of genproject/.otto by the cache writer, which stores that stat triple as the shim's key for the directory (the warm TAB's key, see the completion_*_warm entries). Root help in a project with a cold cache writes the cache, so it pays both. The total is unchanged: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "help_project",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read; and one stat of genproject/.otto by the cache writer, which stores that stat triple as the shim's key for the directory (the warm TAB's key, see the completion_*_warm entries). Root help in a project with a cold cache writes the cache, so it pays both. The total is unchanged: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "help_project",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read; and one stat of genproject/.otto by the cache writer, which stores that stat triple as the shim's key for the directory (the warm TAB's key, see the completion_*_warm entries). Root help in a project with a cold cache writes the cache, so it pays both. The total is unchanged: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "help_project",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 2
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read; and one stat of genproject/.otto by the cache writer, which stores that stat triple as the shim's key for the directory (the warm TAB's key, see the completion_*_warm entries). Root help in a project with a cold cache writes the cache, so it pays both. The total is unchanged: the otto:cli bucket fell by 4 since v0.23.0 for unrelated reasons."
+    },
+    {
+      "surface": "help_project_warm",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The first measurement also showed the names digest statting genproject/.otto after that listing; it was removed before this approval."
+    },
+    {
+      "surface": "help_project_warm",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The first measurement also showed the names digest statting genproject/.otto after that listing; it was removed before this approval."
+    },
+    {
+      "surface": "help_project_warm",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The first measurement also showed the names digest statting genproject/.otto after that listing; it was removed before this approval."
+    },
+    {
+      "surface": "help_project_warm",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The first measurement also showed the names digest statting genproject/.otto after that listing; it was removed before this approval."
+    },
+    {
+      "surface": "help_project_warm",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The first measurement also showed the names digest statting genproject/.otto after that listing; it was removed before this approval."
+    },
+    {
+      "surface": "help_project_warm",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The first measurement also showed the names digest statting genproject/.otto after that listing; it was removed before this approval."
     },
     {
       "surface": "test_project",
       "minor": "3.10",
       "buckets": {
-        "site:gojsonnet": 6
+        "site:gojsonnet": 6,
+        "fd": 2,
+        "workspace": 1
       },
-      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet."
+      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet. Separately, products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
     },
     {
       "surface": "test_project",
       "minor": "3.11",
       "buckets": {
-        "site:gojsonnet": 6
+        "site:gojsonnet": 6,
+        "fd": 2,
+        "workspace": 1
       },
-      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet."
+      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet. Separately, products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
     },
     {
       "surface": "test_project",
       "minor": "3.12",
       "buckets": {
-        "site:gojsonnet": 6
+        "site:gojsonnet": 6,
+        "fd": 2,
+        "workspace": 1
       },
-      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet."
+      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet. Separately, products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
     },
     {
       "surface": "test_project",
       "minor": "3.13",
       "buckets": {
-        "site:gojsonnet": 6
+        "site:gojsonnet": 6,
+        "fd": 2,
+        "workspace": 1
       },
-      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet."
+      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet. Separately, products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
     },
     {
       "surface": "test_project",
       "minor": "3.14",
       "buckets": {
-        "site:gojsonnet": 6
+        "site:gojsonnet": 6,
+        "fd": 2,
+        "workspace": 1
       },
-      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet."
+      "why": "The template binding moved from the C++ jsonnet to the Go gojsonnet on Linux x86_64 (#2077): test_project imports the binding, so the 6 file operations it costs move from the site:jsonnet bucket to site:gojsonnet, and the surface's total is unchanged. gojsonnet renders a 2,000-element lab about 5.8 times faster than jsonnet. Separately, products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "test_project",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_cache",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_cache",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_cache",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_cache",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_cache",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_cache",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_cov",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_cov",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_cov",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_cov",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_cov",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_cov",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_docker",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_docker",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_docker",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_docker",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_docker",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_docker",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_env",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_env",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_env",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_env",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_env",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_env",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_inventory",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_inventory",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_inventory",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_inventory",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_inventory",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_inventory",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_lab",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_lab",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_lab",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_lab",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_lab",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_lab",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_link",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_link",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_link",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_link",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_link",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_link",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_monitor",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_monitor",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_monitor",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_monitor",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_monitor",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_monitor",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_reservation",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_reservation",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_reservation",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_reservation",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_reservation",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_reservation",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_schema",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_schema",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_schema",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_schema",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_schema",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_schema",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_tunnel",
+      "minor": "3.10",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_tunnel",
+      "minor": "3.11",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_tunnel",
+      "minor": "3.12",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_tunnel",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_tunnel",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+    },
+    {
+      "surface": "tracked_tunnel",
+      "minor": "3.15",
+      "buckets": {
+        "fd": 2,
+        "workspace": 1
+      },
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
     }
   ]
 }

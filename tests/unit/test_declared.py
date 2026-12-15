@@ -978,3 +978,22 @@ artifact = "tools/probe.sh"
     assert fw.params == {"artifact": "build/fw.bin"}  # raw: anchoring is the kind's job
     (probe,) = project.declared_dev_tools
     assert (probe.seam, probe.owner) == ("dev_tools", "declproject")
+
+
+def test_entry_origin_names_the_file_or_falls_back_to_the_toml_array():
+    from otto.declared import entry_origin
+
+    toml = DeclaredEntry(name="a", kind="shell", seam="dev_tools", owner="p", base_dir=Path())
+    filed = DeclaredEntry(
+        name="a",
+        kind="shell",
+        seam="products",
+        owner="p",
+        base_dir=Path(),
+        origin=".otto/products.json[3]",
+    )
+    assert entry_origin(toml) == "[[dev_tools]]"
+    assert entry_origin(filed) == ".otto/products.json[3]"
+    assert filed == DeclaredEntry(
+        name="a", kind="shell", seam="products", owner="p", base_dir=Path()
+    )

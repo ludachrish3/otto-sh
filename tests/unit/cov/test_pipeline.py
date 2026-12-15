@@ -1021,9 +1021,7 @@ class TestUnitHarvest:
                 [], output_dir=tmp_path / "report", inputs=_unit_inputs(project)
             )
 
-        assert "product 'core' of project proj is declared instrumented = false" in str(
-            excinfo.value
-        )
+        assert "product 'core' of project proj declares instrumented false" in str(excinfo.value)
         assert calls == []
 
     @pytest.mark.asyncio

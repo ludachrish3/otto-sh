@@ -65,7 +65,7 @@ that public path; otto imports the rest from this module directly.
 import dataclasses
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from typing_extensions import final
 
@@ -1924,6 +1924,71 @@ class HostOutOfScopeError(_UnquotedKeyError):
 
 SETTINGS_FILENAME = "settings.toml"
 TOML_SETTINGS_PATH = Path(".otto") / SETTINGS_FILENAME
+
+
+Seam = Literal["products", "dev_tools"]
+"""The two declared lists, ``products`` and ``dev_tools`` (#2118)."""
+
+
+def toml_list_keys(settings: "Mapping[str, Any]") -> "list[Seam]":
+    """Return the declared lists the parsed settings document *settings* holds as TOML arrays.
+
+    A key's presence counts, an empty array included. The one test of "this
+    settings file declares a list itself": the compile
+    (:func:`~otto.config.project.compile_settings`), the deprecation warning
+    (:func:`~otto.config.declared_lists.deprecation_warnings`) and migration
+    (:func:`~otto.config.declared_migrate.migrate`) all ask it.
+    """
+    return [seam for seam in get_args(Seam) if seam in settings]
+
+
+def lists_dir(root: Path) -> Path:
+    """Return the directory holding the default list files of the project at *root*: ``.otto/``.
+
+    Its entries decide which default files exist: discovery lists it once
+    (:func:`present_defaults`), and the TAB shim, which never discovers, keys
+    its stat instead (an entry created, removed or renamed moves its mtime)
+    to see one appear or go (``otto.config.cache_sections.shim_only_key_paths``).
+    """
+    return root / TOML_SETTINGS_PATH.parent
+
+
+def default_candidates(root: Path, *, seam: Seam) -> list[Path]:
+    """Return the two default file paths for *seam*, jsonnet first, then json.
+
+    A list, not a pair: the paths are alike, and a reader iterates them.
+    """
+    otto_dir = lists_dir(root)
+    return [otto_dir / f"{seam}.jsonnet", otto_dir / f"{seam}.json"]
+
+
+def present_defaults(root: Path) -> frozenset[Path]:
+    """Return the default list files present for the project at *root*, by one listing.
+
+    A candidate (:func:`default_candidates`, both seams) is present when it is
+    a regular file, following a symlink, as ``Path.is_file`` decides. Every
+    discovery asks this of every project, so it costs one directory read of
+    :func:`lists_dir` rather than a stat per candidate. A directory that
+    cannot be listed is asked per candidate instead.
+
+    Here, beside the settings path, rather than with the lists' reader
+    (:mod:`otto.config.declared_lists`): every discovery calls it, and a
+    project with no list file never loads that module.
+    """
+    import os
+
+    candidates = [path for seam in get_args(Seam) for path in default_candidates(root, seam=seam)]
+    names = {path.name for path in candidates}
+    directory = lists_dir(root)
+    try:
+        with os.scandir(directory) as entries:
+            return frozenset(
+                directory / entry.name
+                for entry in entries
+                if entry.name in names and entry.is_file()
+            )
+    except OSError:
+        return frozenset(path for path in candidates if path.is_file())
 
 
 ARCHIVE_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz")

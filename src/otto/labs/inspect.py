@@ -103,8 +103,9 @@ def render_entry(
     compared resolved; when several do, *source* names one by its label. The
     source renders the entry itself
     (:meth:`~otto.labs.jsonnet_source.JsonnetSourceInputs.rendered_document`,
-    through :func:`~otto.labs.documents.render_outcome`, the one place a
-    render's key and import policy are built), under *view* as the source's
+    through :func:`~otto.labs.documents.render_outcome` and the guarded
+    render core, :func:`~otto.templating.guarded.render_guarded`, the one
+    place a render's key and import policy are built), under *view* as the source's
     project sees it (:func:`~otto.labs.composite.project_view`), so a load of
     the same entry in the same operation shares this evaluation. The rendered
     text is decoded and nothing else: no section is parsed, so a document

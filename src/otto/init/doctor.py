@@ -149,7 +149,11 @@ def check_project(root: Path, *, catalog: "InventoryView | None" = None) -> Doct
     one warning saying why it was not rendered.
 
     settings: the loader's own compile (:func:`otto.config.project.validate_settings`),
-    then the check the loader runs on each ``[os_profiles]`` table after init
+    with any products / dev-tools list file read as bootstrap reads it, under
+    the declared lists' own view over every discovered project
+    (:func:`~otto.config.declared_lists.declared_check`), never *catalog*,
+    which leaves out a project whose list failed to load; then the check the
+    loader runs on each ``[os_profiles]`` table after init
     (:func:`otto.host.os_profile.check_data_profiles`; this doctor imports no
     init module, so a table over a class an init module registers fails here).
     schemas: ``schema_drift``. lab: each source's options as its backend
@@ -212,6 +216,7 @@ def check_project(root: Path, *, catalog: "InventoryView | None" = None) -> Doct
         if lab_validated or lab_blocked
         else list(_build_failures(doctor, names=_own_names(doctor)).values())
     )
+    kmodcov = _kmodcov_anchored(root)  # one read of the entries, for the verdict and the warnings
     verdicts: list[AreaVerdict] = []
     for name in AREA_NAMES:
         if name == "settings":
@@ -220,7 +225,8 @@ def check_project(root: Path, *, catalog: "InventoryView | None" = None) -> Doct
                 if name in present or unbuilt
                 else None
             )
-        elif name == "lab" and lab_blocked:
+        elif name in ("lab", "kmodcov") and lab_blocked:
+            # no entry is readable from settings that fail
             verdict = AreaVerdict(name, "blocked", detail=_BLOCKED)
         elif name == "instructions":
             verdict = _instructions_verdict(root)
@@ -235,6 +241,8 @@ def check_project(root: Path, *, catalog: "InventoryView | None" = None) -> Doct
             verdict = _checked(name, problems, detail=deferred)
         elif name == "tests":
             verdict = _checked(name, _validate_tests(root))
+        elif name == "kmodcov":
+            verdict = _checked(name, _validate_kmodcov(kmodcov))
         else:
             verdict = _checked(name, _AREA_VALIDATORS[name](root))
         if verdict is None and name == "lab" and deferred:
@@ -246,7 +254,7 @@ def check_project(root: Path, *, catalog: "InventoryView | None" = None) -> Doct
         else _lab_warnings(doctor, parsed, siblings=_sibling_references(catalog, root=root))
     )
     warnings.extend(templating.warnings)
-    warnings.extend(_kmodcov_warnings(root))
+    warnings.extend(_kmodcov_warnings(kmodcov))
     warnings.extend(_embedded_gcov_warnings(root))
     inventories = _labels(doctor)
     default = next((each for each in inventories if each.name == DEFAULT_INVENTORY), None)
@@ -1486,28 +1494,25 @@ def _kmodcov_anchored(root: Path) -> list[Path | ValueError]:
 
     A ``source`` under an unknown user's home (``~nosuchuser/...``) cannot
     be anchored; the error is kept in its place so the kmodcov area can
-    report it instead of the doctor raising.
+    report it instead of the doctor raising. :func:`check_project` calls it
+    once, for both the area's verdict and its warnings.
     """
     from ..utils import anchor_path
 
     anchored: list[Path | ValueError] = []
     for entry in kmodcov_entries(root):
-        if not isinstance(entry.get("source"), str):
+        source = entry.params.get("source")
+        if not isinstance(source, (str, Path)):
             continue
         try:
-            anchored.append(anchor_path(Path(entry["source"]), root))
+            anchored.append(anchor_path(Path(source), root))
         except ValueError as e:
             anchored.append(e)
     return anchored
 
 
-def _kmodcov_sources(root: Path) -> list[Path]:
-    """Return the vendored directories the kmodcov entries name via ``source``, under *root*."""
-    return [source for source in _kmodcov_anchored(root) if isinstance(source, Path)]
-
-
-def _validate_kmodcov(root: Path) -> list[str]:
-    """Require a declared ``source`` to anchor and to hold the library.
+def _validate_kmodcov(anchored: list[Path | ValueError]) -> list[str]:
+    """Require each declared ``source`` (*anchored*, :func:`_kmodcov_anchored`) to hold the library.
 
     Drift from the installed otto is advisory, never a failure — see
     :func:`_kmodcov_warnings`.
@@ -1515,7 +1520,7 @@ def _validate_kmodcov(root: Path) -> list[str]:
     from ..kmodcov.library import check_tree
 
     problems: list[str] = []
-    for source in _kmodcov_anchored(root):
+    for source in anchored:
         if isinstance(source, ValueError):
             problems.append(f"a kmodcov dev tool's `source`: {source}")
         elif check_tree(source).state == "absent":
@@ -1526,12 +1531,18 @@ def _validate_kmodcov(root: Path) -> list[str]:
     return problems
 
 
-def _kmodcov_warnings(root: Path) -> list[str]:
-    """Vendored copies that differ from the installed otto — reported, never a failure."""
+def _kmodcov_warnings(anchored: list[Path | ValueError]) -> list[str]:
+    """Vendored copies that differ from the installed otto — reported, never a failure.
+
+    *anchored* is :func:`_kmodcov_anchored`'s; a ``source`` that did not
+    anchor is the verdict's problem, not a warning.
+    """
     from ..kmodcov.library import check_tree
 
     warnings: list[str] = []
-    for source in _kmodcov_sources(root):
+    for source in anchored:
+        if not isinstance(source, Path):
+            continue
         result = check_tree(source)
         if result.state != "differs":
             continue
@@ -1583,7 +1594,6 @@ def _embedded_gcov_warnings(root: Path) -> list[str]:
 
 
 _AREA_VALIDATORS: dict[str, Callable[[Path], list[str]]] = {
-    "kmodcov": _validate_kmodcov,
     "embedded-gcov": _validate_embedded_gcov,
 }
 """The validator of every area ``check_project`` has no dedicated branch for."""

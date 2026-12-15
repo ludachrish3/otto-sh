@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from typing_extensions import Self, override
 
-from ..declared import DeclaredEntry
+from ..declared import DeclaredEntry, entry_origin
 from ..result import CommandResult, Result
 from ..utils import Status, anchor_path
 from .product import ArtifactProduct, ProductPlan
@@ -106,7 +106,7 @@ class EmbeddedProduct(ArtifactProduct):
         """
         if getattr(host, "loader", None) is None:
             raise ValueError(
-                f"[[products]] {entry.name!r}: {entry_label(entry)} matched host "
+                f"{entry_origin(entry)} {entry.name!r}: {entry_label(entry)} matched host "
                 f"{getattr(host, 'id', '?')}, which has no binary loader — only embedded hosts "
                 "with a `loader` can carry it"
             )
@@ -120,10 +120,10 @@ class EmbeddedProduct(ArtifactProduct):
         call_after_load = str_list_param(entry, params, "call_after_load")
         dump_fn = str_param(entry, params, "dump_fn")
         if dump_fn == "":
-            raise ValueError(f"[[products]] {entry.name!r}: 'dump_fn' must not be empty")
+            raise ValueError(f"{entry_origin(entry)} {entry.name!r}: 'dump_fn' must not be empty")
         reset_fn = str_param(entry, params, "reset_fn")
         if reset_fn == "":
-            raise ValueError(f"[[products]] {entry.name!r}: 'reset_fn' must not be empty")
+            raise ValueError(f"{entry_origin(entry)} {entry.name!r}: 'reset_fn' must not be empty")
         instrumented = bool_param(entry, params, "instrumented")
         debug_log_globs = str_list_param(entry, params, "debug_log_globs")
         extra = subclass_fields(entry, cls, EmbeddedProduct, params)

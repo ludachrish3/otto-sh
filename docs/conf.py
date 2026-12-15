@@ -342,6 +342,10 @@ _INTERNAL_ALIASES = {
     # to the package; the pages document them under their defining modules.
     "check_project": "otto.init.doctor.check_project",
     "scaffold": "otto.init.scaffolder.scaffold",
+    # otto.config.scope: the two declared lists' Literal alias (#2118), named
+    # bare in the string annotations of otto.config.project and
+    # otto.config.declared_lists.
+    "Seam": "otto.config.scope.Seam",
     # otto.labs.sources: the parsed [[lab.sources]] entry alias, named bare in
     # the string annotations of otto.config.project and of its own module.
     "DeclaredLabSource": "otto.labs.sources.DeclaredLabSource",

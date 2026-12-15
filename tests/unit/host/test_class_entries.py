@@ -79,7 +79,7 @@ def test_a_class_that_still_uses_the_removed_name_is_refused_with_the_fix():
     assert str(caught.value) == (
         "[[products]] 'fw': class 'tests._fixtures.class_products_removed:Old' — "
         "DeclaredProduct was removed in otto 0.21.0: subclass otto.host.ShellProduct for a "
-        "[[products]] class, or otto.host.ShellTool for a [[dev_tools]] class"
+        "product class, or otto.host.ShellTool for a dev-tool class"
     )
 
 

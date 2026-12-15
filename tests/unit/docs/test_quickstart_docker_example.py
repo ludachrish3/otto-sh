@@ -38,6 +38,7 @@ from otto.utils import Status
 from scripts import refresh_docs_captures as rdc
 from scripts.build_example_archives import build
 from tests._fixtures._host_pool import DOCKER_HOST
+from tests._fixtures.declared_lists import example_list
 from tests._fixtures.labdata import tech1_document
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -53,6 +54,7 @@ CONTAINER_PRODUCTS = ("wordcount", "shout")
 REQUIRED = [
     ".gitignore",
     ".otto/settings.toml",
+    ".otto/products.jsonnet",
     "CMakeLists.txt",
     "lab_data/lab.json",
     "docker/runtime/Dockerfile",
@@ -78,7 +80,7 @@ REQUIRED = [
 
 
 def _product(name: str) -> dict[str, Any]:
-    return next(p for p in SETTINGS["products"] if p["name"] == name)
+    return next(p for p in example_list(EXAMPLE, "products") if p["name"] == name)
 
 
 def _image(name: str) -> dict[str, Any]:

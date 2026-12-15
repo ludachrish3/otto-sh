@@ -1,0 +1,53 @@
+# The bed case study — a real otto project pointed at otto's own test bed.
+# Pages under docs/setup/ and docs/developing/bed-case-study/ include
+# fragments of this file between `# doc: begin <id>` / `# doc: end <id>` markers.
+
+# doc: begin identity
+name = "gs"
+version = "0.1.0"
+# doc: end identity
+
+# doc: begin libs
+libs = ["libs"]
+init = [
+    "gs_example",           # frames, parsers, proxies, session setups
+    "gs_example.actions",   # this project's ProjectActions
+]
+# doc: end libs
+
+# Project-declared, not a user lab source: the lab files ship here so the example runs as is.
+# doc: begin lab-sources
+[[lab.sources]]
+backend = "jsonnet"
+paths = ["lab_data"]
+# doc: end lab-sources
+
+# doc: begin project
+[project]
+lab_patterns = ["busybox", "unix", "embedded", "pyrepl"]
+host_patterns = ["bb.*-qemu", "test1", "test2", "test1-py", "zephyr.*"]
+# doc: end project
+
+# doc: begin product
+[[products]]
+name = "agent"
+class = "gs_example.products:AgentBinary"
+artifact = "build/agent"
+stage_dir = "/opt/agent"
+uninstall = "/opt/agent/agent --uninstall; rm -f /opt/agent/agent"
+check = "test -x /opt/agent/agent"
+cov_dir = "/var/cov/agent"
+match = { os_type = ["unix", "busybox"] }
+# doc: end product
+
+# doc: begin dev-tool
+[[dev_tools]]
+name = "trace-probe"
+kind = "shell"
+artifact = "tools/probe.sh"
+stage_dir = "/opt/agent/tools"
+install = "chmod +x /opt/agent/tools/probe.sh"
+uninstall = "rm -f /opt/agent/tools/probe.sh"
+check = "test -x /opt/agent/tools/probe.sh"
+match = { os_type = ["unix", "busybox"] }
+# doc: end dev-tool
