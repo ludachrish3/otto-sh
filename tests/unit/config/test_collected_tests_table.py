@@ -293,7 +293,7 @@ def test_writing_a_table_keeps_everything_else_in_the_file(project, tmp_path):
 def test_writing_a_table_starts_the_check_window(project):
     """Every writer classified the whole table first (a run, a listing, the collect
     child), so the write restarts the window the shim's background check waits out."""
-    from otto.config.cache_maintenance import MARKER_FILENAMES
+    from otto.home_root import MARKER_FILENAMES
 
     marker = cc._cache_path().parent / MARKER_FILENAMES["tests"]
     tr.write_tables([_table(project)])

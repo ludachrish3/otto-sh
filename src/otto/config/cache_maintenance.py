@@ -61,10 +61,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import home_root
-
-MARKER_FILENAMES = home_root.MARKER_FILENAMES
-
 _KEY_RE = re.compile(r"[0-9a-f]{8}-.+")
 """Matches a live `workspace_key` directory name: 8 hex chars, dash, slug.
 
@@ -138,7 +134,9 @@ Pinned equal to :data:`otto.config.declared_cache.MAX_AGE_SECONDS` by
 
 def marker_path(cache_dir: Path, which: str) -> Path:
     """Return the shared completion marker as a path for maintenance."""
-    return Path(home_root.marker_path(str(cache_dir), which))
+    from ..home_root import marker_path as shared_marker_path
+
+    return Path(shared_marker_path(str(cache_dir), which))
 
 
 SHIM_WINDOW_SECONDS = 60

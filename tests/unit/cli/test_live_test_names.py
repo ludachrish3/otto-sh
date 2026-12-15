@@ -19,8 +19,9 @@ import pytest
 from otto import bootstrap
 from otto.config import collected_tests as ct
 from otto.config import completion_cache as cc
-from otto.config.cache_maintenance import CACHE_FILE_NAMES, MARKER_FILENAMES
+from otto.config.cache_maintenance import CACHE_FILE_NAMES
 from otto.config.env import is_otto_env_var
+from otto.home_root import MARKER_FILENAMES
 from tests._fixtures.generated_project import generate_project
 from tests._fixtures.user_settings import set_cache_enabled
 

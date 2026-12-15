@@ -672,7 +672,7 @@ def test_a_run_before_the_refresh_collects_the_saved_file_itself(
 
 
 def _check_marker() -> Path:
-    from otto.config.cache_maintenance import MARKER_FILENAMES
+    from otto.home_root import MARKER_FILENAMES
 
     return cc._cache_path().parent / MARKER_FILENAMES["tests"]
 
@@ -911,7 +911,7 @@ def test_the_console_script_seeds_once_then_checks_behind_the_answer(tmp_path):
     _bump(nested)
     cache_file = next(cache.rglob("completion_cache.json"))
     lock = cache_file.parent / cc.COLLECT_LOCK_FILENAME
-    from otto.config.cache_maintenance import MARKER_FILENAMES
+    from otto.home_root import MARKER_FILENAMES
 
     # The seed started the check window; let it lapse, as ten minutes would.
     _age(cache_file.parent / MARKER_FILENAMES["tests"], 3600)

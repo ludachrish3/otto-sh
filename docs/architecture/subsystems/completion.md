@@ -184,7 +184,7 @@ importing the leaf for them would cost a TAB that otherwise needs no leaf:
 ## The window
 
 A successful validation pass of the `names` key set leaves a marker file
-beside the cache (`otto.config.cache_maintenance.MARKER_FILENAMES`); a
+beside the cache (`otto.home_root.MARKER_FILENAMES`); a
 marker fresher than the
 cache, not dated after the current time, and under `SHIM_WINDOW_SECONDS` (60)
 old lets the next TAB skip the stat pass entirely. A marker dated in the

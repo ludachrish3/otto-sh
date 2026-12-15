@@ -443,8 +443,9 @@ def test_schema_constants_track_the_product():
     for classes, name in [([], "test_x"), (["TestA"], "test_y[1]"), (["TestA", "TestB"], "t")]:
         assert sc.selectable_names(classes, name) == selectable_names(classes, name)
     from otto.config import cache_maintenance as cmn
+    from otto.home_root import MARKER_FILENAMES
 
-    assert sc.MARKER_FILENAMES == cmn.MARKER_FILENAMES
+    assert sc.MARKER_FILENAMES == MARKER_FILENAMES
     assert sc.WINDOW_SECONDS == cmn.SHIM_WINDOW_SECONDS
     assert sc.CHECK_WINDOW_SECONDS == cmn.CHECK_WINDOW_SECONDS
     for which in sc.MARKER_FILENAMES:

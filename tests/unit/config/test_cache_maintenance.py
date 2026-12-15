@@ -163,9 +163,10 @@ def test_missing_home_is_empty_not_an_error(tmp_path):
 def test_cache_file_names_matches_the_source_constants():
     """The module-level assert this used to be is elided under `python -O`;
     this test is the real pin, and it runs every time, `-O` or not."""
-    from otto.config.cache_maintenance import CACHE_FILE_NAMES, MARKER_FILENAMES
+    from otto.config.cache_maintenance import CACHE_FILE_NAMES
     from otto.config.completion_cache import CACHE_FILENAME
     from otto.config.remote_completion_cache import REMOTE_CACHE_FILENAME
+    from otto.home_root import MARKER_FILENAMES
 
     expected = [CACHE_FILENAME, REMOTE_CACHE_FILENAME, *MARKER_FILENAMES.values()]
     assert expected == CACHE_FILE_NAMES
