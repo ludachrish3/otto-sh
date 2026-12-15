@@ -262,6 +262,7 @@ class _UnreadKeepingSession(FrameMockSession):
         pytest.param("one\r\ntwo\r\n", ["one", "two"], id="at-a-line-end"),
     ],
 )
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_timed_out_buffered_frame_logs_the_complete_lines_of_its_value(
     monkeypatch: pytest.MonkeyPatch, printed: str, logged: list[str]
 ):
@@ -563,6 +564,7 @@ _SHOWN_PROMPT = "\x1b[1;32m~$ "  # the prompt as the value shows it: its level r
         pytest.param("", [], id="before-any-output"),
     ],
 )
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_timed_out_zephyr_command_logs_the_complete_lines_of_its_value(
     monkeypatch: pytest.MonkeyPatch, printed: str, logged: list[str]
 ):
@@ -684,6 +686,7 @@ class _AnswerBlockingSession(_UnreadKeepingSession):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("frame", [_HoldingBashFrame, BashFrame], ids=["hold-2", "stock-bash"])
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_timeout_while_a_held_log_types_a_credential_logs_each_line_once_never_the_prompt(
     monkeypatch: pytest.MonkeyPatch, frame: type
 ):

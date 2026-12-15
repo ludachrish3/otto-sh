@@ -240,6 +240,7 @@ async def test_three_late_answers_then_one_closing_probe():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_lost_first_probe_needs_the_closing_probe_too():
     """Probe 1 flushed, probe 2 answered: with one marker a late answer cannot be ruled out."""
     line = _Line(unanswered=frozenset({1}))

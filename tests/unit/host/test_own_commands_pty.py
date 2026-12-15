@@ -7,6 +7,7 @@ pty (``_pty_session``), after an rc that defines the aliases a person has:
 alias and, in zsh, a global alias that rewrites a bare word.
 """
 
+import asyncio
 import shlex
 from pathlib import Path
 
@@ -14,7 +15,8 @@ import pytest
 
 from otto.host.command_frame import BashFrame, ExecInput, ExecRestore
 from otto.result import CommandResult
-from tests.unit.host._pty_session import PTY_SHELLS, PtySession, pty_session
+from tests._fixtures.clock import LONG_DEADLINE, expired_once
+from tests.unit.host._pty_session import ARMED, BLOCK_ARMED, PTY_SHELLS, PtySession, pty_session
 from tests.unit.host.test_exec_stdin import _FD3_SHELLS
 from tests.unit.host.test_frame_shell_portability import FRAME_EDGE_CASES
 
@@ -213,7 +215,16 @@ async def test_the_identity_mark_survives_an_owned_exec(name):
 @pytest.mark.parametrize("name", PTY_SHELLS)
 async def test_a_timed_out_owned_run_leaves_the_session_usable(name):
     async with pty_session(name, rc=_rc(name)) as s:
-        stopped = await _go(s, 'echo arm""ed; sleep 30', "run", True, timeout=1.0)
+        armed = asyncio.Event()
+        stopped = await expired_once(
+            armed.wait(),
+            s.run_cmd(
+                cmd=BLOCK_ARMED,
+                owned=True,
+                timeout=LONG_DEADLINE,
+                on_output=lambda line: armed.set() if ARMED in line else None,
+            ),
+        )
         owned = await _go(s, "echo ok", "run", True)
         unowned = await _go(s, "echo ok", "run", False)
         alias = await s.run_cmd(cmd="alias rm", timeout=5)

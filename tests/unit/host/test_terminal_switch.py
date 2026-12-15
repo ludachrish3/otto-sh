@@ -38,6 +38,7 @@ from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from otto.utils import Status, wait_for_async
 from scripts.process_group import process_state
+from tests._fixtures.clock import LONG_DEADLINE, expired_once
 from tests._fixtures.controlling_pty import ControllingPty, spawn_on_controlling_pty
 from tests.conftest import active_context
 from tests.unit.host.test_session_terminal_mode import _PipeConnection
@@ -803,7 +804,9 @@ async def test_a_stopped_exec_without_a_terminal_stops_everything_its_session_st
         earlier = [await _pid_of(marked), await _pid_of(plain)]
         cmd = f"sh -c 'echo $$ > {started}; exec sleep {duration}'; touch {tail}"
         if how == "timeout":
-            result = await host.exec(cmd, timeout=5, terminal=False)
+            result = await expired_once(
+                _pid_of(started), host.exec(cmd, timeout=LONG_DEADLINE, terminal=False)
+            )
             assert result.timed_out
             assert started.exists(), "the command never started within its budget"
         else:
@@ -955,8 +958,13 @@ async def test_a_daemon_otto_launches_outlives_a_later_timed_out_exec_on_its_ses
         pid = await _pid_of(daemon)
         environ = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
         assert not [e for e in environ if e.startswith(f"{SESSION_MARK}=".encode())]
-        result = await host.exec(
-            f"sh -c 'echo $$ > {started}; exec sleep 600'", timeout=5, terminal=False
+        result = await expired_once(
+            _pid_of(started),
+            host.exec(
+                f"sh -c 'echo $$ > {started}; exec sleep 600'",
+                timeout=LONG_DEADLINE,
+                terminal=False,
+            ),
         )
         assert result.timed_out
         stopped = await _pid_of(started)
@@ -1001,7 +1009,10 @@ async def test_a_timed_out_unset_exec_is_stopped_by_ctrl_c_and_an_earlier_backgr
         )
         await host.exec(f'{sys.executable} -c "{interruptible}" >/dev/null 2>&1 </dev/null &')
         background = await _pid_of(child)
-        result = await host.exec(f"sh -c 'echo $$ > {started}; exec sleep 600'", timeout=3)
+        result = await expired_once(
+            _pid_of(started),
+            host.exec(f"sh -c 'echo $$ > {started}; exec sleep 600'", timeout=LONG_DEADLINE),
+        )
         assert result.timed_out
         stopped = await _pid_of(started)
         await wait_for_async(

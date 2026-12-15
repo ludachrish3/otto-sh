@@ -222,6 +222,7 @@ async def test_a_drop_during_a_command_is_the_lost_connection_outcome(make, drop
 @pytest.mark.asyncio
 @pytest.mark.parametrize("make", TRANSPORTS)
 @pytest.mark.parametrize(("drop", "reason"), DROPS)
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_drop_while_recovering_from_a_timeout_ends_the_session(make, drop, reason):
     """The command times out, and the recovery's own read meets *drop*.
 
