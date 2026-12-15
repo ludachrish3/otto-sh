@@ -74,7 +74,7 @@ def _sections_file(
     return {
         "schema": cc.SCHEMA_VERSION,
         "install": home_root.install_identity(),
-        "code": home_root.code_to_store(None).record,
+        "code": home_root.code_to_store(None, cc.loaded_code_files()).record,
         "sections": {
             s.name: {
                 "fingerprint": section_digest(s, projects),

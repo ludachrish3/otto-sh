@@ -174,7 +174,7 @@ def fake_code(tmp_path, monkeypatch):
         (package / rel).parent.mkdir(parents=True, exist_ok=True)
         (package / rel).write_text(text)
     monkeypatch.syspath_prepend(str(site))
-    monkeypatch.setattr(home_root, "CODE_PACKAGES", ("fakecli",))
+    monkeypatch.setattr(cc, "CODE_PACKAGES", ("fakecli",))
     importlib.import_module("fakecli")
     yield package
     for name in [m for m in sys.modules if m.partition(".")[0] == "fakecli"]:
@@ -182,7 +182,7 @@ def fake_code(tmp_path, monkeypatch):
 
 
 def test_the_code_record_is_the_files_of_the_modules_that_ran(fake_code):
-    assert home_root.loaded_code_files() == [
+    assert cc.loaded_code_files() == [
         str(fake_code / "__init__.py"),
         str(fake_code / "_click" / "__init__.py"),
         str(fake_code / "_click" / "core.py"),
@@ -194,14 +194,14 @@ def test_otto_and_typer_are_the_code_a_tree_is_built_from():
     from otto.config.completion_tree import build_shim_payload
 
     build_shim_payload([], app=app, pending_key=PENDING_SUBCMD_ARGS_KEY)
-    files = home_root.loaded_code_files()
+    files = cc.loaded_code_files()
     roots = (str(Path(otto.__file__).parent) + os.sep, str(Path(typer.__file__).parent) + os.sep)
     assert all(path.startswith(roots) for path in files)
     # A re-export that hides a child module must not silently drop its code.
     expected = {
         module.__file__
         for name, module in sys.modules.copy().items()
-        if name.partition(".")[0] in home_root.CODE_PACKAGES and getattr(module, "__file__", None)
+        if name.partition(".")[0] in cc.CODE_PACKAGES and getattr(module, "__file__", None)
     }
     assert expected <= set(files)
     assert str(Path(otto.__file__).parent / "cli" / "main.py") in files
@@ -209,7 +209,7 @@ def test_otto_and_typer_are_the_code_a_tree_is_built_from():
 
 
 def test_the_digest_is_the_content_of_the_files(fake_code):
-    files = home_root.loaded_code_files()
+    files = cc.loaded_code_files()
     core = fake_code / "_click" / "core.py"
     before = home_root.files_digest(files)
     later = core.stat().st_mtime_ns + 5_000_000_000
@@ -325,12 +325,12 @@ def test_the_marker_window_decides_when_the_code_is_read(tmp_path, monkeypatch):
 
 def test_a_writer_records_the_code_of_every_section_it_keeps(monkeypatch):
     monkeypatch.setattr(home_root, "files_digest", "+".join)
-    monkeypatch.setattr(home_root, "loaded_code_files", lambda: ["/b.py"])
-    assert home_root.code_to_store(None) == ({"files": ["/b.py"], "digest": "/b.py"}, True)
+    files = ["/b.py"]
+    assert home_root.code_to_store(None, files) == ({"files": ["/b.py"], "digest": "/b.py"}, True)
     kept = {"files": ["/a.py", "/b.py"], "digest": "K"}
-    assert home_root.code_to_store(kept) == (kept, False), "nothing new ran: nothing is read"
+    assert home_root.code_to_store(kept, files) == (kept, False), "nothing new ran: nothing is read"
     union = {"files": ["/a.py", "/b.py"], "digest": "/a.py+/b.py"}
-    assert home_root.code_to_store({"files": ["/a.py"], "digest": "K"}) == (union, True)
+    assert home_root.code_to_store({"files": ["/a.py"], "digest": "K"}, files) == (union, True)
 
 
 def test_a_rebuild_inside_the_window_reads_no_code_and_never_extends_it(tmp_path, monkeypatch):
@@ -393,7 +393,7 @@ def test_the_command_tree_is_built_without_the_click_distribution(tmp_path):
         [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
     )
     assert done.stdout.strip() == "[]"
-    assert home_root.CODE_PACKAGES == ("otto", "typer")
+    assert cc.CODE_PACKAGES == ("otto", "typer")
 
 
 def test_the_code_marker_is_cleared_with_the_cache():

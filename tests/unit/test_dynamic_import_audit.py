@@ -97,6 +97,7 @@ COMPUTED_SITES: list[tuple[str, str, str]] = [
     ("otto/cli/registry.py", "collect_cli_commands", CLI_COMMAND_TABLE),
     ("otto/cli/registry.py", "resolve_spec_command", CLI_COMMAND_TABLE),
     ("otto/config/__init__.py", "__getattr__", FACADE_RESOLVER),
+    ("otto/config/completion_cache.py", "loaded_code_files", CACHE_CODE_PACKAGES),
     ("otto/config/project.py", "Project.import_init_modules", USER_SUPPLIED),
     ("otto/context.py", "__getattr__", FACADE_RESOLVER),
     ("otto/coverage/__init__.py", "__getattr__", FACADE_RESOLVER),
@@ -107,7 +108,6 @@ COMPUTED_SITES: list[tuple[str, str, str]] = [
     ("otto/creds/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/docker/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/env/__init__.py", "__getattr__", FACADE_RESOLVER),
-    ("otto/home_root.py", "loaded_code_files", CACHE_CODE_PACKAGES),
     ("otto/host/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/host/dev_tool.py", "_register_builtin_kinds", REF_OVER_LITERAL_TABLE),
     ("otto/host/dev_tool.py", "_register_builtin_kinds", REF_OVER_LITERAL_TABLE),  # its kind class

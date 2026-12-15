@@ -140,16 +140,6 @@ def install_dirname(identity: "dict[str, str] | None" = None) -> str:
     return f"install-{hashlib.sha256(fields.encode()).hexdigest()[:8]}"
 
 
-CODE_PACKAGES = ("otto", "typer")
-"""Each completion entry records the packages that build its command tree.
-
-The cached command tree, every command, flag, default and completion row, is
-built by otto's own modules and by Typer from them. Typer vendors click
-(``typer._click``), so its modules are the click the tree is built with; otto
-never imports the ``click`` distribution
-(``tests/unit/shim/test_code_identity.py`` pins that), so a change to it
-cannot change an entry."""
-
 CODE_CHECK_SECONDS = 10 * 60
 """How long the ``code`` marker vouches for an entry's code (:func:`code_is_current`).
 
@@ -189,36 +179,6 @@ def touch(path: str) -> bool:
     except OSError:
         return False
     return True
-
-
-def loaded_code_files() -> list[str]:
-    """Collect the module files reachable from the command tree's packages.
-
-    Python binds imported submodules on their parent package. Walk those
-    bindings without invoking lazy attributes or importing unused children.
-    Re-exports can lead back to a package already visited.
-    """
-    from importlib import import_module
-    from types import ModuleType
-
-    pending = [import_module(name) for name in CODE_PACKAGES]
-    seen: set[ModuleType] = set()
-    files: set[str] = set()
-    while pending:
-        module = pending.pop()
-        if module in seen:
-            continue
-        seen.add(module)
-        namespace = vars(module)
-        path = namespace.get("__file__")
-        if isinstance(path, str):
-            files.add(path)
-        pending.extend(
-            child
-            for child in tuple(namespace.values())
-            if isinstance(child, ModuleType) and child.__name__.partition(".")[0] in CODE_PACKAGES
-        )
-    return sorted(files)
 
 
 def files_digest(files: "list[str]") -> str:
@@ -317,13 +277,13 @@ CodeToStore = NamedTuple("CodeToStore", [("record", dict[str, object]), ("read",
 """A completion entry's code record and whether the writer read its files."""
 
 
-def code_to_store(kept: object) -> CodeToStore:
+def code_to_store(kept: object, files: list[str]) -> CodeToStore:
     """Return the code record a writer stores, and whether it read the code to make it.
 
     *kept* is the record of the entry the writer keeps sections of, already
     found current (:func:`code_is_current`), or ``None`` when it keeps
     nothing. The record covers the code that built every section the file
-    will hold: this process's (:func:`loaded_code_files`) and the kept
+    will hold: this process's (*files*) and the kept
     record's, so ``{"files": <sorted union>, "digest": <its digest>}``. When
     this process ran no file the kept record lacks, the kept record is
     returned as it is: nothing is read, and the marker's window is left as
@@ -331,7 +291,6 @@ def code_to_store(kept: object) -> CodeToStore:
     check off. Otherwise the union is read, and the caller stamps the marker
     after writing it.
     """
-    files = loaded_code_files()
     record = _code_record(kept)
     if record is not None:
         known, digest = record

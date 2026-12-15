@@ -50,7 +50,6 @@ import sys
 import time
 from typing import Any
 
-from . import home_root
 from .home_root import (
     HOME_ENV_VAR,
     code_is_current,
@@ -60,8 +59,11 @@ from .home_root import (
     marker_path,
     touch,
 )
+from .home_root import (
+    MARKER_FILENAMES as _MARKER_FILENAMES,
+)
 
-MARKER_FILENAMES = home_root.MARKER_FILENAMES
+MARKER_FILENAMES = _MARKER_FILENAMES
 CACHE_FILENAME = "completion_cache.json"
 SCHEMA = 39
 """Must equal ``otto.config.completion_cache.SCHEMA_VERSION`` (pinned by tests/unit/shim)."""

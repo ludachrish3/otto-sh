@@ -516,6 +516,47 @@ def _written_by_this_install(data: object) -> "TypeGuard[dict[str, Any]]":
     )
 
 
+CODE_PACKAGES = ("otto", "typer")
+"""Each completion entry records the packages that build its command tree.
+
+The cached command tree, every command, flag, default and completion row, is
+built by otto's own modules and by Typer from them. Typer vendors click
+(``typer._click``), so its modules are the click the tree is built with; otto
+never imports the ``click`` distribution
+(``tests/unit/shim/test_code_identity.py`` pins that), so a change to it
+cannot change an entry."""
+
+
+def loaded_code_files() -> list[str]:
+    """Collect the module files reachable from the command tree's packages.
+
+    Python binds imported submodules on their parent package. Walk those
+    bindings without invoking lazy attributes or importing unused children.
+    Re-exports can lead back to a package already visited.
+    """
+    from importlib import import_module
+    from types import ModuleType
+
+    pending = [import_module(name) for name in CODE_PACKAGES]
+    seen: set[ModuleType] = set()
+    files: set[str] = set()
+    while pending:
+        module = pending.pop()
+        if module in seen:
+            continue
+        seen.add(module)
+        namespace = vars(module)
+        path = namespace.get("__file__")
+        if isinstance(path, str):
+            files.add(path)
+        pending.extend(
+            child
+            for child in tuple(namespace.values())
+            if isinstance(child, ModuleType) and child.__name__.partition(".")[0] in CODE_PACKAGES
+        )
+    return sorted(files)
+
+
 def _code_marker(cache_path: Path) -> str:
     """Return the ``code`` marker beside *cache_path*, as :mod:`otto.home_root` takes it."""
     from ..home_root import marker_path
@@ -1738,7 +1779,7 @@ def write_sections(
     top["schema"] = SCHEMA_VERSION
     top["install"] = install_identity()
     # Asked after the payloads were collected: the code that built them has run.
-    code = code_to_store(existing.get("code") if kept else None)
+    code = code_to_store(existing.get("code") if kept else None, loaded_code_files())
     top["code"] = code.record
     top["sections"] = sections_map
     _atomic_write_json(cache_path, top)

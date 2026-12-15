@@ -70,7 +70,7 @@ The identity does not change when otto or Typer is upgraded, downgraded or
 patched in place: the same directory, the same venv, the same Python. What
 does is the **code** the command tree is built from, so the file records it
 too (`"code"`, `otto.home_root.code_to_store`): the files of every module of
-`otto` and `typer` (`otto.home_root.CODE_PACKAGES`) the writers ran, read
+`otto` and `typer` (`otto.config.completion_cache.CODE_PACKAGES`) the writers ran, read
 from package bindings after the tree was built (`loaded_code_files`), and a
 sha256 over their paths and contents (`files_digest`). Typer vendors click
 (`typer._click`), so its modules are the click the tree is built with; otto
@@ -930,8 +930,9 @@ ceilings are. The counters are described in {doc}`../startup-performance`
   stored triples, inventory block and table list.
 - `otto.config.cache_maintenance` — the marker files, and the walk behind
   `otto cache clear` and `prune`.
+- `otto.config.completion_cache` gathers the writer’s inputs with `loaded_code_files` and `CODE_PACKAGES`.
 - `otto.home_root` — the install identity and its directory, the code record
-  (`code_to_store`, `loaded_code_files`, `files_digest`, `CODE_PACKAGES`),
+  (`code_to_store`, `files_digest`),
   the one code check every reader asks (`code_is_current`) and the marker
   stamp (`touch`).
 - {mod}`otto.config.home` — the workspace key and home.
