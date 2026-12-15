@@ -5,6 +5,7 @@ the name, spelled a way a plain search for the obvious text would miss.
 """
 
 import ast
+import time
 
 import pytest
 
@@ -71,3 +72,14 @@ def test_a_source_that_calls_no_such_name_is_skipped_or_left_to_the_scan(text):
     calls = [node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Call)]
     assert not any(ast.unparse(call.func).split(".")[-1] == "target" for call in calls)
     assert calls_any(text, ["target"]) is text.startswith("#")
+
+
+def test_a_long_line_of_comment_marks_is_scanned_in_linear_time():
+    """A comment runs to its line's end, so ``# # # ...`` after a name cannot backtrack.
+
+    A comment that may end at any ``#`` splits such a line in exponentially
+    many ways, each tried before the scan says no call: 18 marks took 17 s of CPU.
+    """
+    started = time.process_time()
+    assert not calls_any("given" + "# " * 18, ["given"])
+    assert time.process_time() - started < 1.0

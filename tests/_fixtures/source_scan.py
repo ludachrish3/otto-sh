@@ -12,10 +12,11 @@ import re
 import unicodedata
 from collections.abc import Iterable
 
-_BETWEEN_TOKENS = r"(?:[\s)]|\\\n|#[^\n]*)*"
+_BETWEEN_TOKENS = r"(?:[\s)]|\\\n|#[^\n]*(?![^\n]))*"
 """What may sit between a callee's name and its call's ``(``: whitespace, line
 breaks, continuations, comments, and the ``)`` of a parenthesised name
-(``(given)(...)``)."""
+(``(given)(...)``). A comment runs to its line's end and no shorter, so a line
+of ``#`` and spaces is matched one way, not exponentially many."""
 
 
 def _normal(text: str) -> str:
