@@ -44,7 +44,8 @@ ever served to a source whose time is *t*, and:
   and a counter that has already moved on; no time is handed out twice.
 * *Bytecode stands only under its manifest.* A manifest that is missing,
   unreadable, of another :data:`VERSION`, written under another pytest
-  configuration (:func:`rewrite_config`) or too close to the clock is not
+  configuration (:func:`rewrite_config`) or another pytest's code
+  (:func:`rewriter_digest`) or too close to the clock is not
   trusted: every bytecode file in the cache directory (``.pyc``, and the
   ``.pyo`` pytest writes under ``python -O``) is deleted and the counter
   starts again. Under a trusted one, every such file that is not the bytecode
@@ -71,11 +72,14 @@ suite's bytecode directory is shared by every checkout, and a sync from one
 would delete all the others' bytecode. CI's directory is empty or restored
 with its manifest, so nothing there is refused.
 
-Standard library only, so CI can run it before anything is installed.
+Standard library only. It runs in the environment the tests run in (``uv
+run``), because the manifest names the pytest it finds there
+(:func:`rewriter_digest`); an interpreter that imports no pytest is refused.
 """
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -85,7 +89,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-VERSION = 3
+VERSION = 4
 """The manifest's layout; a manifest of another version is not trusted."""
 
 MANIFEST_NAME = "source-mtimes.json"
@@ -104,6 +108,12 @@ CONFIG_FILES = (
     "setup.cfg",
 )
 """The file names pytest reads its configuration from."""
+
+REWRITER = "rewriter"
+"""The manifest key holding :func:`rewriter_digest` as the cache's bytecode was written under."""
+
+REWRITER_PACKAGES = ("pytest", "_pytest")
+"""The packages that are pytest's code: the rewriter is in ``_pytest``, ``pytest`` exports it."""
 
 HIGH_WATER = "high_water_ns"
 """The manifest key holding the counter: the latest time this cache has handed out."""
@@ -182,15 +192,66 @@ def rewrite_config(root: Path) -> str:
     return digest.hexdigest()
 
 
-def _read(manifest: Path, config: str) -> "tuple[dict[str, list], int] | None":
+class RewriterNotFoundError(LookupError):
+    """The interpreter imports no pytest: there is no rewriter to name a cache by."""
+
+
+def rewriter_digest() -> str:
+    """Return a digest of the code of the pytest this interpreter imports.
+
+    pytest names the bytecode of a module it rewrote for its version
+    (``-pytest-<version>``) and validates it by the test source's time and
+    size alone, so a pytest whose rewriter changed under the same version
+    (patched in place, built from another commit) finds the bytecode the one
+    before it wrote and serves it. What the rewriter emits is decided by its
+    code, and the digest is of that code: every file of the
+    :data:`REWRITER_PACKAGES` the import system finds, by its name within
+    the package and its content, ``__pycache__`` and bytecode left out.
+    No version, metadata or time is read, so the same code installed in two
+    places is one pytest, and any change to it is another.
+
+    :func:`importlib.util.find_spec` finds the packages without importing
+    them, or answers with the ones already imported (inside a pytest session:
+    the pytest that runs it). Reading the 80-odd files costs a few
+    milliseconds. Raises :class:`RewriterNotFoundError` when either package is
+    not found or holds no file.
+    """
+    digest = hashlib.sha256()
+    for package in REWRITER_PACKAGES:
+        spec = importlib.util.find_spec(package)
+        locations = list(spec.submodule_search_locations or []) if spec is not None else []
+        files = 0
+        for location in locations:
+            for dirpath, dirnames, names in os.walk(location):
+                dirnames[:] = sorted(name for name in dirnames if name != "__pycache__")
+                for name in sorted(names):
+                    if name.endswith(BYTECODE_SUFFIXES):
+                        continue
+                    path = Path(dirpath, name)
+                    content = path.read_bytes()
+                    relative = (Path(package) / path.relative_to(location)).as_posix()
+                    digest.update(f"{relative}\0{len(content)}\0".encode())
+                    digest.update(content)
+                    files += 1
+        if not files:
+            raise RewriterNotFoundError(
+                f"{sys.executable} imports no {package} package: run this where the tests "
+                "run (`uv run python scripts/source_mtimes.py`), so the cache is named by "
+                "the pytest that writes it"
+            )
+    return digest.hexdigest()
+
+
+def _read(manifest: Path, config: str, rewriter: str) -> "tuple[dict[str, list], int] | None":
     """Return the manifest's file records and counter; ``None`` when it cannot be trusted.
 
-    *config* is the checkout's :func:`rewrite_config`: a manifest written
-    under another one answers for bytecode this configuration did not write.
+    *config* is the checkout's :func:`rewrite_config` and *rewriter* the
+    interpreter's :func:`rewriter_digest`: a manifest written under another
+    of either answers for bytecode another rewriter wrote.
     """
     try:
         data = json.loads(manifest.read_text())
-        if data["version"] != VERSION or data[CONFIG] != config:
+        if data["version"] != VERSION or data[CONFIG] != config or data[REWRITER] != rewriter:
             return None
         files, high_water = data["files"], data[HIGH_WATER]
         if not isinstance(files, dict) or not isinstance(high_water, int):
@@ -270,17 +331,19 @@ def _prune(cache: Path, governed: "set[Path]") -> int:
 
 
 def _carry_on(
-    root: Path, cache: Path, names: "list[str]", config: str, now_ns: int
+    root: Path, cache: Path, names: "list[str]", trusted_under: "tuple[str, str]", now_ns: int
 ) -> "tuple[tuple[dict[str, list], int] | None, int]":
     """Leave in *cache* only the bytecode its manifest accounts for.
 
-    That is none when the manifest is not trusted, and otherwise the bytecode
+    That is none when the manifest is not trusted under *trusted_under*
+    (the checkout's :func:`rewrite_config` and the interpreter's
+    :func:`rewriter_digest`), and otherwise the bytecode
     of the tracked sources *names* under *root*. Returns the trusted
     manifest's records and counter (``None`` when it is not trusted) and how
     many bytecode files were deleted. :func:`sync` and :func:`prune` both
     decide here, so what one keeps the other keeps.
     """
-    trusted = _read(cache / MANIFEST_NAME, config)
+    trusted = _read(cache / MANIFEST_NAME, *trusted_under)
     # Every tracked source may need a new time: the counter must be able to
     # hand them all out and still be a clear margin behind the clock.
     room_ns = SYNC_GAP_NS + len(names) * _SECOND_NS
@@ -300,7 +363,8 @@ def prune(root: Path, cache: Path, now_ns: "int | None" = None) -> int:
     they are.
     """
     now_ns = time.time_ns() if now_ns is None else now_ns
-    return _carry_on(root, cache, tracked_sources(root), rewrite_config(root), now_ns)[1]
+    trusted_under = rewrite_config(root), rewriter_digest()
+    return _carry_on(root, cache, tracked_sources(root), trusted_under, now_ns)[1]
 
 
 def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, int]":
@@ -314,8 +378,8 @@ def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, in
     manifest = cache / MANIFEST_NAME
     now_ns = time.time_ns() if now_ns is None else now_ns
     names = tracked_sources(root)
-    config = rewrite_config(root)
-    trusted, _ = _carry_on(root, cache, names, config, now_ns)
+    config, rewriter = rewrite_config(root), rewriter_digest()
+    trusted, _ = _carry_on(root, cache, names, (config, rewriter), now_ns)
     if trusted is None:
         trusted = {}, EPOCH_NS
     recorded, high_water = trusted
@@ -350,7 +414,13 @@ def sync(root: Path, cache: Path, now_ns: "int | None" = None) -> "tuple[int, in
     scratch = manifest.with_name(manifest.name + ".tmp")
     scratch.write_text(
         json.dumps(
-            {"version": VERSION, CONFIG: config, HIGH_WATER: high_water, "files": files},
+            {
+                "version": VERSION,
+                CONFIG: config,
+                REWRITER: rewriter,
+                HIGH_WATER: high_water,
+                "files": files,
+            },
             sort_keys=True,
         )
     )
@@ -378,15 +448,17 @@ def unrecorded(cache: Path) -> bool:
 def main(argv: "Sequence[str] | None" = None) -> int:
     """``sync --cache DIR`` before a run, ``prune --cache DIR`` before the cache is saved.
 
-    ``config`` prints :func:`rewrite_config`, for a cache key to carry.
+    ``config`` prints :func:`rewrite_config` and ``rewriter``
+    :func:`rewriter_digest`, for a cache key to carry.
     """
     parser = argparse.ArgumentParser(prog="scripts/source_mtimes.py")
     parser.add_argument(
         "command",
-        choices=["sync", "prune", "config"],
+        choices=["sync", "prune", "config", "rewriter"],
         help="sync: apply the cache's manifest to the checkout and rewrite it; "
         "prune: delete the bytecode the next sync would delete, and nothing else; "
-        "config: print the digest of the pytest configuration a manifest is trusted under",
+        "config: print the digest of the pytest configuration a manifest is trusted under; "
+        "rewriter: print the digest of the pytest code a manifest is trusted under",
     )
     parser.add_argument(
         "--cache",
@@ -405,6 +477,14 @@ def main(argv: "Sequence[str] | None" = None) -> int:
     root = args.root.resolve()
     if args.command == "config":
         print(rewrite_config(root))
+        return 0
+    try:
+        rewriter = rewriter_digest()  # first: an interpreter without pytest touches nothing
+    except RewriterNotFoundError as error:
+        print(error, file=sys.stderr)
+        return 2
+    if args.command == "rewriter":
+        print(rewriter)
         return 0
     if args.cache is None:
         parser.error(f"{args.command} needs --cache")

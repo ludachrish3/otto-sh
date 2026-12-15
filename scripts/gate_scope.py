@@ -374,6 +374,7 @@ BED_SCRIPTS = frozenset(
         "scripts/process_group.py",
         "scripts/render_chaos_guest_seed.py",
         "scripts/regen_gcov_fixtures.py",
+        "scripts/source_mtimes.py",
     }
 )
 """The scripts the bed half runs on: a change to one sends the tip to `make coverage-bed`.

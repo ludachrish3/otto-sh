@@ -11,7 +11,8 @@ description: Save the test suite's bytecode cache at the end of a leg - what the
 # manifest cannot answer for it), so saving it would spend the repository's
 # cache quota, and every later job's download, on files deleted on arrival.
 # scripts/source_mtimes.py prunes by the rule its sync applies, so what is
-# saved is what the next sync keeps.
+# saved is what the next sync keeps. Under `uv run`, as the sync runs: the
+# manifest is trusted under the pytest the environment imports.
 
 inputs:
   key:
@@ -27,7 +28,7 @@ runs:
     - name: Drop the bytecode the next restore would delete
       if: inputs.key != ''
       shell: bash
-      run: python3 scripts/source_mtimes.py prune --cache "${{ inputs.dir }}"
+      run: uv run python scripts/source_mtimes.py prune --cache "${{ inputs.dir }}"
 
     # A key another job saved in the meantime (two legs of one scope, or a
     # rerun) is not an error: actions/cache/save reports that it could not

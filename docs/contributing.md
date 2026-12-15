@@ -255,6 +255,15 @@ package directory's mtime and moves another process's file-operation counts
 (#321/#343/#360/#361). That cache also lives outside the checkout, which is why
 `make clean` does not empty it.
 
+The directory holds one tree per pytest, `pytest-<digest>`, named by a digest
+of the code of the pytest the session runs (every file of its `pytest` and
+`_pytest` packages, by content). pytest names the bytecode of a test module it
+rewrote for its version only and checks it against the test's time and size,
+so a pytest patched in place, or another build of the same version, would
+otherwise run the modules the one before it rewrote. The same pytest
+installed in two venvs shares a tree. A tree of a pytest you no longer run
+stays until you clear the cache (below), which removes every tree at once.
+
 The caches the suite itself fills and serves from are named entries in
 `tests/_fixtures/suite_caches.py`, so each can be handled on its own. (Not
 every reuse is one: the BusyBox artifact cache holds downloaded, hash-verified
@@ -315,6 +324,14 @@ cold. An option given on a command line (`-o`) is not in the digest, so
 `enable_assertion_pass_hook` is set in a configuration file or not at all;
 `tests/unit/test_ci_gate_admission.py` holds the tree to that.
 
+The rewriter's own code decides what it writes as well, and the cache file's
+name gives only pytest's version. The manifest also records the digest of
+pytest's code that names the local tree above, and a manifest written under
+another pytest is not trusted either: its bytecode, the old pytest's rewritten
+modules included, is deleted. The sync and the prune therefore run in the
+environment the tests run in (`uv run python scripts/source_mtimes.py`), and
+an interpreter that imports no pytest is refused (exit 2).
+
 `scripts/source_mtimes.py` is CI's tool, for a directory one checkout owns.
 On your machine the suite's bytecode directory is shared by every checkout
 and holds no manifest, and a sync there would delete every other checkout's
@@ -323,13 +340,16 @@ manifest (exit 2). To try it locally, give it a directory of its own
 (`--cache`, and the same directory as `PYTHONPYCACHEPREFIX` for the runs);
 `--take-over` deletes what is there and proceeds.
 
-The cache is keyed by leg, exact interpreter build, lockfile, that same
-digest and ISO week, and pull requests only restore it. `main` saves one per
-saving leg per week for each state of the rest of the key, not one per
-landing: eight in a week in which the lockfile, the interpreter builds and
-the pytest configuration stand still, eight more for each change of the
-lockfile or the configuration (a week with three dependency bumps saves 32),
-and one more per leg of a Python whose build changes.
+The cache is keyed by leg, exact interpreter build, those two digests (of
+pytest's code and of its configuration) and ISO week, and pull requests only
+restore it. The interpreter build is `src/otto/interpreter_identity.py`'s
+answer, which the import budget's records are kept by too. The lockfile is
+not in the key: a dependency bump that leaves pytest alone changes no
+bytecode the cache keeps. `main` saves one per saving leg per week for each
+state of the rest of the key, not one per landing: eight in a week in which
+pytest, its configuration and the interpreter builds stand still, eight more
+for each change of pytest or the configuration, and one more per leg of a
+Python whose build changes.
 
 A test run compiles more than the tracked sources into that directory: the
 standard library, the session's installed packages and the tests' scratch

@@ -44,7 +44,7 @@ def test_the_bytecode_prefix_survives_an_unresolvable_home(monkeypatch):
 
     resolved = Path(suite_caches.session_bytecode_prefix()[0])
 
-    assert resolved == Path(tempfile.gettempdir()) / "otto" / "pytest-pycache", (
+    assert resolved.parent == Path(tempfile.gettempdir()) / "otto" / "pytest-pycache", (
         f"an unresolvable home must not abort conftest import; got {resolved}"
     )
 

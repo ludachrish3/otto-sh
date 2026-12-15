@@ -408,32 +408,45 @@ def test_the_leg_jobs_share_one_setup_action():
     assert "uv python install ${{ inputs.python }}" in [s["run"] for s in run_steps]
 
 
-def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_on_main_only():
-    """A restored cache may come only from the same leg, interpreter build and lockfile.
+_NAMING = "Name the bytecode cache (leg, exact interpreter, pytest, week)"
+"""The setup action's step that computes the bytecode cache's key and directory."""
+
+
+def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_pytest_and_saved_on_main_only():
+    """A restored cache may come only from the same leg, interpreter build and pytest.
 
     The restore prefix is what admits an older cache, so everything that
-    decides whether bytecode is usable at all must be in it. The sources are
-    in no key, because source_mtimes decides per file; the week ends the full
-    key, so `main` saves one cache per saving leg per week for each state of
-    the rest of the key, and not one per landing. The pytest configuration is
-    in the prefix too, as the digest source_mtimes trusts a manifest under.
-    Pull requests restore and never save, so they cannot fill the cache quota.
+    decides whether bytecode is usable at all must be in it: the interpreter
+    build, and pytest's code and configuration (source_mtimes records both
+    in the manifest and distrusts a cache written under another). The
+    lockfile is in no key: a dependency bump that leaves pytest alone
+    changes no bytecode, and keyed on it every such bump made every leg cold.
+    The sources are in no key either, because source_mtimes decides per
+    file; the week ends the full key, so `main` saves one cache per saving
+    leg per week for each state of the rest of the key, and not one per
+    landing. Pull requests restore and never save, so they cannot fill the
+    cache quota.
     """
     steps = {step["name"]: step for step in ACTION["runs"]["steps"]}
-    naming = steps["Name the bytecode cache (leg, exact interpreter, lockfile, week)"]
+    naming = steps[_NAMING]
     prefix_line = next(line for line in naming["run"].splitlines() if 'prefix="' in line)
     for part in (
         *("runner.os", "runner.arch", "inputs.bytecode-scope"),
-        *("$interpreter", "$lock", "$config"),
+        *("$interpreter", "$rewriter", "$config"),
     ):
         assert part in prefix_line, part
-    # The tool that distrusts a manifest of another configuration names it.
-    assert "config=$(python3 scripts/source_mtimes.py config | cut -c1-16)" in naming["run"]
+    assert "uv.lock" not in naming["run"], "the lockfile decides no bytecode"
+    assert "$lock" not in prefix_line
+    # The tool that distrusts a manifest of another configuration or pytest
+    # names them, in the environment the tests run in, where it finds pytest.
+    assert "config=$(uv run python scripts/source_mtimes.py config | cut -c1-16)" in naming["run"]
+    assert (
+        "rewriter=$(uv run python scripts/source_mtimes.py rewriter | cut -c1-16)" in naming["run"]
+    )
     assert "$week" not in prefix_line
     assert '"key=$prefix$week"' in naming["run"]
     assert "week=$(date -u +%G-W%V)" in naming["run"]
     assert "ls-files" not in naming["run"], "a key per source tree is a cache per landing"
-    assert "sha256sum uv.lock" in naming["run"]
 
     reading = steps["Restore the bytecode cache"]
     assert reading["uses"].startswith("actions/cache/restore@")
@@ -479,9 +492,7 @@ def test_the_bytecode_key_names_the_interpreter_as_every_cache_and_record_does()
     build by value, and not a spelling of its own (``python -VV``) that
     another site would have to match.
     """
-    naming = {step["name"]: step for step in ACTION["runs"]["steps"]}[
-        "Name the bytecode cache (leg, exact interpreter, lockfile, week)"
-    ]
+    naming = {step["name"]: step for step in ACTION["runs"]["steps"]}[_NAMING]
     [line] = [line for line in naming["run"].splitlines() if line.startswith("interpreter=")]
     keyed = subprocess.run(
         ["bash", "-c", f'{line}\necho "$interpreter"'],
@@ -541,7 +552,9 @@ def test_the_bytecode_cache_is_pruned_under_its_manifest_and_then_saved_after_th
     its own, after the tests, behind a prune by the sync's own rule.
     """
     prune, save = SAVE_ACTION["runs"]["steps"]
-    assert prune["run"] == 'python3 scripts/source_mtimes.py prune --cache "${{ inputs.dir }}"'
+    assert prune["run"] == (
+        'uv run python scripts/source_mtimes.py prune --cache "${{ inputs.dir }}"'
+    )
     assert prune["shell"] == "bash"
     assert save["uses"].startswith("actions/cache/save@")
     assert save["with"] == {"path": "${{ inputs.dir }}", "key": "${{ inputs.key }}"}
@@ -585,20 +598,20 @@ def test_the_bytecode_cache_directory_is_asked_of_the_suite_and_named_once():
     and restore and save a directory the suite never uses.
     """
     steps = {step["name"]: step for step in ACTION["runs"]["steps"]}
-    naming = steps["Name the bytecode cache (leg, exact interpreter, lockfile, week)"]
+    naming = steps[_NAMING]
     asked = makefile_variable(_MAKEFILE, "SUITE_CACHES") + " path bytecode"
     assert asked == "uv run python -m tests._fixtures.suite_caches path bytecode"
     assert f"dir=$({asked})\n" in naming["run"]
     assert 'echo "dir=$dir" >> "$GITHUB_OUTPUT"' in naming["run"]
     for action in (ACTION, SAVE_ACTION):
-        restated = suite_caches.bytecode_prefix({}).name
+        restated = suite_caches.bytecode_root({}).name
         assert restated not in json.dumps(action), "the action restates the directory"
         assert "XDG_CACHE_HOME" not in json.dumps(action)
 
     taken = "${{ steps.bytecode.outputs.dir }}"
     assert steps["Restore the bytecode cache"]["with"]["path"] == taken
     sync = steps["Give unchanged sources the times the restored bytecode was written under"]
-    assert sync["run"] == f'python3 scripts/source_mtimes.py sync --cache "{taken}"'
+    assert sync["run"] == f'uv run python scripts/source_mtimes.py sync --cache "{taken}"'
     for action in (ACTION, SAVE_ACTION):
         assert source_mtimes.MANIFEST_NAME not in json.dumps(action), "the tool names its manifest"
 

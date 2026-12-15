@@ -12,8 +12,10 @@ from pathlib import Path
 
 import pytest
 
+from scripts import source_mtimes as sm
 from tests._fixtures import suite_caches as sc
 from tests._fixtures.paths import CHECKOUT_ROOT
+from tests._fixtures.pytest_copy import pytest_copy
 
 
 def test_every_cache_is_on_when_the_variable_is_absent():
@@ -42,8 +44,11 @@ def test_a_name_that_is_no_cache_is_an_error_not_a_cache_left_on():
 
 
 def test_the_kept_bytecode_prefix_serves_a_session_with_the_cache_on(tmp_path):
-    prefix, private = sc.session_bytecode_prefix({"XDG_CACHE_HOME": str(tmp_path)})
-    assert (prefix, private) == (str(tmp_path / "otto" / "pytest-pycache"), False)
+    environ = {"XDG_CACHE_HOME": str(tmp_path)}
+    prefix, private = sc.session_bytecode_prefix(environ)
+    assert (prefix, private) == (str(sc.bytecode_prefix(environ)), False)
+    assert Path(prefix).parent == sc.bytecode_root(environ) == tmp_path / "otto" / "pytest-pycache"
+    assert Path(prefix).name == f"pytest-{sm.rewriter_digest()[:16]}"
 
 
 def test_with_bytecode_off_the_session_gets_a_new_directory_of_its_own(tmp_path):
@@ -73,10 +78,13 @@ def test_clear_removes_exactly_the_named_caches_locations(tmp_path):
     pyc = sc.bytecode_prefix(environ) / "a" / "b.pyc"
     pyc.parent.mkdir(parents=True)
     pyc.write_bytes(b"x" * 10)
+    another_pytests = sc.bytecode_root(environ) / "pytest-0123456789abcdef" / "a" / "b.pyc"
+    another_pytests.parent.mkdir(parents=True)
+    another_pytests.write_bytes(b"x" * 10)
 
-    assert sc.clear(["bytecode"], environ) == [sc.bytecode_prefix(environ)]
+    assert sc.clear(["bytecode"], environ) == [sc.bytecode_root(environ)]
 
-    assert not sc.bytecode_prefix(environ).exists()
+    assert not sc.bytecode_root(environ).exists(), "every pytest's tree is the cache's"
     assert kept.read_text() == "not a test cache"
     assert sc.clear(["bytecode"], environ) == [], "clearing an absent cache removes nothing"
 
@@ -108,8 +116,8 @@ def test_clear_finishes_when_another_run_compiles_into_the_cache_meanwhile(tmp_p
     ``left`` names it.
     """
     environ = {"XDG_CACHE_HOME": str(tmp_path)}
-    prefix = sc.bytecode_prefix(environ)
-    old = prefix / "a" / "b.cpython-310.pyc"
+    prefix = sc.bytecode_root(environ)
+    old = sc.bytecode_prefix(environ) / "a" / "b.cpython-310.pyc"
     old.parent.mkdir(parents=True)
     old.write_bytes(b"x" * 10)
     late = _a_run_compiling_during_the_clear(monkeypatch, prefix)
@@ -127,7 +135,7 @@ def test_clear_finishes_when_another_run_compiles_into_the_cache_meanwhile(tmp_p
 def test_the_command_says_what_a_clear_left_and_fails(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
-    prefix = sc.bytecode_prefix({"XDG_CACHE_HOME": str(tmp_path)})
+    prefix = sc.bytecode_root({"XDG_CACHE_HOME": str(tmp_path)})
     (prefix / "a").mkdir(parents=True)
     (prefix / "a" / "b.cpython-310.pyc").write_bytes(b"x" * 10)
     _a_run_compiling_during_the_clear(monkeypatch, prefix)
@@ -154,7 +162,10 @@ def test_status_names_each_cache_its_state_and_its_size(tmp_path):
     lines = sc.status_lines(environ)
 
     assert lines[0] == "bytecode: off"
-    assert f"  {sc.bytecode_prefix(environ)}: 1 files, 2.0 MB" in lines
+    assert f"  {sc.bytecode_root(environ)}: 1 files, 2.0 MB" in lines
+    assert (
+        f"  runs under this interpreter's pytest keep it in {sc.bytecode_prefix(environ)}" in lines
+    )
     assert sc.status_lines({"XDG_CACHE_HOME": str(tmp_path)})[0] == "bytecode: on"
 
 
@@ -177,17 +188,21 @@ def test_status_says_where_an_inherited_prefix_sends_the_bytecode(tmp_path):
     own.mkdir(parents=True)
     environ["PYTHONPYCACHEPREFIX"] = str(own)
     assert not [line for line in sc.status_lines(environ) if "sends" in line]
-    assert sc.clear(["bytecode"], environ) == [own]
+    assert sc.clear(["bytecode"], environ) == [sc.bytecode_root(environ)]
     assert not [
         line for line in sc.status_lines({"XDG_CACHE_HOME": str(tmp_path)}) if "sends" in line
     ]
 
 
-def _command(tmp_path: Path, *words: str, off: str = "") -> "subprocess.CompletedProcess[str]":
+def _command(
+    tmp_path: Path, *words: str, off: str = "", pytest_at: "Path | None" = None
+) -> "subprocess.CompletedProcess[str]":
+    """Run the module's command; *pytest_at* puts a copy of pytest first on its path."""
+    path = {} if pytest_at is None else {"PYTHONPATH": str(pytest_at)}
     return subprocess.run(
         [sys.executable, "-m", "tests._fixtures.suite_caches", *words],
         cwd=CHECKOUT_ROOT,
-        env={"XDG_CACHE_HOME": str(tmp_path), sc.OFF_VARIABLE: off, "PATH": ""},
+        env={"XDG_CACHE_HOME": str(tmp_path), sc.OFF_VARIABLE: off, "PATH": "", **path},
         capture_output=True,
         text=True,
         check=False,
@@ -196,8 +211,8 @@ def _command(tmp_path: Path, *words: str, off: str = "") -> "subprocess.Complete
 
 def test_the_command_clears_by_name_and_fails_on_an_unknown_one(tmp_path):
     """The make targets' command, end to end, against a private cache directory."""
-    prefix = sc.bytecode_prefix({"XDG_CACHE_HOME": str(tmp_path)})
-    prefix.mkdir(parents=True)
+    prefix = sc.bytecode_root({"XDG_CACHE_HOME": str(tmp_path)})
+    sc.bytecode_prefix({"XDG_CACHE_HOME": str(tmp_path)}).mkdir(parents=True)
 
     cleared = _command(tmp_path, "clear", "bytecode")
     assert (cleared.returncode, cleared.stdout) == (0, f"removed {prefix}\n"), cleared.stderr
@@ -231,6 +246,32 @@ def test_the_path_of_the_bytecode_cache_is_the_directory_a_session_compiles_into
     prefix, private = sc.session_bytecode_prefix(environ)
     assert not private
     assert sc.kept_at("bytecode", environ) == Path(prefix)
+
+
+def test_each_pytest_keeps_the_suites_bytecode_in_a_tree_of_its_own(tmp_path):
+    """A pytest whose rewriter changed under the same version is never served the other's.
+
+    The kept directory is shared by every checkout and every run on the
+    machine, and pytest validates a rewritten module by the test's time and
+    size alone: a pytest patched in place, or another build of its version,
+    would run the modules the one before it rewrote. The same code installed
+    elsewhere is the same pytest, and keeps one tree; both trees are the
+    cache's, so clearing it removes them together.
+    """
+    environ = {"XDG_CACHE_HOME": str(tmp_path / "home")}
+    same = _command(tmp_path / "home", "path", "bytecode", pytest_at=pytest_copy(tmp_path / "copy"))
+    changed = _command(
+        tmp_path / "home",
+        "path",
+        "bytecode",
+        pytest_at=pytest_copy(tmp_path / "changed", rewriter_changed=True),
+    )
+    assert same.returncode == changed.returncode == 0, same.stderr + changed.stderr
+
+    assert Path(same.stdout.strip()) == sc.kept_at("bytecode", environ)
+    assert changed.stdout != same.stdout
+    assert sc.CACHES["bytecode"].locations(environ) == [Path(changed.stdout.strip()).parent]
+    assert Path(same.stdout.strip()).parent == Path(changed.stdout.strip()).parent
 
 
 def test_a_cache_kept_in_memory_has_no_path(tmp_path):

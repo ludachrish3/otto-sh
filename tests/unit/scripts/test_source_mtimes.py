@@ -23,12 +23,17 @@ import pytest
 
 from scripts import source_mtimes as sm
 from tests._fixtures.gitrepo import git_env
+from tests._fixtures.paths import CHECKOUT_ROOT
+from tests._fixtures.pytest_copy import pytest_copy
 
 _T0 = 1_700_000_000 * 10**9
 """A fixed clock reading for the first sync."""
 
 _FIRST = sm.EPOCH_NS + sm.SYNC_GAP_NS
 """Where a first sync's times start: the counter's start and the gap every sync skips."""
+
+_SCRIPT = CHECKOUT_ROOT / "scripts" / "source_mtimes.py"
+"""The command, for the tests that run it in an interpreter of their choosing."""
 
 
 @pytest.fixture
@@ -120,6 +125,7 @@ def test_no_recorded_time_is_one_the_clock_writes(repo, tmp_path):
 _SOUND = {
     "version": sm.VERSION,
     sm.CONFIG: hashlib.sha256().hexdigest(),  # the fixture repository tracks no configuration
+    sm.REWRITER: sm.rewriter_digest(),  # the pytest running these tests
     sm.HIGH_WATER: sm.EPOCH_NS,
     "files": {},
 }
@@ -154,10 +160,12 @@ def test_a_sound_manifest_is_trusted(repo, tmp_path):
         json.dumps({**_SOUND, sm.HIGH_WATER: _T0 - 3600 * 10**9}),
         json.dumps({**_SOUND, sm.CONFIG: "another configuration's digest"}),
         json.dumps({key: value for key, value in _SOUND.items() if key != sm.CONFIG}),
+        json.dumps({**_SOUND, sm.REWRITER: "another pytest's digest"}),
+        json.dumps({key: value for key, value in _SOUND.items() if key != sm.REWRITER}),
     ],
     ids=[
         *["missing", "empty", "not-json", "a-list", "version", "keys", "below-epoch"],
-        *["near-clock", "other-config", "no-config"],
+        *["near-clock", "other-config", "no-config", "other-pytest", "no-pytest"],
     ],
 )
 def test_a_manifest_that_cannot_be_trusted_takes_its_bytecode_with_it(repo, tmp_path, content):
@@ -314,6 +322,31 @@ def test_a_prune_under_a_manifest_that_cannot_be_trusted_leaves_no_bytecode(repo
 
     assert _bytecode(cache) == []
     assert (cache / sm.MANIFEST_NAME).read_text() == "not json"
+
+
+def test_a_prune_after_pytest_changed_keeps_no_module_the_old_pytest_rewrote(repo, tmp_path):
+    """A rewritten module's name holds the pytest version, its source is still a tracked one.
+
+    Kept by the rule for tracked sources, the old pytest's modules would be
+    saved with every cache for as long as their tests exist, and never read
+    again. The manifest names the pytest that wrote its bytecode, so after
+    pytest changes nothing of the old one's is kept, a plain module's
+    bytecode included: the next sync compiles under the new pytest.
+    """
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache, now_ns=_T0)
+    old = _mirror(cache, repo / "b.py", "cpython-310-pytest-9.0.0")
+    plain = _mirror(cache, repo / "pkg" / "a.py")
+    for pyc in (old, plain):
+        pyc.parent.mkdir(parents=True, exist_ok=True)
+        pyc.write_bytes(_COMPILED)
+    manifest = json.loads((cache / sm.MANIFEST_NAME).read_text())
+    assert manifest[sm.REWRITER] == sm.rewriter_digest(), "the sync names the pytest it ran under"
+    (cache / sm.MANIFEST_NAME).write_text(json.dumps({**manifest, sm.REWRITER: "pytest 9.0.0"}))
+
+    assert sm.prune(repo, cache, now_ns=_T0) == 2
+
+    assert _bytecode(cache) == []
 
 
 def test_the_command_prunes_the_named_cache(repo, tmp_path, capsys):
@@ -648,6 +681,58 @@ def test_pytest_never_runs_bytecode_rewritten_under_another_configuration(repo, 
     assert counts == (0, 4), "the manifest of another configuration is not trusted at all"
 
 
+def test_pytest_never_runs_bytecode_another_build_of_it_rewrote(repo, tmp_path):
+    """Warm must be cold: what pytest's rewriter emits depends on its code, which no name records.
+
+    A pytest whose rewriter changed under the same version (patched in place,
+    built from another commit) names its rewritten modules as the one before
+    it did and validates them by the test's time and size alone. Here the
+    changed rewriter adds a failing test to every module it rewrites: on a
+    cold cache the run is red, and on bytecode the installed pytest wrote
+    the added test never ran. The sync runs as CI runs it, a command in the
+    interpreter the tests run in, which here imports the changed copy.
+    """
+    cache = tmp_path / "cache"
+    test = repo / "test_case.py"
+    test.write_text("def test_it():\n    assert 1 == 1\n")
+    subprocess.run(["git", "add", "test_case.py"], cwd=repo, env=git_env(tmp_path), check=True)
+    changed = pytest_copy(tmp_path / "changed", rewriter_changed=True)
+
+    def run(argv: "list[str]", prefix: Path, pytest_at: "Path | None") -> int:
+        env = {**git_env(tmp_path), "PYTHONPYCACHEPREFIX": str(prefix)}
+        if pytest_at is not None:
+            env["PYTHONPATH"] = str(pytest_at)
+        return subprocess.run(
+            [sys.executable, *argv], cwd=repo, env=env, capture_output=True, check=False
+        ).returncode
+
+    def sync(pytest_at: "Path | None" = None) -> int:
+        # Its own bytecode elsewhere, as in CI: compiled into the cache, the
+        # stdlib it imports would be bytecode there with no manifest yet.
+        argv = [str(_SCRIPT), "sync", "--cache", str(cache), "--root", str(repo)]
+        return run(argv, tmp_path / "tool", pytest_at)
+
+    def outcome(pytest_at: "Path | None" = None, prefix: Path = cache) -> int:
+        return run(
+            [
+                *["-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly"],
+                *["-o", "addopts=", "--rootdir", str(repo), str(test)],
+            ],
+            prefix,
+            pytest_at,
+        )
+
+    assert sync() == 0
+    assert outcome() == 0
+    assert list(cache.rglob("test_case.*-pytest-*.pyc")), "pytest kept no rewritten module"
+    assert outcome(changed, tmp_path / "cold") == 1, "control: cold, the changed rewriter is red"
+    assert outcome(changed) == 0, "control: unsynced, the installed pytest's bytecode runs"
+
+    assert sync(changed) == 0
+
+    assert outcome(changed) == 1
+
+
 def test_the_rewrite_configuration_is_every_tracked_pytest_configuration_file(repo, tmp_path):
     """One digest over whatever pytest could read its options from, wherever it lies."""
     env = git_env(tmp_path)
@@ -699,6 +784,63 @@ def test_a_pyproject_counts_by_its_pytest_table_where_the_interpreter_can_read_i
 def test_the_command_prints_the_rewrite_configuration(repo, capsys):
     assert sm.main(["config", "--root", str(repo)]) == 0
     assert capsys.readouterr().out.strip() == sm.rewrite_config(repo)
+
+
+def test_the_rewriter_is_the_code_of_the_pytest_the_interpreter_imports(tmp_path):
+    """By content: the same code elsewhere is the same pytest, a changed rewriter another one.
+
+    The command runs where ``PYTHONPATH`` puts a copy first, so it names the
+    copy: the pytest that interpreter would run, which is the one whose
+    bytecode the cache would hold. Its version and metadata are the
+    installed ones in all three cases.
+    """
+
+    def named(pytest_at: Path) -> str:
+        ran = subprocess.run(
+            [sys.executable, str(_SCRIPT), "rewriter"],
+            env={"PYTHONPATH": str(pytest_at), "PATH": ""},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return ran.stdout.strip()
+
+    installed = sm.rewriter_digest()
+    assert named(pytest_copy(tmp_path / "copy")) == installed
+    assert named(pytest_copy(tmp_path / "changed", rewriter_changed=True)) != installed
+    assert len(installed) == len(hashlib.sha256().hexdigest())
+
+
+@pytest.mark.parametrize("command", ["sync", "prune", "rewriter"])
+def test_the_command_refuses_an_interpreter_that_imports_no_pytest(repo, tmp_path, command):
+    """It cannot name the pytest the cache is trusted under, so it touches nothing.
+
+    ``python3`` on a runner is such an interpreter; ``uv run`` gives it the
+    tests' environment.
+    """
+    cache = tmp_path / "cache"
+    sm.sync(repo, cache, now_ns=_T0)
+    kept = _mirror(cache, repo / "b.py")
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(_COMPILED)
+    manifest = (cache / sm.MANIFEST_NAME).read_bytes()
+    times = _times(repo)
+
+    ran = subprocess.run(
+        # -S: no site directory, so no pytest to find.
+        [sys.executable, "-S", str(_SCRIPT), command, "--cache", str(cache), "--root", str(repo)],
+        env=git_env(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert (ran.returncode, ran.stdout) == (2, "")
+    assert "imports no pytest package" in ran.stderr
+    assert "uv run" in ran.stderr
+    assert kept.exists()
+    assert (cache / sm.MANIFEST_NAME).read_bytes() == manifest
+    assert _times(repo) == times
 
 
 def test_the_command_syncs_the_named_cache(repo, tmp_path, capsys):

@@ -30,8 +30,8 @@ script.
 A cache is added by adding its entry here and asking :func:`enabled` at the
 site that serves from it, never by a switch of its own.
 
-Imports only the standard library and :mod:`tests._ambient_env` (itself
-standard library only): ``tests/conftest.py`` imports this module
+Imports only the standard library, :mod:`tests._ambient_env` and
+:mod:`scripts.source_mtimes` (both standard library only): ``tests/conftest.py`` imports this module
 above its colour block, before anything from otto, typer, click or rich may be
 imported (the same constraint as :mod:`tests._fixtures.paths`).
 """
@@ -45,6 +45,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts.source_mtimes import RewriterNotFoundError, rewriter_digest
 from tests._ambient_env import ambient
 
 OFF_VARIABLE = "OTTO_TEST_CACHE_OFF"
@@ -70,6 +71,9 @@ class SuiteCache:
     locations: "Callable[[Mapping[str, str]], list[Path]]"
     """Every path that holds the cache's state under an environment: clearing removes these."""
 
+    kept: "Callable[[Mapping[str, str]], Path | None]" = lambda environ: None
+    """The directory within :attr:`locations` that a run keeps the cache in; ``None``: memory."""
+
     redirect: "Callable[[Mapping[str, str]], str | None]" = lambda environ: None
     """Where an environment sends the cache's state in place of :attr:`locations`, if it does.
 
@@ -88,9 +92,23 @@ def user_cache_base(environ: "Mapping[str, str]") -> Path:
         return Path(tempfile.gettempdir())
 
 
-def bytecode_prefix(environ: "Mapping[str, str]") -> Path:
-    """Where the suite's bytecode is kept between runs."""
+def bytecode_root(environ: "Mapping[str, str]") -> Path:
+    """The directory that keeps the suite's bytecode between runs: a tree per pytest in it."""
     return user_cache_base(environ) / "otto" / "pytest-pycache"
+
+
+def bytecode_prefix(environ: "Mapping[str, str]") -> Path:
+    """Where the suite's bytecode is kept between runs under the pytest this interpreter imports.
+
+    A tree of its own under :func:`bytecode_root`, named by the digest of that
+    pytest's code (:func:`scripts.source_mtimes.rewriter_digest`), the one CI's
+    manifest is trusted under too. The root is shared by every checkout and run
+    on the machine, and pytest validates a module it rewrote by the test's time
+    and size alone: a pytest whose rewriter changed under the same version
+    would otherwise run the modules the one before it rewrote. The same code
+    installed in two venvs is one pytest, and shares a tree.
+    """
+    return bytecode_root(environ) / f"pytest-{rewriter_digest()[:16]}"
 
 
 def _bytecode_redirect(environ: "Mapping[str, str]") -> "str | None":
@@ -108,7 +126,8 @@ BYTECODE = SuiteCache(
         "kept between runs (collection is about four times faster warm)"
     ),
     when_off="compiles into a private directory that is removed when the run ends",
-    locations=lambda environ: [bytecode_prefix(environ)],
+    locations=lambda environ: [bytecode_root(environ)],
+    kept=bytecode_prefix,
     redirect=_bytecode_redirect,
 )
 
@@ -178,7 +197,7 @@ def kept_at(name: str, environ: "Mapping[str, str] | None" = None) -> "Path | No
     redirected = cache.redirect(environ)
     if redirected:
         return Path(redirected)
-    return next(iter(cache.locations(environ)), None)
+    return cache.kept(environ)
 
 
 def session_bytecode_prefix(
@@ -236,11 +255,14 @@ def status_lines(environ: "Mapping[str, str] | None" = None) -> "list[str]":
         if not paths:
             lines.append("  kept in memory only: nothing on disk to clear")
         redirected = cache.redirect(environ)
+        kept = cache.kept(environ)
         if redirected:
             lines.append(
                 f"  this environment sends it to {redirected}: "
                 "runs use that directory, and clearing leaves it alone"
             )
+        elif kept is not None and kept not in paths:
+            lines.append(f"  runs under this interpreter's pytest keep it in {kept}")
     return lines
 
 
@@ -303,7 +325,7 @@ def main(argv: "Sequence[str] | None" = None) -> int:
             return 0
         removed = clear(args.names)
         remaining = left(args.names)
-    except UnknownCacheError as error:
+    except (UnknownCacheError, RewriterNotFoundError) as error:
         print(error, file=sys.stderr)  # noqa: T201 — a command's output
         return 2
     for path in removed:

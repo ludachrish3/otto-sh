@@ -38,8 +38,8 @@ runs:
     # THE BYTECODE CACHE. A leg that collects a test tree spends most of a cold
     # collection compiling it and rewriting its assertions, in every xdist
     # worker (docs/contributing.md, "Where the test suite's time goes"). The
-    # suite's `bytecode` cache directory is restored here, per leg and per
-    # exact interpreter and lockfile, and scripts/source_mtimes.py then
+    # suite's `bytecode` cache directory is restored here, per leg, exact
+    # interpreter and pytest, and scripts/source_mtimes.py then
     # gives each UNCHANGED source the time that bytecode was written under, so
     # Python's and pytest's own freshness checks find it current. A changed or
     # new source gets a time no cached bytecode can carry and is compiled
@@ -57,37 +57,40 @@ runs:
     # into it, which the next sync deletes.
     # One key and one directory, computed once: the leg, the exact interpreter
     # build (src/otto/interpreter_identity.py, run by the leg's interpreter:
-    # the one answer to which interpreter this is), the lockfile (which pins
-    # pytest) and the pytest configuration
-    # decide which cache may be restored at all. The configuration is in the
-    # prefix for economy only: source_mtimes.py records it in the manifest
-    # and distrusts a cache written under another one, whatever its key; in
-    # the key as well, a change of configuration starts a cache of its own
-    # and does not leave the week's cache deleted on every restore. The ISO
-    # week ends the key, so `main` saves one cache per saving leg per week
+    # the one answer to which interpreter this is), and the digests of
+    # pytest's own code and of its configuration decide which cache may be
+    # restored at all. The two digests are in the prefix for economy only:
+    # source_mtimes.py records both in the manifest and distrusts a cache
+    # written under another of either, whatever its key; in the key as well,
+    # such a change starts a cache of its own and does not leave the week's
+    # cache deleted on every restore. The lockfile is in no key: a dependency
+    # bump that leaves pytest alone changes no bytecode this cache keeps. The
+    # ISO week ends the key, so `main` saves one cache per saving leg per week
     # for each state of the rest of the key, and not one per landing: eight
-    # in a week in which the lockfile, the interpreter builds and the pytest
-    # configuration stand still, eight more for each change of the lockfile
-    # or the configuration, and one more per leg of a Python whose build
-    # changes (the repository's cache quota is shared with every other cache).
+    # in a week in which the interpreter builds, pytest and its configuration
+    # stand still, eight more for each change of pytest or the configuration,
+    # and one more per leg of a Python whose build changes (the repository's
+    # cache quota is shared with every other cache).
     # Within the week the sources `main` has changed since are compiled
     # afresh in each run, which the sync below decides file by file. The
     # directory is asked of tests/_fixtures/suite_caches.py, which decides
-    # where a session compiles: the suite's own, or the job's
-    # PYTHONPYCACHEPREFIX when it sets one. Under `uv run`, as the make
-    # targets ask it: the `tests` package imports pytest, and the run step's
-    # own `uv run` would build this environment a moment later anyway.
-    - name: Name the bytecode cache (leg, exact interpreter, lockfile, week)
+    # where a session compiles: the suite's own (a tree per pytest, named by
+    # the same digest of its code), or the job's PYTHONPYCACHEPREFIX when it
+    # sets one. Under `uv run`, as the make targets ask it, and so is
+    # source_mtimes.py: the `tests` package imports pytest, the digest is of
+    # the pytest the environment imports, and the run step's own `uv run`
+    # would build this environment a moment later anyway.
+    - name: Name the bytecode cache (leg, exact interpreter, pytest, week)
       if: inputs.bytecode-scope != ''
       id: bytecode
       shell: bash
       run: |
         python=$(uv python find "${{ inputs.python }}")
         interpreter=$("$python" -I src/otto/interpreter_identity.py | sha256sum | cut -c1-16)
-        lock=$(sha256sum uv.lock | cut -c1-16)
-        config=$(python3 scripts/source_mtimes.py config | cut -c1-16)
+        rewriter=$(uv run python scripts/source_mtimes.py rewriter | cut -c1-16)
+        config=$(uv run python scripts/source_mtimes.py config | cut -c1-16)
         week=$(date -u +%G-W%V)
-        prefix="pycache-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.bytecode-scope }}-$interpreter-$lock-$config-"
+        prefix="pycache-v4-${{ runner.os }}-${{ runner.arch }}-${{ inputs.bytecode-scope }}-$interpreter-$rewriter-$config-"
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
         echo "key=$prefix$week" >> "$GITHUB_OUTPUT"
         dir=$(uv run python -m tests._fixtures.suite_caches path bytecode)
@@ -105,7 +108,7 @@ runs:
     - name: Give unchanged sources the times the restored bytecode was written under
       if: inputs.bytecode-scope != ''
       shell: bash
-      run: python3 scripts/source_mtimes.py sync --cache "${{ steps.bytecode.outputs.dir }}"
+      run: uv run python scripts/source_mtimes.py sync --cache "${{ steps.bytecode.outputs.dir }}"
 
     # THE ARTIFACT CACHE IS DELIBERATE HERE AND FORBIDDEN IN `busybox`, and the
     # asymmetry is the point: the two jobs ask different questions of the same

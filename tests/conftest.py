@@ -161,7 +161,10 @@ from tests._fixtures import suite_caches
 # The prefix lives OUTSIDE the checkout (beside ~/.cache/otto/busybox), which
 # is what keeps it out of .gitignore, `make clean` and the uv_build sdist/wheel
 # — a cache directory inside src/otto would ship. Paths are mirrored under the
-# prefix by absolute source path, so worktrees never collide.
+# prefix by absolute source path, so worktrees never collide, and the prefix is
+# one tree per pytest, named by a digest of its code
+# (suite_caches.bytecode_prefix), so a pytest changed under the same version
+# never runs the test modules another one rewrote.
 #
 # Pinned by pytest_sessionfinish below.
 # ---------------------------------------------------------------------------
