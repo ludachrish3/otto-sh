@@ -16,6 +16,7 @@ out ``MetricPoint`` objects, built when asked.
 
 from collections import deque
 from collections.abc import Iterator
+from copy import deepcopy
 from datetime import datetime
 from typing import Any
 
@@ -134,7 +135,10 @@ class MetricStore:
         """
         construct = MetricPoint.model_construct
         return {
-            key: [construct(ts=ts, value=value, meta=meta) for ts, value, meta in ring.rows()]
+            key: [
+                construct(ts=ts, value=value, meta=deepcopy(meta) if meta is not None else None)
+                for ts, value, meta in ring.rows()
+            ]
             for key, ring in self.series.items()
         }
 

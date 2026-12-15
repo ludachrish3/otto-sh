@@ -208,3 +208,14 @@ def test_a_stored_sample_costs_a_few_slots_not_an_object() -> None:
     # shared across the series, and a tenth of a small dict: ~80 B. A
     # MetricPoint per sample was ~600 B before any meta.
     assert per_sample < 120, f"{per_sample:.0f} B per stored sample"
+
+
+def test_snapshot_metadata_is_independent_for_each_sample() -> None:
+    store = MetricStore()
+    for value in (1.0, 2.0):
+        store.append_point("h/x", TS, value, {"counts": [1]}, label="x", chart="X")
+    first, second = store.snapshot_series()["h/x"]
+    assert first.meta is not None
+    first.meta["counts"].append(2)
+    assert second.meta == {"counts": [1]}
+    assert store.snapshot_series()["h/x"][0].meta == {"counts": [1]}
