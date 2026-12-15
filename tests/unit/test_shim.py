@@ -481,9 +481,10 @@ def test_home_root_imports_only_os_sys_and_typing():
 
     `os`, `sys` (always loaded) and `typing` at module level, `pathlib` only
     under `TYPE_CHECKING` (for annotations) and inside the functions that return
-    a `Path`, and `hashlib` only inside `install_dirname` (the resolver has
-    already loaded it). `home_dir` and `install_identity`, which the shim calls,
-    work in `os.path` and `sys` and so pay for nothing more.
+    a `Path`, and `hashlib` only inside `install_dirname` and `files_digest`
+    (the resolver has already loaded it). `home_dir`, `install_identity` and
+    `code_is_current`, which the shim calls, work in `os` and `sys` and so pay
+    for nothing more.
     """
     module_level, deferred = _shim_imports("home_root.py")
     runtime, typing_only = _module_level_imports_outside_type_checking("home_root.py")

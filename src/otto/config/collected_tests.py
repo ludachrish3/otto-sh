@@ -85,7 +85,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeGuard
 
-from ..home_root import install_identity
+from ..home_root import install_identity, touch
 from . import corpus_snapshot
 from .completion_cache import (
     CACHE_TTL_SECONDS,
@@ -447,18 +447,7 @@ def mark_tables_checked(cache_dir: Path) -> bool:
     """
     from .cache_maintenance import marker_path
 
-    marker = marker_path(cache_dir, "tests")
-    # Not Path.touch: it swallows a refused utime and reports success.
-    try:
-        os.utime(marker, None)
-    except FileNotFoundError:
-        try:
-            marker.open("a").close()
-        except OSError:
-            return False
-    except OSError:
-        return False
-    return True
+    return touch(str(marker_path(cache_dir, "tests")))
 
 
 def tables_check_due(cache_dir: Path) -> bool:

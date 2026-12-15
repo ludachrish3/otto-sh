@@ -54,9 +54,7 @@ silently and permanently partial, because the broken file's stats are stable
 until edited and the digest would never move.
 """
 
-import functools
 import hashlib
-import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -91,24 +89,19 @@ def _names_static_key_paths(projects: list[Project]) -> list[Path]:
     that fails to load drops its project, and with it every name the project
     registers: the payload depends on each list's load outcome.
 
-    With no project (the project-free workspace,
-    :func:`~otto.config.completion_cache.keeps_entries`) the registered names
-    are otto's own built-in commands and nothing else, so otto's source files
-    (:func:`otto_source_paths`) key the section: one of them replaced, removed
-    or edited in place (an upgrade into the same directory, an edit to a
-    built-in command) moves the digest and the shim's stat pass alike.
-    Another install of otto never reads this entry: each keeps its own
-    (:func:`~otto.home_root.install_identity`). A project's entry
-    is not keyed on otto's files: there an upgrade into the same directory is
-    dropped only by ``SCHEMA_VERSION`` or the entry's TTL.
+    Nor does any file of otto or Typer, which build the command tree every
+    entry holds: the cache file records that code by content for all its
+    entries at once (:func:`otto.home_root.code_to_store`), and every reader
+    checks it (:func:`otto.home_root.code_is_current`). With no project (the
+    project-free workspace, :func:`~otto.config.completion_cache.keeps_entries`)
+    the registered names are otto's own built-in commands and nothing else,
+    so this key set is empty and the code is all that can stale the entry.
     """
     paths: list[Path] = []
     for project in projects:
         paths.append(project.root / ".otto" / "settings.toml")
         paths.extend(_cc.resolved_init_paths(project))
         paths.extend(declared_static_paths(project))
-    if not projects:
-        paths.extend(otto_source_paths())
     return paths
 
 
@@ -184,50 +177,6 @@ def declared_dependency_paths(projects: list[Project]) -> list[Path]:
             roots = list_import_roots(project.root, import_paths=project.declared_import_paths)
             paths.extend(rendering_dependencies(entries=entries, roots=roots))
     return paths
-
-
-def otto_source_paths() -> list[Path]:
-    """Every module file of the installed ``otto`` package, sorted (:func:`module_files`).
-
-    The key set of otto's own code: the built-in command tree is built from
-    these files and from nothing a project supplies. Upgrading otto in place
-    replaces or removes them; editing one moves its stat. A file added with
-    no other one changing cannot change the tree: nothing in otto finds a
-    command by listing a directory, so a new module registers nothing until
-    an existing one, which is keyed, imports it. An install elsewhere
-    (another venv, another directory) is not seen here, and need not be: it
-    keeps its own entry
-    (:func:`~otto.home_root.install_dirname`). Empty when otto
-    runs from no module file on disk (a zip archive): then no project-free
-    entry is kept at all (:func:`~otto.config.completion_cache.keeps_entries`).
-    The package is walked once per process (:func:`_listed_otto_sources`).
-    """
-    return list(_listed_otto_sources())
-
-
-@functools.lru_cache(maxsize=1)
-def _listed_otto_sources() -> "tuple[Path, ...]":
-    return tuple(module_files(Path(__file__).resolve().parent.parent))
-
-
-def module_files(package: Path) -> list[Path]:
-    """Every file under *package* Python can import a module from, sorted.
-
-    A source (``.py``), a sourceless bytecode file (``.pyc`` beside the
-    modules, as ``compileall -b`` leaves them when the sources are stripped)
-    and an extension module: every suffix
-    :func:`importlib.machinery.all_suffixes` names. The bytecode cache under
-    ``__pycache__`` is not walked: it is derived from the sources beside it,
-    which are keyed.
-    """
-    from importlib.machinery import all_suffixes
-
-    suffixes = tuple(all_suffixes())
-    found: list[Path] = []
-    for directory, subdirs, files in os.walk(package):
-        subdirs[:] = [name for name in subdirs if name != "__pycache__"]
-        found.extend(Path(directory) / name for name in files if name.endswith(suffixes))
-    return sorted(found)
 
 
 def lab_key_paths(projects: list[Project]) -> list[Path]:

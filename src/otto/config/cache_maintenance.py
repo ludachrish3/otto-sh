@@ -80,16 +80,17 @@ CACHE_FILE_NAMES = [
     "remote_completion_cache.json",
     "completion_cache.names.ok",
     "completion_cache.tests.ok",
+    "completion_cache.code.ok",
 ]
-"""The four prune-target filenames, one per workspace directory.
+"""The five prune-target filenames, one per workspace directory.
 
 Written as literals (not `[CACHE_FILENAME, REMOTE_CACHE_FILENAME,
-*MARKER_FILENAMES.values()]`) so this list reads standalone. The two marker
+*MARKER_FILENAMES.values()]`) so this list reads standalone. The three marker
 files are derived state the shim recreates on its next validating pass, never
 handmade -- so `clear` and `prune` remove them right along with the cache
 files they vouch for. Deliberately NOT pinned by a module-level `assert`:
 that would be elided entirely under `python -O`, silently disarming the one
-check that would catch this list drifting from its four source constants.
+check that would catch this list drifting from its five source constants.
 `test_cache_file_names_matches_the_source_constants` in this module's test
 suite is the pin instead -- it runs every time, `-O` or not.
 """
@@ -130,18 +131,25 @@ DECLARED_LISTS_MAX_AGE_SECONDS = 86_400
 Pinned equal to :data:`otto.config.declared_cache.MAX_AGE_SECONDS` by
 `test_declared_dirname_matches_the_home_constant`."""
 
-MARKER_FILENAMES = {"names": "completion_cache.names.ok", "tests": "completion_cache.tests.ok"}
-"""The two markers beside the cache, each an mtime and nothing else.
+MARKER_FILENAMES = {
+    "names": "completion_cache.names.ok",
+    "tests": "completion_cache.tests.ok",
+    "code": "completion_cache.code.ok",
+}
+"""The three markers beside the cache, each an mtime and nothing else.
 
 ``names``: a fresh one lets the shim skip its stat pass of the ``names`` key
 set. ``tests``: when the test tables were last checked; a test-name TAB starts
 the collect child once it is older than the shim's check window
-(``otto._shim_complete.CHECK_WINDOW_SECONDS``). Pinned equal to
+(``otto._shim_complete.CHECK_WINDOW_SECONDS``). ``code``: when the code the
+entries were built from was last found current; once it is older than
+:data:`otto.home_root.CODE_CHECK_SECONDS` a reader digests that code again
+(:func:`otto.home_root.code_is_current`). Pinned equal to
 `otto._shim_complete.MARKER_FILENAMES` by tests/unit/shim."""
 
 
 def marker_path(cache_dir: Path, which: str) -> Path:
-    """Return the *which* marker (``names`` or ``tests``) in the cache's *cache_dir*.
+    """Return the *which* marker (``names``, ``tests`` or ``code``) in the cache's *cache_dir*.
 
     otto.config's one join of a marker's path. The shim has its own
     (``otto._shim_complete.marker_path``), since ``otto.config`` may not import

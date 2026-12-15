@@ -13,7 +13,10 @@ Below each workspace's directory, every install of otto keeps its own entry
 directory, named by :func:`install_dirname` from :func:`install_identity`: the one
 derivation the completion cache's writers (``otto.config.completion_cache``)
 and the completion shim (``otto._shim_complete``) both call, so the shim
-always looks in the directory the writer used.
+always looks in the directory the writer used. What an entry there was built
+from is its code (:func:`code_to_store`: the module files of otto and Typer it
+ran, by content), which the shim and the full path check through one
+function, :func:`code_is_current`.
 
 A foundation leaf on purpose. The host layer (``Host.log_dest``) needs the
 default xdir and sits below the configuration layer, so the owner lives down
@@ -22,7 +25,8 @@ here rather than being derived twice. It imports only :mod:`os`, :mod:`sys`
 calls :func:`home_dir` and :func:`install_identity` on every TAB and must not pay
 for :mod:`pathlib` (``.ruff.toml`` exempts this file from ``PTH``); the functions
 that return a :class:`~pathlib.Path` import it when they run, and
-:func:`install_dirname` imports :mod:`hashlib` when it runs.
+:func:`install_dirname` and :func:`files_digest` import :mod:`hashlib` when
+they run.
 """
 
 import os
@@ -109,10 +113,9 @@ def install_identity() -> dict[str, str]:
     fields from it.
 
     It does not see an upgrade made in place (the same directory, venv and
-    Python): there the project-free entry's key set, otto's own module files
-    (``otto.config.cache_sections.otto_source_paths``), stales it, and a
-    project's entry is dropped only by
-    ``otto.config.completion_cache.SCHEMA_VERSION`` or its TTL.
+    Python), nor one of Typer: what tells those apart is the code itself,
+    which every entry records beside the identity (:func:`code_to_store`,
+    checked by :func:`code_is_current`).
     """
     major, minor, micro = sys.version_info[:3]
     return {
@@ -135,3 +138,177 @@ def install_dirname(identity: "dict[str, str] | None" = None) -> str:
     ident = install_identity() if identity is None else identity
     fields = "\n".join(ident[key] for key in ("package", "prefix", "python"))
     return f"install-{hashlib.sha256(fields.encode()).hexdigest()[:8]}"
+
+
+CODE_PACKAGES = ("otto", "typer")
+"""The packages whose code a completion entry records: what builds its command tree.
+
+The cached command tree, every command, flag, default and completion row, is
+built by otto's own modules and by Typer from them. Typer vendors click
+(``typer._click``), so its modules are the click the tree is built with; otto
+never imports the ``click`` distribution
+(``tests/unit/shim/test_code_identity.py`` pins that), so a change to it
+cannot change an entry."""
+
+CODE_CHECK_SECONDS = 10 * 60
+"""How long the ``code`` marker vouches for an entry's code (:func:`code_is_current`).
+
+Between checks a reader reads no file of the code at all, so a TAB pays one
+``stat`` of the marker; a check reads every file the entry's code record
+lists. A change made in place is seen at most this long after the last check."""
+
+
+def touch(path: str) -> bool:
+    """Set *path*'s mtime to now, creating it empty if need be; ``False`` when it cannot be written.
+
+    The one way a marker beside the cache is stamped: the shim's, the test
+    tables' and the code check's. Not ``Path.touch``, which swallows a
+    refused ``utime`` and reports success; not :mod:`contextlib`, which a TAB
+    would pay to import.
+    """
+    try:
+        os.utime(path, None)
+    except FileNotFoundError:
+        try:
+            with open(path, "a", encoding="utf-8"):
+                pass
+        except OSError:
+            return False
+    except OSError:
+        return False
+    return True
+
+
+def loaded_code_files() -> list[str]:
+    """Every file this process imported a module of :data:`CODE_PACKAGES` from, sorted.
+
+    Read from :data:`sys.modules`, so it is the code that actually ran: a
+    writer asks after it has built the tree it stores, and every module that
+    could change that tree is among them. A module a later version imports
+    anew is reached only through one of these, whose content then changes; a
+    module that was never imported cannot have built anything. Each module's
+    ``__file__`` as the import system set it: a source, a sourceless ``.pyc``
+    or an extension module.
+    """
+    files: set[str] = set()
+    for name, module in list(sys.modules.items()):
+        if name.partition(".")[0] not in CODE_PACKAGES:
+            continue
+        path = getattr(module, "__file__", None)
+        if isinstance(path, str):
+            files.add(path)
+    return sorted(files)
+
+
+def files_digest(files: "list[str]") -> str:
+    """Return the sha256 of *files*' paths and contents, in order: the code's one digest.
+
+    Content, never a stat or a version: an upgrade, a downgrade or a patch
+    made in place, in the same venv with the same Python
+    (:func:`install_identity` unchanged), moves it however the files' mtimes
+    and sizes come out, and a reinstall of the same files does not. A file
+    that is gone, or cannot be read, is folded in by name, so its coming back
+    moves the digest too. One ``open`` per file and no ``stat``: a network
+    filesystem charges for each.
+    """
+    import hashlib
+
+    h = hashlib.sha256()
+    for path in files:
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except FileNotFoundError:
+            h.update(f"missing:{path}\n".encode())
+            continue
+        except OSError:
+            h.update(f"unreadable:{path}\n".encode())
+            continue
+        try:
+            chunks = []
+            while chunk := os.read(fd, 1 << 20):
+                chunks.append(chunk)
+        except OSError:
+            h.update(f"unreadable:{path}\n".encode())
+            continue
+        finally:
+            os.close(fd)
+        content = b"".join(chunks)
+        h.update(f"{path}\0{len(content)}\0".encode())
+        h.update(content)
+    return h.hexdigest()
+
+
+def code_on_disk() -> bool:
+    """Whether otto runs from module files on disk, so a change to it can be read.
+
+    False for otto imported from a zip archive: no file of it can be opened,
+    and an entry it wrote would never go stale.
+    """
+    return os.path.isfile(__file__)
+
+
+def _code_record(stored: object) -> "tuple[list[str], str] | None":
+    """Return ``(files, digest)`` when *stored* is a code record, else ``None``."""
+    if not isinstance(stored, dict):
+        return None
+    files, digest = stored.get("files"), stored.get("digest")
+    if not isinstance(digest, str) or not isinstance(files, list):
+        return None
+    if not all(isinstance(path, str) for path in files):
+        return None
+    return files, digest
+
+
+def code_is_current(stored: object, marker: str, now: float) -> bool:
+    """Whether *stored*, an entry's code record, still describes the code on disk.
+
+    The one decision every reader of a completion entry makes about its
+    code: the shim (``otto._shim_complete``, in its ``names`` stat leg), the
+    full path (``otto.config.completion_cache``, before trusting a byte of
+    the file) and the writer, before it keeps what the file holds. *stored*
+    is the file's ``"code"`` (:func:`code_to_store`); *marker* the ``code``
+    marker beside it. A marker younger than :data:`CODE_CHECK_SECONDS` at
+    *now* (not dated after it) vouches for the record with no file of the
+    code read. Otherwise the record's files are digested again
+    (:func:`files_digest`), and the marker is stamped when the digest
+    matches: a check is recorded only when it vouches for the entry. A
+    missing or malformed record is never current.
+    """
+    record = _code_record(stored)
+    if record is None:
+        return False
+    try:
+        age = now - os.stat(marker).st_mtime
+    except OSError:
+        age = -1.0
+    if 0 <= age < CODE_CHECK_SECONDS:
+        return True
+    files, digest = record
+    if files_digest(files) != digest:
+        return False
+    touch(marker)
+    return True
+
+
+def code_to_store(kept: object) -> "tuple[dict[str, object], bool]":
+    """Return the code record a writer stores, and whether it read the code to make it.
+
+    *kept* is the record of the entry the writer keeps sections of, already
+    found current (:func:`code_is_current`), or ``None`` when it keeps
+    nothing. The record covers the code that built every section the file
+    will hold: this process's (:func:`loaded_code_files`) and the kept
+    record's, so ``{"files": <sorted union>, "digest": <its digest>}``. When
+    this process ran no file the kept record lacks, the kept record is
+    returned as it is: nothing is read, and the marker's window is left as
+    it was, so rebuilds coming faster than the window never put the next
+    check off. Otherwise the union is read, and the caller stamps the marker
+    after writing it.
+    """
+    files = loaded_code_files()
+    record = _code_record(kept)
+    if record is not None:
+        known, digest = record
+        if set(known).issuperset(files):
+            return {"files": known, "digest": digest}, False
+        files = sorted(set(known).union(files))
+    return {"files": files, "digest": files_digest(files)}, True

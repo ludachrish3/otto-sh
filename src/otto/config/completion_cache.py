@@ -40,7 +40,9 @@ Cache schema
 ------------
 
 One top-level ``"schema"`` stamp, the ``"install"`` that wrote the file
-(:func:`otto.home_root.install_identity`) and one ``"sections"`` map — see
+(:func:`otto.home_root.install_identity`), the ``"code"`` its entries were
+built from (:func:`otto.home_root.code_to_store`: the module files of otto and
+Typer the writers ran, and their digest by content) and one ``"sections"`` map — see
 :mod:`otto.config.cache_sections` for the registry defining the sections and
 their key sets. Each section carries its OWN stat-digest, the wall-clock time
 it was generated, and a taint flag::
@@ -49,6 +51,8 @@ it was generated, and a taint flag::
         "schema": 31,
         "install": {"package": "/venv/lib/python3.10/site-packages/otto",
                     "prefix": "/venv", "python": "3.10.12"},
+        "code": {"files": ["/venv/lib/python3.10/site-packages/otto/cli/main.py", ...],
+                 "digest": "<sha256 hex>"},
         "sections": {
             "names": {
                 "fingerprint": "<sha256 hex>",
@@ -119,6 +123,13 @@ writer computes the lab key paths and stores them with the entry; a reader
 re-stats the stored ones and never prepares a source. File contents are
 never read, so a digest is cheap to compute. No test file keys a section: a
 test file cannot register anything.
+
+No section's key set holds a file of otto or Typer: what builds every
+entry's command tree is the code, and the file's ``"code"`` is checked by
+content for all of them at once (:func:`otto.home_root.code_is_current`), at
+most once per :data:`otto.home_root.CODE_CHECK_SECONDS`, so an upgrade,
+downgrade or patch made in place, in the same venv, stales every entry with
+no ``stat`` of the code on the TAB between checks.
 
 A stale digest is always safe: the fast path is skipped, the slow path
 runs as normal and rewrites the cache afterward.
@@ -332,6 +343,15 @@ CACHE_FILENAME = "completion_cache.json"
 #      entry's ``keys`` lack them, so it would keep answering after a list
 #      file or one of its imports changed, until another key moved or the TTL
 #      ran out: it is dropped.
+#
+# From v39 on, a change to the command tree's CONTENT needs no bump: the file
+# records the code every entry in it was built from (top-level "code",
+# otto.home_root.code_to_store), and an entry built by other code is dropped
+# within otto.home_root.CODE_CHECK_SECONDS. The schema moves only when the
+# file's LAYOUT does, for a reader that would misread the new one. The file's
+# "code" key arrived without a bump: an entry written without it is never
+# current (otto.home_root.code_is_current), so it is rewritten, and an older
+# otto reading a file that has it ignores the key.
 SCHEMA_VERSION = 39
 
 # A conftest holds no test of its own, but pytest loads it before collecting
@@ -478,12 +498,12 @@ def _cache_path(home: Path | None = None) -> Path | None:
     return (home if home is not None else workspace_home()) / install_dirname() / CACHE_FILENAME
 
 
-def _is_current(data: object) -> bool:
-    """Whether a parsed cache file is this otto's to read: its schema and its install.
+def _written_by_this_install(data: object) -> "TypeGuard[dict[str, Any]]":
+    """Whether a parsed cache file has this otto's layout and was written by this install.
 
-    The one check every reader of the sections applies before trusting a
-    byte of the file (:data:`SCHEMA_VERSION`, :func:`~otto.home_root.install_identity`); a
-    writer keeps the stored sections only when it holds too.
+    :data:`SCHEMA_VERSION` and :func:`~otto.home_root.install_identity`: the
+    half of :func:`_is_current` the writer asks too, before it compares the
+    code with the digest it is about to store.
     """
     # Imported here, not at module level: the identity is read only where a
     # cache file is, and every tracked command imports this module without one.
@@ -496,20 +516,43 @@ def _is_current(data: object) -> bool:
     )
 
 
+def _code_marker(cache_path: Path) -> str:
+    """Return the ``code`` marker beside *cache_path*, as :mod:`otto.home_root` takes it."""
+    from .cache_maintenance import marker_path
+
+    return str(marker_path(cache_path.parent, "code"))
+
+
+def _is_current(data: object, cache_path: Path) -> bool:
+    """Whether a parsed cache file is this otto's to read: its schema, its install, its code.
+
+    The one check every reader of the sections applies before trusting a
+    byte of the file (:func:`_written_by_this_install`), and the code its
+    entries were built from (:func:`~otto.home_root.code_is_current`, the
+    function the shim asks too). *cache_path* is where *data* was read from:
+    the ``code`` marker beside it says when that code was last checked.
+    """
+    from ..home_root import code_is_current
+
+    return _written_by_this_install(data) and code_is_current(
+        data.get("code"), _code_marker(cache_path), time.time()
+    )
+
+
 def keeps_entries(projects: "Sequence[Project]") -> bool:
     """Whether this run's cache file holds section entries for *projects*.
 
     True when a project loaded, and for the PROJECT-FREE run: ``OTTOPATH``
     names no root (:func:`otto.config.home.workspace_roots`), so the workspace
-    home is the empty set's own and its entry (otto's built-in commands, keyed
-    on otto's own source files by
-    :func:`otto.config.cache_sections.otto_source_paths`) overrides no other
-    workspace's. False when roots are named but none loaded (each failed to
-    parse, or was refused as a duplicate): that home is those roots', and an
-    entry collected without their projects would describe something else.
-    False too for a project-free run whose otto has no module file on disk to
-    key on (imported from a zip archive): an empty key set never goes stale,
-    so the entry would outlive an upgrade.
+    home is the empty set's own and its entry (otto's built-in commands, built
+    from the code the file records, :func:`otto.home_root.code_to_store`)
+    overrides no other workspace's. False when roots are named but none loaded
+    (each failed to parse, or was refused as a duplicate): that home is those
+    roots', and an entry collected without their projects would describe
+    something else. False too for a project-free run whose otto has no module
+    file on disk (imported from a zip archive,
+    :func:`otto.home_root.code_on_disk`): its code digest could not see an
+    upgrade, and nothing else keys that entry, so it would outlive one.
 
     The one gate of every section reader and writer (:func:`read_sections`,
     :func:`write_sections`, :func:`cache_is_writable`, :func:`inspect_section`).
@@ -523,9 +566,9 @@ def keeps_entries(projects: "Sequence[Project]") -> bool:
 
     if workspace_roots():
         return False
-    from .cache_sections import otto_source_paths
+    from ..home_root import code_on_disk
 
-    return bool(otto_source_paths())
+    return code_on_disk()
 
 
 def resolved_init_paths(project: "Project") -> list[Path]:
@@ -1148,7 +1191,7 @@ def read_sections(
         data = json.loads(cache_path.read_text())
     except (OSError, json.JSONDecodeError):
         return None
-    if not _is_current(data):
+    if not _is_current(data, cache_path):
         return None
     stored = data.get("sections")
     if not isinstance(stored, dict):
@@ -1613,7 +1656,7 @@ def write_sections(
     (:func:`_payload_hit_a_deadline`). The shim enforces the same stored
     value, so the two cannot disagree.
     """
-    from ..home_root import install_identity  # see _is_current
+    from ..home_root import code_is_current, code_to_store, install_identity, touch
     from .cache_sections import (
         SECTIONS,
         entry_key_paths,
@@ -1647,9 +1690,13 @@ def write_sections(
         if isinstance(key, str) and key.startswith("__") and key.endswith("__")
     }
     stored = existing.get("sections")
-    sections_map: dict[str, Any] = (
-        dict(stored) if _is_current(existing) and isinstance(stored, dict) else {}
+    marker = _code_marker(cache_path)
+    kept = (
+        _written_by_this_install(existing)
+        and isinstance(stored, dict)
+        and code_is_current(existing.get("code"), marker, time.time())
     )
+    sections_map: dict[str, Any] = dict(stored) if kept and isinstance(stored, dict) else {}
     lab_keyed = [section for section in SECTIONS if section.lab_keyed]
     lab = (
         [str(path) for path in entry_key_paths(projects)]
@@ -1690,8 +1737,16 @@ def write_sections(
         sections_map[section.name] = entry
     top["schema"] = SCHEMA_VERSION
     top["install"] = install_identity()
+    # Asked after the payloads were collected: the code that built them has run.
+    code, read = code_to_store(existing.get("code") if kept else None)
+    top["code"] = code
     top["sections"] = sections_map
     _atomic_write_json(cache_path, top)
+    if read:
+        # The code was read just now: the check window starts with this write. A
+        # record kept as it was keeps its marker's window, so a run of rebuilds
+        # never puts the next check off.
+        touch(marker)
 
 
 def _atomic_write_json(cache_path: Path, obj: dict[str, Any]) -> None:
@@ -3861,7 +3916,7 @@ def inspect_section(projects: list["Project"], name: str) -> SectionStatus:
         data = json.loads(cache_path.read_text())
     except (OSError, json.JSONDecodeError):
         return SectionStatus(state="unreadable")
-    if not _is_current(data):
+    if not _is_current(data, cache_path):
         return SectionStatus(state="outdated")
     stored = data.get("sections")
     entry = stored.get(name) if isinstance(stored, dict) else None

@@ -51,11 +51,11 @@ its payload (built by `otto.config.completion_tree.build_shim_payload`):
   file by its directory's mtime without running any glob; plus two keys
   only the shim stats: each project's `.otto/`, so a new products or
   dev-tools list file is seen without discovering, and the user settings
-  file;
-  in the
-  project-free workspace (no root in `OTTOPATH`) they are otto's own module
-  files, so one of them replaced, removed or edited (an upgrade in place, an
-  edit to a built-in command) hands over as stale;
+  file. No file of otto or
+  Typer is among them: in the same stat leg the shim checks the code the
+  entry was built from (`otto.home_root.code_is_current`, the full path's own
+  function, {doc}`completion-cache`), so an upgrade in place or an edit to a
+  built-in command hands over as stale once that check is due;
 - `inventory` — the inventory's freshness as a stat check can verify it:
   `none`, `stat` with the triples of the files a file-derived backend read,
   or `opaque`, which always hands over (`inventory_block`);

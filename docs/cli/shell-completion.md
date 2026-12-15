@@ -30,11 +30,14 @@ a different or a shorter list.
 
 With no project on `OTTOPATH` (unset, or naming no directory), completion
 works the same way: the cache then holds otto's own commands, in the
-workspace home of an empty `OTTOPATH`, and the files it is checked against are
-otto's own module files. The first TAB after one of them is replaced, removed
-or changed (an upgrade in place, or an edit to a built-in command) rebuilds it.
+workspace home of an empty `OTTOPATH`.
 An otto imported from a zip archive has no module file to check, keeps no
 such cache, and every TAB with no project runs the full path.
+
+Every cache also records the code its commands were built from: otto's own
+module files and Typer's, by content. After you upgrade, downgrade or edit
+either one in place, completion is rebuilt within ten minutes, the most time
+that can pass between two checks of that code.
 
 Each install of otto keeps its own caches, so installs that share a home
 (a virtual environment per checkout, a copy installed with its own tool, another

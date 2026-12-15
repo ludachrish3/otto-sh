@@ -66,6 +66,36 @@ markers, the collect child's lock and cooldown and the remote-path sidecar sit
 beside the file, so they are the install's own too. The test tables' `env`
 takes its Python version and `sys.prefix` from the same identity.
 
+The identity does not change when otto or Typer is upgraded, downgraded or
+patched in place: the same directory, the same venv, the same Python. What
+does is the **code** the command tree is built from, so the file records it
+too (`"code"`, `otto.home_root.code_to_store`): the files of every module of
+`otto` and `typer` (`otto.home_root.CODE_PACKAGES`) the writers ran, read
+from `sys.modules` after the tree was built (`loaded_code_files`), and a
+sha256 over their paths and contents (`files_digest`). Typer vendors click
+(`typer._click`), so its modules are the click the tree is built with; otto
+never imports the `click` distribution. A module nothing imported built
+nothing, so it is not recorded, and a later version that imports a new one
+does so from a recorded module whose content changes. Content, never a stat
+or a version: a reinstall of the same files keeps the digest, and a patch
+that keeps every size and mtime moves it. A writer that keeps sections the
+file holds records the union of their code and its own.
+
+Reading that code on every TAB is what the cache exists to avoid, so a check
+is remembered by the `code` marker beside the file (`completion_cache.code.ok`)
+for `otto.home_root.CODE_CHECK_SECONDS` (ten minutes). Every reader asks one
+function, `otto.home_root.code_is_current`: the section readers before
+trusting a byte of the file (`_is_current`), the writer before keeping what
+the file holds, and the shim in its `names` stat leg (`stale: the code it was
+built from changed`). While the marker is younger than the window the record
+is trusted and no file of the code is read; once it is older, the recorded
+files are digested again, and the marker is stamped only when the digest
+matches. A writer stamps it only when it read the code to make the record it
+stores; a record it keeps as it was keeps the marker's window, so rebuilds
+coming faster than the window never put the next check off. An upgrade in
+place therefore stales every entry, project-free or not, at most ten minutes
+after the last check, and costs no `stat` of the code on the TABs between.
+
 An `OTTOPATH` that names no root is the **project-free workspace**: its key is
 the empty set's (`<hash>-no-projects`), and it keeps an entry of its own,
 otto's built-in commands, so a TAB with no project is answered by the shim too.
@@ -231,21 +261,14 @@ in `otto.config.completion_cache` is the one list of them.
   the digest needs no stat of `.otto/` to see a list file appear. The shim
   never discovers, so it stats `.otto/` instead (below). What a `.jsonnet`
   list's render may import is in the stored key paths (below).
-- In the project-free workspace its key set is every module file of the
-  installed `otto` package instead (`.py`, a sourceless `.pyc` such as
-  `compileall -b` leaves, and extension modules; not the bytecode cache under
-  `__pycache__`, which follows its sources;
-  `otto.config.cache_sections.otto_source_paths`): the payload then holds
-  otto's own commands and nothing else, so one of those files replaced,
-  removed or edited in place (an upgrade into the same directory, an edit to a
-  built-in command) moves the digest and the shim's stat pass alike. A module
-  added with nothing else changed registers nothing: no command is found by
-  listing a directory, so only an edited, keyed module can import it. Another
-  install is not this case: it reads its own entry (the install, above). An
-  otto with no module file on disk (imported from a zip archive) would have an
-  empty key set that never goes stale, so it keeps no project-free entry
-  (`keeps_entries`) and every such TAB takes the full path. A project's entry is not keyed on otto's files: there an upgrade into the same
-  directory is caught only by a `SCHEMA_VERSION` bump or the entry's TTL.
+- No file of otto or Typer is in it, in any workspace: the code that builds
+  the command tree is recorded by content for every entry of the file at once
+  (the code, above). In the project-free workspace the key set is therefore
+  empty: the payload holds otto's own commands and nothing else, and only a
+  change to the code, the user settings or the inventory stales it. An otto
+  with no module file on disk (imported from a zip archive,
+  `otto.home_root.code_on_disk`) has no code to digest, so it keeps no
+  project-free entry (`keeps_entries`) and every such TAB takes the full path.
 
 **`shim`** holds what the console-script shim needs to answer a TAB without
 importing otto's CLI: the serialised command `tree`, the stat triples of the
@@ -388,7 +411,9 @@ exists to avoid, and on a network filesystem it is a round trip per file
 before the first byte arrives. A stat triple is one call. The price is that
 an edit which keeps both the size and the mtime cannot be detected, which is
 rare for source files edited by people. The test-names cache makes the same
-trade. How stat-based validation behaves when several machines share one
+trade. The code the tree is built from is the exception (the code, above): an
+installer may well leave a file's size and mtime as they were, so it is read
+in full, and only once per check window rather than on every check. How stat-based validation behaves when several machines share one
 `$OTTO_HOME` is covered in {doc}`../startup-performance`
 ("Shared-home safety").
 
@@ -797,6 +822,10 @@ payload when `otto test` became a single command, 22 added `test_options`,
 and 23 removed the `tests` section, whose static scan of the test files was
 the last thing in a rebuild that read one. 26 added
 `docker_default_parent_by_lab`, 34 added `option_candidates`, whose rows replace `test_options`, and 35 added the scope metadata (`project_scopes`, `owners`, `offered_labs`, `builtin_markers`, and each row's and node's `admission`, `owners` and `scoped`), and 36 gave the host-class views their candidates.
+38 was the last bump for a change to the tree's content alone (the root's lab
+listing flags became `otto lab`): since the file records the code its entries
+were built from, such a change stales them by itself, and the schema moves
+only with the file's layout.
 
 ## What it costs, and the guards that hold it
 
@@ -901,6 +930,10 @@ ceilings are. The counters are described in {doc}`../startup-performance`
   stored triples, inventory block and table list.
 - `otto.config.cache_maintenance` — the marker files, and the walk behind
   `otto cache clear` and `prune`.
+- `otto.home_root` — the install identity and its directory, the code record
+  (`code_to_store`, `loaded_code_files`, `files_digest`, `CODE_PACKAGES`),
+  the one code check every reader asks (`code_is_current`) and the marker
+  stamp (`touch`).
 - {mod}`otto.config.home` — the workspace key and home.
 - {func}`otto.cli.main.entry` — who reads and who rebuilds.
 - `otto._shim` / `otto._shim_complete` — the bash TAB reader, the

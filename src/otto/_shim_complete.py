@@ -6,7 +6,9 @@ so it imports ``hashlib``, ``json``, ``os``, ``re``, ``shlex``, ``sys``, ``time`
 and ``typing`` (already loaded by ``otto/__init__``, so free), plus one sibling,
 :mod:`otto.home_root` (the one derivation of otto's home and of this install's
 entry directory, which itself imports only ``os``, ``sys`` and ``typing`` at module
-level, and ``hashlib``, already loaded here, when it hashes), and nothing else: not
+level, and ``hashlib``, already loaded here, when it hashes: an install's
+directory, or the code an entry was built from once a check of it is due), and
+nothing else: not
 ``dataclasses`` (which drags in ``inspect``, ``dis`` and ``ast``; measured +74 file
 syscalls per TAB on an NFS home) and not ``pathlib`` (``os.path`` by design;
 ``.ruff.toml`` exempts this file from ``PTH``). ``subprocess`` is imported only by
@@ -48,7 +50,14 @@ import sys
 import time
 from typing import Any
 
-from .home_root import HOME_ENV_VAR, home_dir, install_dirname, install_identity
+from .home_root import (
+    HOME_ENV_VAR,
+    code_is_current,
+    home_dir,
+    install_dirname,
+    install_identity,
+    touch,
+)
 
 CACHE_FILENAME = "completion_cache.json"
 SCHEMA = 39
@@ -59,11 +68,15 @@ CHECK_WINDOW_SECONDS = 10 * 60
 """How long after the test tables were last checked a TAB starts the next check (Chris,
 2026-09-28). The ``tests`` marker records the check: the collect child's start, and every
 write of a table (each writer classified the whole table first)."""
-MARKER_FILENAMES = {"names": "completion_cache.names.ok", "tests": "completion_cache.tests.ok"}
+MARKER_FILENAMES = {
+    "names": "completion_cache.names.ok",
+    "tests": "completion_cache.tests.ok",
+    "code": "completion_cache.code.ok",
+}
 
 
 def marker_path(cache_dir: str, which: str) -> str:
-    """Return the path of the *which* marker (``names`` or ``tests``) in the cache's *cache_dir*.
+    """Return the path of the *which* marker (``names``, ``tests`` or ``code``) in *cache_dir*.
 
     The shim's one spelling of where a marker lives; ``scripts/import_budget.py`` backdates
     and checks the same file through it. ``otto.config``, which may not import the shim,
@@ -1310,30 +1323,22 @@ def _marker_fresh(marker: str, cache_mtime_ns: int, now: float) -> bool:
     return st.st_mtime_ns >= cache_mtime_ns and 0 <= now - st.st_mtime < WINDOW_SECONDS
 
 
-def _touch(marker: str) -> bool:
-    """Touch *marker*, creating it if need be; ``False`` when it cannot be written."""
-    # No contextlib.suppress: that import would be paid on every TAB.
-    try:
-        os.utime(marker, None)
-    except FileNotFoundError:
-        try:
-            with open(marker, "a", encoding="utf-8"):
-                pass
-        except OSError:
-            return False
-    except OSError:
-        return False
-    return True
+def _check_names(data: dict[str, Any], cache_dir: str, cache_mtime_ns: int, now: float) -> str:
+    """Check the ``names`` key set, the inventory and the code, unless the marker vouches for them.
 
-
-def _check_names(payload: dict[str, Any], cache_dir: str, cache_mtime_ns: int, now: float) -> str:
-    """Check the ``names`` key set and the inventory, unless the marker window vouches for them."""
+    *data* is the whole cache file, its shim section already servable
+    (:func:`servable_shim`). The code the entry was built from is checked by
+    the full path's own function (:func:`~otto.home_root.code_is_current`),
+    which reads no file of it while the ``code`` marker vouches for it.
+    """
     marker = marker_path(cache_dir, "names")
     if _marker_fresh(marker, cache_mtime_ns, now):
         return "marker"
-    _stat_pass(payload["keys"])
-    _inventory_pass(payload.get("inventory"))
-    _touch(marker)
+    _stat_pass(data["sections"]["shim"]["payload"]["keys"])
+    _inventory_pass(data["sections"]["shim"]["payload"].get("inventory"))
+    if not code_is_current(data.get("code"), marker_path(cache_dir, "code"), now):
+        raise Handover("stale: the code it was built from changed", stale=True)
+    touch(marker)
     return "stat"
 
 
@@ -1343,7 +1348,7 @@ def validate_keys(cache_path: Any, data: dict[str, Any], now: float) -> str:
     Returns ``"stat"`` if it needed a full stat pass (after which its marker
     is touched), else ``"marker"``.
     """
-    payload = servable_shim(data, now)
+    servable_shim(data, now)
     cache_path = str(cache_path)
     # The caller READ the file before this stat, so a rewrite landing between the
     # two makes this mtime the NEW entry's while `data` is the old one, and a
@@ -1352,7 +1357,7 @@ def validate_keys(cache_path: Any, data: dict[str, Any], now: float) -> str:
     # for nothing newer than WINDOW_SECONDS anyway -- and the next TAB re-stats,
     # so closing it would cost a second read for a staleness the design accepts.
     cache_mtime_ns = os.stat(cache_path).st_mtime_ns
-    return _check_names(payload, os.path.dirname(cache_path), cache_mtime_ns, now)
+    return _check_names(data, os.path.dirname(cache_path), cache_mtime_ns, now)
 
 
 # --- the test tables (design 2026-09-27 §9.2) -------------------------------------
@@ -1528,7 +1533,7 @@ def spawn_refresh(cache_dir: str, environ: dict[str, str], now: float | None = N
     otto_bin = os.path.join(os.path.dirname(sys.executable), "otto")
     if not os.path.exists(otto_bin):
         return False
-    if not _touch(marker_path(cache_dir, "tests")):
+    if not touch(marker_path(cache_dir, "tests")):
         # With no record of this check, every TAB of a burst would start one.
         return False
     import subprocess
@@ -1592,7 +1597,7 @@ def _answer_items(environ: dict[str, str], now: float) -> tuple[list[str], str |
     )
     site = _site_for(res, frag)
     cache_mtime_ns = os.stat(cache_path).st_mtime_ns  # see validate_keys for the race
-    _check_names(payload, os.path.dirname(cache_path), cache_mtime_ns, now)
+    _check_names(data, os.path.dirname(cache_path), cache_mtime_ns, now)
     scope = run_scope.of(res)  # once per TAB: the walk's, when a node there asked
     tests = (
         table_view(cache_path, data, now, _kept_roots(names, scope, res))
