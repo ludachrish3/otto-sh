@@ -1240,6 +1240,10 @@ BROWSER_WORKERS ?= $(shell if [ "$$(nproc)" -ge 2 ] && [ "$$(awk '/MemTotal/ {pr
 # suites share one serial xdist group and extra workers would sit idle.
 # Recursive (=), not :=, so a command-line BROWSER_WORKERS override flows in.
 BROWSER_SHARD_ENV = $(if $(filter-out 1,$(BROWSER_WORKERS)),OTTO_BROWSER_SHARD=1,)
+# Name the bed roots here and in conformance-bed. Otherwise every worker
+# and the serial twin collect the entire unit tree just to deselect it.
+# test_bed_roots_keep_every_item_selected_by_the_marker checks each leg
+# against the same marker over all testpaths (#1988).
 # The bed half of `make coverage`'s selection, $(M_COVERAGE_BED) (#797; the
 # partition note is at the variable). Uninstrumented like `quick` (`--no-cov` stops pytest-cov before the tracer
 # starts, so pyproject's --cov addopts are inert, and the otto subprocesses
@@ -1258,9 +1262,9 @@ coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection 
 	$(call bed_acquire,coverage-bed)
 	$(call bed_reap)
 	@$(SAY) "pytest: the bed half of the coverage selection (-n $(COVERAGE_WORKERS), no coverage)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE_BED) and not serial_timing" -n $(COVERAGE_WORKERS) --no-cov $(call junitxml,coverage-bed) $(call bed_fail)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/integration tests/e2e -m "$(M_COVERAGE_BED) and not serial_timing" -n $(COVERAGE_WORKERS) --no-cov $(call junitxml,coverage-bed) $(call bed_fail)
 	@$(SAY) "pytest: serial_timing twin, -n0"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "serial_timing and $(M_COVERAGE_BED)" -n0 --no-cov $(call junitxml,coverage-bed-serial) $(call bed_fail)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/integration tests/e2e -m "serial_timing and $(M_COVERAGE_BED)" -n0 --no-cov $(call junitxml,coverage-bed-serial) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -1545,7 +1549,7 @@ conformance-bed: ## Run the host-contract conformance suite against the REAL BED
 	@$(SAY) "pytest: host-contract conformance, BED venue (real lab hosts, cells=$(CONFORMANCE_CELLS))"
 	@OTTO_CONFORMANCE_BED=1 OTTO_CONFORMANCE_CELLS=$(CONFORMANCE_CELLS) \
 	    timeout $(TIMEOUT_FLAGS) $(CONFORMANCE_BED_TIMEOUT) \
-	    uv run pytest -m "conformance" --no-cov $(call junitxml,conformance-bed); \
+	    uv run pytest tests/conformance -m "conformance" --no-cov $(call junitxml,conformance-bed); \
 	  lane=$$?; $(call verify_matrix,schemas/support_matrix.json,scripts.collate_support_matrix,$(MATRIX_CANDIDATE)); verify=$$?; \
 	  rc=$$lane; [ $$rc -ne 0 ] || rc=$$verify; ( exit $$rc ) $(call bed_fail)
 	$(call bed_reap)

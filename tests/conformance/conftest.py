@@ -263,10 +263,14 @@ def _drawn_for(config, contract: str, *, extras: "tuple[str, ...]" = ()) -> "lis
 def pytest_sessionstart(session):
     """Draw and report at session start, per spec §4 — see :func:`_drawn_cells`.
 
+    ``make conformance-bed`` names this tree directly, so its controller and
+    workers still draw here. Both legs of ``make coverage-bed`` name only the
+    integration and e2e trees and avoid this draw altogether.
+
     Session start rather than after collection, and the cost is visible: this
     tree is in ``testpaths``, so EVERY path-less run in the suite logs a draw —
-    including ``make coverage``, whose two path-less legs (``Makefile:600``
-    and ``:602``) each log one and then deselect every conformance item
+    including ``make coverage``, whose two path-less legs each log one and
+    then deselect every conformance item
     (measured on a full run: exactly two draw lines, and zero
     ``tests/conformance/`` node ids selected). No whole-suite deselect count is
     quoted here on purpose: it drifts with every test the suite gains, and the

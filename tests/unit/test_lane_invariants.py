@@ -1960,7 +1960,7 @@ RELEASE_LANES: "tuple[_Leg, ...]" = (
     # which the recipe sets).
     _Leg("Makefile:release-preflight", _ANY_MARKER, ("tests/unit/test_landing_ruleset.py",)),
     # release-matrix → conformance-bed: the whole conformance tree, BED venue.
-    _Leg("Makefile:conformance-bed", "conformance", ()),
+    _Leg("Makefile:conformance-bed", "conformance", ("tests/conformance",)),
     # release-kmodcov-matrix → kmodcov: the toolchain proofs on the bed.
     _Leg("Makefile:kmodcov", "kmodcov", ()),
     # docs → doctest-src: the src doctests (no `-m`, cleared addopts), outside testpaths.
@@ -2951,7 +2951,7 @@ def test_the_coverage_bed_lane_is_the_bed_half_of_the_coverage_selection() -> No
     are the coverage selection and they share no item, so a src-leaf tip that
     runs the bed lane and lets the PR's CI run the hostless slice has run every
     test `make coverage` would, once. The roots differ — the bed lane runs over
-    `testpaths`, the hostless slice over `tests/unit tests/e2e` — and the
+    `tests/integration tests/e2e`, the hostless slice over `tests/unit tests/e2e` — and the
     partition still holds because every `tests/integration` item is
     integration-marked by its conftest (the bed's) and `tests/busybox`,
     `tests/conformance` and `tests/cut_sweep` are excluded by marker on both sides. The three legs
@@ -2959,8 +2959,7 @@ def test_the_coverage_bed_lane_is_the_bed_half_of_the_coverage_selection() -> No
     `test_the_three_primary_legs_select_what_the_former_primary_pair_did`. The bed lane is
     uninstrumented on both legs (`--no-cov`: a floor-less pass/fail lane that
     leaves no coverage stamp) and its twin is the `-n0` leg. The collected-set
-    check was run once at the landing (the spec's measurement); this is the
-    standing proof, over the spellings.
+    check below also guards against a bed test appearing outside those roots.
     """
     variables = _makefile_marker_variables(_MAKEFILE_TEXT)
     body = variables["M_COVERAGE"]
@@ -2994,13 +2993,30 @@ def test_the_coverage_bed_lane_is_the_bed_half_of_the_coverage_selection() -> No
         f"(integration or embedded) and {body} and not serial_timing",
         f"serial_timing and (integration or embedded) and {body}",
     ], legs
-    assert all(leg.roots == () for leg in legs), "marker-selected over the whole tree"
+    assert all(leg.roots == ("tests/integration", "tests/e2e") for leg in legs), legs
     live = makefile_live_recipe(_MAKEFILE_TEXT, "coverage-bed")
     recipe = _makefile_pytest_invocations("\n".join(live))
     assert len(recipe) == 2, recipe
     assert all("--no-cov" in argv for argv in recipe), recipe
     assert "-n0" in recipe[1], recipe
     assert "-n0" not in recipe[0], recipe
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+@pytest.mark.parametrize("target", ["coverage-bed", "conformance-bed"])
+def test_bed_roots_keep_every_item_selected_by_the_marker(target, collect_marker_sets) -> None:
+    """A new bed test outside the lane's roots must not silently disappear (#1988).
+
+    Compare each leg separately over the existing whole-tree collection. The
+    conformance venue here is hermetic. G11l also collects the actual bed draw.
+    """
+    items = collect_marker_sets(())
+    for leg in make_legs(target):
+        whole = _selected_node_ids([dataclasses.replace(leg, roots=())], items)
+        assert whole, leg
+        selected = _selected_node_ids([leg], items)
+        assert selected == whole, (leg, whole - selected)
 
 
 def test_the_oracle_names_no_bed_lane_the_makefile_does_not_lease() -> None:
