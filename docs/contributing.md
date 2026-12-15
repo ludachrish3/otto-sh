@@ -3219,8 +3219,9 @@ step only checks collection.
 
 CI restores the import budget's base records from one key computed before
 measurement. It covers the release tag, its measured tree (including
-`uv.lock`), the full Python version, the tip's committed instrument, and the
-runner OS, architecture and image version. Both restore and save use that
+`uv.lock`), the interpreter's build (`src/otto/interpreter_identity.py`, as a
+digest), the tip's committed instrument, and the runner OS, architecture and
+image version. Both restore and save use that
 key so bytecode written under `tests/_fixtures/` cannot change it mid-job.
 The delta still validates the records before reuse. To force a cold CI run,
 delete the corresponding `budget-base-` entry from the Actions caches.

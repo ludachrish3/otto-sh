@@ -56,7 +56,9 @@ runs:
     # library, the installed packages and the tests' scratch files compiled
     # into it, which the next sync deletes.
     # One key and one directory, computed once: the leg, the exact interpreter
-    # build, the lockfile (which pins pytest) and the pytest configuration
+    # build (src/otto/interpreter_identity.py, run by the leg's interpreter:
+    # the one answer to which interpreter this is), the lockfile (which pins
+    # pytest) and the pytest configuration
     # decide which cache may be restored at all. The configuration is in the
     # prefix for economy only: source_mtimes.py records it in the manifest
     # and distrusts a cache written under another one, whatever its key; in
@@ -81,7 +83,7 @@ runs:
       shell: bash
       run: |
         python=$(uv python find "${{ inputs.python }}")
-        interpreter=$("$python" -VV | sha256sum | cut -c1-16)
+        interpreter=$("$python" -I src/otto/interpreter_identity.py | sha256sum | cut -c1-16)
         lock=$(sha256sum uv.lock | cut -c1-16)
         config=$(python3 scripts/source_mtimes.py config | cut -c1-16)
         week=$(date -u +%G-W%V)

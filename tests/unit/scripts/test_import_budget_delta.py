@@ -6,6 +6,7 @@ writes it; no test runs strace, uv or scripts/import_budget.py. The Makefile sid
 ``tests/unit/test_make_release_lanes.py``.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -1396,7 +1397,7 @@ class FakeRunner:
 
     The minor of a measurement step comes from UV_PROJECT_ENVIRONMENT's
     `venv-<minor>` suffix, as the real steps' does; a standalone interpreter
-    probe (`/fake/python<minor> -c …`, the interpreter `find_interpreter`
+    probe (`/fake/python<minor> -I …`, the interpreter `find_interpreter`
     names) carries its minor in argv[0] and is logged under `probes`, not
     `calls`. The TREE a report
     describes is the tree the venv was synced from (`synced`, by venv), read
@@ -1430,7 +1431,7 @@ class FakeRunner:
     ) -> int:
         if argv[0].startswith("/fake/python"):
             assert "VIRTUAL_ENV" not in env
-            assert argv[1:3] == ["-c", delta.VERSION_SNIPPET]
+            assert argv[1:] == delta.identity_args()
             assert out is not None
             minor = argv[0].removeprefix("/fake/python")
             self.probes.append(minor)
@@ -1446,7 +1447,7 @@ class FakeRunner:
             return self.fail.get("sync", 0)
         tree = self.synced[venv]
         assert argv[0] == str(Path(venv) / "bin" / "python"), "the measured venv's interpreter"
-        if argv[1:3] == ["-c", delta.VERSION_SNIPPET]:
+        if argv[1:] == delta.identity_args():
             assert out is not None
             out.write_text(self._version(minor) + "\n")
             self.calls.append(("version", tree, minor))
@@ -1665,6 +1666,29 @@ def test_a_base_key_that_cannot_be_made_prints_no_key(tmp_path: Path, monkeypatc
     assert said.err.strip()
 
 
+def test_a_base_key_names_the_interpreter_in_characters_a_cache_key_takes(
+    tmp_path: Path, monkeypatch, capsys
+):
+    """The identity is the build's whole `sys.version`; actions/cache refuses a key with a comma.
+
+    CI writes the printed line into the restore and save key as it is, so the
+    identity enters it as a digest: one per build, as the records compare it.
+    """
+    repo, _base, _tip = _repo(tmp_path)
+    monkeypatch.chdir(repo.root)
+    keys = []
+    for build in (
+        "3.10.22 (main, Oct 9 2026, 15:21:30) [Clang 22.1.3 ]",
+        "3.10.22 (main, Jan 4 2027, 09:00:00) [GCC 14.2.0]",
+    ):
+        monkeypatch.setattr(delta, "interpreter_version", lambda *_, build=build: build)
+        assert main(["base-cache-key", "--base", "v1.0.0", "--minor", "3.10"]) == 0
+        keys.append(capsys.readouterr().out.strip())
+
+    assert all(re.fullmatch(r"[^,\s]+", key) for key in keys), keys
+    assert keys[0] != keys[1], "two builds of one version are two interpreters"
+
+
 def test_base_key_tracks_committed_inputs_only(tmp_path: Path, monkeypatch, capsys):
     repo, base, tip = _repo(tmp_path)
     monkeypatch.chdir(repo.root)
@@ -1676,7 +1700,8 @@ def test_base_key_tracks_committed_inputs_only(tmp_path: Path, monkeypatch, caps
 
     original = key()
     tree = delta.measured_tree(repo.root, base)
-    assert original == f"{tree}-{PY}-{instrument_id(repo.root, tip)}"
+    python = hashlib.sha256(PY.encode()).hexdigest()[:16]
+    assert original == f"{tree}-{python}-{instrument_id(repo.root, tip)}"
     repo.write("tests/_fixtures/__pycache__/generated.pyc", "bytecode")
     assert key() == original
     repo.write("tests/_fixtures/__pycache__/generated.pyc", "different bytecode")
@@ -2452,3 +2477,22 @@ def test_a_handed_command_list_is_trimmed_and_an_empty_one_refused(monkeypatch):
 def test_the_handed_command_list_never_reaches_the_measured_otto(monkeypatch):
     monkeypatch.setenv(import_budget.VERBS_ENV, "init")
     assert import_budget.VERBS_ENV not in import_budget._sanitized_env()
+
+
+def test_the_probe_names_the_interpreter_by_its_build_as_every_record_does(
+    tmp_path: Path, monkeypatch
+):
+    """A record is reused only under the interpreter build it was measured on.
+
+    Two builds of one version (another compiler, another patch set, a
+    free-threaded one) answer `platform.python_version()` alike. The probe
+    asks the interpreter the one question every cache and record of the
+    repository asks (`otto.interpreter_identity`), and in that interpreter.
+    """
+    from otto.interpreter_identity import interpreter_identity
+
+    monkeypatch.setattr(import_budget, "find_interpreter", lambda _minor: sys.executable)
+
+    probed = delta.interpreter_version("3.10", delta._run, tmp_path)
+
+    assert probed == interpreter_identity()

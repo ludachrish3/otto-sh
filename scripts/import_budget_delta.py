@@ -43,7 +43,8 @@ A record directory (a SIDE) holds, per minor M: `M.json` (the rows the
 harness wrote: per surface its file operations, workspace count, exit, the
 harness's own `ending` verdict, buckets and per-path counts) and `M.status.json`
 (every step's exit status and elapsed seconds, the sha and measured tree, the
-interpreter's full version, the instrument that measured). A row without
+interpreter's identity (`otto.interpreter_identity`: its build, not only its
+version), the instrument that measured). A row without
 `by_path` (a cache from before it was recorded) is refused by name, so the
 first run after it landed measured every cached side afresh. The paths only
 attribute: a growth stop's tables name the paths that moved, and no verdict
@@ -218,7 +219,7 @@ class Provenance:
     tree: str
     """The measured tree (:func:`measured_tree`), compared with the status's `measured_tree`."""
     python: str
-    """The interpreter's full version (`platform.python_version()`), not just the minor."""
+    """The interpreter's identity (`otto.interpreter_identity`): its build, not just the minor."""
     instrument: str
     """The instrument at the tip (:data:`INSTRUMENT_PATHS`), `<harness>:<uv_env>:<fixtures>`."""
 
@@ -1110,8 +1111,17 @@ def _judge_verb(
     return conclude(base_tag, approvals, results)
 
 
-VERSION_SNIPPET = "import platform; print(platform.python_version())"
-"""Run by an interpreter: its full version, the provenance a cached record must match."""
+def identity_args() -> "list[str]":
+    """Return the arguments that make an interpreter print its identity (record provenance).
+
+    `otto.interpreter_identity`'s file, run isolated, so the interpreter asked
+    needs no otto of its own; the identity is what a cached record must match.
+    Imported here, not at the top: CI's admission job imports this module (through
+    `scripts/gate_scope.py`) with no otto installed.
+    """
+    from otto import interpreter_identity
+
+    return ["-I", interpreter_identity.__file__]
 
 
 class MeasureError(Exception):
@@ -1253,7 +1263,7 @@ def _read_text(path: Path) -> "str | None":
 
 
 def interpreter_version(minor: str, runner: Runner, scratch: Path) -> "str | None":
-    """Return the full version of the interpreter uv syncs *minor* from today; None if none.
+    """Return the identity of the interpreter uv syncs *minor* from today; None if none.
 
     The harness finds it (`find_interpreter`, asked as the sync asks); the
     version is read here, through *runner*, venv-clean.
@@ -1263,7 +1273,7 @@ def interpreter_version(minor: str, runner: Runner, scratch: Path) -> "str | Non
         return None
     scratch.mkdir(parents=True, exist_ok=True)
     version = scratch / f"version-{minor}.txt"
-    if runner([python, "-c", VERSION_SNIPPET], scratch, _harness().venv_clean(), version) != 0:
+    if runner([python, *identity_args()], scratch, _harness().venv_clean(), version) != 0:
         return None
     return _read_text(version)
 
@@ -1346,7 +1356,7 @@ def _steps(
     job.scratch.mkdir(parents=True, exist_ok=True)
     version = job.scratch / f"{job.minor}.python.txt"
     status["version"] = _logged(runner, job.log, elapsed, "version")(
-        [py, "-c", VERSION_SNIPPET], tree, inner, version
+        [py, *identity_args()], tree, inner, version
     )
     status["python"] = _read_text(version)
     if status["version"] != 0:
@@ -1447,8 +1457,8 @@ def _cached_or_measured(run: _Run, name: str, minor: str, dest: Path, python: "s
     """Make *dest* hold *name*'s records for *minor*: reuse them if evidence, else measure them.
 
     *name* is `base` or `tip`; the cache key is the side's measured tree, the
-    interpreter's full version and the instrument. Without an interpreter
-    version (uv found none) nothing can be reused. A base whose generated repo
+    interpreter's identity and the instrument. Without an interpreter
+    identity (uv found none) nothing can be reused. A base whose generated repo
     did not run (:func:`fixture_stop`) is never reused: it is measured again,
     on every run and pair, for as long as the tag cannot run the fixture.
     """
@@ -1471,7 +1481,7 @@ def _cached_or_measured(run: _Run, name: str, minor: str, dest: Path, python: "s
 
 
 def _probe(run: _Run, minor: str) -> "str | None":
-    """Return the interpreter's full version for *minor*, saying so when uv finds none."""
+    """Return the interpreter's identity for *minor*, saying so when uv finds none."""
     python = interpreter_version(minor, run.runner, run.settings.out / "scratch")
     if python is None:
         print(f"interpreter for {minor} not found by uv; the cache cannot be reused")
@@ -1597,8 +1607,11 @@ def _base_cache_key(base: str, minor: str) -> int:
             print(f"cannot identify the interpreter for {minor}", file=sys.stderr)
             return 2
         # Use the same git objects as measure. Generated files (including
-        # bytecode under tests/_fixtures) must never enter the key.
-        print(f"{measured_tree(repo, base)}-{version}-{instrument_id(repo, 'HEAD')}")
+        # bytecode under tests/_fixtures) must never enter the key. The
+        # identity is a build's whole `sys.version`, commas and spaces
+        # included, which a cache key does not take: it enters as a digest.
+        python = hashlib.sha256(version.encode()).hexdigest()[:16]
+        print(f"{measured_tree(repo, base)}-{python}-{instrument_id(repo, 'HEAD')}")
     except (MeasureError, OSError) as e:
         # stdout is the key, which CI captures: a failure must be read in the log.
         print(str(e), file=sys.stderr)

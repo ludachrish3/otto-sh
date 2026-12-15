@@ -5,13 +5,17 @@
 other job ``needs:`` it, so no validation runs for a head nobody gated.
 """
 
+import hashlib
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
 
+from otto.interpreter_identity import interpreter_identity
 from scripts import local_gate_status, source_mtimes
 from tests._fixtures import suite_caches
 from tests._fixtures.gha_matrix import expand_names as _expand
@@ -429,7 +433,6 @@ def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_o
     assert '"key=$prefix$week"' in naming["run"]
     assert "week=$(date -u +%G-W%V)" in naming["run"]
     assert "ls-files" not in naming["run"], "a key per source tree is a cache per landing"
-    assert "-VV" in naming["run"]
     assert "sha256sum uv.lock" in naming["run"]
 
     reading = steps["Restore the bytecode cache"]
@@ -466,6 +469,30 @@ def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_lockfile_and_saved_o
         " && steps.bytecode-restore.outputs.cache-hit != 'true'"
         " && steps.bytecode.outputs.key || '' }}"
     )
+
+
+def test_the_bytecode_key_names_the_interpreter_as_every_cache_and_record_does():
+    """The key's interpreter is the shared answer to which interpreter this is, asked of the leg's.
+
+    The step's own line runs here with the session's interpreter as the
+    leg's: what it keys on is ``otto.interpreter_identity``'s answer, the
+    build by value, and not a spelling of its own (``python -VV``) that
+    another site would have to match.
+    """
+    naming = {step["name"]: step for step in ACTION["runs"]["steps"]}[
+        "Name the bytecode cache (leg, exact interpreter, lockfile, week)"
+    ]
+    [line] = [line for line in naming["run"].splitlines() if line.startswith("interpreter=")]
+    keyed = subprocess.run(
+        ["bash", "-c", f'{line}\necho "$interpreter"'],
+        cwd=CHECKOUT_ROOT,
+        env={"python": sys.executable, "PATH": os.environ["PATH"]},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    expected = hashlib.sha256((interpreter_identity() + "\n").encode()).hexdigest()[:16]
+    assert keyed == expected
 
 
 def test_the_rewrite_configuration_is_set_in_a_file_the_digest_reads_or_nowhere(tmp_path):
