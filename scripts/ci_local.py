@@ -130,18 +130,18 @@ Vagrantfile and ``make dev`` install uv, the Pythons, Node, strace and the
 kmodcov compilers. A cache only saves a runner time (the import-budget base's
 records stay under ``reports/budget/`` between local runs anyway)."""
 COMPOSITE_PINS: "dict[str, str]" = {
-    "./.github/actions/hostless-setup": "1969158d4922",
+    "./.github/actions/hostless-setup": "f51483bd4b63",
 }
 """Each local composite action treated as a no-op, pinned to its ``action.yml``'s digest."""
 UPLOAD = "actions/upload-artifact@"
 DOWNLOAD = "actions/download-artifact@"
 
 SETUP_SKIPS: "dict[str, str]" = {
-    r"sudo apt-get install -y graphviz": "the dev VM's provisioning installs graphviz",
+    r"scripts/ci_apt_install\.sh graphviz": "the dev VM's provisioning installs graphviz",
 }
 """``run:`` steps (full-text regexes) that install system packages, and why the VM needs none."""
 DENIED = re.compile(
-    r"\bsudo\b|\bapt-get\b|/etc/|ci_drop_unused_apt_sources"
+    r"\bsudo\b|\bapt-get\b|/etc/|ci_drop_unused_apt_sources|ci_apt_install"
     r"|\bgit\s+(?:checkout|switch|reset|clean|stash|config\s+--global)\b"
 )
 """Text no ``run:`` step may run locally unless SETUP_SKIPS or OVERRIDES account for it:
@@ -195,12 +195,16 @@ uv run python scripts/check_breaking_marks.py "$CI_LOCAL_BASE..HEAD"
         "budget-scope",
         "Ask gate_scope whether the diff can move the budget, and the delta which tag is the base",
     ): Override(
-        pin="1c2f2847438e",
+        pin="e0c7ce3a64b2",
         why="CI checks the head out detached; locally the head is HEAD and the base is BASE",
         run="""\
 uv run --no-project --with tomli python scripts/gate_scope.py --budget-eligible \\
   --base "$CI_LOCAL_BASE" --tip HEAD >> "$GITHUB_OUTPUT"
-TAG="$(uv run --no-project python scripts/import_budget_delta.py base-tag --rev "$CI_LOCAL_BASE")"
+REACH="$(uv run --no-project --with tomli python scripts/gate_scope.py --host-record-eligible \\
+  --base "$CI_LOCAL_BASE" --tip HEAD)"
+echo "host_record=${REACH#run=}" >> "$GITHUB_OUTPUT"
+TAG="$(uv run --no-project --with tomli python scripts/import_budget_delta.py base-tag \\
+  --rev "$CI_LOCAL_BASE")"
 {
   echo "tag=$TAG"
   echo "base=$CI_LOCAL_BASE"

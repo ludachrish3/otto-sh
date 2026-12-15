@@ -72,6 +72,7 @@ def test_the_jobs_ci_local_exists_for_are_run_not_skipped() -> None:
         "typecheck-python",
         "docs",
         "api-dump-invariance",
+        "host-record",
         "budget-scope",
         "import-budget-delta",
     } <= run_jobs
@@ -96,6 +97,32 @@ def test_the_docs_job_runs_the_prose_lint_against_the_base() -> None:
     runs = [ci_local.substitute(s.run, ctx) for s in docs.steps if s.kind == "run"]
     assert "uv run nox -s docs" in [r.strip() for r in runs]
     assert any(r.strip() == "make docs-prose BASE=b4se" for r in runs)
+
+
+def test_budget_scope_reports_host_record_independently(tmp_path: Path) -> None:
+    """A host record change need not move the import budget."""
+    scope = next(u for u in ci_local.census(_WORKFLOW) if u.job_id == "budget-scope")
+    step = next(s for s in scope.steps if s.id == "scope")
+    output = tmp_path / "output"
+    stubs = """
+uv() {
+    case "$*" in
+        *--budget-eligible*) echo run=false ;;
+        *--host-record-eligible*) echo run=true ;;
+        *base-tag*) echo v1 ;;
+        *) return 1 ;;
+    esac
+}
+git() { echo head; }
+"""
+    subprocess.run(
+        ["bash", "-ec", stubs + step.run],
+        env={"CI_LOCAL_BASE": "base", "GITHUB_OUTPUT": str(output)},
+        check=True,
+    )
+    values = ci_local.parse_outputs(output.read_text())
+    assert values["run"] == "false"
+    assert values["host_record"] == "true"
 
 
 def test_no_step_ci_local_runs_reaches_for_root() -> None:
@@ -123,6 +150,7 @@ def test_a_new_plain_hostless_job_is_run_without_an_edit_here() -> None:
         (_job({"run": "true", "if": "contains(github.ref, 'x')"}), "contains"),
         (_job({"run": "sudo rm -rf /opt/x"}), "root"),
         (_job({"run": "scripts/ci_drop_unused_apt_sources.sh"}), "root"),
+        (_job({"run": "scripts/ci_apt_install.sh unexpected"}), "root"),
         (_job({"run": "true"}, container={"image": "x"}), "container"),
         (_job({"run": "true", "shell": "pwsh"}), "shell"),
         (_job({"run": "true"}, needs=["no-such-job"]), "no-such-job"),
