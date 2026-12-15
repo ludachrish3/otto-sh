@@ -805,8 +805,9 @@ G11j is the exclusion half, scanning every Makefile recipe, `noxfile.py`,
 knob without positively selecting `-m conformance`; G11k asserts that no CI
 workflow invokes the bed lane, which G11c's union over "the lanes selecting
 `conformance`" would otherwise be satisfied by; and G11l runs the bed lane's
-own recipe — target, env and marker expression read out of the Makefile
-rather than retyped — path-less under `--collect-only`, and asserts it really
+own recipe — target, env, roots and marker expression read out of the
+Makefile rather than retyped — over the recipe's own roots (`tests/conformance`)
+under `--collect-only`, and asserts it really
 resolved `venue=bed` and collected at least one cell of every kind
 `bed_space()` reports. It pins no count, so the property survives resampling
 and lab growth.

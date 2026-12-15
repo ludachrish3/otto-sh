@@ -102,6 +102,7 @@ from tests.unit.test_tier_marker_invariants import (
     _marker_matcher,
     _python_pytest_invocations,
     _selected_roots,
+    makefile_root_variables,
 )
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -1224,6 +1225,22 @@ def test_an_unexpanded_variable_where_a_path_goes_is_refused() -> None:
     assert _selected_roots(["uv", "run", "pytest", "tests/unit", "||", "$(MAKE)"]) == [
         _REPO / "tests/unit"
     ], "a shell command after the pytest argv is not one of its roots"
+
+
+def test_a_roots_variable_reads_as_the_roots_it_names() -> None:
+    """A lane that names its roots once in a `*_ROOTS` variable reads like one that spells
+    them inline; an undeclared one is still refused, and other references stay literal."""
+    named = (
+        "PAIR_ROOTS := tests/unit tests/e2e\n"
+        'leg:\n\tuv run pytest $(PAIR_ROOTS) -m "unit" -n $(WORKERS)\n'
+    )
+    inline = 'leg:\n\tuv run pytest tests/unit tests/e2e -m "unit" -n $(WORKERS)\n'
+    (tokens,) = _makefile_pytest_invocations(named)
+    assert [tokens] == _makefile_pytest_invocations(inline), tokens
+    assert _selected_roots(tokens) == [_REPO / "tests/unit", _REPO / "tests/e2e"]
+    (undeclared,) = _makefile_pytest_invocations('leg:\n\tuv run pytest $(NO_ROOTS) -m "u"\n')
+    with pytest.raises(AssertionError, match="unexpanded"):
+        _selected_roots(undeclared)
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
@@ -2951,15 +2968,17 @@ def test_the_coverage_bed_lane_is_the_bed_half_of_the_coverage_selection() -> No
     are the coverage selection and they share no item, so a src-leaf tip that
     runs the bed lane and lets the PR's CI run the hostless slice has run every
     test `make coverage` would, once. The roots differ — the bed lane runs over
-    `tests/integration tests/e2e`, the hostless slice over `tests/unit tests/e2e` — and the
+    `$(BED_HALF_ROOTS)`, the hostless slice over `tests/unit tests/e2e` — and the
     partition still holds because every `tests/integration` item is
     integration-marked by its conftest (the bed's) and `tests/busybox`,
     `tests/conformance` and `tests/cut_sweep` are excluded by marker on both sides. The three legs
     together select what the former single primary pair did — pinned by
     `test_the_three_primary_legs_select_what_the_former_primary_pair_did`. The bed lane is
     uninstrumented on both legs (`--no-cov`: a floor-less pass/fail lane that
-    leaves no coverage stamp) and its twin is the `-n0` leg. The collected-set
-    check below also guards against a bed test appearing outside those roots.
+    leaves no coverage stamp) and its twin is the `-n0` leg. Both legs name their
+    roots through the one Makefile variable, read here rather than restated, and
+    `test_bed_roots_keep_every_item_selected_by_the_marker` guards against a bed
+    test appearing outside them.
     """
     variables = _makefile_marker_variables(_MAKEFILE_TEXT)
     body = variables["M_COVERAGE"]
@@ -2993,8 +3012,13 @@ def test_the_coverage_bed_lane_is_the_bed_half_of_the_coverage_selection() -> No
         f"(integration or embedded) and {body} and not serial_timing",
         f"serial_timing and (integration or embedded) and {body}",
     ], legs
-    assert all(leg.roots == ("tests/integration", "tests/e2e") for leg in legs), legs
+    roots = tuple(makefile_root_variables(_MAKEFILE_TEXT)["BED_HALF_ROOTS"].split())
+    assert roots, "BED_HALF_ROOTS names no root"
+    assert all(leg.roots == roots for leg in legs), (roots, legs)
     live = makefile_live_recipe(_MAKEFILE_TEXT, "coverage-bed")
+    spelled = [line for line in live if re.search(r"\bpytest\b", line)]
+    assert len(spelled) == 2, spelled
+    assert all("$(BED_HALF_ROOTS)" in line for line in spelled), spelled
     recipe = _makefile_pytest_invocations("\n".join(live))
     assert len(recipe) == 2, recipe
     assert all("--no-cov" in argv for argv in recipe), recipe
