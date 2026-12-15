@@ -474,6 +474,54 @@ def docs_conf(monkeypatch):
     return module
 
 
+def test_the_build_documents_with_conf_s_documenters_on_every_sphinx_it_allows(
+    docs_conf, tmp_path, monkeypatch
+):
+    """Autodoc's registry holds conf.py's documenters once Sphinx is set up, and nothing warns.
+
+    Sphinx 9's autodoc registers its own documenters at ``config-inited``,
+    after every ``setup()``: one registered in ``setup()`` was replaced by the
+    stock one and its directive warned, which fails the ``-W`` build. And
+    unless the build asks for the class-based autodoc, Sphinx 9 documents with
+    directives that never consult the registry. An app with autodoc and
+    conf.py's registration, under conf.py's autodoc settings, must come up
+    with conf.py's documenters behind every ``auto`` directive and no warning,
+    whichever Sphinx the environment has.
+    """
+    from io import StringIO
+
+    from docutils.parsers.rst import directives
+    from sphinx.ext.autodoc.directive import AutodocDirective
+    from sphinx.testing.util import SphinxTestApp
+
+    monkeypatch.setitem(sys.modules, "_otto_docs_conf_under_test", docs_conf)
+    (tmp_path / "index.rst").write_text("Index\n=====\n", encoding="utf-8")
+    (tmp_path / "conf.py").write_text(
+        "import _otto_docs_conf_under_test as docs\n"
+        "extensions = ['sphinx.ext.autodoc']\n"
+        "autodoc_use_legacy_class_based = docs.autodoc_use_legacy_class_based\n"
+        "def setup(app):\n"
+        "    docs.register_documenters(app)\n",
+        encoding="utf-8",
+    )
+    warnings = StringIO()
+    app = SphinxTestApp("dummy", srcdir=tmp_path, status=StringIO(), warning=warnings)
+    try:
+        registered = dict(app.registry.documenters)
+        # The directive each name runs, looked up before cleanup restores docutils' table.
+        runs = {
+            objtype: directives.directive(f"auto{objtype}", None, None)[0]
+            for objtype in [*registered, "module", "function"]
+        }
+    finally:
+        app.cleanup()
+    ours = docs_conf._DOCUMENTERS
+    assert {d.objtype: registered.get(d.objtype) for d in ours} == {d.objtype: d for d in ours}
+    assert {"module", "function"} <= set(registered), "autodoc's class-based documenters"
+    assert set(runs.values()) == {AutodocDirective}
+    assert warnings.getvalue() == ""
+
+
 def test_conf_s_signature_rewrites_show_a_none_defaulted_cli_parameter_with_one_none(docs_conf):
     """The rewrite chain autodoc runs (``_process_signature``), on ``BaseHost.login``'s shape.
 

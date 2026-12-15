@@ -160,6 +160,12 @@ autodoc_default_options = {
     "exclude-members": "model_config",
 }
 autodoc_typehints = "signature"
+# Sphinx 9 rewrote autodoc without documenter classes and keeps the class-based
+# one behind this switch. This file's documenters (``_DOCUMENTERS``) do what no
+# autodoc event can: leave a value out, document a re-exported constant, take
+# annotations back out. So the build keeps the class-based autodoc on every
+# Sphinx the dev group allows; Sphinx 8 has only that one and ignores the name.
+autodoc_use_legacy_class_based = True
 
 # Sphinx 7.3+ auto-generates py:param cross-references; for TypeVar-typed
 # parameters (T in do_for_all_hosts, TypeVar in is_literal) these
@@ -1004,11 +1010,30 @@ def _drop_private_bases(
     bases[:] = [b for base in bases for b in public(base)]
 
 
+#: The documenters this build uses in place of autodoc's, and the one it adds.
+_DOCUMENTERS = (_ClassDocumenter, _DataDocumenter, _AttributeDocumenter, _ReexportedDataDocumenter)
+
+
+def _add_documenters(app, config):  # noqa: ARG001 — Sphinx config-inited event signature
+    """Put :data:`_DOCUMENTERS` in autodoc's registry over the stock ones of the same type."""
+    for documenter in _DOCUMENTERS:
+        app.add_autodocumenter(documenter, override=True)
+
+
+def register_documenters(app):
+    """Have *app* document with :data:`_DOCUMENTERS` once autodoc has registered its own.
+
+    Sphinx 9's autodoc registers its documenters at ``config-inited``, after
+    every ``setup()`` has run, and one registered then replaces a documenter of
+    the same type registered here. So these go in at the end of that event
+    (autodoc's listener has the default priority, 500); on Sphinx 8, whose
+    autodoc registers in its own ``setup()``, that is after autodoc too.
+    """
+    app.connect("config-inited", _add_documenters, priority=900)
+
+
 def setup(app):
-    app.add_autodocumenter(_ClassDocumenter, override=True)
-    app.add_autodocumenter(_DataDocumenter, override=True)
-    app.add_autodocumenter(_AttributeDocumenter, override=True)
-    app.add_autodocumenter(_ReexportedDataDocumenter)
+    register_documenters(app)
     app.connect("source-read", _substitute_version_token)
     app.connect("builder-inited", _generate_docs_media)
     app.connect("builder-inited", _generate_rendered_pages)
