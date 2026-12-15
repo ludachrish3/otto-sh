@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 
 from otto.config.cache_maintenance import MARKER_FILENAMES
-from otto.config.completion_cache import CACHE_FILENAME, install_dirname
+from otto.config.completion_cache import CACHE_FILENAME
 from otto.config.home import workspace_key
+from otto.home_root import install_dirname
 from tests._fixtures.labdata import write_lab_json
 from tests._fixtures.shim_project import CREDS, HOSTS, LINKS, make_shim_project
 from tests.e2e._otto_subprocess import run_otto

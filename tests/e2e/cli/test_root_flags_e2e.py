@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from otto.config.completion_cache import install_dirname
 from otto.config.home import workspace_key
+from otto.home_root import install_dirname
 from tests.e2e._otto_subprocess import PROJECT_E2E, assert_no_output_dir, run_otto
 
 pytestmark = pytest.mark.hostless

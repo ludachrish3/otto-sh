@@ -17,8 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from otto.config.completion_cache import CACHE_FILENAME, install_dirname
+from otto.config.completion_cache import CACHE_FILENAME
 from otto.config.home import workspace_key
+from otto.home_root import install_dirname
 from tests._fixtures.labdata import write_lab_json
 from tests._fixtures.project_scaffold import make_project
 from tests.e2e._otto_subprocess import run_otto

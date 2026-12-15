@@ -28,8 +28,8 @@ from pathlib import Path
 
 import pytest
 
-from otto.config.completion_cache import install_dirname
 from otto.config.home import workspace_key
+from otto.home_root import install_dirname
 from otto.utils import WaitTimeoutError, wait_for
 from tests._fixtures._host_pool import UNIX_POOL as _UNIX_POOL
 from tests._fixtures._host_pool import lease_unix_host

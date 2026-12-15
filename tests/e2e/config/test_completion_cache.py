@@ -15,9 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from otto.config.completion_cache import SCHEMA_VERSION, install_dirname
+from otto.config.completion_cache import SCHEMA_VERSION
 from otto.config.home import workspace_key
 from otto.config.remote_completion_cache import REMOTE_CACHE_FILENAME
+from otto.home_root import install_dirname
 from tests.e2e._otto_subprocess import PROJECT1, PROJECT_E2E, assert_no_output_dir, run_otto
 
 pytestmark = [pytest.mark.hostless, pytest.mark.xdist_group("completion_cache")]

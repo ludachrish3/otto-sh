@@ -112,9 +112,12 @@ def test_the_install_identity_is_one_function_the_shim_and_the_writers_share():
     the leaf's own function object, so the shim cannot look in another
     ``install-<hash8>`` directory than the one the writer used.
     """
-    for module in (sc, cc):
-        assert module.install_identity is home_root.install_identity, module.__name__
-        assert module.install_dirname is home_root.install_dirname, module.__name__
+    assert sc.install_identity is home_root.install_identity
+    assert sc.install_dirname is home_root.install_dirname
+    # The cache's writers import the leaf where they read or write a file; a
+    # module-level copy of either name would be a second definition to drift.
+    assert not hasattr(cc, "install_identity")
+    assert not hasattr(cc, "install_dirname")
     identity = home_root.install_identity()
     assert identity["package"] == str(Path(otto.__file__).parent)
     assert identity["prefix"] == sys.prefix
@@ -136,7 +139,7 @@ def free_entry(tmp_path, monkeypatch):
     )
     path = cc._cache_path()
     assert path is not None
-    assert path.parent.name == cc.install_dirname()
+    assert path.parent.name == home_root.install_dirname()
     yield path
     bootstrap.invalidate()
 
@@ -157,3 +160,13 @@ def test_an_entry_another_install_wrote_is_handed_over_by_the_shim_and_missed_by
     assert out.stale
     assert out.reason == "another install's cache"
     assert cc.read_cache([]) is None
+
+
+def test_importing_the_completion_cache_does_not_load_the_install_identity():
+    """Every tracked command imports ``completion_cache``; only one that reads or
+    writes a cache file needs the identity. Loading ``otto.home_root`` at import
+    added a module to every tracked surface (CI's ``import-budget-delta``).
+    """
+    code = "import sys, otto.config.completion_cache; print('otto.home_root' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "False"

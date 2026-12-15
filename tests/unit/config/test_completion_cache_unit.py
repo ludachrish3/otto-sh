@@ -23,6 +23,7 @@ import pytest
 import typer
 
 import otto.cli.registry as cli_registry
+from otto import home_root
 from otto.config import completion_cache as cc
 from otto.host.os_profile import ProfileContext
 from otto.labs.json_repository import LAB_FILENAME
@@ -72,7 +73,7 @@ def _sections_file(
     }
     return {
         "schema": cc.SCHEMA_VERSION,
-        "install": cc.install_identity(),
+        "install": home_root.install_identity(),
         "sections": {
             s.name: {
                 "fingerprint": section_digest(s, projects),
@@ -153,7 +154,7 @@ def test_the_project_free_run_keeps_an_entry_in_its_own_home(tmp_path: Path, mon
     monkeypatch.delenv("OTTOPATH", raising=False)
     assert cc.cache_rebuild_is_worthwhile([]) is True
     cc.write_cache([], instructions=[], hosts=[], commands=[{"name": "x", "help": None}])
-    assert cc._cache_path() == workspace_home([]) / cc.install_dirname() / cc.CACHE_FILENAME
+    assert cc._cache_path() == workspace_home([]) / home_root.install_dirname() / cc.CACHE_FILENAME
     stored = cc.read_cache([])
     assert stored is not None
     assert stored["commands"] == [{"name": "x", "help": None}]
@@ -1831,4 +1832,4 @@ def test_cache_path_with_a_home_is_none_when_the_cache_is_off(cache_off, tmp_pat
 
 
 def test_cache_path_with_a_home_uses_it_when_on(tmp_path):
-    assert cc._cache_path(tmp_path) == tmp_path / cc.install_dirname() / cc.CACHE_FILENAME
+    assert cc._cache_path(tmp_path) == tmp_path / home_root.install_dirname() / cc.CACHE_FILENAME

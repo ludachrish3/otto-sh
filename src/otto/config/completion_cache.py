@@ -145,7 +145,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, get_args, get_origin
 
-from ..home_root import install_dirname, install_identity
 from . import corpus_snapshot
 
 if TYPE_CHECKING:
@@ -470,6 +469,7 @@ def _cache_path(home: Path | None = None) -> Path | None:
     # Function-local imports: this module is loaded early during config
     # bootstrap, so defer them to call time (home reads a fresh
     # OttoEnvSettings, which tests monkeypatch).
+    from ..home_root import install_dirname
     from .home import workspace_home
     from .user_settings import cache_enabled
 
@@ -485,6 +485,10 @@ def _is_current(data: object) -> bool:
     byte of the file (:data:`SCHEMA_VERSION`, :func:`~otto.home_root.install_identity`); a
     writer keeps the stored sections only when it holds too.
     """
+    # Imported here, not at module level: the identity is read only where a
+    # cache file is, and every tracked command imports this module without one.
+    from ..home_root import install_identity
+
     return (
         isinstance(data, dict)
         and data.get("schema") == SCHEMA_VERSION
@@ -1609,6 +1613,7 @@ def write_sections(
     (:func:`_payload_hit_a_deadline`). The shim enforces the same stored
     value, so the two cannot disagree.
     """
+    from ..home_root import install_identity  # see _is_current
     from .cache_sections import (
         SECTIONS,
         entry_key_paths,

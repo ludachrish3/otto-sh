@@ -143,7 +143,8 @@ class TestCacheRelocation:
     """Both caches live in the workspace home, and one function decides it."""
 
     def test_the_main_cache_lands_in_the_workspace_home(self, monkeypatch, tmp_path):
-        from otto.config.completion_cache import _cache_path, install_dirname
+        from otto.config.completion_cache import _cache_path
+        from otto.home_root import install_dirname
 
         project = tmp_path / "proj"
         project.mkdir()
@@ -155,8 +156,8 @@ class TestCacheRelocation:
     def test_the_remote_cache_follows_without_its_own_derivation(self, monkeypatch, tmp_path):
         """F2: the remote cache derives from _cache_path BY DESIGN. If this
         passes while the main cache moved, the single-source rule held."""
-        from otto.config.completion_cache import install_dirname
         from otto.config.remote_completion_cache import _path
+        from otto.home_root import install_dirname
 
         project = tmp_path / "proj"
         project.mkdir()

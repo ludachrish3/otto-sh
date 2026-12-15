@@ -625,7 +625,7 @@ def test_clear_workspace_never_reaches_the_lab_name_records(tmp_path):
 
 def _mk_install(ws, *, age: float, name: "str | None" = None):
     """An install directory in *ws* holding the cache file and its sidecar, *age* old."""
-    from otto.config.completion_cache import install_dirname
+    from otto.home_root import install_dirname
 
     d = ws / (name or install_dirname())
     d.mkdir(parents=True)
@@ -639,7 +639,7 @@ def _mk_install(ws, *, age: float, name: "str | None" = None):
 def test_matcher_accepts_the_live_install_directory_name(tmp_path):
     """Couples the install matcher to the LIVE name format: drift breaks loudly."""
     from otto.config.cache_maintenance import _INSTALL_RE
-    from otto.config.completion_cache import install_dirname
+    from otto.home_root import install_dirname
 
     assert _INSTALL_RE.fullmatch(install_dirname())
 
