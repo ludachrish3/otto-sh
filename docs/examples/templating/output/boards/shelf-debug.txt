@@ -1,0 +1,16 @@
+INFO     fleet of interest: 3 of 4 lab hosts (1 project(s), 0 excluded)
+                                                   products in lab shelf
+╭──────────┬───────┬──────┬─────────┬──────────────┬─────────┬─────────────┬──────────────────────────────────┬────────────╮
+│ name     │ kind  │ wave │ variant │ instrumented │ project │ hosts       │ artifact                         │ stage dir  │
+├──────────┼───────┼──────┼─────────┼──────────────┼─────────┼─────────────┼──────────────────────────────────┼────────────┤
+│ firmware │ shell │    0 │ debug   │ missing      │ boards  │ shelf-ctl-0 │ build/debug/ctl-4.2.0.bin        │ login home │
+│ firmware │ shell │    0 │ debug   │ missing      │ boards  │ shelf-lc-1  │ build/debug/lc-primary-4.1.3.bin │ login home │
+│ firmware │ shell │    0 │ debug   │ missing      │ boards  │ shelf-lc-2  │ build/debug/lc-4.1.3.bin         │ login home │
+╰──────────┴───────┴──────┴─────────┴──────────────┴─────────┴─────────────┴──────────────────────────────────┴────────────╯
+not used in this lab:
+  firmware (shell, boards): variant 'field' (run is debug)
+  firmware (shell, boards): variant 'field' (run is debug)
+  firmware (shell, boards): variant 'field' (run is debug)
+  firmware (shell, boards): variant 'field' (run is debug)
+  firmware (shell, boards): variant 'field' (run is debug)
+  firmware (shell, boards): variant 'field' (run is debug)

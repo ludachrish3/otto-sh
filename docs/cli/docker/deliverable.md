@@ -33,6 +33,7 @@ Its layout:
 ```text
 docker-deliverable/
 ├── .otto/settings.toml
+├── .otto/products.jsonnet       # the products (step 4)
 ├── lab_data/lab.json            # docker-host (the parent: it runs the containers), edge
 ├── docker/api/
 │   ├── Dockerfile
@@ -265,12 +266,12 @@ $ otto --lab example_lab docker compose down deliverable
 
 Deploying by hand is fine while you work on the stack. To have
 `otto run install` build and bring it up, and `otto run cleanup` take it
-down, declare it as a `docker_compose` product of the host that runs it:
+down, declare it as a `docker_compose` product of the host that runs it, in
+the project's product list:
 
-```{literalinclude} ../../examples/docker-deliverable/.otto/settings.toml
-:language: toml
-:start-after: "# doc: begin products"
-:end-before: "# doc: end products"
+```{literalinclude} ../../examples/docker-deliverable/.otto/products.jsonnet
+:language: jsonnet
+:caption: .otto/products.jsonnet
 ```
 
 `api-stack` is the stack:
@@ -321,10 +322,10 @@ Otto adds no coverage machinery for containers. The `agent` entry in step 4:
 - `stage_dir` is set so the agent lands at a known path,
   `/opt/deliverable`, which the `install`, `check` and `uninstall` commands
   name.
-- `instrumented = true` says the agent is built with coverage, so `cleanup`
+- `instrumented: true` says the agent is built with coverage, so `cleanup`
   sweeps its counters and the previews show that whether or not
   `build/agent` is built yet ({ref}`the coverage lifecycle <cov-dir-lifecycle>`).
-- `cov_dir = "/cov/agent"` is where its counters go. `/cov` is the
+- `cov_dir: '/cov/agent'` is where its counters go. `/cov` is the
   directory `compose.yml` mounts from the docker host
   (`/tmp/deliverable-cov:/cov`), so the counters are files on
   `docker-host` as well as in the container. Put `cov_dir` in a directory

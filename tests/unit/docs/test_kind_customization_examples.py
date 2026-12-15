@@ -2,10 +2,11 @@
 
 ``docs/configuration/declared-products-tools.md`` teaches one subclass per
 product kind and dev-tool kind, from real files under ``docs/examples/``: the
-class, and a settings fragment beside it. For every example this suite
+class, and a list fragment beside it. For every example this suite
 
-- loads the fragment through the real settings model and builds the entry
-  through the registry's ``class =`` route;
+- renders the fragment, a ``.jsonnet`` list, and validates its one entry as the
+  loader validates a list file, then builds it through the registry's
+  ``class`` route;
 - runs the class's real hooks against a host that records them in the plan's
   vocabulary, and expects exactly the lines :func:`~otto.host.product.plan_of`
   previews, with no note (the example overrides ``plan``);
@@ -24,8 +25,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
-import tomli
 
+from otto.config.declared_lists import entries_from_objects
+from otto.config.scope import Seam
 from otto.declared import DeclaredEntry
 from otto.host import (  # noqa: F401 — imports register the kinds
     docker_image_kind,
@@ -36,9 +38,9 @@ from otto.host import (  # noqa: F401 — imports register the kinds
 from otto.host.dev_tool import DEV_TOOL_KIND_BUILDER
 from otto.host.product import PRODUCT_KIND_BUILDER, ProductPlan, plan_of
 from otto.kmodcov import INTERFACE
-from otto.models.settings import SettingsModel
 from otto.project.plan import HostPlan, ProductPlanEntry, ProjectPlan
 from otto.project.render import render_plan
+from tests._fixtures.declared_lists import list_objects
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.recording_hosts import EmbeddedPlanRecorder, PlanRecorder
 
@@ -59,7 +61,7 @@ class Example:
     """The project's import root, relative to the project."""
     module: str
     """The example's dotted module name."""
-    seam: str
+    seam: "Seam"
     reads: tuple[str, ...] = ()
     """Commands a hook READS the host with (filtered out: a plan shows actions)."""
     resident: str | None = None
@@ -77,7 +79,7 @@ class Example:
 
     @property
     def fragment(self) -> Path:
-        return self.directory / f"{self.stem}.toml"
+        return self.directory / f"{self.stem}.jsonnet"
 
     @property
     def rendered(self) -> Path:
@@ -165,11 +167,14 @@ class _BareHost:
 
 
 def _entry(example: Example, base_dir: Path, **changes: object) -> DeclaredEntry:
-    """The fragment's one entry, parsed by the settings model as ``.otto/settings.toml`` is."""
-    table = tomli.loads(example.fragment.read_text(encoding="utf-8"))
-    settings = SettingsModel.model_validate({"name": example.project, "version": "0.1.0", **table})
-    (spec,) = getattr(settings, example.seam)
-    entry = spec.to_runtime(owner=example.project, base_dir=base_dir, seam=example.seam)
+    """The fragment's one entry, rendered and validated as a project's list file is."""
+    (entry,) = entries_from_objects(
+        list_objects(example.fragment),
+        seam=example.seam,
+        owner=example.project,
+        root=base_dir,
+        origin=example.fragment,
+    )
     for key, value in changes.items():
         if value is None:
             entry.params.pop(key, None)

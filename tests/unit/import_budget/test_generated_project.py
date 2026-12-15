@@ -1,4 +1,6 @@
 def test_realistic_project_is_shaped_like_a_real_one(tmp_path):
+    import tomli
+
     from tests._fixtures.generated_project import generate_project
     from tests._fixtures.paths import BUDGET_PROJECT_LAB
 
@@ -15,8 +17,9 @@ def test_realistic_project_is_shaped_like_a_real_one(tmp_path):
     # A JSON lab source over the budget project's own lab, read in place, never a
     # render: the release delta generates this project under the previous
     # release's otto, and the file sits outside the fixture root (workspace).
-    assert 'backend = "json"' in settings
-    assert "jsonnet" not in settings
+    # Parsed, not searched: the lab path is absolute, and a checkout whose path
+    # holds "jsonnet" would otherwise read as a jsonnet source.
+    assert [source["backend"] for source in tomli.loads(settings)["lab"]["sources"]] == ["json"]
     assert f'paths = ["{BUDGET_PROJECT_LAB}"]' in settings
     assert not BUDGET_PROJECT_LAB.is_relative_to(tmp_path)
 

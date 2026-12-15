@@ -28,8 +28,8 @@ inside `otto test`'s pytest session, so they may register nothing
 | a power controller | `register_power_controller` | {ref}`power-controllers` |
 | a session setup hook | `register_session_setup` | {doc}`../../extend/extending-backends` |
 | a login proxy | `register_login_proxy` | {doc}`../../extend/extending-backends` |
-| a settings-declared product kind | `register_product_kind` | {doc}`../../configuration/declared-products-tools` |
-| a settings-declared dev-tool kind | `register_dev_tool_kind` | {doc}`../../configuration/declared-products-tools` |
+| a declared product kind | `register_product_kind` | {doc}`../../configuration/declared-products-tools` |
+| a declared dev-tool kind | `register_dev_tool_kind` | {doc}`../../configuration/declared-products-tools` |
 | dev tools on hosts | `register_dev_tool_provider` | {ref}`dev-tool-providers` |
 | products on hosts | `register_product_provider` | {doc}`../../extend/product-providers` |
 | a host source (lab repository) | {func}`otto.labs.register_lab_repository` | {doc}`../../extend/lab-source-backends` |

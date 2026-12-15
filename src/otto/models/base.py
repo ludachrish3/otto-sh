@@ -270,6 +270,21 @@ def wrap_secret_values(data: object) -> None:
             slot.parent[slot.key] = SecretStr(value)
 
 
+def holds_secret(data: object) -> bool:
+    """Return whether *data*, a parsed document, holds a secret value at any depth.
+
+    A value the one walk (``_secret_slots``) stops at: a non-``None`` value
+    under a :data:`SECRET_DATA_KEYS` key, a ``SecretStr`` or a plain string
+    alike. For a writer that must not keep, or a printer that must not show,
+    what such a document holds.
+
+    >>> from otto.models.base import holds_secret
+    >>> holds_secret([{"name": "fw", "creds": {"password": "x"}}]), holds_secret({"password": None})
+    (True, False)
+    """
+    return any(True for _ in _secret_slots(data))
+
+
 REDACTED = "<redacted>"
 """The placeholder :func:`redacted_copy` puts where a printed document held a secret value.
 

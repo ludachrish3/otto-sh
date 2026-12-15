@@ -53,20 +53,29 @@ otto host router1 install --debug-level 3
 ## Using it on the host
 
 Read the value with `otto.get_options(Acme)`, since a product's hook has no
-context in hand. Here the product `agent` is declared in `.otto/settings.toml`,
-and its entry names a class, `Agent`, that passes the level to the installer:
+context in hand. Here the product `agent` is declared in
+`.otto/products.jsonnet`, and its entry names a class, `Agent`, that passes the
+level to the installer:
+
+```jsonnet
+// .otto/products.jsonnet
+[
+  {
+    name: 'agent',
+    class: 'my_lab_instructions.products:Agent',
+    artifact: 'build/agent.tar.gz',
+    stage_dir: '/opt/agent',
+    check: 'agent-status',
+    uninstall: 'agent-uninstall',
+  },
+]
+```
+
+A project that declares a product also scopes itself, in `.otto/settings.toml`:
 
 ```toml
 [project]
-lab_patterns = [".*"]   # required once a project declares [[products]]
-
-[[products]]
-name = "agent"
-class = "my_lab_instructions.products:Agent"
-artifact = "build/agent.tar.gz"
-stage_dir = "/opt/agent"
-check = "agent-status"
-uninstall = "agent-uninstall"
+lab_patterns = [".*"]
 ```
 
 Without `lab_patterns` in a `[project]` table, otto exits 1 at startup

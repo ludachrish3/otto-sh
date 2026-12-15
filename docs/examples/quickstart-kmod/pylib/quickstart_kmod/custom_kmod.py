@@ -3,8 +3,8 @@
 The module reads a data file from ``data_dir``: install loads the module and
 then copies the file there from where the host's firmware package put it,
 ``is_installed`` asks both questions, and uninstall removes the copy after
-unloading. Loaded only by ``custom_kmod.toml`` beside it, never by this
-project's own ``settings.toml``. The docs page that teaches it
+unloading. Loaded only by ``custom_kmod.jsonnet`` beside it, never by this
+project's own lists. The docs page that teaches it
 (``docs/configuration/declared-products-tools.md``) includes this file.
 """
 

@@ -1,9 +1,11 @@
 """Product-provider registry + ingest application (code-customization model)."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from otto.declared import DeclaredEntry
 from otto.host.element import Element
 from otto.host.product import apply_product_providers, register_product_provider
 from tests._fixtures.bootstrap_seam import fail_composition
@@ -379,7 +381,8 @@ def test_source_lab_is_stamped_before_the_providers_run():
 
 def _declared(name, owner="declrepo"):
     """A product the declared loop attached: origin 'declared', owner stamped."""
-    return SimpleNamespace(name=name, owner=owner, origin="declared")
+    entry = DeclaredEntry(name=name, kind="shell", seam="products", owner=owner, base_dir=Path())
+    return SimpleNamespace(name=name, owner=owner, origin="declared", source_entry=entry)
 
 
 def test_a_provider_name_held_by_a_declared_entry_is_refused_naming_both_sites():
@@ -396,8 +399,8 @@ def test_a_provider_name_held_by_a_declared_entry_is_refused_naming_both_sites()
     assert str(e.value) == (
         "[[products]] 'fw' (project declrepo) is also defined by provider "
         f"{products.__module__}:{products.__qualname__} (project coderepo) — a product is "
-        "defined in data OR in code; to give a declared entry custom behaviour, set "
-        '`class = "pkg.mod:Class"` on it'
+        "defined in data OR in code; to give a declared entry custom behaviour, give it a "
+        "`class` of `pkg.mod:Class`"
     )
 
 

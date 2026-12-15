@@ -27,6 +27,7 @@ from otto.models.settings import (
     CoverageSettingsSpec,
     CoverageTierSpec,
     CoverageTierToolchainSpec,
+    DeclaredFilesSpec,
     DependenciesSpec,
     DockerSettingsSpec,
     LabConfigSpec,
@@ -41,9 +42,10 @@ from otto.models.settings import (
 # The "#:schema" editor directive is excluded by its ":".
 _COMMENTED = re.compile(r"^#(?![ :])")
 
-# Every top-level SettingsModel field is templated — nothing is intentionally
-# omitted now that the legacy passthrough fields are gone.
-_OMITTED_TOP_LEVEL: set[str] = set()
+# Every top-level SettingsModel field is templated except the deprecated
+# [[products]] / [[dev_tools]] arrays: the template teaches the list files
+# (.otto/products.jsonnet, .otto/dev_tools.jsonnet) instead.
+_OMITTED_TOP_LEVEL: set[str] = {"products", "dev_tools"}
 # Per-section omissions: free-form sub-tables pointed at docs instead.
 #
 # [inventory]/[creds] are NOT here: unlike every other section below, they are
@@ -61,6 +63,9 @@ _SECTION_SPECS = {
     "docker": (DockerSettingsSpec, set()),
     "dependencies": (DependenciesSpec, set()),
     "project": (ProjectScopeSpec, set()),
+    # The two path overrides are prose, not commented keys: uncommented, each would
+    # name a list file the scaffold does not create, which compile_settings refuses.
+    "declared": (DeclaredFilesSpec, {"products", "dev_tools"}),
 }
 
 
@@ -270,11 +275,30 @@ def _section(text: str, header: str) -> str:
 
 
 def test_the_scaffold_says_a_declared_product_or_dev_tool_needs_the_project_table() -> None:
-    """#1515: bootstrap refuses a declared [[products]]/[[dev_tools]] entry with no
-    [project] table, so the scaffold names that condition, not only a provider."""
+    """#1515: bootstrap refuses a declared product or dev tool with no [project]
+    table, so the scaffold names that condition, not only a provider."""
     project = _section(SETTINGS_TEMPLATE, "# --- [project]")
-    assert "[[products]]" in project
-    assert "[[dev_tools]]" in project
+    assert "declares a product or dev tool" in project
     assert "REQUIRED" in project
-    declared = _section(SETTINGS_TEMPLATE, "# --- [[products]] / [[dev_tools]]")
+    declared = _section(SETTINGS_TEMPLATE, "# --- Products and dev tools")
     assert "requires the [project]" in declared
+
+
+def test_the_scaffold_teaches_the_list_files_not_the_deprecated_arrays() -> None:
+    """#2118: the arrays are deprecated, so no line of the template declares one,
+    commented or not; the products section names the two list files."""
+    assert "[[products]]" not in SETTINGS_TEMPLATE
+    assert "[[dev_tools]]" not in SETTINGS_TEMPLATE
+    declared = _section(SETTINGS_TEMPLATE, "# --- Products and dev tools")
+    assert ".otto/products.jsonnet" in declared
+    assert ".otto/dev_tools.jsonnet" in declared
+
+
+def test_uncommented_template_compiles_as_the_loader_compiles_it(tmp_path) -> None:
+    """Every commented key enabled at once still loads: no list is declared in two places."""
+    from otto.config.project import compile_settings
+
+    compiled = compile_settings(_uncommented(), tmp_path)
+    assert compiled.declared_sources == {}
+    assert compiled.declared_products == []
+    assert compiled.declared_import_paths == [tmp_path / "lab_data" / "lib"]

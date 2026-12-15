@@ -15,8 +15,8 @@ product into pydantic and diverge from the sibling host strategies
 Concrete subclasses pick their own data representation (``@dataclass`` or an
 ``OttoModel``).
 
-Products are customized in project config or code, never lab data: a
-``[[products]]`` entry in ``.otto/settings.toml`` declares the common cases
+Products are customized in project config or code, never lab data: an
+entry in ``.otto/products.jsonnet`` declares the common cases
 (see :mod:`otto.declared` and :func:`register_product_kind`), and a
 :func:`register_product_provider` callback from a ``.otto`` init module
 remains the code route for whatever the match table cannot express. A product
@@ -50,6 +50,7 @@ from ..declared import (
     _check_resolved_kind_entry,
     _validate_kind_entry,
     declared_for_host,
+    entry_origin,
 )
 from ..registry import Ref, Registry, Subscription, registration_boundary
 from ..result import Result
@@ -2357,10 +2358,11 @@ def defined_twice(
     )
     noun = "dev tool" if seam == "dev_tools" else "product"
     registered = f"project {provider_owner}" if provider_owner else "registered outside any project"
+    origin = entry_origin(holder.source_entry)
     return (
-        f"[[{seam}]] {holder.name!r} (project {holder.owner}) is also defined by provider "
+        f"{origin} {holder.name!r} (project {holder.owner}) is also defined by provider "
         f"{where} ({registered}) — a {noun} is defined in data OR in code; to give "
-        'a declared entry custom behaviour, set `class = "pkg.mod:Class"` on it'
+        "a declared entry custom behaviour, give it a `class` of `pkg.mod:Class`"
     )
 
 

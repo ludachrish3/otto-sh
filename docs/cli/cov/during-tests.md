@@ -130,7 +130,7 @@ it concluded.  An excerpt, at a narrow terminal:
 │ test2 │ agent   │ unknown      │
 ╰───────┴─────────┴──────────────╯
  unknown = the product cannot tell: override Product.instrumented(),
-        or set `instrumented = true` on the [[products]] entry
+        or set `instrumented` to true in the product's entry
 
 error: otto test --cov: no instrumented product — coverage cannot be collected.
 ```
@@ -147,8 +147,8 @@ Three verdicts:
   an archive the scan cannot see inside. An unknown counts as *not*
   instrumented. It is the only verdict with a remedy, and the table's
   caption, shown only when an unknown is present, names it: override
-  `Product.instrumented()`, or set `instrumented = true` on the
-  `[[products]]` entry.
+  `Product.instrumented()`, or set `instrumented` to true in the product's
+  entry.
 
 A product whose artifact the tests themselves build at run time is therefore
 `unknown` at decision time, which is before the build: build it first, or

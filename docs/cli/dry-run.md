@@ -151,7 +151,9 @@ dry run: no command body was run and no device was contacted
 ```
 
 So `otto schema export -n` writes no schemas and `otto init -n` scaffolds
-nothing.
+nothing. `otto -n init --migrate-declared` is the one `init` dry run that
+does more: it prints the files it would write and the change to
+`settings.toml`, and writes nothing ({ref}`init-migrate-declared`).
 
 One thing is still written. A command that keeps a run directory, such as
 `otto test`, creates it before the stop, as it does on a real run: the dry

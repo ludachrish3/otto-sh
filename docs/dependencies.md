@@ -148,7 +148,9 @@ binding, or one with no wheel to install:
 The "no binding" error names the platform and the Python, and suggests installing a
 binding yourself (`pip install jsonnet` builds the C++ one from source) or rendering on
 a supported platform. Everything in otto that does not render a template works
-without a binding.
+without a binding. A project's product and dev-tool lists render too when
+written as `.jsonnet`; where no binding is installed, write them as plain
+`.json` instead ({ref}`declared-list-files`).
 
 For an air-gapped bundle, the binding is one more platform-specific wheel: run the
 {ref}`Step 1 <air-gap-download>` download on every platform your hosts run on, as

@@ -705,7 +705,7 @@ run, while toolchain artifacts are large and rarely needed, so asking for them
 (`install-tools --toolchain`) is a decision.
 
 A **kind** is a further split within products: the runtime knowledge behind
-a `[[products]]` entry's verbs — install, check, uninstall — and how its
+a declared product's verbs — install, check, uninstall — and how its
 coverage counters are collected. The same naming rule governs every kind: a
 kind is named for **what drives its verbs**, never for the artifact's
 format. {doc}`../../configuration/declared-products-tools`'s kinds

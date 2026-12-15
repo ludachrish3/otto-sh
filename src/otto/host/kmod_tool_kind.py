@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 from typing_extensions import Self, override
 
-from ..declared import DeclaredEntry
+from ..declared import DeclaredEntry, entry_origin
 from ..result import Result
 from ..utils import Status, anchor_path
 from .dev_tool import DevTool
@@ -373,7 +373,7 @@ def _require_module_verbs(entry: DeclaredEntry, host: Any) -> None:
     missing = [v for v in MODULE_VERBS if not callable(getattr(host, v, None))]
     if missing:
         raise ValueError(
-            f"[[dev_tools]] {entry.name!r}: {entry_label(entry)} matched host "
+            f"{entry_origin(entry)} {entry.name!r}: {entry_label(entry)} matched host "
             f"{getattr(host, 'id', '?')}, which has no {'/'.join(MODULE_VERBS)} — only Unix "
             "hosts can carry a kernel module"
         )
@@ -384,7 +384,7 @@ def _artifact_param(entry: DeclaredEntry, params: dict[str, Any]) -> Path:
     assert artifact is not None  # noqa: S101 — required=True raises above when missing
     if not artifact.endswith(".ko"):
         raise ValueError(
-            f"[[dev_tools]] {entry.name!r}: 'artifact' must be a .ko, got {artifact!r}"
+            f"{entry_origin(entry)} {entry.name!r}: 'artifact' must be a .ko, got {artifact!r}"
         )
     return anchor_path(Path(artifact), entry.base_dir)
 
@@ -393,7 +393,8 @@ def _params_param(entry: DeclaredEntry, params: dict[str, Any]) -> str:
     raw = str_param(entry, params, "params") or ""
     if "{" in raw or "}" in raw:
         raise ValueError(
-            f"[[dev_tools]] {entry.name!r}: 'params' takes no placeholders (a dev tool has no "
+            f"{entry_origin(entry)} {entry.name!r}: 'params' takes no placeholders "
+            "(a dev tool has no "
             f"cov_dir), got {raw!r}"
         )
     return raw
@@ -436,7 +437,7 @@ class KmodcovTool(KmodTool):
         insmod_params = _params_param(entry, params)
         if "cov_dir=" in insmod_params:
             raise ValueError(
-                f"[[dev_tools]] {entry.name!r}: 'params' must not set cov_dir — that is a "
+                f"{entry_origin(entry)} {entry.name!r}: 'params' must not set cov_dir — that is a "
                 "consumer's parameter, which otto passes to the product's own insmod"
             )
         source = str_param(entry, params, "source")
@@ -459,7 +460,7 @@ class KmodcovTool(KmodTool):
         if tool.artifact.is_file():
             problem = interface_problem(tool)
             if problem is not None:
-                raise ValueError(f"[[dev_tools]] {problem}")
+                raise ValueError(f"{entry_origin(entry)} {problem}")
         return tool
 
     @override
@@ -562,9 +563,9 @@ def check_kmodcov_bindings(host: Any) -> None:
     if len(tools) > 1:
         names = ", ".join(repr(t.name) for t in tools)
         raise ValueError(
-            f"host {getattr(host, 'id', '?')}: {len(tools)} [[dev_tools]] entries of kind "
+            f"host {getattr(host, 'id', '?')}: {len(tools)} dev-tool entries of kind "
             f"'kmodcov' match it ({names}); a host runs one kernel and holds one otto_kmodcov — "
-            "narrow their `match` tables so exactly one applies"
+            "narrow their `match`es so exactly one applies"
         )
     needy = [
         p
@@ -574,8 +575,8 @@ def check_kmodcov_bindings(host: Any) -> None:
     if needy and not tools:
         names = ", ".join(repr(p.name) for p in needy)
         raise ValueError(
-            f'[[products]] {names}: coverage = "module" on host {getattr(host, "id", "?")} '
-            "needs otto_kmodcov, and no [[dev_tools]] entry of kind 'kmodcov' matches that host — "
+            f"products {names}: coverage 'module' on host {getattr(host, 'id', '?')} "
+            "needs otto_kmodcov, and no dev-tool entry of kind 'kmodcov' matches that host — "
             "declare one naming the .ko built for its kernel (see the kernel-modules docs page)"
         )
 

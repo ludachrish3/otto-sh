@@ -88,7 +88,7 @@ def test_emit_renders_errors_then_warnings(capsys):
             )
         ],
     )
-    _emit_bootstrap_findings(result)
+    _emit_bootstrap_findings(result, completion=False)
     err_out = capsys.readouterr().err
     assert "warning: project root /suts/a: dependency 'b' is not satisfied\n" in err_out
     assert (
@@ -96,6 +96,11 @@ def test_emit_renders_errors_then_warnings(capsys):
         "(found 1.0.0) — feature disabled\n"
     ) in err_out
     assert err_out.index("/suts/a") < err_out.index("/suts/c")  # errors first
+    # Under a TAB the errors still print (they gate the next command); the warnings do not.
+    _emit_bootstrap_findings(result, completion=True)
+    tab_out = capsys.readouterr().err
+    assert "/suts/a" in tab_out
+    assert "/suts/c" not in tab_out
 
 
 class TestDemotion:

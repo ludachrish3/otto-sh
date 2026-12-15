@@ -19,6 +19,8 @@ could satisfy) precisely so it can be mutation-proven — see the fix-round-1
 report for the six-mutation sweep these assertions were built to catch.
 """
 
+import os
+
 import pytest
 from typer.testing import CliRunner
 
@@ -593,3 +595,64 @@ def test_cache_info_rows_of_project_sources_are_unchanged(tmp_path, user_file):
     lab_json = write_lab_json(tmp_path / "p" / "lab" / "lab.json", one_host_in("lab1"))
     project = _lab_project(tmp_path, lab='[[lab.sources]]\nbackend = "json"\npaths = ["lab"]\n')
     assert _described(project) == [("p/json#1", str(lab_json))]
+
+
+def _declared_record(home, project):
+    from otto.config.declared_cache import RecordKey, snapshot, store
+
+    entry = project / ".otto" / "products.jsonnet"
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_text("[]")
+    key = RecordKey(project, "products", entry, (project,), "c")
+    store(key, "[]", snapshot(key), read=[entry])
+    return next((home / "declared-lists").iterdir())
+
+
+def test_bare_clear_removes_this_workspaces_declared_lists(tmp_path, monkeypatch):
+    from otto.cli.cache import cache_app
+
+    home = _home(monkeypatch, tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setenv("OTTOPATH", str(project))
+    record = _declared_record(home, project)
+    result = runner.invoke(cache_app, ["clear"])
+    assert result.exit_code == 0, result.output
+    assert f"removed {record}" in result.output
+    assert "nothing to remove" not in result.output
+    assert not record.exists()
+
+
+def test_bare_clear_leaves_another_projects_declared_list(tmp_path, monkeypatch):
+    from otto.cli.cache import cache_app
+
+    home = _home(monkeypatch, tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.setenv("OTTOPATH", str(project))
+    record = _declared_record(home, other)
+    result = runner.invoke(cache_app, ["clear"])
+    assert result.exit_code == 0, result.output
+    assert "nothing to remove" in result.output
+    assert record.is_file()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+def test_bare_clear_exits_1_naming_a_declared_list_it_could_not_remove(tmp_path, monkeypatch):
+    from otto.cli.cache import cache_app
+
+    home = _home(monkeypatch, tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setenv("OTTOPATH", str(project))
+    record = _declared_record(home, project)
+    record.parent.chmod(0o500)
+    try:
+        result = runner.invoke(cache_app, ["clear"])
+    finally:
+        record.parent.chmod(0o700)
+    assert result.exit_code == 1, result.output
+    assert f"could not remove {record}" in result.stderr
+    assert "nothing to remove" not in result.output

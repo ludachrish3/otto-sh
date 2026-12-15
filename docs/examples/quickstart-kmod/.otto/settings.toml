@@ -18,36 +18,8 @@ paths = ["lab_data"]
 [project]
 lab_patterns = ["example_lab"]
 
-# doc: begin product
-# The module under test: otto loads it, unloads it and tests it from this
-# entry. Its class is the kmod kind with one addition, --kmod-line passed to
-# insmod (pylib/quickstart_kmod/products.py); a module of your own declares
-# kind = "kmod" instead, and the rest of the entry stays the same.
-[[products]]
-name = "qs_wordcount"
-class = "quickstart_kmod.products:QsWordcount"
-artifact = "module/qs_wordcount.ko"
-stage_dir = "/tmp"
-match = { id = "dut" }
-# Optional: how otto collects the module's coverage. A module built without
-# coverage leaves this line out and needs no otto_kmodcov. "module" has
-# otto_kmodcov write the counters under cov_dir (/tmp/qs_wordcount by default).
-coverage = "module"
-# doc: end product
-
-# doc: begin library
-# Needed only because qs_wordcount sets coverage = "module": the coverage
-# library, built from the vendored copy for dut's kernel, loaded on dut when
-# the module installs, and unloaded by `otto run uninstall-tools` or
-# `otto run cleanup`.
-[[dev_tools]]
-name = "otto_kmodcov"
-kind = "kmodcov"
-artifact = "build/kmodcov/lib/otto_kmodcov.ko"
-source = "third_party/otto_kmodcov"
-stage_dir = "/tmp"
-match = { id = "dut" }
-# doc: end library
+# The module under test is in products.jsonnet, and the coverage library it
+# loads in dev_tools.jsonnet, both beside this file.
 
 # doc: begin coverage
 [coverage]

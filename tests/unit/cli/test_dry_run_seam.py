@@ -1027,6 +1027,62 @@ class TestProbeDialsAndNeverCommands:
         assert calls == ["go"]
         assert opened.opens == []
 
+    def test_a_previewing_body_that_stops_keeps_the_seams_probe_outcome(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``stop_dry_run``: a previewing body that has nothing to preview ends as the seam would.
+
+        ``otto -n init`` (no ``--migrate-declared``) is the shipped case. The
+        seam already ran ``--probe``; the body's stop must not dial again, and
+        its block must still say the probe dialed.
+        """
+        from otto.cli.invoke import DRY_RUN_REFS_ATTR, stop_dry_run
+        from otto.utils import DRY_RUN_HEADLINE_PROBED
+
+        def _app(probe: bool, calls: list[str]) -> typer.Typer:
+            app = typer.Typer(name="stopdemo")
+
+            @app.callback()
+            def _root(ctx: typer.Context) -> None:  # ty: ignore[unused-function]
+                if not ctx.resilient_parsing:
+                    ctx.meta["_otto_root_options"] = _root_options(dry_run=True, probe=probe)
+
+            async def go(ctx: typer.Context) -> None:
+                calls.append("go")
+                stop_dry_run(ctx)
+
+            setattr(
+                go,
+                DRY_RUN_REFS_ATTR,
+                lambda _ctx: [LabReference(kind="host", name="dut1", host_ids=["dut1"])],
+            )
+            app.command("go")(go)
+            app.command("idle")(lambda: None)
+            return app
+
+        lab = _lab_with(_dialable_host())
+        opened, ran = _spy_transport_and_commands(monkeypatch)
+        calls: list[str] = []
+        with active_context(lab=lab, dry_run=True):
+            res = runner.invoke(_app(True, calls), ["go"], dry_run_preview=True)
+        assert res.exit_code == 0, res.output
+        assert calls == ["go"]
+        assert len(opened.opens) == 1, f"the stop dialed again: {len(opened.opens)} opens"
+        assert flat(res.output).count("dut1: reachable") == 1
+        assert DRY_RUN_HEADLINE_PROBED in flat(res.output), "the seam's probe outcome was lost"
+        assert ran == []
+
+        # POSITIVE CONTROL: without --probe nothing is dialed and the plain headline prints.
+        calls.clear()
+        opened.opens.clear()
+        with active_context(lab=lab, dry_run=True):
+            plain = runner.invoke(_app(False, calls), ["go"], dry_run_preview=True)
+        assert plain.exit_code == 0, plain.output
+        assert calls == ["go"]
+        assert opened.opens == []
+        assert DRY_RUN_HEADLINE in flat(plain.output)
+        assert DRY_RUN_HEADLINE_PROBED not in flat(plain.output)
+
     def test_a_host_answered_without_a_socket_does_not_license_a_contact_claim(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

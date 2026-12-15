@@ -18,12 +18,12 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
-import tomli
 
 from otto.result import CommandResult
 from otto.utils import Status
 from scripts import refresh_docs_captures as rdc
 from scripts.build_example_archives import build
+from tests._fixtures.declared_lists import example_list
 from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e._otto_subprocess import run_otto
@@ -64,9 +64,8 @@ def test_the_sentinels_bracket_every_instrumented_object():
 
 
 def test_the_declared_artifacts_are_where_the_build_commands_put_them():
-    settings = tomli.loads((EXAMPLE / ".otto" / "settings.toml").read_text())
-    (tool,) = settings["dev_tools"]
-    (product,) = settings["products"]
+    (tool,) = example_list(EXAMPLE, "dev_tools")
+    (product,) = example_list(EXAMPLE, "products")
     # third_party/otto_kmodcov/build.sh <build-dir> writes <build-dir>/lib/otto_kmodcov.ko.
     assert tool == tool | {
         "kind": "kmodcov",
@@ -205,6 +204,8 @@ def test_otto_init_kmodcov_supplies_the_sentinels_and_leaves_the_settings_alone(
 
 HOSTLESS_INPUTS = [
     ".otto/settings.toml",
+    ".otto/products.jsonnet",
+    ".otto/dev_tools.jsonnet",
     "lab_data/lab.json",
     "CMakeLists.txt",
     "tests/unit/CMakeLists.txt",
@@ -215,9 +216,9 @@ HOSTLESS_INPUTS = [
     "pylib/quickstart_kmod/options.py",
     "pylib/quickstart_kmod/products.py",
 ]
-"""What the hostless check reads (check() in check_docs_examples.py): the settings and lab for
---list-products and -n run install, the product's class and the options it reads, and every
-input of the cmake build and ctest."""
+"""What the hostless check reads (check() in check_docs_examples.py): the settings, the lists
+and the lab for --list-products and -n run install, the product's class and the options it
+reads, and every input of the cmake build and ctest."""
 
 
 def test_the_hostless_path_needs_nothing_otto_init_writes(tmp_path):

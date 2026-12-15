@@ -868,9 +868,9 @@ def main(  # noqa: PLR0913 — CLI command params
             "--field/--debug",
             envvar=FIELD_PRODUCT_ENV_VAR,
             help=(
-                "Install the field or the debug variant of each product: a \\[\\[products]] "
-                'entry with `variant = "field"` is used only under --field, one with '
-                '`variant = "debug"` only under --debug, one without under both.'
+                "Install the field or the debug variant of each product: a product entry "
+                "whose variant is field is used only under --field, one whose variant is "
+                "debug only under --debug, one without a variant under both."
             ),
         ),
     ] = False,
@@ -1197,14 +1197,19 @@ def _resolved_command(name: str) -> Any:
     return root.resolved(name) if isinstance(root, _OttoGroup) else None
 
 
-def _emit_bootstrap_findings(result: "BootstrapResult") -> None:
+def _emit_bootstrap_findings(result: "BootstrapResult", *, completion: bool) -> None:
     """Startup render site for contained bootstrap findings: errors, then warnings.
 
     Errors gate dispatch later (``fail_loud_on_bootstrap_errors``); warnings
-    never do — both surface here as ``warning:`` stderr lines.
+    never do — both surface here as ``warning:`` stderr lines. Under a TAB
+    (*completion*) the warnings are not printed: a TAB's stderr lands in the
+    middle of the line being typed, and a warning (a deprecated settings key)
+    asks for nothing the TAB can act on; the next command prints it.
     """
     for err in result.errors:
         typer.echo(f"warning: {err}", err=True)
+    if completion:
+        return
     for warn in result.warnings:
         typer.echo(f"warning: {warn.message}", err=True)
 
@@ -1707,7 +1712,7 @@ def entry(cache_stale: bool = False) -> None:
             from .registry import check_option_entries
 
             check_option_entries(result)
-            _emit_bootstrap_findings(result)
+            _emit_bootstrap_findings(result, completion=completion)
             # From here a resilient resolution judges a group's entries too (the
             # rebuild's walk below, a TAB's parse), quietly under a TAB.
             _set_resilient_judging(completion)

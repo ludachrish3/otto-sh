@@ -277,10 +277,19 @@ def test_the_download_ships_both_projects_side_by_side(tmp_path) -> None:
     assert "getting-started/libs/gs_example/__init__.py" in names
 
 
+def _loaded() -> Project:
+    """The example project with its list files read, as bootstrap reads them after discovery."""
+    from otto.config.declared_lists import lazy_declared_view
+
+    project = Project(root=EXAMPLE)
+    project.load_declared_files(view=lazy_declared_view([project]))
+    return project
+
+
 def test_the_worked_examples_agent_is_a_declared_class_entry() -> None:
     from otto.host.product import ShellProduct
 
-    project = Project(root=EXAMPLE)
+    project = _loaded()
     (agent,) = [e for e in project.declared_products if e.name == "agent"]
     assert agent.cls == "gs_example.products:AgentBinary"
     assert agent.kind is None
@@ -363,7 +372,7 @@ def test_the_agent_install_passes_the_elements_role(element_metadata, role) -> N
     from otto.result import CommandResult, Results
     from otto.utils import Status
 
-    project = Project(root=EXAMPLE)
+    project = _loaded()
     (entry,) = [e for e in project.declared_products if e.name == "agent"]
     _import_gs_example()
     ran: list[str] = []

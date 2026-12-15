@@ -1039,6 +1039,18 @@ def test_unparsable_settings_fail_once_and_block_lab_and_instructions(tmp_path: 
     assert _text(report).count(str(tmp_path / ".otto" / "settings.toml")) == 1
 
 
+def test_unparsable_settings_block_the_kmodcov_area_like_the_lab_area(tmp_path: Path) -> None:
+    """No kmodcov entry can be read from settings that do not compile: not absent, not ok."""
+    (tmp_path / ".otto").mkdir()
+    (tmp_path / ".otto" / "settings.toml").write_text(  # scaffold-exempt: malformed TOML under test
+        'name = "acme\n'
+    )
+    report = check_project(tmp_path)
+    kmodcov = report.verdict(name="kmodcov")
+    assert kmodcov.state == "blocked"
+    assert kmodcov.detail == report.verdict(name="lab").detail
+
+
 def test_a_settings_file_that_is_not_utf8_fails_settings_and_never_raises(tmp_path: Path) -> None:
     """TOML is UTF-8: an undecodable file is the settings area's one problem, not a traceback.
 
@@ -1288,7 +1300,7 @@ def test_every_area_without_a_dedicated_branch_has_a_validator() -> None:
     """A new area must name its validator; none may fall through to another area's."""
     from otto.init.doctor import _AREA_VALIDATORS
 
-    dedicated = {"settings", "schemas", "lab", "tests", "instructions"}
+    dedicated = {"settings", "schemas", "lab", "tests", "instructions", "kmodcov"}
     assert set(AREA_NAMES) - dedicated == set(_AREA_VALIDATORS)
 
 

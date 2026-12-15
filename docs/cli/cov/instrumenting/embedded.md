@@ -162,17 +162,24 @@ in. To check a built extension without stripping it, run
 ### Declare the product
 
 Declare the stripped extension as a product of the built-in `embedded` kind,
-with `cov_init` called after each load, and point `[coverage.embedded]` at the
-build tree that holds its `.gcno`:
+with `cov_init` called after each load, in `.otto/products.jsonnet`:
+
+```jsonnet
+[
+  {
+    name: 'my_product_cov',
+    kind: 'embedded',
+    artifact: 'product/build/zephyr/my_product_cov.stripped.llext',
+    call_after_load: ['cov_init'],
+    match: { os_name: 'Zephyr' },
+  },
+]
+```
+
+and point `[coverage.embedded]` in `.otto/settings.toml` at the build tree
+that holds its `.gcno`:
 
 ```toml
-[[products]]
-name = "my_product_cov"
-kind = "embedded"
-artifact = "product/build/zephyr/my_product_cov.stripped.llext"
-call_after_load = ["cov_init"]
-match = { os_name = "Zephyr" }
-
 [coverage.embedded]
 build_dir = "product/build"
 ```

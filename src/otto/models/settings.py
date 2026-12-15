@@ -1278,8 +1278,8 @@ class ProjectScopeSpec(OttoModel):
 
 
 def _install_order_refusal(name: object, seam: str) -> str:
-    """Return the one refusal of ``install_order`` outside ``[[products]]``."""
-    return f"entry {name!r}: install_order is for [[products]] only, not [[{seam}]]"
+    """Return the one refusal of ``install_order`` outside the products list."""
+    return f"entry {name!r}: install_order is for products only, not {seam}"
 
 
 def _forbid_install_order(schema: dict[str, Any]) -> None:
@@ -1343,8 +1343,14 @@ class DeclaredEntrySpec(OttoModel):
             raise ValueError(f"entry {self.name!r}: {e}") from e
         return self
 
-    def to_runtime(self, *, owner: str, base_dir: Path, seam: str) -> DeclaredEntry:
-        """Build the runtime entry; extras become the kind's params, verbatim."""
+    def to_runtime(
+        self, *, owner: str, base_dir: Path, seam: str, origin: str = ""
+    ) -> DeclaredEntry:
+        """Build the runtime entry; extras become the kind's params, verbatim.
+
+        *origin* is where the entry was written (:attr:`DeclaredEntry.origin`); empty
+        names the seam's TOML array.
+        """
         if self.install_order is not None and seam != "products":
             raise ValueError(_install_order_refusal(self.name, seam))
         return DeclaredEntry(
@@ -1358,6 +1364,7 @@ class DeclaredEntrySpec(OttoModel):
             base_dir=base_dir,
             match=dict(self.match),
             params=dict(self.model_extra or {}),
+            origin=origin,
         )
 
 
@@ -1377,6 +1384,62 @@ class DevToolEntrySpec(DeclaredEntrySpec):
         if isinstance(data, dict) and data.get("install_order") is not None:
             raise ValueError(_install_order_refusal(data.get("name"), "dev_tools"))
         return data
+
+
+@final
+class DeclaredFilesSpec(OttoModel):
+    """The ``[declared]`` table: where the products and dev-tool lists live (#2118).
+
+    Each key names a ``.json`` / ``.jsonnet`` file in place of the default
+    ``.otto/<seam>.jsonnet|.json``; ``import_paths`` are Jsonnet import
+    directories searched after the project's ``.otto/lib``
+    (:func:`~otto.config.declared_lists.list_import_roots`).
+    """
+
+    products: ProjectPath | None = None
+    dev_tools: ProjectPath | None = None
+    import_paths: list[ProjectPath] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _paths_are_usable(self, info: ValidationInfo) -> "DeclaredFilesSpec":
+        """Refuse one file named for both lists, and an import path that holds ``.otto/``.
+
+        Paths compare as written, normalized (``lib/../.otto`` is ``.otto``),
+        never resolved. Every file under an import path is walked on each
+        command to judge a cached render's freshness, and otto writes under
+        ``.otto/`` (the coverage store among others): an import path that is,
+        or contains, the project's ``.otto/``
+        (:func:`~otto.config.scope.lists_dir`) would make each such write a
+        miss. ``.otto/lib``, inside it, is always searched.
+        """
+        import os
+
+        def normal(path: Path) -> Path:
+            return Path(os.path.normpath(path))
+
+        products, dev_tools = self.products, self.dev_tools
+        if products is not None and dev_tools is not None and normal(products) == normal(dev_tools):
+            raise ValueError(
+                f"products and dev_tools both name {products}; each list needs its own file"
+            )
+        if not self.import_paths:
+            # The class default (SettingsModel's ``declared``) is built at import
+            # time, when this module must not load otto.config yet.
+            return self
+        # Lazy: this module must not import otto.config at module scope.
+        from ..config.scope import lists_dir
+
+        root = (info.context or {}).get("root")
+        otto_dir = normal(lists_dir(Path(root) if root is not None else Path()))
+        for path in self.import_paths:
+            if normal(path) in (otto_dir, *otto_dir.parents):
+                raise ValueError(
+                    f"import_paths: {path} is or contains the project's .otto/ directory, "
+                    "where otto writes (the coverage store among others), and every file "
+                    "under an import path is walked on each command; put the files in "
+                    ".otto/lib, which is always searched, or a directory outside .otto/"
+                )
+        return self
 
 
 @final
@@ -1440,6 +1503,7 @@ class SettingsModel(OttoModel):
     declared-products-tools §2); converted per-project by ``Project.parse_settings``."""
     dev_tools: list[DevToolEntrySpec] = Field(default_factory=list)
     """``[[dev_tools]]`` — the identical schema feeding the dev-tool seam."""
+    declared: DeclaredFilesSpec = DeclaredFilesSpec()
 
     @model_validator(mode="before")
     @classmethod

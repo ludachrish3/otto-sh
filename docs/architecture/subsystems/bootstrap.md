@@ -44,6 +44,23 @@ accepts, because there is no second validator to drift: the doctor calls
 `PathFinder` in the loader's search order. A project that passes `otto init`
 loads, by construction.
 
+The declared product and dev-tool list files
+({doc}`../../configuration/declared-products-tools`) follow the same rule.
+Discovery parses settings and never renders:
+{func}`~otto.config.declared_lists.locate_list` decides where each list comes
+from without reading a file. Right after discovery, bootstrap reads every
+project's list files through
+{meth}`~otto.config.project.Project.load_declared_files`, before dependency
+resolution, so a project whose list fails is left out and its error, naming
+the file, is contained as a broken settings file's is. A `.jsonnet` list
+renders through the lab templating's guarded render
+({mod}`otto.templating.guarded`), under one protection view over every
+discovered project, built only when a `.jsonnet` list needs it; the rendered
+text is cached on disk ({mod}`otto.config.declared_cache`). The doctor and
+`otto init --migrate-declared` read the lists through the same
+{func}`~otto.config.declared_lists.read_list`, at the root spelling bootstrap
+uses ({func}`~otto.config.declared_lists.declared_scope`).
+
 ## Project activation
 
 Composing every project into one process has a cost: before activation
@@ -194,7 +211,7 @@ repository's), a direct {func}`~otto.host.create_host_from_dict` call with a
 their parent. With no initiator, {func}`~otto.declared.scope_for_project` admits,
 so that provider runs on every such host. And because nothing composes, the
 projects' init modules do not run in that process, so their
-`[[products]]`/`[[dev_tools]]` entries and the providers they register attach
+declared products and dev tools and the providers they register attach
 to no host either. To keep the narrowing and the declared entries, import
 {mod}`otto.bootstrap` first, or start from an entry point that composes (the
 `otto` CLI, {func}`otto.open_context`).

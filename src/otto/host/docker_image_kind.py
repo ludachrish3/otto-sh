@@ -49,7 +49,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from typing_extensions import Self, override
 
-from ..declared import DeclaredEntry
+from ..declared import DeclaredEntry, entry_origin
 from ..result import CommandResult, Result
 from ..utils import Status, anchor_path
 from .docker_cli import (
@@ -161,12 +161,12 @@ class DockerImageProduct(ArtifactProduct):
         image = str_param(entry, params, "image", required=True)
         assert image is not None  # noqa: S101 — required=True raises above when missing
         if not image:
-            raise ValueError(f"[[products]] {entry.name!r}: 'image' must not be empty")
+            raise ValueError(f"{entry_origin(entry)} {entry.name!r}: 'image' must not be empty")
         is_tarball = image.lower().endswith(TARBALL_SUFFIXES)
         pull = bool_param(entry, params, "pull") or False
         if is_tarball and pull:
             raise ValueError(
-                f"[[products]] {entry.name!r}: 'pull' only applies to a reference image, "
+                f"{entry_origin(entry)} {entry.name!r}: 'pull' only applies to a reference image, "
                 "not a tarball"
             )
         stage_dir = stage_dir_param(entry, params)
@@ -345,7 +345,7 @@ class DockerImageProduct(ArtifactProduct):
                 return Result(
                     status=Status.Error,
                     msg=f"{self.name}: image {self.image} is not present on {host.id}; load it "
-                    "there or set `pull = true` on the entry",
+                    "there or set the entry's pull to true",
                 )
             ref = self.image
         replaced = await self._remove_stopped(host)
@@ -440,7 +440,7 @@ class DockerImageProduct(ArtifactProduct):
         else:
             plan.unchecked.append(
                 f"that {self.image} is present on {host_id} (docker image inspect); a missing "
-                "image fails the install unless the entry sets `pull = true`"
+                "image fails the install unless the entry sets pull to true"
             )
         plan.install += [self._rm_command(force=False), self._run_command(shlex.quote(self.image))]
         plan.uninstall = [self._rm_command(force=True)]
@@ -549,7 +549,7 @@ def refuse_gcov_env(entry: DeclaredEntry, run_args: str) -> None:
     every spelling ``_env_operands`` reads is refused. ``--env-file`` is
     allowed: docker reads it before any ``-e``, so otto's flags win.
     """
-    who = f"[[{entry.seam}]] {entry.name!r}"
+    who = f"{entry_origin(entry)} {entry.name!r}"
     try:
         tokens = shlex.split(run_args)
     except ValueError as e:

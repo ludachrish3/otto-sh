@@ -10,7 +10,7 @@ The options every `otto` command takes, and where on the command line they go.
 | `--xdir, -x` | `OTTO_XDIR` | `$OTTO_HOME/otto-xdir` | Output directory for logs and artifacts (created if missing) — see [Output directories](output-directories.md) |
 | `--include-projects, -I` | | | Force these projects active for this invocation, overriding lab inference — see {doc}`projects` |
 | `--exclude-projects, -E` | | | Switch these projects off for this invocation, overriding lab inference — see {doc}`projects` |
-| `--field / --debug` | `OTTO_FIELD_PRODUCTS` | `--debug` | Install each product's field or debug variant — a `[[products]]` entry's `variant`; see {ref}`product-variants` |
+| `--field / --debug` | `OTTO_FIELD_PRODUCTS` | `--debug` | Install each product's field or debug variant — a declared product's `variant`; see {ref}`product-variants` |
 | `--log-days` | `OTTO_LOG_DAYS` | `30` | Number of days to retain logs |
 | `--log-level` | `OTTO_LOG_LEVEL` | `INFO` | Logging level: `DEBUG`, `INFO`, `WARNING` (or `WARN`), `ERROR`, `CRITICAL` (or `CRIT`), in any case; any other value is a usage error (exit 2) |
 | `--rich-log-file / --no-rich-log-file` | `OTTO_LOG_RICH` | `--no-rich-log-file` | Rich formatting in log files |

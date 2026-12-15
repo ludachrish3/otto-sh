@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from typing_extensions import Self, override
 
-from ..declared import DeclaredEntry
+from ..declared import DeclaredEntry, entry_origin
 from ..host.errors import HostCommandError, StagingRefusedError
 from ..host.host import is_dry_run
 from ..host.product import Product, ProductPlan
@@ -124,7 +124,7 @@ class DockerComposeProduct(Product):
         params = dict(entry.params)
         use_case = str_param(entry, params, "use_case", required=True)
         if not use_case:
-            raise ValueError(f"[[{entry.seam}]] {entry.name!r}: 'use_case' must not be empty")
+            raise ValueError(f"{entry_origin(entry)} {entry.name!r}: 'use_case' must not be empty")
         build = bool_param(entry, params, "build")
         env_files = tuple(
             anchor_path(Path(p), entry.base_dir) for p in str_list_param(entry, params, "env_files")

@@ -1,9 +1,11 @@
 """Dev-tool-provider registry + ingest application (code-customization model)."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from otto.declared import DeclaredEntry
 from otto.host.dev_tool import apply_dev_tool_providers, register_dev_tool_provider
 from otto.host.element import Element
 from tests._fixtures.bootstrap_seam import fail_composition
@@ -396,7 +398,8 @@ def test_source_lab_is_stamped_before_the_providers_run():
 
 def _declared(name, owner="declrepo"):
     """A dev tool the declared loop attached: origin 'declared', owner stamped."""
-    return SimpleNamespace(name=name, owner=owner, origin="declared")
+    entry = DeclaredEntry(name=name, kind="shell", seam="dev_tools", owner=owner, base_dir=Path())
+    return SimpleNamespace(name=name, owner=owner, origin="declared", source_entry=entry)
 
 
 def test_a_provider_name_held_by_a_declared_entry_is_refused_naming_both_sites():
@@ -413,8 +416,8 @@ def test_a_provider_name_held_by_a_declared_entry_is_refused_naming_both_sites()
     assert str(e.value) == (
         "[[dev_tools]] 'gdbserver' (project declrepo) is also defined by provider "
         f"{tools.__module__}:{tools.__qualname__} (project coderepo) — a dev tool is "
-        "defined in data OR in code; to give a declared entry custom behaviour, set "
-        '`class = "pkg.mod:Class"` on it'
+        "defined in data OR in code; to give a declared entry custom behaviour, give it a "
+        "`class` of `pkg.mod:Class`"
     )
 
 

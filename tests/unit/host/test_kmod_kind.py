@@ -203,7 +203,7 @@ def test_kmod_reads_module_name_params_coverage_and_gcov_path():
     [
         ({"artifact": "build/demo.bin"}, "'artifact' must be a .ko"),
         ({"coverage": "debugfs"}, "'coverage' must be one of none, module, kernel"),
-        ({"coverage": "kernel"}, "'gcov_path' is required with coverage = \"kernel\""),
+        ({"coverage": "kernel"}, "'gcov_path' is required with coverage 'kernel'"),
         (
             {"coverage": "kernel", "gcov_path": "/tmp/x"},
             "'gcov_path' must be under /sys/kernel/debug/gcov/",

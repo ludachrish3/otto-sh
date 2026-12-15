@@ -49,9 +49,9 @@ So a host you move to the `busybox` profile and that keeps its own
 does not get `shell`: put `shell` first in that list, or remove the list.
 
 `os_type` is also the value a `match` compares
-({doc}`declared-products-tools`). A `match = { os_type = "unix" }` no
+({doc}`declared-products-tools`). A `match: { os_type: 'unix' }` no
 longer matches a host moved to `busybox`; write
-`match = { os_type = ["unix", "busybox"] }`.
+`match: { os_type: ['unix', 'busybox'] }`.
 
 ## Where a profile comes from
 

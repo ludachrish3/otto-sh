@@ -144,8 +144,7 @@ def _key(scope: str = "/proj-a", *, protected: ProtectedPaths = NOTHING_PROTECTE
         scope=Path(scope),
         entry=Path(scope) / "lab_data" / "fleet.jsonnet",
         import_roots=(Path(scope) / "lab_data" / "lib",),
-        inventories=("default",),
-        project=Path(scope).name,
+        extra=(("default",), Path(scope).name),
         protected=protected,
         library_digest="0" * 64,
     )

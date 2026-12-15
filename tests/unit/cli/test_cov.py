@@ -1278,8 +1278,7 @@ class TestCovGetLeaf:
         assert result.exit_code == 1
         assert "unknown" in result.output
         assert "Product.instrumented" in result.output
-        # The caption's `[[products]]` must survive rich's markup parser.
-        assert "[[products]]" in result.output
+        assert "in the product's entry" in " ".join(result.output.split())
 
     def test_success_prints_each_capture_and_the_summary(self):
         report = _get_report(captures=[Path("/o/cov/t1/app/capture.json")])

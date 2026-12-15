@@ -1,8 +1,13 @@
 r"""otto's composition root: project discovery + contained user-code registration.
 
 Replaces ``config``'s import-time side effects. Phase 1 (*discovery*)
-parses the environment and project ``settings.toml`` files — no user code runs.
-Between phase 1 and phase 2 the *dependency pass* (``config.dependencies``)
+parses the environment and project ``settings.toml`` files — no user code runs,
+and nothing renders. Right after it, each project's products / dev-tools list
+files (``.otto/<seam>.jsonnet|.json``) are read under one view over every
+discovered project (:func:`otto.config.declared_lists.declared_view`); a list
+that fails to load drops its project with a framed :class:`BootstrapError`,
+and a ``[[products]]`` / ``[[dev_tools]]`` array earns a deprecation
+:class:`BootstrapWarning`. Between that and phase 2 the *dependency pass* (``config.dependencies``)
 validates each project's declared dependencies, skips projects whose required deps
 are unsatisfied (framed ``DependencyError``\ s), and orders phase-2 registration
 topologically (stable — project-root order when no deps are declared). Phase 2
@@ -117,9 +122,9 @@ def __dir__() -> list[str]:
 
 
 _NO_LAB_PATTERNS = """\
-project '{name}' registers product/dev-tool providers or declares
-[[products]]/[[dev_tools]] entries but declares no [project] lab_patterns in
-.otto/settings.toml. A providing project must say which labs it applies to. Add:
+project '{name}' registers product/dev-tool providers or declares products
+or dev tools but declares no [project] lab_patterns in .otto/settings.toml. A
+providing project must say which labs it applies to. Add:
 
     [project]
     lab_patterns = [".*"]   # every lab — make the reach explicit
@@ -131,9 +136,9 @@ and narrow the patterns to the labs this project actually targets.\
 a narrower declaration, it is the same "no lab" the missing key compiles to."""
 
 _NO_HOST_PATTERNS = """\
-project '{name}' registers product/dev-tool providers or declares
-[[products]]/[[dev_tools]] entries but declares an empty [project]
-host_patterns in .otto/settings.toml, which admits no host in any lab — so
+project '{name}' registers product/dev-tool providers or declares products
+or dev tools but declares an empty [project] host_patterns in
+.otto/settings.toml, which admits no host in any lab — so
 every provider/entry it registers is dead code. Either drop the key (it
 defaults to every host) or name them:
 
@@ -258,6 +263,40 @@ def _contain_data_profile_errors(projects: "list[Project]", errors: list[Bootstr
             errors.append(BootstrapError(project.root, source=str(TOML_SETTINGS_PATH), cause=e))
 
 
+def _load_declared_lists(
+    discovered: "list[Project]", errors: list[BootstrapError]
+) -> "list[Project]":
+    """Read each discovered project's list files; return the projects that loaded.
+
+    A project with a ``.json`` / ``.jsonnet`` products or dev-tools list gets
+    its entries from :meth:`~otto.config.project.Project.load_declared_files`.
+    The declared lists' one view over every *discovered* project
+    (:func:`~otto.config.declared_lists.lazy_declared_view`) is built on the
+    first ``.jsonnet`` list, once; a ``.json`` list never asks for it, so it
+    loads even when the view cannot be built, and a view that failed to build
+    fails every ``.jsonnet`` list with that same failure. A list that fails to
+    load is contained as a failed settings file is: the project is left out of
+    the result and its framed :class:`BootstrapError`, naming the list file,
+    joins *errors*; other projects load. *discovered* itself is never changed.
+    With no list file in any project there is nothing to read, and the lists'
+    module is not loaded.
+    """
+    if not any(project.declared_sources for project in discovered):
+        return list(discovered)
+    from .config.declared_lists import lazy_declared_view
+
+    view = lazy_declared_view(discovered)
+    loaded: "list[Project]" = []
+    for project in discovered:
+        try:
+            project.load_declared_files(view=view)
+        except BootstrapError as e:  # containment seam: one project's list file
+            errors.append(e)
+            continue
+        loaded.append(project)
+    return loaded
+
+
 def _register_compose_kind() -> None:
     """Register otto's ``docker_compose`` product kind, by reference, before any project's init.
 
@@ -313,13 +352,23 @@ def bootstrap() -> BootstrapResult:
     from .config.project import discover
 
     discovered = discover()
-    env, projects = discovered.env, discovered.projects
+    env = discovered.env
     errors: list[BootstrapError] = list(discovered.errors)
+    # Each project's list files are read now, before the dependency pass, so a
+    # project whose list fails to load is dropped and its dependents are
+    # skipped as for any missing project. Discovery never renders.
+    projects = _load_declared_lists(discovered.projects, errors)
     from .config.dependencies import resolve_dependencies
-    from .config.scope import refused_names
+    from .config.scope import refused_names, toml_list_keys
 
-    resolution = resolve_dependencies(projects, refused=refused_names(discovered.errors))
+    resolution = resolve_dependencies(projects, refused=refused_names(errors))
     errors.extend(resolution.errors)
+    warnings = list(resolution.warnings)
+    if any(toml_list_keys(project.settings) for project in projects):
+        # Only a project still holding a deprecated array loads the lists' module.
+        from .config.declared_lists import deprecation_warnings
+
+        warnings.extend(w for project in projects for w in deprecation_warnings(project))
     # otto's seven project instructions (install/uninstall/cleanup/get-logs/
     # install-tools/uninstall-tools/status) are declared by `otto.project.actions` into the
     # instruction tables' first-party slot (FIRST_PARTY_ACTIONS), which the
@@ -339,7 +388,7 @@ def bootstrap() -> BootstrapResult:
             env=env,
             projects=projects,
             errors=errors,
-            warnings=resolution.warnings,
+            warnings=warnings,
             ordered_projects=resolution.ordered,
         ),
         complete=False,
@@ -375,7 +424,7 @@ def bootstrap() -> BootstrapResult:
             env=env,
             projects=projects,
             errors=errors,
-            warnings=resolution.warnings,
+            warnings=warnings,
             ordered_projects=resolution.ordered,
         )
     except BaseException:

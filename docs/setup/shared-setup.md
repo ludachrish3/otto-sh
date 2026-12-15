@@ -147,8 +147,9 @@ shows what the pin looks like and where it goes.
 
 ## Before you declare products
 
-Once `settings.toml` declares any `[[products]]` or `[[dev_tools]]`, it also
-needs a `[project]` table saying which labs the project speaks for:
+Once a project declares any product or dev tool
+({doc}`defining-products-and-tools`), its `settings.toml` also needs a
+`[project]` table saying which labs the project speaks for:
 
 ```toml
 [project]

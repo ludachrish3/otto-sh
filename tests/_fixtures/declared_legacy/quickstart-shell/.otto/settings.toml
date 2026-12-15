@@ -1,0 +1,71 @@
+# The shell track's example project (Set up a project > Tracks > Shell).
+# The track page includes the sections between `# doc: begin <id>` and
+# `# doc: end <id>`.
+name = "quickstart-shell"
+version = "0.1.0"
+
+# doc: begin libs
+libs = ["pylib"]
+init = ["quickstart_shell"]
+tests = ["tests"]
+# doc: end libs
+
+# Project-declared, not a user lab source: the lab files ship here so the example runs as is.
+[[lab.sources]]
+backend = "json"
+paths = ["lab_data"]
+
+[project]
+lab_patterns = ["example_lab"]
+
+# doc: begin products
+# Both tools are staged into /tmp/quickstart on dut. Each writes its coverage
+# counters under its own cov_dir, /tmp/<name> by default. A tool with something
+# to stop stops it in uninstall; these are only files, so uninstall removes the
+# file and leaves cov_dir. otto run cleanup removes the staged file either way,
+# and cov_dir.
+[[products]]
+name = "wordcount"
+kind = "shell"
+artifact = "build/src/wordcount/wordcount"
+stage_dir = "/tmp/quickstart"
+check = "test -x /tmp/quickstart/wordcount"
+uninstall = "rm -f /tmp/quickstart/wordcount"
+match = { id = "dut" }
+
+[[products]]
+name = "shout"
+kind = "shell"
+artifact = "build/src/shout/shout"
+stage_dir = "/tmp/quickstart"
+check = "test -x /tmp/quickstart/shout"
+uninstall = "rm -f /tmp/quickstart/shout"
+match = { id = "dut" }
+# doc: end products
+
+# doc: begin coverage
+[coverage]
+hosts = "dut"
+
+# What the e2e tests exercised, collected by `otto test --cov`.
+[coverage.tiers.system]
+kind = "e2e"
+precedence = 1
+
+# What someone exercised by hand, fetched by `otto cov get --tier manual`
+# and committed under .otto/coverage/manual/.
+[coverage.tiers.manual]
+kind = "manual"
+precedence = 2
+
+# What the unit tests exercised: their counters in the build tree, read at
+# report time. Only the products' own sources count.
+[coverage.tiers.unit]
+kind = "unit"
+precedence = 3
+# textlib, which the unit tests exercise, is linked by wordcount and shout; its
+# unit evidence is declared once, under wordcount, so shout's pin shows none
+# for it (Coverage tiers: "A library two products link").
+[coverage.tiers.unit.products]
+wordcount = ["build"]
+# doc: end coverage

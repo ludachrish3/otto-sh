@@ -1,7 +1,7 @@
 """A worked customization of the ``kmodcov`` dev-tool kind: one step after the load.
 
-Loaded only by ``custom_kmodcov_tool.toml`` beside it, never by this
-project's own ``settings.toml``. The docs page that teaches it
+Loaded only by ``custom_kmodcov_tool.jsonnet`` beside it, never by this
+project's own lists. The docs page that teaches it
 (``docs/configuration/declared-products-tools.md``) includes this file.
 """
 

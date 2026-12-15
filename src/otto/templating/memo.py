@@ -84,10 +84,13 @@ class RenderKey:
     """The entry file, resolved."""
     import_roots: tuple[Path, ...]
     """The import roots, in search order."""
-    inventories: tuple[str, ...]
-    """The inventories the render reads."""
-    project: str
-    """The project name the render is given."""
+    extra: Hashable
+    """What else the caller's render depends on, which this key cannot see.
+
+    A ``jsonnet`` lab source's is its inventories and project name (what its
+    ``otto`` argument is built from: :func:`~otto.labs.documents.render_key`);
+    a declared list's names its seam. Built only by
+    :func:`~otto.templating.guarded.memo_key`."""
     protected: "ProtectedPaths"
     """The resolved protected-file catalog the render ran under (the value, never its provider)."""
     library_digest: str

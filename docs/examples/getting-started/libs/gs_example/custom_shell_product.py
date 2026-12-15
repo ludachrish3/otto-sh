@@ -1,7 +1,7 @@
 """A worked customization of the ``shell`` product kind: one added install step.
 
-Loaded only by ``custom_shell_product.toml`` beside it, never by this
-project's own ``settings.toml``. The docs page that teaches it
+Loaded only by ``custom_shell_product.jsonnet`` beside it, never by this
+project's own lists. The docs page that teaches it
 (``docs/configuration/declared-products-tools.md``) includes this file.
 """
 

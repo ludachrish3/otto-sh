@@ -71,7 +71,7 @@ calls the product's exported `reset_fn` (`llext call_fn <product>
 `void cov_reset(void) { __gcov_clear(); }` works because embedded-gcov's
 `gcov_public.h` defines `GCOV_OPT_PROVIDE_CLEAR_COUNTERS` by default — a
 project that turned that option off has to turn it back on for the reset to
-exist at all. Set the `[[products]]` entry's `reset_fn` param to use a
+exist at all. Set the product entry's `reset_fn` param to use a
 different exported name.
 
 The real boards forced two rules on what counts as a reset:

@@ -98,9 +98,9 @@ def test_unescaped_rendering_really_does_eat_them() -> None:
 #
 # Same rule as everything above: asserted on CAPTURED OUTPUT through the real
 # print path. `InstrumentationReport.table()` returning a well-formed Table
-# proves nothing about what the reader sees -- the remedy caption ends in
-# "the [[products]] entry", and an unescaped render turns that into
-# "the [] entry", which is a live bug this file's whole premise is about.
+# proves nothing about what the reader sees -- an unescaped `[word]` in the
+# caption or a cell is deleted by rich, a live bug this file's whole premise
+# is about.
 
 
 def _refusal(*verdicts, command="otto test --cov"):
@@ -143,17 +143,37 @@ def test_refusal_prints_the_table_and_returns_only_the_headline(capsys) -> None:
     assert "h0: p0" not in out
 
 
-def test_refusal_caption_keeps_the_products_brackets(capsys) -> None:
-    """The remedy names `[[products]]`; rich must not eat it down to `[]`.
+def test_refusal_caption_renders_whole(capsys) -> None:
+    """The caption is the one place the fix is actionable: it reaches the reader whole.
 
-    This is the bug the table had the moment anything rendered it: the caption
-    is the one place the fix is actionable, and "the [] entry" points the
-    reader at nothing.
+    It is the remedy for both ways to declare a product (a list file's entry or
+    a deprecated ``[[products]]`` table), so it names neither form's syntax.
     """
     render_instrumentation_refusal(_refusal(None))
+    out = " ".join(capsys.readouterr().out.split())
+    assert (
+        "override Product.instrumented(), or set `instrumented` to true in the product's entry"
+        in out
+    )
+
+
+def test_refusal_table_keeps_brackets_in_names(capsys) -> None:
+    """Rich reads ``[word]`` as a style tag and deletes it; a host id or product name that
+    holds one (path segments may) goes through the same escape as the caption."""
+    from otto.coverage.errors import CoverageNotInstrumentedError
+    from otto.coverage.instrumentation import decide_coverage, detect
+
+    hosts = [
+        SimpleNamespace(
+            id="h[a]", products=[SimpleNamespace(name="p[b]", instrumented=lambda: None)]
+        )
+    ]
+    with pytest.raises(CoverageNotInstrumentedError) as e:
+        decide_coverage(True, detect(hosts), cov_config_missing=None, command="otto test --cov")
+    render_instrumentation_refusal(e.value)
     out = capsys.readouterr().out
-    assert "[[products]]" in out
-    assert "the [] entry" not in out
+    assert "h[a]" in out
+    assert "p[b]" in out
 
 
 def test_refusal_caption_is_absent_when_no_verdict_is_unknown(capsys) -> None:

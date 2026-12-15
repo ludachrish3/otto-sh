@@ -18,8 +18,9 @@ Two sections:
 
 - ``names`` — everything whose registration source is bounded: instruction
   names, hosts, backends, third-party CLI commands. Keys on the init trees,
-  ``.otto/settings.toml`` and the lab files (the hosts payload is served from
-  here, so a ``lab.json`` edit must move this digest). No test file keys it:
+  ``.otto/settings.toml``, the lab files and the declared list files (the
+  hosts payload is served from here, so a ``lab.json`` or a
+  ``products.jsonnet`` edit must move this digest). No test file keys it:
   a test file cannot register anything, so editing one never changes a
   cached flag.
 - ``shim`` — the self-describing entry the console-script shim answers a
@@ -82,12 +83,91 @@ def _names_static_key_paths(projects: list[Project]) -> list[Path]:
     pytest configs: they decide which files are tests, and nothing in this
     payload reads a test file. The lab files the hosts/labs payloads read are
     the section's lab key paths (:func:`lab_key_paths`), stored with the
-    entry by the writer.
+    entry by the writer. So are the files a ``.jsonnet`` declared list's
+    render may read (:func:`declared_dependency_paths`); the file each list
+    is read from is keyed here (:func:`declared_static_paths`), because a list
+    that fails to load drops its project, and with it every name the project
+    registers: the payload depends on each list's load outcome.
     """
     paths: list[Path] = []
     for project in projects:
         paths.append(project.root / ".otto" / "settings.toml")
         paths.extend(_cc.resolved_init_paths(project))
+        paths.extend(declared_static_paths(project))
+    return paths
+
+
+def declared_static_paths(project: Project) -> list[Path]:
+    """Return the file each of *project*'s declared lists is read from: stats, no walk.
+
+    Recomputed on every warm read, so it is only the cheap list: each
+    :attr:`~otto.config.project.Project.declared_sources` path, which is the
+    ``[declared]`` override path when one is set, so an edit is seen. A list
+    held in ``settings.toml`` is keyed by that file already. What a
+    ``.jsonnet`` list imports is the writer's half
+    (:func:`declared_dependency_paths`).
+
+    The ``.otto/`` directory is not here: a reader has just discovered its
+    projects, and discovery's one listing of ``.otto/``
+    (:func:`~otto.config.scope.present_defaults`) makes every default list
+    file present a source or refuses its project, so a file created, deleted
+    or added in competition changes this key set, or drops the project, with
+    no stat of the directory. Only the shim, which never discovers, stats it
+    (:func:`shim_only_key_paths`).
+    """
+    return [source.path for source in project.declared_sources.values()]
+
+
+def shim_only_key_paths(projects: list[Project]) -> list[Path]:
+    """Each project's ``.otto/`` directory: a key the shim stats and the ``names`` digest does not.
+
+    The shim answers a TAB without discovering, so it cannot see a default
+    list file appear (:func:`~otto.config.scope.default_candidates`) the way
+    a reader's discovery does (:func:`declared_static_paths`). The directory's
+    mtime moves when a file in it is created, deleted or renamed, so one stat
+    per project sees a new or competing list file, instead of a stat per
+    candidate. The shim's other shim-only key, the user settings file, is
+    added by :func:`~otto.config.completion_tree.build_shim_payload`.
+    """
+    from .scope import lists_dir
+
+    return [lists_dir(project.root) for project in projects]
+
+
+def declared_dependency_paths(projects: list[Project]) -> list[Path]:
+    """Every file a ``.jsonnet`` declared list's render may read, directories included.
+
+    For the cache WRITER only: it walks each list's import roots
+    (:func:`~otto.config.declared_lists.list_import_roots`) by the freshness
+    rule (:func:`~otto.templating.freshness.rendering_dependencies`), so a new
+    file under a root moves its directory's mtime, and the writer stores the
+    result beside the entry with the lab key paths (:func:`entry_key_paths`).
+    A warm reader stats the stored list and never walks. A ``.json`` list
+    imports nothing: :func:`declared_static_paths` keys it whole. Both of a
+    project's lists render under the same roots, so they are walked once,
+    together.
+    """
+    rendered = {
+        project.root: [
+            source.path
+            for source in project.declared_sources.values()
+            if source.format == "jsonnet"
+        ]
+        for project in projects
+    }
+    if not any(rendered.values()):
+        # No .jsonnet list (root help writing the cache, most projects): the
+        # freshness walk is never imported.
+        return []
+    from ..templating.freshness import rendering_dependencies
+    from .declared_lists import list_import_roots
+
+    paths: list[Path] = []
+    for project in projects:
+        entries = rendered[project.root]
+        if entries:
+            roots = list_import_roots(project.root, import_paths=project.declared_import_paths)
+            paths.extend(rendering_dependencies(entries=entries, roots=roots))
     return paths
 
 
@@ -160,11 +240,24 @@ def describe_lab_sources(project: Project, *, profiles: "ProfileContext") -> lis
     return lines
 
 
+def entry_key_paths(projects: list[Project]) -> list[Path]:
+    """Every key path a lab-keyed entry stores, as the writer computes it after init.
+
+    The lab key paths (:func:`lab_key_paths`), then the declared lists'
+    rendering dependencies (:func:`declared_dependency_paths`): the two key
+    sets that cost a source preparation or a walk, so a warm reader takes
+    them from the entry (its ``lab_key_paths`` field) instead. The one
+    enumerator: the writer, the digest it stores and the shim's stat keys
+    (:func:`writer_key_paths`) all read it.
+    """
+    return [*lab_key_paths(projects), *declared_dependency_paths(projects)]
+
+
 def writer_key_paths(section: "Section", projects: list[Project]) -> list[Path]:
-    """Every key path of *section* as the writer computes it: its own, then its lab key paths."""
+    """Every key path of *section* as the writer computes it: its own, then its entry key paths."""
     assert section.key_paths is not None  # noqa: S101 — a derived section has no key paths
     own = section.key_paths(projects)
-    return [*own, *lab_key_paths(projects)] if section.lab_keyed else own
+    return [*own, *entry_key_paths(projects)] if section.lab_keyed else own
 
 
 EntryPath = tuple[str, ...]
@@ -346,9 +439,10 @@ class Section:
     sorts and dedups."""
 
     lab_keyed: bool = False
-    """Whether the lab files also key this section. The writer computes them
-    (:func:`lab_key_paths`) and stores them with the entry; a reader takes
-    them from the stored entry, so it never prepares a source or globs."""
+    """Whether the lab files, and the files a declared list's render may read,
+    also key this section. The writer computes them (:func:`entry_key_paths`)
+    and stores them with the entry; a reader takes them from the stored entry,
+    so it never prepares a source, globs or walks."""
 
     derived_from: list[str] = field(default_factory=list)
     """Sections whose digests this one's is composed from, in a fixed order."""
@@ -470,8 +564,8 @@ def section_digests(
 
     A lab-keyed section's lab key paths come from *stored* (the stored
     entries, by section name) when it is given — what a reader passes, so it
-    never prepares a source or globs — and are computed
-    (:func:`lab_key_paths`) when it is not. A stored entry without usable lab
+    never prepares a source, globs or walks — and are computed
+    (:func:`entry_key_paths`) when it is not. A stored entry without usable lab
     key paths raises ``_StoredKeysMissingError``, which a reader takes as a
     miss.
 
@@ -494,7 +588,7 @@ def section_digests(
                 raise _StoredKeysMissingError(section.name)
             return paths
         if computed_lab is None:
-            computed_lab = lab_key_paths(projects)
+            computed_lab = entry_key_paths(projects)
         return computed_lab
 
     def digest_of(section: Section) -> str:

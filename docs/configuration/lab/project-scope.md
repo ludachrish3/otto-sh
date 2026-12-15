@@ -67,16 +67,16 @@ of it:
 ## Required once a project provides products or dev tools
 
 A project that registers a product or dev-tool provider (see
-{doc}`../../extend/product-providers`), or declares a non-empty `[[products]]`
-or `[[dev_tools]]` array ({doc}`../declared-products-tools`), **must** declare
+{doc}`../../extend/product-providers`), or declares at least one product or
+dev tool ({doc}`../declared-products-tools`), **must** declare
 `lab_patterns`.  The check runs at bootstrap, right after init modules have
 been imported.  It does not warn: otto prints the message below, prefixed
 `error:`, and exits 1.
 
 ```text
-project 'sensors' registers product/dev-tool providers or declares
-[[products]]/[[dev_tools]] entries but declares no [project] lab_patterns in
-.otto/settings.toml. A providing project must say which labs it applies to. Add:
+project 'sensors' registers product/dev-tool providers or declares products
+or dev tools but declares no [project] lab_patterns in .otto/settings.toml. A
+providing project must say which labs it applies to. Add:
 
     [project]
     lab_patterns = [".*"]   # every lab — make the reach explicit
@@ -90,8 +90,8 @@ declaration, it is the same "no lab" the missing key compiles to.  An empty
 `host_patterns = []` is refused separately — it admits no host in any lab, so
 every provider or declared entry the project registers would be dead code.
 
-A project that registers no providers and declares no `[[products]]` or
-`[[dev_tools]]` entries needs no `[project]` table at all.
+A project that registers no providers and declares no products or dev tools
+needs no `[project]` table at all.
 
 (provider-scope-gate)=
 

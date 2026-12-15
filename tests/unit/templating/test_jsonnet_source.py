@@ -295,22 +295,24 @@ def test_policy_and_key_share_one_resolved_catalog(monkeypatch, tmp_path):
 
 
 def test_render_entry_and_load_share_one_render_outcome(monkeypatch, tmp_path, otto_home):
-    """Every render key is built by ``render_key``, and every import policy in ``render_outcome``.
+    """Every render key is built by ``memo_key``, and every import policy in ``render_guarded``.
 
-    ``otto lab render``'s :func:`~otto.labs.inspect.render_entry` builds its
-    key and policy through the same functions. The load reads the source's
-    read the report kept, so it renders nothing more.
+    Both are the guarded render core's (:mod:`otto.templating.guarded`), which
+    ``render_outcome`` renders through. ``otto lab render``'s
+    :func:`~otto.labs.inspect.render_entry` builds its key and policy through
+    the same functions. The load reads the source's read the report kept, so
+    it renders nothing more.
     """
     from otto.labs import documents
     from otto.labs.inspect import render_entry
-    from otto.templating import imports, memo
+    from otto.templating import guarded, imports, memo
 
-    depth = {"render_key": 0, "render_outcome": 0}
+    depth = {"memo_key": 0, "render_guarded": 0, "render_outcome": 0}
     outcomes: list[Path] = []
     built: list[tuple[str, bool]] = []
 
-    def inside(name: str) -> Callable[..., Any]:
-        real = getattr(documents, name)
+    def inside(module: Any, name: str) -> Callable[..., Any]:
+        real = getattr(module, name)
 
         def spy(entry: Path, *args: Any, **kwargs: Any) -> Any:
             if name == "render_outcome":
@@ -330,11 +332,12 @@ def test_render_entry_and_load_share_one_render_outcome(monkeypatch, tmp_path, o
 
         return build
 
-    monkeypatch.setattr(documents, "render_outcome", inside("render_outcome"))
-    monkeypatch.setattr(documents, "render_key", inside("render_key"))
-    monkeypatch.setattr(memo, "RenderKey", recording("key", memo.RenderKey, "render_key"))
+    monkeypatch.setattr(documents, "render_outcome", inside(documents, "render_outcome"))
+    monkeypatch.setattr(guarded, "memo_key", inside(guarded, "memo_key"))
+    monkeypatch.setattr(guarded, "render_guarded", inside(guarded, "render_guarded"))
+    monkeypatch.setattr(memo, "RenderKey", recording("key", memo.RenderKey, "memo_key"))
     monkeypatch.setattr(
-        imports, "ImportPolicy", recording("policy", imports.ImportPolicy, "render_outcome")
+        imports, "ImportPolicy", recording("policy", imports.ImportPolicy, "render_guarded")
     )
     sut = router_project(tmp_path / "sut")
     op = operation([sut])

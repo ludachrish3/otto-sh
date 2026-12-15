@@ -103,7 +103,7 @@ app = ["build/app"]
 agent = ["build/agent"]
 ```
 
-Each view is named after a `[[products]]` entry of the project and counts
+Each view is named after a product the project declares and counts
 only that product's sources; a name that is no product is refused
 ({ref}`coverage-unit-filter`). It is that naming that lets one
 product pin show the product's end-to-end and unit evidence together.
@@ -249,7 +249,7 @@ never reaches the report, and gcov never reads it.
 
 **Which products.** A view counts the sources of the product it is named
 after, a product of the project in the active lab (`--lab`). A view named for
-a product declared `instrumented = false`
+a product declared `instrumented: false`
 ({doc}`../../configuration/declared-products-tools`) is refused (see
 **Refusals** below). A product's sources are every file its objects' notes (`.gcno`) name, headers
 that hold code (inline functions, templates) included. otto lists a product's objects the way collection does ([shared
@@ -355,8 +355,8 @@ refusal stops the whole report — there is no unfiltered fallback:
 | The error says | What happened | What to do | Exit |
 |---|---|---|---|
 | *no product named 'app' of project P found in the active lab (L)*, or *no products of project P found: no lab is active* | The view has no product to count the sources of | Run with the lab that declares the products (`--lab`), and build them with `--coverage` | `1` |
-| *product 'app' of project P is declared instrumented = false* | The view is named for a product that declares it has no coverage instrumentation | Remove the view, or instrument the product and drop `instrumented = false` | `1` |
-| *product 'app' (build/app) is not instrumented: … Build it with coverage instrumentation (--coverage) …* | The product's `artifact` ({doc}`../../configuration/declared-products-tools`) is missing, or holds no coverage paths | Build it with `--coverage`, or declare it `instrumented = false` | `1` |
+| *product 'app' of project P declares instrumented false* | The view is named for a product that declares it has no coverage instrumentation | Remove the view, or instrument the product and drop `instrumented: false` | `1` |
+| *product 'app' (build/app) is not instrumented: … Build it with coverage instrumentation (--coverage) …* | The product's `artifact` ({doc}`../../configuration/declared-products-tools`) is missing, or holds no coverage paths | Build it with `--coverage`, or declare it `instrumented: false` | `1` |
 | *product 'app': image r is not on h's docker daemon — install the product (or pull the image) first* | A `docker_image` product named by reference has no container on its lab host, and its image is not on that host's daemon either | Install the product (`otto run install`), or pull the image on its host | `2` |
 | *could not read product 'app''s object list: …* | The artifact or the container scan could not be read, or the container is dead or being removed; a scan where `find` or `grep` failed under any directory, or that outran its 540-second limit (set only when the image has `timeout` and `date`; without them the scan runs to the host-side timeout), is refused whole | Fix what the reason names; the image needs `find` and `grep` (GNU or BusyBox) | `1` |
 

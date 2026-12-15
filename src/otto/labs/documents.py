@@ -14,18 +14,19 @@ backend read only the files :func:`otto_decodes`.
 
 A ``.jsonnet`` entry is a lab file too, read through its ``jsonnet`` lab
 source: :func:`read_lab_document` with its :class:`RenderInputs` renders it
-(:func:`render_outcome`, the one place a render's key and import policy are
-built) and then reads the rendered document exactly as a hand-written one.
+(:func:`render_outcome`, through the guarded render core
+:mod:`otto.templating.guarded`, the one place a render's key and import
+policy are built) and then reads the rendered document exactly as a hand-written one.
 
 Importing this module is light: the parsers and the templating core load
 when a function runs.
 """
 
 import logging
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from typing_extensions import final
 
@@ -33,7 +34,6 @@ if TYPE_CHECKING:
     from ..inventory.config import ProtectedPaths
     from ..inventory.view import InventoryView
     from ..templating.memo import RenderKey, RenderOutcome
-    from ..templating.render import RenderResult
     from .drops import Diagnostic
     from .json_repository import LabDocument
     from .sources import LabFileRule
@@ -200,47 +200,67 @@ def otto_decodes(path: Path) -> bool:
 
 
 def render_key(entry: Path, inputs: RenderInputs, *, protected: "ProtectedPaths") -> "RenderKey":
-    """Return the memo key *entry* renders under with *inputs*: THE one construction of a lab's.
+    """Return the memo key *entry* renders under with *inputs*: a lab's, through the one builder.
 
-    Everything the render's outcome depends on: the declaring project (the
-    memo's scope), the resolved entry, the import roots, the inventories, the
-    project name, the view's protected-file catalog (*protected*, the value
-    the caller resolved once from :attr:`~otto.inventory.InventoryView.protected`)
-    and the packaged library's digest. :func:`render_outcome` renders under
-    it, and a source's validated read is kept under its entries' keys.
+    :func:`~otto.templating.guarded.memo_key` over the declaring project (the
+    memo's scope), the import roots, the view's protected-file catalog
+    (*protected*, the value the caller resolved once from
+    :attr:`~otto.inventory.InventoryView.protected`) and the lab's own
+    inputs, its inventories and project name (one private helper decides
+    them for both). :func:`render_outcome` renders under the same key, and a
+    source's validated read is kept under its entries' keys.
 
     Raises:
         TemplatingError: The packaged library is missing.
     """
-    from ..templating.imports import library_digest
-    from ..templating.memo import RenderKey
+    from ..templating.guarded import memo_key
 
-    return RenderKey(
+    return memo_key(entry, protected=protected, **_lab_key_inputs(inputs))
+
+
+class _LabKeyInputs(TypedDict):
+    """A lab render's key inputs, as :func:`~otto.templating.guarded.memo_key` keywords."""
+
+    scope: Path
+    import_roots: tuple[Path, ...]
+    key_extra: Hashable
+
+
+def _lab_key_inputs(inputs: RenderInputs) -> _LabKeyInputs:
+    """Return what a lab render is keyed by besides its entry and catalog: THE one decision.
+
+    The scope is the declaring project's root; the import roots keep their
+    search order; the extra is the inventories and project name, the two
+    things its ``otto`` argument is built from
+    (:func:`~otto.inventory.snapshot.template_inputs`). :func:`render_key`
+    passes them to :func:`~otto.templating.guarded.memo_key` and
+    :func:`render_outcome` to :func:`~otto.templating.guarded.render_guarded`,
+    so a source's validated read is kept under the very key its renders run
+    under.
+    """
+    return _LabKeyInputs(
         scope=inputs.project_root,
-        entry=entry.resolve(),
         import_roots=inputs.import_roots,
-        inventories=inputs.inventories,
-        project=inputs.project,
-        protected=protected,
-        library_digest=library_digest(),
+        key_extra=(inputs.inventories, inputs.project),
     )
 
 
 def render_outcome(entry: Path, inputs: RenderInputs) -> "RenderOutcome":
     """Return how the Jsonnet *entry* renders under *inputs*: the operation's one evaluation.
 
-    THE one place a lab render's key and import policy are built, so the
-    policy that refuses an import and the key that identifies the render
-    always agree. The view's protected-file catalog is resolved once
-    (:attr:`~otto.inventory.InventoryView.protected`), and that one value
-    goes into both the :class:`~otto.templating.memo.RenderKey` and the
-    :class:`~otto.templating.imports.ImportPolicy`. The render runs through
-    the view's memo (:meth:`~otto.templating.memo.RenderMemo.get_or_render`),
-    so every reader of one operation shares its outcome: it builds the
-    template's ``otto`` argument (:func:`~otto.inventory.snapshot.template_inputs`)
-    and renders (:func:`~otto.templating.render.render`), and both ask the
-    operation's cancellation first, so a render whose operation was given up
-    on never reaches the evaluator.
+    A lab's entry through the guarded render core
+    (:mod:`otto.templating.guarded`): :func:`~otto.templating.guarded.guard`
+    resolves the view's protected-file catalog once, and
+    :func:`~otto.templating.guarded.render_guarded` builds the
+    :class:`~otto.templating.memo.RenderKey` and the
+    :class:`~otto.templating.imports.ImportPolicy` from that one value, so
+    the policy that refuses an import and the key that identifies the render
+    always agree. The render runs through the view's memo, so every reader of
+    one operation shares its outcome: it builds the template's ``otto``
+    argument (:func:`~otto.inventory.snapshot.template_inputs`) and renders
+    (:func:`~otto.templating.render.render`), and both ask the operation's
+    cancellation first, so a render whose operation was given up on never
+    reaches the evaluator.
 
     An *entry* that is not one of :attr:`RenderInputs.entries`, or that is
     a protected file, or a view whose catalog refuses to render
@@ -255,24 +275,19 @@ def render_outcome(entry: Path, inputs: RenderInputs) -> "RenderOutcome":
     from ..inventory.errors import InventoryError
     from ..inventory.snapshot import template_inputs
     from ..templating.errors import RenderCancelled, RenderError, TemplatingError
-    from ..templating.imports import ImportPolicy
+    from ..templating.guarded import guard, render_guarded
     from ..templating.memo import RenderOutcome
-    from ..templating.render import RenderRequest, render
     from .drops import is_timeout
 
     resolved = entry.resolve()
     if resolved not in {e.resolve() for e in inputs.entries}:
         return RenderOutcome(error=f"{entry}: not an entry file of this lab source's paths")
-    protected = inputs.view.protected()
-    if protected.contains(resolved):
-        return RenderOutcome(error=f"{entry}: a protected file is never rendered")
     try:
-        key = render_key(entry, inputs, protected=protected)
-        policy = ImportPolicy(roots=inputs.import_roots, protected=protected)
-    except TemplatingError as e:  # the catalog refuses to render, or no packaged library
-        return RenderOutcome(error=f"{entry}: {e}")
+        protected = guard(entry, view=inputs.view)
+    except TemplatingError as e:
+        return RenderOutcome(error=str(e))
 
-    def run() -> "RenderResult":
+    def tla() -> "Mapping[str, object]":
         try:
             otto = template_inputs(
                 view=inputs.view, names=inputs.inventories, project=inputs.project
@@ -283,9 +298,11 @@ def render_outcome(entry: Path, inputs: RenderInputs) -> "RenderOutcome":
             if is_timeout(e):
                 raise RenderCancelled(f"{entry}: {e}") from e
             raise RenderError(f"{entry}: {type(e).__name__}: {e}", origin=entry, line=None) from e
-        return render(RenderRequest(entry=entry, tla={"otto": otto}, policy=policy))
+        return {"otto": otto}
 
-    return inputs.view.render_memo.get_or_render(key, run)
+    return render_guarded(
+        entry, protected=protected, view=inputs.view, tla=tla, **_lab_key_inputs(inputs)
+    )
 
 
 def read_lab_document(path: Path, *, render: "RenderInputs | None" = None) -> LabDocumentSource:

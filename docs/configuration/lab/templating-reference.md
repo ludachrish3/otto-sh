@@ -198,7 +198,10 @@ role. A name emitted twice fails the render.
 ## Imports
 
 One import rule serves `import`, `importstr` and `importbin`, in a lab
-template and in a `.jsonnet` inventory alike:
+template and in a `.jsonnet` inventory alike. A project's `.jsonnet` product
+and dev-tool lists follow it too, with their own roots in place of a source's
+`import_paths`: `.otto/lib/`, then `[declared] import_paths`
+({ref}`declared-list-files`).
 
 - `otto.libsonnet` is always served, from otto itself.
 - Every other import resolves under the source's `import_paths`, in order. A

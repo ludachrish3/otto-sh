@@ -234,7 +234,7 @@ def test_module_coverage_without_a_kmodcov_tool_is_a_refusal_not_a_guess(plan_re
     assert plan.uninstall == ["sudo rmmod kcov"]
     assert plan.unchecked == [
         (
-            'coverage = "module" needs otto_kmodcov on host h1, and no [[dev_tools]] entry of '
+            "coverage 'module' needs otto_kmodcov on host h1, and no dev-tool entry of "
             "kind 'kmodcov' matches that host: the install is refused"
         ),
         "whether kcov is resident on h1 (cat /proc/modules): uninstall runs rmmod only then",

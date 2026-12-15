@@ -251,4 +251,7 @@ def test_the_page_includes_every_file_of_the_project_and_every_output() -> None:
         for path in EXAMPLE.rglob("*")
         if path.is_file() and "__pycache__" not in path.parts
     }
+    # The declared-products page's worked example, which that page includes
+    # (tests/unit/docs/test_products_jsonnet_example.py).
+    shown = {path for path in shown if not path.startswith(("boards/", "output/boards/"))}
     assert included == shown

@@ -12,18 +12,22 @@ presentation over it.
   not the newest -- ``prune`` decides per FILE, so a workspace with one stale
   file and one fresh one is still something a prune would touch, and
   reporting the newest file's age alone would hide that.
-- ``otto cache clear`` -- clears THIS workspace's cache files only (the engine
+- ``otto cache clear`` -- clears THIS workspace's cache files (the engine
   is :func:`~otto.config.cache_maintenance.clear_workspace` on
-  :func:`~otto.config.home.workspace_home`); ``--all`` clears every
+  :func:`~otto.config.home.workspace_home`) and the ``declared-lists/`` records
+  of its projects (:func:`~otto.config.cache_maintenance.clear_declared`);
+  ``--all`` clears every
   workspace's cache files regardless of age, and every record in the home's
-  ``lab-names/`` (:data:`~otto.config.cache_maintenance.LAB_NAMES_DIRNAME`),
+  ``lab-names/`` (:data:`~otto.config.cache_maintenance.LAB_NAMES_DIRNAME`) and
+  ``declared-lists/``,
   via :func:`~otto.config.cache_maintenance.prune` with ``age_blind=True``.
   Either way, a workspace directory is removed only once emptying it of cache
   files leaves nothing behind -- an ``env/`` virtualenv always survives.
 - ``otto cache prune`` -- removes cache files older than ``--age`` days
   (default :data:`~otto.config.cache_maintenance.DEFAULT_MAX_AGE_DAYS`,
   matching :func:`~otto.config.cache_maintenance.prune`'s own default) across
-  every workspace, and each ``lab-names/`` record older than that;
+  every workspace, each ``lab-names/`` record older than that, and each
+  ``declared-lists/`` record older than a day;
   ``--dry-run`` reports what would happen without touching the filesystem.
 
 IMPORT DISCIPLINE: everything from ``otto.config.cache_maintenance`` and
@@ -418,17 +422,19 @@ def clear(
         typer.Option(
             "--all",
             help="Clear every workspace's cache files, not just this one's, "
-            "and every lab-names record.",
+            "and every lab-names and declared-list record.",
         ),
     ] = False,
 ) -> None:
-    """Clear this workspace's cache files; `--all` clears every workspace's and lab-names/.
+    """Clear this workspace's cache files and declared lists; `--all` clears every workspace's too.
 
-    Bare, this never removes the workspace directory itself. `--all` clears every
-    workspace's cache files regardless of age, and every record in the home's
-    `lab-names/` (each scoped jsonnet source's last known lab names), and
-    removes a workspace directory once it is empty; an `env/` virtualenv always
-    keeps its directory.
+    Bare, this never removes the workspace directory itself; it also removes the
+    home's `declared-lists/` records (each rendered products or dev tools list)
+    of this workspace's projects. `--all` clears every workspace's cache files
+    regardless of age, and every record in the home's `lab-names/` (each scoped
+    jsonnet source's last known lab names) and `declared-lists/`, and removes a
+    workspace directory once it is empty; an `env/` virtualenv always keeps its
+    directory.
     """
     # Developer note: bare keeps the workspace directory because it must exist
     # regardless of what else lives in it.
@@ -443,10 +449,13 @@ def clear(
         # operator is never told.
         _print_prune_report(report, dry_run=False)
     else:
-        from ..config.cache_maintenance import clear_workspace
-        from ..config.home import workspace_home
+        from ..config.cache_maintenance import clear_declared, clear_workspace
+        from ..config.home import otto_home, workspace_home
+        from ..models.settings import OttoEnvSettings
 
-        _report_removal(clear_workspace(workspace_home()))
+        report = clear_workspace(workspace_home())
+        clear_declared(otto_home(), OttoEnvSettings().ottopath, report=report)
+        _report_removal(report)
 
 
 @cache_app.command("prune")
@@ -456,7 +465,7 @@ def prune(
         typer.Option(
             "--age",
             help=f"Cache files older than this many days are pruned "
-            f"(default {DEFAULT_MAX_AGE_DAYS:g}).",
+            f"(default {DEFAULT_MAX_AGE_DAYS:g}); declared lists go after one day.",
         ),
     ] = DEFAULT_MAX_AGE_DAYS,
     dry_run: Annotated[
@@ -467,7 +476,9 @@ def prune(
     """Remove cache files and lab-names records older than --age days, across every workspace.
 
     A `lab-names/` record (a scoped jsonnet source's last known lab names)
-    goes by the same age rule as a cache file.
+    goes by the same age rule as a cache file. A `declared-lists/` record (a
+    rendered products or dev tools list) goes after one day, or after --age
+    when that is shorter.
     """
     from ..config.cache_maintenance import prune as run_prune
     from ..config.home import otto_home

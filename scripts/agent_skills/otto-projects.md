@@ -37,7 +37,7 @@ checkout and a copy), neither loads, and otto names both roots: keep one.
 <!-- skill:file docs/examples/agent-skills/.otto/settings.toml -->
 
 <!-- skill:fact name-version-required -->
-<!-- skill:derived docs/configuration/settings.md#field-reference sha=963f57cda392 -->
+<!-- skill:derived docs/configuration/settings.md#field-reference sha=06e5919483dc -->
 `name` and `version` are required (`version` a string such as `"0.1.0"`); every
 other key is optional.
 <!-- skill:end-derived -->
@@ -47,7 +47,7 @@ other key is optional.
 <!-- skill:fragment settings-fields -->
 
 <!-- skill:fact relative-paths -->
-<!-- skill:derived docs/configuration/settings.md#path-resolution sha=62aa4758b12e -->
+<!-- skill:derived docs/configuration/settings.md#path-resolution sha=731756e635d9 -->
 Paths in the file expand `~`, and a relative path resolves against the project root
 (the directory holding `.otto/`), never the current directory:
 `libs = ["../shared/pylib"]` is `<project root>/../shared/pylib`.
@@ -99,7 +99,7 @@ under a `libs` directory, or add its directory to `libs`.
 (rule 3 above). Instructions and options classes go in `init` modules only.
 
 <!-- skill:fact startup-order -->
-<!-- skill:derived docs/configuration/settings.md#what-happens-at-startup sha=34eb6ab58f43 -->
+<!-- skill:derived docs/configuration/settings.md#what-happens-at-startup sha=2c397164bb0e -->
 Every `otto` command starts the same way: it reads `OTTOPATH`, reads each project's
 `.otto/settings.toml`, adds its `libs` to `sys.path` and imports its `init` modules
 (in `OTTOPATH` order), then loads the lab named by `--lab` or `OTTO_LAB` from every
@@ -111,7 +111,7 @@ import time: do that inside an instruction.
 ### 4. Scope the project to its labs
 
 <!-- skill:fact project-scope -->
-<!-- skill:derived docs/configuration/settings.md#field-reference sha=963f57cda392 -->
+<!-- skill:derived docs/configuration/settings.md#field-reference sha=06e5919483dc -->
 The optional `[project]` table says which labs and hosts this project targets:
 
 ```toml
@@ -123,8 +123,8 @@ host_patterns = ["devbox", "gw-\\d+"] # hosts it targets in them (default [".*"]
 Both are Python regexes matched against the whole name (`bench` does not match
 `bench2`; write `bench.*`). `lab_patterns` has no default: a `[project]` table
 without it applies to no lab at all. With no `[project]` table the project applies
-to every lab. A project that declares `[[products]]` or `[[dev_tools]]` must have
-a `[project]` table.
+to every lab. A project that declares a product or dev tool (in
+`.otto/products.jsonnet` or `.otto/dev_tools.jsonnet`) must have a `[project]` table.
 <!-- skill:end-derived -->
 
 **Mistake: the lab's name matches no `lab_patterns`.** The project sits that lab out:

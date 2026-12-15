@@ -123,7 +123,9 @@ member	otto.config:Project.add_libs_to_pythonpath	method	sync	-
 member	otto.config:Project.creds_settings	property:g--
 member	otto.config:Project.declared_dependencies	field
 member	otto.config:Project.declared_dev_tools	field
+member	otto.config:Project.declared_import_paths	field
 member	otto.config:Project.declared_products	field
+member	otto.config:Project.declared_sources	field
 member	otto.config:Project.dependencies	field
 member	otto.config:Project.dependencies_summary	method	sync	-
 member	otto.config:Project.docker_settings	field
@@ -138,6 +140,7 @@ member	otto.config:Project.init	field
 member	otto.config:Project.inventory_settings	property:g--
 member	otto.config:Project.lab_sources	field
 member	otto.config:Project.libs	field
+member	otto.config:Project.load_declared_files	method	sync	KO:view:-
 member	otto.config:Project.logging_levels	field
 member	otto.config:Project.monitor_settings	field
 member	otto.config:Project.name	field
@@ -1402,6 +1405,7 @@ member	otto.host.product:DeclaredEntry.kind	field
 member	otto.host.product:DeclaredEntry.kind_label	property:g--
 member	otto.host.product:DeclaredEntry.match	field
 member	otto.host.product:DeclaredEntry.name	field
+member	otto.host.product:DeclaredEntry.origin	field
 member	otto.host.product:DeclaredEntry.owner	field
 member	otto.host.product:DeclaredEntry.params	field
 member	otto.host.product:DeclaredEntry.seam	field
@@ -2045,6 +2049,7 @@ member	otto.host:DeclaredEntry.kind	field
 member	otto.host:DeclaredEntry.kind_label	property:g--
 member	otto.host:DeclaredEntry.match	field
 member	otto.host:DeclaredEntry.name	field
+member	otto.host:DeclaredEntry.origin	field
 member	otto.host:DeclaredEntry.owner	field
 member	otto.host:DeclaredEntry.params	field
 member	otto.host:DeclaredEntry.seam	field
@@ -5515,6 +5520,7 @@ mro	otto.models:SettingsModel	{otto.models:OttoModel}
 input	otto.models:SettingsModel	@manifest:construct=false	-	-	-
 member	otto.models:SettingsModel.coverage	field
 member	otto.models:SettingsModel.creds	field
+member	otto.models:SettingsModel.declared	field
 member	otto.models:SettingsModel.dependencies	field
 member	otto.models:SettingsModel.dev_tools	field
 member	otto.models:SettingsModel.docker	field

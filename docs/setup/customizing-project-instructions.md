@@ -41,7 +41,7 @@ change; each links to its own page:
 
 | You want to | Change | Where |
 | --- | --- | --- |
-| Run a different install command on some hosts | Several `[[products]]` entries with one `name`, each with its own `match` | {ref}`several-products` |
+| Run a different install command on some hosts | Several product entries with one `name`, each with its own `match` | {ref}`several-products` |
 | Pass a value that differs per host (lab metadata, say) to a product's install | A `class` entry: a `ShellProduct` subclass that overrides `install(self, host)` | [When a command string is not enough](defining-products-and-tools.md#when-a-command-string-is-not-enough) |
 | Add a step to what a `kmod`, `docker_image`, `embedded` or dev-tool kind does | A `class` entry: a subclass of that kind's class | {ref}`class-entries` |
 | Install a different build under `--field` than under `--debug` | A `variant` key on each entry | {ref}`product-variants` |

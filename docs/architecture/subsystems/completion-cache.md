@@ -194,15 +194,28 @@ in `otto.config.completion_cache` is the one list of them.
   init modules and its lab key paths (below), plus every directory those were
   found in. Test files and pytest configs are not in it: a test file cannot
   register anything, and nothing in this payload reads one.
+- The declared products and dev-tool lists key it too, because a
+  `docker_compose` product's hosts are in the payload. Every read stats the
+  file each list is read from (a `[declared]` path when one is set), so
+  editing or deleting it makes the entry stale. A reader has just discovered
+  its projects, and discovery lists each project's `.otto/` once to find the
+  default list files: a new default file becomes a list's source, which joins
+  the key set, and a competing one refuses the project, which leaves it. So
+  the digest needs no stat of `.otto/` to see a list file appear. The shim
+  never discovers, so it stats `.otto/` instead (below). What a `.jsonnet`
+  list's render may import is in the stored key paths (below).
 
 **`shim`** holds what the console-script shim needs to answer a TAB without
 importing otto's CLI: the serialised command `tree`, the stat triples of the
-`names` key set (`keys`), an `inventory` block, and `tables`, the project
-roots whose tables a test-name or `-m` TAB reads. Its only reader is
+`names` key set plus two keys only the shim needs (`keys`), an `inventory`
+block, and `tables`, the project roots whose tables a test-name or `-m` TAB
+reads. The two shim-only keys are each project's `.otto/`, whose mtime moves
+when a list file appears or goes (the shim never discovers), and the user
+settings file, which the shim cannot read. Its only reader is
 `otto._shim_complete`. {doc}`completion` describes each field from the shim's
-side. It has no key set of its own: it describes the same registrations as
-`names`, so it is stale exactly when `names` is, and its digest is composed
-from `names`'s (below).
+side. Its digest has no key set of its own: it describes the same
+registrations as `names`, so it is stale exactly when `names` is, and its
+digest is composed from `names`'s (below).
 
 **Test names have no section.** A section is rebuilt by a process that has
 just bootstrapped, which imports no test file, and its digest covers a
@@ -233,6 +246,15 @@ the stored paths and never prepares a source or expands a glob, so a new
 file matching a glob is seen through its directory's mtime. A source whose
 backend is not registered, or that is not file-backed, contributes no path;
 its TTL class covers it.
+
+The stored list also holds every file a `.jsonnet` declared list's render may
+read: the project's `.otto/lib` and each `[declared]` import path, with every
+directory and file under them, and otto's packaged `otto.libsonnet`. The
+list's own directory is not walked, so what otto writes under `.otto/` (the
+coverage store, for one) never makes the entry stale. Walking those
+directories is the writer's job alone. A reader re-stats the stored paths, so
+editing an imported file, or adding a file under an import directory, makes
+the entry stale without a walk.
 
 **The per-section digest** is a sha256 over the section's key paths, sorted
 and deduplicated. Each path contributes its stat triple, `path|mtime_ns|size`,

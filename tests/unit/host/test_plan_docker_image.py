@@ -76,7 +76,7 @@ async def test_reference_without_pull_plans_run_and_names_the_presence_read(plan
         "that docker is on h1's PATH (command -v docker)",
         (
             "that nginx:1.25 is present on h1 (docker image inspect); a missing image fails "
-            "the install unless the entry sets `pull = true`"
+            "the install unless the entry sets pull to true"
         ),
     ]
 

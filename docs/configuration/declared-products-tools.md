@@ -2,12 +2,9 @@
 
 *Reference.*
 
-The fields of the `[[products]]` and `[[dev_tools]]` entries in
-`.otto/settings.toml`, which attach products and dev tools to hosts without
-code. To compute products in Python instead, see {doc}`../extend/product-providers`.
-
-The two arrays share one schema and one behavior; only the seam differs. A
-name is defined in data **or** in code ({ref}`one-definition`).
+The products and dev tools a project attaches to hosts without code: the two
+list files that declare them, and every key of an entry. To compute products
+in Python instead, see {doc}`../extend/product-providers`.
 
 To see which hosts a product lands on, run `otto --lab X --list-products`
 (`--list-tools` for dev tools); see {ref}`list-products-flag`.
@@ -17,9 +14,116 @@ To see what an install would do on those hosts before touching one, run
 the product would make, and `otto -n run install-tools` does the same for dev
 tools ({ref}`dry-run-lab-verbs`).
 
-A project that declares a non-empty `[[products]]` or `[[dev_tools]]` array must
-also declare its fleet in a `[project]` table; otherwise otto exits 1 at
-startup with an error naming the project. The table below reaches every lab;
+(declared-list-files)=
+
+## The list files
+
+A project lists its products in `.otto/products.jsonnet` and its dev tools in
+`.otto/dev_tools.jsonnet`. Each file evaluates to an array of entries, in
+order:
+
+```jsonnet
+// .otto/products.jsonnet
+[
+  {
+    name: 'firmware',
+    kind: 'shell',
+    artifact: 'build/fw-rev2.bin',
+    match: { hw_version: 'rev2' },
+  },
+  // the fallback: listed last, so it wins only where rev2 did not
+  { name: 'firmware', kind: 'shell', artifact: 'build/fw.bin' },
+]
+```
+
+```jsonnet
+// .otto/dev_tools.jsonnet
+[
+  {
+    name: 'trace-probe',
+    kind: 'shell',
+    artifact: 'tools/probe.sh',
+    match: { id: 'bb.*', os_version: '>=3.7' },
+  },
+]
+```
+
+The two lists share one schema and one behavior. A name is defined in data **or** in code ({ref}`one-definition`). Order counts:
+among entries that share a name the first one that matches a host wins
+({ref}`declared-matching`), and on one host the products of one install wave
+install in list order ({ref}`install-order-key`).
+
+- **Jsonnet or JSON.** A `.jsonnet` list is Jsonnet: JSON with comments,
+  variables, functions, loops and imports, so a pattern is written once and
+  its special cases beside it ({ref}`declared-worked-example`). The lab
+  templates use the same language ({doc}`lab/templating`). Where no Jsonnet
+  binding is installed ({ref}`jsonnet-known-gaps`), write the same array as
+  plain JSON in `.otto/products.json` / `.otto/dev_tools.json`, which otto
+  reads with no binding.
+- **One source per list.** Each list comes from exactly one of: its
+  `.jsonnet` file, its `.json` file, a file the `[declared]` table names, or
+  the deprecated `settings.toml` array ({ref}`declared-toml-arrays`), whose
+  key counts even when the array is empty. A list declared in two of them
+  refuses to load, naming both. The two lists are separate, so products may
+  come from one source and dev tools from another.
+- **Imports.** A `.jsonnet` list imports from the project's `.otto/lib/`
+  directory, then from each `[declared] import_paths` directory, in order.
+  `.otto/` itself is not searched, and an import directory may not be or
+  contain it: a `.libsonnet` file beside the list is not importable, so keep
+  shared files in `.otto/lib/`. `import 'otto.libsonnet'`
+  serves otto's own library, and no import may read a settings, inventory or
+  credentials file ({ref}`the import rules <lab-templating-imports>`, which
+  lab templates share).
+- **The `[declared]` table** in `.otto/settings.toml` names other files, or
+  adds import directories ({ref}`settings-declared`):
+
+  ```toml
+  [declared]
+  products = "config/products.jsonnet"   # in place of .otto/products.jsonnet
+  dev_tools = "config/dev_tools.json"    # in place of .otto/dev_tools.jsonnet
+  import_paths = ["lab_data/lib"]        # searched after .otto/lib
+  ```
+
+  With `import_paths` naming the lab templates' library, a list imports the
+  same board or version table the lab is built from.
+
+(declared-list-loading)=
+
+### When otto reads them
+
+otto reads a project's lists when it loads the project, once per command.
+A TAB reads them only when it rebuilds its cache.
+
+A list that cannot load stops only its own project, as a broken
+`settings.toml` does: the project is skipped with an error, and every other
+project keeps working. The error names the file and what is wrong:
+
+- a Jsonnet error, with its file and line;
+- an output that is not an array of objects;
+- an entry otto refuses, named `<file>[<index>]` (`.otto/products.jsonnet[3]`
+  is the fourth entry), with the reason.
+
+The doctor that `otto init` runs on an existing project reads the lists the
+same way, so a project it passes is a project that loads ({doc}`../cli/init`).
+
+A rendered `.jsonnet` list is cached under otto's home
+({doc}`../cli/workspace-home`) for 24 hours. A change to the list, to a file
+under its import directories, to the set of files no import may read, to the
+order of the import directories, to otto's version, or to the Jsonnet library
+otto ships renders it again. Every read still checks each entry, so a cached
+list is refused exactly as a fresh one would be. `otto cache clear` and `otto
+cache prune` remove the records, and with the cache turned off (`[cache]
+enabled = false`) otto neither reads nor writes them
+({doc}`../cli/cache/index`). A `.json` list is
+never cached: reading it costs less than checking a cache. Nor is a list
+holding a `password` or `passphrase` value: otto never writes a secret to the
+cache, so such a list renders on every command.
+
+### A project that declares entries needs a fleet
+
+A project with any product or dev tool must also declare its fleet in a
+`[project]` table; otherwise otto exits 1 at startup with an error naming the
+project. This table reaches every lab;
 [narrow it](lab/project-scope.md#required-once-a-project-provides-products-or-dev-tools) to the labs the
 project targets. The same scope bounds fleet walks, `otto monitor` and coverage
 collection ({ref}`project-scope-effects`).
@@ -27,32 +131,73 @@ collection ({ref}`project-scope-effects`).
 ```toml
 [project]
 lab_patterns = [".*"]        # a list of regexes; ".*" is every lab
-
-[[products]]
-name = "firmware"
-kind = "shell"
-artifact = "build/fw-rev2.bin"
-match = { hw_version = "rev2" }
-
-[[products]]                 # fallback: declared last, wins only when rev2 didn't
-name = "firmware"
-kind = "shell"
-artifact = "build/fw.bin"
-
-[[dev_tools]]
-name = "trace-probe"
-kind = "shell"
-artifact = "tools/probe.sh"
-match = { id = "bb.*", os_version = ">=3.7" }
 ```
+
+### The keys of an entry
 
 Reserved keys: `name` (the product/tool identity), `match` (which hosts get
 it), `variant` (which run selects it — {ref}`product-variants`), and exactly
 one of `kind` (which registered kind builds it) or `class` (your subclass of
 a kind's class — {ref}`class-entries`). Every other key is a
 parameter of the kind or a field of the class. A built-in kind (and any
-`class =` entry) **refuses** a key it does not know — the entry fails to load,
+`class` entry) **refuses** a key it does not know — the entry fails to load,
 naming the unknown key and listing the valid ones.
+
+(declared-worked-example)=
+
+### Example: every board, in three builds
+
+A product line runs one firmware on two board types: a controller (`ctl`) and
+a line card (`lc`). Each board type is built at its own software version. The
+line card in slot 1 runs a primary image instead of the line-card image. And
+every image comes in three builds: a debug build for the default run, a
+virtual build for a `--field` run on virtual boards, and a sealed build for a
+`--field` run on real hardware.
+
+Written out, that is nine entries. In Jsonnet the board table is one file, in
+`.otto/lib/`:
+
+```{literalinclude} ../examples/templating/boards/.otto/lib/boards.libsonnet
+:language: jsonnet
+:caption: .otto/lib/boards.libsonnet
+```
+
+and the list states each pattern once, with the special slot as one line:
+
+```{literalinclude} ../examples/templating/boards/.otto/products.jsonnet
+:language: jsonnet
+:caption: .otto/products.jsonnet
+```
+
+The slot-1 image comes before the line-card image because the first entry that
+matches a host wins: on slot 1 both match. A board's version changes in one
+place, and a fourth build is one more line of `builds`.
+
+The example's lab has a shelf of real boards and the same shelf as virtual
+machines. A `--field` run picks the sealed builds on the shelf, the primary
+image in slot 1:
+
+```{literalinclude} ../examples/templating/output/boards/shelf-field.txt
+:language: text
+```
+
+and the virtual builds in the virtual lab:
+
+```{literalinclude} ../examples/templating/output/boards/sim-field.txt
+:language: text
+```
+
+Each entry the run passes over is listed under *not used*: the debug builds
+for their variant, and the builds for the other kind of board, virtual or real,
+because no host in the lab matches them. A default run (`--debug`) picks the
+debug build on every board, real or virtual:
+
+```{literalinclude} ../examples/templating/output/boards/shelf-debug.txt
+:language: text
+```
+
+The `instrumented` column reads `missing` because the example ships no
+firmware files. The whole example is in `docs/examples/templating/boards/`.
 
 ## Kinds
 
@@ -75,9 +220,11 @@ Each kind is a class in `otto.host` (`docker_compose`'s is in `otto.docker`), an
 by subclassing it ({ref}`class-entries`); every kind's section below ends with
 a worked example.
 
+(declared-matching)=
+
 ## Matching
 
-`match` is a table ANDed across keys. A key names a fixed fact of a lab host:
+`match` is an object ANDed across keys. A key names a fixed fact of a lab host:
 
 | Key | Type | Lab hosts | When nothing sets it |
 |---|---|---|---|
@@ -108,7 +255,7 @@ whether the lab entry, the host's OS profile or its inventory record supplies
 it.
 
 - `filesystem` and `loader` take the registered name a lab file writes, such
-  as `filesystem = "littlefs"`.
+  as `filesystem: 'littlefs'`.
 - A `site` or `rack` written as digits is an integer on the host.
 - A key the host's family does not have never matches: `docker_capable` on an
   embedded host, `filesystem` on a unix host.
@@ -117,7 +264,7 @@ A container host that otto starts is matched too, and it has only four of
 these keys: `id` (`<parent id>.<use_case>.<service>` for a use-case's
 container; {ref}`docker-container-hosts`), `name` (`<parent id>:<service>`), `is_virtual` (always
 `true`) and `source_lab` (its parent's). Every other key never matches a
-container. An entry that matches on `is_virtual = true` alone therefore also
+container. An entry that matches on `is_virtual: true` alone therefore also
 applies to containers.
 
 Anything else a lab carries is reached as a dotted `metadata.<key>` /
@@ -132,21 +279,21 @@ refused with the key that replaced it. Values are typed:
 | `true`, `3` | equality |
 | `["rev2", "rev3"]` | any-of |
 
-A version comparison needs a **quoted** TOML string — `os_version = ">=3.7"`,
-not `os_version = 3.7`. The bare number is a TOML float, which `match`
-compares by equality against the host's `os_version`, never as a version; it
-will not do what a specifier-prefixed string does.
+A version comparison needs a **string** — `os_version: '>=3.7'`, not
+`os_version: 3.7`. The bare number is a number, which `match` compares by
+equality against the host's `os_version`, never as a version; it will not do
+what a specifier-prefixed string does.
 
-A boolean key takes a bare `true` or `false`. A quoted `"true"` is a regex,
+A boolean key takes a bare `true` or `false`. A quoted `'true'` is a regex,
 and it never matches a boolean.
 
 An entry with no `match` at all — and an entry whose `match` is an empty
-table — applies to every host: there is no clause to fail, so the entry is the
+object — applies to every host: there is no clause to fail, so the entry is the
 project's blanket declaration, bounded only by its `[project]` targeting below.
 
 A key with no value on the host never matches, and neither does a metadata
 key the lab does not carry. Declare a fallback entry last if one should apply.
-When several entries share a `name`, the first matching one wins, in declaration order.
+When several entries share a `name`, the first matching one wins, in list order.
 Across projects this means DISCOVERY order decides which entry is "first": when
 two projects each declare the same name, the one from the project earlier in
 `OTTOPATH` wins — not init-module registration order, which the dependency
@@ -172,7 +319,7 @@ param; everything else is optional:
 | `instrumented` | `true`/`false`, overriding the artifact scan — the answer for an archive (`.tar`, `.tar.gz`, `.zip`, …), which always scans `unknown` because the scan cannot see inside it |
 | `build_root` | the directory the artifact's build ran in, on the machine that compiled it; otto counts `{gcov_prefix_strip}` from it ({ref}`below <declared-build-root>`). Default: the project root |
 
-The last four are **products only**: a `[[dev_tools]]` entry naming any of
+The last four are **products only**: a dev-tool entry naming any of
 them is refused by name, because a dev tool is never under test and so has no
 coverage. What otto does with them is {doc}`../cli/cov/index`'s subject, and
 {doc}`../setup/coverage` is the walkthrough.
@@ -252,7 +399,7 @@ an entry declared:
 | `docker_image`, tarball form | deleted once `docker load` has run | `docker rm -f -v` of the container, nothing else | removes a tarball a failed `docker load` left |
 | `docker_image`, reference form; `embedded` | nothing is staged | | nothing |
 
-A `class =` entry whose class replaces `stage` is not covered: its own code
+A `class` entry whose class replaces `stage` is not covered: its own code
 decides where the file goes. A path that is absent is success, and a file that
 exists and cannot be removed fails the cleanup, naming it. `is-clean` is false
 while such a file remains, so `ensure("clean")` runs cleanup for it. It asks
@@ -311,13 +458,14 @@ untouched:
 | `{name}` | the entry's `name` | all three |
 | `{gcov_prefix_strip}` | the number of components in the entry's `build_root` | all three |
 
-```toml
-[[products]]
-name = "app"
-kind = "shell"
-artifact = "build/app"
-stage_dir = "/opt/app"               # where staging puts the artifact
-install = "GCOV_PREFIX={cov_dir} GCOV_PREFIX_STRIP={gcov_prefix_strip} setsid /opt/app/{name} </dev/null >/tmp/{name}.log 2>&1 &"
+```jsonnet
+{
+  name: 'app',
+  kind: 'shell',
+  artifact: 'build/app',
+  stage_dir: '/opt/app',  // where staging puts the artifact
+  install: 'GCOV_PREFIX={cov_dir} GCOV_PREFIX_STRIP={gcov_prefix_strip} setsid /opt/app/{name} </dev/null >/tmp/{name}.log 2>&1 &',
+}
 ```
 
 (declared-build-root)=
@@ -357,10 +505,10 @@ binary that cannot start fails. Its `plan` adds that line after the kind's:
 `planned_final_path(self, host)` is where the kind's plan puts the file
 ({ref}`the ground rules <class-entries>` explain both). The class goes in the
 project's `libs` (here `libs/gs_example/custom_shell_product.py`) and the
-entry in `.otto/settings.toml`.
+entry in `.otto/products.jsonnet`.
 
-```{literalinclude} ../examples/getting-started/libs/gs_example/custom_shell_product.toml
-:language: toml
+```{literalinclude} ../examples/getting-started/libs/gs_example/custom_shell_product.jsonnet
+:language: jsonnet
 ```
 
 ```{literalinclude} ../examples/getting-started/libs/gs_example/custom_shell_product.py
@@ -379,7 +527,7 @@ entry in `.otto/settings.toml`.
 
 ### Customizing a `shell` dev tool
 
-A `[[dev_tools]]` entry subclasses {class}`~otto.host.dev_tool.ShellTool`,
+A dev-tool entry subclasses {class}`~otto.host.dev_tool.ShellTool`,
 not `ShellProduct`. `CheckedProbe` keeps the entry's `install` command and
 then runs the script once, so a probe that cannot run fails `install-tools`
 rather than the first test that uses it. The ground rules for any subclass are in {ref}`class-entries`.
@@ -391,8 +539,8 @@ runs on every `install-tools` and must be safe to repeat. A dev tool's
 clean (`is-clean`); with no `check`, a `shell`
 tool never reports installed.
 
-```{literalinclude} ../examples/getting-started/libs/gs_example/custom_shell_tool.toml
-:language: toml
+```{literalinclude} ../examples/getting-started/libs/gs_example/custom_shell_tool.jsonnet
+:language: jsonnet
 ```
 
 ```{literalinclude} ../examples/getting-started/libs/gs_example/custom_shell_tool.py
@@ -414,16 +562,16 @@ tool never reports installed.
 Each built-in kind is a class in `otto.host`, or `otto.docker` for
 `docker_compose`. To change what one entry does,
 subclass the class of the kind you want, override the hook that differs, and
-name your class with `class = "package.module:ClassName"` in place of `kind`.
+name your class with `class: 'package.module:ClassName'` in place of `kind`.
 The class must be importable from the project's `libs` ({doc}`settings`).
 
-**The base class picks the kind.** A `class =` entry is parsed exactly as an
+**The base class picks the kind.** A `class` entry is parsed exactly as an
 entry of its base class's kind: the same keys, the same defaults, the same
 refusals. A subclass of {class}`~otto.host.kmod_kind.KmodProduct` is a `kmod`
 product, so its plan shows the kind's `insmod` and `rmmod` lines and a
-`coverage = "module"` entry still loads `otto_kmodcov` first.
+`coverage: 'module'` entry still loads `otto_kmodcov` first.
 
-| Kind | `[[products]]` class | `[[dev_tools]]` class | Worked example |
+| Kind | Product class | Dev-tool class | Worked example |
 |---|---|---|---|
 | `shell` | `otto.host.ShellProduct` | `otto.host.ShellTool` | {ref}`product <customize-shell-product>`, {ref}`dev tool <customize-shell-tool>` |
 | `kmod` | `otto.host.KmodProduct` | `otto.host.KmodTool` | {ref}`product <customize-kmod-product>`, {ref}`dev tool <customize-kmod-tool>` |
@@ -432,8 +580,8 @@ product, so its plan shows the kind's `insmod` and `rmmod` lines and a
 | `embedded` | `otto.host.EmbeddedProduct` | | {ref}`product <customize-embedded-product>` |
 | `docker_compose` | `otto.docker.DockerComposeProduct` | | {ref}`product <customize-docker-compose-product>` |
 
-A product class in `[[dev_tools]]`, a dev-tool class in `[[products]]`, or a
-class that subclasses none of these refuses the entry, naming the class to
+A product class in the dev-tools list, a dev-tool class in the products list,
+or a class that subclasses none of these refuses the entry, naming the class to
 subclass. So do an unknown key, a missing required field, and an import that
 fails.
 
@@ -457,10 +605,10 @@ fails.
    first failed result and skip the steps after it, as every example does:
    a failed install stops the install of the entries after it, while
    uninstall still tries every entry.
-2. **A field you add is a settings key.** Decorate the class with
+2. **A field you add is a key of the entry.** Decorate the class with
    `@dataclass(kw_only=True)` and the field's name becomes a key of the entry.
    A `str`, `int`, `bool`, `Path` or `list[str]` field is checked against the
-   TOML value; any other annotation takes the value as written. A field with
+   entry's value; any other annotation takes the value as written. A field with
    no default must be set. A field added without `@dataclass` is refused,
    saying so. The kind classes are dataclasses already, so a hook reads your
    field, and the kind's own keys, as `self.<name>`.
@@ -504,7 +652,7 @@ fails.
    | Kind | `install_refused` is true when |
    |---|---|
    | `shell`, `kmod`, `kmodcov` | no staging directory exists: no `stage_dir`, no `default_dest_dir`, and a host with no login home (an embedded target). A login home the plan has not read yet shows as `<login home>` and is not a refusal |
-   | `kmod` with `coverage = "module"` | that, or the host has no `kmodcov` dev tool to load first |
+   | `kmod` with `coverage: 'module'` | that, or the host has no `kmodcov` dev tool to load first |
    | `docker_image` | the tarball form with no staging directory; a registry reference is never refused in the plan |
    | `embedded` | the host has no binary loader |
    | `docker_compose` | the use-case does not resolve on the host (its plan's `unchecked` line says why) |
@@ -563,10 +711,10 @@ provider, never both. When a provider returns a name a declared entry placed
 on the host, the lab refuses to load:
 
 ```text
-[[products]] 'firmware' (project acme) is also defined by provider acme.init:products (project acme) — a product is defined in data OR in code; to give a declared entry custom behaviour, set `class = "pkg.mod:Class"` on it
+.otto/products.jsonnet[0] 'firmware' (project acme) is also defined by provider acme.init:products (project acme) — a product is defined in data OR in code; to give a declared entry custom behaviour, give it a `class` of `pkg.mod:Class`
 ```
 
-Two entries with one name are selection, not two definitions: declaration
+Two entries with one name are selection, not two definitions: list
 order, first match wins. Two providers with one name keep registration
 order; the loser is listed as shadowed.
 
@@ -574,7 +722,7 @@ order; the loser is listed as shadowed.
 
 ## Variants
 
-`variant = "debug"` or `"field"` marks an entry for one run variant; an
+`variant: 'debug'` or `'field'` marks an entry for one run variant; an
 entry without it matches any run. The root `--field/--debug` flag (env
 `OTTO_FIELD_PRODUCTS`, default `--debug`) selects the run's. A Python caller
 passes `variant="field"` to
@@ -588,17 +736,12 @@ context is installed; to run some work under another variant there, nest an
 is a more specific entry and goes before its fallback, exactly as a `match`
 does:
 
-```toml
-[[products]]
-name = "fw"
-kind = "shell"
-variant = "field"
-artifact = "build/fw-field.bin"
-
-[[products]]            # fallback: any variant
-name = "fw"
-kind = "shell"
-artifact = "build/fw-debug.bin"
+```jsonnet
+[
+  { name: 'fw', kind: 'shell', variant: 'field', artifact: 'build/fw-field.bin' },
+  // the fallback: any variant
+  { name: 'fw', kind: 'shell', artifact: 'build/fw-debug.bin' },
+]
 ```
 
 `otto run install` stages `fw-debug.bin`; `otto --field run install` stages
@@ -612,17 +755,18 @@ coverage instrumentation — the question a debug variant exists to answer
 
 ## `install_dir` — where the file ends up
 
-`install_dir = "<absolute path>"` on a `shell` or `kmod` entry puts the file
+`install_dir: '<absolute path>'` on a `shell` or `kmod` entry puts the file
 in the directory the system expects, without a `mv` in your install command.
 otto delivers the artifact to `stage_dir` as always, then moves it:
 
-```toml
-[[products]]
-name = "agentctl"
-kind = "shell"
-artifact = "build/agentctl"
-stage_dir = "/tmp/stage"
-install_dir = "/usr/local/bin"         # agentctl ends up at /usr/local/bin/agentctl
+```jsonnet
+{
+  name: 'agentctl',
+  kind: 'shell',
+  artifact: 'build/agentctl',
+  stage_dir: '/tmp/stage',
+  install_dir: '/usr/local/bin',  // agentctl ends up at /usr/local/bin/agentctl
+}
 ```
 
 With no `install_dir` the file stays in `stage_dir`. The rules:
@@ -630,7 +774,7 @@ With no `install_dir` the file stays in `stage_dir`. The rules:
 - **Absolute.** A relative `install_dir` fails the lab load, naming the entry.
   An empty string means unset.
 - **Kinds.** `shell` and `kmod` products, and `shell`, `kmod` and `kmodcov`
-  dev tools, and a `class =` entry whose class subclasses one of those kind
+  dev tools, and a `class` entry whose class subclasses one of those kind
   classes. Every other kind refuses it at lab load, naming the kind.
 - **Privilege.** The move, and the `mkdir -p` that makes a missing
   `install_dir`, run under `sudo` unless the session is already root, as
@@ -643,7 +787,7 @@ With no `install_dir` the file stays in `stage_dir`. The rules:
   path, `stage_dir` or `install_dir` alike, fail the lab load, naming both. So
   does an entry that stages into another's `install_dir` a file of the same
   name, since its transfer would overwrite the file moved there.
-- **A replaced `stage`.** The move is part of the kind's `stage`. A `class =`
+- **A replaced `stage`.** The move is part of the kind's `stage`. A `class`
   subclass that replaces `stage` without calling `super().stage()` gets no
   move, and must put the file where `staged_path` says
   ({ref}`customize-shell-product`).
@@ -662,23 +806,22 @@ already at `<install_dir>/<artifact basename>`, such as a system copy of
 
 ## `install_order` — which wave a product installs in
 
-`install_order = <integer>` on a `[[products]]` entry puts the product in an
+`install_order: <integer>` on a product entry puts the product in an
 install wave. Products install from the lowest order to the highest, and the
 products of one order install together. A product that sets nothing is order 0:
 
-```toml
-[[products]]
-name = "db"
-kind = "shell"
-artifact = "build/db"
-match = { id = "host-a" }              # order 0: installs first
-
-[[products]]
-name = "web"
-kind = "shell"
-artifact = "build/web"
-install_order = 1                      # installs after every order-0 product
-match = { id = "host-b" }
+```jsonnet
+[
+  // order 0: installs first
+  { name: 'db', kind: 'shell', artifact: 'build/db', match: { id: 'host-a' } },
+  {
+    name: 'web',
+    kind: 'shell',
+    artifact: 'build/web',
+    install_order: 1,  // installs after every order-0 product
+    match: { id: 'host-b' },
+  },
+]
 ```
 
 The rules:
@@ -686,9 +829,9 @@ The rules:
 - **A strict integer.** `1` is accepted; `"1"`, `1.5` and `true` fail the lab
   load, naming the entry. Negative values are allowed (`-1` installs before
   order 0).
-- **Products only.** A `[[dev_tools]]` entry that sets it fails the lab load:
+- **Products only.** A dev-tool entry that sets it fails the lab load:
   dev tools install one after another with no waves.
-- **Any kind.** Every kind and a `class =` entry take it. A Python product
+- **Any kind.** Every kind and a `class` entry take it. A Python product
   class can set `install_order` as a class attribute for its default, and an
   explicit setting in the entry overrides it. A provider's product has no
   entry: it sets the attribute in code, or takes the class default.
@@ -728,23 +871,23 @@ The matched host must carry a **binary loader** — the object is pushed through
 resident. An `embedded` entry matched to a host without one is refused at lab
 load, naming the host. An entry with no `match` matches every host, so in a
 lab with any other host an `embedded` entry needs a `match`:
-`match = { loader = "llext-hex" }` selects every host with that loader. See
+`match: { loader: 'llext-hex' }` selects every host with that loader. See
 {doc}`../cli/cov/instrumenting/embedded-reference`.
 
-```toml
-[[products]]
-name = "cov_ext"
-kind = "embedded"
-artifact = "build/v3_7/cov_ext.stripped.llext"
-call_after_load = ["cov_init"]
-match = { id = "zephyr37-llext" }
+```jsonnet
+// One board's build of the extension, on the host whose id is `host`.
+local covExt(version, host) = {
+  name: 'cov_ext',
+  kind: 'embedded',
+  artifact: 'build/%s/cov_ext.stripped.llext' % version,
+  call_after_load: ['cov_init'],
+  match: { id: host },
+};
 
-[[products]]                 # same NAME, a different board's build
-name = "cov_ext"
-kind = "embedded"
-artifact = "build/v4_4/cov_ext.stripped.llext"
-call_after_load = ["cov_init"]
-match = { id = "zephyr44-llext" }
+[
+  covExt('v3_7', 'zephyr37-llext'),
+  covExt('v4_4', 'zephyr44-llext'),  // same name, a different board's build
+]
 ```
 
 Two entries sharing one `name` is how per-version artifacts are declared: the
@@ -752,8 +895,8 @@ first entry per name whose `match` admits the host wins, so each board gets
 its own object while everything downstream — the tree's
 `cov/<host_id>/cov_ext/` segment, the capture's product, the dump command —
 sees a single product. Exactly one entry attaches per host, so each
-version-specific entry repeats **every** param it needs: nothing is inherited
-from the entry above it.
+version-specific entry carries **every** param it needs: nothing is inherited
+from the entry above it. A function, as above, writes the shared params once.
 
 (customize-embedded-product)=
 
@@ -771,8 +914,8 @@ answers a call of a function the extension does not export with silent
 success, so a call that must have run prints something your step checks
 for in the result's `output`, which holds what the device printed ({doc}`../cli/cov/instrumenting/embedded-reference`). The ground rules for any subclass are in {ref}`class-entries`.
 
-```{literalinclude} ../examples/quickstart-embedded/pylib/quickstart_embedded/custom_embedded.toml
-:language: toml
+```{literalinclude} ../examples/quickstart-embedded/pylib/quickstart_embedded/custom_embedded.jsonnet
+:language: jsonnet
 ```
 
 ```{literalinclude} ../examples/quickstart-embedded/pylib/quickstart_embedded/custom_embedded.py
@@ -797,17 +940,13 @@ product form can carry coverage; the dev-tool form is a plain module with none.
 Of the params below, a `kmod` product needs only `artifact`. This is a
 complete entry, and otto loads, unloads and tests the module with it:
 
-```toml
-[[products]]
-name = "mymod"
-kind = "kmod"
-artifact = "module/mymod.ko"
-match = { id = "dut" }
+```jsonnet
+{ name: 'mymod', kind: 'kmod', artifact: 'module/mymod.ko', match: { id: 'dut' } }
 ```
 
 Coverage is optional and separate. Its default is `"none"`, and the
 `otto_kmodcov` library ([the kmodcov subtype](#the-kmodcov-subtype)) is needed
-only for `coverage = "module"`.
+only for `coverage: 'module'`.
 [Choosing a method](../cli/cov/instrumenting/kernel-modules.md#choosing-a-method)
 says when to use each value and what each needs.
 
@@ -817,22 +956,22 @@ says when to use each value and what each needs.
 | `stage_dir` | Where the stage step puts the `.ko`, as the `shell` kind |
 | `install_dir` | Optional absolute directory the `.ko` is moved to, and where `insmod` loads it from ({ref}`install-dir-key`) |
 | `module_name` | Defaults to the artifact stem with `-` → `_` (what `/proc/modules` shows) |
-| `params` | Appended to `insmod` **unquoted**, apart from the `cov_dir=` token otto itself adds for `coverage = "module"` — a value with whitespace is the user's to quote. `{cov_dir}`/`{name}` placeholders, as the `shell` kind; `{gcov_prefix_strip}` is refused |
+| `params` | Appended to `insmod` **unquoted**, apart from the `cov_dir=` token otto itself adds for `coverage: 'module'` — a value with whitespace is the user's to quote. `{cov_dir}`/`{name}` placeholders, as the `shell` kind; `{gcov_prefix_strip}` is refused |
 | `coverage` | `"none"` (default), `"module"`, or `"kernel"` |
-| `gcov_path` | Required with `coverage = "kernel"`: the module's own subtree under `/sys/kernel/debug/gcov/`, as a full path; refused outside it |
+| `gcov_path` | Required with `coverage: 'kernel'`: the module's own subtree under `/sys/kernel/debug/gcov/`, as a full path; refused outside it |
 | `cov_dir`, `instrumented`, `debug_log_globs` | As the `shell` kind, and likewise products only |
 
 A `kmod` takes no `build_root`: its counters keep their full baked path under
 `cov_dir`, so there is no strip to count.
 
 Refused at lab load on any host missing `load`/`unload`/`lsmod` (today only a
-`UnixHost`), naming the host. With `coverage = "module"` otto appends
+`UnixHost`), naming the host. With `coverage: 'module'` otto appends
 `cov_dir=<cov_dir>` to `params` itself so the `otto_kmodcov` runtime
 ({doc}`../cli/cov/instrumenting/kernel-modules`) knows where to write; a
 `params` that also sets `cov_dir=` is a validation error. gcov counts arcs as
 they run, so a dump taken inside a module's exit routine already holds
-everything that routine executed before the dump call — `coverage = "module"`
-dumps there, and `coverage = "kernel"` keeps a module's counters after unload
+everything that routine executed before the dump call — `coverage: 'module'`
+dumps there, and `coverage: 'kernel'` keeps a module's counters after unload
 (`gcov_persist=1`, the kernel default) — so either way that coverage reaches a
 run's report only when the module is unloaded before the post-run fetch, which
 is what a test's teardown fixture does. The kernel wrote the counter files as root, so
@@ -854,11 +993,11 @@ from the file alone would leave the module unloaded after a reboot. The two
 fields it adds are settings keys, so the class is a
 `@dataclass(kw_only=True)`. The commands need root, so they run with
 `sudo=True`, and the plan spells them with the `sudo` prefix the kind's own
-lines use. The same class works with `coverage = "module"`: the kind still
+lines use. The same class works with `coverage: 'module'`: the kind still
 loads `otto_kmodcov` first. The ground rules for any subclass are in {ref}`class-entries`.
 
-```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod.toml
-:language: toml
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod.jsonnet
+:language: jsonnet
 ```
 
 ```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod.py
@@ -875,7 +1014,7 @@ loads `otto_kmodcov` first. The ground rules for any subclass are in {ref}`class
 
 ### As a dev tool
 
-A `[[dev_tools]]` entry of `kind = "kmod"` is a kernel module a project places on
+A dev-tool entry of `kind: 'kmod'` is a kernel module a project places on
 a host as tooling — a tracer, a test driver — rather than as software under
 test: `install-tools` loads it with `insmod` before any product,
 `uninstall-tools` (or `cleanup`, after every product) unloads it with `rmmod`,
@@ -903,8 +1042,8 @@ and opens the driver's device node to the (non-root) test user after the
 kind's load. The kind's `install` skips a module that is already resident,
 and the added step runs either way, so it is one that is safe to repeat. The ground rules for any subclass are in {ref}`class-entries`.
 
-```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod_tool.toml
-:language: toml
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod_tool.jsonnet
+:language: jsonnet
 ```
 
 ```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod_tool.py
@@ -924,11 +1063,11 @@ tool — is documented next.
 
 ### The kmodcov subtype
 
-`kind = "kmodcov"` is the `kmod` dev tool with `module_name` fixed to
+`kind: 'kmodcov'` is the `kmod` dev tool with `module_name` fixed to
 `otto_kmodcov`: one entry per kernel, matched by `match` exactly as any other
 dev tool. Declare it only for a host that carries a `kmod` product with
-`coverage = "module"`. A `kmod` product with no coverage, or with
-`coverage = "kernel"`, needs no such entry.
+`coverage: 'module'`. A `kmod` product with no coverage, or with
+`coverage: 'kernel'`, needs no such entry.
 
 | Param | Meaning |
 |---|---|
@@ -941,13 +1080,14 @@ dev tool. Declare it only for a host that carries a `kmod` product with
 `module_name` is not a kmodcov key: it is fixed to `otto_kmodcov`, and declaring
 it is an unknown-param error.
 
-```toml
-[[dev_tools]]
-name = "kmodcov-6.8"
-kind = "kmodcov"
-artifact = "build/lib/otto_kmodcov.ko"
-source = "third_party/otto_kmodcov"
-match = { id = "test[12]" }
+```jsonnet
+{
+  name: 'kmodcov-6.8',
+  kind: 'kmodcov',
+  artifact: 'build/lib/otto_kmodcov.ko',
+  source: 'third_party/otto_kmodcov',
+  match: { id: 'test[12]' },
+}
 ```
 
 Two refusals, on top of the `kmod` kind's own:
@@ -980,11 +1120,11 @@ product's own module, is the consumer's side — see
 `LoggedKmodcov` subclasses {class}`~otto.host.kmod_tool_kind.KmodcovTool`
 and prints the loaded library's version into the run's log. `super().install`
 runs the kind's interface check before the load, so a subclass keeps it. A
-`kmod` product with `coverage = "module"` loads its library through this
+`kmod` product with `coverage: 'module'` loads its library through this
 class, and that product's plan shows the added line too. The ground rules for any subclass are in {ref}`class-entries`.
 
-```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmodcov_tool.toml
-:language: toml
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmodcov_tool.jsonnet
+:language: jsonnet
 ```
 
 ```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmodcov_tool.py
@@ -1012,7 +1152,7 @@ fails loud naming the host when it is not.
 |---|---|
 | `image` | **Required.** A `registry/name:tag` reference, or the path of a `docker save` tarball (`.tar`, `.tar.gz`, `.tgz`) |
 | `stage_dir` | Tarball form only: where the tarball is put for `docker load`, as the `shell` kind |
-| `pull` | `false` (default): a reference must already be present (`docker image inspect`, fail loud naming it); `true`: `docker pull` first. Reference form only — declaring `pull = true` on a tarball entry is refused when the product is built |
+| `pull` | `false` (default): a reference must already be present (`docker image inspect`, fail loud naming it); `true`: `docker pull` first. Reference form only — declaring `pull: true` on a tarball entry is refused when the product is built |
 | `run_args` | Extra `docker run` arguments; `{cov_dir}`/`{name}`/`{gcov_prefix_strip}` placeholders substituted as the `shell` kind does, but inserted unquoted — quote any value of your own that contains whitespace. Must not set `GCOV_PREFIX` or `GCOV_PREFIX_STRIP` in any `-e`/`--env` spelling, instrumented or not: otto sets both, and the entry is refused at lab load otherwise. `--env-file` is allowed; otto's flags come after it and win |
 | `container_name` | `--name`; defaults to the product name |
 | `cov_dir`, `instrumented`, `debug_log_globs` | As the `shell` kind, and likewise products only |
@@ -1022,7 +1162,7 @@ fails loud naming the host when it is not.
 <cov_dir>:<cov_dir> <run_args> -e GCOV_PREFIX=<cov_dir> -e
 GCOV_PREFIX_STRIP=<n> <image>`, where `<n>` is counted from the product's
 `build_root`. The two `-e` flags go only to an instrumented product
-(`instrumented = true`): otto never cleans or fetches an uninstrumented one's
+(`instrumented: true`): otto never cleans or fetches an uninstrumented one's
 counters, so it does not ask it to write any — the bind mount is the whole coverage story: an instrumented
 binary inside the container writes its counters under `<cov_dir>`, on the
 daemon host, where the ordinary
@@ -1064,7 +1204,7 @@ An `image` path ending in one of the tarball suffixes above is always
 `unknown` under the instrumentation scan — those suffixes are a subset of
 the archive suffixes the `shell` kind's own `instrumented` row above
 names, which the scan never opens — so an instrumented tarball entry
-declares `instrumented = true` itself, the same as any other archive. A
+declares `instrumented: true` itself, the same as any other archive. A
 reference has no local artifact for the scan to look at either,
 so it too reads `unknown` unless `instrumented` says otherwise. See
 {doc}`../cli/cov/instrumenting/containers` for the bind mount, the
@@ -1078,15 +1218,15 @@ tarball/reference split, and how a docker-compose service under test
 `CheckedBanner` counts the install as done only once the container answers:
 after the kind's `docker run -d` it runs a command inside the container.
 `container_name` is the kind's own field (the product name unless the entry
-sets it), so the class reads it rather than restating it. With `pull = true`
+sets it), so the class reads it rather than restating it. With `pull: true`
 the kind's install lines start with `docker pull <image>`, and the
 "image is present" `not checked:` line is gone. This entry is a
 registry reference, which the plan never refuses, so the
 `install_refused` test matters only to a tarball entry. The ground rules for
 any subclass are in {ref}`class-entries`.
 
-```{literalinclude} ../examples/quickstart-docker/pylib/quickstart_docker/custom_docker_image.toml
-:language: toml
+```{literalinclude} ../examples/quickstart-docker/pylib/quickstart_docker/custom_docker_image.jsonnet
+:language: jsonnet
 ```
 
 ```{literalinclude} ../examples/quickstart-docker/pylib/quickstart_docker/custom_docker_image.py
@@ -1114,12 +1254,13 @@ compose files to the host, and runs `docker compose up`. `uninstall` takes
 the stack down. {doc}`../cli/docker/deliverable` is the worked example, from
 the build context to a product inside the container and its coverage.
 
-```toml
-[[products]]
-name = "api-stack"
-kind = "docker_compose"
-use_case = "deliverable"
-match = { id = "docker-host" }
+```jsonnet
+{
+  name: 'api-stack',
+  kind: 'docker_compose',
+  use_case: 'deliverable',
+  match: { id: 'docker-host' },
+}
 ```
 
 | Param | Meaning |
@@ -1250,8 +1391,8 @@ uninstall line to the kind's plan; it adds no install step, so it does not
 read `install_refused`. The ground rules for any subclass are in
 {ref}`class-entries`.
 
-```{literalinclude} ../examples/docker-deliverable/pylib/deliverable/custom_compose.toml
-:language: toml
+```{literalinclude} ../examples/docker-deliverable/pylib/deliverable/custom_compose.jsonnet
+:language: jsonnet
 ```
 
 ```{literalinclude} ../examples/docker-deliverable/pylib/deliverable/custom_compose.py
@@ -1259,10 +1400,10 @@ read `install_refused`. The ground rules for any subclass are in
 :start-after: "# doc: begin example"
 ```
 
-To use it, put the entry in `.otto/settings.toml` in place of the stack's
-`[[products]]` entry, and make the class importable through the project's
+To use it, put the entry in `.otto/products.jsonnet` in place of the stack's
+entry, and make the class importable through the project's
 `libs` key: `libs = ["pylib"]` for the example project, which ships the
-class under `pylib/` ({doc}`settings`, {ref}`class-entries`). The `custom_compose.toml` file beside it is read only by otto's
+class under `pylib/` ({doc}`settings`, {ref}`class-entries`). The `custom_compose.jsonnet` file beside it is read only by otto's
 docs test, never by the example project. In the
 {doc}`../cli/docker/deliverable` project, with this entry in place of
 its products, `otto -n run install` and `otto -n run uninstall` print:
@@ -1301,8 +1442,8 @@ matched host, and returns the instance to attach.
 The factory may return an instance of a kind's class or of your own subclass
 of one, so a custom kind can choose among subclasses per host.
 
-**A `class =` entry for your kind.** Pass the kind's class as
-`kind_class=` so that a `class =` entry may subclass it:
+**A `class` entry for your kind.** Pass the kind's class as
+`kind_class=` so that a `class` entry may subclass it:
 `register_product_kind("ipk", make_ipk, kind_class=IpkProduct)`. The class
 needs a `from_entry(entry, host)` classmethod, which builds it from the
 entry's keys, as the built-in kind classes have. `kind_class` may also be a
@@ -1327,3 +1468,36 @@ defaults to true and the two flags to the old behaviour. One that already
 defines a member of one of these names must match it: `is_current` is
 `async def is_current(self, host) -> bool`, and otto reads `uses_cov_dir`
 and `creates_hosts` as class attributes.
+
+(declared-toml-arrays)=
+
+## The `[[products]]` and `[[dev_tools]]` arrays (deprecated)
+
+Before the list files, a project declared its entries as arrays of tables in
+`.otto/settings.toml`, with the same keys:
+
+```toml
+[[products]]
+name = "firmware"
+kind = "shell"
+artifact = "build/fw.bin"
+match = { hw_version = "rev2" }
+```
+
+The arrays still load exactly as before, but they are deprecated and are
+removed in otto 0.26.0. A project whose settings hold either key, even as an
+empty array, gets a warning at startup, on stderr, naming the key, the file to
+move it to and the command that moves it. An entry's error names its array
+(`[[products]] 'firmware'`) where a list file's entry is named by file and
+index.
+
+An array is its list's one source ({ref}`declared-list-files`): an array and a
+list file for the same list refuse to load, naming both. So products and dev
+tools can move one at a time.
+
+`otto init --migrate-declared` moves them for you: it writes each array as
+`.otto/products.jsonnet` / `.otto/dev_tools.jsonnet` (`.json` where no Jsonnet
+binding is installed), checks that the files read back as the same entries,
+and removes the arrays from `settings.toml`; `otto -n init --migrate-declared`
+shows what it would write ({ref}`init-migrate-declared`). The command is
+removed in otto 0.26.0 with the arrays.

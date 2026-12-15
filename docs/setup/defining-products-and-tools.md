@@ -24,25 +24,36 @@ on them lives in the project. Most products need no code at all.
 
 A product is one artifact, where it stages on the host, and three command
 strings — install, uninstall, and a check that answers "is it installed right
-now". Declare it in `.otto/settings.toml`. `kind` says which built-in
-behaviour drives the verbs: `shell` runs the command strings, and the
+now". Declare it as an entry of `.otto/products.jsonnet`, the project's list of
+products. `kind` says which built-in behaviour drives the verbs: `shell` runs
+the command strings, and the
 {doc}`configuration page <../configuration/declared-products-tools>` lists the
 others.
 
-```toml
-[[products]]
-name = "agent"
-kind = "shell"
-artifact = "build/agent"
-stage_dir = "/opt/agent"
-install = "chmod +x /opt/agent/agent && /opt/agent/agent --install"
-uninstall = "/opt/agent/agent --uninstall; rm -f /opt/agent/agent"
-check = "test -x /opt/agent/agent"
-match = { os_type = ["unix", "busybox"] }
+```jsonnet
+// .otto/products.jsonnet
+[
+  {
+    name: 'agent',
+    kind: 'shell',
+    artifact: 'build/agent',
+    stage_dir: '/opt/agent',
+    install: 'chmod +x /opt/agent/agent && /opt/agent/agent --install',
+    uninstall: '/opt/agent/agent --uninstall; rm -f /opt/agent/agent',
+    check: 'test -x /opt/agent/agent',
+    match: { os_type: ['unix', 'busybox'] },
+  },
+]
 ```
 
+The file is Jsonnet, JSON with comments, variables and functions, so a list of
+many similar products states their pattern once
+({ref}`an example <declared-worked-example>`). Where no Jsonnet binding is
+installed, the same list is plain JSON in `.otto/products.json`
+({ref}`declared-list-files`).
+
 To have the file end up somewhere other than `stage_dir`, add
-`install_dir = "/usr/local/bin"`: otto moves the staged file there
+`install_dir: '/usr/local/bin'`: otto moves the staged file there
 ({ref}`install-dir-key`).
 
 `match` picks the hosts; `install`/`uninstall`/`check` run on each. Leave a
@@ -73,10 +84,9 @@ free-form one. The worked example's install must pass each {term}`element`'s `ro
 metadata to the agent, so that one step is code. The entry names a class, and
 the class overrides the one method:
 
-```{literalinclude} ../examples/getting-started/.otto/settings.toml
-:language: toml
-:start-after: "# doc: begin product"
-:end-before: "# doc: end product"
+```{literalinclude} ../examples/getting-started/.otto/products.jsonnet
+:language: jsonnet
+:caption: .otto/products.jsonnet
 ```
 
 ```{literalinclude} ../examples/getting-started/libs/gs_example/products.py
@@ -85,7 +95,7 @@ the class overrides the one method:
 :end-before: "# doc: end product-class"
 ```
 
-`ShellProduct` is the class every `kind = "shell"` entry builds. Every kind
+`ShellProduct` is the class every `kind: 'shell'` entry builds. Every kind
 has a class like it, and the base class you subclass picks the entry's kind: a
 subclass inherits staging, the declared strings and those defaults, and
 replaces only what it overrides (`stage`, `install`, `uninstall`,
@@ -104,11 +114,12 @@ subclass that overrides `plan` previews its own steps instead:
 
 One rule follows: a product name is defined in data **or** in code
 ({ref}`one-definition`). A **{term}`provider`** is a function that computes a host's
-products; the registry refuses a lab in which a `[[products]]` entry and a
+products; the registry refuses a lab in which a declared entry and a
 provider both define one name, naming both — the entry's `class` key is how
-data gets custom behaviour. Products that must be computed — one per version,
-one per run {term}`variant` — are providers, in
-{doc}`../extend/product-providers`.
+data gets custom behaviour. Products that must be computed from each host —
+one per version a host's metadata names, say — are providers, in
+{doc}`../extend/product-providers`. Many similar entries are still data: a
+`.jsonnet` list writes their pattern once ({ref}`declared-worked-example`).
 
 Not sure whether a change belongs on the product or in the project's `install`
 {term}`action`? [Which do I change?](customizing-project-instructions.md#which-do-i-change)
@@ -116,17 +127,15 @@ compares the options in one table.
 
 ### A kernel module
 
-A Linux kernel module is a product of `kind = "kmod"`. It needs no command
+A Linux kernel module is a product of `kind: 'kmod'`. It needs no command
 strings, because otto knows the verbs: `insmod` to install, `rmmod` to
 uninstall, and the loaded-module list to check. The entry is the artifact and
 its hosts:
 
-```toml
-[[products]]
-name = "mymod"
-kind = "kmod"
-artifact = "module/mymod.ko"
-match = { id = "dut" }
+```jsonnet
+[
+  { name: 'mymod', kind: 'kmod', artifact: 'module/mymod.ko', match: { id: 'dut' } },
+]
 ```
 
 That is all it takes for otto to manage the module and for tests to run
@@ -148,8 +157,8 @@ the `kmod` kind, and keeps the kind's `insmod` by calling `super()`:
 The entry names the class in place of `kind`, and `data_dir`, the field the
 class adds, is a key of it:
 
-```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod.toml
-:language: toml
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod.jsonnet
+:language: jsonnet
 ```
 
 {ref}`customize-kmod-product` explains each override and shows what
@@ -158,17 +167,16 @@ class adds, is a key of it:
 ## A dev tool
 
 A dev tool has the product's shape and a different lifecycle. Declare it the
-same way, in `[[dev_tools]]`:
+same way, in the project's list of dev tools, `.otto/dev_tools.jsonnet`:
 
-```{literalinclude} ../examples/getting-started/.otto/settings.toml
-:language: toml
-:start-after: "# doc: begin dev-tool"
-:end-before: "# doc: end dev-tool"
+```{literalinclude} ../examples/getting-started/.otto/dev_tools.jsonnet
+:language: jsonnet
+:caption: .otto/dev_tools.jsonnet
 ```
 
 A dev tool that needs code names a class the same way, but the class is the
 dev-tool class of its kind: `ShellTool` for the `shell` kind, not
-`ShellProduct`, which is refused in `[[dev_tools]]`.
+`ShellProduct`, which is refused in the dev-tool list.
 {ref}`customize-shell-tool` is a worked example.
 
 Dev tools go on with `otto run install-tools` and come off with `otto run
@@ -201,35 +209,31 @@ to read `status`.
 
 ## Several products, several hosts
 
-A project declares one `[[products]]` entry per product. Two products on one
-host are two entries whose `match` admits that host; a product for other hosts
-names those in its own `match`:
+A project declares one entry per product. Two products on one host are two
+entries whose `match` admits that host; a product for other hosts names those
+in its own `match`. The three entries below share all but their name and
+hosts, so a function writes the shared part once:
+
+```jsonnet
+// .otto/products.jsonnet
+local tool(name, hosts) = {
+  name: name,
+  kind: 'shell',
+  artifact: 'build/' + name,
+  stage_dir: '/opt/demo',
+  check: 'test -x /opt/demo/' + name,
+  match: { id: hosts },
+};
+
+[
+  tool('server', 'dut'),
+  tool('client', 'dut'),
+  tool('probe', 'peer[12]'),
+]
+```
 
 ```toml
-[[products]]
-name = "server"
-kind = "shell"
-artifact = "build/server"
-stage_dir = "/opt/demo"
-check = "test -x /opt/demo/server"
-match = { id = "dut" }
-
-[[products]]
-name = "client"
-kind = "shell"
-artifact = "build/client"
-stage_dir = "/opt/demo"
-check = "test -x /opt/demo/client"
-match = { id = "dut" }
-
-[[products]]
-name = "probe"
-kind = "shell"
-artifact = "build/probe"
-stage_dir = "/opt/demo"
-check = "test -x /opt/demo/probe"
-match = { id = "peer[12]" }
-
+# .otto/settings.toml
 [project]
 lab_patterns = ["my_lab"]
 host_patterns = ["dut", "peer[12]"]
@@ -270,35 +274,22 @@ Products of the same order form a *wave*. Waves install from the lowest order to
 the highest, and a wave finishes on every host before the next one starts on
 any. Say host A's product must be up before B's and C's install:
 
-```toml
-[[products]]
-name = "db"
-kind = "shell"
-artifact = "build/db"
-stage_dir = "/opt/demo"
-install = "/opt/demo/db --start"
-check = "test -x /opt/demo/db"
-match = { id = "host-a" }            # order 0: the default
+```jsonnet
+local service(name, host) = {
+  name: name,
+  kind: 'shell',
+  artifact: 'build/' + name,
+  stage_dir: '/opt/demo',
+  install: '/opt/demo/%s --start' % name,
+  check: 'test -x /opt/demo/' + name,
+  match: { id: host },
+};
 
-[[products]]
-name = "web"
-kind = "shell"
-artifact = "build/web"
-stage_dir = "/opt/demo"
-install = "/opt/demo/web --start"
-check = "test -x /opt/demo/web"
-install_order = 1
-match = { id = "host-b" }
-
-[[products]]
-name = "cache"
-kind = "shell"
-artifact = "build/cache"
-stage_dir = "/opt/demo"
-install = "/opt/demo/cache --start"
-check = "test -x /opt/demo/cache"
-install_order = 1
-match = { id = "host-c" }
+[
+  service('db', 'host-a'),  // order 0: the default
+  service('web', 'host-b') + { install_order: 1 },
+  service('cache', 'host-c') + { install_order: 1 },
+]
 ```
 
 `db` installs alone. Then `web` and `cache` install, on their two hosts at
@@ -382,7 +373,7 @@ host ({ref}`dry-run-lab-verbs`).
 
 ## Variants
 
-A product can carry a `variant = "debug"` or `"field"` entry beside a generic
+A product can carry a `variant: 'debug'` or `'field'` entry beside a generic
 one; `otto --field run install` picks the field one. See {ref}`product-variants`.
 
 ## Next

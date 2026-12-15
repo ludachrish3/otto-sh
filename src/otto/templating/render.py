@@ -134,8 +134,7 @@ def render(request: RenderRequest) -> RenderResult:
     trace = ImportTrace()
     callback = make_callback(request.policy, trace)
     binding = load_binding()
-    if current_cancellation():
-        raise RenderCancelled(f"{entry}: the operation was cancelled before the render started")
+    refuse_if_cancelled(entry)
     try:
         text = _evaluate(binding, entry, source, tla_codes, callback, request.limits)
     except RuntimeError as e:
@@ -151,6 +150,22 @@ def render(request: RenderRequest) -> RenderResult:
             line=None,
         )
     return RenderResult(text=text, read=tuple(dict.fromkeys((resolved_entry, *trace.read))))
+
+
+def refuse_if_cancelled(entry: Path) -> None:
+    """Raise when the operation is cancelled: THE check before a render of *entry* starts work.
+
+    :func:`render` asks it once its inputs are collected, and
+    :func:`~otto.templating.guarded.render_guarded` before it builds a
+    render's arguments, so neither reaches the evaluator once the
+    operation's cancellation (:func:`~otto.templating.memo.current_cancellation`)
+    is set.
+
+    Raises:
+        RenderCancelled: The operation is cancelled.
+    """
+    if current_cancellation():
+        raise RenderCancelled(f"{entry}: the operation was cancelled before the render started")
 
 
 def _evaluate(

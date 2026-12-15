@@ -13,8 +13,10 @@ working without internet access, or managing otto alongside other Python depende
 ## Requirements
 
 - **Python 3.10 or later** (otto supports CPython 3.10 through 3.15). On Linux ARM64,
-  lab and inventory templates need Python 3.14 or older for now: no Jsonnet binding
-  installs there on 3.15 yet ({ref}`known gaps <jsonnet-known-gaps>`).
+  lab and inventory templates and `.jsonnet` product lists need Python 3.14 or older
+  for now: no Jsonnet binding installs there on 3.15 yet
+  ({ref}`known gaps <jsonnet-known-gaps>`; a product list can be plain `.json`
+  instead).
 - Linux or Apple Silicon macOS.
 - Internet access to PyPI — or one of the offline sources described under
   [Air-gapped installation](#air-gapped-installation).

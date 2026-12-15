@@ -24,7 +24,7 @@ from collections.abc import Collection, Mapping
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 
-from ..declared import DeclaredEntry, install_dir_is_set
+from ..declared import DeclaredEntry, entry_origin, install_dir_is_set
 from ..registry import Ref, resolved
 from ..utils import anchor_path
 from .dev_tool import ShellTool
@@ -67,12 +67,13 @@ def str_param(
     if value is None:
         if required:
             raise ValueError(
-                f"[[{entry.seam}]] {entry.name!r}: {entry_label(entry)} requires an {key!r} param"
+                f"{entry_origin(entry)} {entry.name!r}: {entry_label(entry)} "
+                f"requires an {key!r} param"
             )
         return None
     if not isinstance(value, str):
         raise ValueError(  # noqa: TRY004 — existing API contract; test suite expects ValueError
-            f"[[{entry.seam}]] {entry.name!r}: {key!r} must be a string, got {value!r}"
+            f"{entry_origin(entry)} {entry.name!r}: {key!r} must be a string, got {value!r}"
         )
     return value
 
@@ -115,7 +116,7 @@ def reject_retired_params(entry: DeclaredEntry, params: dict[str, Any]) -> None:
     for old, new in RETIRED_PARAMS.items():
         if old in params:
             raise ValueError(
-                f"[[{entry.seam}]] {entry.name!r}: {old!r} was renamed to {new!r} -- "
+                f"{entry_origin(entry)} {entry.name!r}: {old!r} was renamed to {new!r} -- "
                 f"rename the key; the artifact lands at <{new}>/<artifact basename> on every kind"
             )
 
@@ -129,7 +130,9 @@ def stage_dir_param(entry: DeclaredEntry, params: dict[str, Any]) -> Path:
     """
     reject_retired_params(entry, params)
     value = str_param(entry, params, "stage_dir")
-    return validate_stage_dir(Path(value) if value else Path(), f"[[{entry.seam}]] {entry.name!r}")
+    return validate_stage_dir(
+        Path(value) if value else Path(), f"{entry_origin(entry)} {entry.name!r}"
+    )
 
 
 _INSTALL_DIR_REMEDY = "Give an absolute install_dir, e.g. /usr/local/bin."
@@ -149,7 +152,7 @@ def install_dir_param(entry: DeclaredEntry, params: dict[str, Any]) -> Path | No
     if not path.is_absolute():
         _refuse_relative(
             path,
-            f"[[{entry.seam}]] {entry.name!r}",
+            f"{entry_origin(entry)} {entry.name!r}",
             field="install_dir",
             remedy=_INSTALL_DIR_REMEDY,
         )
@@ -172,7 +175,7 @@ def _placeholder_error(
     what it accepts; *hint*, when given, is appended as its own sentence.
     """
     message = (
-        f"[[{entry.seam}]] {entry.name!r}: {key!r} has an unknown placeholder "
+        f"{entry_origin(entry)} {entry.name!r}: {key!r} has an unknown placeholder "
         f"({offending!r}); "
         f"valid: {', '.join('{' + p + '}' for p in allowed)} — write a literal "
         "brace as {{ or }}"
@@ -249,7 +252,7 @@ def bool_param(entry: DeclaredEntry, params: dict[str, Any], key: str) -> bool |
         return None
     if not isinstance(value, bool):
         raise ValueError(  # noqa: TRY004 — matches str_param's ValueError contract
-            f"[[{entry.seam}]] {entry.name!r}: {key!r} must be a bool, got {value!r}"
+            f"{entry_origin(entry)} {entry.name!r}: {key!r} must be a bool, got {value!r}"
         )
     return value
 
@@ -261,7 +264,8 @@ def str_list_param(entry: DeclaredEntry, params: dict[str, Any], key: str) -> li
         return []
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise ValueError(
-            f"[[{entry.seam}]] {entry.name!r}: {key!r} must be a list of strings, got {value!r}"
+            f"{entry_origin(entry)} {entry.name!r}: {key!r} must be a list of strings, "
+            f"got {value!r}"
         )
     return list(value)
 
@@ -335,7 +339,7 @@ def subclass_fields(
     passes the TOML value through verbatim — the subclass knows what it asked
     for. A field without a default is required.
     """
-    who = f"[[{entry.seam}]] {entry.name!r}: {entry_label(entry)}"
+    who = f"{entry_origin(entry)} {entry.name!r}: {entry_label(entry)}"
     try:
         hints = _own_hints(cls, kind_cls)
     except Exception as e:  # a bad annotation on a user class is a settings error, named
@@ -401,7 +405,7 @@ def coverage_params(entry: DeclaredEntry, params: dict[str, Any]) -> CoveragePar
     """
     cov_dir = str_param(entry, params, "cov_dir")
     if cov_dir == "":
-        raise ValueError(f"[[{entry.seam}]] {entry.name!r}: 'cov_dir' must not be empty")
+        raise ValueError(f"{entry_origin(entry)} {entry.name!r}: 'cov_dir' must not be empty")
     return CoverageParams(
         cov_dir=cov_dir,
         instrumented=bool_param(entry, params, "instrumented"),
@@ -419,7 +423,7 @@ def refuse_unknown_params(
     """
     if params:
         raise ValueError(
-            f"[[{entry.seam}]] {entry.name!r}: {who} got unknown param(s): "
+            f"{entry_origin(entry)} {entry.name!r}: {who} got unknown param(s): "
             f"{sorted(params)}; valid: {valid}"
         )
 
@@ -443,7 +447,7 @@ def build_root_param(entry: DeclaredEntry, params: dict[str, Any]) -> PurePosixP
     """
     value = str_param(entry, params, "build_root")
     if value == "":
-        raise ValueError(f"[[{entry.seam}]] {entry.name!r}: 'build_root' must not be empty")
+        raise ValueError(f"{entry_origin(entry)} {entry.name!r}: 'build_root' must not be empty")
     root = PurePosixPath(
         entry.base_dir if value is None else anchor_path(Path(value), entry.base_dir)
     )
@@ -451,7 +455,7 @@ def build_root_param(entry: DeclaredEntry, params: dict[str, Any]) -> PurePosixP
         gcov_prefix_strip(build_root=root)
     except ValueError as e:
         written = str(entry.base_dir) if value is None else value
-        raise ValueError(f"[[{entry.seam}]] {entry.name!r}: {e} (got {written!r})") from e
+        raise ValueError(f"{entry_origin(entry)} {entry.name!r}: {e} (got {written!r})") from e
     return root
 
 
@@ -485,7 +489,7 @@ def shell_args(entry: DeclaredEntry, cls: type, kind_cls: type) -> dict[str, Any
         for key in (*_COVERAGE_PARAMS, "build_root"):
             if key in params:
                 raise ValueError(
-                    f"[[{entry.seam}]] {entry.name!r}: {key!r} is a product-only param "
+                    f"{entry_origin(entry)} {entry.name!r}: {key!r} is a product-only param "
                     "(dev tools have no coverage)"
                 )
     artifact = str_param(entry, params, "artifact", required=True)
@@ -666,9 +670,9 @@ def _resolve_kind_class(entry: DeclaredEntry, seam: str) -> "BuildsFromEntry[Any
     runs outside the test-file loading phase like every kind's. No kind's
     module is imported to decide which kind the class belongs to.
     """
-    prefix = f"[[{entry.seam}]] {entry.name!r}: {entry_label(entry)}"
+    prefix = f"{entry_origin(entry)} {entry.name!r}: {entry_label(entry)}"
     if entry.cls is None:  # pragma: no cover — the registry routes only class entries here
-        raise ValueError(f"[[{entry.seam}]] {entry.name!r}: no class to build")
+        raise ValueError(f"{entry_origin(entry)} {entry.name!r}: no class to build")
     try:
         obj = Ref(target=entry.cls).resolve()
     except (ImportError, AttributeError, ValueError, TypeError) as e:

@@ -18,6 +18,7 @@ again after upgrading otto to refresh the generated editor schemas.
 otto init [--all | --schemas | --lab | --tests | --instructions] [--inline-hosts]
           [--lab-source NAME=PATH] [--name NAME] [--version X.Y.Z] [--path DIR]
           [--kmodcov [--kmodcov-dir DIR]] [--embedded-gcov [--embedded-gcov-dir DIR]]
+otto init --migrate-declared [--path DIR]
 ```
 
 `otto init` is **lab-free**: it needs no `--lab` and no `OTTOPATH`, and
@@ -32,13 +33,14 @@ it never creates an output directory.
 | `--lab-source NAME=PATH` | none | Reference the user lab source `NAME` instead of scaffolding example lab files, and declare it in `~/.otto/settings.toml` as a `json` source reading `PATH` when that file has no source `NAME`. See {ref}`init-lab-source` |
 | `--tests` | `False` | Scaffold the tests area (example tests + conftest), plus the instructions area when it is missing; never overwrites an existing file |
 | `--instructions` | `False` | Scaffold the instructions area (the init module; `pylib/<name>_instructions/` in a fresh project) |
-| `--kmodcov` | `False` | Scaffold (or refresh) the kmodcov area: vendor the `otto_kmodcov` library at `--kmodcov-dir` (default `third_party/otto_kmodcov`), write a consumer starter beside it, and append a commented `[[dev_tools]]` entry to `.otto/settings.toml` when it has none. Never scaffolded by `--all` or the prompts |
+| `--kmodcov` | `False` | Scaffold (or refresh) the kmodcov area: vendor the `otto_kmodcov` library at `--kmodcov-dir` (default `third_party/otto_kmodcov`), write a consumer starter beside it, and append a comment to `.otto/settings.toml` showing the `kmodcov` entry to add to `.otto/dev_tools.jsonnet`, when the project declares none. Never scaffolded by `--all` or the prompts |
 | `--kmodcov-dir DIR` | `third_party/otto_kmodcov` | Where `--kmodcov` vendors the library (project-relative) |
 | `--embedded-gcov` | `False` | Scaffold (or refresh) the embedded-gcov area: write otto's embedded-gcov runtime patch at `--embedded-gcov-dir` (default `third_party/embedded-gcov-patch`), write a consumer starter beside it, and append a commented `[coverage.embedded]` block to `.otto/settings.toml` when it has none. Never scaffolded by `--all` or the prompts |
 | `--embedded-gcov-dir DIR` | `third_party/embedded-gcov-patch` | Where `--embedded-gcov` writes the patch (project-relative) |
 | `--name NAME` | directory name | Product name for `settings.toml` |
 | `--version X.Y.Z` | `0.1.0` | Product version for `settings.toml` |
 | `--path DIR` | current dir | Project root to operate on (must already exist) |
+| `--migrate-declared` | `False` | Move `[[products]]` / `[[dev_tools]]` from `.otto/settings.toml` into `.otto/products.jsonnet` / `dev_tools.jsonnet` (`.json` where no Jsonnet binding is installed). Takes no other flag but `--path`. Removed in otto 0.26.0. See {ref}`init-migrate-declared` |
 
 With no flags, `otto init` runs interactively: it asks every question first
 (which missing areas to scaffold, and `--name`/`--version` only when
@@ -55,7 +57,7 @@ compose (`--kmodcov --embedded-gcov` writes both).
 
 Every file goes through one write policy. Otto-owned files are regenerated
 from the installed otto, so they are refreshed; user-owned files are created
-once and never edited again — apart from the commented block `--kmodcov` or `--embedded-gcov`
+once and never edited again — apart from the comment block `--kmodcov` or `--embedded-gcov`
 appends to an existing `settings.toml` (see the kmodcov and embedded-gcov
 sections below).
 
@@ -375,9 +377,9 @@ warning naming it, and leave the host entries that reference it unchecked too.
 ## kmodcov
 
 This area is optional. A project needs it only when it measures a kernel
-module with `coverage = "module"`, the method for a host whose kernel cannot provide a
+module with `coverage: 'module'`, the method for a host whose kernel cannot provide a
 gcov tree in debugfs (`/sys/kernel/debug/gcov`); a `kmod` product with no coverage, or with
-`coverage = "kernel"`, needs none of it
+`coverage: 'kernel'`, needs none of it
 ([Choosing a method](cov/instrumenting/kernel-modules.md#choosing-a-method)).
 
 `otto init --kmodcov` vendors the `otto_kmodcov` kernel-module coverage library
@@ -387,16 +389,18 @@ a consumer starter beside it — two sentinel translation units
 `README.md`. Re-running `--kmodcov` refreshes the vendored library itself
 (otto-owned) and keeps every starter file you already have.
 
-When the settings declare no `kmodcov` dev tool (commented or not), it appends
-a commented `[[dev_tools]]` entry (kind `kmodcov`, `source` naming that
-directory) to the end of `.otto/settings.toml` for you to uncomment and fill
-in, and lists the file as `appended`. Nothing already in the file changes, and
-the block is comments only, so the settings mean what they meant before. A
-second run finds the block and appends nothing; a `settings.toml` created in
-the same run already includes it.
+When the project declares no `kmodcov` dev tool, and `settings.toml` does not
+already hold the comment, it appends a comment block to the end of
+`.otto/settings.toml` and lists the file as `appended`. The block shows the
+dev-tool entry to add, filled in, to `.otto/dev_tools.jsonnet` (kind
+`kmodcov`, `source` naming that directory); it is prose, not TOML to
+uncomment. Nothing already in the file changes, and the block is comments
+only, so the settings mean what they meant before. A second run finds the
+block and appends nothing; a `settings.toml` created in the same run already
+includes it.
 
-Validating an existing kmodcov area checks every declared `[[dev_tools]]` entry
-of kind `kmodcov`: a `source` naming a directory with no library there at all
+Validating an existing kmodcov area checks every declared dev tool of kind
+`kmodcov`, in `.otto/dev_tools.jsonnet` or the deprecated array: a `source` naming a directory with no library there at all
 is a *problem* (the run exits 1), while a vendored copy that differs from the
 installed otto's library is only a *warning* — advisory, like the lab
 findings above, and naming the differing files and the `otto cov kmodcov
@@ -463,6 +467,56 @@ commands; what they do and where to put them lives in
 gets one line before the "Try it" step, `Shared lab data? otto init --lab-source
 NAME=PATH`: lab data several projects share belongs in a user lab source
 ({ref}`init-lab-source`; the rule is {ref}`choosing-where-a-lab-source-lives`).
+
+(init-migrate-declared)=
+
+## Moving `[[products]]` and `[[dev_tools]]` to list files
+
+The `[[products]]` and `[[dev_tools]]` arrays in `.otto/settings.toml` are
+deprecated, and removed in otto 0.26.0; a project declares them in
+`.otto/products.jsonnet` and `.otto/dev_tools.jsonnet` instead
+({doc}`../configuration/declared-products-tools`). `otto init
+--migrate-declared` moves them for you:
+
+```console
+$ otto -n init --migrate-declared    # show what it would write
+$ otto init --migrate-declared
+wrote /work/acme/.otto/products.jsonnet (Jsonnet)
+removed the arrays from /work/acme/.otto/settings.toml
+```
+
+- **What it writes.** Each array becomes one file: a flat list of the same
+  entries, in the same order, with the same values, written as indented
+  JSON, which is valid Jsonnet. Restructure it from there. Where no Jsonnet
+  binding is installed it writes `.otto/products.json` / `dev_tools.json`,
+  and says so.
+- **What it removes.** Only the arrays' tables leave `settings.toml`. Every
+  other line, comment and blank line stays, including the comments above
+  each removed table: read them, then delete or move what no longer applies.
+- **It checks before it changes anything.** The new files must read back as
+  exactly the entries the arrays declared (a `.jsonnet` file is rendered,
+  as otto renders it when it loads the project), and the rest of the
+  settings must load unchanged. `settings.toml` is rewritten last, and only
+  if nobody edited it while the command ran; an edit stops the command with
+  `settings.toml changed during migration; nothing migrated`. If a
+  step fails before that rewrite, `settings.toml` keeps its bytes, the files
+  this run created are removed, and the command exits 1 naming the problem.
+  A failure after the rewrite (an interrupt as it finishes) keeps both the
+  new `settings.toml` and the list files, which then hold the entries.
+- **It never overwrites a list file.** A project that already has
+  `.otto/products.jsonnet` or `.json` beside its `[[products]]` array does
+  not load, and the command refuses it, naming both.
+- **`-n` previews.** `otto -n init --migrate-declared` prints each file it
+  would write and the change to `settings.toml` as a diff, and writes
+  nothing. A secret value (a `password` or `passphrase`) prints as
+  `<redacted>`; the files a real run writes hold it as `settings.toml` did.
+  A plain `otto -n init` still scaffolds nothing
+  ({doc}`dry-run`).
+
+`--migrate-declared` takes one project, the current directory or `--path`.
+Any scaffolding flag beside it is a usage error (exit 2). On a project with
+no arrays left, it says there is nothing to migrate and exits 0. The list
+files get `settings.toml`'s file mode.
 
 ## As a library
 

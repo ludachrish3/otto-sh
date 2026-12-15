@@ -16,8 +16,8 @@ and they are never part of ``is_installed()``'s answer — that question is abou
 the software under test. Sharing one list would make cleanup uninstall dev tools
 as products and make a bare debug probe read as an installed product.
 
-Dev tools are customized in project config or code, never lab data: a
-``[[dev_tools]]`` entry in ``.otto/settings.toml`` declares the common cases
+Dev tools are customized in project config or code, never lab data: an
+entry in ``.otto/dev_tools.jsonnet`` declares the common cases
 (see :mod:`otto.declared` and :func:`register_dev_tool_kind`), and a
 :func:`register_dev_tool_provider` callback from a ``.otto`` init module
 remains the code route for whatever the match table cannot express. A dev tool

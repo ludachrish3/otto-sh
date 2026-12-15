@@ -616,7 +616,7 @@ def _no_products(
     elif lab is None:
         what = f"no products of project {project} found: no lab is active"
     elif declared_false:
-        what = f"product {name!r} of project {project} is declared instrumented = false"
+        what = f"product {name!r} of project {project} declares instrumented false"
     else:
         what = f"no product named {name!r} of project {project} found in the active lab ({lab})"
     return CoverageNotInstrumentedError(f"unit tier {label}: {what} — {_BUILD_IT}")
@@ -635,7 +635,7 @@ def _refuse(label: str, product: "Product", listed: Unavailable) -> None:
         raise CoverageNotInstrumentedError(
             f"unit tier {label}: product {name!r} ({artifact}) is not instrumented: "
             f"{listed.reason}. Build it with coverage instrumentation (--coverage) before "
-            "collecting unit coverage, or declare it instrumented = false."
+            "collecting unit coverage, or set its instrumented to false."
         )
     if listed.kind == "image-missing":
         raise CoverageInputError(

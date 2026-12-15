@@ -126,9 +126,9 @@ class DeclaredEntry:
     """Key into the seam's kind registry; ``None`` when :attr:`cls` names the class."""
 
     seam: str
-    """The TOML array this entry came from (``"products"``/``"dev_tools"``) —
-    error wording, so a factory's complaint names the table to fix, and the check that
-    refuses :attr:`install_order` on any seam but ``"products"``."""
+    """The list this entry belongs to (``"products"``/``"dev_tools"``), whichever source
+    declared it: the check that refuses :attr:`install_order` on any seam but
+    ``"products"``, and the TOML origin's wording (:func:`toml_origin`)."""
 
     owner: str | None
     """Declaring project's name; stamped onto built instances whose own owner is None."""
@@ -156,10 +156,25 @@ class DeclaredEntry:
     product's own :attr:`~otto.host.product.Product.install_order`. See
     :ref:`install-order-key`."""
 
+    origin: str = field(default="", compare=False)
+    """Where the entry was written. ``"[[products]]"`` / ``"[[dev_tools]]"`` for the TOML
+    array, ``"<file relative to the project root>[<index>]"`` for a list file. Error
+    wording only — read it through :func:`entry_origin`."""
+
     @property
     def kind_label(self) -> str:
         """Return the kind name, or the ``class =`` path, as the entry's printed kind."""
         return self.kind if self.kind is not None else (self.cls or "")
+
+
+def toml_origin(seam: str) -> str:
+    """Return the origin of an entry written in ``settings.toml``: its array's name."""
+    return f"[[{seam}]]"
+
+
+def entry_origin(entry: DeclaredEntry) -> str:
+    """Return where *entry* was written: the one spelling every error site names it by."""
+    return entry.origin or toml_origin(entry.seam)
 
 
 def install_dir_is_set(value: object) -> bool:
@@ -339,8 +354,8 @@ _RETIRED_KINDS: dict[str, str] = {
         "you write); update the entry"
     ),
     "llext": (
-        "kind 'llext' is now 'embedded' (change `kind = \"llext\"` to "
-        '`kind = "embedded"`); update the entry'
+        "kind 'llext' is now 'embedded' (change the entry's kind from llext to "
+        "embedded); update the entry"
     ),
 }
 """Kind names that no longer exist, each with the message that names its
@@ -490,8 +505,8 @@ class KindBuilder(Generic[T]):
         if not cls._names_install_dir(entry) or getattr(builds, "takes_install_dir", False):
             return
         raise ValueError(
-            f"[[{entry.seam}]] '{entry.name}': install_dir is taken by kinds 'shell' and 'kmod' "
-            f"only, not {entry.kind_label!r}"
+            f"{entry_origin(entry)} '{entry.name}': install_dir is taken by kinds "
+            f"'shell' and 'kmod' only, not {entry.kind_label!r}"
         )
 
     @staticmethod
@@ -504,13 +519,14 @@ class KindBuilder(Generic[T]):
         moves_on = getattr(builds, "_moves_on", None)
         if moves_on is None:
             raise ValueError(
-                f"[[{entry.seam}]] '{entry.name}': class {getattr(builds, '__name__', builds)!r} "
+                f"{entry_origin(entry)} '{entry.name}': "
+                f"class {getattr(builds, '__name__', builds)!r} "
                 "sets takes_install_dir but is not a Product or DevTool subclass, so it cannot "
                 "say whether a host can move the file"
             )
         if not moves_on(host):
             raise ValueError(
-                f"[[{entry.seam}]] '{entry.name}': install_dir needs a host that runs "
+                f"{entry_origin(entry)} '{entry.name}': install_dir needs a host that runs "
                 f"`mkdir` and `mv`, and host {getattr(host, 'id', '?')!r} cannot"
             )
 
@@ -547,14 +563,16 @@ class KindBuilder(Generic[T]):
         taken: set[str] = set()
         for entry in entries:
             if entry.kind is not None and entry.kind in _RETIRED_KINDS:
-                raise ValueError(f"[[{entry.seam}]] {entry.name!r}: {_RETIRED_KINDS[entry.kind]}")
+                raise ValueError(
+                    f"{entry_origin(entry)} {entry.name!r}: {_RETIRED_KINDS[entry.kind]}"
+                )
             if entry.kind is not None:
                 kind_entry = self._kinds.get(entry.kind)
                 factory = resolved(kind_entry.factory)
                 builds: object = resolved(kind_entry.kind_class)
             elif self._class_refs["factory"] is None:
                 raise ValueError(
-                    f"[[{entry.seam}]] {entry.name!r}: {self._kinds.kind} registry builds no "
+                    f"{entry_origin(entry)} {entry.name!r}: {self._kinds.kind} registry builds no "
                     "`class =` entries"
                 )
             else:

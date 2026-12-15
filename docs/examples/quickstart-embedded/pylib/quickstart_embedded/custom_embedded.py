@@ -1,7 +1,7 @@
 """A worked customization of the ``embedded`` product kind: one step before the unload.
 
-Loaded only by ``custom_embedded.toml`` beside it, never by this project's
-own ``settings.toml``. The docs page that teaches it
+Loaded only by ``custom_embedded.jsonnet`` beside it, never by this project's
+own lists. The docs page that teaches it
 (``docs/configuration/declared-products-tools.md``) includes this file.
 """
 

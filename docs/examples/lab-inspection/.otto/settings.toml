@@ -14,14 +14,7 @@ paths = ["lab_data"]
 [project]
 lab_patterns = ["tour"]
 
-# One declared product, attached to `dut`, so its details carry a
-# `products:` line. Nothing is staged: these commands contact no host.
-[[products]]
-name = "agent"
-kind = "shell"
-artifact = "build/agent"
-stage_dir = "/tmp/lab-inspection"
-match = { id = "dut" }
+# The one declared product is in products.jsonnet, beside this file.
 
 # One compose use-case: its container is a lab host under the lab's only
 # docker-capable host, `builder`, as soon as the lab loads.

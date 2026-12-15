@@ -16,10 +16,10 @@ module runs.
 The track does two separate things, and only the first is needed to manage a
 kernel module with otto:
 
-1. **The module as a product.** One `[[products]]` entry lets otto load the
+1. **The module as a product.** One product entry lets otto load the
    module, unload it and run tests against it
    ([The module is a product](#the-module-is-a-product)). A module of your
-   own declares it with `kind = "kmod"`. That needs no coverage and no
+   own declares it with `kind: 'kmod'`. That needs no coverage and no
    library from otto.
 2. **Coverage for the module, which is optional.** This track collects it with
    `otto_kmodcov`, a small helper module otto ships for hosts whose kernel has
@@ -68,17 +68,15 @@ inline](../shared-setup.md#one-host-written-inline).
 
 ## The module is a product
 
-A kernel module is a product of `kind = "kmod"`. The example's entry names a
+A kernel module is a product of `kind: 'kmod'`. The example's entry names a
 class of its own instead, `QsWordcount`, which is the kmod kind with one
 addition, a flag passed to `insmod` ([Options](#options), below). A module of
-your own declares `kind = "kmod"` in its place, and the rest of the entry is
+your own declares `kind: 'kmod'` in its place, and the rest of the entry is
 the same:
 
-```{literalinclude} ../../examples/quickstart-kmod/.otto/settings.toml
-:language: toml
-:caption: .otto/settings.toml
-:start-after: "# doc: begin product"
-:end-before: "# doc: end product"
+```{literalinclude} ../../examples/quickstart-kmod/.otto/products.jsonnet
+:language: jsonnet
+:caption: .otto/products.jsonnet
 ```
 
 `artifact` is the `.ko` your build produces, and `match` puts the module on
@@ -95,7 +93,7 @@ subclasses `KmodProduct`: {ref}`customize-kmod-product` is a worked example.
 Only the last line, `coverage`, is about coverage, and it is optional. A
 module of your own that you do not measure leaves it out, and then nothing on
 this page that names `otto_kmodcov` applies to it: no library to build, no
-`[[dev_tools]]` entry, and no change to the module's sources. The example's
+dev-tool entry, and no change to the module's sources. The example's
 own module is different: its sources are instrumented for `otto_kmodcov`, so
 it loads only with the coverage setup below.
 
@@ -123,7 +121,7 @@ kernel's own gcov would have done. This track uses it because it works on a
 stock host with no rebuilt kernel. The example's module is written for it, so
 on this track you do the steps below.
 
-The rest of this section is needed only for `coverage = "module"`.
+The rest of this section is needed only for `coverage: 'module'`.
 
 The example does not carry the library. Scaffold it into the project with
 `otto init --kmodcov --path .`, then copy the starter's two sentinel files
@@ -146,14 +144,12 @@ that the library matches it, is on
 [Getting the library](../../cli/cov/instrumenting/kernel-modules.md#getting-the-library).
 
 The library is declared as a {term}`dev tool`, which is project tooling that nothing
-measures. The example already declares it, so `init` adds nothing to the
-settings:
+measures. The example already declares it, so `init` adds nothing to
+`.otto/settings.toml`:
 
-```{literalinclude} ../../examples/quickstart-kmod/.otto/settings.toml
-:language: toml
-:caption: .otto/settings.toml
-:start-after: "# doc: begin library"
-:end-before: "# doc: end library"
+```{literalinclude} ../../examples/quickstart-kmod/.otto/dev_tools.jsonnet
+:language: jsonnet
+:caption: .otto/dev_tools.jsonnet
 ```
 
 otto loads the library by itself when the module installs.
@@ -187,7 +183,7 @@ where it goes. Then commit the change: `git commit -am "pin dut"`.
 ## Build
 
 Build the coverage library, then the module against it. The first command,
-`build.sh`, exists only for `coverage = "module"`. A module with no coverage,
+`build.sh`, exists only for `coverage: 'module'`. A module with no coverage,
 or with the kernel's own gcov, skips it and is built by its own `make` alone. These two commands build
 for the kernel the build machine runs; when the host runs another release, use
 the override below instead:
@@ -253,7 +249,7 @@ otto --lab example_lab run install
 ```
 
 The install loaded `otto_kmodcov` first because the module sets
-`coverage = "module"`. A module with no coverage installs with the one
+`coverage: 'module'`. A module with no coverage installs with the one
 `insmod` of its own `.ko`.
 
 ## An end-to-end test

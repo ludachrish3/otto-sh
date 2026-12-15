@@ -12,7 +12,7 @@ from otto.host.product import Product
 
 MESSAGE = (
     "DeclaredProduct was removed in otto 0.21.0: subclass otto.host.ShellProduct for a "
-    "[[products]] class, or otto.host.ShellTool for a [[dev_tools]] class"
+    "product class, or otto.host.ShellTool for a dev-tool class"
 )
 
 

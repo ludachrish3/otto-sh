@@ -6,7 +6,7 @@ Measure a kernel module's coverage, with the `kernel` method or with the
 `module` method and its `otto_kmodcov` library. To load and unload a module
 without measuring it, see [The `kmod` kind](../../../configuration/declared-products-tools.md#the-kmod-kind).
 
-A `kind = "kmod"` product is a Linux kernel module, loaded and unloaded with
+A `kind: 'kmod'` product is a Linux kernel module, loaded and unloaded with
 `insmod`/`rmmod` instead of staged and run; the product entry alone is enough
 to manage one. Coverage is optional. Only the `module` method uses `otto_kmodcov`, the library
 most of this page sets up; its rules are in {doc}`kmodcov-reference`, and why
@@ -57,17 +57,18 @@ path the object was built at. There is no library to build, no sentinel
 files and no macros in the module's source. Compile the module with the
 kernel's own profiling switch, `GCOV_PROFILE := y` in the module's `Kbuild`
 (the kernel's gcov documentation, `Documentation/dev-tools/gcov.rst`, covers
-it), and declare the product with `coverage = "kernel"` and its `gcov_path`:
+it), and declare the product with `coverage: 'kernel'` and its `gcov_path`:
 
-```toml
-[[products]]
-name = "mymod"
-kind = "kmod"
-artifact = "module/mymod.ko"
-coverage = "kernel"
-# The module's build directory, under the kernel's gcov tree.
-gcov_path = "/sys/kernel/debug/gcov/home/me/project/module"
-match = { id = "dut" }
+```jsonnet
+{
+  name: 'mymod',
+  kind: 'kmod',
+  artifact: 'module/mymod.ko',
+  coverage: 'kernel',
+  // The module's build directory, under the kernel's gcov tree.
+  gcov_path: '/sys/kernel/debug/gcov/home/me/project/module',
+  match: { id: 'dut' },
+}
 ```
 
 `gcov_path` is `/sys/kernel/debug/gcov` followed by the absolute path of the
@@ -109,9 +110,9 @@ on an example.
   names another directory), and writes a consumer starter beside it,
   `third_party/otto_kmodcov-consumer/`: the two sentinel files, a
   `Kbuild.example` and a `README.md`. Copy the sentinels and the Kbuild
-  fragment beside your module. When `.otto/settings.toml` declares no
-  `kmodcov` entry yet, it also appends a commented `[[dev_tools]]` entry to
-  fill in. Re-run it after upgrading otto: it refreshes the vendored library
+  fragment beside your module. When the project declares no `kmodcov`
+  entry yet, it also appends a comment to `.otto/settings.toml` showing the
+  entry to add to `.otto/dev_tools.jsonnet`. Re-run it after upgrading otto: it refreshes the vendored library
   and keeps the starter and your settings as they are. See {doc}`../../init`
   for the area's full detect/validate/scaffold contract.
 - **The library sources alone: `otto cov kmodcov export <dir>`.** It writes
@@ -148,7 +149,7 @@ on an example.
   (`<otto version>+kmodcov<n>`, read directly off the file, no host tool)
   must carry this otto's interface number — checked at lab load when the
   file already exists, and checked again, unconditionally, at every
-  `install` — the load driven by the `[[dev_tools]]` entry of
+  `install` — the load driven by the dev-tool entry of
   [Declaring the module and its library](#declaring-the-module-and-its-library)
   below — before the library is loaded. `vermagic` and the compiler are
   what the module itself already reports: see [Building](#building) for the
@@ -293,31 +294,27 @@ otto never looks for one there, only on the kmodcov dev tool's own artifact
 ## Declaring the module and its library
 
 The two live in different seams. The consumer is an ordinary `kmod` product
-with `coverage = "module"`:
+with `coverage: 'module'`:
 
-```{literalinclude} ../../../examples/quickstart-kmod/.otto/settings.toml
-:language: toml
-:caption: .otto/settings.toml
-:start-after: "# doc: begin product"
-:end-before: "# doc: end product"
+```{literalinclude} ../../../examples/quickstart-kmod/.otto/products.jsonnet
+:language: jsonnet
+:caption: .otto/products.jsonnet
 ```
 
-The library is a `[[dev_tools]]` entry of kind `kmodcov` — project tooling
+The library is a dev-tool entry of kind `kmodcov` — project tooling
 nothing measures, one entry per kernel, pointed at the hosts running it by its
 `match` table. A project declares it only when one of its modules sets
-`coverage = "module"`:
+`coverage: 'module'`:
 
-```{literalinclude} ../../../examples/quickstart-kmod/.otto/settings.toml
-:language: toml
-:caption: .otto/settings.toml
-:start-after: "# doc: begin library"
-:end-before: "# doc: end library"
+```{literalinclude} ../../../examples/quickstart-kmod/.otto/dev_tools.jsonnet
+:language: jsonnet
+:caption: .otto/dev_tools.jsonnet
 ```
 
 otto loads the library on demand, at the consumer's own `install`, when it
 is not already resident — so an `install-tools` before the run costs
 nothing, and nothing depends on declaration order. Both halves of the
-binding are checked at lab load: a host carrying a `coverage = "module"`
+binding are checked at lab load: a host carrying a `coverage: 'module'`
 product with no matching `kmodcov` entry is refused, naming the products, the
 host and the kind, and so is a host matching two of them. What each
 teardown verb does to the library:
@@ -328,10 +325,10 @@ teardown verb does to the library:
 | `otto run cleanup` | unloaded after the products, the order dev tools always come down in |
 | `otto run uninstall-tools` | unloaded on its own, products left in place; the kernel refuses while a loaded module still uses it |
 
-`qs_wordcount` sets `coverage = "module"` and keeps the default `cov_dir`,
+`qs_wordcount` sets `coverage: 'module'` and keeps the default `cov_dir`,
 `/tmp/qs_wordcount`, for `otto_kmodcov` to write under. A module built with
 the sentinel/macro snippet above refuses to load without that `cov_dir=`
-argument — `KMODCOV_INIT()` returns `-EINVAL` — so `coverage = "none"` on
+argument — `KMODCOV_INIT()` returns `-EINVAL` — so `coverage: 'none'` on
 such a module, or a manual `insmod`, fails with a message only the kernel log
 shows ([Building](#building) reads it). See
 {doc}`../../../configuration/declared-products-tools` for every parameter

@@ -1,7 +1,7 @@
 """What ``otto init --kmodcov`` writes into a user's project points at the published docs (#675).
 
 The vendored ``README.md``, the consumer starter's ``README.md`` and the
-commented ``[[dev_tools]]`` entry are read inside the USER's project, where a
+comment block ``--kmodcov`` appends to the settings are read inside the USER's project, where a
 relative ``../../../docs/...`` link or a ``docs/...md`` source path names a
 file that is not there. Each pointer must be a link into the published docs,
 and each link must name a page (and heading) this checkout's ``docs/`` has.
@@ -20,7 +20,7 @@ def _texts() -> dict[str, str]:
         "consumer starter README.md": KMODCOV_STARTER_README_TEMPLATE.format(
             kmodcov_dir="third_party/otto_kmodcov"
         ),
-        "commented [[dev_tools]] entry": KMODCOV_DEV_TOOL_TEMPLATE.format(
+        "appended dev-tool entry comment": KMODCOV_DEV_TOOL_TEMPLATE.format(
             kmodcov_dir="third_party/otto_kmodcov"
         ),
     }
@@ -37,7 +37,7 @@ def test_every_docs_link_names_a_published_page_and_heading(where):
 
 
 @pytest.mark.parametrize(
-    "where", ["vendored README.md", "consumer starter README.md", "commented [[dev_tools]] entry"]
+    "where", ["vendored README.md", "consumer starter README.md", "appended dev-tool entry comment"]
 )
 def test_the_readers_entry_points_link_to_the_docs(where):
     assert DOCS_URL.findall(_texts()[where]), f"{where} links to no docs page at all"

@@ -1,0 +1,16 @@
+INFO     fleet of interest: 3 of 4 lab hosts (1 project(s), 0 excluded)
+                                                    products in lab sim
+╭──────────┬───────┬──────┬─────────┬──────────────┬─────────┬───────────┬────────────────────────────────────┬────────────╮
+│ name     │ kind  │ wave │ variant │ instrumented │ project │ hosts     │ artifact                           │ stage dir  │
+├──────────┼───────┼──────┼─────────┼──────────────┼─────────┼───────────┼────────────────────────────────────┼────────────┤
+│ firmware │ shell │    0 │ field   │ missing      │ boards  │ sim-ctl-0 │ build/virtual/ctl-4.2.0.bin        │ login home │
+│ firmware │ shell │    0 │ field   │ missing      │ boards  │ sim-lc-1  │ build/virtual/lc-primary-4.1.3.bin │ login home │
+│ firmware │ shell │    0 │ field   │ missing      │ boards  │ sim-lc-2  │ build/virtual/lc-4.1.3.bin         │ login home │
+╰──────────┴───────┴──────┴─────────┴──────────────┴─────────┴───────────┴────────────────────────────────────┴────────────╯
+not used in this lab:
+  firmware (shell, boards): variant 'debug' (run is field)
+  firmware (shell, boards): no host matches
+  firmware (shell, boards): variant 'debug' (run is field)
+  firmware (shell, boards): no host matches
+  firmware (shell, boards): variant 'debug' (run is field)
+  firmware (shell, boards): no host matches

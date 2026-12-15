@@ -156,7 +156,7 @@ async def test_one_image_id_answer_drives_build_and_install(tmp_path):
     absent = _KindHost(answers={"docker image inspect": (Status.Error, "No such image: app:1")})
     refused = await _build(absent, image="app:1").install(absent)
     assert refused.msg == (
-        "app: image app:1 is not present on test3; load it there or set `pull = true` on the entry"
+        "app: image app:1 is not present on test3; load it there or set the entry's pull to true"
     )
 
     # the reader's no-container branch: the same answer is the id it scans

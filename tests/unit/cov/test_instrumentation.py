@@ -264,7 +264,7 @@ def test_the_error_still_constructs_and_pickles_without_a_report():
 
 
 def test_table_escapes_rich_markup_in_the_caption_and_the_cells():
-    """The caption names `[[products]]`; rich deletes `[word]` unless it is escaped.
+    """Rich deletes `[word]` unless it is escaped: the caption and the cells go through escape.
 
     Asserted on the table's own strings rather than on a render, so this fails
     at the source of the bug; `tests/unit/cli/test_error_render.py` pins what
@@ -272,9 +272,11 @@ def test_table_escapes_rich_markup_in_the_caption_and_the_cells():
     """
     from rich.markup import escape
 
+    from otto.coverage.instrumentation import _REMEDY
+
     caption = detect([_host("h1", _product("app", None))]).table().caption
-    assert caption == escape(caption.replace("\\", ""))
-    assert "[[products]]" in caption.replace("\\", "")
+    assert caption == escape(_REMEDY)
+    assert caption.endswith("set `instrumented` to true in the product's entry")
 
     # The host and product cells are identifier cells (#785): literal Text, never markup.
     from rich.text import Text

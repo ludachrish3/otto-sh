@@ -200,24 +200,35 @@ staged inputs once it has run.
 
 ## Declare the products
 
-`wordcount` and `shout` are `shell` products on the container host:
+`wordcount` and `shout` are `shell` products on the container host, bound to
+`tools` in the project's product file:
 
-```{literalinclude} ../../examples/quickstart-docker/.otto/settings.toml
-:language: toml
-:caption: .otto/settings.toml
-:start-after: "# doc: begin compose-products"
-:end-before: "# doc: end compose-products"
+```{literalinclude} ../../examples/quickstart-docker/.otto/products.jsonnet
+:language: jsonnet
+:caption: .otto/products.jsonnet
+:start-after: "// doc: begin compose-products"
+:end-before: "// doc: end compose-products"
 ```
 
 Their `stage_dir` is absolute because a container host has no default
 staging directory and no login home. `banner` is the image itself, a
 `docker_image` product on the parent:
 
-```{literalinclude} ../../examples/quickstart-docker/.otto/settings.toml
-:language: toml
-:caption: .otto/settings.toml
-:start-after: "# doc: begin image-product"
-:end-before: "# doc: end image-product"
+```{literalinclude} ../../examples/quickstart-docker/.otto/products.jsonnet
+:language: jsonnet
+:caption: .otto/products.jsonnet
+:start-after: "// doc: begin image-product"
+:end-before: "// doc: end image-product"
+```
+
+The file ends by joining the two bindings into the product list, `tools`
+first and `banner` last:
+
+```{literalinclude} ../../examples/quickstart-docker/.otto/products.jsonnet
+:language: jsonnet
+:caption: .otto/products.jsonnet
+:start-after: "// doc: begin product-list"
+:end-before: "// doc: end product-list"
 ```
 
 `image` names the image by the exact reference the build tagged it with: an
@@ -225,7 +236,7 @@ entry's `name` plus `:latest` ({ref}`docker-build-naming`), here
 `quickstart-banner:latest`. That is the only link between the product and its
 `[[docker.images]]` entry, and the install looks the reference up on the host
 the product's [`match`](../../configuration/declared-products-tools.md#matching)
-selects, so the image must be built there (unless the entry sets `pull = true`,
+selects, so the image must be built there (unless the entry sets `pull: true`,
 {ref}`docker-image-kind`). `compose build` above built it with
 the use-case's images. A project with a `docker_image` product and no use-case
 builds it with `otto docker build --parent <host>`, naming that host

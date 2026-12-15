@@ -6,8 +6,9 @@ living elsewhere in the project, the ``[[docker.images]]`` entry whose
 ``context_files`` places it, and lab data reaching a plain compose file through
 the use-case's ``env`` table; then the stack as a ``docker_compose`` product,
 with a ``shell`` product in its container whose ``cov_dir`` is in a mounted
-directory. Each test pins one sentence of that page, and the dry-run tests hold
-the output the page shows to what otto prints. The ``class =`` customization
+directory, in ``.otto/products.jsonnet``. Each test pins one sentence of that
+page, and the dry-run tests hold the output the page shows to what otto prints.
+The ``class`` customization
 under ``pylib/deliverable/`` is the kind's worked example on
 ``docs/configuration/declared-products-tools.md``.
 
@@ -28,8 +29,11 @@ import pytest
 import tomli
 import yaml
 
+from otto.config.declared_lists import declared_check, entries_from_objects
 from otto.config.project import Project
+from otto.models.base import load_toml_settings
 from scripts.build_example_archives import build
+from tests._fixtures.declared_lists import example_list, list_objects
 from tests._fixtures.entry_runner import run_entry
 from tests._fixtures.example_project import copy_project, invoke_app
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -42,6 +46,7 @@ SETTINGS = tomli.loads((EXAMPLE / ".otto" / "settings.toml").read_text())
 [IMAGE] = SETTINGS["docker"]["images"]
 [COMPOSE] = SETTINGS["docker"]["composes"]
 [USE_CASE] = SETTINGS["docker"]["use_cases"]
+PRODUCTS = example_list(EXAMPLE, "products")
 REFERENCE = re.compile(r"\$\{otto:([^}]*)\}")
 
 
@@ -97,7 +102,7 @@ def test_the_page_includes_only_markers_the_settings_file_has():
     text = (EXAMPLE / ".otto" / "settings.toml").read_text()
     page = PAGE.read_text()
     used = set(re.findall(r":start-after: \"# doc: begin (\S+)\"", page))
-    assert used == {"image", "compose", "products", "coverage"}
+    assert used == {"image", "compose", "coverage"}
     for marker in used:
         assert f"# doc: begin {marker}\n" in text
         assert f"# doc: end {marker}\n" in text
@@ -142,14 +147,15 @@ def test_the_example_ships_as_a_download_holding_every_file_the_page_names(tmp_p
     for member in (
         "lab_data/lab.json",
         ".otto/settings.toml",
+        ".otto/products.jsonnet",
         IMAGE["dockerfile"],
         COMPOSE["path"],
         *IMAGE["context_files"].values(),
-        *SETTINGS["products"][0]["env_files"],
+        *PRODUCTS[0]["env_files"],
         "src/agent/agent.c",
         "pylib/deliverable/__init__.py",
         "pylib/deliverable/custom_compose.py",
-        "pylib/deliverable/custom_compose.toml",
+        "pylib/deliverable/custom_compose.jsonnet",
     ):
         assert f"docker-deliverable/{member}" in names, sorted(names)
     page = PAGE.read_text()
@@ -188,7 +194,7 @@ def test_the_values_the_page_states_are_the_lab_files_values():
 
 # ── the stack as a product ───────────────────────────────────────────────────
 
-[STACK, AGENT] = SETTINGS["products"]
+[STACK, AGENT] = PRODUCTS
 OUTPUT = EXAMPLE / "output"
 CUSTOM = EXAMPLE / "pylib" / "deliverable"
 SHOWN_ROOT = "/home/you/docker-deliverable"
@@ -270,7 +276,11 @@ def test_the_stack_entry_builds_a_docker_compose_product():
     from otto.host.product import PRODUCT_KIND_BUILDER
 
     register_compose_kind()
-    [entry, _agent] = Project(root=EXAMPLE).declared_products
+    check = declared_check(
+        EXAMPLE, load_toml_settings((EXAMPLE / ".otto" / "settings.toml").read_text())
+    )
+    assert check is not None
+    [entry, _agent] = check.read("products")
     entry = dataclasses.replace(entry, match={})  # built for any host, not matched to one
     (built,) = PRODUCT_KIND_BUILDER.build([entry], object())  # ty: ignore[invalid-argument-type]
     assert type(built) is DockerComposeProduct
@@ -307,19 +317,23 @@ def test_install_brings_the_stack_up_first_and_cleanup_takes_it_down_last(projec
 def _customized_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A copy of the example that declares the customization in place of its products.
 
-    The settings are scaffolded by ``make_project`` from the example's own,
-    with the products section swapped for the fragment and ``libs`` naming
-    ``pylib`` so the class imports.
+    The settings are scaffolded by ``make_project`` from the example's own, with
+    ``libs`` naming ``pylib`` so the class imports, and the fragment is the
+    copy's ``.otto/products.jsonnet``.
     """
     root = _copy(tmp_path, monkeypatch)
     shutil.rmtree(root / ".otto")
     text = (EXAMPLE / ".otto" / "settings.toml").read_text()
     body = text[text.index('version = "0.1.0"\n') + len('version = "0.1.0"\n') :]
-    start = body.index("# doc: begin products")
-    end = body.index("# doc: end products")
-    body = body[:start] + (CUSTOM / "custom_compose.toml").read_text() + body[end:]
     extra = 'libs = ["pylib"]\n' + body
-    return make_project(root, name="docker-deliverable", version="0.1.0", extra=extra)
+    fragment = (CUSTOM / "custom_compose.jsonnet").read_text()
+    return make_project(
+        root,
+        name="docker-deliverable",
+        version="0.1.0",
+        extra=extra,
+        files={".otto/products.jsonnet": fragment},
+    )
 
 
 def _customized_dry_run(root: Path) -> str:
@@ -333,15 +347,16 @@ def test_the_class_entry_builds_the_subclass(monkeypatch: pytest.MonkeyPatch):
     from otto.bootstrap import _register_compose_kind as register_compose_kind
     from otto.docker import DockerComposeProduct
     from otto.host.product import PRODUCT_KIND_BUILDER
-    from otto.models.settings import SettingsModel
 
     register_compose_kind()
-    table = tomli.loads((CUSTOM / "custom_compose.toml").read_text())
-    model = SettingsModel.model_validate(
-        {"name": "docker-deliverable", "version": "0.1.0", **table}
+    fragment = CUSTOM / "custom_compose.jsonnet"
+    (entry,) = entries_from_objects(
+        list_objects(fragment),
+        seam="products",
+        owner="docker-deliverable",
+        root=EXAMPLE,
+        origin=fragment,
     )
-    (spec,) = model.products
-    entry = spec.to_runtime(owner="docker-deliverable", base_dir=EXAMPLE, seam="products")
     entry = dataclasses.replace(entry, match={})  # built for any host, not matched to one
     monkeypatch.syspath_prepend(str(EXAMPLE / "pylib"))
     try:
@@ -363,7 +378,7 @@ def test_the_class_entrys_dry_run_prints_what_the_page_shows(
 
 def test_the_kinds_section_includes_the_customization():
     page = (CHECKOUT_ROOT / "docs" / "configuration" / "declared-products-tools.md").read_text()
-    for name in ("custom_compose.toml", "custom_compose.py", "custom_compose.dry-run.out"):
+    for name in ("custom_compose.jsonnet", "custom_compose.py", "custom_compose.dry-run.out"):
         assert f"../examples/docker-deliverable/pylib/deliverable/{name}" in page, name
 
 
