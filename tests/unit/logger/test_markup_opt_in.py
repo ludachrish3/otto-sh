@@ -13,9 +13,9 @@ import re
 
 import pytest
 
-from otto.logger import management
+from otto.logger import formatters, management
 from otto.logger.formatters import RichFormatter
-from otto.logger.relay import log_relayed
+from otto.logger.relay import escape_relayed, log_relayed
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -242,7 +242,14 @@ def test_a_relayed_line_reaches_the_plain_log_files_without_a_render(tmp_path, m
         log_relayed(log, logging.INFO, "[bold]@other   | ", "a [command]")
 
     sinks = _log_and_read(tmp_path, monkeypatch, emit)
-    assert rendered == ["[yellow]@h > | ", "[bold]@other   | "]
+    # Each prefix once, and once more before a probe line that checks the shortcut holds for it.
+    probe = escape_relayed(formatters._RELAYED_PROBE)
+    assert rendered == [
+        "[yellow]@h > | ",
+        f"[yellow]@h > | {probe}",
+        "[bold]@other   | ",
+        f"[bold]@other   | {probe}",
+    ]
     for name in ("console.log", "verbose.log"):
         shown = [line.split("] ", 1)[1] for line in sinks[name].splitlines()]
         assert shown == [*(f"@h > | {line}" for line in lines), "@other   | a [command]"]
@@ -335,3 +342,25 @@ def test_a_relayed_line_is_the_text_rich_renders_it_to(seed):
         assert formatters._markup_text(message, False, False, line + "x") == rendered
     # The comparison above is of the direct path, not of the render with itself.
     assert direct > 300
+
+
+def test_a_rich_that_escapes_otherwise_leaves_a_relayed_line_to_the_capture_console(monkeypatch):
+    """The shortcut is the capture console's text because a probe says so, not Rich's version.
+
+    A Rich whose ``escape`` no longer makes a bracket print as written would
+    render a relayed line otherwise than its prefix followed by the line.
+    """
+    import rich.markup
+
+    from otto.logger import formatters
+    from otto.logger.relay import escape_relayed
+
+    formatters._markup_text.cache_clear()
+    formatters._prefix_text.cache_clear()
+    monkeypatch.setattr(rich.markup, "escape", lambda text: text)
+    line = "[red]dev[/red] ok"
+    message = "[yellow]@h > | " + escape_relayed(line)
+    rendered = formatters._render_markup(message, False, False)
+    assert rendered == "@h > | dev ok\n"
+    assert formatters._markup_text(message, False, False, line) == rendered
+    formatters._prefix_text.cache_clear()

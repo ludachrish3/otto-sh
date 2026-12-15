@@ -1266,6 +1266,31 @@ def _text_cell(
     return cell
 
 
+_ROW_MATCHES: "dict[tuple[Any, ...], bool]" = {}
+"""Whether a :class:`_LogRow` renders as Rich's table, by the row's layout (``_LogRow.matches``)."""
+
+_ROW_MATCHES_ENTRIES = 256
+"""How many layouts are kept: one per console width and set of cell widths. Past this, all are
+dropped and probed again."""
+
+
+def _probe_messages(width: int) -> "tuple[ConsoleRenderable, ...]":
+    """Return the messages a row layout is probed with: each way a message fills its column.
+
+    A short text, padded to its column; a text of words and an unbroken run longer than the
+    console, wrapped and folded onto several lines, so every other cell is aligned to the top of
+    a taller row; and the same as a renderable that is not a text, rendered through a padding.
+    """
+    from rich.console import Group
+    from rich.text import Text
+
+    short = Text("probe ")
+    short.append("styled", "bold")
+    long = Text("word " * (width // 5 + 2))
+    long.append("x" * (width + 1), "italic")
+    return short, long, Group(Text("probe"), long.copy())
+
+
 class _LogRow:
     """One console row of a record, rendered as Rich's log table renders that row.
 
@@ -1284,6 +1309,12 @@ class _LogRow:
     The widths are the table's only while every column fits. A console with no
     column left for the message makes the table shrink its columns, so there
     the row yields *table*, the table itself.
+
+    How a table lays out a log row is Rich's own (``RichHandler`` builds it in
+    a private module), so the row is not trusted to match it because Rich is
+    a given version: the first row of each layout is checked against the
+    table (:meth:`matches`), and a layout whose rows differ is left to the
+    table for the rest of the process.
     ``tests/unit/logger/test_console_row.py`` holds this row to the table's
     bytes, on a terminal and off one, at every width and column layout.
     """
@@ -1295,7 +1326,7 @@ class _LogRow:
         before: "tuple[_Cell, ...]",
         message: "ConsoleRenderable",
         path: "_Cell | None",
-        table: "Callable[[], ConsoleRenderable]",
+        table: "Callable[[ConsoleRenderable], ConsoleRenderable]",
     ) -> None:
         self.before = before
         """The cells left of the message, in order: the time, the level."""
@@ -1304,22 +1335,75 @@ class _LogRow:
         """The cell right of the message, the row's last, or None for a row that ends with the
         message."""
         self.table = table
-        """Builds the table Rich's handler prints for this row."""
+        """Builds the table Rich's handler prints for this row's record, around a message."""
 
     def __rich_console__(self, console: "Console", options: "ConsoleOptions") -> "RenderResult":
-        from rich.containers import Renderables
-        from rich.padding import Padding
-        from rich.segment import Segment
-
         path = self.path
         # Rich's log table puts one blank after every column but the last.
         message_pad = 0 if path is None else 1
         message_width = options.max_width - sum([len(cell.text.plain) + 1 for cell in self.before])
         if path is not None:
             message_width -= len(path.text.plain)
-        if message_width - message_pad < 1:
-            yield self.table()
+        if message_width - message_pad < 1 or not self.matches(
+            console, options, message_width, message_pad
+        ):
+            yield self.table(self.message)
             return
+        yield from self._segments(console, options, message_width, message_pad)
+
+    def matches(
+        self, console: "Console", options: "ConsoleOptions", message_width: int, message_pad: int
+    ) -> bool:
+        """Whether rows of this row's layout render as Rich's table renders them.
+
+        A layout is what a table sizes its columns from: the options a row is
+        rendered with (the console's width, whether it is a terminal, its
+        encoding) and the width of each cell beside the message. The first
+        row of a layout renders the messages of :func:`_probe_messages` both
+        ways, at its own cells and with the console's theme, and compares the
+        segments; the answer is kept for every later row of the layout.
+        """
+        key = (
+            options.size,
+            options.legacy_windows,
+            options.min_width,
+            options.max_width,
+            options.is_terminal,
+            options.encoding,
+            options.max_height,
+            options.justify,
+            options.overflow,
+            options.no_wrap,
+            options.highlight,
+            options.markup,
+            options.height,
+            tuple([len(cell.text.plain) for cell in self.before]),
+            None if self.path is None else len(self.path.text.plain),
+        )
+        matches = _ROW_MATCHES.get(key)
+        if matches is None:
+
+            def as_table(message: "ConsoleRenderable") -> bool:
+                row = _LogRow(self.before, message, self.path, self.table)
+                return list(row._segments(console, options, message_width, message_pad)) == list(
+                    console.render(self.table(message), options)
+                )
+
+            matches = all(as_table(message) for message in _probe_messages(options.max_width))
+            if len(_ROW_MATCHES) >= _ROW_MATCHES_ENTRIES:
+                _ROW_MATCHES.clear()
+            _ROW_MATCHES[key] = matches
+        return matches
+
+    def _segments(
+        self, console: "Console", options: "ConsoleOptions", message_width: int, message_pad: int
+    ) -> "RenderResult":
+        """Yield the row's segments as the table would, its message column *message_width* wide."""
+        from rich.containers import Renderables
+        from rich.padding import Padding
+        from rich.segment import Segment
+
+        path = self.path
         # A table renders its cells with its own highlight setting and no
         # height; each column then sets its own width and overflow.
         in_table = options.update(width=options.max_width, highlight=False, height=None)
@@ -1496,14 +1580,14 @@ class _ConsoleHandler(RichHandler):
         cells hold; Rich's own table otherwise.
         """
 
-        def table() -> "ConsoleRenderable":
+        def table(message: "ConsoleRenderable") -> "ConsoleRenderable":
             return super(_ConsoleHandler, self).render(
                 record=record, traceback=None, message_renderable=message
             )
 
         cells = self._cells(record)
         if cells is None:
-            return table()
+            return table(message)
         before, path = cells
         return _LogRow(before, message, path, table)
 

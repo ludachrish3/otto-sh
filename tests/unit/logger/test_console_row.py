@@ -32,9 +32,24 @@ from otto.logger.relay import escape_relayed
 
 @pytest.fixture(autouse=True)
 def _no_cell_kept_from_another_test():
-    """The cells a row keeps are the process's: each test starts and ends with none."""
+    """The cells and layouts a row keeps are the process's: each test starts and ends with none."""
     management._CELL_MEMO.clear()
+    management._ROW_MATCHES.clear()
     yield
+    management._CELL_MEMO.clear()
+    management._ROW_MATCHES.clear()
+
+
+def _probe_layout(handler: _ConsoleHandler, record: "logging.LogRecord | None" = None) -> None:
+    """Print a first row of *handler*'s layout, then forget it was printed and what it kept.
+
+    The first row of a layout renders Rich's table to check the row against it
+    (``_LogRow.matches``); a test that counts what a row costs counts a later
+    row's, which is every row of a run but one per layout.
+    """
+    handler.handle(record or _host_line("probe"))
+    handler.console.file.seek(0)
+    handler.console.file.truncate()
     management._CELL_MEMO.clear()
 
 
@@ -170,6 +185,8 @@ def test_a_row_is_the_bytes_of_the_table_row(terminal, width, shown):
     ours = _shown(_ConsoleHandler, terminal=terminal, width=width, **shown)
     table = _shown(_TableRows, terminal=terminal, width=width, **shown)
     assert ours == table
+    # The bytes are the row's own: every layout it printed was found to match the table.
+    assert all(management._ROW_MATCHES.values())
 
 
 def _tables_rendered(monkeypatch, record=None, *, width: int = 120, **shown) -> int:
@@ -194,6 +211,8 @@ def _tables_rendered(monkeypatch, record=None, *, width: int = 120, **shown) -> 
     handler = _ConsoleHandler(
         level="DEBUG", console=console, markup=False, highlighter=NullHighlighter(), **shown
     )
+    _probe_layout(handler, record)
+    rendered.clear()
     handler.handle(record or _host_line())
     assert console.file.getvalue().strip()
     return len(rendered)
@@ -339,6 +358,8 @@ def test_the_level_cell_is_rendered_once_for_a_run_of_records(monkeypatch):
         no_color=False,
     )
     handler = _handler(_ConsoleHandler, console)
+    _probe_layout(handler)
+    rendered.clear()
     for number in range(5):
         handler.handle(_host_line(f"line {number}"))
     handler.handle(_host_line("a warning", logging.WARNING))
@@ -467,6 +488,8 @@ def test_a_row_of_text_is_rendered_without_rich_s_cell_padding(monkeypatch, show
     monkeypatch.setattr(Padding, "__rich_console__", counting)
     console = Console(file=io.StringIO(), width=120, height=25, force_terminal=False)
     handler = _handler(_ConsoleHandler, console, **shown)
+    _probe_layout(handler)
+    padded.clear()
     handler.handle(_host_line("word " * 60))
     assert padded == []
     assert console.file.getvalue().count("word") == 60
@@ -513,7 +536,10 @@ def _wraps(monkeypatch, line: str, *, width: int = 120, **shown) -> list[str]:
 
     monkeypatch.setattr(Text, "wrap", counting)
     console = Console(file=io.StringIO(), width=width, height=25, force_terminal=False)
-    _handler(_ConsoleHandler, console, **shown).handle(_host_line(line))
+    handler = _handler(_ConsoleHandler, console, **shown)
+    _probe_layout(handler)
+    wrapped.clear()
+    handler.handle(_host_line(line))
     assert line[:3] in console.file.getvalue()
     return wrapped
 
@@ -584,9 +610,69 @@ def test_a_message_of_one_line_is_not_copied_to_be_split(monkeypatch):
     monkeypatch.setattr(Text, "split", counting)
     console = Console(file=io.StringIO(), width=120, height=25, force_terminal=False)
     handler = _handler(_ConsoleHandler, console)
+    _probe_layout(handler)
+    split.clear()
     handler.handle(_host_line("one line"))
     assert split == []
     two = logging.LogRecord("otto.host", logging.INFO, __file__, 7, "one\ntwo", None, None)
     handler.handle(two)
     assert split[0] == "one\ntwo"
     assert console.file.getvalue().count("INFO") == 3
+
+
+def _wider_padding(monkeypatch) -> None:
+    """Make Rich's log table pad its columns with two blanks, not one: a Rich laid out otherwise."""
+    stock = RichHandler.render
+
+    def wider(self, **kwargs):
+        table = stock(self, **kwargs)
+        table.padding = (0, 2)
+        return table
+
+    monkeypatch.setattr(RichHandler, "render", wider)
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["pipe", "terminal"])
+@pytest.mark.parametrize(
+    "shown",
+    [
+        {"show_time": False, "show_path": False},
+        {"show_time": True, "show_path": True},
+        {"show_time": False, "show_path": True},
+    ],
+    ids=["level", "time-level-path", "level-path"],
+)
+def test_a_rich_that_lays_out_a_row_otherwise_is_followed(monkeypatch, terminal, shown):
+    """The row is Rich's table's because a probe says so, not because Rich is the version it was."""
+    _wider_padding(monkeypatch)
+    ours = _shown(_ConsoleHandler, terminal=terminal, width=80, **shown)
+    table = _shown(_TableRows, terminal=terminal, width=80, **shown)
+    assert ours == table
+    assert management._ROW_MATCHES
+    assert not any(management._ROW_MATCHES.values())
+
+
+def test_a_layout_is_probed_once_and_its_later_rows_build_no_table(monkeypatch):
+    """The probe renders a table per probe message for the first row of a layout, then never.
+
+    A console width the process has not printed at is a layout of its own.
+    """
+    tables: list[Table] = []
+    stock = Table.__rich_console__
+
+    def counting(self, console, options):
+        tables.append(self)
+        return stock(self, console, options)
+
+    monkeypatch.setattr(Table, "__rich_console__", counting)
+    console = Console(file=io.StringIO(), width=120, height=25, force_terminal=False)
+    handler = _handler(_ConsoleHandler, console, show_time=True, show_path=True)
+    counts = []
+    for width in (120, 120, 120, 90, 90, 120):
+        console.width = width
+        tables.clear()
+        handler.handle(_host_line("a line"))
+        counts.append(len(tables))
+    probes = len(management._probe_messages(120))
+    assert counts == [probes, 0, 0, probes, 0, 0]
+    assert list(management._ROW_MATCHES.values()) == [True, True]

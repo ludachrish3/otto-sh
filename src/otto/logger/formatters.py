@@ -138,14 +138,36 @@ def _render_markup(msg: object, emoji: "bool | None", rich: bool) -> str:
     return capture.get()
 
 
+_RELAYED_PROBE = (
+    "[red]a[/red] [/] [] ] [b=c] [@d] x[ :warning: root:x:0:0 1.2.3.4 'q\" é e\u0301 日本 🎉"
+)
+"""A relayed line of what :func:`_relayed_text` lets through and Rich reads: brackets and tags,
+an emoji code, numbers, quotes and characters wider or narrower than one column."""
+
+
 @functools.lru_cache(maxsize=32)
-def _prefix_text(prefix: str) -> str:
+def _prefix_text(prefix: str) -> "str | None":
     """Return what a plain log file shows for *prefix*, the markup a relayed line starts with.
+
+    None when the capture console does not print a line escaped after
+    *prefix* as the prefix's text followed by the line as written: what
+    :func:`_relayed_text` assumes of Rich's escaping and printing is checked
+    on :data:`_RELAYED_PROBE`, not taken on trust from Rich's version.
 
     Kept per prefix: a run has one per host and kind of line (its output, its
     commands), and each stands before every line of that kind.
     """
-    return _render_markup(prefix, False, False).removesuffix("\n")
+    from rich.errors import MarkupError
+
+    from .relay import escape_relayed
+
+    text = _render_markup(prefix, False, False).removesuffix("\n")
+    try:
+        probed = _render_markup(prefix + escape_relayed(_RELAYED_PROBE), False, False)
+    except MarkupError:
+        # A Rich that reads the escaped probe as a tag it refuses: each line is its to render.
+        return None
+    return text if probed == f"{text}{_RELAYED_PROBE}\n" else None
 
 
 def _relayed_text(msg: str, relayed: str) -> "str | None":
@@ -165,7 +187,8 @@ def _relayed_text(msg: str, relayed: str) -> "str | None":
       was shown as line breaks, :func:`display_text`; the record was not made
       by ``log_relayed``);
     - the prefix could make a tag with the start of the line: it ends in a
-      backslash, or holds a ``[`` after its last ``]``.
+      backslash, or holds a ``[`` after its last ``]``;
+    - the capture console prints a probe line otherwise (:func:`_prefix_text`).
     """
     from rich.control import strip_control_codes
 
@@ -184,7 +207,8 @@ def _relayed_text(msg: str, relayed: str) -> "str | None":
     prefix = msg[: len(msg) - len(escaped)]
     if prefix.endswith("\\") or "[" in prefix[prefix.rfind("]") + 1 :]:
         return None
-    return f"{_prefix_text(prefix)}{relayed}\n"
+    text = _prefix_text(prefix)
+    return None if text is None else f"{text}{relayed}\n"
 
 
 @functools.lru_cache(maxsize=1)
