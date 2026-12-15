@@ -11,6 +11,7 @@ import dataclasses
 import os
 import sys
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -37,18 +38,32 @@ class CliRun:
         return " ".join(line.strip() for line in (self.stdout + self.stderr).splitlines())
 
 
-@pytest.fixture
-def otto_cli(monkeypatch, tmp_path) -> "Callable[..., CliRun]":
-    """``otto_cli(argv, **env)``: run ``otto <argv>`` through the console-script ``entry()``.
+def clear_ambient_otto_env(monkeypatch: pytest.MonkeyPatch, otto_home: Path) -> None:
+    """Unset every ``OTTO_*`` variable, then put the test's private ``OTTO_HOME`` back.
 
-    Every ``OTTO_*`` variable is unset, ``OTTO_XDIR`` points into *tmp_path*
-    and ``COLUMNS`` is 200. *env* is set for that one run (``None`` unsets).
-    Each run starts in a fresh ``contextvars.Context``, as a new process
-    does: nothing a test or an earlier run set in a context variable is seen.
+    The one home of "a run starts with no ambient otto environment", for every
+    fixture that runs otto in-process. ``OTTO_HOME`` is the exception to the
+    clear: ``tests/conftest.py`` points every test at a private home
+    (``_hermetic_otto_home_dir``), and a run without it reads and writes the
+    real ``~/.otto``.
     """
     for key in list(os.environ):
         if is_otto_env_var(key):
             monkeypatch.delenv(key)
+    monkeypatch.setenv("OTTO_HOME", str(otto_home))
+
+
+@pytest.fixture
+def otto_cli(monkeypatch, tmp_path, _hermetic_otto_home_dir) -> "Callable[..., CliRun]":
+    """``otto_cli(argv, **env)``: run ``otto <argv>`` through the console-script ``entry()``.
+
+    Every ``OTTO_*`` variable is unset except the test's private ``OTTO_HOME``
+    (never the real ``~/.otto``), ``OTTO_XDIR`` points into *tmp_path*
+    and ``COLUMNS`` is 200. *env* is set for that one run (``None`` unsets).
+    Each run starts in a fresh ``contextvars.Context``, as a new process
+    does: nothing a test or an earlier run set in a context variable is seen.
+    """
+    clear_ambient_otto_env(monkeypatch, _hermetic_otto_home_dir)
     monkeypatch.setenv("OTTO_XDIR", str(tmp_path / "xdir"))
     monkeypatch.setenv("COLUMNS", "200")
 
