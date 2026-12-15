@@ -51,7 +51,7 @@ import signal
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 
 from typing_extensions import override
 
@@ -333,11 +333,43 @@ class LeaderExitProtocol(asyncio.subprocess.SubprocessStreamProtocol):
     :meth:`process_exited` when the leader is reaped, before and apart from
     pipe closure, on 3.10 through 3.14 alike; :attr:`leader_exited` is set
     there.
+
+    It also says when this process has closed every pipe to the command
+    (:attr:`pipes_closed`). Closing the transport does not close them at
+    once: asyncio closes each pipe's fd on a later turn of the loop, and only
+    then tells the protocol (:meth:`pipe_connection_lost`). Until then a
+    process that kept the command's output can still write to it.
     """
 
     def __init__(self, limit: int, loop: asyncio.AbstractEventLoop) -> None:
         super().__init__(limit=limit, loop=loop)
         self.leader_exited = asyncio.Event()
+        self.pipes_closed = asyncio.Event()
+        self._open_pipes: set[int] = set()
+
+    @override
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        """Note which of the command's fds are pipes: :attr:`pipes_closed` waits for each."""
+        super().connection_made(transport)
+        pipes = cast("asyncio.SubprocessTransport", transport)
+        self._open_pipes = {fd for fd in (0, 1, 2) if pipes.get_pipe_transport(fd) is not None}
+        if not self._open_pipes:
+            self.pipes_closed.set()
+
+    @override
+    def pipe_connection_lost(self, fd: int, exc: Exception | None) -> None:
+        """Record that the pipe on *fd* is closed here; the last one sets :attr:`pipes_closed`.
+
+        asyncio calls this a turn after it closed the pipe's fd, on 3.10
+        through 3.15 alike, so a waiter woken by the event finds it closed.
+        """
+        try:
+            super().pipe_connection_lost(fd, exc)
+        finally:
+            # Recorded whatever the stock protocol does, so close never waits on a lost pipe.
+            self._open_pipes.discard(fd)
+            if not self._open_pipes:
+                self.pipes_closed.set()
 
     @override
     def process_exited(self) -> None:
@@ -356,6 +388,8 @@ class LocalGroup:
     """The command, with its piped streams."""
     leader_exited: asyncio.Event
     """Set once the leader itself is reaped, whoever still holds its output."""
+    pipes_closed: asyncio.Event
+    """Set once this process has closed every pipe to the command."""
 
 
 async def spawn_local_group(
@@ -390,7 +424,10 @@ async def spawn_local_group(
         start_new_session=True,
     )
     return LocalGroup(
-        transport, asyncio.subprocess.Process(transport, protocol, loop), protocol.leader_exited
+        transport,
+        asyncio.subprocess.Process(transport, protocol, loop),
+        protocol.leader_exited,
+        protocol.pipes_closed,
     )
 
 

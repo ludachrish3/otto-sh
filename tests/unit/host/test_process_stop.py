@@ -409,3 +409,87 @@ async def test_local_stop_ends_when_the_leader_exits_though_a_survivor_holds_its
     finally:
         _kill_if_running(child)
         _kill_if_running(leader)
+
+
+class _PipedTransport:
+    """A subprocess transport stand-in that has a pipe for each fd in *piped*."""
+
+    def __init__(self, piped: "set[int]") -> None:
+        self._piped = piped
+
+    def get_pipe_transport(self, fd: int) -> object | None:
+        if fd not in self._piped:
+            return None
+        return _Pipe()
+
+
+class _Pipe:
+    """A pipe transport stand-in: the protocol only pauses, resumes and closes it.
+
+    A close is remembered, as a real pipe's is: the stock protocol wraps the
+    input pipe in a ``StreamWriter``, which warns when it is collected after
+    its loop has closed unless its transport reads as closing.
+    """
+
+    def __init__(self) -> None:
+        self._closing = False
+
+    def close(self) -> None:
+        self._closing = True
+
+    def is_closing(self) -> bool:
+        return self._closing
+
+    def pause_reading(self) -> None:
+        pass
+
+    def resume_reading(self) -> None:
+        pass
+
+    def get_extra_info(self, name: str, default: object = None) -> object:
+        return default
+
+
+def _protocol_over(piped: "set[int]") -> process_stop.LeaderExitProtocol:
+    protocol = process_stop.LeaderExitProtocol(limit=2**16, loop=asyncio.get_running_loop())
+    protocol.connection_made(_PipedTransport(piped))  # ty: ignore[invalid-argument-type] — a stand-in transport
+    return protocol
+
+
+async def test_pipes_closed_is_set_only_once_every_piped_fd_is_lost():
+    """Input and output alike: the event waits for the last of the transport's pipes."""
+    protocol = _protocol_over({0, 1})
+    assert not protocol.pipes_closed.is_set()
+    protocol.pipe_connection_lost(1, None)
+    assert not protocol.pipes_closed.is_set()
+    protocol.pipe_connection_lost(0, None)
+    assert protocol.pipes_closed.is_set()
+
+
+async def test_pipes_closed_is_set_at_once_for_a_transport_with_no_pipe():
+    assert _protocol_over(set()).pipes_closed.is_set()
+
+
+async def test_a_pipe_lost_on_an_error_counts_as_lost():
+    protocol = _protocol_over({1})
+    protocol.pipe_connection_lost(1, OSError("gone"))
+    assert protocol.pipes_closed.is_set()
+
+
+async def test_pipes_closed_is_set_for_a_real_command_that_exits_with_no_holder():
+    """Pipes that reached their end before anyone waits leave the event set: no wait hangs."""
+    group = await process_stop.spawn_local_group(
+        ("sh", "-c", "exit 0"),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    try:
+        await group.leader_exited.wait()
+        assert group.process.stdout is not None
+        assert await group.process.stdout.read() == b""
+        group.transport.close()
+        # A bound that only turns a hang into a failure, never a pass.
+        await asyncio.wait_for(group.pipes_closed.wait(), 10)
+    finally:
+        group.transport.close()

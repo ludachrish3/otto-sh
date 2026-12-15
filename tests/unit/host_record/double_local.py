@@ -90,6 +90,8 @@ class _Pipe:
         self.closing = False
         self.peer_closed = False
         """The process ended, so its end of this pipe is closed."""
+        self.lost = False
+        """The protocol was told the pipe is closed, as asyncio tells it once."""
 
     def write(self, data: bytes) -> None:
         """Typed into the shell; after the process ended, dropped as asyncio drops it.
@@ -118,6 +120,18 @@ class _Pipe:
         self.closing = True
         if self.fd == 0:
             self.process.input_closed()
+        self.lost_next_turn()
+
+    def lost_next_turn(self) -> None:
+        """Closed by otto: asyncio closes the fd, then tells the protocol on a later turn."""
+        asyncio.get_running_loop().call_soon(self.report_lost)
+
+    def report_lost(self) -> None:
+        """Tell the protocol this pipe is closed, once."""
+        if self.lost:
+            return
+        self.lost = True
+        self.process.protocol.pipe_connection_lost(self.fd, None)
 
     def pause_reading(self) -> None:
         """Modelled: the output arrives as the shell prints it, all of it."""
@@ -175,6 +189,10 @@ class _Process:
                 # A real transport's close kills a leader still running.
                 self.double.recorder.step("process-close", channel=self.group)
                 self.shell.end()
+            # It also closes every pipe, each reported lost on a later turn.
+            for pipe in self.pipes.values():
+                pipe.closing = True
+                pipe.lost_next_turn()
 
     def __getattr__(self, name: str) -> Any:
         raise self.ledger.fault("local process", f"{name} is not modelled")
@@ -215,10 +233,10 @@ class _Process:
     def _exited(self) -> None:
         stdin = self.pipes[0]
         if not stdin.closing:
-            # The peer closed the pipe: closing at once, its loss reported a turn later.
+            # The peer closed the pipe: closing at once, its loss reported on a later turn.
             stdin.closing = stdin.peer_closed = True
-            self.protocol.pipe_connection_lost(0, None)
-        self.protocol.pipe_connection_lost(1, None)
+            stdin.report_lost()
+        self.pipes[1].report_lost()
         self.protocol.process_exited()
 
 
