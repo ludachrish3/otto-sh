@@ -116,9 +116,11 @@ def test_a_record_id_naming_two_different_contents_is_a_fault(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_channel_on_a_closed_ssh_connection_is_a_fault_and_closing_ends_its_shells():
     from ._generate import name_world_secrets
+    from ._shell import load_scripts
     from .double_ssh import SshDouble
     from .scenarios_ssh import LOGIN, PASSWORDS
 
+    load_scripts()  # This direct connection runs outside installed(), which registers the steps.
     world = build_world("base")
     ledger = Ledger()
     recorder = Recorder(ledger)
