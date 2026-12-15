@@ -518,9 +518,9 @@ def _written_by_this_install(data: object) -> "TypeGuard[dict[str, Any]]":
 
 def _code_marker(cache_path: Path) -> str:
     """Return the ``code`` marker beside *cache_path*, as :mod:`otto.home_root` takes it."""
-    from .cache_maintenance import marker_path
+    from ..home_root import marker_path
 
-    return str(marker_path(cache_path.parent, "code"))
+    return marker_path(str(cache_path.parent), "code")
 
 
 def _is_current(data: object, cache_path: Path) -> bool:

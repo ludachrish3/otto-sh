@@ -225,6 +225,8 @@ def test_the_digest_is_the_content_of_the_files(fake_code):
 def test_the_shim_and_the_full_path_share_one_code_check():
     """One function, not a mirror: the shim's name is the leaf's own function object."""
     assert sc.code_is_current is home_root.code_is_current
+    assert sc.marker_path is home_root.marker_path
+    assert sc.MARKER_FILENAMES is cache_maintenance.MARKER_FILENAMES
     assert not hasattr(cc, "code_is_current")
     assert not hasattr(cc, "code_to_store")
 

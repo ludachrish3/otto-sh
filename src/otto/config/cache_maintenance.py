@@ -61,6 +61,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import home_root
+
+MARKER_FILENAMES = home_root.MARKER_FILENAMES
+
 _KEY_RE = re.compile(r"[0-9a-f]{8}-.+")
 """Matches a live `workspace_key` directory name: 8 hex chars, dash, slug.
 
@@ -131,31 +135,10 @@ DECLARED_LISTS_MAX_AGE_SECONDS = 86_400
 Pinned equal to :data:`otto.config.declared_cache.MAX_AGE_SECONDS` by
 `test_declared_dirname_matches_the_home_constant`."""
 
-MARKER_FILENAMES = {
-    "names": "completion_cache.names.ok",
-    "tests": "completion_cache.tests.ok",
-    "code": "completion_cache.code.ok",
-}
-"""The three markers beside the cache, each an mtime and nothing else.
-
-``names``: a fresh one lets the shim skip its stat pass of the ``names`` key
-set. ``tests``: when the test tables were last checked; a test-name TAB starts
-the collect child once it is older than the shim's check window
-(``otto._shim_complete.CHECK_WINDOW_SECONDS``). ``code``: when the code the
-entries were built from was last found current; once it is older than
-:data:`otto.home_root.CODE_CHECK_SECONDS` a reader digests that code again
-(:func:`otto.home_root.code_is_current`). Pinned equal to
-`otto._shim_complete.MARKER_FILENAMES` by tests/unit/shim."""
-
 
 def marker_path(cache_dir: Path, which: str) -> Path:
-    """Return the *which* marker (``names``, ``tests`` or ``code``) in the cache's *cache_dir*.
-
-    otto.config's one join of a marker's path. The shim has its own
-    (``otto._shim_complete.marker_path``), since ``otto.config`` may not import
-    the shim; tests/unit/shim pins the two equal for every marker.
-    """
-    return cache_dir / MARKER_FILENAMES[which]
+    """Return the shared completion marker as a path for maintenance."""
+    return Path(home_root.marker_path(str(cache_dir), which))
 
 
 SHIM_WINDOW_SECONDS = 60

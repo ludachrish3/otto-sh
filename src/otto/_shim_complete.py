@@ -50,15 +50,18 @@ import sys
 import time
 from typing import Any
 
+from . import home_root
 from .home_root import (
     HOME_ENV_VAR,
     code_is_current,
     home_dir,
     install_dirname,
     install_identity,
+    marker_path,
     touch,
 )
 
+MARKER_FILENAMES = home_root.MARKER_FILENAMES
 CACHE_FILENAME = "completion_cache.json"
 SCHEMA = 39
 """Must equal ``otto.config.completion_cache.SCHEMA_VERSION`` (pinned by tests/unit/shim)."""
@@ -68,21 +71,6 @@ CHECK_WINDOW_SECONDS = 10 * 60
 """How long after the test tables were last checked a TAB starts the next check (Chris,
 2026-09-28). The ``tests`` marker records the check: the collect child's start, and every
 write of a table (each writer classified the whole table first)."""
-MARKER_FILENAMES = {
-    "names": "completion_cache.names.ok",
-    "tests": "completion_cache.tests.ok",
-    "code": "completion_cache.code.ok",
-}
-
-
-def marker_path(cache_dir: str, which: str) -> str:
-    """Return the path of the *which* marker (``names``, ``tests`` or ``code``) in *cache_dir*.
-
-    The shim's one spelling of where a marker lives; ``scripts/import_budget.py`` backdates
-    and checks the same file through it. ``otto.config``, which may not import the shim,
-    joins through ``otto.config.cache_maintenance.marker_path``, pinned equal by tests/unit/shim.
-    """
-    return os.path.join(cache_dir, MARKER_FILENAMES[which])
 
 
 TABLES_KEY = "__collected_tests__"

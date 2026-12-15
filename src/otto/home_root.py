@@ -158,6 +158,18 @@ Between checks a reader reads no file of the code at all, so a TAB pays one
 lists. A change made in place is seen at most this long after the last check."""
 
 
+MARKER_FILENAMES = {
+    "names": "completion_cache.names.ok",
+    "tests": "completion_cache.tests.ok",
+    "code": "completion_cache.code.ok",
+}
+
+
+def marker_path(cache_dir: str, which: str) -> str:
+    """Locate a completion marker for the shim, cache readers and maintenance."""
+    return os.path.join(cache_dir, MARKER_FILENAMES[which])
+
+
 def touch(path: str) -> bool:
     """Set *path*'s mtime to now, creating it empty if need be; ``False`` when it cannot be written.
 
@@ -299,11 +311,10 @@ def code_is_current(stored: object, marker: str, now: float) -> bool:
     return True
 
 
-class CodeToStore(NamedTuple):
-    """A completion entry's code record and whether the writer read its files."""
-
-    record: dict[str, object]
-    read: bool
+# Class syntax evaluates annotations through annotationlib on Python 3.15,
+# importing ast on every TAB even though only writers build this result.
+CodeToStore = NamedTuple("CodeToStore", [("record", dict[str, object]), ("read", bool)])  # noqa: UP014
+"""A completion entry's code record and whether the writer read its files."""
 
 
 def code_to_store(kept: object) -> CodeToStore:
