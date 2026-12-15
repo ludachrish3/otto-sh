@@ -34,6 +34,7 @@ import math
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from typing import Any, TypeVar
+from unittest.mock import patch
 
 import pytest_asyncio
 
@@ -76,11 +77,8 @@ def stepped_loop_clock(loop: "asyncio.AbstractEventLoop | None" = None) -> Itera
     """
     loop = loop if loop is not None else asyncio.get_running_loop()
     clock = SteppedClock(loop)
-    loop.time = clock.time  # type: ignore[method-assign]  # the instance shadows the method
-    try:
+    with patch.object(loop, "time", clock.time):
         yield clock
-    finally:
-        del loop.time
 
 
 async def expired_once(ready: Awaitable[Any], call: Awaitable[_T]) -> _T:
@@ -164,8 +162,7 @@ class VirtualTime:
         self.jumped = jumped
         self.held = time.monotonic()
         self.offset = 0.0
-        self._real_selector: Any = None
-        self._own_time: Any = None
+        self._overrides = contextlib.ExitStack()
         self._stashed: list[Any] = []
         """The loop's timers from before the span, set aside so no jump reaches them."""
 
@@ -197,29 +194,21 @@ class VirtualTime:
         # Timers set before the span are on the real clock: a jump must not fire them.
         self._stashed = list(loop._scheduled)  # type: ignore[attr-defined]
         loop._scheduled.clear()  # type: ignore[attr-defined]
-        self._own_time = vars(loop).get("time")
-        self._real_selector = loop._selector  # type: ignore[attr-defined]
-        loop._selector = _VirtualSelector(self, self._real_selector)  # type: ignore[attr-defined]
-        loop.time = self.now  # type: ignore[method-assign]
+        selector = _VirtualSelector(self, loop._selector)  # type: ignore[attr-defined]
+        self._overrides.enter_context(patch.object(loop, "_selector", selector))
+        self._overrides.enter_context(patch.object(loop, "time", self.now))
 
     def restore(self) -> None:
         """Put the loop's own two back: a loop the span left is the loop it was.
 
         Nothing to do for a clock that was never installed.
         """
-        if self._real_selector is None:
-            return
         loop = self.loop
-        loop._selector = self._real_selector  # type: ignore[attr-defined]
-        self._real_selector = None
+        self._overrides.close()
         for handle in self._stashed:
             if not handle.cancelled():
                 heapq.heappush(loop._scheduled, handle)  # type: ignore[attr-defined]
         self._stashed = []
-        if self._own_time is None:
-            vars(loop).pop("time", None)
-        else:
-            loop.time = self._own_time  # type: ignore[method-assign]
 
 
 class _VirtualSelector:
@@ -267,11 +256,10 @@ def virtual_loop_clock(loop: "asyncio.AbstractEventLoop | None" = None) -> Itera
 
     virtual = VirtualTime(loop)
     virtual.install()
-    loop.run_in_executor = refuse  # type: ignore[method-assign]
     try:
-        yield virtual
+        with patch.object(loop, "run_in_executor", refuse):
+            yield virtual
     finally:
-        del loop.run_in_executor
         virtual.restore()
 
 
