@@ -248,11 +248,16 @@ def bounded_pattern(pattern: "re.Pattern[str]") -> "re.Pattern[str]":
     unmatched text, so a long line costs work in proportion to its length,
     not its length times its number of chunks. The result is identical
     because of what a recorded pattern must be: made wholly of otto's own
-    parts (a session's end marker, a newline), every match at most
-    :data:`MAX_SEPARATOR_LEN` characters long, with no anchor or lookaround
-    reaching further back. Such a match lies wholly inside the resumed
-    window, and no search before it could have matched. A pattern that
-    includes a caller's part is never passed here.
+    parts (a session's end marker, a newline, a run of whole lines), with no
+    anchor or lookaround reaching back past :data:`MAX_SEPARATOR_LEN`
+    characters, and every match found once its first
+    :data:`MAX_SEPARATOR_LEN` characters have arrived. Such a match begins
+    inside the resumed window, and no search before it could have matched.
+    A match may run on past that length over what has already arrived, as a
+    run of lines does, when each tail of it longer than
+    :data:`MAX_SEPARATOR_LEN` holds a match with the same end: the telnet
+    read takes a long match in parts. A pattern that includes a caller's
+    part is never passed here.
 
     The one way a reader learns that a pattern may be searched so: the code
     that BUILDS the pattern states it, here, and nothing inspects a
