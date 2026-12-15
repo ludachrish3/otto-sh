@@ -270,6 +270,59 @@ async def test_a_background_process_that_keeps_the_exec_s_output_cannot_write_af
             os.kill(int(pid.read_text()), 9)
 
 
+def _pipes_held_here() -> set[str]:
+    """The pipes this process holds open, read from ``/proc/self/fd`` without yielding."""
+    held = set()
+    for fd in Path("/proc/self/fd").iterdir():
+        with contextlib.suppress(OSError):
+            link = str(fd.readlink())
+            if link.startswith("pipe:"):
+                held.add(link)
+    return held
+
+
+_PROC_FDS = pytest.mark.skipif(
+    not Path("/proc/self/fd").is_dir(), reason="reads open fds from /proc/self/fd"
+)
+
+
+@_PROC_FDS
+@pytest.mark.asyncio
+async def test_an_exec_has_released_its_shell_s_output_pipe_when_it_returns(tmp_path):
+    """The pipe is closed in this process before exec returns, not on a later loop turn.
+
+    A background process that keeps the shell's output holds the pipe's write
+    end, so the pipe never reaches its end: only otto's close releases the
+    read end. Everything after the exec runs without yielding to the loop.
+    """
+    pid = tmp_path / "pid"
+    host = LocalHost()
+    try:
+        await host.exec(f"sleep 30 </dev/null & echo $! > {pid}")
+        child_output = str(Path(f"/proc/{int(pid.read_text())}/fd/1").readlink())
+        assert child_output.startswith("pipe:")
+        assert child_output not in _pipes_held_here()
+    finally:
+        await host.close()
+        with contextlib.suppress(ProcessLookupError, ValueError, FileNotFoundError):
+            os.kill(int(pid.read_text()), 9)
+
+
+@pytest.mark.asyncio
+async def test_a_local_session_close_never_waits_past_its_bound_on_pipes_still_open(monkeypatch):
+    """A close whose pipes never report lost still returns, after the bound, without raising."""
+    from otto.host import session as session_module
+    from otto.host.session import LocalSession
+
+    monkeypatch.setattr(session_module, "_LOCAL_EOF_EXIT_WAIT", 0.05)
+    session = LocalSession()
+    await session.open_transport()
+    session._pipes_closed = asyncio.Event()  # never set
+    # A bound that only turns a hang into a failure, never a pass.
+    await asyncio.wait_for(session.close(), 10)
+    assert not session.alive
+
+
 def _signals_with_numbers() -> list[int]:
     numbers = [int(signal.SIGTERM)]
     if hasattr(signal, "SIGRTMIN"):

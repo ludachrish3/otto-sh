@@ -5200,6 +5200,8 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         # relay prints it first. ``None`` on a pipe, and until it is read.
         self._shell_pid: int | None = None
         self._leader_exited = asyncio.Event()
+        # Set once this process has closed every pipe to the shell.
+        self._pipes_closed = asyncio.Event()
         # Set once end_input() has ended the shell's input.
         self._input_ended = False
         # One per stream: open_transport replaces it with each new process.
@@ -5231,6 +5233,7 @@ class LocalSession(_PatternReaderTransport, ShellSession):
             stderr=asyncio.subprocess.STDOUT,
         )
         self._leader_exited = group.leader_exited
+        self._pipes_closed = group.pipes_closed
         self._input_ended = False
         self._transport = group.transport
         self._process = group.process
@@ -5375,8 +5378,10 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         end of its input (:meth:`end_input`) gets no signal, so what an
         earlier command left running in its group is left as it is. The pipes
         and the transport are released whatever the stop does, so their
-        ``__del__`` never calls into a closed loop. A second close finds no
-        process and does nothing.
+        ``__del__`` never calls into a closed loop, and the close returns
+        only once this process has closed the pipes (asyncio closes them a
+        turn after the transport's close), within ``_LOCAL_EOF_EXIT_WAIT``.
+        A second close finds no process and does nothing.
 
         A shell that reads a terminal is the relay's child, in a session of
         its own: the ``TERM`` reaches the relay, which sends ``TERM`` to the
@@ -5406,6 +5411,25 @@ class LocalSession(_PatternReaderTransport, ShellSession):
                     self._transport = None
                 self._process = None
             self._alive = False
+            if proc is not None:
+                await self._wait_pipes_closed()
+
+    async def _wait_pipes_closed(self) -> None:
+        """Return once this process has closed the shell's pipes; reaching the bound never raises.
+
+        Closing the transport closes the pipes' fds only on a later turn of
+        the loop: until then a background process that kept the shell's
+        output could still write to it. A wait that reaches the bound
+        (``_LOCAL_EOF_EXIT_WAIT``) is logged at debug level; the loop still
+        closes the pipes on its own.
+        """
+        try:
+            await result_within(self._pipes_closed.wait(), _LOCAL_EOF_EXIT_WAIT)
+        except asyncio.TimeoutError:
+            logger.debug(
+                f"{self._log_tag}: close: the shell's pipes were not reported closed within "
+                f"{_LOCAL_EOF_EXIT_WAIT}s (non-fatal)"
+            )
 
     @override
     def _abandon(self) -> None:
