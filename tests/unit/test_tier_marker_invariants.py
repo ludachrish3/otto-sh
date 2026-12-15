@@ -33,10 +33,10 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
-import yaml
 from _pytest.mark.expression import Expression
 
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
+from tests._fixtures import workflow_yaml
 from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -1175,13 +1175,13 @@ def _makefile_targets_selecting(marker: str) -> "list[str]":
     return selecting
 
 
-def _workflows() -> "dict[str, dict]":
+def _workflows(stash: pytest.Stash) -> "dict[str, dict]":
     """Every workflow under `.github/workflows/`, by filename."""
     root = CHECKOUT_ROOT / ".github" / "workflows"
-    return {path.name: yaml.safe_load(path.read_text()) for path in sorted(root.glob("*.yml"))}
+    return {path.name: workflow_yaml.load(path, stash) for path in sorted(root.glob("*.yml"))}
 
 
-def _workflow_jobs_invoking(target: str) -> "list[tuple[str, str]]":
+def _workflow_jobs_invoking(target: str, stash: pytest.Stash) -> "list[tuple[str, str]]":
     """`(workflow filename, job name)` for each job whose `run` step calls `make <target>`.
 
     Searched across every workflow rather than inside one this function names,
@@ -1202,13 +1202,15 @@ def _workflow_jobs_invoking(target: str) -> "list[tuple[str, str]]":
     pattern = rf"\bmake\b[^\n&|;]*\b{re.escape(target)}\b(?![-\w])"
     return [
         (filename, job_name)
-        for filename, workflow in _workflows().items()
+        for filename, workflow in _workflows(stash).items()
         for job_name, job in workflow.get("jobs", {}).items()
         if any(re.search(pattern, step["run"]) for step in job.get("steps", []) if "run" in step)
     ]
 
 
-def _jobs_outside_failure_reporting(running: "list[tuple[str, str]]") -> "list[str]":
+def _jobs_outside_failure_reporting(
+    running: "list[tuple[str, str]]", stash: pytest.Stash
+) -> "list[str]":
     """`workflow:job` for each invoking job whose own workflow would not report its failure.
 
     Both workflows that run an opt-in tier today carry a `report-failure` job
@@ -1217,7 +1219,7 @@ def _jobs_outside_failure_reporting(running: "list[tuple[str, str]]") -> "list[s
     falls outside it, and a guard that checked only the second would pass
     vacuously on a workflow that has no reporter at all, so both are named.
     """
-    workflows = _workflows()
+    workflows = _workflows(stash)
     offenders: "list[str]" = []
     for filename, job_name in running:
         reporter = workflows[filename]["jobs"].get("report-failure")
@@ -1232,14 +1234,14 @@ def _jobs_outside_failure_reporting(running: "list[tuple[str, str]]") -> "list[s
     return offenders
 
 
-def _advisory_jobs(running: "list[tuple[str, str]]") -> "list[str]":
+def _advisory_jobs(running: "list[tuple[str, str]]", stash: pytest.Stash) -> "list[str]":
     """`workflow:job` for each invoking job that reports success whatever it finds.
 
     A job can be present, wired into `needs`, and still not matter:
     `continue-on-error: true` is the cheapest possible way to neutralise a tier
     while every other assertion about it stays green.
     """
-    workflows = _workflows()
+    workflows = _workflows(stash)
     return [
         f"{filename}:{job_name}"
         for filename, job_name in running
@@ -1247,7 +1249,7 @@ def _advisory_jobs(running: "list[tuple[str, str]]") -> "list[str]":
     ]
 
 
-def test_ci_runs_the_busybox_lane():
+def test_ci_runs_the_busybox_lane(pytestconfig: pytest.Config):
     """G8c: a lane nothing invokes is the same evaporated coverage as no lane.
 
     G8b pins that an opt-in Makefile lane EXISTS; it cannot see whether
@@ -1268,19 +1270,20 @@ def test_ci_runs_the_busybox_lane():
     lanes = _makefile_targets_selecting("busybox")
     assert lanes, "no Makefile target positively selects `-m busybox` (G8b covers this)"
 
-    running = sorted({pair for lane in lanes for pair in _workflow_jobs_invoking(lane)})
+    stash = pytestconfig.stash
+    running = sorted({pair for lane in lanes for pair in _workflow_jobs_invoking(lane, stash)})
     assert running, (
         f"no CI job invokes any of {lanes} — every default lane excludes "
         f"`-m busybox` (G8), so the whole tier runs nowhere in CI"
     )
 
-    unreported = _jobs_outside_failure_reporting(running)
+    unreported = _jobs_outside_failure_reporting(running, stash)
     assert not unreported, (
         f"{unreported} run the BusyBox lane but their failure opens no tracking "
         f"issue, so a broken main waits for someone to watch the Actions tab"
     )
 
-    advisory = _advisory_jobs(running)
+    advisory = _advisory_jobs(running, stash)
     assert not advisory, (
         f"{advisory} run the BusyBox lane with `continue-on-error: true`, so the "
         f"tier can fail without failing anything — decorative, not blocking"
@@ -1477,7 +1480,7 @@ def test_the_conformance_tier_still_has_a_lane():
     )
 
 
-def test_ci_runs_the_conformance_lane():
+def test_ci_runs_the_conformance_lane(pytestconfig: pytest.Config):
     """G11c: a lane nothing invokes is the same evaporated coverage as no lane.
 
     G8c's rule for this tier, and the same asymmetry with its sibling: G11b
@@ -1509,21 +1512,22 @@ def test_ci_runs_the_conformance_lane():
     lanes = _makefile_targets_selecting("conformance")
     assert lanes, "no Makefile target positively selects `-m conformance` (G11b covers this)"
 
-    running = sorted({pair for lane in lanes for pair in _workflow_jobs_invoking(lane)})
+    stash = pytestconfig.stash
+    running = sorted({pair for lane in lanes for pair in _workflow_jobs_invoking(lane, stash)})
     assert running, (
         f"no workflow job invokes any of {lanes} — every default lane excludes "
         f"`-m conformance` (G11), so the host-contract conformance tier is "
         f"excluded everywhere and runs nowhere in CI"
     )
 
-    unreported = _jobs_outside_failure_reporting(running)
+    unreported = _jobs_outside_failure_reporting(running, stash)
     assert not unreported, (
         f"{unreported} run the conformance lane but their failure opens no "
         f"tracking issue — and this lane runs at night, where the issue is the "
         f"only thing anyone sees"
     )
 
-    advisory = _advisory_jobs(running)
+    advisory = _advisory_jobs(running, stash)
     assert not advisory, (
         f"{advisory} run the conformance lane with `continue-on-error: true`, so "
         f"a contract violation fails nothing — decorative, not blocking"
@@ -2048,7 +2052,7 @@ def test_only_a_conformance_lane_may_set_the_bed_venue_knob():
     )
 
 
-def test_no_ci_workflow_invokes_the_bed_venues_lane():
+def test_no_ci_workflow_invokes_the_bed_venues_lane(pytestconfig: pytest.Config):
     """G11k: the bed lane is the one lane CI must NOT run, and G11c is why.
 
     G11c asserts that some workflow job runs "the conformance lane", derived
@@ -2067,7 +2071,10 @@ def test_no_ci_workflow_invokes_the_bed_venues_lane():
     lanes = sorted(_makefile_targets_setting("OTTO_CONFORMANCE_BED"))
     assert lanes, "no Makefile lane sets OTTO_CONFORMANCE_BED (G11i covers this)"
 
-    running = sorted({(lane, *pair) for lane in lanes for pair in _workflow_jobs_invoking(lane)})
+    stash = pytestconfig.stash
+    running = sorted(
+        {(lane, *pair) for lane in lanes for pair in _workflow_jobs_invoking(lane, stash)}
+    )
     assert not running, (
         f"a workflow job runs the conformance suite's BED lane: {running}. CI has no "
         f"lab — no test1, no BusyBox guests, no Zephyr consoles — so every cell would "

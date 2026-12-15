@@ -101,6 +101,7 @@ from scripts.render_support_matrix import main as render_main
 from tests._ambient_env import ambient_opt_ins
 from tests._fixtures.app_shells import RunAnsweredShell
 from tests._fixtures.docs_conf import assert_conf_renders
+from tests._fixtures.measurement_scope import measurement_scope
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
 from tests._fixtures.support_matrix import (
@@ -414,6 +415,34 @@ COMPLETE_MEASURED_BROKEN = {
     ],
     "not_observable": [],
 }
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _renderer_reads_the_tree_once():
+    """Give the page renderer this module's one build of the cells and profiles it reads.
+
+    ``render_support_matrix._suite_cells`` (every hermetic and bed cell) and
+    ``discover_profiles`` (the bed labs' userlands) each build hosts through
+    otto's factory, and the renderer asks again for every page, about a
+    hundred times in this module. Both answer from the bed lab data, the
+    recordings and otto's own host classes, which no test here changes: the
+    tests that patch the renderer patch its words (``VOICE``, the gap and form
+    tables, a declared limitation), never its cells. So the renderer is
+    handed one build, as copies no page can alter for the next. A test that
+    calls either function itself still gets a fresh build.
+    """
+    import scripts.render_support_matrix as rsm
+
+    cells = tuple(_suite_cells())
+    profiles = tuple(discover_profiles())
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(rsm, "_suite_cells", lambda: list(cells))
+        patch.setattr(
+            rsm,
+            "discover_profiles",
+            lambda: [dataclasses.replace(p, elements=list(p.elements)) for p in profiles],
+        )
+        yield
 
 
 @pytest.fixture(scope="module")
@@ -1795,7 +1824,28 @@ def test_a_real_run_leaves_one_record_per_cell_it_exercised(tmp_path):
     assert len({r["cell_label"] for r in observations}) == len(observations)
 
 
-def test_a_failing_cell_cannot_leave_a_passing_record(tmp_path):
+@pytest.fixture(scope=measurement_scope)
+def _four_endings_session(tmp_path_factory) -> "tuple[tuple[str, ...], tuple[dict, ...]]":
+    """The ONE real session :data:`_INJECT_FOUR_ENDINGS` is injected into.
+
+    Its four cells end four different ways in a single run, and each of the
+    four tests below reads its own cell's record from that run: they ask four
+    questions of one session. A repeat always runs its own session.
+    """
+    selected, records = _run_conformance(
+        tmp_path_factory.mktemp("four-endings"), _EXEC_CONTRACT, plugin=_INJECT_FOUR_ENDINGS
+    )
+    return tuple(selected), tuple(records)
+
+
+@pytest.fixture
+def four_endings(_four_endings_session) -> "tuple[list[str], list[dict]]":
+    """The shared four-endings session, as a copy no test can alter for the next."""
+    selected, records = _four_endings_session
+    return list(selected), copy.deepcopy(list(records))
+
+
+def test_a_failing_cell_cannot_leave_a_passing_record(four_endings):
     """★ THE MUTATION THAT MATTERS. A record written from inside a contract,
     before its assertions run, would say ``passed`` here -- a green record
     vouching for a red test, which is the fabrication the matrix exists to
@@ -1806,7 +1856,7 @@ def test_a_failing_cell_cannot_leave_a_passing_record(tmp_path):
     assertion that merely counted failures would also pass if the emitter had
     turned every cell red.
     """
-    selected, records = _run_conformance(tmp_path, _EXEC_CONTRACT, plugin=_INJECT_FOUR_ENDINGS)
+    selected, records = four_endings
     by_cell = {r["cell_label"]: r for r in records if r["kind"] == "observation"}
     assert len(by_cell) == len(selected)
     failed = [label for label, r in by_cell.items() if r["outcome"] == FAILED]
@@ -1823,14 +1873,14 @@ def test_a_failing_cell_cannot_leave_a_passing_record(tmp_path):
     assert set(untouched.values()) == {PASSED}, f"unrelated cells moved too: {untouched}"
 
 
-def test_a_skipped_cell_cannot_leave_a_passing_record(tmp_path):
+def test_a_skipped_cell_cannot_leave_a_passing_record(four_endings):
     """A skip inside a drawn cell reports success for a contract nobody ran.
 
-    Same session as the failure injection above -- one subprocess, two
-    injected conditions -- so this costs a dictionary lookup rather than
-    another real run.
+    Same session as the failure injection above (:func:`four_endings`) -- one
+    subprocess, four injected conditions -- so this costs a dictionary lookup
+    rather than another real run.
     """
-    _, records = _run_conformance(tmp_path, _EXEC_CONTRACT, plugin=_INJECT_FOUR_ENDINGS)
+    _, records = four_endings
     by_cell = {r["cell_label"]: r for r in records if r["kind"] == "observation"}
     in_body = next(label for label in by_cell if "busybox-1.21.1" in label)
     assert by_cell[in_body]["outcome"] == SKIPPED, (
@@ -1844,7 +1894,7 @@ def test_a_skipped_cell_cannot_leave_a_passing_record(tmp_path):
     assert set(untouched.values()) == {PASSED}, f"unrelated cells moved too: {untouched}"
 
 
-def test_a_cell_that_passed_its_body_and_failed_teardown_is_not_a_pass(tmp_path):
+def test_a_cell_that_passed_its_body_and_failed_teardown_is_not_a_pass(four_endings):
     """WHY THE RECORD IS WRITTEN AT TEARDOWN AND NOT AT CALL.
 
     This cell's contract ran and its assertions held; its teardown then
@@ -1852,7 +1902,7 @@ def test_a_cell_that_passed_its_body_and_failed_teardown_is_not_a_pass(tmp_path)
     CALL phase sees ``passed`` and has no way to learn otherwise -- MEASURED,
     that mutation turns this test red and nothing else in this file notices.
     """
-    _, records = _run_conformance(tmp_path, _EXEC_CONTRACT, plugin=_INJECT_FOUR_ENDINGS)
+    _, records = four_endings
     by_cell = {r["cell_label"]: r for r in records if r["kind"] == "observation"}
     errored = [label for label, r in by_cell.items() if r["outcome"] == ERROR]
     assert len(errored) == 1, f"the injected teardown failure hit {errored}, not one cell"
@@ -1860,7 +1910,7 @@ def test_a_cell_that_passed_its_body_and_failed_teardown_is_not_a_pass(tmp_path)
     assert by_cell[errored[0]]["evidential"] is False
 
 
-def test_a_cell_skipped_before_its_body_still_leaves_a_record(tmp_path):
+def test_a_cell_skipped_before_its_body_still_leaves_a_record(four_endings):
     """Silence would be indistinguishable from "never drawn".
 
     A cell skipped at setup was DRAWN and then not measured, which is a
@@ -1868,7 +1918,7 @@ def test_a_cell_skipped_before_its_body_still_leaves_a_record(tmp_path):
     what the collate step must be told, or an undrawn cell and a suppressed
     one fold identically.
     """
-    selected, records = _run_conformance(tmp_path, _EXEC_CONTRACT, plugin=_INJECT_FOUR_ENDINGS)
+    selected, records = four_endings
     by_cell = {r["cell_label"]: r for r in records if r["kind"] == "observation"}
     assert {r["nodeid"] for r in by_cell.values()} == set(selected), (
         "a cell that never reached its body left no record at all; "
@@ -5654,7 +5704,7 @@ def test_a_skipped_observation_is_not_evidence(committed):
     assert any("statement about the RUN" in bucket.reason for bucket in result.discarded)
 
 
-def test_a_collated_artifact_passes_every_offline_guard(validator, committed):
+def test_a_collated_artifact_passes_every_offline_guard(validator, committed, bed_nodeids):
     """The end-to-end claim: what collation writes survives the guards, together.
 
     Not a restatement of the per-field tests above. Those inject one defect at a
@@ -5667,7 +5717,7 @@ def test_a_collated_artifact_passes_every_offline_guard(validator, committed):
     assert _messages(validator, matrix) == []
     assert element_accounting_errors(matrix) == []
     assert cell_outcome_errors(matrix) == []
-    assert positive_control_errors(matrix, collect_conformance_nodeids(bed=True)) == []
+    assert positive_control_errors(matrix, bed_nodeids) == []
 
 
 # --------------------------------------------------------------------------

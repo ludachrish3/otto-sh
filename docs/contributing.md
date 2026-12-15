@@ -3228,6 +3228,13 @@ it).
 Keep class and registry edits outside that block. A temporary edit undone
 inside it could escape the closing check.
 
+A test in `test_run_sessions.py` can run several pytest sessions. It uses
+`frozen_worker_heap` so those sessions share one freeze of the outer heap.
+Python can still collect objects the test creates. The fixture thaws the
+older objects and collects them at teardown so leak reports name the test
+that ran the sessions. Keep tests that need an older object's finalizer
+to run between sessions outside this module.
+
 Coverage runs measure branches throughout. The dashboard and intermediate
 Python legs keep their data and leave reporting to the final append leg.
 In CI the three primary sessions upload their data and `coverage-hostless`
@@ -3265,6 +3272,34 @@ lists together when they share an input. For example, the lazy package
 checks scan for facades once during collection, and the host record resolves
 user roles once per batch of recipes. Each new batch reads its own scenario.
 Keep `--dist loadgroup` so tests sharing an `xdist_group` stay on one worker.
+The guards that read a real collection of the whole tree take it from the
+`collect_marker_sets` fixture in `tests/unit/test_lane_invariants.py`. It
+keeps one collector on the pytest config, however many modules bind it.
+Reusing a temporary directory in a new session starts a fresh collector. Its
+consumers share the `lane_leg_membership` group. So do the gate-scope tests
+that classify every tracked test module, because they share one
+classification of the tree.
+
+Collection only grows the heap, to about two million objects for the unit
+tree, and each full garbage collection walks all of it. Left alone, the
+collector ran 13 of them while collecting, 2.6 s of a 21 s collection in
+every worker. The root conftest's `pytest_collection` wrapper postpones them
+and runs one as collection ends, before the first test
+(`full_collections_postponed` in `tests/_fixtures/_gc_freeze.py`). The young
+generations still run, so memory is unchanged. Incremental collectors that
+ignore the third threshold keep their automatic schedule. Once the tests run, full
+collections are rare on a heap that size: 3 in 2,468 tests, measured with
+two million objects of ballast.
+
+About fifty guard modules parse every tracked test source, and a guard that
+walks a tree again for each thing it looks for pays for the tree several
+times. Walk it once and collect what you need, and parse only the files a
+check reads. Do not try to keep the parsed trees: loading a pickled tree
+takes as long as parsing the source (measured on 400 modules: 1.82 s each
+way), and a tree per source in memory is over a gigabyte. `scripts/gate_scope.py`
+keeps what it derives from a tree (a module's marks) per parsed text, for
+the same reason. It keeps each text's mark names for every module in the
+tree, so a second walk over the tree parses nothing again.
 
 For a local debugging loop, `uv run pytest -n0 --no-cov --lf tests/unit`
 selects the last failures (all selected tests if there are no recorded
@@ -3357,12 +3392,48 @@ no single test shows them (#1988 found each of these in the unit tree):
   path of a hop nobody is asked a password for, with that path's own settle.
   Patching the wait's constant instead leaves the test on a timing no shipped
   run has. A wait that is the test's subject keeps its shipped value.
+- **A per-test restore does work in proportion to what the test changed.**
+  `_isolate_registries` snapshots every engine table before each test and,
+  after it, renews every backend registration so a preparation from an
+  earlier test is stale. For other tables it compares the stored records
+  with the snapshot (`_holds` in `otto.registry`). Every register, unregister,
+  restore and first-`get` resolution stores a new record. A table that still
+  holds the same records in order keeps them and bumps its revision so a
+  cache derived from it still rebuilds after every test.
 
 To find the first kind, time a file of no-op tests under the tree's conftests
 with `-n0 --no-cov` and profile it (`python -m cProfile -m pytest ...`): the
 fixed cost is the whole of what such a run measures. The other two show as
 many tests of one file sharing one round duration (0.5 s, 5 s) in
 `scripts/junit_durations.py --by-file`.
+
+An expensive answer that several tests read is computed once and handed to
+each as a copy. Share only what no test in the module changes: a test that
+patches the shared answer's inputs computes its own. Use
+`tests._fixtures.measurement_scope` for fixtures that share executions.
+In an ordinary run the import budget, warm completion and conformance
+tests share results within a module. With `--count` above one, each test
+gets a fresh execution so a later failure remains visible.
+
+- The four tests in `tests/unit/test_support_matrix.py` that inject four
+  endings into one inner conformance session share that session.
+- The same module hands the page renderer one build of the conformance
+  cells and profiles, which every page otherwise rebuilt.
+- A test that reads a GitHub workflow or a local action's YAML reads it with
+  `tests._fixtures.workflow_yaml.load(path, pytestconfig.stash)`. It reads the file
+  every time, parses a text once per session (`per_session`, keyed on the
+  text's digest, so an edited file is parsed again) and hands each caller a
+  deep copy: half a millisecond for `ci.yml` against 65 ms to parse it.
+- `tests/unit/test_lazy_packages.py` walks and reads `src/otto` in each of
+  its three scans, and parses a text only once: the answer it keeps per
+  text's digest is whether it has a table, never the tree.
+- In `tests/unit/import_budget/test_import_budget.py`, every test that asks
+  about an unmodified table surface reads `table_measurement(surface)`, the
+  measurement the budget gate takes. It keys the result on the interpreter
+  and the full surface configuration, including both argument lists. Those tests carry
+  `shares_measurement(key)`, an `xdist_group` that puts them on one worker
+  under `-n`. A test that varies a surface, or measures one twice on purpose,
+  still calls `measure_surface` itself.
 
 ### What a gate costs
 

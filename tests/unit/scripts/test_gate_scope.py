@@ -1,5 +1,7 @@
 """Pins for scripts/gate_scope.py — the diff classifier behind `make gate-scope` (#566)."""
 
+import copy
+import dataclasses
 import functools
 import json
 import os
@@ -7,6 +9,7 @@ import re
 import subprocess
 import sys
 import types
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -15,6 +18,7 @@ from _pytest.mark.expression import Expression
 from scripts import check_breaking_marks
 from scripts import gate_scope as gs
 from scripts import gate_tip as gt
+from tests._fixtures.cache_key import snapshot
 from tests._fixtures.gitrepo import git_env
 from tests._fixtures.make_recipes import makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -28,6 +32,7 @@ from tests.unit.test_lane_invariants import (
     _marker_matcher,
     _selected_node_ids,
     _within,
+    lane_leg_membership,
     make_legs,
     make_reachable,
     primary_ci_legs,
@@ -40,7 +45,8 @@ from tests.unit.test_tier_marker_invariants import (
 pytestmark = pytest.mark.interpreter_agnostic
 
 # The memoised real-collection fixture: pytest registers a fixture per module by attribute
-# name, so binding it here gives this module its own cache (and its own single collection).
+# name, so binding it here gives this module its own fixture cache; the collector behind
+# it is the session's one (`session_memo`), so the child collection is not repeated.
 collect_marker_sets = _lane_invariants.collect_marker_sets
 
 
@@ -175,6 +181,61 @@ def test_structural_when_a_test_goes_or_a_mark_changes():
         "an unparsable new module is judged conservatively"
     )
     assert gs.is_structural(base, "def test_(:\n"), "an unparsable head is judged conservatively"
+    assert not gs.is_structural(base, base), "one text on both sides changes nothing"
+    assert gs.is_structural("def test_(:\n", "def test_(:\n"), (
+        "one unparsable text on both sides is still judged conservatively"
+    )
+
+
+def test_the_marks_of_one_tree_are_read_once_and_every_view_agrees():
+    """The views share one reading of a tree; a second text gets a reading of its own."""
+    marked = "import pytest\n\n@pytest.mark.kmodcov\ndef test_a(): pass\n"
+    plain = "def test_a(): pass\n"
+    for _ in range(2):
+        assert gs.marker_names(marked) == {"test_a": {"kmodcov"}}
+        assert gs.marker_signature(marked) == {"test_a": ["pytest.mark.kmodcov"]}
+        assert gs.marker_names(plain) == {}
+        assert gs.carries_family_mark(marked) is False
+    # A caller's own copy of a view is not the kept reading.
+    gs.marker_names(marked)["test_a"].add("changed")
+    gs.marker_signature(marked)["test_a"].append("changed")
+    assert gs.marker_names(marked) == {"test_a": {"kmodcov"}}
+
+
+def test_the_routing_view_of_a_text_is_kept_past_its_tree(monkeypatch):
+    """A text's mark names are kept per text, beyond the few trees `_parse` keeps: a second
+    walk over a tree's modules (the bed-half reach after a census) parses none again."""
+    import ast
+
+    parsed: list[str] = []
+    real = ast.parse
+
+    def counting(source, *args, **kwargs):
+        parsed.append(source)
+        return real(source, *args, **kwargs)
+
+    gs._parse.cache_clear()
+    gs._names_by_identity.cache_clear()
+    monkeypatch.setattr(ast, "parse", counting)
+    texts = [f"import pytest\n\n@pytest.mark.m{n}\ndef test_a(): pass\n" for n in range(100)]
+    assert len(texts) > gs._PARSE_CACHE_SIZE, "the walk must outgrow the tree cache"
+    first = [gs.marker_names(text) for text in texts]
+    assert len(parsed) == len(texts)
+    assert [gs.marker_names(text) for text in texts] == first
+    assert len(parsed) == len(texts), "a kept text was parsed again"
+    assert first[0] == {"test_a": {"m0"}}
+    assert gs.in_bed_half("tests/unit/test_x.py", texts[0]) is False
+    assert len(parsed) == len(texts)
+    assert gs.marker_names("def test_(:\n") == {gs._UNPARSABLE: {gs._UNPARSABLE}}
+
+
+def test_the_quick_roots_follow_the_paths_they_are_given():
+    """The test modules of a tree are kept per path set, so another set is read afresh."""
+    one = {"tests/unit/host/test_a.py", "tests/unit/host/helper.py"}
+    two = {"tests/unit/host/test_b.py"}
+    for _ in range(2):
+        assert gs._test_modules(frozenset(one)) == ("tests/unit/host/test_a.py",)
+        assert gs._test_modules(frozenset(two)) == ("tests/unit/host/test_b.py",)
 
 
 def test_a_changed_marker_argument_is_structural():
@@ -1011,6 +1072,128 @@ def _at_head(changed: str, text: "str | None"):
     return read
 
 
+@dataclasses.dataclass(frozen=True)
+class _Tree:
+    """Everything one classification of a tracked test module, changed alone, depends on.
+
+    The tracked paths, every tracked test module's text (the only files such a
+    classification reads: :func:`_alone_in` refuses any other), and a snapshot of
+    gate_scope's routing tables and functions, so a test that patches a row gets a classification of
+    its own rather than the unpatched one.
+    """
+
+    head: "frozenset[str]"
+    texts: "tuple[tuple[str, str], ...]"
+    rows: "tuple[tuple[str, object], ...]"
+
+
+def _live_tree() -> _Tree:
+    head = frozenset(_head_paths())
+    modules = sorted(p for p in head if p.startswith("tests/") and gs._is_test_module(p))
+    return _Tree(
+        head,
+        tuple((p, (CHECKOUT_ROOT / p).read_text(encoding="utf-8")) for p in modules),
+        tuple((k, snapshot(v)) for k, v in vars(gs).items() if not k.startswith("__")),
+    )
+
+
+@functools.lru_cache(maxsize=1)
+def _alone_in(tree: _Tree) -> "tuple[tuple[str, gs.Scope], ...]":
+    """Each test module of *tree* changed alone, classified: once per tree per process.
+
+    Four censuses walk every tracked module this way, and each walk used to classify
+    (and so parse) the whole tree again. Hand-outs are copies: :func:`_every_module_alone`.
+    """
+    texts = dict(tree.texts)
+
+    def read(_rev: str, path: str) -> "str | None":
+        if path in texts:
+            return texts[path]
+        assert path not in tree.head, (
+            f"classifying a test module read {path}, which `_Tree` does not hold: "
+            "add it to the tree the memo is keyed on"
+        )
+        return None
+
+    head = set(tree.head)
+    return tuple(
+        (path, gs.classify([gs.Change(path, "M")], read, "base", "head", head)) for path in texts
+    )
+
+
+def _every_module_alone() -> "Iterator[tuple[str, gs.Scope]]":
+    """(path, scope) for every tracked test module changed alone, in path order.
+
+    The same answer as classifying each module with :func:`_at_head` over the live tree;
+    the scopes are copies, so no caller can change another's.
+    """
+    for path, scope in _alone_in(_live_tree()):
+        yield path, copy.deepcopy(scope)
+
+
+@lane_leg_membership
+def test_the_shared_classification_is_the_live_one():
+    """The memo answers what a live classification of each module answers (a sample of
+    the tree, spread over it), and hands out copies."""
+    head = _head_paths()
+    alone = dict(_every_module_alone())
+    assert sorted(alone) == sorted(p for p in _tracked("tests") if gs._is_test_module(p))
+    sample = sorted(alone)[:: max(1, len(alone) // 25)]
+    sample += [next(p for p in alone if p.startswith(tree)) for tree in _SAMPLED_TREES]
+    for path in sample:
+        text = (CHECKOUT_ROOT / path).read_text(encoding="utf-8")
+        live = gs.classify([gs.Change(path, "M")], _at_head(path, text), "base", "head", head)
+        assert alone[path] == live, path
+    path, scope = next(_every_module_alone())
+    scope.quick_paths.append("tests/elsewhere")
+    assert "tests/elsewhere" not in dict(_every_module_alone())[path].quick_paths
+
+
+_SAMPLED_TREES = ("tests/busybox/", "tests/conformance/", "tests/e2e/chaos/", "tests/integration/")
+"""Trees a special row routes, sampled by name as well as by spread."""
+
+
+@pytest.mark.parametrize("mutation", ["nested", "replacement"])
+def test_the_shared_classification_is_keyed_on_what_it_reads(monkeypatch, mutation):
+    """A patched gate_scope row is another key, and the reader refuses a path the key does
+    not hold rather than reading it from disk behind the key's back."""
+    # Keep this control small, but run the real quick-routing guard cold and warm.
+    path = next(p for p in _tracked("tests/busybox") if gs._is_test_module(p))
+    monkeypatch.setitem(globals(), "_head_paths", lambda: {path})
+    monkeypatch.setattr(gs, "SPECIAL_TREES", copy.deepcopy(gs.SPECIAL_TREES))
+    # Simulate address reuse deterministically, independent of the allocator.
+    monkeypatch.setitem(globals(), "id", lambda value: 1)
+    tree = _live_tree()
+    assert _live_tree() == tree
+    test_no_special_tree_is_ever_handed_to_quick()
+    if mutation == "replacement":
+        monkeypatch.setattr(gs, "SPECIAL_TREES", copy.deepcopy(gs.SPECIAL_TREES))
+    row = next(x for x in gs.SPECIAL_TREES if x[0] == "tests/busybox/*")
+    row[1][:] = ['make quick PATHS="tests/busybox"']
+    with pytest.raises(AssertionError, match="make quick"):
+        test_no_special_tree_is_ever_handed_to_quick()
+    assert _live_tree() != tree
+
+    module = "tests/unit/test_a.py"
+    small = _Tree(
+        frozenset({module, "tests/unit/conftest.py"}),
+        ((module, "def test_a(): pass\n"),),
+        (),
+    )
+
+    def reading(path: str):
+        def classify(_changes, read, *_args):
+            return read("head", path)
+
+        return classify
+
+    monkeypatch.setattr(gs, "classify", reading("tests/unit/gone.py"))
+    assert _alone_in.__wrapped__(small) == ((module, None),)
+    monkeypatch.setattr(gs, "classify", reading("tests/unit/conftest.py"))
+    with pytest.raises(AssertionError, match="does not hold"):
+        _alone_in.__wrapped__(small)
+
+
 def test_every_src_path_has_a_row():
     missing = [
         path
@@ -1111,6 +1294,7 @@ def test_a_cli_change_runs_its_direct_tests():
     )
 
 
+@lane_leg_membership
 def test_every_tracked_test_module_classifies_to_a_runnable_scope():
     """Every test module, changed alone: a class, and either quick roots that hold a test
     at head, guard files, a special lane, or a stated full-gate reason — never nothing.
@@ -1120,11 +1304,7 @@ def test_every_tracked_test_module_classifies_to_a_runnable_scope():
     """
     head = _head_paths()
     silent = []
-    for path in _tracked("tests"):
-        if not gs._is_test_module(path):
-            continue
-        text = (CHECKOUT_ROOT / path).read_text(encoding="utf-8")
-        scope = gs.classify([gs.Change(path, "M")], _at_head(path, text), "base", "head", head)
+    for path, scope in _every_module_alone():
         runs = scope.quick_paths or scope.guard_files or scope.special or scope.full_at_commit
         if not runs or any(not gs._holds_a_test(p, head) for p in scope.quick_paths):
             silent.append(f"{path}: {scope}")
@@ -1736,7 +1916,7 @@ def _ci_hostless_legs() -> "list[_Leg]":
 
 
 @functools.cache
-def _items_by_path(collect) -> "dict[str, list]":
+def _items_by_path(collect) -> "types.MappingProxyType[str, tuple]":
     """The collection's items grouped by file, built once per collection (#1253).
 
     The commit census asks for one file's items for every tracked test module; scanning the
@@ -1745,7 +1925,7 @@ def _items_by_path(collect) -> "dict[str, list]":
     grouped: "dict[str, list]" = {}
     for item in collect(()):
         grouped.setdefault(item.path, []).append(item)
-    return grouped
+    return types.MappingProxyType({path: tuple(items) for path, items in grouped.items()})
 
 
 def _uncovered(
@@ -1757,27 +1937,22 @@ def _uncovered(
     hostless suite locally, CI does.
     """
     legs = [*_oracle_legs(lines, makefile), *(ci or [])]
-    items = _items_by_path(collect).get(path, [])
+    items = _items_by_path(collect).get(path, ())
     selected = _selected_node_ids(legs, items)
     return [item.nodeid for item in items if item.nodeid not in selected]
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_every_collected_item_is_selected_by_the_oracles_commit_lanes(collect_marker_sets):
     """THE CENSUS. For every tracked test module changed alone, the commit column's
     legs — the full gate's included — or the pull request's hostless CI legs (the venue of
     the hostless half a full column no longer runs locally) select every item pytest
     collects in it."""
-    head = _head_paths()
     makefile = (CHECKOUT_ROOT / "Makefile").read_text()
     ci = _ci_hostless_legs()
     gaps = []
-    for path in _tracked("tests"):
-        if not gs._is_test_module(path):
-            continue
-        text = (CHECKOUT_ROOT / path).read_text(encoding="utf-8")
-        scope = gs.classify([gs.Change(path, "M")], _at_head(path, text), "base", "head", head)
+    for path, scope in _every_module_alone():
         lines = gs.commands(scope, tip=False, base="origin/main")
         gaps += [
             f"{nodeid}  ← {lines}"
@@ -1787,7 +1962,7 @@ def test_every_collected_item_is_selected_by_the_oracles_commit_lanes(collect_ma
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_census_reddens_when_a_lane_row_is_removed(collect_marker_sets, monkeypatch):
     """Negative control through the SAME checker: without the busybox row (the tree row AND the
     `busybox` mark route that would otherwise still reach the lane) the module routes to
@@ -1811,7 +1986,7 @@ def test_the_census_reddens_when_a_lane_row_is_removed(collect_marker_sets, monk
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_busybox_tree_row_and_the_mark_route_are_redundant_on_purpose(
     collect_marker_sets, monkeypatch
 ):
@@ -1831,7 +2006,7 @@ def test_the_busybox_tree_row_and_the_mark_route_are_redundant_on_purpose(
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_census_reddens_when_a_full_column_hides_a_lane(collect_marker_sets, monkeypatch):
     """Second control: without the chaos row a chaos module is a stray mark → the FULL
     column. The console chaos module carries `stability` (test_console_chaos.py:90-93), which
@@ -1867,7 +2042,7 @@ _PARALLEL_SELECTOR = '-m "$(M_QUICK) and not serial_timing" --no-cov'
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_census_reads_quicks_recipe_not_a_copy_of_it(collect_marker_sets):
     """Negative controls through the SAME checker: quick's legs come from its recipe, so an
     edit to the recipe's selection reaches the census. A selector that matches nothing
@@ -1960,7 +2135,7 @@ def coverage_census(collect_marker_sets) -> "tuple[str, list, set[str]]":
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 @pytest.mark.parametrize("package", _SRC_ROWS)
 def test_every_row_item_the_tip_does_not_run_is_in_ci_s_hostless_selection(
     coverage_census, package
@@ -1980,6 +2155,7 @@ def test_every_row_item_the_tip_does_not_run_is_in_ci_s_hostless_selection(
     )
 
 
+@lane_leg_membership
 def test_no_tip_list_runs_the_hostless_matrix_locally():
     """The hostless sessions, docs and TypeScript are the pull request's CI (#795): every
     tip line over the real tracked modules names only static, bed or live goals. (The commit
@@ -1988,13 +2164,15 @@ def test_no_tip_list_runs_the_hostless_matrix_locally():
     tip_goals = set(gs.STAMPED_GOALS + gs.LIVE_GOALS)
     head = _head_paths()
     stray = []
-    paths = [p for p in _tracked("tests") if gs._is_test_module(p)]
-    paths += [f"src/otto/{package}/x.py" for package in _SRC_ROWS]
+    paths = [f"src/otto/{package}/x.py" for package in _SRC_ROWS]
     paths += ["scripts/gate_tip.py", "Makefile", "uv.lock", "docs/index.md", "web/src/App.tsx"]
+    scopes = list(_every_module_alone())
     for path in paths:
         on_disk = CHECKOUT_ROOT / path
         text = on_disk.read_text(encoding="utf-8") if on_disk.is_file() else ""
         scope = gs.classify([gs.Change(path, "M")], _at_head(path, text), "base", "head", head)
+        scopes.append((path, scope))
+    for path, scope in scopes:
         stray += [
             f"{path}: {line}"
             for line in gs.commands(scope, tip=True, base="origin/main")
@@ -2017,6 +2195,7 @@ def test_one_classification_parses_each_source_once(monkeypatch):
         return real(source, *args, **kwargs)
 
     gs._parse.cache_clear()
+    gs._names_by_identity.cache_clear()
     monkeypatch.setattr(ast, "parse", counting)
     path = "tests/unit/scripts/test_gate_scope.py"
     text = (CHECKOUT_ROOT / path).read_text(encoding="utf-8")
@@ -2035,17 +2214,13 @@ def test_the_full_gate_runs_every_static_lane_before_any_test_suite():
     assert gs.FULL_GATE[:2] == ["make check-python", "make check-ts"], "together: `make check`"
 
 
+@lane_leg_membership
 def test_no_special_tree_is_ever_handed_to_quick():
     """Both quick legs deselect the busybox, conformance and stability trees by marker (and
     browser items by `not browser`): a `quick` over such a tree runs and selects nothing, and
     two empty legs are red. Every tracked module, alone."""
-    head = _head_paths()
     offenders = []
-    for path in _tracked("tests"):
-        if not gs._is_test_module(path):
-            continue
-        text = (CHECKOUT_ROOT / path).read_text(encoding="utf-8")
-        scope = gs.classify([gs.Change(path, "M")], _at_head(path, text), "base", "head", head)
+    for path, scope in _every_module_alone():
         quick_lines = [
             c
             for c in gs.commands(scope, tip=False, base="origin/main")
@@ -2819,6 +2994,7 @@ def _bed_reached_scripts(root: Path, recipe: "set[str]") -> "set[str]":
     return {rel for rel in rels if rel.startswith("scripts/")}
 
 
+@lane_leg_membership
 def test_bed_scripts_are_exactly_what_the_bed_half_runs_on():
     """BED_SCRIPTS against the live tree: the lease and the reap the bed lanes' recipes run,
     and every script a bed-half test module or a conftest above one imports."""

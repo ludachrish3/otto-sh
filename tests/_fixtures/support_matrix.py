@@ -783,8 +783,17 @@ def acceptable_controls(surface_id: str, observed_on: "list[str]") -> "set[str]"
     ``tests/unit/test_support_matrix.py`` additionally resolves every accepted
     nodeid against a real ``--collect-only``.
     """
-    control = positive_control_for(surface_id)
-    labels = _labels_by_element(_contract_of(surface_id))
+    return _cited_on(
+        positive_control_for(surface_id), _labels_by_element(_contract_of(surface_id)), observed_on
+    )
+
+
+def _cited_on(control: str, labels: "dict[str, list[str]]", observed_on: "list[str]") -> "set[str]":
+    """*control* joined to every label *labels* holds for an element in *observed_on*.
+
+    The join :func:`acceptable_controls` answers, for a caller that already
+    holds the surface's control and its contract's labels.
+    """
     return {f"{control}[{label}]" for element in observed_on for label in labels.get(element, [])}
 
 
@@ -823,13 +832,22 @@ def positive_control_errors(matrix: dict, collected: "set[str] | None" = None) -
     """
     errors: "list[str]" = []
     for surface_id, row in matrix["cells"].items():
+        # Asked once per row rather than once per cell: the control is found by
+        # reading every conformance module, and the labels by building the
+        # contract's space, and neither changes between one profile and the next.
+        control: "str | None" = None
+        labels: "dict[str, list[str]] | None" = None
         for profile_id, cell in row.items():
             named = cell.get("positive_control")
             where = f"cells.{surface_id}.{profile_id}"
-            errors += _route_control_errors(surface_id, cell, where, collected)
+            if control is None:
+                control = positive_control_for(surface_id)
+            errors += _route_control_errors(control, cell, where, collected)
             if named is None:
                 continue
-            allowed = acceptable_controls(surface_id, list(cell.get("observed_on", [])))
+            if labels is None:
+                labels = _labels_by_element(_contract_of(surface_id))
+            allowed = _cited_on(control, labels, list(cell.get("observed_on", [])))
             if named not in allowed:
                 errors.append(
                     f"{where}: positive_control {named!r} is not this surface's control "
@@ -844,17 +862,16 @@ def positive_control_errors(matrix: dict, collected: "set[str] | None" = None) -
 
 
 def _route_control_errors(
-    surface_id: str, cell: dict, where: str, collected: "set[str] | None"
+    control: str, cell: dict, where: str, collected: "set[str] | None"
 ) -> "list[str]":
     """Every way an ``observed_cells`` entry's own control fails to back ITS route.
 
     Two checks, both cross-references the schema cannot follow, and both
     DERIVED rather than parsed: the only acceptable citation for an entry is
-    ``positive_control_for(surface)`` joined to that entry's own
+    *control*, ``positive_control_for(surface)``, joined to that entry's own
     ``cell_label``, and it must resolve against a real collection.
     """
     errors: "list[str]" = []
-    control = positive_control_for(surface_id)
     for entry in cell.get("observed_cells", []):
         named = entry.get("positive_control")
         if named is None:

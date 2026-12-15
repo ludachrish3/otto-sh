@@ -1417,9 +1417,9 @@ class Registry(Generic[E]):
     def _restore(self, state: "list[_SnapshotRow]") -> None:
         """Reinstall *state* exactly, running no check (test support).
 
-        Every entry gets a new generation, so a :class:`Prepared` held across
-        tests (by a module- or session-scoped fixture) is stale from the next
-        test on, once the per-test isolation restores the tables.
+        Every entry gets a new generation. Test isolation always restores
+        backend registries, even unchanged ones, so a :class:`Prepared`
+        from a previous test is stale.
         """
 
         def write(bump_generation: bool) -> None:
@@ -1443,16 +1443,29 @@ class Registry(Generic[E]):
             )
         )
 
+    def _holds(self, state: "list[_SnapshotRow]") -> bool:
+        """Whether the table still holds *state* itself: the same stored entries, in order.
+
+        Every write (a register, an unregister, a restore, the publish of a first
+        :meth:`get`) stores a new record, so an identical table is one nothing wrote
+        to since *state* was taken (test support).
+        """
+        entries = self._entries
+        return len(entries) == len(state) and all(
+            stored is row.stored and name == row.name
+            for (name, stored), row in zip(entries.items(), state, strict=True)
+        )
+
     def _origins_added_since(self, state: "list[_SnapshotRow]") -> set[str]:
         """Origins of entries registered (or replaced) since *state* (test support)."""
         before = {(row.name, row.stored.generation) for row in state}
         return {s.origin for n, s in self._entries.items() if (n, s.generation) not in before}
 
-    def _drop_non_otto(self) -> set[str]:
+    def _drop_non_otto(self, *, renew: bool = False) -> set[str]:
         """Drop every entry not registered by an otto module; return their origins."""
         state = self._snapshot()
         dropped = {row.stored.origin for row in state if not _is_otto_origin(row.stored.origin)}
-        if dropped:
+        if dropped or renew:
             self._restore([row for row in state if _is_otto_origin(row.stored.origin)])
         return dropped
 
@@ -1611,6 +1624,13 @@ class Subscription(Generic[T]):
                 write=write,
                 bump_revision=self._bump,
             )
+        )
+
+    def _holds(self, state: "list[_Occurrence]") -> bool:
+        """Whether the subscription still holds *state*'s occurrences, in order (test support)."""
+        occurrences = self._occurrences
+        return len(occurrences) == len(state) and all(
+            now is then for now, then in zip(occurrences, state, strict=True)
         )
 
     def _origins_added_since(self, state: "list[_Occurrence]") -> set[str]:
@@ -2004,11 +2024,17 @@ class BackendRegistry(Generic[Env, T, M]):
     def _restore(self, state: "list[_SnapshotRow]") -> None:
         self._table._restore(state)  # noqa: SLF001 — the owned inner table
 
+    def _holds(self, state: "list[_SnapshotRow]") -> bool:
+        return self._table._holds(state)  # noqa: SLF001 — the owned inner table
+
+    def _bump(self) -> None:
+        self._table._bump()  # noqa: SLF001 — the owned inner table
+
     def _origins_added_since(self, state: "list[_SnapshotRow]") -> set[str]:
         return self._table._origins_added_since(state)  # noqa: SLF001 — the owned inner table
 
     def _drop_non_otto(self) -> set[str]:
-        return self._table._drop_non_otto()  # noqa: SLF001 — the owned inner table
+        return self._table._drop_non_otto(renew=True)  # noqa: SLF001 — the owned inner table
 
     # -- preparation and construction --------------------------------------
 

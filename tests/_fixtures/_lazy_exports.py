@@ -130,18 +130,26 @@ def leaked_lazy_exports() -> list[str]:
 
     A submodule is skipped: importing ``pkg.sub`` binds ``sub`` on the package
     legitimately, should a lazy name ever share a submodule's name. Costs one
-    ``sys.modules`` lookup and one set intersection per lazy package.
+    ``sys.modules`` lookup per lazy package and one intersection of key views
+    per table it declares. The tables are read afresh on every call and never
+    copied (this runs after every test, and copying their 758 names into a set
+    each time was a third of its cost), so a table a test replaced or added to
+    is the one that is checked.
     """
     leaked = []
     for package in lazy_facade_names():
         module = sys.modules.get(package)
         if module is None:
             continue
-        lazy = {name for table in _TABLES for name in getattr(module, table, None) or {}}
         namespace = vars(module)
+        cached: set[str] = set()
+        for table in _TABLES:
+            lazy = getattr(module, table, None)
+            if lazy:
+                cached |= namespace.keys() & lazy.keys()
         leaked.extend(
             f"{package}.{name}"
-            for name in sorted(namespace.keys() & lazy)
+            for name in sorted(cached)
             if not isinstance(namespace[name], ModuleType)
         )
     return leaked

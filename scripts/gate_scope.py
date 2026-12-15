@@ -1154,8 +1154,14 @@ def _add_decorators(
             marks.unreadable(_whole_text(decorator, bindings))
 
 
+@functools.lru_cache(maxsize=_PARSE_CACHE_SIZE)
 def _marks_by_identity(tree: ast.Module) -> "dict[str, _Marks]":
-    """Collect marks per test identity ("pytestmark" is the module's)."""
+    """Collect marks per test identity ("pytestmark" is the module's).
+
+    Kept per tree, beside :func:`_parse`'s trees: one classification asks for
+    a module's marks through several views (names, covering names, signature,
+    family mark), and each used to walk the tree again. The views only read it.
+    """
     found: "dict[str, _Marks]" = {}
     bindings = _bindings(tree)
     aliases = _aliases(tree)
@@ -1173,14 +1179,28 @@ def _marks_by_identity(tree: ast.Module) -> "dict[str, _Marks]":
     return found
 
 
+_NAMES_CACHE_SIZE = 4096
+"""Texts whose routing view :func:`_names_by_identity` keeps: more than every test module
+in the tree, so a second walk over the tree's texts parses none of them again. A view is
+a few names per test; unlike a tree, it is small enough to keep for every module."""
+
+
+@functools.lru_cache(maxsize=_NAMES_CACHE_SIZE)
+def _names_by_identity(source: str) -> "tuple[tuple[str, frozenset[str]], ...]":
+    """Return the routing view of one text, kept per text (frozen: callers get copies)."""
+    tree = _parse(source)
+    if tree is None:
+        return ((_UNPARSABLE, frozenset({_UNPARSABLE})),)
+    return tuple(
+        (identity, frozenset(marks.names)) for identity, marks in _marks_by_identity(tree).items()
+    )
+
+
 def marker_names(source: "str | None") -> "dict[str, set[str]]":
     """Mark NAMES per identity — the routing view (parameter-level marks included)."""
     if source is None:
         return {}
-    tree = _parse(source)
-    if tree is None:
-        return {_UNPARSABLE: {_UNPARSABLE}}
-    return {identity: marks.names for identity, marks in _marks_by_identity(tree).items()}
+    return {identity: set(names) for identity, names in _names_by_identity(source)}
 
 
 def _covering_names(source: "str | None") -> "dict[str, set[str]]":
@@ -1188,7 +1208,7 @@ def _covering_names(source: "str | None") -> "dict[str, set[str]]":
     tree = _parse(source)
     if tree is None:
         return {_UNPARSABLE: {_UNPARSABLE}}
-    return {identity: marks.covering for identity, marks in _marks_by_identity(tree).items()}
+    return {identity: set(marks.covering) for identity, marks in _marks_by_identity(tree).items()}
 
 
 def marker_signature(source: "str | None") -> "dict[str, list[str]]":
@@ -1221,6 +1241,8 @@ def is_structural(base: "str | None", head: "str | None") -> bool:
         return True
     if _parse(base) is None or _parse(head) is None:
         return True
+    if base == head:
+        return False  # one text: the same identities and the same marks
     return not test_identities(base) <= test_identities(head) or marker_signature(
         base
     ) != marker_signature(head)
@@ -1285,6 +1307,12 @@ def _holds_a_test(root: str, head_paths: "set[str]") -> bool:
     return any(_is_test_module(p) and _within(p, [root]) for p in head_paths)
 
 
+@functools.lru_cache(maxsize=8)
+def _test_modules(paths: "frozenset[str]") -> "tuple[str, ...]":
+    """Return the test modules among *paths*, sorted; kept per tree a caller classifies against."""
+    return tuple(sorted(p for p in paths if _is_test_module(p)))
+
+
 class _QuickRoots:
     """Which quick roots hold, at head, a test module quick's legs select from.
 
@@ -1296,7 +1324,7 @@ class _QuickRoots:
     def __init__(self, read: Reader, head_rev: str, head_paths: "set[str]") -> None:
         self._read = read
         self._head_rev = head_rev
-        self._modules = sorted(p for p in head_paths if _is_test_module(p))
+        self._modules = _test_modules(frozenset(head_paths))
         self._selects: "dict[str, bool]" = {}
 
     def _selected_from(self, path: str) -> bool:

@@ -69,6 +69,25 @@ that grows with the lane: :func:`frozen_worker_heap` (a fixture, so the closing
 collection runs in teardown, outside the timed call) is the window for it, and
 its docstring has the measurements.
 
+**The third user: collection itself.** While pytest collects, the heap only
+grows: about two million container objects for the unit tree, nearly all of
+them kept until the session ends. The collector runs a full collection each
+time the objects that survived the young generations pass a quarter of what
+the last full collection kept, so a growing heap is walked again and again:
+13 full collections, 2.6 to 2.7 s of a 21 s collection, which reclaimed 15
+thousand objects between them. Every xdist worker collects, so every worker
+pays it. :func:`full_collections_postponed` is the root conftest's
+``pytest_collection`` wrapper's block: no full collection runs inside it (the
+oldest generation's threshold is raised out of reach, through
+:func:`gc.set_threshold`), the young generations run as ever (they reclaim
+what collection drops: 680 thousand of the 700 thousand, so the peak memory is
+unchanged), and one full collection runs as the block ends, before the first
+test. That one is not optional: with the threshold back in place the next
+young collection would become the full one, inside whichever test was running.
+Where the third threshold is operative this replaces 9 to 13 full
+collections with one. Incremental collectors ignore that threshold and
+keep their automatic schedule.
+
 Kept as an importable helper, not inlined in ``conftest.py``, so
 ``tests/unit/test_gc_freeze.py`` can drive it with a recording double.
 """
@@ -98,6 +117,65 @@ class GcControl(Protocol):
     def collect(self) -> int:
         """Run a full collection."""
         ...
+
+
+NO_FULL_COLLECTION = 2**31 - 1
+"""An oldest-generation threshold no run reaches: the largest :func:`gc.set_threshold` takes."""
+
+
+class GcSchedule(Protocol):
+    """The :mod:`gc` functions :func:`full_collections_postponed` uses; :mod:`gc` satisfies it."""
+
+    def get_threshold(self) -> tuple[int, int, int]:
+        """The three generations' thresholds."""
+        ...
+
+    def set_threshold(self, threshold0: int, threshold1: int, threshold2: int, /) -> None:
+        """Replace the three generations' thresholds."""
+        ...
+
+    def collect(self) -> int:
+        """Run a full collection."""
+        ...
+
+
+def has_full_threshold(collector: GcSchedule = gc) -> bool:
+    """Does the collector honour the third threshold, even if currently set to zero?
+
+    Incremental collectors always read back zero. Probe the ambiguous case
+    and restore the exact settings, including a deliberately configured zero.
+    """
+    before = collector.get_threshold()
+    if before[2]:
+        return True
+    try:
+        collector.set_threshold(before[0], before[1], NO_FULL_COLLECTION)
+        return collector.get_threshold()[2] == NO_FULL_COLLECTION
+    finally:
+        collector.set_threshold(*before)
+
+
+@contextlib.contextmanager
+def full_collections_postponed(collector: GcSchedule = gc) -> Iterator[None]:
+    """Postpone automatic full collections where supported, then run one.
+
+    The two young generations keep the thresholds they had, so what the
+    block drops is still reclaimed as it goes. The thresholds found on entry
+    are put back however the block ends (a nested session's block puts back
+    the outer session's, not the defaults). The closing collection runs only
+    after a block that ended cleanly: a block that raised is on its way out
+    of the session, and its exception is the one that propagates.
+    """
+    if has_full_threshold(collector):
+        before = collector.get_threshold()
+        collector.set_threshold(before[0], before[1], NO_FULL_COLLECTION)
+        try:
+            yield
+        finally:
+            collector.set_threshold(*before)
+    else:
+        yield
+    collector.collect()
 
 
 def window_open(collector: GcControl = gc) -> bool:

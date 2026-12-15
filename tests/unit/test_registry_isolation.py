@@ -17,9 +17,12 @@ victim scatter across xdist workers.
 
 import sys
 import types
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from otto.registry import Registry, RegistryView, instances
+import pytest
+
+from otto.registry import Ref, Registry, RegistryView, Subscription, instances
 from tests.conftest import _restore_tables, _snapshot_tables
 
 
@@ -363,3 +366,117 @@ def test_the_process_starts_with_otto_s_first_party_actions_declared() -> None:
     from otto.instruction_catalog import FIRST_PARTY_ACTIONS
 
     assert "otto" in FIRST_PARTY_ACTIONS
+
+
+# ── proportional restore: an untouched table is not rewritten (#1988) ─────
+
+
+@dataclass(frozen=True)
+class LazyThing:
+    value: "object | Ref"
+
+
+def _lazy_things() -> "Registry[LazyThing]":
+    return Registry(
+        "lazy thing",
+        entry=LazyThing,
+        register_hint="register_lazy_thing()",
+        check_resolved=lambda name, entry: None,
+    )
+
+
+def test_an_untouched_table_keeps_its_records_and_still_bumps_its_revision() -> None:
+    """Nothing to restore: no generation renewed, but derived caches still rebuild."""
+    reg = _things()
+    reg.register(name="kept", entry=Thing("kept"))
+    snapshot = _snapshot(reg)
+    generation, revision = reg._generation("kept"), reg.revision
+    reg.get("kept")  # a read of a record with no Ref writes nothing
+
+    _restore_tables([(reg, snapshot)], frozenset(sys.modules))
+
+    assert reg._generation("kept") == generation
+    assert reg.revision == revision + 1
+    assert reg._holds(snapshot)
+
+
+def test_every_live_table_answers_the_untouched_check() -> None:
+    """Each kind of table, a backend registry's owned inner table included, holds its own
+    fresh snapshot and bumps its revision for the skipped restore."""
+    for table, state in _snapshot_tables():
+        revision = table.revision
+        assert table._holds(state), table
+        table._bump()
+        assert table.revision == revision + 1, table
+
+
+def _register(reg: Registry) -> None:
+    reg.register(name="added", entry=Thing("added"))
+
+
+def _unregister(reg: Registry) -> None:
+    reg.unregister(name="b")
+
+
+def _swap(reg: Registry) -> None:
+    """Same length afterwards: only the names and records tell it apart."""
+    reg.unregister(name="b")
+    reg.register(name="c", entry=Thing("c"))
+
+
+def _overwrite(reg: Registry) -> None:
+    reg.register(name="b", entry=Thing("b2"), overwrite=True)
+
+
+def _reorder(reg: Registry) -> None:
+    """Same records, same names, another order: a restore would put the order back."""
+    held = reg._entries
+    reg._entries = {"b": held["b"], "a": held["a"]}
+
+
+@pytest.mark.parametrize(
+    "write", [_register, _unregister, _swap, _overwrite, _reorder], ids=lambda f: f.__name__[1:]
+)
+def test_every_write_to_a_table_is_restored(write: "Callable[[Registry], None]") -> None:
+    reg = _things()
+    reg.register(name="a", entry=Thing("a"))
+    reg.register(name="b", entry=Thing("b"))
+    snapshot = _snapshot(reg)
+
+    write(reg)
+    assert not reg._holds(snapshot)  # the hostile condition is real
+
+    _restore_tables([(reg, snapshot)], frozenset(sys.modules))
+
+    assert [(n, reg.get(n)) for n in reg.names()] == [("a", Thing("a")), ("b", Thing("b"))]
+
+
+def test_a_ref_a_test_resolved_is_put_back_unresolved() -> None:
+    """The publish of a first get rewrites the record without bumping the revision."""
+    reg = _lazy_things()
+    reg.register(name="lazy", entry=LazyThing(Ref(target="json:dumps")))
+    snapshot = _snapshot(reg)
+    revision = reg.revision
+    reg.get("lazy")
+    assert reg.revision == revision  # invisible to a revision check
+    assert not reg._holds(snapshot)
+
+    _restore_tables([(reg, snapshot)], frozenset(sys.modules))
+
+    assert isinstance(reg.peek(name="lazy").value, Ref)
+
+
+def test_a_cancelled_or_added_occurrence_is_restored() -> None:
+    sub: "Subscription[object]" = Subscription("thing hook", register_hint="subscribe()")
+    first = sub.subscribe(value=len)
+    sub.subscribe(value=abs)
+    snapshot = sub._snapshot()
+    assert sub._holds(snapshot)
+
+    first.cancel()
+    sub.subscribe(value=repr)  # same length as before
+    assert not sub._holds(snapshot)
+
+    _restore_tables([(sub, snapshot)], frozenset(sys.modules))
+
+    assert [s.value for s in sub.items()] == [len, abs]

@@ -29,6 +29,10 @@ from otto.config.collected_tests import classify, read_table, write_tables
 from otto.suite import NoTestsMatchedError, RunOptions, UnknownSelectionError, run_tests
 from tests._fixtures.import_log_project import ImportLogProject, logged_lines, logged_test
 
+# Several real sessions can run in one test. None needs an older object's
+# finalizer between runs, so thaw and collect at this test's teardown.
+pytestmark = pytest.mark.usefixtures("frozen_worker_heap")
+
 _Project = ImportLogProject
 _test = logged_test
 

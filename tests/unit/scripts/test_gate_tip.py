@@ -1,6 +1,7 @@
 """Pins for scripts/gate_tip.py — the landing's gate: lane stamps, the runner and the push check."""
 
 import contextlib
+import copy
 import dataclasses
 import fcntl
 import fnmatch
@@ -10,6 +11,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -51,8 +53,9 @@ pytestmark = pytest.mark.interpreter_agnostic
 MAKEFILE = (CHECKOUT_ROOT / "Makefile").read_text()
 
 
-def _repo(tmp_path: Path) -> Path:
-    repo = tmp_path / "repo"
+@pytest.fixture(scope="module")
+def _base_repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    repo = tmp_path_factory.mktemp("gate-base")
     (repo / "schemas").mkdir(parents=True)
     (repo / "tests" / "unit").mkdir(parents=True)
     _git(repo, "init", "-q", "-b", "main")
@@ -66,11 +69,48 @@ def _repo(tmp_path: Path) -> Path:
     return repo
 
 
+@pytest.fixture
+def repo(tmp_path: Path, _base_repo: Path) -> Path:
+    """A private copy, including the index and refs, for every test."""
+    return shutil.copytree(_base_repo, tmp_path / "repo")
+
+
+def _copy_pair(tmp_path: Path, source: Path, remote: Path) -> tuple[Path, Path]:
+    """Copy both sides and point origin at this test's bare checkout."""
+    repo = shutil.copytree(source, tmp_path / source.name)
+    bare = shutil.copytree(remote, tmp_path / remote.name)
+    _git(repo, "remote", "set-url", "origin", str(bare))
+    return repo, bare
+
+
+@pytest.fixture(scope="module")
+def _published_seed(tmp_path_factory: pytest.TempPathFactory):
+    return _published(tmp_path_factory.mktemp("gate-published"))
+
+
+@pytest.fixture
+def published(tmp_path: Path, _published_seed):
+    source, remote, base, tip = _published_seed
+    return (*_copy_pair(tmp_path, source, remote), base, tip)
+
+
+@pytest.fixture(scope="module")
+def _docs_seed(tmp_path_factory: pytest.TempPathFactory) -> _Rebased:
+    return _rebased_landing(tmp_path_factory.mktemp("gate-docs"), main_change=_docs_change)
+
+
+@pytest.fixture
+def docs_landing(tmp_path: Path, _docs_seed: _Rebased) -> _Rebased:
+    # Plans contain mutable lists. Give each test its own along with the git state.
+    repo, bare = _copy_pair(tmp_path, _docs_seed.repo, _docs_seed.bare)
+    return dataclasses.replace(copy.deepcopy(_docs_seed), repo=repo, bare=bare)
+
+
 @pytest.fixture(autouse=True)
 def _default_lease(monkeypatch):
     """Every runner test gets a lease backend that never touches a lab file or the bed.
 
-    ``bed_lease.load_cell`` refuses a missing lab file and ``_repo`` writes none; the reap
+    ``bed_lease.load_cell`` refuses a missing lab file and ``_base_repo`` writes none; the reap
     is stubbed too, so an interrupted bed lane never reaches a real bed. A test that spies
     on the lease (``_lease_spy``) installs its own doubles over these.
     """
@@ -169,9 +209,9 @@ class TestGoals:
         assert not gt.is_live("make check-python")
         assert not gt.is_live("make coverage-bed")
 
-    def test_a_stored_stamp_for_a_retired_goal_is_not_evidence(self, tmp_path):
+    def test_a_stored_stamp_for_a_retired_goal_is_not_evidence(self, repo, tmp_path):
         """A `make coverage` stamp written before the goal retired reads as unreadable."""
-        repo, root = _repo(tmp_path), _store(tmp_path)
+        root = _store(tmp_path)
         tree = tree_hash(repo)
         path = gt.stamp_path(root, tree, "make coverage")
         path.parent.mkdir(parents=True)
@@ -191,8 +231,10 @@ class TestGoals:
 
 
 class TestKeysAndFiles:
-    def test_a_stamp_file_with_a_measured_key_still_loads_and_the_key_is_dropped(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_a_stamp_file_with_a_measured_key_still_loads_and_the_key_is_dropped(
+        self, repo, tmp_path
+    ):
+        root = _store(tmp_path)
         tree = tree_hash(repo)
         path = gt.write_stamp(root, tree=tree, key="make coverage-bed", base="b", checkout="/x")
         data = json.loads(path.read_text())
@@ -258,7 +300,7 @@ class TestKeysAndFiles:
             root, "t" * 40, "make stability-tunnel COUNT=1"
         )
 
-    def test_a_malformed_stamp_is_unreadable_not_evidence(self, tmp_path):
+    def test_a_malformed_stamp_is_unreadable_not_evidence(self, repo, tmp_path):
         root = _store(tmp_path)
         path = gt.stamp_path(root, "t" * 40, "make coverage-bed")
         path.parent.mkdir(parents=True)
@@ -285,14 +327,13 @@ class TestKeysAndFiles:
         ):
             path.write_text(bad)
             assert gt.read_stamp(path) is None, bad
-        repo = _repo(tmp_path)
         assert gt.lookup(repo, root, "t" * 40, "make coverage-bed").reason == "unreadable stamp"
         store = gt.load_store(root)
         assert store.stamps == []
         assert store.unreadable == [path]
 
-    def test_an_unreadable_file_under_another_tree_is_named_not_no_stamp(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_an_unreadable_file_under_another_tree_is_named_not_no_stamp(self, repo, tmp_path):
+        root = _store(tmp_path)
         other = gt.stamp_path(root, "o" * 40, "make coverage-bed")
         other.parent.mkdir(parents=True)
         other.write_text("{not json")
@@ -300,8 +341,8 @@ class TestKeysAndFiles:
             gt.lookup(repo, root, tree_hash(repo), "make coverage-bed").reason == "unreadable stamp"
         )
 
-    def test_a_stamp_whose_command_is_not_the_key_is_a_mismatch(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_a_stamp_whose_command_is_not_the_key_is_a_mismatch(self, repo, tmp_path):
+        root = _store(tmp_path)
         path = gt.write_stamp(root, tree="t" * 40, key="make coverage-bed", base="b", checkout="/x")
         data = json.loads(path.read_text())
         data["command"] = "make kmodcov"  # a digest collision, or a hand edit
@@ -318,8 +359,8 @@ class TestKeysAndFiles:
         assert gt.invalidate(repo, root, "make coverage-bed", tree="t" * 40) == [path]
         assert not path.exists()
 
-    def test_a_misnamed_file_is_never_a_candidate_at_another_tree(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_a_misnamed_file_is_never_a_candidate_at_another_tree(self, repo, tmp_path):
+        root = _store(tmp_path)
         s_tree = tree_hash(repo)
         # a conformance-bed-named file under S edited to claim kmodcov
         path = gt.write_stamp(
@@ -341,8 +382,8 @@ class TestKeysAndFiles:
             "the misnamed file is no candidate for coverage-bed"
         )
 
-    def test_exact_evidence_wins_without_a_store_scan(self, tmp_path, monkeypatch):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_exact_evidence_wins_without_a_store_scan(self, repo, tmp_path, monkeypatch):
+        root = _store(tmp_path)
         s_tree = tree_hash(repo)
         # another tree's stamp sits in the store: the exact hit must not read it
         gt.write_stamp(root, tree=s_tree, key="make coverage-bed", base="b", checkout="/elsewhere")
@@ -360,8 +401,8 @@ class TestKeysAndFiles:
         assert found.store is None, "no store was loaded"
         assert reads == [gt.stamp_path(root, t_tree, "make coverage-bed")], "one read, no scan"
 
-    def test_a_genuine_file_name_collision_is_a_command_mismatch(self, tmp_path, monkeypatch):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_a_genuine_file_name_collision_is_a_command_mismatch(self, repo, tmp_path, monkeypatch):
+        root = _store(tmp_path)
         monkeypatch.setattr(gt, "slug", lambda key: "collide")  # two known keys, one file name
         tree = tree_hash(repo)
         gt.write_stamp(root, tree=tree, key="make kmodcov", base="b", checkout=str(repo))
@@ -374,8 +415,8 @@ class TestKeysAndFiles:
             "the file is still its own key's evidence"
         )
 
-    def test_an_exact_path_stamp_that_claims_another_tree_is_not_evidence(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_an_exact_path_stamp_that_claims_another_tree_is_not_evidence(self, repo, tmp_path):
+        root = _store(tmp_path)
         path = gt.write_stamp(root, tree="t" * 40, key="make coverage-bed", base="b", checkout="/x")
         data = json.loads(path.read_text())
         data["tree"] = "u" * 40
@@ -384,14 +425,14 @@ class TestKeysAndFiles:
 
 
 class TestSatisfies:
-    def test_the_exact_tree(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_the_exact_tree(self, repo, tmp_path):
+        root = _store(tmp_path)
         tree = tree_hash(repo)
         gt.write_stamp(root, tree=tree, key="make coverage-bed", base="b", checkout=str(repo))
         assert gt.find_stamp(repo, root, tree, "make coverage-bed") is not None
 
-    def test_a_matrix_only_commit_with_no_run_behind_it_inherits_nothing(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_a_matrix_only_commit_with_no_run_behind_it_inherits_nothing(self, repo, tmp_path):
+        root = _store(tmp_path)
         gt.write_stamp(
             root,
             tree=tree_hash(repo),
@@ -403,8 +444,8 @@ class TestSatisfies:
         _git(repo, "commit", "-qam", "edit")
         assert gt.find_stamp(repo, root, tree_hash(repo), "make coverage-bed") is None
 
-    def test_another_trees_stamp_is_never_evidence_without_a_carry(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_another_trees_stamp_is_never_evidence_without_a_carry(self, repo, tmp_path):
+        root = _store(tmp_path)
         s_tree = tree_hash(repo)
         gt.write_stamp(root, tree=s_tree, key="make coverage-bed", base="b", checkout=str(repo))
         gt.write_stamp(
@@ -418,8 +459,8 @@ class TestSatisfies:
         _git(repo, "commit", "-qam", "code")
         assert gt.find_stamp(repo, root, tree_hash(repo), "make coverage-bed") is None
 
-    def test_a_pruned_tree_is_unreadable_never_an_exception(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_a_pruned_tree_is_unreadable_never_an_exception(self, repo, tmp_path):
+        root = _store(tmp_path)
         gt.write_stamp(
             root,
             tree="f" * 40,
@@ -436,8 +477,8 @@ class TestSatisfies:
             gt.lookup(repo, root, tree_hash(repo), "make coverage-bed").reason == "unreadable stamp"
         )
 
-    def test_a_different_path_list_names_both_bases(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_a_different_path_list_names_both_bases(self, repo, tmp_path):
+        root = _store(tmp_path)
         gt.write_stamp(
             root,
             tree=tree_hash(repo),
@@ -454,8 +495,8 @@ class TestSatisfies:
             == f"stamped for a different path list (base {'a' * 12} vs the remote's {'r' * 12})"
         )
 
-    def test_a_different_path_list_without_a_base_names_only_the_stamped_one(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_a_different_path_list_without_a_base_names_only_the_stamped_one(self, repo, tmp_path):
+        root = _store(tmp_path)
         tree = tree_hash(repo)
         gt.write_stamp(
             root,
@@ -468,15 +509,15 @@ class TestSatisfies:
         assert found.reason == f"stamped for a different path list (base {'a' * 12})"
         assert "vs the remote's" not in found.reason
 
-    def test_a_miss_hands_back_the_store_it_was_given(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_a_miss_hands_back_the_store_it_was_given(self, repo, tmp_path):
+        root = _store(tmp_path)
         given = gt.load_store(root)
         found = gt.lookup(repo, root, tree_hash(repo), "make coverage-bed", store=given)
         assert found.stamp is None
         assert found.store is given
 
-    def test_lookup_reads_the_store_once(self, tmp_path, monkeypatch):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_lookup_reads_the_store_once(self, repo, tmp_path, monkeypatch):
+        root = _store(tmp_path)
         for tree in ("a" * 40, "b" * 40, "c" * 40):
             gt.write_stamp(
                 root,
@@ -492,8 +533,8 @@ class TestSatisfies:
         gt.lookup(repo, root, tree_hash(repo), "make coverage-bed")
         assert len(reads) == 1 + 6, "the exact probe, then one read per stamp file, no re-reads"
 
-    def test_lookup_reads_each_non_stamp_file_once(self, tmp_path, monkeypatch):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_lookup_reads_each_non_stamp_file_once(self, repo, tmp_path, monkeypatch):
+        root = _store(tmp_path)
         tree = tree_hash(repo)
         gt.write_red(root, tree="a" * 40, key="make coverage-bed", checkout="/x")
         bad = gt.stamp_path(root, "b" * 40, "make coverage-bed")
@@ -515,16 +556,18 @@ class TestSatisfies:
 class TestInvalidate:
     """invalidate deletes only what cannot still be true (#650)."""
 
-    def test_an_unreadable_file_at_the_keys_name_goes_too(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_an_unreadable_file_at_the_keys_name_goes_too(self, repo, tmp_path):
+        root = _store(tmp_path)
         path = gt.stamp_path(root, "z" * 40, "make coverage-bed")
         path.parent.mkdir(parents=True)
         path.write_text("{bad")
         assert gt.invalidate(repo, root, "make coverage-bed", tree="z" * 40) == [path]
         assert not path.exists()
 
-    def test_a_pruned_trees_stamps_and_markers_for_the_key_go_whoever_wrote_them(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_a_pruned_trees_stamps_and_markers_for_the_key_go_whoever_wrote_them(
+        self, repo, tmp_path
+    ):
+        root = _store(tmp_path)
         gated = tree_hash(repo)
         gone = [
             gt.write_stamp(root, tree="a" * 40, key="make coverage-bed", base="b", checkout="/x"),
@@ -536,9 +579,9 @@ class TestInvalidate:
         assert not any(p.exists() for p in gone)
         assert gt.read_stamp(kept) is not None, "another key is never touched"
 
-    def test_the_pruned_check_spawns_git_once_however_many_trees(self, tmp_path, monkeypatch):
+    def test_the_pruned_check_spawns_git_once_however_many_trees(self, repo, tmp_path, monkeypatch):
         """Perf in operations: one ``cat-file --batch-check`` for every tree, under the lock."""
-        repo, root = _repo(tmp_path), _store(tmp_path)
+        root = _store(tmp_path)
         live = [_live_tree(repo, str(n)) for n in range(3)]
         dead = [c * 40 for c in "abcd"]
         for tree in live + dead:
@@ -559,25 +602,25 @@ class TestInvalidate:
         assert sorted(gone) == sorted(gt.stamp_path(root, t, LANE) for t in [*dead, "e" * 40])
         assert all(gt.stamp_path(root, t, LANE).exists() for t in live)
 
-    def test_nothing_for_the_key_spawns_no_git(self, tmp_path, monkeypatch):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_nothing_for_the_key_spawns_no_git(self, repo, tmp_path, monkeypatch):
+        root = _store(tmp_path)
         gt.write_stamp(root, tree="a" * 40, key="make kmodcov", base="b", checkout="/x")
         spawns = []
         monkeypatch.setattr(subprocess, "run", lambda *a, **k: spawns.append(a))
         assert gt.invalidate(repo, root, LANE, tree="z" * 40) == []
         assert spawns == []
 
-    def test_a_peer_checkouts_stamp_for_another_tree_survives(self, tmp_path):
+    def test_a_peer_checkouts_stamp_for_another_tree_survives(self, repo, tmp_path):
         """#650: gating tree A from checkout X never deletes tree B's stamp from checkout Y."""
-        repo, root = _repo(tmp_path), _store(tmp_path)
+        root = _store(tmp_path)
         a_tree, b_tree = tree_hash(repo), _live_tree(repo, "b")
         peer = gt.write_stamp(root, tree=b_tree, key="make coverage-bed", base="b", checkout="/y")
         assert gt.invalidate(repo, root, "make coverage-bed", tree=a_tree) == []
         assert gt.read_stamp(peer) is not None
 
-    def test_gating_landing_c_keeps_landing_as_stamps_from_this_checkout(self, tmp_path):
+    def test_gating_landing_c_keeps_landing_as_stamps_from_this_checkout(self, repo, tmp_path):
         """Gate landing A, then landing C in the same worktree before A is pushed."""
-        repo, root = _repo(tmp_path), _store(tmp_path)
+        root = _store(tmp_path)
         a_tree, c_tree = _live_tree(repo, "a"), tree_hash(repo)
         a_stamp = gt.write_stamp(
             root, tree=a_tree, key="make coverage-bed", base="b", checkout="/x"
@@ -585,15 +628,17 @@ class TestInvalidate:
         assert gt.invalidate(repo, root, "make coverage-bed", tree=c_tree) == []
         assert gt.read_stamp(a_stamp) is not None
 
-    def test_the_gated_trees_own_stamp_stays_for_the_lanes_outcome_to_replace(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_the_gated_trees_own_stamp_stays_for_the_lanes_outcome_to_replace(self, repo, tmp_path):
+        root = _store(tmp_path)
         u_tree = tree_hash(repo)
         own = gt.write_stamp(root, tree=u_tree, key="make coverage-bed", base="b", checkout="/y")
         assert gt.invalidate(repo, root, "make coverage-bed", tree=u_tree) == []
         assert gt.read_stamp(own) is not None
 
-    def test_an_unreadable_or_mismatched_file_under_another_tree_is_left_alone(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_an_unreadable_or_mismatched_file_under_another_tree_is_left_alone(
+        self, repo, tmp_path
+    ):
+        root = _store(tmp_path)
         unreadable = gt.stamp_path(root, "b" * 40, "make coverage-bed")
         unreadable.parent.mkdir(parents=True)
         unreadable.write_text("{bad")
@@ -607,9 +652,9 @@ class TestInvalidate:
         assert unreadable.exists()
         assert mismatched.exists()
 
-    def test_a_peers_write_between_load_and_delete_survives(self, tmp_path, monkeypatch):
+    def test_a_peers_write_between_load_and_delete_survives(self, repo, tmp_path, monkeypatch):
         """The load and the delete hold the store lock, so a peer cannot land in between."""
-        repo, root = _repo(tmp_path), _store(tmp_path)
+        root = _store(tmp_path)
         u_tree = tree_hash(repo)
         corrupt = gt.stamp_path(root, u_tree, LANE)
         corrupt.parent.mkdir(parents=True)
@@ -698,8 +743,8 @@ class TestStoreLock:
 
 
 class TestRedMarker:
-    def test_a_red_marker_is_neither_a_stamp_nor_unreadable(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_a_red_marker_is_neither_a_stamp_nor_unreadable(self, repo, tmp_path):
+        root = _store(tmp_path)
         tree = tree_hash(repo)
         path = gt.write_red(root, tree=tree, key="make coverage-bed", checkout="/x")
         assert path == gt.stamp_path(root, tree, "make coverage-bed")
@@ -770,8 +815,8 @@ class TestRedMarker:
         assert plan.bed is True
         assert "make coverage-bed" in plan.stamped
 
-    def test_a_red_marker_never_promotes_to_another_tree(self, tmp_path):
-        repo, root = _repo(tmp_path), _store(tmp_path)
+    def test_a_red_marker_never_promotes_to_another_tree(self, repo, tmp_path):
+        root = _store(tmp_path)
         s_tree = tree_hash(repo)
         gt.write_stamp(root, tree=s_tree, key="make kmodcov", base="b", checkout="/x")
         gt.write_red(root, tree=s_tree, key=LANE, checkout="/x")
@@ -782,9 +827,9 @@ class TestRedMarker:
         assert found.stamp is None
         assert found.reason == "no stamp"
 
-    def test_a_red_marker_on_a_live_tree_survives_invalidate(self, tmp_path):
+    def test_a_red_marker_on_a_live_tree_survives_invalidate(self, repo, tmp_path):
         """Only the lane's next outcome replaces a marker, so an interrupted re-run keeps it."""
-        repo, root = _repo(tmp_path), _store(tmp_path)
+        root = _store(tmp_path)
         u_tree, c_tree = tree_hash(repo), _live_tree(repo, "c")
         mine = gt.write_red(root, tree=u_tree, key=LANE, checkout="/x")
         other = gt.write_red(root, tree=c_tree, key=LANE, checkout="/x")
@@ -973,9 +1018,8 @@ def _inject_on_promotion(monkeypatch, key: str, write) -> "list[str]":
 
 class TestRunner:
     def test_the_runner_executes_the_stamped_lines_in_order_and_never_a_live_one(
-        self, tmp_path, monkeypatch
+        self, repo, monkeypatch
     ):
-        repo = _repo(tmp_path)
         for name in ("MAKEFLAGS", "MFLAGS", "PYTEST_ADDOPTS", "BASE"):
             monkeypatch.setenv(name, "x")
         budget = ("BED_LEASE_WAIT", "BED_LEASE_TTL", "BED_LEASE_DRAIN")
@@ -1008,15 +1052,15 @@ class TestRunner:
     def test_lane_env_keeps_the_lease_root_so_a_lane_reenters_the_gates_hold(self):
         assert gt.lane_env({"BED_LEASE_ROOT": "/r"}) == {"BED_LEASE_ROOT": "/r"}
 
-    def test_an_overridden_variable_refuses_before_any_lane(self, tmp_path, monkeypatch):
-        repo, runner = _repo(tmp_path), FakeRunner()
+    def test_an_overridden_variable_refuses_before_any_lane(self, repo, monkeypatch):
+        runner = FakeRunner()
         status, out, _ = _go(monkeypatch, repo, [LANE], runner, overridden=["BUMP"])
         assert status == 2
         assert runner.calls == []
         assert "came from the command line" in out
 
-    def test_dirt_refuses_before_any_lane(self, tmp_path, monkeypatch):
-        repo, runner = _repo(tmp_path), FakeRunner()
+    def test_dirt_refuses_before_any_lane(self, repo, monkeypatch):
+        runner = FakeRunner()
         test_a = repo / "tests" / "unit" / "test_a.py"
         test_a.write_text("def test_a():\n    assert True\n")
         status, out, _ = _go(monkeypatch, repo, [LANE], runner)
@@ -1032,8 +1076,7 @@ class TestRunner:
         assert status == 0
         assert runner.keys == [LANE]
 
-    def test_dirt_is_rechecked_before_every_lane(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_dirt_is_rechecked_before_every_lane(self, repo, monkeypatch):
         lines = [LANE, "make quick-guards"]
 
         def untracked():
@@ -1056,9 +1099,8 @@ class TestRunner:
         assert "NOT STAMPED" in out
 
     def test_the_first_red_lane_stops_the_run_and_leaves_only_a_peers_stamp_and_a_red_marker(
-        self, tmp_path, monkeypatch
+        self, repo, monkeypatch
     ):
-        repo = _repo(tmp_path)
         root = gt.stamps_root(repo, gt.STORE)
         p_tree = _live_tree(repo, "peer")
         _stamp(repo, "make coverage-bed", tree="a" * 40)  # a and b: trees no object store holds
@@ -1088,9 +1130,8 @@ class TestRunner:
             "an interrupted forced re-run keeps the tree's earlier green stamp: still true"
         )
 
-    def test_a_re_run_keeps_a_peer_worktrees_stamp_for_its_own_tree(self, tmp_path, monkeypatch):
+    def test_a_re_run_keeps_a_peer_worktrees_stamp_for_its_own_tree(self, repo, monkeypatch):
         """#650: a forced re-run here never erases what a peer checkout stamped for its tree."""
-        repo = _repo(tmp_path)
         root = gt.stamps_root(repo, gt.STORE)
         b_tree, c_tree = _live_tree(repo, "b"), _live_tree(repo, "c")
         _stamp(repo, LANE, tree=b_tree, checkout="/peer")
@@ -1104,11 +1145,8 @@ class TestRunner:
             [(b_tree, "/peer"), (c_tree, str(repo))]
         ), "every stamp that can still be true stays; the pruned tree's goes"
 
-    def test_a_forced_red_rerun_keeps_the_peers_stamp_and_promotes_nothing(
-        self, tmp_path, monkeypatch
-    ):
+    def test_a_forced_red_rerun_keeps_the_peers_stamp_and_promotes_nothing(self, repo, monkeypatch):
         """A red lane on U marks U red, so a peer's stamp of S never promotes to U."""
-        repo = _repo(tmp_path)
         root = gt.stamps_root(repo, gt.STORE)
         s_tree = tree_hash(repo)
         _measure(repo, '{"as_of": "2026-10-20"}\n')
@@ -1136,8 +1174,7 @@ class TestRunner:
         assert stamp.checkout == str(repo)
         assert gt.load_store(root).red == [], "the green run's stamp replaced the marker"
 
-    def test_red_then_interrupted_rerun_still_promotes_nothing(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_red_then_interrupted_rerun_still_promotes_nothing(self, repo, monkeypatch):
         root = gt.stamps_root(repo, gt.STORE)
         s_tree = tree_hash(repo)
         _measure(repo, '{"as_of": "2026-10-20"}\n')
@@ -1157,9 +1194,8 @@ class TestRunner:
         assert gt.exact_stamp(root, s_tree, LANE) is not None, "the peer's stamp stays"
 
     def test_a_lane_already_stamped_is_skipped_and_a_changed_paths_key_is_run(
-        self, tmp_path, monkeypatch
+        self, repo, monkeypatch
     ):
-        repo = _repo(tmp_path)
         a, b = 'make quick PATHS="tests/unit/a"', 'make quick PATHS="tests/unit/b"'
         _stamp(repo, a)
         runner = FakeRunner()
@@ -1168,8 +1204,7 @@ class TestRunner:
         assert runner.keys == [b]
         assert "1 stamped, 1 already stamped" in out
 
-    def test_force_runs_the_bed_half_even_with_a_valid_lane_stamp(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_force_runs_the_bed_half_even_with_a_valid_lane_stamp(self, repo, monkeypatch):
         root = gt.stamps_root(repo, gt.STORE)
         _stamp(repo, "make coverage-bed", checkout="/old")
         runner = FakeRunner()
@@ -1191,9 +1226,8 @@ class TestRunner:
         assert gt._default_runner("exit 3", tmp_path, dict(os.environ)) == gt.RunOutcome(3, "")
 
     def test_a_lane_that_rewrites_any_tracked_file_is_not_stamped_and_says_which(
-        self, tmp_path, monkeypatch
+        self, repo, monkeypatch
     ):
-        repo = _repo(tmp_path)
         bed = "make conformance-bed"
         runner = FakeRunner(effects={bed: lambda: _measure(repo, '{"as_of": "2026-10-20"}\n')})
         status, out, _ = _go(monkeypatch, repo, [bed, "make kmodcov"], runner)
@@ -1202,10 +1236,7 @@ class TestRunner:
         assert gt.exact_stamp(gt.stamps_root(repo, gt.STORE), tree_hash(repo), bed) is None
         assert "gate-tip: 0 stamped," in out
 
-    def test_a_lane_that_changes_the_tree_is_not_stamped_and_counts_red(
-        self, tmp_path, monkeypatch
-    ):
-        repo = _repo(tmp_path)
+    def test_a_lane_that_changes_the_tree_is_not_stamped_and_counts_red(self, repo, monkeypatch):
 
         def commit():
             (repo / "tests" / "unit" / "test_a.py").write_text("def test_a():\n    assert True\n")
@@ -1217,8 +1248,7 @@ class TestRunner:
         assert "NOT STAMPED" in out
         assert " 1 red\n" in out
 
-    def test_dry_run_lists_runs_nothing_and_writes_nothing(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_dry_run_lists_runs_nothing_and_writes_nothing(self, repo, monkeypatch):
         root = gt.stamps_root(repo, gt.STORE)
         _stamp(repo, LANE)
         with gt.store_lock(root):  # a store written through the runner always has its lock file
@@ -1236,8 +1266,8 @@ class TestRunner:
         assert status == 0
         assert _snapshot(root) == before
 
-    def test_an_unknown_goal_refuses_the_whole_run(self, tmp_path, monkeypatch):
-        repo, runner = _repo(tmp_path), FakeRunner()
+    def test_an_unknown_goal_refuses_the_whole_run(self, repo, monkeypatch):
+        runner = FakeRunner()
         # the real plan: the oracle emitting an unknown goal refuses as it classifies its lines
         monkeypatch.setattr(gs, "commands", lambda *a, **k: [LANE, "make frobnicate"])
         opts = _options(repo, runner, base="HEAD")
@@ -1247,8 +1277,7 @@ class TestRunner:
             "the oracle emitted a lane it does not classify: make frobnicate" in opts.out.getvalue()
         )
 
-    def test_a_stamp_written_in_one_worktree_is_honoured_from_another(self, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_stamp_written_in_one_worktree_is_honoured_from_another(self, repo, tmp_path):
         other = tmp_path / "other"
         _git(repo, "worktree", "add", "-q", "--detach", str(other), "HEAD")
         _stamp(repo, LANE)
@@ -1256,8 +1285,7 @@ class TestRunner:
         assert root == gt.stamps_root(repo, gt.STORE)
         assert gt.find_stamp(other, root, tree_hash(other), LANE) is not None
 
-    def test_the_cli_runs_main(self, tmp_path):
-        repo = _repo(tmp_path)
+    def test_the_cli_runs_main(self, repo):
         completed = subprocess.run(
             [
                 sys.executable,
@@ -1382,9 +1410,9 @@ class TestCensus:
 
 class TestPushCheck:
     def test_the_hook_reads_each_exact_file_once_and_the_history_at_most_once(
-        self, tmp_path, monkeypatch
+        self, published, monkeypatch
     ):
-        repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+        repo, _bare_repo, remote_sha, tip = published
         _stamp_tip(repo, remote_sha, tip)
         lanes = [
             gt.lane_key(line)
@@ -1412,8 +1440,8 @@ class TestPushCheck:
         assert len(reads) == len(lanes) + in_store
         assert max(reads.count(path) for path in set(reads)) <= 2
 
-    def test_a_refused_push_says_the_lane_went_red(self, tmp_path):
-        repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+    def test_a_refused_push_says_the_lane_went_red(self, published):
+        repo, _bare_repo, remote_sha, tip = published
         _stamp_tip(repo, remote_sha, tip)
         key = next(
             gt.lane_key(line)
@@ -1508,8 +1536,8 @@ class TestPushCheck:
             write()
         assert gt.stamp_refusal(repo, plan, ref="refs/heads/x", who="gate-tip") == []
 
-    def test_the_check_creates_nothing_without_a_store(self, tmp_path):
-        repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+    def test_the_check_creates_nothing_without_a_store(self, published):
+        repo, _bare_repo, remote_sha, tip = published
         root = gt.stamps_root(repo, gt.STORE)
         assert gt.missing_stamps(repo, gs.plan(repo, remote_sha, tip))
         assert not root.exists()
@@ -1522,15 +1550,15 @@ def _stamped_lanes(repo: Path, remote_sha: str, tip_sha: str) -> "list[str]":
 class TestTheOraclesLanes:
     """What the store is asked for: the plan's stamped lanes, never a live one."""
 
-    def test_live_goals_are_never_demanded(self, tmp_path):
-        repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+    def test_live_goals_are_never_demanded(self, published):
+        repo, _bare_repo, remote_sha, tip = published
         _stamp_tip(repo, remote_sha, tip)
         plan = gs.plan(repo, remote_sha, tip)
         assert plan.live, "the range owes live lines too"
         assert gt.missing_stamps(repo, plan) == []
 
-    def test_a_docs_only_tip_without_the_vocabulary_stamp_is_refused(self, tmp_path):
-        repo, _bare_repo, remote_sha, _base_tip = _published(tmp_path)
+    def test_a_docs_only_tip_without_the_vocabulary_stamp_is_refused(self, published):
+        repo, _bare_repo, remote_sha, _base_tip = published
         tip = _commit_file(repo, "docs/vocabulary-probe.md", "# probe\n", "docs only")
         plan = gs.plan(repo, remote_sha, tip)
         assert plan.stamped[0] == "make check-vocabulary"
@@ -1541,8 +1569,8 @@ class TestTheOraclesLanes:
         missing = gt.missing_stamps(repo, gs.plan(repo, remote_sha, tip))
         assert missing == [gt.Missing("make check-vocabulary", "no stamp")]
 
-    def test_a_lane_the_oracle_started_requiring_is_no_stamp(self, tmp_path, monkeypatch):
-        repo, _bare_repo, remote_sha, base_tip = _published(tmp_path)
+    def test_a_lane_the_oracle_started_requiring_is_no_stamp(self, published, monkeypatch):
+        repo, _bare_repo, remote_sha, base_tip = published
         tip = _commit_file(repo, "schemas/unrowed.json", "{}\n", "unrowed")
         assert "make coverage-bed" in gs.plan(repo, remote_sha, tip).stamped
         _stamp_tip(repo, remote_sha, tip)
@@ -1555,8 +1583,8 @@ class TestTheOraclesLanes:
 class TestAnotherTreesStampThroughTheCheck:
     """A tip whose tree is not the stamped one is missing the stamp, and the reason says so."""
 
-    def test_one_that_differs_elsewhere_names_the_stamp_checkout_and_base(self, tmp_path):
-        repo, _bare_repo, remote_sha, s_sha = _published(tmp_path)
+    def test_one_that_differs_elsewhere_names_the_stamp_checkout_and_base(self, published):
+        repo, _bare_repo, remote_sha, s_sha = published
         _stamp_tip(repo, remote_sha, s_sha)
         t_sha = _commit_file(repo, "tests/unit/cli/test_b.py", "def test_b(): assert 1\n", "edit")
         missing = gt.missing_stamps(repo, gs.plan(repo, remote_sha, t_sha))
@@ -1647,8 +1675,7 @@ def _junit_effect(repo: Path, group: str):
 
 
 class TestTimings:
-    def test_a_run_lane_records_its_timing_and_the_reports_it_wrote(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_a_run_lane_records_its_timing_and_the_reports_it_wrote(self, repo, monkeypatch):
         runner = FakeRunner(effects={LANE: _junit_effect(repo, "stability-unix")})
         status, _out, _ = _go(monkeypatch, repo, [LANE], runner)
         assert status == 0
@@ -1673,8 +1700,7 @@ class TestTimings:
         record = json.loads(stamp.path.read_text())
         assert record["timing"] == timing
 
-    def test_a_report_older_than_the_lane_is_not_the_lanes(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_a_report_older_than_the_lane_is_not_the_lanes(self, repo, monkeypatch):
         _junit_effect(repo, "quick")()
         old = repo / "reports" / "junit" / "quick" / "quick.xml"
         os.utime(old, (1, 1))
@@ -1685,8 +1711,7 @@ class TestTimings:
         assert stamp.timing is not None
         assert stamp.timing["junit"] == ["reports/junit/stability-unix/stability-unix.xml"]
 
-    def test_a_stamp_without_timing_is_still_evidence(self, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_stamp_without_timing_is_still_evidence(self, repo):
         _stamp(repo, LANE)
         stamp = gt.exact_stamp(gt.stamps_root(repo, gt.STORE), tree_hash(repo), LANE)
         assert stamp is not None
@@ -1694,8 +1719,7 @@ class TestTimings:
         record = json.loads(stamp.path.read_text())
         assert "timing" not in record
 
-    def test_a_timing_that_is_not_an_object_is_dropped_not_evidence_lost(self, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_timing_that_is_not_an_object_is_dropped_not_evidence_lost(self, repo):
         _stamp(repo, LANE)
         path = gt.stamp_path(gt.stamps_root(repo, gt.STORE), tree_hash(repo), LANE)
         record = json.loads(path.read_text())
@@ -1705,16 +1729,15 @@ class TestTimings:
         assert stamp is not None
         assert stamp.timing is None
 
-    def test_a_promoted_stamp_carries_no_timing(self, tmp_path):
-        case, root, runner = _carried_run(tmp_path)
+    def test_a_promoted_stamp_carries_no_timing(self, docs_landing):
+        case, root, runner = _carried_run(docs_landing)
         assert gt.run(_options(case.repo, runner)) == 0
         promoted = gt.exact_stamp(root, case.t1, K)
         assert promoted is not None
         assert promoted.promoted_from == case.t0
         assert promoted.timing is None
 
-    def test_a_red_lane_records_its_timing_on_the_marker(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_a_red_lane_records_its_timing_on_the_marker(self, repo, monkeypatch):
         runner = FakeRunner(statuses={LANE: 1})
         status, _out, _ = _go(monkeypatch, repo, [LANE], runner)
         assert status == 1
@@ -1724,8 +1747,7 @@ class TestTimings:
         assert red.timing is not None
         assert red.timing["elapsed_s"] >= 0
 
-    def test_the_run_ends_with_a_timing_table(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_the_run_ends_with_a_timing_table(self, repo, monkeypatch):
         _stamp(repo, "make quick-guards")
         lines = ["make check-breaking RANGE=x..HEAD", LANE, "make quick-guards", "make quick"]
         runner = FakeRunner(statuses={"make quick": 1})
@@ -1741,8 +1763,7 @@ class TestTimings:
         assert re.fullmatch(r"\s+\d+ s\s+red\s+make quick", rows[4])
         assert len(rows) == 5
 
-    def test_a_dry_run_lists_outcomes_without_elapsed(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_a_dry_run_lists_outcomes_without_elapsed(self, repo, monkeypatch):
         _stamp(repo, LANE)
         status, out, _ = _go(monkeypatch, repo, [LANE, "make quick"], FakeRunner(), dry_run=True)
         assert status == 1
@@ -1750,8 +1771,7 @@ class TestTimings:
         assert re.search(r"\n\s+missing\s+make quick\n", out)
         assert " s " not in out.split("gate-tip: timings")[1]
 
-    def test_timings_prints_the_stored_table_for_a_tree(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_timings_prints_the_stored_table_for_a_tree(self, repo, monkeypatch):
         runner = FakeRunner(statuses={"make quick": 1})
         _go(monkeypatch, repo, [LANE, "make quick"], runner)
         _stamp(repo, "make quick-guards")  # a stamp with no timing (an older record's)
@@ -1769,8 +1789,7 @@ class TestTimings:
         assert gt.main(["--timings", "HEAD"]) == 0
         assert gt.main(["--timings", tree_hash(repo)]) == 0
 
-    def test_timings_for_a_tree_without_stamps_says_so(self, tmp_path, capsys):
-        repo = _repo(tmp_path)
+    def test_timings_for_a_tree_without_stamps_says_so(self, repo, capsys):
         assert gt.main(["--timings", "--repo", str(repo)]) == 0
         assert "no stamps" in capsys.readouterr().out
         with pytest.raises(gate_stamp_common.GateError):
@@ -1779,9 +1798,8 @@ class TestTimings:
     def test_the_gate_tip_help_names_the_timings_switch(self):
         assert "--timings" in MAKEFILE
 
-    def test_each_lane_lists_only_the_reports_it_wrote(self, tmp_path, monkeypatch):
+    def test_each_lane_lists_only_the_reports_it_wrote(self, repo, monkeypatch):
         """Lane 1's report is on disk when lane 2 starts; lane 2's start is the cut."""
-        repo = _repo(tmp_path)
         quick = "make quick"
         runner = FakeRunner(
             effects={
@@ -1800,9 +1818,8 @@ class TestTimings:
         assert first.timing["junit"] == ["reports/junit/stability-unix/stability-unix.xml"]
         assert second.timing["junit"] == ["reports/junit/quick/quick.xml"]
 
-    def test_an_untouched_report_is_never_the_lanes_whatever_its_mtime(self, tmp_path, monkeypatch):
+    def test_an_untouched_report_is_never_the_lanes_whatever_its_mtime(self, repo, monkeypatch):
         """No clock reference: a report present and unchanged before the lane is excluded."""
-        repo = _repo(tmp_path)
         _junit_effect(repo, "quick")()
         stale = repo / "reports" / "junit" / "quick" / "quick.xml"
         future = time.time() + 3600
@@ -1814,8 +1831,7 @@ class TestTimings:
         assert stamp.timing is not None
         assert stamp.timing["junit"] == ["reports/junit/stability-unix/stability-unix.xml"]
 
-    def test_a_report_the_lane_rewrites_in_place_is_the_lanes(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_a_report_the_lane_rewrites_in_place_is_the_lanes(self, repo, monkeypatch):
         _junit_effect(repo, "stability-unix")()
         report = repo / "reports" / "junit" / "stability-unix" / "stability-unix.xml"
         os.utime(report, (1, 1))
@@ -1829,9 +1845,8 @@ class TestTimings:
         assert stamp.timing is not None
         assert stamp.timing["junit"] == ["reports/junit/stability-unix/stability-unix.xml"]
 
-    def test_a_failure_while_measuring_never_touches_the_verdict(self, tmp_path, monkeypatch):
+    def test_a_failure_while_measuring_never_touches_the_verdict(self, repo, monkeypatch):
         """A red lane under --force must leave its marker even when the timing raises."""
-        repo = _repo(tmp_path)
         _stamp(repo, LANE)  # the earlier green stamp a forced re-run keeps until the lane ends
         calls = {"n": 0}
 
@@ -1856,9 +1871,8 @@ class TestTimings:
         assert stamp.timing is None, "the green lane is stamped, without a timing"
 
     def test_a_snapshot_that_cannot_be_taken_at_the_start_leaves_junit_empty(
-        self, tmp_path, monkeypatch
+        self, repo, monkeypatch
     ):
-        repo = _repo(tmp_path)
         monkeypatch.setattr(
             gate_stamp_common, "junit_snapshot", lambda _repo: (_ for _ in ()).throw(OSError())
         )
@@ -1877,9 +1891,8 @@ class TestTimings:
         assert gate_stamp_common.nproc() == 8
 
     def test_a_lane_that_changes_the_tree_gets_a_not_stamped_row_with_its_elapsed(
-        self, tmp_path, monkeypatch
+        self, repo, monkeypatch
     ):
-        repo = _repo(tmp_path)
         runner = FakeRunner(
             effects={
                 LANE: lambda: (repo / "tests" / "unit" / "test_a.py").write_text("# changed\n")
@@ -1890,10 +1903,9 @@ class TestTimings:
         assert re.search(rf"\n\s+\d+ s\s+not stamped\s+{re.escape(LANE)}\n", out)
 
     def test_a_dirty_tree_before_the_lane_gets_a_not_stamped_row_without_elapsed(
-        self, tmp_path, monkeypatch
+        self, repo, monkeypatch
     ):
         """A peer dirties the tree between lane 1's stamp and lane 2's start."""
-        repo = _repo(tmp_path)
         real = gt._already_stamped
 
         def peer_then_lookup(ctx, label, key):
@@ -1908,8 +1920,7 @@ class TestTimings:
         assert re.search(r"\n\s+not stamped\s+make quick\n", out)
         assert not re.search(r"\d+ s\s+not stamped\s+make quick", out)
 
-    def test_timings_orders_the_rows_by_when_they_were_written(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_timings_orders_the_rows_by_when_they_were_written(self, repo, monkeypatch):
         monkeypatch.setattr(gt, "utc_now", lambda: "2026-01-01T00:00:09+00:00")
         _stamp(repo, "make quick")
         monkeypatch.setattr(gt, "utc_now", lambda: "2026-01-01T00:00:01+00:00")
@@ -1919,8 +1930,7 @@ class TestTimings:
         assert lines[2].endswith("make quick")
         assert "2026-01-01T00:00:01+00:00" in lines[1]
 
-    def test_timings_takes_a_commit_id_as_a_rev(self, tmp_path, capsys):
-        repo = _repo(tmp_path)
+    def test_timings_takes_a_commit_id_as_a_rev(self, repo, capsys):
         _stamp(repo, LANE)
         commit = _git(repo, "rev-parse", "HEAD").strip()
         assert gt.main(["--timings", commit, "--repo", str(repo)]) == 0
@@ -1928,8 +1938,7 @@ class TestTimings:
         assert f"timings for tree {tree_hash(repo)[:12]} (1 lane(s);" in out
         assert out.rstrip().endswith(LANE)
 
-    def test_a_malformed_timing_is_dropped_and_the_table_still_prints(self, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_malformed_timing_is_dropped_and_the_table_still_prints(self, repo):
         _stamp(repo, LANE)
         path = gt.stamp_path(gt.stamps_root(repo, gt.STORE), tree_hash(repo), LANE)
         record = json.loads(path.read_text())
@@ -1941,18 +1950,14 @@ class TestTimings:
             lines = gt.timings(repo, gt.stamps_root(repo, gt.STORE), tree_hash(repo))
             assert re.fullmatch(r"\s+stamped\s+\S+\s+" + re.escape(LANE), lines[1]), lines
 
-    def test_the_timings_switch_excludes_the_other_modes(self, tmp_path, capsys):
-        repo = _repo(tmp_path)
+    def test_the_timings_switch_excludes_the_other_modes(self, repo, capsys):
         for argv in (["--timings", "--dry-run"], ["--timings", "--pre-push"]):
             with pytest.raises(SystemExit) as exc:
                 gt.main([*argv, "--repo", str(repo)])
             assert exc.value.code == 2
             assert "not allowed with" in capsys.readouterr().err
 
-    def test_an_empty_rev_means_head_and_never_starts_the_runner(
-        self, tmp_path, monkeypatch, capsys
-    ):
-        repo = _repo(tmp_path)
+    def test_an_empty_rev_means_head_and_never_starts_the_runner(self, repo, monkeypatch, capsys):
         monkeypatch.setattr(gt, "run", lambda _opts: pytest.fail("the runner started"))
         assert gt.main(["--timings", "", "--repo", str(repo)]) == 0
         assert "no stamps for tree" in capsys.readouterr().out
@@ -1970,10 +1975,9 @@ BED = ["make check-breaking", "make check-python", "make coverage-bed", gs.STABI
 STATIC = ["make check-breaking", "make check-python", "make collect-check"]
 
 
-def _spied(monkeypatch, tmp_path, runner=None, replies=None):
-    repo = _repo(tmp_path)
+def _spied(monkeypatch, runner=None, replies=None):
     gh = fg.scripted_gh([fg.GhReply([], stdout="{}")] if replies is None else replies)
-    return repo, _lease_spy(monkeypatch, runner or FakeRunner(), gh)
+    return _lease_spy(monkeypatch, runner or FakeRunner(), gh)
 
 
 def _raise(exc):
@@ -1991,16 +1995,16 @@ class TestLease:
     one keeps it (the bed is not idle).
     """
 
-    def test_a_static_tip_takes_no_lease(self, monkeypatch, tmp_path):
-        repo, spy = _spied(monkeypatch, tmp_path)
+    def test_a_static_tip_takes_no_lease(self, monkeypatch, repo):
+        spy = _spied(monkeypatch)
         status, _out, _ = _go(monkeypatch, repo, STATIC, spy.runner, gh=spy.gh)
         assert status == 0
         assert spy.events == ["run make check-python", "run make collect-check", "gh api"]
 
     def test_the_lease_is_taken_before_the_first_missing_bed_lane_and_released_before_the_post(
-        self, monkeypatch, tmp_path
+        self, monkeypatch, repo
     ):
-        repo, spy = _spied(monkeypatch, tmp_path)
+        spy = _spied(monkeypatch)
         status, _out, _ = _go(monkeypatch, repo, BED, spy.runner, gh=spy.gh)
         assert status == 0
         assert spy.events == [
@@ -2012,26 +2016,26 @@ class TestLease:
             "gh api",
         ]
 
-    def test_a_bed_tip_whose_bed_lanes_are_stamped_never_calls_acquire(self, monkeypatch, tmp_path):
-        repo, spy = _spied(monkeypatch, tmp_path)
+    def test_a_bed_tip_whose_bed_lanes_are_stamped_never_calls_acquire(self, monkeypatch, repo):
+        spy = _spied(monkeypatch)
         for key in ("make coverage-bed", gs.STABILITY_UNIX):
             _stamp(repo, key)
         status, _out, _ = _go(monkeypatch, repo, BED, spy.runner, gh=spy.gh)
         assert status == 0
         assert "acquire" not in spy.events
 
-    def test_a_dry_run_takes_no_lease_and_calls_gh_never(self, monkeypatch, tmp_path):
-        repo, spy = _spied(monkeypatch, tmp_path, replies=[])
+    def test_a_dry_run_takes_no_lease_and_calls_gh_never(self, monkeypatch, repo):
+        spy = _spied(monkeypatch, replies=[])
         status, _out, _ = _go(monkeypatch, repo, BED, spy.runner, dry_run=True, gh=spy.gh)
         assert status == 1
         assert spy.events == []
         assert spy.gh.calls == []
 
     def test_a_red_bed_lane_releases_the_lease_once_before_the_head_status_is_read(
-        self, monkeypatch, tmp_path
+        self, monkeypatch, repo
     ):
         runner = FakeRunner(statuses={gs.STABILITY_UNIX: 1})
-        repo, spy = _spied(monkeypatch, tmp_path, runner=runner)
+        spy = _spied(monkeypatch, runner=runner)
         status, _out, _ = _go(monkeypatch, repo, BED, spy.runner, gh=spy.gh)
         assert status == 1
         assert spy.events[-2:] == ["release", "gh api"]
@@ -2039,28 +2043,28 @@ class TestLease:
         assert "reap" not in spy.events
 
     def test_an_interrupt_inside_a_bed_lane_reaps_then_releases_and_posts_nothing(
-        self, monkeypatch, tmp_path
+        self, monkeypatch, repo
     ):
         runner = FakeRunner(effects={gs.STABILITY_UNIX: _raise(KeyboardInterrupt())})
-        repo, spy = _spied(monkeypatch, tmp_path, runner=runner)
+        spy = _spied(monkeypatch, runner=runner)
         status, out, _ = _go(monkeypatch, repo, BED, spy.runner, gh=spy.gh)
         assert status == gt.EXIT_INTERRUPTED
         assert spy.events[-3:] == [f"run {gs.STABILITY_UNIX}", "reap", "release"]
         assert "gh api" not in spy.events
         assert "reaping the bed and releasing the lease" in out
 
-    def test_an_interrupt_before_any_bed_lane_reaps_nothing(self, monkeypatch, tmp_path):
+    def test_an_interrupt_before_any_bed_lane_reaps_nothing(self, monkeypatch, repo):
         runner = FakeRunner(effects={"make check-python": _raise(KeyboardInterrupt())})
-        repo, spy = _spied(monkeypatch, tmp_path, runner=runner)
+        spy = _spied(monkeypatch, runner=runner)
         status, out, _ = _go(monkeypatch, repo, BED, spy.runner, gh=spy.gh)
         assert status == gt.EXIT_INTERRUPTED
         assert spy.events == ["run make check-python"]
         assert "no lease was taken, nothing to reap" in out
 
-    def test_an_undrained_interrupt_keeps_the_lease(self, monkeypatch, tmp_path):
+    def test_an_undrained_interrupt_keeps_the_lease(self, monkeypatch, repo):
         # (pgid, pids), as the runner's own UndrainedError carries them
         runner = FakeRunner(effects={gs.STABILITY_UNIX: _raise(UndrainedError(4242, [4243]))})
-        repo, spy = _spied(monkeypatch, tmp_path, runner=runner)
+        spy = _spied(monkeypatch, runner=runner)
         with pytest.raises(UndrainedError):
             _go(monkeypatch, repo, BED, spy.runner, gh=spy.gh)
         assert "acquire" in spy.events
@@ -2068,9 +2072,8 @@ class TestLease:
         assert "reap" not in spy.events
 
     def test_a_bed_lane_after_a_lane_that_dirtied_a_tracked_file_takes_no_lease(
-        self, monkeypatch, tmp_path
+        self, monkeypatch, repo
     ):
-        repo = _repo(tmp_path)
         # the static lane rewrites a tracked file: not stamped, so the bed lane after it
         # never runs
         runner = FakeRunner(effects={"make check-python": lambda: _measure(repo, '{"x": 1}\n')})
@@ -2080,9 +2083,9 @@ class TestLease:
         assert "NOT STAMPED (the tree changed under the lane: schemas/support_matrix.json)" in out
         assert spy.events == ["run make check-python"]
 
-    def test_a_reap_that_raises_keeps_the_lease(self, monkeypatch, tmp_path):
+    def test_a_reap_that_raises_keeps_the_lease(self, monkeypatch, repo):
         runner = FakeRunner(effects={gs.STABILITY_UNIX: _raise(KeyboardInterrupt())})
-        repo, spy = _spied(monkeypatch, tmp_path, runner=runner)
+        spy = _spied(monkeypatch, runner=runner)
 
         def failing_reap(cell, pid):
             spy.events.append("reap")
@@ -2097,9 +2100,9 @@ class TestLease:
             "gate-tip: the reap failed (console busy); the lease is kept — run make bed-reap" in out
         )
 
-    def test_a_second_interrupt_during_the_reap_keeps_the_lease(self, monkeypatch, tmp_path):
+    def test_a_second_interrupt_during_the_reap_keeps_the_lease(self, monkeypatch, repo):
         runner = FakeRunner(effects={gs.STABILITY_UNIX: _raise(KeyboardInterrupt())})
-        repo, spy = _spied(monkeypatch, tmp_path, runner=runner)
+        spy = _spied(monkeypatch, runner=runner)
 
         def interrupted_reap(cell, pid):
             spy.events.append("reap")
@@ -2123,14 +2126,16 @@ class TestLease:
         assert "no lease is held" not in opts.out.getvalue()
         assert "the lease is kept" in opts.out.getvalue()
 
-    def test_a_lane_that_raises_releases_the_lease(self, monkeypatch, tmp_path):
+    def test_a_lane_that_raises_releases_the_lease(self, monkeypatch, repo):
         runner = FakeRunner(effects={gs.STABILITY_UNIX: _raise(RuntimeError("boom"))})
-        repo, spy = _spied(monkeypatch, tmp_path, runner=runner)
+        spy = _spied(monkeypatch, runner=runner)
         with pytest.raises(RuntimeError):
             _go(monkeypatch, repo, BED, spy.runner, gh=spy.gh)
         assert spy.events[-2:] == [f"run {gs.STABILITY_UNIX}", "release"]
 
-    def test_acquire_lease_loads_the_lab_and_holds_it_for_this_pid(self, monkeypatch, tmp_path):
+    def test_acquire_lease_loads_the_lab_and_holds_it_for_this_pid(
+        self, monkeypatch, repo, tmp_path
+    ):
         monkeypatch.undo()  # the real _acquire_lease, not the autouse double
         lab = tmp_path / "cell" / "lab.json"
         lab.parent.mkdir()
@@ -2142,7 +2147,6 @@ class TestLease:
             "scripts.bed_lease.acquire",
             lambda cell, pid, purpose: seen.append((cell, pid, purpose)) or 0,
         )
-        repo = _repo(tmp_path)
         _oracle(monkeypatch, repo, BED)
         opts = _options(repo, FakeRunner(), lab=lab)
         ctx = gt._new_run(opts, gt._plan(opts))
@@ -2162,23 +2166,21 @@ class TestLease:
         with pytest.raises(gt.GateError, match="--lab is required to run a bed lane"):
             gt._acquire_lease(gt._new_run(opts, gt._plan(opts)))
 
-    def test_a_lab_file_the_lease_refuses_is_a_gate_error(self, monkeypatch, tmp_path):
+    def test_a_lab_file_the_lease_refuses_is_a_gate_error(self, monkeypatch, repo, tmp_path):
         monkeypatch.undo()
         monkeypatch.setenv("BED_LEASE_ROOT", str(tmp_path / "lease"))
-        repo = _repo(tmp_path)
         _oracle(monkeypatch, repo, BED)
         opts = _options(repo, FakeRunner(), lab=tmp_path / "absent.json")
         with pytest.raises(gt.GateError, match="no lab file at"):
             gt._acquire_lease(gt._new_run(opts, gt._plan(opts)))
 
-    def test_release_lease_releases_this_pid_and_clears_the_lease(self, monkeypatch, tmp_path):
+    def test_release_lease_releases_this_pid_and_clears_the_lease(self, monkeypatch, repo):
         monkeypatch.undo()
         seen = []
         monkeypatch.setattr(
             "scripts.bed_lease.release",
             lambda cell, pid, *, force: seen.append((cell, pid, force)) or 0,
         )
-        repo = _repo(tmp_path)
         _oracle(monkeypatch, repo, BED)
         opts = _options(repo, FakeRunner())
         ctx = gt._new_run(opts, gt._plan(opts))
@@ -2188,7 +2190,7 @@ class TestLease:
         assert seen == [(cell, 4242, False)]
         assert ctx.lease is None
 
-    def test_the_runner_is_the_lease_taker_the_census_names(self, monkeypatch, tmp_path):
+    def test_the_runner_is_the_lease_taker_the_census_names(self, monkeypatch, repo):
         from tests.unit.test_lane_invariants import LEASE_INSIDE
 
         assert LEASE_INSIDE == ["gate-tip", "land"]
@@ -2198,14 +2200,12 @@ class TestLease:
         monkeypatch.setattr(
             "scripts.bed_lease.acquire", lambda cell, pid, purpose: purposes.append(purpose) or 0
         )
-        repo = _repo(tmp_path)
         _oracle(monkeypatch, repo, BED)
         opts = _options(repo, FakeRunner())
         gt._acquire_lease(gt._new_run(opts, gt._plan(opts)))
         assert purposes == ["gate-tip"]
 
-    def test_an_ignored_source_planted_during_a_lane_blocks_its_stamp(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_an_ignored_source_planted_during_a_lane_blocks_its_stamp(self, monkeypatch, repo):
         (repo / ".git/info/exclude").write_text("src/otto/gone/\n")
 
         def plant():
@@ -2221,8 +2221,7 @@ class TestLease:
 class TestStatus:
     """A green gate posts ``local-gate``; a red one flips a success HEAD already carries."""
 
-    def test_a_green_gate_posts_the_status_with_the_plan_s_description(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_green_gate_posts_the_status_with_the_plan_s_description(self, monkeypatch, repo):
         gh = fg.scripted_gh([fg.GhReply([], stdout="{}")])
         status, out, opts = _go(monkeypatch, repo, STATIC, FakeRunner(), gh=gh)
         plan = gt._plan(opts)
@@ -2232,15 +2231,15 @@ class TestStatus:
         assert "state=success" in gh.calls[0]
         assert f"gate-tip: posted local-gate on {plan.tip_sha[:12]}" in out
 
-    def test_a_failed_post_does_not_fail_a_green_gate(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_failed_post_does_not_fail_a_green_gate(self, monkeypatch, repo):
         gh = fg.scripted_gh([fg.GhReply([], status=1, stderr="HTTP 422: No commit found for SHA")])
         status, out, _ = _go(monkeypatch, repo, STATIC, FakeRunner(), gh=gh)
         assert status == 0
         assert "local-gate not posted: push the branch, then make gate-status" in out
 
-    def test_a_remote_that_is_not_github_does_not_fail_a_green_gate(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_remote_that_is_not_github_does_not_fail_a_green_gate(
+        self, monkeypatch, repo, tmp_path
+    ):
         _git(repo, "remote", "set-url", "origin", str(tmp_path / "bare.git"))
         status, out, opts = _go(monkeypatch, repo, STATIC, FakeRunner())
         assert status == 0
@@ -2248,9 +2247,8 @@ class TestStatus:
         assert opts.gh.calls == []
 
     def test_a_red_lane_posts_a_failure_only_when_head_already_carries_a_success(
-        self, monkeypatch, tmp_path
+        self, monkeypatch, repo
     ):
-        repo = _repo(tmp_path)
         gh = fg.scripted_gh(
             [
                 fg.GhReply(["commits/"], stdout=_success_body(monkeypatch, repo, STATIC)),
@@ -2268,8 +2266,7 @@ class TestStatus:
         assert status == 1
         assert all(c[:3] != ["api", "-X", "POST"] for c in gh.calls)
 
-    def test_publish_failure_says_when_the_status_cannot_be_read(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_publish_failure_says_when_the_status_cannot_be_read(self, monkeypatch, repo):
         gh = fg.scripted_gh([fg.GhReply(["commits/"], status=1, stderr="HTTP 403: Forbidden")])
         runner = FakeRunner(statuses={"make collect-check": 1})
         status, out, _ = _go(monkeypatch, repo, STATIC, runner, gh=gh)
@@ -2278,8 +2275,7 @@ class TestStatus:
         assert "HTTP 403" in out
         assert all(c[:3] != ["api", "-X", "POST"] for c in gh.calls)
 
-    def test_a_lane_that_is_only_not_stamped_reads_no_head_status(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_lane_that_is_only_not_stamped_reads_no_head_status(self, monkeypatch, repo):
 
         def untracked():
             (repo / "tests" / "unit" / "test_new.py").write_text("def test_n():\n    pass\n")
@@ -2289,8 +2285,7 @@ class TestStatus:
         assert status == 1
         assert opts.gh.calls == [], "no red marker: nothing a failure could name"
 
-    def test_the_post_runs_under_the_exclusive_store_lock(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_the_post_runs_under_the_exclusive_store_lock(self, monkeypatch, repo):
         root = gt.stamps_root(repo, gt.STORE)
         seen = []
 
@@ -2303,12 +2298,9 @@ class TestStatus:
         assert status == 0
         assert seen == [False]
 
-    def test_a_peer_publisher_or_red_writer_waits_behind_a_stalled_post(
-        self, monkeypatch, tmp_path
-    ):
+    def test_a_peer_publisher_or_red_writer_waits_behind_a_stalled_post(self, monkeypatch, repo):
         # the POST is in flight: a second `gate-status` (exclusive, to re-validate) and a
         # peer's `_mark_red` (exclusive, to write) both block, out of process
-        repo = _repo(tmp_path)
         _oracle(monkeypatch, repo, STATIC)
         _stamp(repo, "make check-python")
         _stamp(repo, "make collect-check")
@@ -2325,11 +2317,10 @@ class TestStatus:
         assert _peer_probe(lock) == "free", "released after the post"
 
     def test_a_post_that_times_out_releases_the_lock_and_is_reported_not_posted(
-        self, monkeypatch, tmp_path
+        self, monkeypatch, repo
     ):
         # a hung gh holds the store lock for run_gh's timeout at most; afterwards a peer gets
         # in and the gate's exit status is untouched
-        repo = _repo(tmp_path)
         lock = gt.stamps_root(repo, gt.STORE) / gate_stamp_common.LOCK_FILE
         # what run_gh returns after its bound (pinned in test_local_gate_status)
         timed_out = fg.scripted_gh([fg.GhReply([], status=124, stderr="gh timed out after 30s")])
@@ -2338,10 +2329,7 @@ class TestStatus:
         assert "local-gate not posted: gh timed out after 30s" in out
         assert _peer_probe(lock) == "free"
 
-    def test_a_red_marker_that_landed_before_the_lock_refuses_a_success(
-        self, monkeypatch, tmp_path
-    ):
-        repo = _repo(tmp_path)
+    def test_a_red_marker_that_landed_before_the_lock_refuses_a_success(self, monkeypatch, repo):
         _oracle(monkeypatch, repo, STATIC)
         _stamp(repo, "make check-python")
         _stamp(repo, "make collect-check")
@@ -2355,8 +2343,7 @@ class TestStatus:
         assert "make collect-check" in out.message
         assert opts.gh.calls == []
 
-    def test_a_failure_that_a_later_green_superseded_is_not_published(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_failure_that_a_later_green_superseded_is_not_published(self, monkeypatch, repo):
         opts = _options(repo, FakeRunner(), gh=fg.scripted_gh([fg.GhReply([], stdout="{}")]))
         _oracle(monkeypatch, repo, STATIC)
         plan = gt._plan(opts)
@@ -2369,8 +2356,7 @@ class TestStatus:
         assert "no longer red" in out.message
         assert opts.gh.calls == []
 
-    def test_a_failure_whose_lanes_are_still_red_is_published(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_failure_whose_lanes_are_still_red_is_published(self, monkeypatch, repo):
         opts = _options(repo, FakeRunner())
         _oracle(monkeypatch, repo, STATIC)
         plan = gt._plan(opts)
@@ -2380,8 +2366,7 @@ class TestStatus:
         assert out == gt.PublishOutcome(True, "")
         assert "state=failure" in opts.gh.calls[0]
 
-    def test_a_failure_that_names_no_red_lane_is_not_published(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_failure_that_names_no_red_lane_is_not_published(self, monkeypatch, repo):
         opts = _options(repo, FakeRunner())
         _oracle(monkeypatch, repo, STATIC)
         for red_keys in (None, []):
@@ -2421,9 +2406,8 @@ class TestStatus:
         assert "never make coverage" not in "\n".join(lines)
 
     def test_gate_status_refuses_an_unstamped_tree_posts_a_stamped_one_and_then_admits(
-        self, monkeypatch, tmp_path
+        self, monkeypatch, repo
     ):
-        repo = _repo(tmp_path)
         _oracle(monkeypatch, repo, STATIC)
         gh = fg.scripted_gh(
             [fg.GhReply(["statuses/"], stdout="{}"), fg.GhReply(["run", "list"], stdout="[]")]
@@ -2439,8 +2423,7 @@ class TestStatus:
         assert gt.status_command(opts) == 0
         assert [c[:2] for c in gh.calls] == [["api", "-X"], ["run", "list"]]
 
-    def test_gate_status_refuses_a_red_marker(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_gate_status_refuses_a_red_marker(self, monkeypatch, repo):
         _oracle(monkeypatch, repo, STATIC)
         opts = _options(repo, FakeRunner())
         _stamp(repo, "make check-python")
@@ -2450,8 +2433,7 @@ class TestStatus:
         assert gt.status_command(opts) == 1
         assert opts.gh.calls == []
 
-    def test_gate_status_reports_a_post_it_could_not_make(self, monkeypatch, tmp_path, capsys):
-        repo = _repo(tmp_path)
+    def test_gate_status_reports_a_post_it_could_not_make(self, monkeypatch, repo, capsys):
         _oracle(monkeypatch, repo, STATIC)
         _stamp(repo, "make check-python")
         _stamp(repo, "make collect-check")
@@ -2462,8 +2444,7 @@ class TestStatus:
             in capsys.readouterr().err
         )
 
-    def test_the_status_cli_runs_status_command(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_the_status_cli_runs_status_command(self, monkeypatch, repo):
         seen = []
         monkeypatch.setattr(gt, "status_command", lambda opts: seen.append(opts) or 0)
         assert gt.main(["--repo", str(repo), "--status", "--remote", "origin"]) == 0
@@ -2471,12 +2452,9 @@ class TestStatus:
         with pytest.raises(SystemExit):
             gt.main(["--repo", str(repo), "--status", "--dry-run"])
 
-    def test_an_interrupted_status_exits_130_without_a_traceback(
-        self, monkeypatch, tmp_path, capsys
-    ):
+    def test_an_interrupted_status_exits_130_without_a_traceback(self, monkeypatch, repo, capsys):
         import signal
 
-        repo = _repo(tmp_path)
         before = signal.getsignal(signal.SIGTERM)
 
         def interrupted(_opts):
@@ -2491,8 +2469,8 @@ class TestStatus:
 class TestBase:
     """The base is the fetched main unless one is given; a dry run never fetches."""
 
-    def test_the_default_base_is_the_fetched_main(self, monkeypatch, tmp_path):
-        repo, _bare_repo, remote_sha, _tip = _published(tmp_path)
+    def test_the_default_base_is_the_fetched_main(self, monkeypatch, published):
+        repo, _bare_repo, remote_sha, _tip = published
         seen = []
         monkeypatch.setattr(
             gt, "fetch_main", lambda r, remote: (seen.append(remote), remote_sha)[1]
@@ -2501,29 +2479,25 @@ class TestBase:
         assert seen == ["origin"]
         assert plan.base_sha == remote_sha
 
-    def test_a_dry_run_with_no_base_reads_origin_main_without_fetching(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_dry_run_with_no_base_reads_origin_main_without_fetching(self, monkeypatch, repo):
         monkeypatch.setattr(gt, "fetch_main", lambda *a: pytest.fail("fetched"))
         plan = gt._plan(gt.Options(repo=repo, dry_run=True))
         assert plan.base_sha == _git(repo, "rev-parse", "origin/main").strip()
 
-    def test_a_given_base_is_used_as_given(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_a_given_base_is_used_as_given(self, monkeypatch, repo):
         monkeypatch.setattr(gt, "fetch_main", lambda *a: pytest.fail("fetched"))
         head = _git(repo, "rev-parse", "HEAD").strip()
         assert gt.resolve_base(gt.Options(repo=repo, base="HEAD")) == "HEAD"
         assert gt._plan(gt.Options(repo=repo, base="HEAD")).base_sha == head
 
-    def test_an_empty_base_on_the_command_line_means_the_fetched_main(self, monkeypatch, tmp_path):
-        repo = _repo(tmp_path)
+    def test_an_empty_base_on_the_command_line_means_the_fetched_main(self, monkeypatch, repo):
         seen = []
         monkeypatch.setattr(gt, "_run_interruptible", lambda opts: seen.append(opts) or 0)
         assert gt.main(["--repo", str(repo), "--base", ""]) == 0
         assert seen[0].base is None
 
-    def test_the_recipe_s_argument_shape_plans_without_an_argument_error(self, tmp_path):
+    def test_the_recipe_s_argument_shape_plans_without_an_argument_error(self, repo, tmp_path):
         """What `make gate-tip` passes: --lab with no --pid, an empty --base, --remote origin."""
-        repo = _repo(tmp_path)
         lab = tmp_path / "cell" / "lab.json"  # never read: a dry run takes no lease
         completed = subprocess.run(
             [
@@ -2559,8 +2533,7 @@ class TestInterrupt:
     killing it) is :mod:`scripts.process_group`'s, pinned in its own tests.
     """
 
-    def test_an_undrained_run_keeps_the_lease_and_names_the_hand_reap(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_an_undrained_run_keeps_the_lease_and_names_the_hand_reap(self, repo, monkeypatch):
 
         def undrained(_opts):
             raise UndrainedError(4242, [4243])
@@ -2573,10 +2546,7 @@ class TestInterrupt:
         assert "pids 4243" in out
         assert "run `make bed-reap` once they are gone" in out
 
-    def test_an_interrupt_outside_the_walk_exits_130_with_nothing_to_reap(
-        self, tmp_path, monkeypatch
-    ):
-        repo = _repo(tmp_path)
+    def test_an_interrupt_outside_the_walk_exits_130_with_nothing_to_reap(self, repo, monkeypatch):
 
         def interrupted(_opts):
             raise KeyboardInterrupt
@@ -2586,7 +2556,7 @@ class TestInterrupt:
         assert gt._run_interruptible(opts) == gt.EXIT_INTERRUPTED
         assert "no lease is held, nothing to reap" in opts.out.getvalue()
 
-    def test_sigterm_is_the_same_unwind_as_an_interrupt(self, tmp_path, monkeypatch):
+    def test_sigterm_is_the_same_unwind_as_an_interrupt(self, repo, monkeypatch):
         import signal
 
         def terminated():
@@ -2595,7 +2565,7 @@ class TestInterrupt:
             pytest.fail("SIGTERM did not unwind the lane")
 
         runner = FakeRunner(effects={gs.STABILITY_UNIX: terminated})
-        repo, spy = _spied(monkeypatch, tmp_path, runner=runner)
+        spy = _spied(monkeypatch, runner=runner)
         _oracle(monkeypatch, repo, BED)
         before = signal.getsignal(signal.SIGTERM)
         opts = _options(repo, spy.runner, gh=spy.gh)
@@ -2604,12 +2574,11 @@ class TestInterrupt:
         assert signal.getsignal(signal.SIGTERM) is before, "the handler is restored"
 
     @pytest.mark.timeout(60)
-    def test_a_real_lane_is_interrupted_through_the_shared_core(self, tmp_path, monkeypatch):
+    def test_a_real_lane_is_interrupted_through_the_shared_core(self, repo, tmp_path, monkeypatch):
         """Ctrl-C mid-lane: the lane's grandchild is gone before the reap runs, and 130."""
         from otto.utils import wait_for
         from tests.unit.scripts.test_process_group import _SPAWNER, _gone
 
-        repo = _repo(tmp_path)
         pid_file = tmp_path / "grandchild.pid"
         order = []
         monkeypatch.setattr(
@@ -2640,8 +2609,7 @@ class TestInterrupt:
         assert order == [True], "the grandchild was gone when the reap ran"
         assert gt.exact_stamp(gt.stamps_root(repo, gt.STORE), tree_hash(repo), LANE) is None
 
-    def test_the_lab_option_reaches_the_run(self, tmp_path, monkeypatch):
-        repo = _repo(tmp_path)
+    def test_the_lab_option_reaches_the_run(self, repo, monkeypatch):
         seen = []
         monkeypatch.setattr(gt, "_run_interruptible", lambda opts: seen.append(opts) or 0)
         argv = ["--repo", str(repo), "--lab", "tests/lab.json", "--dry-run"]
@@ -2684,8 +2652,7 @@ def test_the_remote_ref_decides_not_the_local_one():
     assert refs == [gt.PushedRef(gt.MAIN_REF, A, B)]
 
 
-def test_a_tag_only_or_delete_only_push_fetches_nothing(monkeypatch, tmp_path):
-    repo = _repo(tmp_path)
+def test_a_tag_only_or_delete_only_push_fetches_nothing(monkeypatch, repo):
     fetched = []
     monkeypatch.setattr(gt, "fetch_main", lambda *a: fetched.append(a))
     text = f"refs/tags/v1 {A} refs/tags/v1 {ZERO}\n(delete) {ZERO} refs/heads/old {B}\n"
@@ -2693,8 +2660,7 @@ def test_a_tag_only_or_delete_only_push_fetches_nothing(monkeypatch, tmp_path):
     assert fetched == []
 
 
-def test_a_push_to_main_is_refused_before_any_fetch_even_beside_another_ref(monkeypatch, tmp_path):
-    repo = _repo(tmp_path)
+def test_a_push_to_main_is_refused_before_any_fetch_even_beside_another_ref(monkeypatch, repo):
     fetched = []
     monkeypatch.setattr(gt, "fetch_main", lambda *a: fetched.append(a))
     err = io.StringIO()
@@ -2708,8 +2674,8 @@ def test_a_push_to_main_is_refused_before_any_fetch_even_beside_another_ref(monk
     )
 
 
-def test_a_remote_without_main_is_a_refusal_with_the_remedy(monkeypatch, tmp_path):
-    repo, _bare_repo, _remote_sha, tip = _published(tmp_path)
+def test_a_remote_without_main_is_a_refusal_with_the_remedy(monkeypatch, published, tmp_path):
+    repo, _bare_repo, _remote_sha, tip = published
     empty = _bare(tmp_path, "empty")
     _git(repo, "remote", "add", "empty", str(empty))
     err = io.StringIO()
@@ -2720,8 +2686,8 @@ def test_a_remote_without_main_is_a_refusal_with_the_remedy(monkeypatch, tmp_pat
     assert "git fetch empty main failed" in err.getvalue()
 
 
-def test_an_unstamped_branch_tip_is_refused_with_the_remedy(monkeypatch, tmp_path):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+def test_an_unstamped_branch_tip_is_refused_with_the_remedy(monkeypatch, published):
+    repo, _bare_repo, remote_sha, tip = published
     err = io.StringIO()
     monkeypatch.setattr(sys, "stderr", err)
     runner = FakeRunner()
@@ -2751,9 +2717,9 @@ def test_a_push_to_another_remote_names_the_remote_the_remedy_does_not_plan_agai
     assert lines[-1] == "the push targets upstream; make gate-tip planned against origin/main"
 
 
-def test_a_url_push_to_the_canonical_remote_names_no_other_remote(monkeypatch, tmp_path):
+def test_a_url_push_to_the_canonical_remote_names_no_other_remote(monkeypatch, published):
     """git hands the hook the URL for `git push <url>`; origin's own URL is origin."""
-    repo, bare, _remote_sha, tip = _published(tmp_path)
+    repo, bare, _remote_sha, tip = published
     err = io.StringIO()
     monkeypatch.setattr(sys, "stderr", err)
     opts = gt.Options(repo=repo, remote=str(bare), runner=FakeRunner())
@@ -2762,8 +2728,8 @@ def test_a_url_push_to_the_canonical_remote_names_no_other_remote(monkeypatch, t
     assert "the push targets" not in err.getvalue()
 
 
-def test_a_url_push_elsewhere_names_the_url(monkeypatch, tmp_path):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+def test_a_url_push_elsewhere_names_the_url(monkeypatch, published, tmp_path):
+    repo, _bare_repo, remote_sha, tip = published
     mirror = _bare(tmp_path, "mirror")
     _git(repo, "push", "-q", str(mirror), f"{remote_sha}:refs/heads/main")
     err = io.StringIO()
@@ -2798,8 +2764,8 @@ def test_a_suspended_lane_is_printed_never_run_never_stamped_never_demanded(monk
     )
 
 
-def test_a_stamped_head_runs_the_plan_s_live_line_through_the_runner(monkeypatch, tmp_path):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+def test_a_stamped_head_runs_the_plan_s_live_line_through_the_runner(monkeypatch, published):
+    repo, _bare_repo, remote_sha, tip = published
     _stamp_tip(repo, remote_sha, tip)
     runner = FakeRunner()
     monkeypatch.setenv("MAKEFLAGS", "-j9")
@@ -2810,15 +2776,15 @@ def test_a_stamped_head_runs_the_plan_s_live_line_through_the_runner(monkeypatch
     assert "MAKEFLAGS" not in env, "the live line runs in the lane environment"
 
 
-def test_a_red_live_check_is_the_hook_s_status(monkeypatch, tmp_path):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+def test_a_red_live_check_is_the_hook_s_status(monkeypatch, published):
+    repo, _bare_repo, remote_sha, tip = published
     _stamp_tip(repo, remote_sha, tip)
     runner = FakeRunner(statuses={f"make check-breaking RANGE={remote_sha}..{tip}": 2})
     assert gt.pre_push(gt.Options(repo=repo, runner=runner), _branch("refs/heads/x", tip)) == 2
 
 
-def test_a_stamped_tip_that_is_not_head_passes_with_the_ci_note(monkeypatch, tmp_path, capsys):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+def test_a_stamped_tip_that_is_not_head_passes_with_the_ci_note(monkeypatch, published, capsys):
+    repo, _bare_repo, remote_sha, tip = published
     _stamp_tip(repo, remote_sha, tip)
     other = _commit_file(repo, "peer.txt", "p", "peer commit")
     _git(repo, "checkout", "-q", tip)  # HEAD is tip; push the peer's sha
@@ -2832,8 +2798,8 @@ def test_a_stamped_tip_that_is_not_head_passes_with_the_ci_note(monkeypatch, tmp
     )
 
 
-def test_a_two_ref_push_checks_both_and_runs_the_history_check_for_head(monkeypatch, tmp_path):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+def test_a_two_ref_push_checks_both_and_runs_the_history_check_for_head(monkeypatch, published):
+    repo, _bare_repo, remote_sha, tip = published
     other = _commit_file(repo, "peer.txt", "p", "peer")
     _git(repo, "checkout", "-q", tip)
     _stamp_tip(repo, remote_sha, tip)
@@ -2845,9 +2811,9 @@ def test_a_two_ref_push_checks_both_and_runs_the_history_check_for_head(monkeypa
 
 
 def test_a_two_ref_push_with_one_unstamped_ref_is_refused_before_any_live_check(
-    monkeypatch, tmp_path
+    monkeypatch, published
 ):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+    repo, _bare_repo, remote_sha, tip = published
     other = _commit_file(repo, "tests/unit/cli/test_p.py", "def test_p(): pass\n", "peer")
     _git(repo, "checkout", "-q", tip)
     _stamp_tip(repo, remote_sha, tip)
@@ -2860,8 +2826,8 @@ def test_a_two_ref_push_with_one_unstamped_ref_is_refused_before_any_live_check(
     assert runner.calls == []
 
 
-def test_two_refs_at_head_run_the_history_check_once(monkeypatch, tmp_path):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+def test_two_refs_at_head_run_the_history_check_once(monkeypatch, published):
+    repo, _bare_repo, remote_sha, tip = published
     _stamp_tip(repo, remote_sha, tip)
     runner = FakeRunner()
     text = _branch("refs/heads/x", tip) + _branch("refs/heads/y", tip)
@@ -2871,9 +2837,9 @@ def test_two_refs_at_head_run_the_history_check_once(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("plant", ["tracked", "untracked-src", "ignored-src"])
 def test_dirt_that_the_history_check_would_read_refuses_before_it_runs(
-    monkeypatch, tmp_path, plant
+    monkeypatch, published, plant
 ):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+    repo, _bare_repo, remote_sha, tip = published
     _stamp_tip(repo, remote_sha, tip)
     if plant == "tracked":
         (repo / "tracked.txt").write_text("dirty")
@@ -2893,8 +2859,8 @@ def test_dirt_that_the_history_check_would_read_refuses_before_it_runs(
     assert "(the check reads the tree on disk)" in err.getvalue()
 
 
-def test_dirt_does_not_refuse_a_push_of_a_tip_that_is_not_head(tmp_path):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+def test_dirt_does_not_refuse_a_push_of_a_tip_that_is_not_head(published):
+    repo, _bare_repo, remote_sha, tip = published
     other = _commit_file(repo, "peer.txt", "p", "peer")
     _git(repo, "checkout", "-q", tip)
     _stamp_tip(repo, remote_sha, other)
@@ -2903,8 +2869,8 @@ def test_dirt_does_not_refuse_a_push_of_a_tip_that_is_not_head(tmp_path):
     assert gt.pre_push(opts, _branch("refs/heads/p", other)) == 0
 
 
-def test_an_identical_tree_first_push_passes_on_the_live_line_alone(monkeypatch, tmp_path):
-    repo, _bare_repo, remote_sha, _tip = _published(tmp_path)
+def test_an_identical_tree_first_push_passes_on_the_live_line_alone(monkeypatch, published):
+    repo, _bare_repo, remote_sha, _tip = published
     _git(repo, "checkout", "-q", "-b", "release/next", remote_sha)
     runner = FakeRunner()
     text = _branch("refs/heads/release/next", remote_sha)
@@ -2912,8 +2878,8 @@ def test_an_identical_tree_first_push_passes_on_the_live_line_alone(monkeypatch,
     assert runner.calls[0][0] == f"make check-breaking RANGE={remote_sha}..{remote_sha}"
 
 
-def test_the_base_is_fetch_head_on_a_path_remote(tmp_path):
-    repo, bare, remote_sha, tip = _published(tmp_path)
+def test_the_base_is_fetch_head_on_a_path_remote(published):
+    repo, bare, remote_sha, tip = published
     _stamp_tip(repo, remote_sha, tip)
     runner = FakeRunner()
     # no refs/remotes/<path>/main exists; FETCH_HEAD is what resolves
@@ -2922,10 +2888,10 @@ def test_the_base_is_fetch_head_on_a_path_remote(tmp_path):
     assert runner.calls[0][0] == f"make check-breaking RANGE={remote_sha}..{tip}"
 
 
-def test_the_base_is_the_remote_s_main_now_not_the_tracking_ref(monkeypatch, tmp_path):
+def test_the_base_is_the_remote_s_main_now_not_the_tracking_ref(monkeypatch, published):
     """A remote main reset behind the clone's tracking ref: the hook fetches, so the
     larger range's lanes are demanded."""
-    repo, bare, a_sha, _tip0 = _published(tmp_path)
+    repo, bare, a_sha, _tip0 = published
     b_sha = _commit_file(repo, "schemas/unrowed.json", "{}\n", "measure")
     c_sha = _commit_file(repo, "tests/unit/cli/test_c.py", "def test_c(): pass\n", "tip")
     _git(repo, "push", "-q", "origin", f"{b_sha}:refs/heads/main")
@@ -2939,8 +2905,8 @@ def test_the_base_is_the_remote_s_main_now_not_the_tracking_ref(monkeypatch, tmp
     assert "  make coverage-bed: no stamp" in err.getvalue()
 
 
-def test_a_multi_commit_push_demands_the_last_tree_only(tmp_path):
-    repo, _bare_repo, remote_sha, _tip = _published(tmp_path)
+def test_a_multi_commit_push_demands_the_last_tree_only(published):
+    repo, _bare_repo, remote_sha, _tip = published
     _commit_file(repo, "tests/unit/cli/test_c.py", "def test_c(): pass\n", "second")
     last = _commit_file(repo, "tests/unit/cli/test_d.py", "def test_d(): pass\n", "third")
     _stamp_tip(repo, remote_sha, last)
@@ -2949,8 +2915,8 @@ def test_a_multi_commit_push_demands_the_last_tree_only(tmp_path):
     assert len(runner.calls) == 1
 
 
-def test_a_stamped_tree_is_honoured_by_a_squash_and_a_message_amend(tmp_path):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+def test_a_stamped_tree_is_honoured_by_a_squash_and_a_message_amend(published):
+    repo, _bare_repo, remote_sha, tip = published
     _stamp_tip(repo, remote_sha, tip)
     squash = _git(repo, "commit-tree", tree_hash(repo, tip), "-p", remote_sha, "-m", "s").strip()
     runner = FakeRunner()
@@ -2962,8 +2928,8 @@ def test_a_stamped_tree_is_honoured_by_a_squash_and_a_message_amend(tmp_path):
     assert [c[0] for c in runner.calls] == [f"make check-breaking RANGE={remote_sha}..{amended}"]
 
 
-def test_an_oracle_failure_names_the_ref_and_range(monkeypatch, tmp_path):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+def test_an_oracle_failure_names_the_ref_and_range(monkeypatch, published):
+    repo, _bare_repo, remote_sha, tip = published
 
     def boom(*_a, **_k):
         raise gs.GateScopeError("boom")
@@ -2977,8 +2943,8 @@ def test_an_oracle_failure_names_the_ref_and_range(monkeypatch, tmp_path):
     assert runner.calls == []
 
 
-def test_a_lane_this_runner_does_not_know_refuses_with_one_line(monkeypatch, tmp_path):
-    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+def test_a_lane_this_runner_does_not_know_refuses_with_one_line(monkeypatch, published):
+    repo, _bare_repo, remote_sha, tip = published
     # the real plan: the oracle emitting an unknown goal refuses as it classifies its lines
     monkeypatch.setattr(
         gs, "commands", lambda *a, **k: [LANE, "make a-goal-this-runner-never-knew"]
@@ -2995,8 +2961,7 @@ def test_a_lane_this_runner_does_not_know_refuses_with_one_line(monkeypatch, tmp
     assert runner.calls == []
 
 
-def test_the_pre_push_cli_reads_stdin(monkeypatch, tmp_path):
-    repo = _repo(tmp_path)
+def test_the_pre_push_cli_reads_stdin(monkeypatch, repo):
     seen = []
     monkeypatch.setattr(gt, "pre_push", lambda opts, text: seen.append((opts, text)) or 7)
     monkeypatch.setattr(sys, "stdin", io.StringIO("refs/heads/x a refs/heads/x b\n"))
@@ -3027,8 +2992,8 @@ def test_the_check_flag_is_gone(tmp_path, capsys):
         (UndrainedError(4242, [4243]), "pids 4243"),
     ],
 )
-def test_an_interrupted_hook_exits_130_with_one_line(monkeypatch, tmp_path, capsys, raised, says):
-    repo, _bare_repo, _remote_sha, tip = _published(tmp_path)
+def test_an_interrupted_hook_exits_130_with_one_line(monkeypatch, published, capsys, raised, says):
+    repo, _bare_repo, _remote_sha, tip = published
 
     def interrupted(*_a):
         raise raised
@@ -3071,8 +3036,9 @@ def test_gate_fresh_is_gone():
     assert not hasattr(gt, "_ancestry_refusal")
 
 
-def test_gate_status_refuses_an_unstamped_tree_before_it_reads_the_remote(monkeypatch, tmp_path):
-    repo = _repo(tmp_path)
+def test_gate_status_refuses_an_unstamped_tree_before_it_reads_the_remote(
+    monkeypatch, repo, tmp_path
+):
     elsewhere = tmp_path / "elsewhere.git"
     _git(repo, "remote", "set-url", "origin", str(elsewhere))
     _oracle(monkeypatch, repo, STATIC)
@@ -3425,8 +3391,8 @@ class TestCarry:
         ctx = gt.CarryContext(case.repo, base)
         return gt.lookup(case.repo, root, tree or case.t1, key, base=base, carry=ctx)
 
-    def test_a_bed_stamp_carries_across_a_rebase_over_a_docs_commit(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_a_bed_stamp_carries_across_a_rebase_over_a_docs_commit(self, docs_landing):
+        case = docs_landing
         assert K in case.plan0.stamped
         assert K in case.plan1.stamped
         assert case.t0 != case.t1
@@ -3437,8 +3403,8 @@ class TestCarry:
         assert found.promotion == "carried"
         assert found.reason == ""
 
-    def test_the_carry_never_fires_without_a_carry_context(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_the_carry_never_fires_without_a_carry_context(self, docs_landing):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         _stamp_at(root, case.t0, case.b0)
         assert self._carry(case).stamp is not None, "the control: with a context it carries"
@@ -3447,15 +3413,15 @@ class TestCarry:
         assert found.promotion == ""
         assert gt.find_stamp(case.repo, root, case.t1, K, base=case.b1) is None
 
-    def test_a_carry_context_for_another_base_is_refused(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_a_carry_context_for_another_base_is_refused(self, docs_landing):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         ctx = gt.CarryContext(case.repo, case.b0)
         with pytest.raises(ValueError, match="is not the lookup's"):
             gt.lookup(case.repo, root, case.t1, K, base=case.b1, carry=ctx)
 
-    def test_find_stamp_passes_the_carry_context_through(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_find_stamp_passes_the_carry_context_through(self, docs_landing):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         _stamp_at(root, case.t0, case.b0)
         ctx = gt.CarryContext(case.repo, case.b1)
@@ -3463,8 +3429,8 @@ class TestCarry:
         assert found is not None
         assert found.tree == case.t0
 
-    def test_a_static_key_is_never_carried(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_a_static_key_is_never_carried(self, docs_landing):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         _stamp_at(root, case.t0, case.b0)
         _stamp_at(root, case.t0, case.b0, key="make check-python")
@@ -3542,8 +3508,8 @@ class TestCarry:
         assert found.stamp is not None
         assert found.stamp.tree == case.t0
 
-    def test_a_candidate_whose_base_is_not_behind_the_new_base_is_skipped(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_a_candidate_whose_base_is_not_behind_the_new_base_is_skipped(self, docs_landing):
+        case = docs_landing
         _git(case.repo, "checkout", "-q", "-b", "side", case.b0)
         side = _commit_file(case.repo, "docs/side.md", "side\n", "side")
         _git(case.repo, "checkout", "-q", "landing")
@@ -3552,8 +3518,8 @@ class TestCarry:
         assert found.stamp is None
         assert found.reason == f"base {side[:12]} is not behind {case.b1[:12]}"
 
-    def test_a_candidate_with_an_unknown_base_is_skipped_and_the_next_carries(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_a_candidate_with_an_unknown_base_is_skipped_and_the_next_carries(self, docs_landing):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         _stamp_at(root, _live_tree(case.repo, "unknown base"), "f" * 40, written_at=_when(2))
         _stamp_at(root, case.t0, case.b0, written_at=_when(1))
@@ -3563,9 +3529,9 @@ class TestCarry:
 
     @pytest.mark.parametrize("exc", [gs.GateScopeError, gt.UnknownGoalError, gt.GateError])
     def test_an_oracle_failure_counts_as_a_bed_lane_and_the_scan_continues(
-        self, tmp_path, monkeypatch, exc
+        self, docs_landing, monkeypatch, exc
     ):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+        case = docs_landing
         b2, t2 = _rebase_again(case, _second_docs_change)
         root = gt.stamps_root(case.repo, gt.STORE)
         _stamp_at(root, case.t1, case.b1, written_at=_when(2))
@@ -3586,8 +3552,8 @@ class TestCarry:
         assert found.stamp.tree == case.t0
         assert found.promotion == "carried"
 
-    def test_a_red_on_the_same_patch_after_a_rebase_blocks_the_carry(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_a_red_on_the_same_patch_after_a_rebase_blocks_the_carry(self, docs_landing):
+        case = docs_landing
         b2, t2 = _rebase_again(case, _second_docs_change)
         root = gt.stamps_root(case.repo, gt.STORE)
         _stamp_at(root, case.t0, case.b0)
@@ -3599,8 +3565,8 @@ class TestCarry:
             f"the lane went red on this patch at tree {case.t1[:12]} after a rebase"
         )
 
-    def test_the_ninth_red_marker_still_blocks(self, tmp_path, monkeypatch):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_the_ninth_red_marker_still_blocks(self, docs_landing, monkeypatch):
+        case = docs_landing
         b2, t2 = _rebase_again(case, _second_docs_change)
         root = gt.stamps_root(case.repo, gt.STORE)
         _stamp_at(root, case.t0, case.b0)
@@ -3617,8 +3583,8 @@ class TestCarry:
             f"the lane went red on this patch at tree {case.t1[:12]} after a rebase"
         )
 
-    def test_a_red_marker_whose_base_is_unknown_refuses(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_a_red_marker_whose_base_is_unknown_refuses(self, docs_landing):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         _stamp_at(root, case.t0, case.b0)
         _red_at(root, _live_tree(case.repo, "red"), "f" * 40)
@@ -3626,8 +3592,8 @@ class TestCarry:
         assert found.stamp is None
         assert found.reason == f"a red marker's base {'f' * 12} cannot be placed; no carry"
 
-    def test_a_red_marker_whose_tree_is_unknown_refuses(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_a_red_marker_whose_tree_is_unknown_refuses(self, docs_landing):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         _stamp_at(root, case.t0, case.b0)
         _red_at(root, "f" * 40, case.b0)
@@ -3637,8 +3603,8 @@ class TestCarry:
             f"a red marker for this key cannot be replayed (tree {'f' * 12}); no carry"
         )
 
-    def test_a_red_marker_without_a_base_does_not_refuse(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_a_red_marker_without_a_base_does_not_refuse(self, docs_landing):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         _stamp_at(root, case.t0, case.b0)
         _red_at(root, _live_tree(case.repo, "old red"), None)
@@ -3646,9 +3612,9 @@ class TestCarry:
         assert found.stamp is not None
         assert found.stamp.tree == case.t0
 
-    def test_only_the_newest_eight_candidates_are_tried(self, tmp_path, monkeypatch):
+    def test_only_the_newest_eight_candidates_are_tried(self, docs_landing, monkeypatch):
         assert gt.CARRY_CAP == 8
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         _stamp_at(root, case.t0, case.b0, written_at=_when(0))  # the only one that replays
         others = _other_patch_trees(case.repo, case.b0, 8)
@@ -3660,9 +3626,9 @@ class TestCarry:
         assert found.reason == f"the patch differs on {case.b1[:12]}"
         assert {tree0 for _b0, tree0, _b1 in calls} == set(others)
 
-    def test_the_newest_eight_include_the_carrying_one(self, tmp_path):
+    def test_the_newest_eight_include_the_carrying_one(self, docs_landing):
         """The control: eight candidates in all, the carrying one the oldest, carry."""
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         _stamp_at(root, case.t0, case.b0, written_at=_when(0))
         for n, other in enumerate(_other_patch_trees(case.repo, case.b0, 7), start=1):
@@ -3671,8 +3637,8 @@ class TestCarry:
         assert found.stamp is not None
         assert found.stamp.tree == case.t0
 
-    def test_the_plan_for_one_base_pair_is_computed_once(self, tmp_path, monkeypatch):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_the_plan_for_one_base_pair_is_computed_once(self, docs_landing, monkeypatch):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         [other] = _other_patch_trees(case.repo, case.b0, 1)
         _stamp_at(root, case.t0, case.b0, written_at=_when(1))
@@ -3709,12 +3675,11 @@ class TestCarry:
         )
 
 
-def _carried_run(tmp_path, monkeypatch=None, runner=None) -> "tuple[_Rebased, Path, FakeRunner]":
-    """Build a landing rebased over a docs commit with K stamped at (T0, B0); return the parts."""
-    case = _rebased_landing(tmp_path, main_change=_docs_change)
+def _carried_run(case: _Rebased) -> "tuple[_Rebased, Path, FakeRunner]":
+    """Stamp K at (T0, B0) on the rebased landing and return it with a fresh runner."""
     root = gt.stamps_root(case.repo, gt.STORE)
     _stamp_at(root, case.t0, case.b0)
-    return case, root, runner or FakeRunner()
+    return case, root, FakeRunner()
 
 
 def _carried_line(case: _Rebased) -> str:
@@ -3727,8 +3692,8 @@ def _carried_line(case: _Rebased) -> str:
 class TestCarryInTheRunner:
     """The runner scans for a carry with no lock held, then writes it after re-validating."""
 
-    def test_gate_tip_after_a_rebase_carries_the_bed_stamp_and_prints_why(self, tmp_path):
-        case, root, runner = _carried_run(tmp_path)
+    def test_gate_tip_after_a_rebase_carries_the_bed_stamp_and_prints_why(self, docs_landing):
+        case, root, runner = _carried_run(docs_landing)
         opts = _options(case.repo, runner)
         assert gt.run(opts) == 0
         assert _carried_line(case) in opts.out.getvalue()
@@ -3739,9 +3704,9 @@ class TestCarryInTheRunner:
         assert stamp.base == case.b1
 
     def test_the_push_check_then_finds_the_carried_stamp_without_loading_the_store(
-        self, tmp_path, monkeypatch
+        self, docs_landing, monkeypatch
     ):
-        case, _root, runner = _carried_run(tmp_path)
+        case, _root, runner = _carried_run(docs_landing)
         assert gt.run(_options(case.repo, runner)) == 0
 
         def never(_root):
@@ -3753,9 +3718,9 @@ class TestCarryInTheRunner:
         assert gt.pre_push(opts, _branch("refs/heads/landing", head)) == 0
 
     def test_a_marker_changed_between_the_scan_and_the_lock_abandons_the_carry(
-        self, tmp_path, monkeypatch
+        self, docs_landing, monkeypatch
     ):
-        case, root, runner = _carried_run(tmp_path)
+        case, root, runner = _carried_run(docs_landing)
         other = _live_tree(case.repo, "other")
         marker = _red_at(root, other, None, written_at=_when(1))
 
@@ -3777,9 +3742,9 @@ class TestCarryInTheRunner:
         assert stamp.promoted_from is None
 
     def test_a_marker_added_between_the_scan_and_the_lock_abandons_the_carry(
-        self, tmp_path, monkeypatch
+        self, docs_landing, monkeypatch
     ):
-        case, root, runner = _carried_run(tmp_path)
+        case, root, runner = _carried_run(docs_landing)
         other = _live_tree(case.repo, "other")
         injected = _inject_on_promotion(monkeypatch, K, lambda: _red_at(root, other, None))
         opts = _options(case.repo, runner)
@@ -3791,8 +3756,8 @@ class TestCarryInTheRunner:
         assert K in runner.keys, "the lane ran"
         assert isinstance(gt.read_entry(gt.stamp_path(root, other, K)), gt.Red), "kept"
 
-    def test_a_red_at_the_exact_path_under_the_lock_runs_the_lane(self, tmp_path, monkeypatch):
-        case, root, _runner = _carried_run(tmp_path)
+    def test_a_red_at_the_exact_path_under_the_lock_runs_the_lane(self, docs_landing, monkeypatch):
+        case, root, _runner = _carried_run(docs_landing)
         runner = FakeRunner(statuses={K: 1})
         injected = _inject_on_promotion(monkeypatch, K, lambda: _red_at(root, case.t1, case.b1))
         opts = _options(case.repo, runner)
@@ -3804,15 +3769,15 @@ class TestCarryInTheRunner:
         assert _carried_line(case) not in out
         assert isinstance(gt.read_entry(gt.stamp_path(root, case.t1, K)), gt.Red)
 
-    def test_a_carried_stamp_lists_as_promoted_in_the_timings(self, tmp_path):
-        case, root, runner = _carried_run(tmp_path)
+    def test_a_carried_stamp_lists_as_promoted_in_the_timings(self, docs_landing):
+        case, root, runner = _carried_run(docs_landing)
         assert gt.run(_options(case.repo, runner)) == 0
         rows = [line for line in gt.timings(case.repo, root, "HEAD") if line.endswith(K)]
         assert len(rows) == 1
         assert "promoted" in rows[0]
 
-    def test_no_replay_or_plan_runs_under_any_lock(self, tmp_path, monkeypatch):
-        case, root, runner = _carried_run(tmp_path)
+    def test_no_replay_or_plan_runs_under_any_lock(self, docs_landing, monkeypatch):
+        case, root, runner = _carried_run(docs_landing)
         held: "list[bool]" = []
         asked: "list[str]" = []
         real_lock, real_replays, real_plan = gt.store_lock, gt.replays_to, gs.plan
@@ -3858,12 +3823,11 @@ def _red_with_patch(root: Path, repo: Path, tree: str, base: str, written_at: st
     return _at(path, written_at) if written_at else path
 
 
-def _pruned_red(tmp_path: Path, *, sidecar: bool) -> "tuple[_Rebased, Path, Path, str, str]":
+def _pruned_red(case: _Rebased, *, sidecar: bool) -> "tuple[_Rebased, Path, Path, str, str]":
     """A landing stamped at (T0, B0), red at (T1, B1), rebased again to (T2, B2), T1 pruned.
 
     T0 is kept by a scratch ref. Returns (case, root, the marker, B2, T2).
     """
-    case = _rebased_landing(tmp_path, main_change=_docs_change)
     root = gt.stamps_root(case.repo, gt.STORE)
     _git(case.repo, "update-ref", "refs/keep/t0", case.plan0.tip_sha)
     _stamp_at(root, case.t0, case.b0)
@@ -3889,8 +3853,8 @@ class TestRedMarkerAfterItsTreeIsPruned:
             case.repo, root, tree, K, base=base, carry=gt.CarryContext(case.repo, base)
         )
 
-    def test_the_sidecar_decides_and_invalidate_keeps_the_marker(self, tmp_path):
-        case, root, marker, b2, t2 = _pruned_red(tmp_path, sidecar=True)
+    def test_the_sidecar_decides_and_invalidate_keeps_the_marker(self, docs_landing):
+        case, root, marker, b2, t2 = _pruned_red(docs_landing, sidecar=True)
         pruned_stamp = _stamp_at(root, "f" * 40, case.b0)
         refused = f"the lane went red on this patch at tree {case.t1[:12]} after a rebase"
         assert self._carry(case, root, t2, b2).reason == refused
@@ -3902,8 +3866,8 @@ class TestRedMarkerAfterItsTreeIsPruned:
         assert found.stamp is None
         assert found.reason == refused
 
-    def test_a_marker_without_a_sidecar_on_a_pruned_tree_cannot_be_replayed(self, tmp_path):
-        case, root, marker, b2, t2 = _pruned_red(tmp_path, sidecar=False)
+    def test_a_marker_without_a_sidecar_on_a_pruned_tree_cannot_be_replayed(self, docs_landing):
+        case, root, marker, b2, t2 = _pruned_red(docs_landing, sidecar=False)
         refused = f"a red marker for this key cannot be replayed (tree {case.t1[:12]}); no carry"
         assert self._carry(case, root, t2, b2).reason == refused
         assert gt.invalidate(case.repo, root, K, tree=t2) == []
@@ -3917,8 +3881,8 @@ class TestRedMarkerAfterItsTreeIsPruned:
         assert gt.invalidate(repo, root, K, tree=tree_hash(repo)) == [marker]
         assert not marker.exists()
 
-    def test_an_unrelated_patchs_marker_on_a_pruned_tree_does_not_refuse(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_an_unrelated_patchs_marker_on_a_pruned_tree_does_not_refuse(self, docs_landing):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         _git(case.repo, "update-ref", "refs/keep/t0", case.plan0.tip_sha)
         _stamp_at(root, case.t0, case.b0)
@@ -3935,8 +3899,10 @@ class TestRedMarkerAfterItsTreeIsPruned:
             f"a red marker for this key cannot be replayed (tree {other[:12]}); no carry"
         ), "the control: without its sidecar the marker refuses"
 
-    def test_a_green_lane_on_the_markers_tree_removes_the_marker_and_its_sidecar(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_a_green_lane_on_the_markers_tree_removes_the_marker_and_its_sidecar(
+        self, docs_landing
+    ):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         marker = _red_with_patch(root, case.repo, case.t1, case.b1)
         runner = FakeRunner()
@@ -3945,8 +3911,8 @@ class TestRedMarkerAfterItsTreeIsPruned:
         assert isinstance(gt.read_entry(marker), gt.Stamp)
         assert not gt.sidecar(marker).exists()
 
-    def test_the_sidecar_never_surfaces_in_the_store(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_the_sidecar_never_surfaces_in_the_store(self, docs_landing):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         marker = _red_with_patch(root, case.repo, case.t1, case.b1)
         store = gt.load_store(root)
@@ -3954,8 +3920,8 @@ class TestRedMarkerAfterItsTreeIsPruned:
         assert store.unreadable == []
         assert list(gt.marker_snapshot(store, K)) == [marker]
 
-    def test_a_red_then_pruned_then_interrupted_rerun_still_runs_the_lane(self, tmp_path):
-        case = _rebased_landing(tmp_path, main_change=_docs_change)
+    def test_a_red_then_pruned_then_interrupted_rerun_still_runs_the_lane(self, docs_landing):
+        case = docs_landing
         root = gt.stamps_root(case.repo, gt.STORE)
         _git(case.repo, "update-ref", "refs/keep/t0", case.plan0.tip_sha)
         _stamp_at(root, case.t0, case.b0)
@@ -4022,8 +3988,8 @@ class TestCarryReasons:
 class TestRunnerReads:
     """What the runner reads per lane: an exact hit never loads the store; a dry run carries."""
 
-    def test_an_exact_hit_never_loads_the_store(self, tmp_path, monkeypatch):
-        case, _root, runner = _carried_run(tmp_path)
+    def test_an_exact_hit_never_loads_the_store(self, docs_landing, monkeypatch):
+        case, _root, runner = _carried_run(docs_landing)
         assert gt.run(_options(case.repo, runner)) == 0
 
         def never(_root):
@@ -4036,8 +4002,8 @@ class TestRunnerReads:
         assert f"{K} … already stamped\n" in opts.out.getvalue()
         assert rerun.keys == []
 
-    def test_a_dry_run_previews_a_carry_without_writing_it(self, tmp_path):
-        case, root, runner = _carried_run(tmp_path)
+    def test_a_dry_run_previews_a_carry_without_writing_it(self, docs_landing):
+        case, root, runner = _carried_run(docs_landing)
         entries = lambda: {p: b for p, b in _snapshot(root).items() if p.name != ".lock"}  # noqa: E731
         before = entries()
         opts = _options(case.repo, runner, dry_run=True)

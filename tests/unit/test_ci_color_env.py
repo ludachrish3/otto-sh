@@ -35,8 +35,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import yaml
 
+from tests._fixtures import workflow_yaml
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -50,18 +50,18 @@ _SCRIPTS = ("build_web_no_warnings.sh", "gen_web_types.sh", "typecheck_web.sh")
 _SCRIPT_ARGS = {"build_web_no_warnings.sh": ["check"]}
 
 
-def _ci_env() -> dict[str, str]:
+def _ci_env(stash: pytest.Stash) -> dict[str, str]:
     """ci.yml's top-level ``env:`` block, values as the runner would set them.
 
     A key written with no value at all (``FOO:``) is YAML ``None`` and reaches
     the runner as the empty string, exactly like ``FOO: ""`` — so it counts.
     """
-    env = yaml.safe_load(_CI_WORKFLOW.read_text())["env"]
+    env = workflow_yaml.load(_CI_WORKFLOW, stash)["env"]
     return {name: "" if value is None else str(value) for name, value in env.items()}
 
 
-def _ci_empty_vars() -> list[str]:
-    empty = sorted(name for name, value in _ci_env().items() if value == "")
+def _ci_empty_vars(stash: pytest.Stash) -> list[str]:
+    empty = sorted(name for name, value in _ci_env(stash).items() if value == "")
     assert empty, (
         "ci.yml's env: block no longer sets anything to the empty string. If "
         "that is deliberate these pins have nothing left to guard and should "
@@ -102,7 +102,9 @@ def _script_sanitized_vars(script: str) -> set[str]:
     return set(loop.group(1).split())
 
 
-def test_every_empty_ci_env_var_is_sanitized_everywhere() -> None:
+def test_every_empty_ci_env_var_is_sanitized_everywhere(
+    pytestconfig: pytest.Config,
+) -> None:
     """Every ``""`` in ci.yml's env: block is dropped by all four entry points.
 
     Deliberately not limited to names that look like colour switches: an empty
@@ -110,7 +112,7 @@ def test_every_empty_ci_env_var_is_sanitized_everywhere() -> None:
     "off" and arrives as "set" — so the rule is that anything set to "" there
     is either sanitized here or not written there.
     """
-    empty = set(_ci_empty_vars())
+    empty = set(_ci_empty_vars(pytestconfig.stash))
     sanitized = {"Makefile": _makefile_sanitized_vars()} | {
         f"scripts/{script}": _script_sanitized_vars(script) for script in _SCRIPTS
     }
@@ -161,10 +163,12 @@ def _fake(bin_dir: Path, name: str) -> None:
     tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
 
 
-def _child_env(tmp_path: Path, bin_dir: Path, overrides: dict[str, str]) -> dict[str, str]:
+def _child_env(
+    tmp_path: Path, stash: pytest.Stash, bin_dir: Path, overrides: dict[str, str]
+) -> dict[str, str]:
     """This process's environment, scrubbed of the names under test, then
     overlaid with ci.yml's real env: block and the case's overrides."""
-    watched = _ci_empty_vars()
+    watched = _ci_empty_vars(stash)
     env = {
         key: value
         for key, value in os.environ.items()
@@ -172,7 +176,7 @@ def _child_env(tmp_path: Path, bin_dir: Path, overrides: dict[str, str]) -> dict
         # An outer make's flags (-n, -j, ...) must not ride into this one.
         and key not in {"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES"}
     }
-    env |= _ci_env()
+    env |= _ci_env(stash)
     env |= overrides
     env["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
     env["FAKE_ENV_RECORD"] = str(tmp_path / "child-env")
@@ -189,7 +193,9 @@ def _recorded(tmp_path: Path) -> dict[str, str]:
     return dict(line.split("=", 1) for line in record.read_text().splitlines() if "=" in line)
 
 
-def _run_recipe(tmp_path: Path, **overrides: str) -> subprocess.CompletedProcess[str]:
+def _run_recipe(
+    tmp_path: Path, stash: pytest.Stash, **overrides: str
+) -> subprocess.CompletedProcess[str]:
     """The real Makefile's web-install recipe, with a recorder for `npm ci`."""
     make = shutil.which("make")
     if make is None:
@@ -202,7 +208,7 @@ def _run_recipe(tmp_path: Path, **overrides: str) -> subprocess.CompletedProcess
     return subprocess.run(
         [make, "--no-print-directory", "-f", str(_MAKEFILE), "web-install"],
         cwd=tmp_path,
-        env=_child_env(tmp_path, bin_dir, overrides),
+        env=_child_env(tmp_path, stash, bin_dir, overrides),
         capture_output=True,
         text=True,
         check=False,
@@ -210,7 +216,9 @@ def _run_recipe(tmp_path: Path, **overrides: str) -> subprocess.CompletedProcess
     )
 
 
-def _run_script(tmp_path: Path, script: str, **overrides: str) -> subprocess.CompletedProcess[str]:
+def _run_script(
+    tmp_path: Path, stash: pytest.Stash, script: str, **overrides: str
+) -> subprocess.CompletedProcess[str]:
     """A COPY of the real script in a throwaway root, with recorders for the
     npm/npx/uv it would otherwise run (gen_web_types.sh and typecheck_web.sh
     resolve the checkout from their own location, so the copy needs the layout)."""
@@ -228,7 +236,7 @@ def _run_script(tmp_path: Path, script: str, **overrides: str) -> subprocess.Com
     return subprocess.run(
         ["bash", str(root / "scripts" / script), *_SCRIPT_ARGS.get(script, [])],
         cwd=root,
-        env=_child_env(tmp_path, bin_dir, overrides),
+        env=_child_env(tmp_path, stash, bin_dir, overrides),
         capture_output=True,
         text=True,
         check=False,
@@ -236,9 +244,11 @@ def _run_script(tmp_path: Path, script: str, **overrides: str) -> subprocess.Com
     )
 
 
-def test_a_recipe_child_never_sees_an_empty_colour_var(tmp_path: Path) -> None:
+def test_a_recipe_child_never_sees_an_empty_colour_var(
+    tmp_path: Path, pytestconfig: pytest.Config
+) -> None:
     """Under ci.yml's own env block, `make`'s children get none of the empties."""
-    result = _run_recipe(tmp_path)
+    result = _run_recipe(tmp_path, pytestconfig.stash)
     assert result.returncode == 0, result.stderr
     leaked = _recorded(tmp_path)
     assert not leaked, (
@@ -249,9 +259,11 @@ def test_a_recipe_child_never_sees_an_empty_colour_var(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("script", _SCRIPTS)
-def test_a_script_child_never_sees_an_empty_colour_var(tmp_path: Path, script: str) -> None:
+def test_a_script_child_never_sees_an_empty_colour_var(
+    tmp_path: Path, pytestconfig: pytest.Config, script: str
+) -> None:
     """Same for a direct call, which is how Read the Docs and humans run them."""
-    result = _run_script(tmp_path, script)
+    result = _run_script(tmp_path, pytestconfig.stash, script)
     assert result.returncode == 0, result.stderr
     assert result.stderr == "", (
         f"scripts/{script} wrote to stderr under ci.yml's env block: {result.stderr!r}"
@@ -263,10 +275,12 @@ def test_a_script_child_never_sees_an_empty_colour_var(tmp_path: Path, script: s
     )
 
 
-def test_a_non_empty_force_color_survives_a_recipe(tmp_path: Path) -> None:
+def test_a_non_empty_force_color_survives_a_recipe(
+    tmp_path: Path, pytestconfig: pytest.Config
+) -> None:
     """Sanitation is for the CONTRADICTION, not for colour: someone who asks
     for colour with a real value keeps it."""
-    result = _run_recipe(tmp_path, FORCE_COLOR="1")
+    result = _run_recipe(tmp_path, pytestconfig.stash, FORCE_COLOR="1")
     assert result.returncode == 0, result.stderr
     assert _recorded(tmp_path).get("FORCE_COLOR") == "1", (
         "a deliberate FORCE_COLOR=1 must reach a recipe's children unchanged; "
@@ -275,8 +289,10 @@ def test_a_non_empty_force_color_survives_a_recipe(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("script", _SCRIPTS)
-def test_a_non_empty_force_color_survives_a_script(tmp_path: Path, script: str) -> None:
-    result = _run_script(tmp_path, script, FORCE_COLOR="1")
+def test_a_non_empty_force_color_survives_a_script(
+    tmp_path: Path, pytestconfig: pytest.Config, script: str
+) -> None:
+    result = _run_script(tmp_path, pytestconfig.stash, script, FORCE_COLOR="1")
     assert result.returncode == 0, result.stderr
     assert _recorded(tmp_path).get("FORCE_COLOR") == "1", (
         f"scripts/{script} must pass a deliberate FORCE_COLOR=1 through; only "

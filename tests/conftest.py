@@ -278,7 +278,10 @@ from tests._fixtures._coverage_preinit import (
     force_coverage_schema_init,
     preinit_failure_message,
 )
-from tests._fixtures._gc_freeze import frozen_worker_heap  # noqa: F401 — a fixture, registered here
+from tests._fixtures._gc_freeze import (
+    frozen_worker_heap,  # noqa: F401 — a fixture, registered here
+    full_collections_postponed,
+)
 from tests._fixtures._gc_freeze import install as install_frozen_heap_windows
 from tests._fixtures._lazy_exports import (
     evict_leaked_lazy_exports,
@@ -374,6 +377,21 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     if collection_path.name == "conftest.py" and b">>>" not in collection_path.read_bytes():
         return True
     return None
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_collection(session: pytest.Session):  # type: ignore[no-untyped-def]
+    """Collect with full garbage collections postponed, then run one before the first test.
+
+    Collection only grows the heap, and each full collection walks all of it:
+    13 of them cost 2.6 s of the unit tree's 21 s collection, in every xdist
+    worker (see :mod:`tests._fixtures._gc_freeze`, "The third user"). The
+    young generations run as ever, so memory does not grow. An xdist
+    controller collects nothing; its block is empty and its closing
+    collection walks a small heap.
+    """
+    with full_collections_postponed():
+        return (yield)
 
 
 def pytest_collection_finish(session):  # type: ignore[no-untyped-def]
@@ -2605,17 +2623,28 @@ def _restore_tables(
     a check is not guaranteed pure once it can depend on state a test changed,
     so a restore must never be the trigger that runs one.
 
+    A non-backend table that still holds its snapshot itself (``_holds``: the same stored
+    records, in order; every write stores a new one) is not rewritten: nothing
+    was registered, unregistered, replaced or resolved there, so there is
+    nothing to restore and no origin to evict. Its revision is still bumped, as
+    a restore bumps it, so a cache derived from it rebuilds after every test
+    exactly as before. Backend registries always renew their generations so
+    even an untouched registration refuses a previous test's preparation.
+
     Tables that did not EXIST at snapshot time (built by an ``otto.*`` module the
     test itself imported) have no snapshot. Their baseline cannot be recovered
     by re-import, so the rule there is by ORIGIN: an entry otto's own module
     registered as an import side effect IS the process's state now and stays;
     anything else arrived from the test, and goes.
     """
-    from otto.registry import RegistryView, instances
+    from otto.registry import BackendRegistry, RegistryView, instances
 
     evict: set[str] = set()
     taken = {id(t) for t, _ in snapshots}
     for table, state in snapshots:
+        if not isinstance(table, BackendRegistry) and table._holds(state):
+            table._bump()
+            continue
         evict.update(o for o in table._origins_added_since(state) if _evictable(o, modules_before))
         table._restore(state)
     for table in instances():  # tables that did not exist at snapshot time

@@ -17,6 +17,7 @@ from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_lane_invariants import (
     LANE_LEG_TIMEOUT_S,
     collect_marker_sets,  # noqa: F401 - fixture
+    lane_leg_membership,
 )
 from tests.unit.test_make_release_lanes import _phony_targets, _rule
 
@@ -238,7 +239,7 @@ def test_a_failure_that_is_not_exit_5_aborts_the_lane(tmp_path: Path):
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_family_has_no_serial_timing_member(collect_marker_sets) -> None:  # noqa: F811
     """`quick-guards` and `tests_hostless_guards` are one parallel leg each: a serial_timing
     guard would error in a worker."""

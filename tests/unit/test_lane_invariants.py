@@ -75,6 +75,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -93,11 +94,13 @@ from noxfile import (
 )
 from scripts import gate_scope as gs
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
+from tests._fixtures import session_memo
 from tests._fixtures.make_recipes import (
     is_commented_recipe,
     makefile_live_recipe,
     makefile_live_recipes,
 )
+from tests._fixtures.marker_sets import CollectedItem
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_tier_marker_invariants import (
     _expand_makefile_variables,
@@ -833,20 +836,7 @@ def lane_legs() -> "list[_Leg]":
     return legs
 
 
-@dataclasses.dataclass(frozen=True)
-class _Item:
-    """One collected item: pytest's node id and the marker names it resolved."""
-
-    nodeid: str
-    markers: "frozenset[str]"
-
-    @property
-    def path(self) -> str:
-        """The file the item was collected from, relative to the checkout root."""
-        return self.nodeid.split("::", 1)[0]
-
-
-def _collect_marker_sets(plugin_dir: Path, roots: "tuple[str, ...]") -> "list[_Item]":
+def _collect_marker_sets(plugin_dir: Path, roots: "tuple[str, ...]") -> "list[CollectedItem]":
     """Collect *roots* for real in a child pytest, and return each item's node id and markers.
 
     A child process, never an in-process ``Config``: the recorded defect is
@@ -892,10 +882,10 @@ def _collect_marker_sets(plugin_dir: Path, roots: "tuple[str, ...]") -> "list[_I
             f"membership without it.\nargv: {' '.join(argv)}\n"
             f"stdout tail:\n{completed.stdout[-2000:]}\nstderr tail:\n{completed.stderr[-2000:]}"
         )
-    items: "list[_Item]" = []
+    items: "list[CollectedItem]" = []
     for line in dump.read_text(encoding="utf-8").splitlines():
         nodeid, _, names = line.partition("\t")
-        items.append(_Item(nodeid, frozenset(name for name in names.split(",") if name)))
+        items.append(CollectedItem(nodeid, frozenset(name for name in names.split(",") if name)))
     return items
 
 
@@ -919,20 +909,22 @@ def _marker_set_collector(collect_child, reached: "tuple[str, ...]"):
     whole: one with a root outside *reached* (`tests/_fixtures`, or `tests`,
     which reaches the fixture projects testpaths leaves out), or a root with
     no item under it (a file pytest only collects when it is named).
-    """
-    collected: "dict[tuple[str, ...], list[_Item]]" = {}
 
-    def collect(roots: "tuple[str, ...]") -> "list[_Item]":
+    Each answer is a tuple: one session's consumers all read the same one.
+    """
+    collected: "dict[tuple[str, ...], tuple[CollectedItem, ...]]" = {}
+
+    def collect(roots: "tuple[str, ...]") -> "tuple[CollectedItem, ...]":
         if () not in collected:
-            collected[()] = collect_child(())
+            collected[()] = tuple(collect_child(()))
         if roots not in collected:
-            within = [item for item in collected[()] if _within(item.path, roots)]
+            within = tuple(item for item in collected[()] if _within(item.path, roots))
             answerable = all(
                 any(_within(root, (path,)) for path in reached)
                 and any(_within(item.path, (root,)) for item in within)
                 for root in roots
             )
-            collected[roots] = within if answerable else collect_child(roots)
+            collected[roots] = within if answerable else tuple(collect_child(roots))
         return collected[roots]
 
     return collect
@@ -943,8 +935,16 @@ def _write_marker_dump_plugin(plugin_dir: Path) -> None:
     (plugin_dir / f"{_DUMP_PLUGIN_MODULE}.py").write_text(_MARKER_DUMP_PLUGIN, encoding="utf-8")
 
 
+lane_leg_membership = pytest.mark.xdist_group("lane_leg_membership")
+"""Keep the shared child collection and the routing censuses on one worker."""
+
+
+_COLLECTOR_MEMO = "lane-leg-collector"
+"""The :mod:`tests._fixtures.session_memo` name of the session's one collector."""
+
+
 @pytest.fixture(scope="session")
-def collect_marker_sets(tmp_path_factory: pytest.TempPathFactory):
+def collect_marker_sets(pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory):
     """Memoised real collection, keyed by path set (:func:`_marker_set_collector`).
 
     The collection runs lazily, inside the first test that asks, so it counts
@@ -952,12 +952,75 @@ def collect_marker_sets(tmp_path_factory: pytest.TempPathFactory):
     ``@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)``. The consumers share one
     ``xdist_group`` so a distributed run pays for one worker's collection,
     not several workers' duplicates.
+
+    Other modules bind this fixture under the same name (`test_gate_scope`,
+    `test_make_quick`), pytest keeps one cache per binding, and this module is
+    loaded twice (by pytest, and under its dotted name by those modules). The
+    collector is therefore kept by :func:`session_memo.per_session`: one child
+    collection per session, whichever binding asks first, where each binding
+    used to spawn its own.
     """
-    plugin_dir = tmp_path_factory.mktemp("lane_leg_collect")
-    _write_marker_dump_plugin(plugin_dir)
-    return _marker_set_collector(
-        lambda roots: _collect_marker_sets(plugin_dir, roots), tuple(pyproject_testpaths(_REPO))
+    return _session_marker_collector(pytestconfig.stash, tmp_path_factory.getbasetemp())
+
+
+def _session_marker_collector(
+    stash: pytest.Stash,
+    basetemp: Path,
+) -> "Callable[[tuple[str, ...]], tuple[CollectedItem, ...]]":
+    """Keep one collector on the session config and its dump plugin under *basetemp*.
+
+    Making it spawns nothing: the collector collects when it is first asked.
+    """
+
+    def make() -> "Callable[[tuple[str, ...]], tuple[CollectedItem, ...]]":
+        plugin_dir = basetemp / "lane_leg_collect"
+        plugin_dir.mkdir(exist_ok=True)
+        _write_marker_dump_plugin(plugin_dir)
+        return _marker_set_collector(
+            lambda roots: _collect_marker_sets(plugin_dir, roots),
+            tuple(pyproject_testpaths(_REPO)),
+        )
+
+    return session_memo.per_session(_COLLECTOR_MEMO, stash, make)
+
+
+def test_every_binding_of_the_collection_fixture_shares_the_session_s_collector(
+    tmp_path: Path,
+) -> None:
+    """Each module that binds `collect_marker_sets` gets its own fixture cache from pytest,
+    and this module is loaded under two names; the session still has one collector, which
+    every copy of the fixture hands out: three bindings used to spawn three whole-tree
+    children. Another session gets a collector of its own."""
+    from tests.unit import test_lane_invariants as dotted
+
+    # Either binding can populate the memo first. Its records must compare
+    # equal to those of a dedicated child run by the other binding.
+    nodeid = "tests/unit/test_example.py::test_example"
+    markers = frozenset({"unit"})
+    assert {CollectedItem(nodeid, markers)} == {dotted.CollectedItem(nodeid, markers)}
+    assert {CollectedItem(nodeid, markers)} != {dotted.CollectedItem(nodeid, frozenset())}
+
+    one, two = pytest.Stash(), pytest.Stash()
+    first = _session_marker_collector(one, tmp_path)
+    assert dotted._session_marker_collector(one, tmp_path) is first
+    assert _session_marker_collector(two, tmp_path) is not first
+    assert (tmp_path / "lane_leg_collect" / f"{_DUMP_PLUGIN_MODULE}.py").is_file()
+
+
+def test_reused_basetemp_gets_a_new_collector(tmp_path: Path) -> None:
+    """A second pytest.main clears even a reused directory and needs a fresh plugin."""
+    from tests.unit.suite._inner import INNER_ARGS
+
+    probe = tmp_path / "test_collector.py"
+    probe.write_text(
+        "from tests.unit.test_lane_invariants import collect_marker_sets, _DUMP_PLUGIN_MODULE\n"
+        "def test_plugin(collect_marker_sets, tmp_path_factory):\n"
+        "    root = tmp_path_factory.getbasetemp() / 'lane_leg_collect'\n"
+        "    assert (root / f'{_DUMP_PLUGIN_MODULE}.py').is_file()\n"
     )
+    args = [*INNER_ARGS, "--import-mode=importlib", "--basetemp", str(tmp_path / "same")]
+    for _ in range(2):
+        assert pytest.main([*args, str(probe)]) == 0
 
 
 def test_every_lane_root_is_answered_by_one_child_collection() -> None:
@@ -975,20 +1038,20 @@ def test_every_lane_root_is_answered_by_one_child_collection() -> None:
     assert not paths & set(sentinels), "a lane names a sentinel root; pick another one"
     assert all(any(_within(p, (r,)) for r in reached) for p in paths), "a lane root moved"
     everything = [
-        _Item(f"{p}::t" if p.endswith(".py") else f"{p}/test_x.py::t", frozenset())
+        CollectedItem(f"{p}::t" if p.endswith(".py") else f"{p}/test_x.py::t", frozenset())
         for p in sorted(paths | {"tests/elsewhere"})
     ]
 
-    def child(asked: "tuple[str, ...]") -> "list[_Item]":
+    def child(asked: "tuple[str, ...]") -> "list[CollectedItem]":
         children.append(asked)
-        return everything if not asked else [_Item(f"{asked[0]}::own", frozenset())]
+        return everything if not asked else [CollectedItem(f"{asked[0]}::own", frozenset())]
 
     collect = _marker_set_collector(child, reached)
     for root in sorted(roots - {()}):
         expected = [item for item in everything if _within(item.path, root)]
         assert expected, f"the fake tree must hold items under {root}"
-        assert collect(root) == expected, root
-    assert collect(()) == everything
+        assert collect(root) == tuple(expected), root
+    assert collect(()) == tuple(everything)
     # One answer spelled out rather than derived, so `_within` is not judging itself.
     file_roots = next(root for root in roots if "tests/unit/host/test_unix_host.py" in root)
     assert "tests/unit/host/test_unix_host.py::t" in {item.nodeid for item in collect(file_roots)}
@@ -1000,13 +1063,13 @@ def test_every_lane_root_is_answered_by_one_child_collection() -> None:
         ("tests",),  # a root wider than testpaths
         ("tests/elsewhere", "tests/unit/test_named_only.py"),  # a root nothing reached
     ):
-        assert collect(unanswerable) == [_Item(f"{unanswerable[0]}::own", frozenset())]
+        assert collect(unanswerable) == (CollectedItem(f"{unanswerable[0]}::own", frozenset()),)
         assert children[-1] == unanswerable, "the whole set is collected for real"
     assert len(children) == 4
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_filtered_collection_is_what_a_dedicated_child_collects(
     collect_marker_sets, tmp_path: Path
 ) -> None:
@@ -1028,8 +1091,8 @@ def test_the_filtered_collection_is_what_a_dedicated_child_collects(
 
 def test_every_collection_consumer_carries_the_lane_leg_budget() -> None:
     """A test that takes `collect_marker_sets` may be the one that pays for the
-    collection, so each carries `LANE_LEG_TIMEOUT_S`, never the 180 s default (#753)."""
-    expected = "pytest.mark.timeout(LANE_LEG_TIMEOUT_S)"
+    collection, so each carries the shared group and `LANE_LEG_TIMEOUT_S` (#753)."""
+    expected = {"pytest.mark.timeout(LANE_LEG_TIMEOUT_S)", "lane_leg_membership"}
     consumers: "list[str]" = []
     offenders: "list[str]" = []
     for path in sorted((_REPO / "tests").rglob("test_*.py")):
@@ -1045,10 +1108,10 @@ def test_every_collection_consumer_carries_the_lane_leg_budget() -> None:
                 continue
             name = f"{path.relative_to(_REPO)}::{node.name}"
             consumers.append(name)
-            if expected not in {ast.unparse(dec) for dec in node.decorator_list}:
+            if not expected <= {ast.unparse(dec) for dec in node.decorator_list}:
                 offenders.append(name)
     assert len(consumers) > 1, "the scan must find the consumers, or this pins nothing"
-    assert offenders == [], f"missing `@{expected}`:\n  " + "\n  ".join(offenders)
+    assert offenders == [], f"each consumer needs {sorted(expected)}:\n  " + "\n  ".join(offenders)
 
 
 def _lane_leg_offenders(legs: "list[_Leg]", collect) -> "list[str]":
@@ -1085,7 +1148,7 @@ def _lane_leg_offenders(legs: "list[_Leg]", collect) -> "list[str]":
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_every_lane_leg_selects_at_least_one_test(collect_marker_sets) -> None:
     """An empty lane leg is a red suite, not a quiet one — issue #229.
 
@@ -1150,7 +1213,7 @@ def test_every_lane_leg_selects_at_least_one_test(collect_marker_sets) -> None:
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_lane_leg_gate_reddens_on_the_issue_229_leg(collect_marker_sets) -> None:
     """Positive control: the incident itself, replayed against today's tree.
 
@@ -1231,7 +1294,7 @@ def test_an_unexpanded_variable_where_a_path_goes_is_refused() -> None:
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_a_fixed_lane_with_an_empty_root_still_fails_the_pin(collect_marker_sets) -> None:
     """Only the parametric legs are exempt from the nonempty pin: a fixed lane over a root
     that holds no test is reported, while the parametric leg beside it is still compiled."""
@@ -1291,7 +1354,7 @@ def _count_leg_offenders(legs: "list[_Leg]", collect) -> "list[str]":
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_every_count_leg_names_the_files_holding_its_selection(collect_marker_sets) -> None:
     """A `--count` soak names its paths, and a file list misses no marked test — issue #429.
 
@@ -1312,7 +1375,7 @@ def test_every_count_leg_names_the_files_holding_its_selection(collect_marker_se
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_count_leg_gate_reddens_on_both_rules(collect_marker_sets) -> None:
     """Positive control: the issue #429 leg itself, a file list short one file, and a pass.
 
@@ -2388,7 +2451,7 @@ def test_a_reached_leg_selects_by_roots_and_marker_only() -> None:
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_every_collected_test_is_selected_by_a_release_stage(collect_marker_sets) -> None:
     """The census.
 
@@ -2407,7 +2470,7 @@ def test_every_collected_test_is_selected_by_a_release_stage(collect_marker_sets
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_exemptions_are_live_and_not_in_the_release(collect_marker_sets) -> None:
     """Each exempt row covers tests the release rows do not, and no release stage reaches it.
 
@@ -2430,7 +2493,7 @@ def test_the_exemptions_are_live_and_not_in_the_release(collect_marker_sets) -> 
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_exempt_rows_are_exactly_the_chaos_and_cut_sweep_targets_legs(
     collect_marker_sets,
 ) -> None:
@@ -2465,7 +2528,7 @@ def test_the_exempt_rows_are_exactly_the_chaos_and_cut_sweep_targets_legs(
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_release_census_reddens_on_a_dropped_lane(collect_marker_sets) -> None:
     """Positive control: without the tunnel soak's row its tests are gaps; with every row, none."""
     every_row = RELEASE_LANES + _RELEASE_EXEMPT_LANES
@@ -2479,7 +2542,7 @@ def test_the_release_census_reddens_on_a_dropped_lane(collect_marker_sets) -> No
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_family_runs_on_the_primary_interpreter_only_in_the_release_rows(
     collect_marker_sets,
 ) -> None:
@@ -2719,6 +2782,16 @@ def test_live_recipes_follow_the_supplied_makefile() -> None:
     assert makefile_live_recipe(text.replace("first", "changed"), "one") == ["\tchanged", "\tlast"]
 
 
+def test_live_recipes_are_the_callers_own_however_often_one_text_is_read() -> None:
+    """The reader keeps one reading per text; what a caller does to its copy stays there."""
+    text = "one:\n\tfirst\n"
+    makefile_live_recipes(text)["one"].append("\tadded")
+    makefile_live_recipes(text)["two"] = []
+    makefile_live_recipe(text, "one").clear()
+    assert makefile_live_recipes(text) == {"one": ["\tfirst"]}
+    assert makefile_live_recipe(text, "one") == ["\tfirst"]
+
+
 def _logical_steps(target: str) -> "list[str]":
     """The live recipe of *target* as the shell sees it: continuation lines joined."""
     steps: "list[str]" = []
@@ -2925,7 +2998,7 @@ def test_the_bed_clauses_are_the_makefile_s_coverage_bed_selection() -> None:
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_canary_s_hostless_sessions_and_the_bed_leg_partition_tests_all(
     collect_marker_sets,
 ) -> None:
@@ -3070,7 +3143,7 @@ _FORMER_PRIMARY_LEGS = (
 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
-@pytest.mark.xdist_group("lane_leg_membership")
+@lane_leg_membership
 def test_the_three_primary_legs_select_what_the_former_primary_pair_did(
     collect_marker_sets,
 ) -> None:

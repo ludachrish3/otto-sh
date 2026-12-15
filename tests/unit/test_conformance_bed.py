@@ -4594,14 +4594,21 @@ class _NcItem:
         self.callspec = types.SimpleNamespace(params=params)
 
 
-def test_every_netcat_contract_item_takes_the_lock_the_selector_names():
+def test_every_netcat_contract_item_takes_the_lock_the_selector_names(monkeypatch):
     """The conftest's fixture, not the test body, holds each netcat cell's shared-CPU lock.
 
     Every parametrized item of the module resolves, through the conftest's
     one resolution, to the lock :func:`shared_cpu_lock` names for its host,
     and the lock-taking hosts (the BusyBox guests, the test4 guest) are among
     them. A pure-function control has no cell parameter and takes none.
+
+    Each of the 134 items resolves its cell through :func:`nc_bed_cell`, which
+    reads the whole :func:`bed_topology`, built from the lab data through
+    otto's factory. Nothing here changes the lab data, so the topology is
+    built once for the test and every item's resolution reads that build.
     """
+    topology = tuple(_bed.bed_topology())
+    monkeypatch.setattr(_bed, "bed_topology", lambda: list(topology))
     from tests.conformance._bed import nc_bed_cell
     from tests.conformance._console_safety import (
         BUSYBOX_FAMILY_LOCK,

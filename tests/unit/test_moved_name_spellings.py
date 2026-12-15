@@ -185,6 +185,7 @@ def _old_in_text(homes: "dict[str, frozenset[str]]") -> "re.Pattern[str]":
 
 
 _OLD_IN_TEXT = _old_in_text(OLD_HOMES)
+_MOVED_NAMES = frozenset().union(*OLD_HOMES.values())
 _DYNAMIC_IMPORT = re.compile(r"(?:importlib\.)?import_module\(['\"]([\w.]+)['\"]\)")
 
 
@@ -242,10 +243,13 @@ class _OldSpellings(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
-        base = ast.unparse(node.value)
-        home = self.aliases.get(base, base)
-        if node.attr in OLD_HOMES.get(home, frozenset()):
-            self.found.append((node.lineno, f"{base}.{node.attr}"))
+        # Unparsing a call or a chain walks the whole expression again.
+        # Only a moved attribute needs a home, but always visit its owner.
+        if node.attr in _MOVED_NAMES:
+            base = ast.unparse(node.value)
+            home = self.aliases.get(base, base)
+            if node.attr in OLD_HOMES.get(home, frozenset()):
+                self.found.append((node.lineno, f"{base}.{node.attr}"))
         self.generic_visit(node)
 
     def visit_Tuple(self, node: ast.Tuple) -> None:
@@ -269,6 +273,10 @@ class _OldSpellings(ast.NodeVisitor):
             if isinstance(name, ast.Constant) and name.value in OLD_HOMES.get(home, frozenset()):
                 self.found.append((node.lineno, f"{callee}({target}, {name.value!r})"))
         self.generic_visit(node)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        # A bare identifier has no home. Its only child is the load/store context.
+        pass
 
     def visit_Constant(self, node: ast.Constant) -> None:
         if isinstance(node.value, str) and (match := _OLD_IN_TEXT.search(node.value)):
@@ -381,8 +389,9 @@ class TestTheScanSeesEverySpelling:
             "config.is_bootstrapped()\n"
             "otto.config.Repo\n"
             "thing.get_repos()\n"
+            "cm.get_env().unrelated\n"
         )
-        assert self.lines(source, None) == [4, 5, 6]
+        assert self.lines(source, None) == [4, 5, 6, 9]
 
     def test_strings_patch_targets_and_generated_code(self):
         source = (

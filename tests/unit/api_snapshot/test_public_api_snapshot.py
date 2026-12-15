@@ -18,6 +18,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from typing_extensions import final
 
 from scripts import api_compat, api_records, api_regen
 from scripts.api_agreement import namespace_reports
@@ -102,6 +103,31 @@ def _unresolved(text: str) -> "list[str]":
         if error is not None:
             unresolved.append(f"{key}: {error}")
     return unresolved
+
+
+@final
+class _Closed: ...
+
+
+class _Open: ...
+
+
+def test_final_imports_are_read_once_per_module_and_dump(monkeypatch):
+    from scripts import api_dump_child
+
+    scans = []
+    read = api_dump_child._final_spellings
+
+    def record(tree):
+        scans.append(tree)
+        return read(tree)
+
+    monkeypatch.setattr(api_dump_child, "_final_spellings", record)
+    for count in (1, 2):
+        producer = api_dump_child.Producer(api_records, str(CHECKOUT_ROOT / "src"), False, {})
+        assert producer._is_final(_Closed)
+        assert not producer._is_final(_Open)
+        assert len(scans) == count
 
 
 def test_every_golden_line_resolves():

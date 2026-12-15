@@ -11,7 +11,9 @@ spells it) or read as ``_webassets.<NAME>``.
 """
 
 import importlib
+import os
 import shutil
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -33,14 +35,19 @@ def neutralized(void: Path) -> Iterator[Path]:
     path per worker. *void* must not exist: afterwards, a test that left
     anything there is failed by name and what it left is removed, so the next
     test on the worker starts blind again.
+
+    It runs around every unit test, so it takes a loaded consumer from
+    ``sys.modules`` (``import_module`` takes the import lock even for one) and
+    asks the filesystem once, with ``lexists``: a dangling link is something left
+    there too (#1988: 24 µs a test down to 8).
     """
     patch = pytest.MonkeyPatch()
     for module_name, attr in CONSUMERS:
-        module = importlib.import_module(module_name)
+        module = sys.modules.get(module_name) or importlib.import_module(module_name)
         patch.setattr(module, attr, void / module_name.rpartition(".")[2])
     yield void
     patch.undo()
-    if void.is_symlink() or void.exists():
+    if os.path.lexists(void):
         if void.is_dir() and not void.is_symlink():
             shutil.rmtree(void)
         else:

@@ -349,7 +349,12 @@ def _lane_sources():
     return [(path, ast.parse(path.read_text())) for path in files]
 
 
-def _all_test_sources():
+def _all_test_sources(trees: "tuple[str, ...] | None" = None):
+    """Every test source, parsed; with *trees*, only those under these top-level trees.
+
+    The whole tree is listed either way, so the anti-vacuity count below is
+    the same check for both; only the files asked for are parsed.
+    """
     self_path = Path(__file__).resolve()
     files = [
         path
@@ -359,7 +364,12 @@ def _all_test_sources():
     ]
     # Anti-vacuity: a moved tree must fail here, not scan nothing.
     assert len(files) > 100, f"tests tree scan found only {len(files)} files — wrong root?"
-    return [(path, _parsed_or_fail(path)) for path in files]
+    if trees is not None:
+        files = [path for path in files if path.relative_to(TESTS_ROOT).parts[0] in trees]
+    # Keep only the current file's tree alive. Retaining the whole suite
+    # makes each later garbage collection visit millions of live nodes.
+    for path in files:
+        yield path, _parsed_or_fail(path)
 
 
 def _parsed_or_fail(path: Path) -> ast.AST:
@@ -427,9 +437,13 @@ _KILL_RE = re.compile(r"p(?:kill|grep)\s+-[a-zA-Z]*f\s+['\"]?")
 _INTERP = "\x00"
 
 
-def _docstring_nodes(tree) -> set:
-    """ids of Constant nodes that are docstrings (they may *mention* pkill)."""
-    skip = set()
+def _pattern_kill_offenders(tree) -> list:
+    offenders = []
+    # One walk of the tree, in walk order: the string nodes to judge, and the
+    # ids of the two kinds of constant that are not judged on their own.
+    skip = set()  # docstrings: they may *mention* pkill
+    inside_joined = set()  # an f-string's literal parts: judged with the f-string
+    strings = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             body = getattr(node, "body", [])
@@ -440,20 +454,13 @@ def _docstring_nodes(tree) -> set:
                 and isinstance(body[0].value.value, str)
             ):
                 skip.add(id(body[0].value))
-    return skip
-
-
-def _pattern_kill_offenders(tree) -> list:
-    offenders = []
-    skip = _docstring_nodes(tree)
-    inside_joined = {
-        id(part)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.JoinedStr)
-        for part in node.values
-    }
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        elif isinstance(node, ast.JoinedStr):
+            inside_joined.update(id(part) for part in node.values)
+            strings.append(node)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            strings.append(node)
+    for node in strings:
+        if isinstance(node, ast.Constant):
             if id(node) in skip or id(node) in inside_joined:
                 continue
             segments = [(node.value, None)]
@@ -625,11 +632,11 @@ def _string_runs(tree: ast.AST) -> "list[tuple[int, list[str]]]":
     return runs
 
 
-def _lab_wide_cleanup_offenders(tree: ast.AST) -> "list[int]":
+def _lab_wide_cleanup_offenders(runs: "list[tuple[int, list[str]]]") -> "list[int]":
     """Lines whose argv runs ``run cleanup`` with a lab-wide step left on."""
     return [
         line
-        for line, words in _string_runs(tree)
+        for line, words in runs
         if any(words[i : i + 2] == ["run", "cleanup"] for i in range(len(words) - 1))
         and not set(words) >= _CLEANUP_OPT_OUTS
         and not _DRY_RUN & set(words)
@@ -638,7 +645,7 @@ def _lab_wide_cleanup_offenders(tree: ast.AST) -> "list[int]":
 
 def test_lab_wide_cleanup_scan_positive_control():
     def flags(src: str) -> bool:
-        return bool(_lab_wide_cleanup_offenders(ast.parse(src)))
+        return bool(_lab_wide_cleanup_offenders(_string_runs(ast.parse(src))))
 
     assert flags('_otto_ok(project, xdir, "run", "cleanup")'), "positional argv must flag"
     assert flags('otto(["run", "cleanup"], timeout=900)'), "a list argv must flag"
@@ -653,16 +660,14 @@ def test_lab_wide_cleanup_scan_positive_control():
 
 
 def test_bed_tests_never_run_a_lab_wide_cleanup():
-    sources = [
-        (path, tree)
-        for path, tree in _all_test_sources()
-        if path.relative_to(TESTS_ROOT).parts[0] in _BED_TREES
-    ]
-    offenders = [
-        f"{path.relative_to(TESTS_ROOT)}:{line}"
-        for path, tree in sources
-        for line in _lab_wide_cleanup_offenders(tree)
-    ]
+    offenders = []
+    seen = set()
+    for path, tree in _all_test_sources(_BED_TREES):
+        runs = _string_runs(tree)
+        offenders.extend(
+            f"{path.relative_to(TESTS_ROOT)}:{line}" for line in _lab_wide_cleanup_offenders(runs)
+        )
+        seen.update(tuple(words) for _, words in runs if words[:2] == ["run", "cleanup"])
     assert not offenders, (
         "a bed test runs `otto run cleanup` with its lab-wide impairment reset or "
         "tunnel reap left on: it takes down what concurrent xdist groups placed "
@@ -670,12 +675,6 @@ def test_bed_tests_never_run_a_lab_wide_cleanup():
         f"(see docs/cli/run/taking-a-lab-down.md): {offenders}"
     )
     # Anti-vacuity: the shared argv itself is a literal this scan reads.
-    seen = {
-        tuple(words)
-        for _path, tree in sources
-        for _line, words in _string_runs(tree)
-        if words[:2] == ["run", "cleanup"]
-    }
     assert any(set(words) >= _CLEANUP_OPT_OUTS for words in seen), (
         "the scan no longer sees SHARED_BED_CLEANUP's literal -- moved out of tests/e2e?"
     )

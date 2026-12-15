@@ -14,6 +14,7 @@ forbidden module. This file keeps the package-shape checks.
 """
 
 import ast
+import hashlib
 import importlib
 import inspect
 import json
@@ -130,10 +131,28 @@ def _lazy_table_nodes(tree: ast.Module) -> list[ast.Dict]:
     return tables
 
 
+_DECLARES_BY_DIGEST: dict[bytes, bool] = {}
+
+
+def _declares_a_lazy_table(path: Path) -> bool:
+    """Whether *path* holds a module-level ``_LAZY_*`` dict, read now, parsed once per text.
+
+    Every scan below walks the tree and reads every file itself; only the parse
+    of a text already answered is shared (#1988: three full parses of src/otto
+    per module run, 0.55 s each). The memo is keyed on the text's digest, so an
+    edited file is parsed again, and keeps a bool per text, never the text.
+    """
+    text = path.read_text()
+    digest = hashlib.blake2b(text.encode(), digest_size=20).digest()
+    if digest not in _DECLARES_BY_DIGEST:
+        _DECLARES_BY_DIGEST[digest] = bool(_lazy_table_nodes(ast.parse(text)))
+    return _DECLARES_BY_DIGEST[digest]
+
+
 def _lazy_package_inits() -> list[Path]:
     """Every package ``__init__`` under src/otto holding a module-level ``_LAZY_*`` dict."""
     inits = sorted(SRC_OTTO.rglob("__init__.py"))
-    return [p for p in inits if _lazy_table_nodes(ast.parse(p.read_text()))]
+    return [p for p in inits if _declares_a_lazy_table(p)]
 
 
 def _package_of(path: Path) -> str:
@@ -143,7 +162,7 @@ def _package_of(path: Path) -> str:
 def _lazy_modules() -> list[Path]:
     """Every plain module under src/otto holding a module-level ``_LAZY_*`` dict."""
     plain = [p for p in sorted(SRC_OTTO.rglob("*.py")) if p.name != "__init__.py"]
-    return [p for p in plain if _lazy_table_nodes(ast.parse(p.read_text()))]
+    return [p for p in plain if _declares_a_lazy_table(p)]
 
 
 def _facade_of(path: Path) -> str:
@@ -638,4 +657,55 @@ def test_a_monkeypatch_on_the_defining_module_leaves_nothing_behind():
         assert otto.session.build_lab(None, labs=None) is None  # the package resolves the patch
     finally:
         patcher.undo()
+    assert leaked_lazy_exports() == []
+
+
+def test_a_name_added_to_a_table_after_the_first_check_is_checked(monkeypatch):
+    """The guard reads each table on every call: it keeps no copy a later entry could miss."""
+    import otto.session
+    from tests._fixtures._lazy_exports import leaked_lazy_exports
+
+    assert leaked_lazy_exports() == []
+    monkeypatch.setitem(otto.session._LAZY_ATTRS, "added_after_the_first_check", "otto.session.lab")
+    assert leaked_lazy_exports() == []
+    monkeypatch.setitem(vars(otto.session), "added_after_the_first_check", object())
+    assert leaked_lazy_exports() == ["otto.session.added_after_the_first_check"]
+
+
+def test_a_replaced_table_is_the_one_that_is_checked(monkeypatch):
+    """A whole new table bound in place of the old one: its names leak, the old ones cannot."""
+    import otto.session
+    from tests._fixtures._lazy_exports import leaked_lazy_exports
+
+    assert "build_lab" in otto.session._LAZY_ATTRS
+    monkeypatch.setitem(vars(otto.session), "_LAZY_ATTRS", {"only_in_the_new_table": "otto.x"})
+    monkeypatch.setitem(vars(otto.session), "only_in_the_new_table", object())
+    monkeypatch.setitem(vars(otto.session), "build_lab", object())
+    assert leaked_lazy_exports() == ["otto.session.only_in_the_new_table"]
+
+
+def test_a_package_with_both_tables_is_checked_through_each_in_name_order(monkeypatch):
+    """``otto.logger`` declares both tables; a name from either leaks, and they come back sorted."""
+    import otto.logger
+    from tests._fixtures._lazy_exports import leaked_lazy_exports
+
+    assert {"install", "reset"} <= set(otto.logger._LAZY_ATTRS)
+    assert "management" in otto.logger._LAZY_EXPORTS
+    assert leaked_lazy_exports() == []
+    for name in ("reset", "management", "install"):
+        monkeypatch.setitem(vars(otto.logger), name, object())
+    assert leaked_lazy_exports() == [
+        "otto.logger.install",
+        "otto.logger.management",
+        "otto.logger.reset",
+    ]
+
+
+def test_a_lazy_name_bound_to_its_submodule_is_not_a_leak(monkeypatch):
+    """Importing ``otto.logger.management`` binds the module on the package: legitimate."""
+    import otto.logger
+    import otto.logger.management
+    from tests._fixtures._lazy_exports import leaked_lazy_exports
+
+    monkeypatch.setitem(vars(otto.logger), "management", otto.logger.management)
     assert leaked_lazy_exports() == []

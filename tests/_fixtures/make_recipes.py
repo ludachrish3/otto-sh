@@ -1,5 +1,6 @@
 """The Makefile's recipes, read one way by every test that needs a target's live lines."""
 
+import functools
 import re
 
 
@@ -33,11 +34,21 @@ def makefile_live_recipe(text: str, target: str) -> "list[str]":
     name, which is the annotated-removal trap every scanner over the Makefile
     is built against.
     """
-    return makefile_live_recipes(text).get(target, [])
+    return list(_live_recipes(text).get(target, ()))
 
 
 def makefile_live_recipes(text: str) -> "dict[str, list[str]]":
-    """Read all targets in one pass, appending repeated rules in file order."""
+    """Every target's live recipe lines, repeated rules appended in file order."""
+    return {target: list(lines) for target, lines in _live_recipes(text).items()}
+
+
+@functools.lru_cache(maxsize=8)
+def _live_recipes(text: str) -> "dict[str, tuple[str, ...]]":
+    """Read all targets of one Makefile text in one pass, once per text.
+
+    A census asks for a target's recipe once per test module it walks; the
+    text is the same every time. Callers get their own lists.
+    """
     recipes: "dict[str, list[str]]" = {}
     lines: "list[str] | None" = None
     for line in text.splitlines():
@@ -48,4 +59,4 @@ def makefile_live_recipes(text: str) -> "dict[str, list[str]]":
         matched = re.match(r"^([A-Za-z0-9_.-]+)\s*:", line)
         if matched:
             lines = recipes.setdefault(matched.group(1), [])
-    return recipes
+    return {target: tuple(found) for target, found in recipes.items()}

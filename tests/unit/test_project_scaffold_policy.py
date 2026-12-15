@@ -124,6 +124,11 @@ def _settings_bound_names(tree: ast.AST) -> set[str]:
 
 
 def _scaffold_offences(tree: ast.AST) -> list[int]:
+    # Every hit below needs a settings.toml string somewhere in the tree: in
+    # the receiver itself, or in the assignment that bound the receiver's
+    # name. A tree with none has no hit, by the same predicate, in one walk.
+    if not _mentions_settings_toml(tree):
+        return []
     bound = _settings_bound_names(tree)
 
     def targets_settings(receiver: ast.AST) -> bool:

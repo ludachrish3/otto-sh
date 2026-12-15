@@ -103,7 +103,7 @@ def _module_tree(module_name: str, cache: "dict[str, ast.Module | None]") -> "as
     return cache[module_name]
 
 
-def _final_spellings(tree: ast.Module) -> "tuple[set[str], bool]":
+def _final_spellings(tree: ast.Module) -> "tuple[frozenset[str], bool]":
     """Return the ``final`` spellings *tree* binds (design §4.2).
 
     The names bound by ``from typing_extensions import final`` without an ``as``,
@@ -118,10 +118,10 @@ def _final_spellings(tree: ast.Module) -> "tuple[set[str], bool]":
             module_bound |= any(
                 a.name == "typing_extensions" and a.asname is None for a in node.names
             )
-    return names, module_bound
+    return frozenset(names), module_bound
 
 
-def _is_final_decorator(node: ast.expr, names: "set[str]", module_bound: bool) -> bool:
+def _is_final_decorator(node: ast.expr, names: "frozenset[str]", module_bound: bool) -> bool:
     if isinstance(node, ast.Name):
         return node.id in names
     return (
@@ -133,7 +133,11 @@ def _is_final_decorator(node: ast.expr, names: "set[str]", module_bound: bool) -
     )
 
 
-def is_final_definition(cls: type, cache: "dict[str, ast.Module | None] | None" = None) -> bool:
+def is_final_definition(
+    cls: type,
+    cache: "dict[str, ast.Module | None] | None" = None,
+    spellings: "typing.Callable[[ast.Module], tuple[frozenset[str], bool]]" = _final_spellings,
+) -> bool:
     """Return whether *cls*'s DEFINITION is decorated ``typing_extensions.final``.
 
     Read from the source, never the runtime (design §4.2): ``typing.final`` sets
@@ -160,7 +164,7 @@ def is_final_definition(cls: type, cache: "dict[str, ast.Module | None] | None" 
         if found is None:
             return False
         body = found.body
-    names, module_bound = _final_spellings(tree)
+    names, module_bound = spellings(tree)
     return found is not None and any(
         _is_final_decorator(d, names, module_bound) for d in found.decorator_list
     )
@@ -416,6 +420,9 @@ class Producer:
         self.keys_by_id: dict[int, list[str]] = {}
         self.member_names: dict[str, list[str]] = {}  # class key -> its public member names
         self._module_trees: "dict[str, ast.Module | None]" = {}  # one parse per module per run
+        # Each parsed tree is read-only for the life of this producer. Classes
+        # share its imports, but each has its own decorators to check.
+        self._spellings = functools.cache(_final_spellings)
 
     # -- collection -------------------------------------------------------
 
@@ -711,7 +718,7 @@ class Producer:
             self.private[key] = self._private(cls, call_params)
 
     def _is_final(self, cls: type) -> bool:
-        return is_final_definition(cls, self._module_trees)
+        return is_final_definition(cls, self._module_trees, self._spellings)
 
     def _obligations(self, key: str, names: "list[str]") -> str:
         if self._withdrawn(key, "subclass"):
