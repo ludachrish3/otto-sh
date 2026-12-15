@@ -16,7 +16,7 @@ import pytest_asyncio
 
 from otto.host.host import exec_own
 from tests._fixtures.labdata import host_data
-from tests.e2e.console._raw import console_answer, ends_at_login, nudge, raw_console, server_cred
+from tests.e2e.console._raw import console_answer, ends_at_login, raw_console, server_cred
 from tests.integration.busybox_bed.conftest import _build_guest, _require_guest
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.timeout(180)]
@@ -51,7 +51,7 @@ async def test_bb1350_console_shows_its_getty():
     server = host_data(_OPTS["server"])
     cred = server_cred(_OPTS["server"])
     async with raw_console(server["ip"], cred.login, cred.password, _OPTS["port"]) as line:
-        out = await nudge(line)
+        out = line.answer
     assert re.search(rb"bb1350 login: ?$", out.rstrip(b"\r\n")), out
 
 
