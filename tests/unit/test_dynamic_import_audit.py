@@ -79,6 +79,8 @@ REF_OVER_LITERAL_TABLE = "registry Ref over a literal table"
 """A ``Ref`` built in a loop over a literal table; the audit reads each target as a literal."""
 REF_ENGINE = "Ref engine"
 """``Ref.resolve`` itself; every target it imports was audited where its ``Ref`` was built."""
+CACHE_CODE_PACKAGES = "completion cache package roots"
+"""The fixed CODE_PACKAGES roots whose module files the completion writer records."""
 LOADED_MODULE_LOOKUP = "loaded-module lookup"
 """``import_module`` of a class's or function's own ``__module__``: imports nothing."""
 
@@ -105,6 +107,7 @@ COMPUTED_SITES: list[tuple[str, str, str]] = [
     ("otto/creds/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/docker/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/env/__init__.py", "__getattr__", FACADE_RESOLVER),
+    ("otto/home_root.py", "loaded_code_files", CACHE_CODE_PACKAGES),
     ("otto/host/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/host/dev_tool.py", "_register_builtin_kinds", REF_OVER_LITERAL_TABLE),
     ("otto/host/dev_tool.py", "_register_builtin_kinds", REF_OVER_LITERAL_TABLE),  # its kind class

@@ -1738,11 +1738,11 @@ def write_sections(
     top["schema"] = SCHEMA_VERSION
     top["install"] = install_identity()
     # Asked after the payloads were collected: the code that built them has run.
-    code, read = code_to_store(existing.get("code") if kept else None)
-    top["code"] = code
+    code = code_to_store(existing.get("code") if kept else None)
+    top["code"] = code.record
     top["sections"] = sections_map
     _atomic_write_json(cache_path, top)
-    if read:
+    if code.read:
         # The code was read just now: the check window starts with this write. A
         # record kept as it was keeps its marker's window, so a run of rebuilds
         # never puts the next check off.

@@ -71,7 +71,7 @@ patched in place: the same directory, the same venv, the same Python. What
 does is the **code** the command tree is built from, so the file records it
 too (`"code"`, `otto.home_root.code_to_store`): the files of every module of
 `otto` and `typer` (`otto.home_root.CODE_PACKAGES`) the writers ran, read
-from `sys.modules` after the tree was built (`loaded_code_files`), and a
+from package bindings after the tree was built (`loaded_code_files`), and a
 sha256 over their paths and contents (`files_digest`). Typer vendors click
 (`typer._click`), so its modules are the click the tree is built with; otto
 never imports the `click` distribution. A module nothing imported built

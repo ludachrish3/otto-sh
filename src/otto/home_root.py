@@ -31,7 +31,7 @@ they run.
 
 import os
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -180,23 +180,32 @@ def touch(path: str) -> bool:
 
 
 def loaded_code_files() -> list[str]:
-    """Every file this process imported a module of :data:`CODE_PACKAGES` from, sorted.
+    """Collect the module files reachable from the command tree's packages.
 
-    Read from :data:`sys.modules`, so it is the code that actually ran: a
-    writer asks after it has built the tree it stores, and every module that
-    could change that tree is among them. A module a later version imports
-    anew is reached only through one of these, whose content then changes; a
-    module that was never imported cannot have built anything. Each module's
-    ``__file__`` as the import system set it: a source, a sourceless ``.pyc``
-    or an extension module.
+    Python binds imported submodules on their parent package. Walk those
+    bindings without invoking lazy attributes or importing unused children.
+    Re-exports can lead back to a package already visited.
     """
+    from importlib import import_module
+    from types import ModuleType
+
+    pending = [import_module(name) for name in CODE_PACKAGES]
+    seen: set[ModuleType] = set()
     files: set[str] = set()
-    for name, module in list(sys.modules.items()):
-        if name.partition(".")[0] not in CODE_PACKAGES:
+    while pending:
+        module = pending.pop()
+        if module in seen:
             continue
-        path = getattr(module, "__file__", None)
+        seen.add(module)
+        namespace = vars(module)
+        path = namespace.get("__file__")
         if isinstance(path, str):
             files.add(path)
+        pending.extend(
+            child
+            for child in tuple(namespace.values())
+            if isinstance(child, ModuleType) and child.__name__.partition(".")[0] in CODE_PACKAGES
+        )
     return sorted(files)
 
 
@@ -290,7 +299,14 @@ def code_is_current(stored: object, marker: str, now: float) -> bool:
     return True
 
 
-def code_to_store(kept: object) -> "tuple[dict[str, object], bool]":
+class CodeToStore(NamedTuple):
+    """A completion entry's code record and whether the writer read its files."""
+
+    record: dict[str, object]
+    read: bool
+
+
+def code_to_store(kept: object) -> CodeToStore:
     """Return the code record a writer stores, and whether it read the code to make it.
 
     *kept* is the record of the entry the writer keeps sections of, already
@@ -309,6 +325,6 @@ def code_to_store(kept: object) -> "tuple[dict[str, object], bool]":
     if record is not None:
         known, digest = record
         if set(known).issuperset(files):
-            return {"files": known, "digest": digest}, False
+            return CodeToStore({"files": known, "digest": digest}, False)
         files = sorted(set(known).union(files))
-    return {"files": files, "digest": files_digest(files)}, True
+    return CodeToStore({"files": files, "digest": files_digest(files)}, True)

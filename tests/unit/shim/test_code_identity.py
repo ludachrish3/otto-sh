@@ -197,6 +197,13 @@ def test_otto_and_typer_are_the_code_a_tree_is_built_from():
     files = home_root.loaded_code_files()
     roots = (str(Path(otto.__file__).parent) + os.sep, str(Path(typer.__file__).parent) + os.sep)
     assert all(path.startswith(roots) for path in files)
+    # A re-export that hides a child module must not silently drop its code.
+    expected = {
+        module.__file__
+        for name, module in sys.modules.copy().items()
+        if name.partition(".")[0] in home_root.CODE_PACKAGES and getattr(module, "__file__", None)
+    }
+    assert expected <= set(files)
     assert str(Path(otto.__file__).parent / "cli" / "main.py") in files
     assert str(Path(typer.__file__).parent / "_click" / "core.py") in files
 
