@@ -87,6 +87,7 @@ async def test_switching_to_a_proxy_user_logs_no_frame_text(caplog) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_what_the_shell_says_during_the_probe_is_in_the_failure_and_not_the_frame() -> None:
     """A transition's own message (`su: account is locked`) is kept; the probe it rode with is not.
 
@@ -207,6 +208,7 @@ def test_an_echoed_password_is_never_quoted() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_failure_never_quotes_the_password_the_switch_echoed() -> None:
     from pydantic import SecretStr
 

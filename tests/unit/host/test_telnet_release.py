@@ -261,6 +261,7 @@ async def test_quiet_window_or_eof_is_what_permits_graceful_path(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_blocked_writes_abort_at_deadline_real_writer(
     stalled_transport: Callable[..., StalledTransport],
     monkeypatch: pytest.MonkeyPatch,
@@ -976,6 +977,7 @@ NEGOTIATION_CASES = {"partial_init_then_cancel", "negotiation_drain_then_flush_d
 @pytest.mark.asyncio
 @pytest.mark.parametrize("factory_kind", ["class", "callable"])
 @pytest.mark.parametrize("case", list(OPENER_CASES), ids=list(OPENER_CASES))
+@pytest.mark.usefixtures("virtual_clock")
 async def test_opener_lifecycle(
     factory_kind: str,
     case: str,

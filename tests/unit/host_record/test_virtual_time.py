@@ -6,7 +6,7 @@ import time
 import pytest
 
 from . import _install
-from ._install import FLOAT_ROUNDING, Clock, VirtualTime, installed
+from ._install import FLOAT_ROUNDING, Clock, _virtual_time, installed
 from ._ledger import HarnessFault, Ledger
 from ._record import Recorder
 from .scenarios_ssh import build_world
@@ -124,7 +124,7 @@ def test_a_loop_without_the_pieces_is_a_fault_at_install():
         pass
 
     with pytest.raises(HarnessFault, match="NotASelectorLoop is not a selector loop"):
-        VirtualTime(NotASelectorLoop(), Clock(), ledger)  # type: ignore[arg-type]
+        _virtual_time(NotASelectorLoop(), Clock(), ledger)  # type: ignore[arg-type]
     assert len(ledger.faults) == 1
 
 

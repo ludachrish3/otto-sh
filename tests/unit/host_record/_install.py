@@ -24,10 +24,8 @@ thread. A task or timer a call leaves running is a fault on that call.
 import asyncio
 import contextlib
 import functools
-import heapq
 import importlib
 import linecache
-import math
 import os
 import sys
 import threading
@@ -36,6 +34,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from tests._fixtures.clock import FLOAT_ROUNDING, VirtualTime
 
 from ._ledger import HarnessFault, Ledger
 from ._record import Recorder
@@ -492,90 +492,18 @@ def _time_patches(clock: Clock) -> list[Patch]:
     ]
 
 
-class VirtualTime:
-    """One installed span's clock on its loop: a held real base plus the jumps made.
+def _virtual_time(loop: asyncio.AbstractEventLoop, clock: Clock, ledger: Ledger) -> VirtualTime:
+    """*loop*'s :class:`VirtualTime`: its faults go to the ledger, its jumps to *clock*."""
 
-    The real part is held at the moment the span began: time moves only by jumps. A
-    loop with nothing ready and a timer due later does not wait: the clock jumps by
-    the wait and the timer is due at once. So every jump is the distance between
-    deadlines the code asked for, never shortened by the real time the code took, and
-    ``Clock.virtual_seconds`` is a function of the code (to float rounding). The state is
-    this span's own; :meth:`restore` gives the loop back its own selector, ``time`` and
-    ``run_in_executor``. Timers the loop had before the span are set aside for it and
-    put back after, so no jump fires them. ``time.monotonic`` itself is not changed.
-    """
+    def fault(detail: str) -> Exception:
+        if _Audit.where:
+            detail = f"{detail} ({_Audit.where})"
+        return (_Audit.ledger or ledger).fault("virtual time", detail)
 
-    NEEDS = ("_selector", "_ready", "_scheduled", "_run_once")
+    def jumped(seconds: float) -> None:
+        clock.virtual_seconds += seconds
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, clock: Clock, ledger: Ledger) -> None:
-        from asyncio.selector_events import BaseSelectorEventLoop
-
-        if not isinstance(loop, BaseSelectorEventLoop) or not all(
-            hasattr(loop, n) for n in self.NEEDS
-        ):
-            raise ledger.fault(
-                "virtual time", f"{type(loop).__name__} is not a selector loop with {self.NEEDS}"
-            )
-        self.loop = loop
-        self.clock = clock
-        self.ledger = ledger
-        self.held = time.monotonic()
-        self.offset = 0.0
-        self._real_selector: Any = None
-        self._own: dict[str, Any] = {}
-        self._stashed: list[Any] = []
-        """The loop's timers from before the span, set aside so no jump reaches them."""
-
-    def jump(self, timeout: float) -> None:
-        """Move the clock to the timer the loop waits for (or *timeout* on, where the loop
-        capped its wait), landing on or past it: at a large base, adding *timeout* to the
-        offset can round to a moment just short of the timer (or onto it, which the loop
-        does not count as due), which the loop would then
-        wait for again and again."""
-        before = self.now()
-        target = before + timeout
-        scheduled = getattr(self.loop, "_scheduled", None)
-        if scheduled and scheduled[0].when() <= target + 1.0:
-            target = max(target, scheduled[0].when())
-        self.offset = target - self.held
-        # Strictly past it: the loop runs a timer only once ``when < time() + resolution``,
-        # and at a large base the resolution rounds away.
-        while self.now() <= target:
-            self.offset += math.ulp(self.now())  # one step of the sum's own grid
-        self.clock.virtual_seconds += self.now() - before
-
-    def now(self) -> float:
-        """The virtual time: what the loop's ``time()`` returns while installed."""
-        return self.held + self.offset
-
-    def install(self) -> None:
-        """Give the loop this clock: its selector, ``time`` and ``run_in_executor``."""
-        loop = self.loop
-        # Timers set before the span are on the real clock: a jump must not fire them.
-        self._stashed = list(loop._scheduled)  # type: ignore[attr-defined]
-        loop._scheduled.clear()  # type: ignore[attr-defined]
-        self._real_selector = loop._selector  # type: ignore[attr-defined]
-        self._own = {n: vars(loop)[n] for n in ("time", "run_in_executor") if n in vars(loop)}
-        loop._selector = _VirtualSelector(self, self._real_selector)  # type: ignore[attr-defined]
-        loop.time = self.now  # type: ignore[method-assign]
-        loop.run_in_executor = self._refuse_executor  # type: ignore[method-assign]
-
-    def restore(self) -> None:
-        """Put the loop's own three back: a loop the harness left is the loop it was."""
-        loop = self.loop
-        loop._selector = self._real_selector  # type: ignore[attr-defined]
-        for handle in self._stashed:
-            if not handle.cancelled():
-                heapq.heappush(loop._scheduled, handle)  # type: ignore[attr-defined]
-        self._stashed = []
-        for name in ("time", "run_in_executor"):
-            if name in self._own:
-                setattr(loop, name, self._own[name])
-            else:
-                vars(loop).pop(name, None)
-
-    def _refuse_executor(self, executor: Any, func: Any, *args: Any) -> Any:
-        return _refused_executor(self.ledger)(executor, func, *args)
+    return VirtualTime(loop, fault=fault, jumped=jumped)
 
 
 def _refused_executor(ledger: Ledger) -> Callable[..., Any]:
@@ -587,33 +515,6 @@ def _refused_executor(ledger: Ledger) -> Callable[..., Any]:
         raise ledger.fault("executor", f"run_in_executor({name}) at {_site()}: no threads")
 
     return refuse
-
-
-class _VirtualSelector:
-    """The loop's selector while installed: real readiness, virtual waiting.
-
-    The real selector is only ever asked with a timeout of 0: nothing waits for real.
-    """
-
-    def __init__(self, virtual: VirtualTime, selector: Any) -> None:
-        self._virtual = virtual
-        self._real = selector
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._real, name)
-
-    def select(self, timeout: float | None = None) -> Any:
-        events = self._real.select(0)
-        if events or timeout == 0:
-            return events
-        if timeout is None:
-            ledger = _Audit.ledger or self._virtual.ledger
-            detail = "the loop would wait forever: nothing is ready and no timer is due"
-            if _Audit.where:
-                detail = f"{detail} ({_Audit.where})"
-            raise ledger.fault("virtual time", detail)
-        self._virtual.jump(timeout)
-        return []
 
 
 def _seam_patches(now: Callable[[], float]) -> list[Patch]:
@@ -798,12 +699,11 @@ def installed(
     load_scripts()
     loop = asyncio.get_running_loop()
     clock.tasks_before, clock.timers_before = set(asyncio.all_tasks(loop)), _live_timers(loop)
-    virtual = None if _real_time() else VirtualTime(loop, clock, ledger)
+    virtual = None if _real_time() else _virtual_time(loop, clock, ledger)
     try:
         now = None if virtual is None else virtual.now
         patches = all_patches(world, recorder, ledger, clock, now=now)
-        if virtual is None:  # the virtual clock refuses executor jobs as it installs
-            patches.append(Patch(loop, "run_in_executor", _refused_executor(ledger)))
+        patches.append(Patch(loop, "run_in_executor", _refused_executor(ledger)))
         for patch in patches:
             owned = _owns(patch.target, patch.name)
             applied.append((patch, _raw(patch.target, patch.name), owned))
@@ -818,7 +718,7 @@ def installed(
         clock.tasks_before, clock.timers_before = set(), set()  # the loop's, not the record's
         _Audit.ledger, _Audit.recorder, _Audit.where = None, None, ""
         _Audit.owner = None
-        if virtual is not None and virtual._real_selector is not None:
+        if virtual is not None:
             virtual.restore()
         for patch, original, owned in reversed(applied):
             if owned:
@@ -831,12 +731,6 @@ def installed(
                 except Exception as exc:  # noqa: BLE001 -- every teardown runs; a failure is a fault
                     ledger.fault("teardown", f"{patch.name}: {type(exc).__name__}: {exc}")
 
-
-FLOAT_ROUNDING = 1e-6
-"""Equal to float rounding, for a virtual time read back: each jump lands on the clock's
-float sum one ``math.ulp`` step past its timer (:meth:`VirtualTime.jump`), and that step
-grows with the base (``time.monotonic()``, the machine's uptime): about 2e-9 at 100 days,
-1.2e-7 at a base of 1e9 seconds. 1e-6 holds to a base of about 8e9 seconds (250 years)."""
 
 __all__ = [
     "FLOAT_ROUNDING",

@@ -198,6 +198,7 @@ def _passwords(io: ModelIO) -> list[str]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_no_prompt_means_the_password_is_never_sent():
     """A known password must not be typed at a `su` that did not ask for one."""
     io = ModelIO(ShellModel(user="admin", challenges=False))
@@ -630,6 +631,7 @@ async def test_perform_switch_threads_suppression_through_every_hop():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_prompt_slower_than_the_settle_is_still_waited_for(monkeypatch):
     """A `su` that challenges LATE must not have a probe typed at its prompt.
 
@@ -822,6 +824,7 @@ class _SlowPromptIO:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_slow_prompt_is_waited_for_rather_than_probed_over():
     """otto must not write into the window where `su` is still starting up.
 

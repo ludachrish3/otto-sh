@@ -516,6 +516,7 @@ class TestSandboxRows:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_listener_that_never_answers_skips_the_probe_rows(self, monkeypatch) -> None:
         pin_sandbox(monkeypatch)
         lab, test1, *_ = bed()
@@ -825,6 +826,7 @@ class TestRowsNotAborts:
 
 class TestReadinessTrustsOnlyOttosEcho:
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_foreign_service_on_the_port_is_a_listener_that_did_not_start(
         self, monkeypatch
     ) -> None:

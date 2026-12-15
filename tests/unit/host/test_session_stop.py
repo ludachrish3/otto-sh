@@ -75,6 +75,7 @@ async def test_a_blocked_interrupt_write_is_bounded_and_leaves_the_session_dead(
     assert _stop_tasks() == []
 
 
+@pytest.mark.usefixtures("virtual_clock")
 async def test_an_unconfirmed_recovery_leaves_the_session_dead():
     s = await scripted_shell(confirms=False)
     r = await s.run_cmd(cmd="c", timeout=0.2)
@@ -112,6 +113,7 @@ async def test_an_ordinary_command_completes_without_a_stop():
     assert "write:'\\x03'" not in s.ops
 
 
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_timed_out_pooled_exec_whose_stop_fails_is_closed_not_pooled():
     mgr = _mgr()
     mgr._session_factory = lambda **kw: scripted_shell_unopened(confirms=False)

@@ -125,6 +125,7 @@ _DIRECTIONS = pytest.mark.parametrize("transfer", [_put, _get], ids=["put", "tun
 
 @pytest.mark.asyncio
 @_DIRECTIONS
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_slow_session_open_is_not_counted_in_the_readiness_timeout(
     tmp_path: Path, transfer: Any
 ) -> None:

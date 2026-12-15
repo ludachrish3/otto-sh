@@ -627,6 +627,7 @@ class TestConnectAndClose:
         assert reader.written == b"\rtest\rPassword1\r"
 
     @pytest.mark.parametrize(("state", "owes"), _OWES_LOGOUT, ids=_OWES_LOGOUT_IDS)
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_close_logs_out_exactly_when_the_client_owes_it(self, state, owes):
         logout, logged_in = state
         c = _client([(b"\x04", b"\r\nlogout\r\n\r\ntest2 login: ")], logout=logout)
@@ -667,6 +668,7 @@ class TestConnectAndClose:
         assert transport.aborted
         assert transport not in _live_console_transports
 
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_two_concurrent_close_calls_do_not_raise(self):
         # N2: a second, concurrent close() (e.g. a ConnectionManager
         # teardown racing a session teardown) must not hit
@@ -772,6 +774,7 @@ class TestReset:
         assert c.reader.written == b"\r\x03", "the password prompt got Ctrl-C, not CR"
         assert c.reader.replies[0][0] == b"\r\r", "the CR path to login(1)'s retry was never taken"
 
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_shell_is_ended_with_ctrl_c_ctrl_d(self):
         c = _client([(b"\r", b"$ "), (b"\x03\x04\r", b"\r\nlogout\r\n\r\ntest2 login: ")])
         assert await c.reset() is ConsoleState.LOGGED_IN
@@ -792,6 +795,7 @@ class TestReset:
         )
         assert await c.reset() is ConsoleState.LOGGED_IN
 
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_ctrl_d_waits_for_a_slow_interrupt_echo(self):
         """Under a stalled forward the ^C echo is late. A Ctrl-D written before
         the interrupt was handled is flushed with the queue; the reset must
@@ -807,6 +811,7 @@ class TestReset:
         c.options.login_timeout = 1.5
         assert await c.reset() is ConsoleState.LOGGED_IN
 
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_foreground_program_echoing_crlf_is_not_silent(self):
         # N1: spec §4 step 4 — SILENT is "timeout, zero bytes"; a foreground
         # program (sleep, cat, a script blocked on read) echoes the nudge CR
@@ -817,6 +822,7 @@ class TestReset:
         assert await c.reset() is ConsoleState.LOGGED_IN
         assert b"\x03\x04\r" in c.reader.written
 
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_nested_shell_takes_two_rounds(self):
         c = _client(
             [
@@ -827,6 +833,7 @@ class TestReset:
         )
         assert await c.reset() is ConsoleState.LOGGED_IN
 
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_three_rounds_then_fail_loud(self):
         c = _client(
             [
@@ -933,6 +940,7 @@ class TestRefusedAfterLogin:
         assert c.reader.written == b"\x03"
         assert not c.logged_in
 
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_prompt_after_a_silent_failure_delay_is_still_found(self):
         c = self._logged_in([], login_timeout=2.0)
         c.reader = _DelayedLine(b"stty -echo; echo\r\n", b"Login incorrect\r\ntest2 login: ", 0.6)
@@ -1382,6 +1390,7 @@ class TestTakeThenRelease:
         "case", ["observed_release", "grace_expires", "cancel_repeated_in_grace"]
     )
     @pytest.mark.parametrize("path", ["idle_timeout", "cancel_in_idle", "cancel_in_logout"])
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_console_abort_paths(self, monkeypatch, stalled_transport, path, case):
         from otto.host import console as console_mod
         from otto.host import telnet
@@ -1558,6 +1567,7 @@ class TestTakeThenRelease:
         ],
         ids=["login-prompt-then-username", "password-prompt-then-password"],
     )
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_close_during_a_prompt_read_drops_the_login(self, replies, typed):
         """The prompt arrives after a close took the stream: the login ends as a dropped line.
 
@@ -1684,6 +1694,7 @@ class TestTakeThenRelease:
         assert c._released.is_set()
         assert not c.logged_in
 
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_stream_installed_during_the_close_is_left_alone(self):
         """A stream installed mid-close keeps its gate, login and pending release.
 
@@ -1727,6 +1738,7 @@ class TestTakeThenRelease:
         assert old_transport.aborts == 0, "the taken stream was released gracefully"
         assert old_transport not in _live_console_transports
 
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_waiting_closer_returns_when_the_release_ends_despite_a_reconnect(
         self, monkeypatch
     ):
