@@ -29,7 +29,13 @@ from otto.host.errors import (
     KnownHostsError,
     KnownHostsUnwritableError,
 )
-from otto.host.known_hosts import ForgetResult, HostKeyVerdict, KnownHosts, known_hosts_path
+from otto.host.known_hosts import (
+    ForgetResult,
+    HostKeyVerdict,
+    KnownHosts,
+    _is_certificate_subject,
+    known_hosts_path,
+)
 from otto.host.options import SshOptions
 
 
@@ -158,6 +164,47 @@ def test_x509_subject_line_refused_with_line_number(tmp_path, subject_host):
     if subject_host.startswith("@revoked"):  # a bare revocation applies on 2222 too
         with pytest.raises(KnownHostsError, match=rf"{re.escape(str(f))}:3:"):
             store.judge("router1", 2222, _key())
+
+
+def test_a_subject_line_is_refused_without_asyncssh_private_parser(tmp_path, monkeypatch):
+    """The subject syntax is otto's own to read, not asyncssh's private
+    ``public_key.import_certificate_subject`` (outside ``asyncssh.__all__``): an
+    asyncssh that renames or drops it still has the line refused, never every
+    host-key check failing with ``AttributeError``."""
+    monkeypatch.delattr(asyncssh.public_key, "import_certificate_subject")
+    f = tmp_path / "known_hosts"
+    f.write_text(f"router1 x509v3-sign-rsa subject=CN=router1\nrouter2 {_pub(_key())}\n")
+    store = KnownHosts(f)
+    with pytest.raises(KnownHostsError, match=rf"{re.escape(str(f))}:1:.*X\.509 subject"):
+        store.match("router1", 22)
+    assert len(store.match("router2", 22).host_keys) == 1
+
+
+@pytest.mark.parametrize(
+    ("data", "is_subject"),
+    [
+        ("x509v3-sign-rsa subject=CN=router1", True),
+        ("x509v3-sign-rsa Subject:CN=router1", True),
+        ("x509v3-ssh-rsa SUBJECT CN=router1", True),
+        ("x509v3-sign-rsa DN=/C=US/CN=router1", True),
+        ("x509v3-sign-rsa dn:CN=router1", True),
+        ("x509v3-sign-rsa Distinguished Name=CN=router1", True),
+        ("x509v3-sign-rsa distinguished-name: CN=router1", True),
+        ("x509v3-sign-rsa DistinguishedName CN=router1", True),
+        ("  x509v3-ecdsa-sha2-nistp256   subject=CN=router1  ", True),
+        ("x509v3-sign-rsa MIIBszCCAVmgAwIBAgIUQ", False),  # a certificate, not a subject
+        ("x509v3-sign-rsa", False),  # no subject at all
+        ("ssh-rsa subject=CN=router1", False),  # not an x509v3- algorithm
+        ("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBZoRdbnUrqpjyrl", False),
+        ("subject=CN=router1", False),
+    ],
+)
+def test_the_subject_syntax(data, is_subject):
+    """otto reads an X.509 subject as OpenSSH's PKIX-SSH writes it, and as
+    asyncssh's loader accepts it: an ``x509v3-`` algorithm, then
+    ``Subject``, ``DN`` or ``Distinguished Name`` (any case, an optional
+    ``=`` or ``:``), then the name."""
+    assert _is_certificate_subject(data) is is_subject
 
 
 def test_another_hosts_x509_subject_line_does_not_break_the_check(tmp_path):

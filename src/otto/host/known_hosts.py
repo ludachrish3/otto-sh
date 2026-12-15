@@ -25,6 +25,7 @@ import errno
 import fcntl
 import functools
 import os
+import re
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -160,6 +161,32 @@ class _Line:
         return cls(marker=marker, patterns=pattern.split(","), data=data)
 
 
+_SUBJECT_ALGORITHM_PREFIX = "x509v3-"
+"""The algorithm prefix of an X.509 known-hosts entry (PKIX-SSH, RFC 6187 names)."""
+
+_SUBJECT_PREFIX = re.compile(r"(?:Distinguished[ -_]?Name|Subject|DN)[=:]?\s?", re.IGNORECASE)
+"""What opens an X.509 subject after the algorithm: ``Subject``, ``DN`` or
+``Distinguished Name``, any case, then an optional ``=`` or ``:``.
+
+The syntax asyncssh's known-hosts loader accepts, character for character
+(``[ -_]`` included, a range from space to underscore as asyncssh writes it),
+so that every line it would read as a subject is one otto refuses."""
+
+
+def _is_certificate_subject(data: str) -> bool:
+    """Whether a known-hosts line's key data is an X.509 certificate subject.
+
+    Read here rather than asked of asyncssh, whose parser for it is outside its
+    public API. A certificate itself (base64 after the algorithm) and a
+    plain key are not subjects.
+    """
+    try:
+        algorithm, rest = data.strip().split(None, 1)
+    except ValueError:
+        return False
+    return algorithm.startswith(_SUBJECT_ALGORITHM_PREFIX) and bool(_SUBJECT_PREFIX.match(rest))
+
+
 def _unwritable(path: Path, err: OSError) -> KnownHostsUnwritableError:
     return KnownHostsUnwritableError(
         f"cannot write the known-hosts file {path} ({err.strerror or err}); set "
@@ -293,9 +320,7 @@ class KnownHosts:
             entry = _Line.split(line)
             if entry is None:
                 continue
-            try:
-                asyncssh.public_key.import_certificate_subject(entry.data)
-            except asyncssh.public_key.KeyImportError:
+            if not _is_certificate_subject(entry.data):
                 continue
             marker = f"@{entry.marker} " if entry.marker else ""
             try:
