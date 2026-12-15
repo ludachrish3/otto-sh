@@ -14,6 +14,7 @@ from logging import (
 from pathlib import Path
 from types import TracebackType
 from typing import (
+    TYPE_CHECKING,
     Any,
     Literal,
 )
@@ -26,6 +27,9 @@ from typing_extensions import override
 
 from ..console import CONSOLE
 from ..utils import strip_escape_sequences
+
+if TYPE_CHECKING:
+    from rich.traceback import Traceback
 
 ExcInfo = tuple[type[BaseException], BaseException, TracebackType | None] | tuple[None, None, None]
 """A record's ``exc_info``: what ``sys.exc_info()`` returns."""
@@ -83,6 +87,13 @@ secret: ``otto.monitor.server`` sets it on ``uvicorn.error``, whose route
 failures run through the frame that holds the dashboard's access key. A logger
 filter runs on the logging thread before any handler, so it is in place before
 :func:`capture_exception` looks at the frames."""
+
+RENDERED_TRACEBACK_ATTR = "otto_rendered_traceback"
+"""The record attribute holding what :func:`render_traceback` rendered for it, by colour.
+
+A record is handed to every sink in turn, and both log files render its
+traceback at the same width: the first file's render is the second's, so it
+is kept here and the trace is rendered once per colour, not once per file."""
 
 _exc_ids = itertools.count(1)
 
@@ -408,17 +419,26 @@ def render_traceback(record: LogRecord, *, color: bool) -> str:
     and ``""`` when the record carries no exception. Raises if Rich fails, so
     the caller can fall back to that same plain text.
 
+    A record's render is kept on it (:data:`RENDERED_TRACEBACK_ATTR`), so the
+    second file asking for the same colour gets the first file's text. Without
+    *color* no source is lexed (:func:`_uncoloured_traceback`): the lexer
+    decides only colours, and lexing every frame's file up to its line was
+    most of a traceback's cost.
+
     The console is built per call by ``_file_console``, the constructor the
     message renderer's capture console shares, so the two cannot drift.
     """
     trace = getattr(record, TRACE_ATTR, None)
     if trace is None:
         return record.exc_text or ""
+    rendered = vars(record).setdefault(RENDERED_TRACEBACK_ATTR, {})
+    if color in rendered:
+        return rendered[color]
     from rich.traceback import Traceback
 
     console = _file_console(color)
     console.print(
-        Traceback(
+        (Traceback if color else _uncoloured_traceback())(
             trace,
             width=LOG_FILE_WIDTH,
             code_width=None,
@@ -431,7 +451,31 @@ def render_traceback(record: LogRecord, *, color: bool) -> str:
         )
     )
     file = console.file
-    return file.getvalue() if isinstance(file, io.StringIO) else ""
+    text = file.getvalue() if isinstance(file, io.StringIO) else ""
+    rendered[color] = text
+    return text
+
+
+@functools.cache
+def _uncoloured_traceback() -> "type[Traceback]":
+    """Rich's ``Traceback``, with every frame's source shown as plain text, never lexed.
+
+    Rich lexes each frame's whole file up to the frame's line to colour the
+    few lines it shows, whatever the console writes. A console
+    with no colour throws every style away, so the lexer changes no character
+    of what it prints (``tests/unit/logger/test_tracebacks.py`` compares the
+    two renders) and is skipped. Built on first use, so importing this module
+    does not import Rich's traceback.
+    """
+    from rich.traceback import Traceback
+
+    class _UncolouredTraceback(Traceback):
+        @classmethod
+        @override
+        def _guess_lexer(cls, filename: str, code: str) -> str:
+            return "text"
+
+    return _UncolouredTraceback
 
 
 def _segments(line: str) -> list[str]:

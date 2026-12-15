@@ -137,6 +137,102 @@ def test_one_logged_exception_is_written_once_per_file(tmp_path):
         assert text.count("caught it") == 1, name
 
 
+def _parse_failure() -> BaseException:
+    """A failure raised in the standard library's ``ast``: a long file Rich would lex to colour."""
+    import ast
+
+    try:
+        ast.parse("def broken(:\n")
+    except SyntaxError as exc:
+        return exc
+    raise AssertionError("unreachable: the source never parses")
+
+
+def _captured(exc: BaseException) -> logging.LogRecord:
+    record = logging.LogRecord(
+        "acme.product",
+        logging.ERROR,
+        __file__,
+        0,
+        "caught it",
+        None,
+        (type(exc), exc, exc.__traceback__),
+    )
+    formatters.capture_exception(record)
+    return record
+
+
+@pytest.mark.parametrize(
+    "failure", [_caught, _parse_failure], ids=["here", "in-a-long-library-file"]
+)
+def test_an_uncoloured_traceback_is_rich_s_own_render_character_for_character(failure, monkeypatch):
+    """Skipping the lexer without colour changes no character of the file's traceback.
+
+    The same captured trace is rendered by the file renderer and, with the
+    lexer's class swapped back for Rich's own ``Traceback``, as Rich renders it.
+    """
+    from rich.traceback import Traceback
+
+    exc = failure()
+    unlexed = formatters.render_traceback(_captured(exc), color=False)
+    monkeypatch.setattr(formatters, "_uncoloured_traceback", lambda: Traceback)
+    lexed = formatters.render_traceback(_captured(exc), color=False)
+    assert unlexed == lexed
+    assert "\u2771" in unlexed, "no frame's source was shown at all"
+
+
+def test_an_uncoloured_traceback_lexes_no_source(monkeypatch):
+    """Only a coloured render runs the Python lexer: its colours are all it decides."""
+    from pygments.lexers.python import PythonLexer
+
+    lexed: list[str] = []
+    real = PythonLexer.get_tokens_unprocessed
+
+    def counting(self, *args, **kwargs):
+        lexed.append("python")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(PythonLexer, "get_tokens_unprocessed", counting)
+    formatters.render_traceback(_captured(_caught()), color=False)
+    assert lexed == []
+    formatters.render_traceback(_captured(_caught()), color=True)
+    assert lexed, "the coloured render no longer lexes: this test proves nothing"
+
+
+@pytest.mark.parametrize("rich", [False, True], ids=["plain", "rich-log-files"])
+def test_both_files_share_one_render_of_a_traceback(rich, tmp_path, monkeypatch):
+    """A record's traceback is rendered once per colour, and both files carry that one text."""
+    from rich.traceback import Traceback
+
+    renders: list[bool] = []
+
+    def counted(base: type) -> type:
+        class Counted(base):
+            def __rich_console__(self, console, options):
+                if console.size == (formatters.LOG_FILE_WIDTH, formatters.LOG_FILE_HEIGHT):
+                    renders.append(rich)  # a file's render, not the terminal's own
+                yield from super().__rich_console__(console, options)
+
+        return Counted
+
+    monkeypatch.setattr(formatters, "_uncoloured_traceback", lambda: counted(Traceback))
+    if rich:
+        monkeypatch.setattr("rich.traceback.Traceback", counted(Traceback))
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+    for handler in (management._state.console_log_handler, management._state.verbose_handler):
+        assert handler is not None
+        assert isinstance(handler.formatter, formatters.RichFormatter)
+        handler.formatter.rich = rich
+
+    logging.getLogger("acme.product").error("caught it", exc_info=_caught())
+
+    files = _log_files(out)
+    assert renders == [rich]
+    for name, text in files.items():
+        assert re.search(r"marker_local.*distinctive local value", text), name
+
+
 def test_the_same_exception_logged_twice_carries_one_traceback_per_file(tmp_path):
     out = tmp_path / "out"
     install(log_level="INFO", output_dir=out)
