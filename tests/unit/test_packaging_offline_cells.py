@@ -19,6 +19,7 @@ import re
 
 import pytest
 import yaml
+from packaging.markers import Marker
 
 from scripts.check_jsonnet_markers import EXPECTED
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -117,11 +118,28 @@ def _air_gap_project_section() -> str:
     return text.split("(air-gap-create-project)=", 1)[1].split("\n### ", 1)[0]
 
 
+def test_offline_cells_lock_only_for_the_staged_cpython_platform():
+    from noxfile import OFFLINE_CELLS
+
+    for cell in OFFLINE_CELLS:
+        marker = Marker(cell.environment)
+        host = {
+            "sys_platform": cell.sys_platform,
+            "platform_machine": cell.machine,
+            "platform_python_implementation": "CPython",
+        }
+        assert marker.evaluate(host), cell.target
+        for key, other in (
+            ("platform_python_implementation", "PyPy"),
+            ("sys_platform", "other"),
+            ("platform_machine", "other"),
+        ):
+            assert not marker.evaluate({**host, key: other}), (cell.target, key)
+
+
 def test_the_air_gap_project_names_only_environments_a_cell_locks_for():
     section = _air_gap_project_section()
-    named = set(
-        re.findall(r"\"(sys_platform == '[a-z0-9]+' and platform_machine == '\w+')\"", section)
-    )
+    named = set(re.findall(r'"([^"\n]+ == [^"\n]+)"', section))
     assert named, "no environments entry found in the air-gapped project section"
     from noxfile import OFFLINE_CELLS
 

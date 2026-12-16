@@ -1265,7 +1265,10 @@ class OfflineCell:
         docs/installation.md, "Creating the project inside the gap". musl and
         glibc share it: the markers do not name the C library.
         """
-        return f"sys_platform == '{self.sys_platform}' and platform_machine == '{self.machine}'"
+        return (
+            f"sys_platform == '{self.sys_platform}' and platform_machine == '{self.machine}'"
+            " and platform_python_implementation == 'CPython'"
+        )
 
 
 # The platforms the offline install is proved on, each by nightly's
