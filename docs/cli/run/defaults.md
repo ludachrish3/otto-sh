@@ -692,7 +692,10 @@ host answered first. A host that fails stops the walk as soon as every host
 ahead of it has answered; the hosts still being asked are cancelled, though
 they may already have been contacted.
 
-Containers on one docker parent are asked at once too, each over its own
+With `--no-concurrency`, otto asks one host at a time and stops before
+contacting the hosts after a failure.
+
+By default, containers on one docker parent are asked at once too, each over its own
 `docker exec` channel on the parent's ssh connection. The parent's ssh server
 limits how many channels one connection holds (OpenSSH's `MaxSessions`, 10 by
 default), and refuses the checks past it. A parent that holds more containers
