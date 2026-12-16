@@ -8,8 +8,9 @@ transfer moves at once, see {ref}`concurrent-transfers`.
 
 By default otto works on several hosts, files and ports at once wherever the
 steps are independent. `--no-concurrency` takes those steps one after
-another instead. Nothing else about the run changes: the same commands run,
-in the same order on each host, with the same results.
+another instead. A check that stops at the first decisive answer can then
+leave later hosts untouched. With concurrency on, those hosts may already
+have received the check.
 
 ```console
 $ otto --lab my_lab --no-concurrency run deploy
@@ -40,7 +41,7 @@ line does.
 Every place otto would otherwise do independent work at once:
 
 - one call per host: `do_for_all_hosts`, `run_on_all_hosts`, product install
-  and uninstall waves, the `otto link check` and `otto tunnel check` sweeps,
+  and uninstall waves, install-state checks, the `otto link check` and `otto tunnel check` sweeps,
   tunnel setup and discovery, `--probe`, the monitor's poll of its hosts on
   each tick
 - one transfer per file: `put` and `get`, the levels of a recursive
