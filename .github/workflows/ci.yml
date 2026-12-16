@@ -108,7 +108,9 @@ jobs:
         if: env.AWAIT_LOCAL_GATE == 'true'
         uses: astral-sh/setup-uv@v10.4.2
         with:
-          enable-cache: true
+          version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: false
       - name: Set up Python 3.10
         if: env.AWAIT_LOCAL_GATE == 'true'
         run: uv python install 3.10
