@@ -18,6 +18,7 @@ import ast
 import re
 
 import pytest
+import tomli
 import yaml
 from packaging.markers import Marker
 
@@ -74,13 +75,20 @@ def test_the_docs_platform_tags_are_the_cells_tag_sets():
     assert sorted(_docs_tag_sets()) == sorted(c["platforms"] for c in _cells())
 
 
-def test_the_download_recipes_use_the_x86_64_cells_tags():
+def _example_cell():
+    """Step 1 and the air-gapped project example both target Linux x86-64."""
+    from noxfile import OFFLINE_CELLS
+
     (glibc,) = [
         c
-        for c in _cells()
-        if c["machine"] == "x86_64" and c["sys_platform"] == "linux" and not c["musl"]
+        for c in OFFLINE_CELLS
+        if c.machine == "x86_64" and c.sys_platform == "linux" and not c.musl
     ]
-    flags = " ".join(f"--platform {tag}" for tag in glibc["platforms"])
+    return glibc
+
+
+def test_the_download_recipes_use_the_x86_64_cells_tags():
+    flags = " ".join(f"--platform {tag}" for tag in _example_cell().platforms)
     assert INSTALLATION.read_text(encoding="utf-8").count(flags) >= 2, flags
 
 
@@ -139,6 +147,9 @@ def test_offline_cells_lock_only_for_the_staged_cpython_platform():
 
 def test_the_air_gap_project_names_only_environments_a_cell_locks_for():
     section = _air_gap_project_section()
+    project = tomli.loads(section.split("```toml\n", 1)[1].split("```", 1)[0])
+    assert project["tool"]["uv"]["environments"] == [_example_cell().environment]
+
     named = set(re.findall(r'"([^"\n]+ == [^"\n]+)"', section))
     assert named, "no environments entry found in the air-gapped project section"
     from noxfile import OFFLINE_CELLS
