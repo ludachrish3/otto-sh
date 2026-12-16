@@ -174,11 +174,17 @@ async def _probe_output(command: str) -> str:
     from otto.logger.mode import LogMode
     from tests._fixtures.bed_hygiene import check_probe_result
     from tests._fixtures.labdata import make_host
+    from tests.conformance._framing import framing_leak
 
     host = make_host(PROBE_HOST, term="ssh", transfer="scp", log=LogMode.QUIET)
     try:
-        result = await exec_own(host, command, timeout=PROBE_TIMEOUT, log=LogMode.QUIET)
+        result = await exec_own(  # value judged by _probe_output
+            host, command, timeout=PROBE_TIMEOUT, log=LogMode.QUIET
+        )
         check_probe_result(PROBE_HOST, result)
+        leak = framing_leak(result.output, command)
+        if leak is not None:
+            raise ValueError(leak)
         return result.output
     finally:
         await host.close()
