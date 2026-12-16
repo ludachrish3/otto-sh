@@ -62,7 +62,7 @@ _STAMP_INPUTS = [
     LAB_EXAMPLE,
 ]
 
-# The sixteen first-party commands, in the order `otto --help` lists them:
+# The seventeen first-party commands, in the order `otto --help` lists them:
 # the registry's own, by origin, which is the one place that list is decided.
 # Each command page embeds its own --help.
 COMMANDS = builtin_command_names()

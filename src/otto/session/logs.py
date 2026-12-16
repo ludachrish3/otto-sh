@@ -35,6 +35,17 @@ def merge_logging_levels(*, projects: "list[Project]") -> dict[str, str]:
     return levels
 
 
+def synchronous_log_wanted(*, projects: "list[Project]") -> bool:
+    """Whether the run writes ``synchronous.log``: yes, unless a project turns it off.
+
+    ``[logging] synchronous_log = false`` in any one project's settings turns
+    the file off for the whole run, since a run has one log whichever projects
+    are in it. That does not depend on ``OTTOPATH`` order, and no pair of
+    values is a conflict.
+    """
+    return all(project.synchronous_log for project in projects)
+
+
 def install_logging(
     *,
     log_level: str = "INFO",
@@ -48,7 +59,9 @@ def install_logging(
     :func:`otto.logger.install <otto.logger.management.install>` is the raw
     primitive underneath, which knows nothing of projects. The levels
     are merged first, so a conflict between projects refuses before anything is
-    installed. An *overrides* entry wins over the projects'; an unknown level
+    installed. A project's ``[logging] synchronous_log = false`` reaches the
+    sinks here too (``synchronous_log_wanted``). An *overrides* entry wins
+    over the projects'; an unknown level
     name in *overrides* raises from the stdlib after the console handler is
     installed. The host console filter (:mod:`otto.host.host`) goes on the
     console handlers only, so ``verbose.log`` keeps every host's output.
@@ -62,9 +75,14 @@ def install_logging(
     from ..host.host import _HostFilter
     from ..logger import management
 
-    levels = merge_logging_levels(projects=get_projects())
+    projects = get_projects()
+    levels = merge_logging_levels(projects=projects)
     levels.update(overrides or {})
     management.install(
-        log_level=log_level, output_dir=output_dir, show_time=show_time, overrides=levels
+        log_level=log_level,
+        output_dir=output_dir,
+        show_time=show_time,
+        overrides=levels,
+        synchronous_log=synchronous_log_wanted(projects=projects),
     )
     management.attach_console_suppress_filter(_HostFilter())

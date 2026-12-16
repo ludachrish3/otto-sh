@@ -247,7 +247,9 @@ async def service_port_row(endpoints: list[Any], protocol: str, port: int) -> Fe
         return _PortLook(result, lines, tunnel_id)
 
     # The endpoints are two different hosts, so both are looked at once.
-    looked = await on_every_host(look(host) for host in endpoints)
+    looked = await on_every_host(
+        (look(host) for host in endpoints), lanes=[host.id for host in endpoints]
+    )
     said: list[str] = []
     held: list[str] = []
     holders: list[str] = []

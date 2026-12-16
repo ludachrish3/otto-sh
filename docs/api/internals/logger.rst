@@ -15,3 +15,6 @@ logger internals
 
 .. automodule:: otto.logger.relay
    :ignore-module-all:
+
+.. automodule:: otto.logger.synchronous
+   :ignore-module-all:

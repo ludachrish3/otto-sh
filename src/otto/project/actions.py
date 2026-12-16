@@ -561,7 +561,11 @@ async def _teardown_splits(
     for hosts in phases:
         from ..fan_out import fan_out  # at the call: only a run that fans out loads it
 
-        probed = await fan_out((_stopped(host) for host in hosts), return_exceptions=True)
+        probed = await fan_out(
+            (_stopped(host) for host in hosts),
+            return_exceptions=True,
+            lanes=[host.id for host in hosts],
+        )
         aside: dict[str, Result | BaseException] = {}
         for host, stopped in zip(hosts, probed, strict=True):
             if isinstance(stopped, BaseException):
@@ -705,9 +709,12 @@ async def _ask_every_host(
     did, and leaving the block cancels the hosts still being asked. Those
     later hosts may already have been contacted; none is waited out.
     """
-    from ..fan_out import ordered_results  # function-scope: import-light
+    from ..fan_out import named_branch, ordered_results  # function-scope: import-light
 
-    async with ordered_results(probe(host) for host in list(ctx.all_hosts())) as answers:
+    async def ask(host: "Host") -> _A:
+        return await named_branch(probe(host), host.id)
+
+    async with ordered_results(ask(host) for host in list(ctx.all_hosts())) as answers:
         yield answers
 
 
