@@ -2700,3 +2700,27 @@ async def test_status_counts_a_custom_products_answer_by_its_truth(answers, stat
         "h0", products=[_FakeItem(f"p{i}", "acme", installed=a) for i, a in enumerate(answers)]
     )
     assert await _actions(_FakeCtx([host])).status(StatusOptions()) is state
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("concurrency", [True, False])
+async def test_install_state_probes_log_in_their_host_lane(concurrency):
+    from otto.invocation import RunPolicy, install_policy, reset_binding
+    from otto.logger.formatters import current_lane
+
+    seen = {}
+
+    class RecordingItem(_FakeItem):
+        async def is_installed(self, host):
+            seen[host.id] = current_lane()
+            return await super().is_installed(host)
+
+    hosts = [_FakeHost(name, products=[RecordingItem("p", "acme")]) for name in ("a", "b")]
+    parent = current_lane()
+    binding = install_policy(RunPolicy(concurrency=concurrency))
+    try:
+        await _actions(_FakeCtx(hosts)).status(StatusOptions())
+    finally:
+        reset_binding(binding)
+    assert seen == {"a": "a", "b": "b"}
+    assert current_lane() == parent
