@@ -297,19 +297,23 @@ def test_real_clang_gcno_names(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("version", "body"),
+    ("version", "body", "reason"),
     [
-        (b"*37A", struct.pack("<III", 1, 0, 0)),  # has_unexecuted_blocks, end tag
-        (b"*904", struct.pack("<II", 0, 0)),
-        (b"*204", struct.pack("<II", 0, 0)),
+        # has_unexecuted_blocks, end tag
+        (b"*46A", struct.pack("<III", 1, 0, 0), "version A64* has no record layout"),
+        (b"*004", struct.pack("<II", 0, 0), "version 400* has no record layout"),
+        (b"*204", struct.pack("<II", 0, 0), "LLVM's 402* notes are not read by this reader"),
     ],
-    ids=["gcc7", "gcc49", "llvm42"],
+    # no gcc writes a letter-led word below gcc 7; gcc 4.0 wrote ``400*``, a
+    # version this reader does not support
+    ids=["letter-led-6", "gcc40", "llvm42"],
 )
-def test_unsupported_version_is_none(tmp_path, version, body):
+def test_unsupported_version_is_none(tmp_path, version, body, reason):
     # Each body walks cleanly in its own dialect: only the version gate rejects it.
     p = tmp_path / "a.gcno"
     p.write_bytes(b"oncg" + version + struct.pack("<I", 0xABCD) + body)
-    _assert_unreadable(p)
+    why = _assert_unreadable(p)
+    assert reason in why
 
 
 def test_gcc9_layout_has_cwd_and_word_lengths(tmp_path):

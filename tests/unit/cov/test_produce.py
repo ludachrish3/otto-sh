@@ -9,6 +9,7 @@ import pytest
 from otto.coverage.capture import produce as produce_mod
 from otto.coverage.capture.model import Capture
 from otto.coverage.capture.produce import produce_captures
+from otto.host.toolchain_discovery import GcovRelease
 from tests._fixtures.gitrepo import git_env
 
 
@@ -62,7 +63,9 @@ def _stub_capture(monkeypatch: pytest.MonkeyPatch, git_repo: Path) -> None:
 def no_system_gcov_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     """The producer now resolves toolchains from the data; keep the unit tests
     off the real ``gcov --version`` subprocess."""
-    monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_major", lambda gcov="gcov": 13)
+    monkeypatch.setattr(
+        "otto.host.toolchain_discovery.system_gcov_version", lambda gcov="gcov": GcovRelease(13, 3)
+    )
 
 
 def _gcov_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> Path:

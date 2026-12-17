@@ -86,8 +86,8 @@ of it, the one build requirement and the errors, is in the GCC page's
    recorded only where gcov reports them (GCC 8 and newer), and a clang
    build's branch counts are 1 or 0 ({ref}`coverage-clang-branch-counts`).
    The classic form, a GCC 4.8-or-older gcov's only one, reads function
-   records from the notes file itself and cannot read notes written before
-   GCC 4.8 or big-endian notes: it fails naming the notes file.
+   records from the notes file itself, in either byte order, and cannot read
+   notes written before GCC 4.7: it fails naming the notes file.
 5. **Source resolution.** `otto.coverage.sources.SourceResolver` rewrites
    each `SF:` path on its own. A path under the staging tree (clang records
    relative source names, which the capture resolves against the staged
@@ -165,8 +165,11 @@ The order is not incidental; the last step depends on it.
    each view's source set from its products' object lists and their local
    notes, and each directory's kept sources and full capture toolchain
    (`otto.coverage.unit_toolchain`: the tier's own `toolchain` setting over
-   what the kept notes' stamps choose, refusing a directory of two compilers
-   and a configured reader the stamps contradict); the capture then passes
+   what the kept notes' stamps choose (gcov 4.8, when one is found, for a
+   directory whose notes gcc 4.8 wrote every one of, by
+   `otto.host.gcovformat.read_gcov_writer`; llvm-cov for any other
+   directory with a `408` stamp), refusing a directory whose stamps need two
+   readers and a configured reader the stamps contradict); the capture then passes
    one `--include` per kept file, fails one that records nothing, and filters
    the resulting `SF:` paths exactly. What that means for a user is
    {ref}`coverage-unit-filter` and {ref}`coverage-unit-toolchain`.

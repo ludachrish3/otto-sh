@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from ..config.project import Project
     from ..host.product import Product
     from ..host.toolchain import Toolchain
+    from ..host.toolchain_discovery import ReaderScope
     from ..result import Result
     from .capture.produce import ProduceResult
     from .fetcher.failures import FetchFailures
@@ -497,6 +498,9 @@ async def collect_coverage(
         # The commit the counters were collected at: recorded beside them,
         # and the one every capture below is anchored to.
         base_commit = gitio.head_commit(cov_project.root)
+        # One reader scope for the whole collection: the embedded builds' notes and the
+        # products' captures share one system gcov probe and one gcc 4.8 warning.
+        readers = _reader_scope()
         await _write_metadata(
             cov_project=cov_project,
             cov_config=cov_config,
@@ -507,6 +511,7 @@ async def collect_coverage(
             cov_dir=cov_dir,
             tier=resolved_tier.name,
             base_commit=base_commit,
+            readers=readers,
         )
 
         # Only the products that yielded counters, read off the hosts as declared:
@@ -534,6 +539,7 @@ async def collect_coverage(
                 tester=tester,
                 ticket=ticket,
                 note=note,
+                readers=readers,
             )
         except CoverageCaptureError as e:
             produced, failure = e.result, e
@@ -669,7 +675,13 @@ def _toolchain_meta(tc: "Toolchain") -> dict[str, Any]:
     return {"sysroot": str(tc.sysroot), "gcov": str(tc.gcov)}
 
 
-def _notes_toolchain(build_dir: Path) -> "Toolchain | None":
+def _reader_scope() -> "ReaderScope":
+    from ..host.toolchain_discovery import ReaderScope
+
+    return ReaderScope()
+
+
+def _notes_toolchain(build_dir: Path, *, scope: "ReaderScope | None" = None) -> "Toolchain | None":
     """Return the reader an embedded build's notes name, or ``None`` to leave it to its products.
 
     A reader the notes need that is not installed fails nothing here: each
@@ -681,7 +693,7 @@ def _notes_toolchain(build_dir: Path) -> "Toolchain | None":
     from ..host.toolchain_discovery import discover_toolchain_from_gcno
 
     try:
-        return discover_toolchain_from_gcno(build_dir)
+        return discover_toolchain_from_gcno(build_dir, scope=scope)
     except CoverageToolMissingError as e:
         logger.debug("%s; left to each product's capture", e)
         return None
@@ -721,6 +733,7 @@ async def _write_metadata(
     cov_dir: Path,
     tier: str,
     base_commit: str,
+    readers: "ReaderScope",
 ) -> None:
     """Write ``.otto_cov_meta.json`` so ``otto cov report`` can find source roots and toolchains.
 
@@ -791,7 +804,9 @@ async def _write_metadata(
                 bd_key = host_build_dir or ""
                 if bd_key not in discovery_cache:
                     if host_build_dir:
-                        discovery_cache[bd_key] = _notes_toolchain(Path(host_build_dir))
+                        discovery_cache[bd_key] = _notes_toolchain(
+                            Path(host_build_dir), scope=readers
+                        )
                     else:
                         discovery_cache[bd_key] = None
                 tc = discovery_cache[bd_key]

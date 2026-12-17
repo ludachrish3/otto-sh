@@ -7,8 +7,8 @@ How otto reads the coverage of a product built with `clang --coverage`, and
 what to configure for it. For a product built with GCC, see {doc}`gcc`.
 
 Products compiled with ``clang --coverage`` emit gcov-*compatible*
-counters in a GCC file format: GCC 4.8's up to clang 20 (stamped
-``408*``) and GCC 11.1's from clang 21 (stamped ``B11*``). otto reads both
+counters in a GCC file format: GCC 4.8's up to clang 19 (stamped
+``408*`` from clang 11) and GCC 11.1's from clang 20 (stamped ``B11*``). otto reads both
 with ``llvm-cov gcov``, chosen by the stamp
 ({ref}`step 2 <coverage-gcov-resolution>` on the main page):
 
@@ -22,9 +22,9 @@ with ``llvm-cov gcov``, chosen by the stamp
   ({ref}`per-host-toolchain` has the example).
 
 (coverage-clang-b11)=
-## Clang 21 and gcc 11.1.0
+## Clang 20 and gcc 11.1.0
 
-From clang 21, LLVM writes gcc 11.1's record layout and stamps it ``B11*``,
+From clang 20, LLVM writes gcc 11.1's record layout and stamps it ``B11*``,
 gcc 11.1.0's own stamp. Its notes record the compile directory as ``"."``,
 a placeholder otto ignores: names resolve beside the notes, as they do for
 older clang. Because the stamp alone chooses the reader, a gcc 11.1.0 build

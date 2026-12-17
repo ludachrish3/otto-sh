@@ -30,6 +30,7 @@ from otto.coverage.toolchains import resolve_toolchains
 from otto.coverage.tree import ProductKey
 from otto.host.errors import CoverageToolMissingError
 from otto.host.toolchain import Toolchain
+from otto.host.toolchain_discovery import GcovRelease
 from tests._fixtures.gitrepo import git_env
 from tests.unit.cov._unit_lab import (
     ContainerHost,
@@ -154,6 +155,12 @@ def _tool(bin_dir: Path, name: str) -> Path:
     return exe
 
 
+# clang's 408* is gcc 4.8's stamp too: only a gcov whose name gives another release is refused
+_NAMED_MAJOR_OVER_408 = (
+    "its name gives release 13, not gcc 4.8's, and only gcc 4.8's own gcov reads gcov stamp 408*"
+)
+
+
 class TestResolveToolchains:
     """Per gcda directory: a record that names a gcov wins; otherwise the
     directory's own stamp chooses, and replaces only the gcov of whatever
@@ -165,9 +172,9 @@ class TestResolveToolchains:
 
         def probe(gcov="gcov"):
             self.probes += 1
-            return 13
+            return GcovRelease(13, 3)
 
-        monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_major", probe)
+        monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_version", probe)
 
     @pytest.fixture
     def bin_dir(self, tmp_path, monkeypatch):
@@ -225,13 +232,19 @@ class TestResolveToolchains:
         with pytest.raises(CoverageToolMissingError, match=r"gcov-12.*apt install gcc-12"):
             self._resolve([d])
 
+    @pytest.mark.parametrize(
+        ("data", "wrapper_path"),
+        [("gcc47/demo_main.gcda", "/opt/wrap/gcov47"), ("gcc48/tiny.gcda", "/opt/wrap/gcov48")],
+        ids=["gcc47", "gcc48"],
+    )
     def test_a_configured_host_gcov_wins_over_the_stamp_on_the_kmod_path(
-        self, tmp_path, bin_dir, monkeypatch
+        self, tmp_path, bin_dir, monkeypatch, data, wrapper_path
     ):
-        """A host whose ``toolchain.gcov`` names a wrapper reads gcc 4.7's data through it.
+        """A host whose ``toolchain.gcov`` names a wrapper reads old gcc data through it.
 
-        The data is the real ``407*`` file of ``data/gcc47``; no ``gcov-4.7`` is
-        on ``PATH`` (an empty ``bin_dir``) and the stamp is never consulted.
+        The data is the real ``407*`` file of ``data/gcc47`` or the ``408*`` of
+        ``data/gcc48`` (gcc 4.8's stamp, which alone would choose llvm-cov); no
+        reader is on ``PATH`` (an empty ``bin_dir``) and the stamp is never consulted.
         """
 
         def never(*a, **k):
@@ -240,13 +253,13 @@ class TestResolveToolchains:
         monkeypatch.setattr("otto.host.toolchain_discovery.discover_toolchain_from_gcda", never)
         d = tmp_path / "cov" / "test2" / "otto_kmod_demo"
         d.mkdir(parents=True)
-        shutil.copy(Path(__file__).parent / "data" / "gcc47" / "demo_main.gcda", d)
-        wrapper = Toolchain(gcov=Path("/opt/wrap/gcov47"))
+        shutil.copy(Path(__file__).parent / "data" / data, d)
+        wrapper = Toolchain(gcov=Path(wrapper_path))
 
         (tc,) = self._resolve([d], {"test2": wrapper})
 
         assert tc is wrapper
-        assert tc.gcov_bin == "/opt/wrap/gcov47"
+        assert tc.gcov_bin == wrapper_path
 
 
 class TestReadCovToolchains:
@@ -1645,7 +1658,9 @@ class TestUnitToolchain:
         missing, key = "gcov", "coverage_tool"
         project = self._project(tmp_path, monkeypatch)
         # The system gcov reads gcc 13 data: the stamp asks for the default `gcov`.
-        monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_major", lambda: 13)
+        monkeypatch.setattr(
+            "otto.host.toolchain_discovery.system_gcov_version", lambda: GcovRelease(13, 3)
+        )
         (tools / missing).unlink()
         calls = install_capture(monkeypatch)
 
@@ -1684,9 +1699,9 @@ class TestUnitToolchain:
 
         def probe(gcov="gcov"):
             probes.append(gcov)
-            return 13
+            return GcovRelease(13, 3)
 
-        monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_major", probe)
+        monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_version", probe)
         project = self._project(tmp_path, monkeypatch)
         unit_build(project / "build/core-tests", project, ["src/core/add.c"])
         install_capture(monkeypatch)
@@ -1725,9 +1740,8 @@ class TestUnitToolchain:
         ("compiler", "reader", "proves"),
         [
             ("gcc13", "llvm-cov", "an llvm-cov reads only gcov stamps 402*/408*/B11*"),
-            ("clang", "gcov-13", "a GNU gcov cannot read gcov stamps 402*/408*"),
-            ("clang", "arm-none-eabi-gcov", "a GNU gcov cannot read gcov stamps 402*/408*"),
-            ("clang", "x86_64-linux-gnu-gcov-13", "a GNU gcov cannot read gcov stamps 402*/408*"),
+            ("clang", "gcov-13", _NAMED_MAJOR_OVER_408),
+            ("clang", "x86_64-linux-gnu-gcov-13", _NAMED_MAJOR_OVER_408),
         ],
     )
     async def test_a_reader_whose_name_contradicts_the_stamps_is_refused(

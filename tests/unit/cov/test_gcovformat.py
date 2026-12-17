@@ -12,6 +12,17 @@ kbuild with gcc 4.7 in ``otto-kmodcov-kernel:2.6.32`` and loaded on a booted
 ``demo_policy.c``: the module built with ``gcc-4.7 -m32`` and loaded on a
 booted 2.6.16.62 i686 guest, first phase of the spike's 32-bit run 5, the
 data's md5 checked in the guest and outside.
+
+``data/gcc48``, ``gcc49``, ``gcc5``, ``gcc6`` and ``gcc7`` each hold ``tiny.c``
+built by ``gcc-<release> --coverage -O0 -o tiny tiny.c`` and run once as
+``./tiny 3`` (``tiny.gcno``/``tiny.gcda``), with the same release's
+``gcov-<release> -b -c tiny.c`` report (``tiny.c.gcov-b-c.txt``, its summary in
+``gcov-b-c.stdout.txt``), its ``--help`` (``gcov-help.txt``) and, from 4.9 on,
+the files ``otto-i.argv.txt``'s intermediate-form run of ``tiny.gcda`` wrote
+(``otto-i/``). The compilers: gcc 4.8.4 in ``otto-kmodcov-kernel:3.13``, gcc
+5.4.0 in ``otto-kmodcov-kernel:4.4``, gcc 4.9.3 from ``apt-get install
+gcc-4.9`` in ``arm64v8/ubuntu:16.04``, gcc 6.5.0 and 7.5.0 from ``apt-get
+install gcc-6 gcc-7`` in ``arm64v8/ubuntu:18.04``, all aarch64.
 """
 
 import shutil
@@ -22,7 +33,7 @@ from pathlib import Path
 import pytest
 
 from otto.coverage.capture.gcov_text import parse_text
-from otto.coverage.merge.gcovfile import gcno_functions
+from otto.coverage.merge.gcovfile import gcno_functions, gcno_sources
 from otto.host.gcovformat import (
     GCC_8,
     GCC_9,
@@ -30,12 +41,25 @@ from otto.host.gcovformat import (
     GCC_407,
     LLVM_402,
     LLVM_408,
+    Gcc48Files,
+    GcovWriter,
     function_records,
+    gcov_408_writer,
+    is_408_stamp,
     is_llvm_stamp,
     layout_for,
     parse_header,
+    read_gcov_writer,
+    tally_gcc48_files,
 )
-from tests.unit.cov._gcno import TAG_ARCS_COUNTER, TAG_FUNCTION, gcc9_data, gcc9_notes
+from tests.unit.cov._gcno import (
+    TAG_ARCS_COUNTER,
+    TAG_FUNCTION,
+    clang_functions_gcno,
+    clang_gcno,
+    gcc9_data,
+    gcc9_notes,
+)
 
 DATA = Path(__file__).parent / "data"
 CLANG21_STAMP = 0xD03AECD7  # the stamp, and every function's cfg_checksum, of the clang fixtures
@@ -59,7 +83,19 @@ class TestLayout:
             ("402*", LLVM_402),
             ("407*", GCC_407),
             ("408*", LLVM_408),
+            ("409*", GCC_407),
+            ("409e", GCC_407),
+            ("407e", GCC_407),
+            ("408e", LLVM_408),
+            ("500*", GCC_407),
+            ("504*", GCC_407),
+            ("605*", GCC_407),
+            ("A70*", GCC_407),
+            ("A75*", GCC_407),
             ("A80*", GCC_8),
+            ("A84*", GCC_8),
+            ("A94*", GCC_9),
+            ("B14*", GCC_9),
             ("A95*", GCC_9),
             ("B11*", GCC_9),
             ("B15*", GCC_9),
@@ -70,7 +106,9 @@ class TestLayout:
     def test_the_version_alone_picks_the_layout(self, version, layout):
         assert layout_for(version) is layout
 
-    @pytest.mark.parametrize("version", ["406*", "409*", "A50*", "A73*", "????", ""])
+    @pytest.mark.parametrize(
+        "version", ["400*", "406*", "704*", "5A4*", "A50*", "A64*", "A7x*", "B1x*", "????", ""]
+    )
     def test_an_unsupported_version_has_no_layout(self, version):
         assert layout_for(version) is None
 
@@ -265,3 +303,321 @@ def test_gcc47_i386_notes_and_data_walk_in_the_same_layout():
         "demo_queue_free",
         "demo_queue_init",
     ]
+
+
+GCC48 = DATA / "gcc48"
+OLD_GCC = {"gcc48": "408*", "gcc49": "409*", "gcc5": "504*", "gcc6": "605*", "gcc7": "A75*"}
+
+
+@pytest.mark.parametrize(("fixture", "stamp"), OLD_GCC.items())
+def test_old_gcc_notes_and_data_walk_in_their_stamps_layout(fixture, stamp):
+    walked = []
+    for name in ("tiny.gcno", "tiny.gcda"):
+        raw = (DATA / fixture / name).read_bytes()
+        header = parse_header(raw)
+        assert header is not None
+        assert (header.version, header.big_endian) == (stamp, False)
+        layout = layout_for(header.version)
+        assert layout is GCC_407
+        records = function_records(raw, header, layout)
+        assert records is not None  # every record whole, no bytes trailing
+        walked.append(records)
+    notes, data = walked
+    assert len(notes) == 2  # f and main, both of which ran
+    assert all(all(word for word in record) for record in notes)  # ident and checksums set
+    assert data == notes
+    sources = gcno_sources(DATA / fixture / "tiny.gcno")
+    assert sources is not None
+    assert (sources.cwd, sources.names) == (None, ["tiny.c"])
+    functions = gcno_functions(DATA / fixture / "tiny.gcno")
+    assert functions is not None
+    assert sorted(f.name for f in functions) == ["f", "main"]
+
+
+@pytest.mark.parametrize("fixture", OLD_GCC)
+def test_old_gcov_text_output_parses(fixture):
+    functions = gcno_functions(DATA / fixture / "tiny.gcno")
+    assert functions is not None
+    report = (DATA / fixture / "tiny.c.gcov-b-c.txt").read_text()
+    records = parse_text([report], functions, "/d")
+    assert list(records) == ["/d/tiny.c"]
+    record = records["/d/tiny.c"]
+    # gcov's own report: lines 1, 3, 4, 8 and 11 ran once, line 5 never
+    assert record.lines == {1: 1, 3: 1, 4: 1, 5: 0, 8: 1, 11: 1}
+
+
+def test_llvm_cov_reads_gcc48_lines_but_reports_each_call_as_two_branches():
+    """gcc 4.8 writes ``408*``, clang's stamp, so llvm-cov reads its data by default.
+
+    ``llvm-cov-18-*`` in ``data/gcc48`` is ``llvm-cov gcov -b -c tiny.gcda`` (LLVM 18.1.3)
+    over the same pair as gcov-4.8's own report: the line counts agree, but llvm-cov
+    turns the call on line 11 into two branches (one never taken) that gcov-4.8 does not
+    report, which is why a gcc 4.8 build names its own gcov.
+    """
+    functions = gcno_functions(GCC48 / "tiny.gcno")
+    assert functions is not None
+    own = parse_text([(GCC48 / "tiny.c.gcov-b-c.txt").read_text()], functions, "/d")["/d/tiny.c"]
+    llvm = parse_text([(GCC48 / "llvm-cov-18-tiny.c.gcov-b-c.txt").read_text()], functions, "/d")[
+        "/d/tiny.c"
+    ]
+    assert llvm.lines == own.lines
+    assert len(own.branches) == 2
+    assert len(llvm.branches) == 4
+    assert {line for line, *_ in llvm.branches} - {line for line, *_ in own.branches} == {11}
+    assert "Branches executed:100.00% of 2" in (GCC48 / "gcov-b-c.stdout.txt").read_text()
+    assert "Branches executed:100.00% of 4" in (GCC48 / "llvm-cov-18-b-c.stdout.txt").read_text()
+
+
+CLANG18 = DATA / "clang18"
+
+
+class TestGcov408Writer:
+    """Who wrote a ``408*`` file: gcc 4.8 and clang share the stamp, not the first function record.
+
+    clang writes the file's stamp as every function's cfg checksum and numbers its first
+    function 0; gcc 4.8 writes a CRC of the function's own graph there and numbers
+    functions from 1. ``data/clang18`` is clang 18.1.3's pair for the ``tiny.c`` of
+    ``data/gcc48`` (``how.txt``).
+    """
+
+    @pytest.mark.parametrize("name", ["tiny.gcno", "tiny.gcda"])
+    def test_gcc48_files_are_gcc(self, name):
+        assert gcov_408_writer(GCC48 / name) == "gcc"
+
+    @pytest.mark.parametrize("name", ["tiny.gcno", "tiny.gcda"])
+    def test_clang18_files_are_clang(self, name):
+        assert gcov_408_writer(CLANG18 / name) == "clang"
+
+    def test_another_clang18_408_notes_file_is_clang(self):
+        assert gcov_408_writer(DATA / "clang-18.1.3-same.gcno") == "clang"
+
+    def test_big_endian_clang18_notes_are_clang(self):
+        assert gcov_408_writer(DATA / "clang-18.1.3-same-ppc.gcno") == "clang"
+
+    @pytest.mark.parametrize("cut", [0, 4, 8, 11, 16, 20, 40, 59])
+    def test_a_truncated_gcc48_notes_file_is_unknown(self, tmp_path, cut):
+        f = tmp_path / "a.gcno"
+        f.write_bytes((GCC48 / "tiny.gcno").read_bytes()[:cut])
+        assert gcov_408_writer(f) == "unknown"
+
+    @pytest.mark.parametrize("cut", [20, 40, 120])
+    def test_a_truncated_gcc48_data_file_is_unknown(self, tmp_path, cut):
+        f = tmp_path / "a.gcda"
+        f.write_bytes((GCC48 / "tiny.gcda").read_bytes()[:cut])
+        assert gcov_408_writer(f) == "unknown"
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            b"",
+            b"garbage that is not a gcov file at all",
+            b"oncg*804" + b"\x00" * 4 + b"\xff" * 64,
+            b"oncg*804" + b"\x00" * 4 + struct.pack("<II", TAG_FUNCTION, 0xFFFFFFFF),
+            b"oncg*33B" + (GCC48 / "tiny.gcno").read_bytes()[8:],
+        ],
+        ids=["empty", "text", "ones", "huge-length", "not-408"],
+    )
+    def test_garbage_is_unknown(self, tmp_path, raw):
+        f = tmp_path / "a.gcno"
+        f.write_bytes(raw)
+        assert gcov_408_writer(f) == "unknown"
+
+    def test_a_missing_file_is_unknown(self, tmp_path):
+        assert gcov_408_writer(tmp_path / "absent.gcno") == "unknown"
+
+    def test_clang_without_a_cfg_checksum_is_unknown(self, tmp_path):
+        """clang before 11 writes ``408*`` on request with no cfg checksum word unless also
+        asked for one: clang 18's ``402*`` record has that shape."""
+        raw = bytearray((CLANG18 / "tiny.gcno").read_bytes())
+        body = raw[12:]
+        # drop the cfg checksum word (record words: ident, checksum, cfg, ...) and the length
+        (length,) = struct.unpack_from("<I", body, 4)
+        no_cfg = body[:16] + body[20:]
+        no_cfg[4:8] = struct.pack("<I", length - 1)
+        f = tmp_path / "a.gcno"
+        f.write_bytes(bytes(raw[:12]) + bytes(no_cfg))
+        assert gcov_408_writer(f) == "unknown"
+
+    def test_gcc48_notes_whose_cfg_checksum_is_the_stamp_are_not_gcc(self, tmp_path):
+        raw = bytearray((GCC48 / "tiny.gcno").read_bytes())
+        raw[12 + 8 + 8 : 12 + 8 + 12] = raw[8:12]  # cfg checksum := stamp
+        f = tmp_path / "a.gcno"
+        f.write_bytes(bytes(raw))
+        assert gcov_408_writer(f) == "unknown"  # gcc's ident, clang's checksum: neither
+
+    def test_gcc48_notes_whose_first_ident_is_0_are_unknown(self, tmp_path):
+        raw = bytearray((GCC48 / "tiny.gcno").read_bytes())
+        raw[12 + 8 : 12 + 12] = b"\x00" * 4
+        f = tmp_path / "a.gcno"
+        f.write_bytes(bytes(raw))
+        assert gcov_408_writer(f) == "unknown"
+
+
+def _gcc48_data_parts() -> tuple[bytes, bytes, bytes]:
+    """Split the gcc 4.8 data fixture into its header, its one summary and the rest."""
+    raw = (GCC48 / "tiny.gcda").read_bytes()
+    (words,) = struct.unpack_from("<I", raw, 16)
+    summary_end = 12 + 8 + 4 * words
+    return raw[:12], raw[12:summary_end], raw[summary_end:]
+
+
+class TestGcov408WriterRobustness:
+    """A homogeneous gcc 4.8 build is recognised; malformed input is never ``gcc``."""
+
+    def _write(self, tmp_path, raw: bytes, name: str = "a.gcda"):
+        f = tmp_path / name
+        f.write_bytes(raw)
+        return f
+
+    def test_zero_length_function_records_are_skipped_in_data(self, tmp_path):
+        """gcc 4.8 writes an empty function record for a function another object owns."""
+        header, summary, rest = _gcc48_data_parts()
+        empty = struct.pack("<II", TAG_FUNCTION, 0)
+        raw = header + summary + empty + empty + rest
+        assert gcov_408_writer(self._write(tmp_path, raw)) == "gcc"
+
+    def test_many_leading_program_summaries_are_skipped(self, tmp_path):
+        """One program summary per program the object was linked into."""
+        header, summary, rest = _gcc48_data_parts()
+        raw = header + summary * 40 + rest
+        assert gcov_408_writer(self._write(tmp_path, raw)) == "gcc"
+
+    def test_a_first_function_past_the_read_bound_is_unknown(self, tmp_path):
+        header, summary, rest = _gcc48_data_parts()
+        raw = header + summary * 1000 + rest
+        assert gcov_408_writer(self._write(tmp_path, raw)) == "unknown"
+
+    def test_an_invalid_leading_tag_in_data_is_unknown(self, tmp_path):
+        header, summary, rest = _gcc48_data_parts()
+        raw = header + struct.pack("<II", 0x01450000, 1) + b"\0" * 4 + summary + rest
+        assert gcov_408_writer(self._write(tmp_path, raw)) == "unknown"
+
+    def test_a_function_after_an_end_marker_is_unknown(self, tmp_path):
+        header, summary, rest = _gcc48_data_parts()
+        raw = header + struct.pack("<II", 0, 0) + summary + rest
+        assert gcov_408_writer(self._write(tmp_path, raw)) == "unknown"
+
+    def test_an_unterminated_name_is_unknown(self, tmp_path):
+        raw = bytearray((GCC48 / "tiny.gcno").read_bytes())
+        name_word = 12 + 8 + 12 + 4  # header, record head, three words, name length
+        assert raw[name_word : name_word + 8] == b"main\0\0\0\0"
+        raw[name_word + 4 : name_word + 8] = b"xxxx"  # no NUL left in the name's words
+        assert gcov_408_writer(self._write(tmp_path, bytes(raw), "a.gcno")) == "unknown"
+
+    def test_a_path_with_a_nul_does_not_raise(self, tmp_path):
+        assert gcov_408_writer(tmp_path / "a\0b.gcno") == "unknown"
+        assert read_gcov_writer(tmp_path / "a\0b.gcno").stamp is None
+
+    def test_a_long_first_function_name_within_the_bound_is_gcc(self, tmp_path):
+        raw = (GCC48 / "tiny.gcno").read_bytes()
+        (length,) = struct.unpack_from("<I", raw, 16)
+        name = b"_Z" + b"x" * 20000
+        padded = name + b"\0" * (4 - len(name) % 4)
+        body = raw[20 : 20 + 12] + struct.pack("<I", len(padded) // 4) + padded
+        rest = raw[20 + 12 + 4 + 8 :]  # past "main"
+        source_and_line = rest[: (length - 3 - 3) * 4]
+        record = body + source_and_line
+        out = raw[:12] + struct.pack("<II", TAG_FUNCTION, len(record) // 4) + record
+        assert gcov_408_writer(self._write(tmp_path, out, "a.gcno")) == "gcc"
+
+    def test_the_synthetic_clang_helpers_are_clang(self, tmp_path):
+        many = clang_functions_gcno([("f", "a.c", 3), ("g", "b.c", 9)])
+        one = clang_gcno("/src/a.c", [])
+        assert gcov_408_writer(self._write(tmp_path, many, "m.gcno")) == "clang"
+        assert gcov_408_writer(self._write(tmp_path, one, "o.gcno")) == "clang"
+
+    def test_the_stamp_comes_with_the_verdict(self):
+        assert read_gcov_writer(GCC48 / "tiny.gcno").stamp == "408*"
+        assert read_gcov_writer(DATA / "clang-21.1.8-same.gcno").stamp == "B11*"
+        assert read_gcov_writer(DATA / "clang-21.1.8-same.gcno").writer == "unknown"
+
+
+class TestRedHat408R:
+    """Red Hat's gcc 4.8 stamps ``408R``: no clang writes it, so it is never ``clang``."""
+
+    @pytest.mark.parametrize("name", ["tiny.gcno", "tiny.gcda"])
+    def test_gcc48_files_stamped_408r_are_gcc(self, tmp_path, name):
+        raw = bytearray((GCC48 / name).read_bytes())
+        raw[4:8] = b"R804"
+        f = tmp_path / name
+        f.write_bytes(bytes(raw))
+        assert gcov_408_writer(f) == "gcc"
+        assert read_gcov_writer(f).stamp == "408R"
+
+    def test_a_clang_shaped_408r_file_is_unknown(self, tmp_path):
+        raw = bytearray((CLANG18 / "tiny.gcno").read_bytes())
+        raw[4:8] = b"R804"
+        f = tmp_path / "a.gcno"
+        f.write_bytes(bytes(raw))
+        assert gcov_408_writer(f) == "unknown"
+
+
+class TestNeutralAndStrictWriters:
+    """A file with no function is neutral; positive evidence is required whatever the suffix."""
+
+    def _write(self, tmp_path, raw: bytes, name: str = "a.gcno"):
+        f = tmp_path / name
+        f.write_bytes(raw)
+        return f
+
+    @pytest.mark.parametrize("version", [b"*804", b"R804", b"!804"])
+    def test_a_header_only_notes_file_is_neutral(self, tmp_path, version):
+        raw = b"oncg" + version + (GCC48 / "tiny.gcno").read_bytes()[8:12]
+        assert gcov_408_writer(self._write(tmp_path, raw)) == "neutral"
+
+    def test_a_data_file_of_summaries_alone_is_neutral(self, tmp_path):
+        header, summary, _rest = _gcc48_data_parts()
+        assert gcov_408_writer(self._write(tmp_path, header + summary * 3, "a.gcda")) == "neutral"
+
+    def test_an_eight_byte_408r_header_is_unknown(self, tmp_path):
+        assert gcov_408_writer(self._write(tmp_path, b"oncgR804")) == "unknown"
+
+    def test_408r_with_a_gcc_ident_and_clangs_checksum_is_unknown(self, tmp_path):
+        raw = bytearray((GCC48 / "tiny.gcno").read_bytes())
+        raw[4:8] = b"R804"
+        raw[12 + 16 : 12 + 20] = raw[8:12]  # cfg checksum := stamp, ident stays 2
+        assert gcov_408_writer(self._write(tmp_path, bytes(raw))) == "unknown"
+
+    @pytest.mark.parametrize("version", [b"R804", b"!804"])
+    def test_a_malformed_non_star_408_file_is_unknown(self, tmp_path, version):
+        raw = bytearray((GCC48 / "tiny.gcno").read_bytes()[:40])
+        raw[4:8] = version
+        assert gcov_408_writer(self._write(tmp_path, bytes(raw))) == "unknown"
+
+    @pytest.mark.parametrize("words", [0, 16, 18])
+    def test_a_summary_of_the_wrong_length_is_unknown(self, tmp_path, words):
+        header, summary, rest = _gcc48_data_parts()
+        bad = struct.pack("<II", 0xA3000000, words) + b"\0" * (4 * words)
+        raw = header + bad + summary + rest
+        assert gcov_408_writer(self._write(tmp_path, raw, "a.gcda")) == "unknown"
+
+    def test_an_end_marker_with_no_function_is_unknown(self, tmp_path):
+        header, summary, _rest = _gcc48_data_parts()
+        raw = header + summary + struct.pack("<II", 0, 0)
+        assert gcov_408_writer(self._write(tmp_path, raw, "a.gcda")) == "unknown"
+
+    @pytest.mark.parametrize(
+        ("stamp", "is_408"),
+        [
+            ("408*", True),
+            ("408R", True),
+            ("408!", True),
+            ("409*", False),
+            ("B11*", False),
+            ("40", False),
+            (None, False),
+        ],
+    )
+    def test_is_408_stamp(self, stamp, is_408):
+        assert is_408_stamp(stamp) is is_408
+
+    def test_the_tally_leaves_neutral_and_headerless_files_out(self):
+        found = [
+            GcovWriter("408*", "gcc"),
+            GcovWriter("408*", "neutral"),
+            GcovWriter(None, "unknown"),
+            GcovWriter("408R", "gcc"),
+        ]
+        assert tally_gcc48_files(found) == Gcc48Files(gcc=2, others=0)
+        mixed = [*found, GcovWriter("408*", "unknown"), GcovWriter("B11*", "unknown")]
+        assert tally_gcc48_files(mixed) == Gcc48Files(gcc=2, others=2)

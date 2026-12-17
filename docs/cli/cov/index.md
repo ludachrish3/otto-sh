@@ -132,18 +132,48 @@ format: another GCC major's gcov, or GNU gcov on clang's `408*` files, fails
    as is; a cross gcov can only come from here, and otto does not
    second-guess it.
 2. **The data's own stamp.** Every `.gcda` header carries a gcov format
-   version, its *stamp*, and the stamp alone chooses the reader:
+   version, its *stamp*, and the stamp chooses the reader (for gcc 4.8's
+   stamps, together with who wrote the files, below):
 
    | Stamp | Read by |
    |---|---|
    | `402*`, `408*`, `B11*` | `llvm-cov gcov` (`llvm-cov`, or the highest `llvm-cov-<N>`, on `PATH`) |
+   | `408*` or `408R` (any `408` stamp), every file written by gcc 4.8 | gcov 4.8: `gcov-4.8` from `PATH`, or the system `gcov` when it is 4.8; without one, `llvm-cov gcov` with a warning |
+   | `408*` or `408R`, any other set of files | `llvm-cov gcov`, with a warning when gcc 4.8 wrote any of them |
    | a GCC stamp of the system `gcov`'s major | that `gcov` |
    | any other GCC stamp | `gcov-<major>` from `PATH` — `apt install gcc-12` ships `gcov-12` |
-   | `407*` (gcc 4.7) | `gcov-4.7` from `PATH`; without one, `otto cov report` fails and names the remedy. No current distribution packages gcc 4.7, so name a gcov 4.7 in the host record's `toolchain.gcov` (step 1) |
+   | `407*` (gcc 4.7), `409*` (gcc 4.9), `5NN*` (gcc 5), `6NN*` (gcc 6) | `gcov-4.7`, `gcov-4.9`, `gcov-5` or `gcov-6` from `PATH`, a gcc 5 or 6 stamp of the system `gcov`'s major excepted; without one, `otto cov report` fails and names the setting to configure, not a package: name the gcov in the host record's `toolchain.gcov` (step 1) |
    | any other stamp that decodes to no GCC major | the system gcov, with one warning naming the directory and the word |
 
-   clang writes `408*` up to clang 20 and `B11*` from clang 21
-   ({doc}`instrumenting/clang`). **gcc 11.1.0 writes `B11*` too**, and
+   clang writes `408*` from clang 11 to 19 and `B11*` from clang 20
+   ({doc}`instrumenting/clang`). gcc 5 and 6 write their release as digits
+   (`504*` is gcc 5.4); gcc 7 and later write a letter first (`A75*` is
+   gcc 7.5, `B33*` gcc 13.3).
+
+   **gcc 4.8 writes `408*` too** (Red Hat's gcc 4.8 writes `408R`). otto
+   tells the two writers apart by each file's first function record: clang
+   stores the file's build stamp as each function's graph checksum and
+   numbers its first function 0, gcc 4.8 stores a checksum of the
+   function's own graph and numbers functions from 1. A file with no
+   function record (a source with no function) counts for neither. gcov
+   4.8 reads a product's files, when one is installed, only if gcc 4.8
+   wrote every one of them that counts; `408R` is treated the same way as
+   `408*`. Any other product with a `408` stamp is read by llvm-cov, as
+   before: the line counts are right, but each call in gcc 4.8's files
+   shows as two extra branches, one never taken. When gcc 4.8 wrote any of
+   the files, one warning says so: once per collection, once per
+   `otto cov report`. For a product of gcc 4.8 files alone it names the fix:
+   install gcov 4.8, or name it in the host record's `toolchain.gcov`
+   (step 1) or a unit tier's `coverage_tool` ({ref}`coverage-unit-toolchain`).
+   For a product that also holds files not recognised as gcc 4.8's, it
+   counts both and says to keep the gcc 4.8 objects in a product of their
+   own. Files whose writer cannot be told, such as ones cut short, alone
+   stay with llvm-cov without a warning. otto looks at who wrote the files
+   only when the product's first coverage file carries a `408` stamp: a
+   product whose first file is clang 20's `B11*` is read by llvm-cov with
+   no check and no warning, whatever else it holds.
+
+   **gcc 11.1.0 writes `B11*` too**, and
    llvm-cov silently loses counts on the data of gcc 11 and later, so a
    gcc 11.1.0 build names its `gcov-11` by hand: in the host record's
    `toolchain.gcov` (step 1), or a unit tier's `coverage_tool`
@@ -151,14 +181,17 @@ format: another GCC major's gcov, or GNU gcov on clang's `408*` files, fails
    stamps and need nothing.
 
    A tool the data needs that is not installed is named before gcov runs —
-   host, product, stamp and the package to install: `otto test --cov` logs
+   host, product, stamp, and the package to install for llvm-cov and for gcc 7 and later
+   (for an older gcc, the setting to configure): `otto test --cov` logs
    it as a warning and writes no capture, `otto cov get` and
    `otto cov report` fail with it.
 3. **gcov's own diagnostics** for a directory with no readable `.gcda`.
 
 So the common cases need no configuration: several gccs on one build
-machine, or clang. Only a cross gcov, which no stamp can name, and a gcc
-11.1.0 build are configured — see {doc}`../../configuration/lab/coverage-toolchain` — and the per-compiler pages under
+machine, or clang. Only these are configured: a cross gcov, which no stamp
+can name; a gcc 11.1.0 build; and a gcc older than 7 whose gcov is
+not on `PATH` under its `gcov-<release>` name (a gcc 5 or 6 build whose
+system `gcov` is that same major needs nothing: the system `gcov` reads it) — see {doc}`../../configuration/lab/coverage-toolchain` — and the per-compiler pages under
 {doc}`instrumenting/index` say what each build needs.
 
 A unit tier's build directories take the tier's own `toolchain` setting in

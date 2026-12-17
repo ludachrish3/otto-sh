@@ -16,10 +16,10 @@ class CoverageToolVersionError(OttoError, RuntimeError):
 
     gcov refuses ``.gcda``/``.gcno`` files that carry a stamp it does not
     read (GNU gcov's ``version '…', prefer '…'``, llvm-cov's ``Invalid .gcno
-    File!``). The classic trigger: data stamped ``402*`` or ``408*``, which
-    only ``llvm-cov gcov`` reads (``clang --coverage`` up to clang 20),
-    captured with GNU gcov. A cross-GCC build captured with the system gcov
-    fails the same way.
+    File!``). The classic trigger: ``clang --coverage`` data up to clang 19,
+    stamped ``402*`` or ``408*``, captured with a GNU gcov (of GNU gcovs only
+    gcc 4.8's own reads ``408*``, the stamp gcc 4.8 writes too). A cross-GCC
+    build captured with the system gcov fails the same way.
     """
 
     def __init__(

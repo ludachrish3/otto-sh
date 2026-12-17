@@ -11,6 +11,7 @@ from otto.coverage.reports import CleanReport
 from otto.coverage.tree import ProductKey
 from otto.host import UnixHost
 from otto.host.toolchain import Toolchain
+from otto.host.toolchain_discovery import GcovRelease
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.gitrepo import TmpGitRepo
 
@@ -31,7 +32,9 @@ class _Lab:
 @pytest.fixture(autouse=True)
 def _gcc13_system_gcov(monkeypatch):
     """Pin the system gcov to gcc 13, the major the fake counters carry."""
-    monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_major", lambda gcov="gcov": 13)
+    monkeypatch.setattr(
+        "otto.host.toolchain_discovery.system_gcov_version", lambda gcov="gcov": GcovRelease(13, 3)
+    )
 
 
 @pytest.fixture

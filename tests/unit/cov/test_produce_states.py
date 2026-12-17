@@ -8,6 +8,7 @@ from otto.coverage.capture import produce
 from otto.coverage.errors import CaptureCommitError, CaptureFailedError, CoverageCaptureError
 from otto.coverage.tree import ProductKey
 from otto.host.errors import CoverageToolMissingError
+from otto.host.toolchain_discovery import GcovRelease
 
 _DATA = b"adcg*33B\x01\x00\x00\x00"  # gcc 13, the stubbed system major
 _NOTES = b"oncg*33B\x01\x00\x00\x00"
@@ -45,7 +46,9 @@ def _setup(tmp_path, names=("good", "bad")):
 @pytest.fixture(autouse=True)
 def no_system_gcov_probe(monkeypatch):
     """Keep toolchain resolution off the real ``gcov --version`` subprocess."""
-    monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_major", lambda gcov="gcov": 13)
+    monkeypatch.setattr(
+        "otto.host.toolchain_discovery.system_gcov_version", lambda gcov="gcov": GcovRelease(13, 3)
+    )
 
 
 @pytest.fixture
@@ -88,7 +91,7 @@ async def test_missing_tool_fails_only_its_product(tmp_path, fake_capture, monke
     cov, root = _setup(tmp_path)
     real = produce.resolve_toolchains
 
-    def resolve(dirs, recorded):
+    def resolve(dirs, recorded, scope=None):
         if any(d.name == "bad" for d in dirs):
             raise CoverageToolMissingError("gcov-14 is not on PATH")
         return real(dirs, recorded)

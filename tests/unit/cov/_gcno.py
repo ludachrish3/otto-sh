@@ -20,9 +20,16 @@ def bytes_str(s: str, order: str = "<") -> bytes:
     return struct.pack(f"{order}I", len(raw)) + raw
 
 
-def clang_function(name: str, source: str, line: int, ident: int = 1) -> bytes:
-    """Build one clang notes function record, tag and length included."""
-    body = struct.pack("<III", ident, 2, 3) + words_str(name) + words_str(source)
+CLANG_STAMP = 0xABCD
+"""The build stamp the synthetic clang notes carry, and so every function's cfg checksum."""
+
+
+def clang_function(name: str, source: str, line: int, ident: int = 0) -> bytes:
+    """Build one clang notes function record, tag and length included.
+
+    As clang does, the cfg checksum is the file's build stamp.
+    """
+    body = struct.pack("<III", ident, 2, CLANG_STAMP) + words_str(name) + words_str(source)
     body += struct.pack("<I", line)
     return struct.pack("<II", 0x01000000, len(body) // 4) + body
 
@@ -31,14 +38,22 @@ def clang_functions_gcno(functions: list[tuple[str, str, int]]) -> bytes:
     """Build a clang notes file of *functions*, each ``(name, source, start line)``."""
     records = b"".join(
         clang_function(name, source, line, ident)
-        for ident, (name, source, line) in enumerate(functions, 1)
+        for ident, (name, source, line) in enumerate(functions)
     )
-    return b"oncg*804" + struct.pack("<I", 0xABCD) + records
+    return b"oncg*804" + struct.pack("<I", CLANG_STAMP) + records
 
 
 def clang_gcno(func_file: str, line_files: list[str]) -> bytes:
-    """Build a clang notes file: one function in *func_file*, lines from *line_files*."""
-    fn = struct.pack("<III", 1, 2, 3) + words_str("f") + words_str(func_file) + struct.pack("<I", 2)
+    """Build a clang notes file: one function in *func_file*, lines from *line_files*.
+
+    As clang does, the first function is ident 0 and its cfg checksum is the build stamp.
+    """
+    fn = (
+        struct.pack("<III", 0, 2, 0xABCD)
+        + words_str("f")
+        + words_str(func_file)
+        + struct.pack("<I", 2)
+    )
     lines = struct.pack("<I", 0)
     for name in line_files:
         lines += struct.pack("<I", 0) + words_str(name) + struct.pack("<I", 7)

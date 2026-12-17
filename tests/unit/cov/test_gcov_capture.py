@@ -700,3 +700,51 @@ async def test_real_capture_of_a_symlinked_unit_root(tmp_path):
     assert hdir == built
     out = await GcovCapture().capture_dir(hdir, tmp_path / "u.info")
     assert "DA:1,1" in out.read_text()
+
+
+_COV_DATA = Path(__file__).parent / "data"
+
+# Write the files the real gcov's intermediate run wrote (``data/<release>/otto-i``), under their
+# real names, into the working directory gcov is run in.
+_REAL_INTERMEDIATE_BODY = """
+import shutil
+for name in sorted(os.listdir({out!r})):
+    shutil.copy(os.path.join({out!r}, name), name)
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("release", "written"),
+    [
+        ("gcc49", "tiny.gcda.gcov"),
+        ("gcc5", "tiny.gcda.gcov"),
+        ("gcc6", "tiny.c.gcov"),
+        ("gcc7", "tiny.c##777d3976db61d50e5876c1b7f19c4865.gcov"),
+    ],
+)
+async def test_each_old_gcovs_intermediate_file_is_collected(tmp_path, release, written):
+    """gcov 4.9 to 7 name their ``-i`` output three ways; the capture reads each."""
+    real = _COV_DATA / release
+    assert sorted(p.name for p in (real / "otto-i").iterdir()) == [written]
+    tools = tmp_path / "tools"
+    gcov = write_fake_gcov(
+        tools,
+        help_text=(real / "gcov-help.txt").read_text(),
+        body=_REAL_INTERMEDIATE_BODY.format(out=str(real / "otto-i")),
+    )
+    gcda = tmp_path / "fetched" / "obj" / "tiny.gcda"
+    gcno = tmp_path / "build" / "obj" / "tiny.gcno"
+    for path in (gcda, gcno):
+        path.parent.mkdir(parents=True)
+        shutil.copy(real / path.name, path)
+    pair = Pair(gcda=gcda, rel=PurePosixPath("obj/tiny.gcda"), gcno=gcno)
+
+    out = await GcovCapture(str(gcov)).capture_pairs(
+        [pair], tmp_path / "stage", tmp_path / "out.info"
+    )
+
+    (call,) = calls(tools)
+    assert "-i" in call["argv"]
+    (record,) = read_info(out).values()
+    assert record.lines == {1: 1, 3: 1, 4: 1, 5: 0, 8: 1, 11: 1}
