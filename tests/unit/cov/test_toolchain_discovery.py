@@ -19,6 +19,7 @@ import pytest
 
 from otto.host.errors import CoverageToolMissingError
 from otto.host.toolchain_discovery import (
+    ReaderScope,
     StampSubject,
     discover_toolchain_from_gcda,
     discover_toolchain_from_gcno,
@@ -200,9 +201,10 @@ class TestReadGcovVersion:
 
 
 class TestGcovStampMajor:
-    """gcc's word is <lead letter><major digit><minor digit>*: 'A' for 5-9,
-    'B' for 10-19, each later letter adding ten. gcc 4 and clang write a
-    digit lead, which is no gcc 5+ major."""
+    """gcc 7 on writes <lead letter><major digit><minor digit>*: 'A' for 7-9,
+    'B' for 10-19, each later letter adding ten. gcc 4 to 6 write
+    <major digit><two minor digits>*; a 5 or 6 lead is that major, and a 4 lead
+    (gcc 4, and the 402*/408* clang also writes) names none."""
 
     @pytest.mark.parametrize(
         ("stamp", "major"),
@@ -211,7 +213,26 @@ class TestGcovStampMajor:
     def test_letter_lead_decodes(self, stamp, major):
         assert gcov_stamp_major(stamp) == major
 
-    @pytest.mark.parametrize("stamp", ["408*", "402*", "407*", "B*4*", "", "B2", "b24*"])
+    @pytest.mark.parametrize(("stamp", "major"), [("504*", 5), ("500*", 5), ("605*", 6)])
+    def test_a_gcc_5_or_6_digit_lead_decodes(self, stamp, major):
+        assert gcov_stamp_major(stamp) == major
+
+    @pytest.mark.parametrize(
+        ("stamp", "major"),
+        [("A75*", 7), ("A70e", 7), ("A84*", 8), ("A94*", 9), ("B11*", 11), ("B14*", 11)],
+    )
+    def test_real_letter_led_stamps_decode(self, stamp, major):
+        assert gcov_stamp_major(stamp) == major
+
+    @pytest.mark.parametrize("stamp", ["A50*", "A64*", "A69*", "A7x*", "B1x*", "Ax5*"])
+    def test_a_letter_led_word_no_gcc_writes_decodes_to_none(self, stamp):
+        # no gcc writes a letter lead below 7, and every gcc writes a digit minor
+        assert gcov_stamp_major(stamp) is None
+
+    @pytest.mark.parametrize(
+        "stamp",
+        ["408*", "402*", "407*", "409*", "400*", "704*", "5A4*", "50*", "B*4*", "", "B2", "b24*"],
+    )
     def test_anything_else_decodes_to_none(self, stamp):
         assert gcov_stamp_major(stamp) is None
 
@@ -347,14 +368,14 @@ class TestDiscoverToolchainFromGcda:
         assert tc.gcov_bin == str(gcov_13)
 
     def test_an_undecodable_stamp_is_the_default_with_a_warning(self, tmp_path, caplog):
-        d = _gcda_dir(tmp_path, "test1", "app", b"adcg*904" + b"\x00" * 4)  # gcc 4.9
+        d = _gcda_dir(tmp_path, "test1", "app", b"adcg*004" + b"\x00" * 4)  # no gcc writes 400*
 
         with caplog.at_level(logging.WARNING):
             assert discover_toolchain_from_gcda(d, system_major=13) is None
 
         assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
             (
-                f"{d}: gcov stamp '409*' (from main.gcda) decodes to no GCC major; "
+                f"{d}: gcov stamp '400*' (from main.gcda) decodes to no GCC major; "
                 "using the default gcov"
             )
         ]
@@ -504,7 +525,98 @@ class TestGcovForStampSubject:
 
     def test_the_system_major_and_an_undecodable_stamp_mean_the_default(self, tmp_path):
         assert gcov_for_stamp("B33*", tmp_path / "a", system_major=13, subject=_UNIT) is None
-        assert gcov_for_stamp("409*", tmp_path / "a", system_major=13, subject=_UNIT) is None
+        assert gcov_for_stamp("400*", tmp_path / "a", system_major=13, subject=_UNIT) is None
+
+
+class TestOldGccStamps:
+    """gcc 4.9, 5, 6 and 7 stamp their own release, so each is read by its own gcov.
+
+    gcc 4.8's ``408*`` is the stamp clang writes too, and llvm-cov reads it.
+    """
+
+    @pytest.mark.parametrize(
+        ("stamp", "tool"),
+        [
+            ("409*", "gcov-4.9"),
+            ("409e", "gcov-4.9"),
+            ("407e", "gcov-4.7"),
+            ("504*", "gcov-5"),
+            ("605*", "gcov-6"),
+            ("A75*", "gcov-7"),
+        ],
+    )
+    def test_each_resolves_its_releases_gcov(self, tmp_path, monkeypatch, stamp, tool):
+        want = _fake_tool(tmp_path / "bin", tool)
+        _fake_tool(tmp_path / "bin", "gcov")
+        _fake_tool(tmp_path / "bin", "gcov-4")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+        got = gcov_for_stamp(stamp, tmp_path / "a.gcda", system_major=13, subject=_UNIT)
+
+        assert got == want
+
+    @pytest.mark.parametrize(("stamp", "major"), [("504*", 5), ("605*", 6), ("A75*", 7)])
+    def test_the_system_major_is_the_default(self, tmp_path, monkeypatch, stamp, major):
+        monkeypatch.setenv("PATH", str(tmp_path / "emptybin"))
+
+        assert gcov_for_stamp(stamp, tmp_path / "a", system_major=major, subject=_UNIT) is None
+
+    def test_gcc_4_9_ignores_the_system_major(self, tmp_path, monkeypatch):
+        want = _fake_tool(tmp_path / "bin", "gcov-4.9")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+        assert gcov_for_stamp("409*", tmp_path / "a", system_major=4, subject=_UNIT) == want
+
+    def test_gcc_4_8_stays_with_llvm_cov(self, tmp_path, monkeypatch):
+        want = _fake_tool(tmp_path / "bin", "llvm-cov")
+        _fake_tool(tmp_path / "bin", "gcov-4.8")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+        assert gcov_for_stamp("408*", tmp_path / "a", system_major=13, subject=_UNIT) == want
+
+    @pytest.mark.parametrize(("stamp", "release"), [("409*", "4.9"), ("504*", "5"), ("605*", "6")])
+    def test_a_missing_gcov_older_than_7_has_no_package(
+        self, tmp_path, monkeypatch, stamp, release
+    ):
+        monkeypatch.setenv("PATH", str(tmp_path / "emptybin"))
+
+        with pytest.raises(CoverageToolMissingError) as info:
+            gcov_for_stamp(stamp, tmp_path / "a.gcda", system_major=13, subject=_UNIT)
+
+        assert str(info.value) == (
+            "Coverage data for unit tier unit/app (directory /p/build/app-tests) was written by "
+            f"gcc {release} (gcov stamp {stamp!r}) and needs `gcov-{release}` to read it, but no "
+            f"`gcov-{release}` is on PATH. No current distribution packages it: set "
+            "`coverage.tiers.unit.toolchain.coverage_tool`."
+        )
+
+    def test_a_missing_gcov_7_names_its_package(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PATH", str(tmp_path / "emptybin"))
+
+        with pytest.raises(CoverageToolMissingError) as info:
+            gcov_for_stamp("A75*", tmp_path / "a.gcda", system_major=13, subject=_UNIT)
+
+        assert str(info.value) == (
+            "Coverage data for unit tier unit/app (directory /p/build/app-tests) was written by "
+            "gcc 7 (gcov stamp 'A75*') and needs `gcov-7` to read it, but no `gcov-7` is on "
+            "PATH. Install it (`apt install gcc-7`), or set "
+            "`coverage.tiers.unit.toolchain.coverage_tool`."
+        )
+
+    @pytest.mark.parametrize(
+        ("fixture", "tool"),
+        [("gcc49", "gcov-4.9"), ("gcc5", "gcov-5"), ("gcc6", "gcov-6"), ("gcc7", "gcov-7")],
+    )
+    def test_real_data_resolves_its_releases_gcov(self, tmp_path, monkeypatch, fixture, tool):
+        d = tmp_path / "cov" / "test1" / "app"
+        _fixture(f"{fixture}/tiny.gcda", d / "obj" / "tiny.gcda")
+        want = _fake_tool(tmp_path / "bin", tool)
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+        tc = discover_toolchain_from_gcda(d, system_major=13)
+
+        assert tc is not None
+        assert tc.gcov_bin == str(want)
 
 
 DATA = Path(__file__).parent / "data"
@@ -639,3 +751,370 @@ class TestB11IsReadByLlvmCov:
 
         assert tc is not None
         assert tc.gcov_bin == str(gcov_13)
+
+
+def _gcov_version(monkeypatch, stdout: str) -> list[list[str]]:
+    """Make every ``gcov --version`` probe print *stdout*; return the argvs probed."""
+    calls: list[list[str]] = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    return calls
+
+
+GCOV_48_VERSION = "gcov (Ubuntu 4.8.4-2ubuntu1~14.04.4) 4.8.4\n"
+GCOV_13_VERSION = "gcov (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\n"
+
+
+def _gcc48(name: str, *, version: bytes = b"*804", cut: int | None = None) -> bytes:
+    """The gcc 4.8 fixture *name*, its stamp set to *version*, optionally cut to *cut* bytes."""
+    raw = bytearray((DATA / "gcc48" / name).read_bytes())
+    raw[4:8] = version
+    return bytes(raw if cut is None else raw[:cut])
+
+
+def _clang18(name: str) -> bytes:
+    return (DATA / "clang18" / name).read_bytes()
+
+
+# Each kind of file a 408 set may hold, as (notes bytes, data bytes).
+KINDS = {
+    "gcc": (_gcc48("tiny.gcno"), _gcc48("tiny.gcda")),
+    "gcc-408R": (_gcc48("tiny.gcno", version=b"R804"), _gcc48("tiny.gcda", version=b"R804")),
+    "clang": (_clang18("tiny.gcno"), _clang18("tiny.gcda")),
+    "unknown": (_gcc48("tiny.gcno", cut=40), _gcc48("tiny.gcda", cut=40)),
+    "unknown-408R": (
+        _gcc48("tiny.gcno", version=b"R804", cut=40),
+        _gcc48("tiny.gcda", version=b"R804", cut=40),
+    ),
+    "neutral": (_gcc48("tiny.gcno", cut=12), _gcc48("tiny.gcda", cut=12)),
+    "b11": (
+        (DATA / "clang-21.1.8-same.gcno").read_bytes(),
+        (DATA / "clang-21.1.8-run.gcda").read_bytes(),
+    ),
+}
+
+
+def _set(tmp_path: Path, monkeypatch, kinds: list[str], *, data: bool) -> Path:
+    """Write one file per kind, in that order as the discovery path sees it; return the dir.
+
+    Data files sort by name; notes are walked unsorted, so their walk order is set here.
+    """
+    d = tmp_path / ("cov/test1/app" if data else "build")
+    d.mkdir(parents=True)
+    paths = []
+    for i, kind in enumerate(kinds):
+        path = d / f"{i}_{kind}.{'gcda' if data else 'gcno'}"
+        path.write_bytes(KINDS[kind][1 if data else 0])
+        paths.append(path)
+    if not data:
+        real = Path.rglob
+
+        def ordered(self, pattern):
+            return iter(paths) if self == d else real(self, pattern)
+
+        monkeypatch.setattr(Path, "rglob", ordered)
+    return d
+
+
+def _discover(d: Path, *, data: bool, scope=None):
+    if data:
+        return discover_toolchain_from_gcda(d, system_major=13, scope=scope)
+    return discover_toolchain_from_gcno(d, scope=scope)
+
+
+def _warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+class TestGcc48Routing:
+    """A 408 set: gcov 4.8 when gcc 4.8 wrote every file that counts, else llvm-cov."""
+
+    @pytest.mark.parametrize("name", ["tiny.gcno", "tiny.gcda"])
+    def test_gcc_written_with_gcov_4_8_on_path(self, tmp_path, monkeypatch, caplog, name):
+        sample = _fixture(f"gcc48/{name}", tmp_path / name)
+        want = _fake_tool(tmp_path / "bin", "gcov-4.8")
+        _fake_tool(tmp_path / "bin", "llvm-cov")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+        with caplog.at_level(logging.INFO, logger="otto.host.toolchain_discovery"):
+            got = gcov_for_stamp("408*", sample, system_major=13, subject=_UNIT)
+
+        assert got == want
+        assert [r.getMessage() for r in caplog.records] == [
+            (
+                "unit unit/app: gcc 4.8 wrote the 1 coverage file in /p/build/app-tests; "
+                f"reading counters with {want}"
+            )
+        ]
+
+    @pytest.mark.parametrize("system_major", [4, None])
+    def test_gcc_written_with_a_system_gcov_4_8(self, tmp_path, monkeypatch, caplog, system_major):
+        sample = _fixture("gcc48/tiny.gcno", tmp_path / "tiny.gcno")
+        _fake_tool(tmp_path / "bin", "llvm-cov")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+        calls = _gcov_version(monkeypatch, GCOV_48_VERSION)
+
+        with caplog.at_level(logging.INFO, logger="otto.host.toolchain_discovery"):
+            got = gcov_for_stamp("408*", sample, system_major=system_major, subject=_UNIT)
+
+        assert got is None  # the default gcov, which is gcov 4.8
+        assert calls == [["gcov", "--version"]]
+        assert _warnings(caplog) == []
+
+    def test_one_probe_per_scope_even_from_an_unknown_major(self, tmp_path, monkeypatch):
+        sample = _fixture("gcc48/tiny.gcno", tmp_path / "tiny.gcno")
+        _fake_tool(tmp_path / "bin", "llvm-cov")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+        calls = _gcov_version(monkeypatch, GCOV_48_VERSION)
+        scope = ReaderScope()
+
+        for _ in range(3):
+            got = gcov_for_stamp("408*", sample, system_major=None, subject=_UNIT, scope=scope)
+            assert got is None
+        assert scope.system_major() == 4
+
+        assert calls == [["gcov", "--version"]]
+
+    def test_a_system_gcov_of_another_major_is_not_probed(self, tmp_path, monkeypatch):
+        sample = _fixture("gcc48/tiny.gcno", tmp_path / "tiny.gcno")
+        llvm_cov = _fake_tool(tmp_path / "bin", "llvm-cov")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+        calls = _gcov_version(monkeypatch, GCOV_48_VERSION)
+
+        assert gcov_for_stamp("408*", sample, system_major=13, subject=_UNIT) == llvm_cov
+        assert calls == []
+
+    @pytest.mark.parametrize("version", [GCOV_13_VERSION, "gcov (GCC) 4.7.3\n", ""])
+    def test_gcc_written_with_no_gcov_4_8_keeps_llvm_cov_and_warns_once(
+        self, tmp_path, monkeypatch, caplog, version
+    ):
+        sample = _fixture("gcc48/tiny.gcno", tmp_path / "tiny.gcno")
+        llvm_cov = _fake_tool(tmp_path / "bin", "llvm-cov")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+        calls = _gcov_version(monkeypatch, version)
+        scope = ReaderScope()
+
+        with caplog.at_level(logging.INFO, logger="otto.host.toolchain_discovery"):
+            for _ in range(3):
+                got = gcov_for_stamp("408*", sample, system_major=None, subject=_UNIT, scope=scope)
+                assert got == llvm_cov
+
+        assert len(calls) == 1
+        assert _warnings(caplog) == [
+            (
+                "unit unit/app: gcc 4.8 wrote the 1 coverage file in /p/build/app-tests, but no "
+                "gcov 4.8 is found (`gcov-4.8` on PATH, or a system `gcov` 4.8), so llvm-cov "
+                "reads them; each call in the gcc 4.8 files counts as two extra branches. "
+                "Install gcov 4.8 as `gcov-4.8` on PATH, or name a gcov 4.8 yourself: set "
+                "`coverage.tiers.unit.toolchain.coverage_tool`."
+            )
+        ]
+
+    @pytest.mark.parametrize("stamp", ["408*", "408R"])
+    def test_no_warning_when_llvm_cov_is_missing_too(self, tmp_path, monkeypatch, caplog, stamp):
+        sample = tmp_path / "tiny.gcno"
+        sample.write_bytes(_gcc48("tiny.gcno", version=stamp[::-1].encode()))
+        monkeypatch.setenv("PATH", str(tmp_path / "emptybin"))
+        _gcov_version(monkeypatch, GCOV_13_VERSION)
+
+        with (
+            caplog.at_level(logging.INFO, logger="otto.host.toolchain_discovery"),
+            pytest.raises(CoverageToolMissingError, match="llvm-cov"),
+        ):
+            gcov_for_stamp(stamp, sample, system_major=None, subject=_UNIT)
+
+        assert _warnings(caplog) == []
+
+    @pytest.mark.parametrize(
+        "sample",
+        ["clang18/tiny.gcno", "clang18/tiny.gcda", "clang-18.1.3-same.gcno", None],
+        ids=["clang-notes", "clang-data", "clang-other", "header-only"],
+    )
+    def test_clang_written_and_neutral_files_stay_with_llvm_cov_silently(
+        self, tmp_path, monkeypatch, caplog, sample
+    ):
+        path = tmp_path / "a.gcno"
+        if sample is None:
+            path.write_bytes(CLANG18_LE_HEADER)
+        else:
+            _fixture(sample, path)
+        llvm_cov = _fake_tool(tmp_path / "bin", "llvm-cov")
+        _fake_tool(tmp_path / "bin", "gcov-4.8")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+        calls = _gcov_version(monkeypatch, GCOV_48_VERSION)
+
+        with caplog.at_level(logging.INFO, logger="otto.host.toolchain_discovery"):
+            got = gcov_for_stamp("408*", path, system_major=4, subject=_UNIT)
+
+        assert got == llvm_cov
+        assert calls == []
+        assert _warnings(caplog) == []
+
+
+@pytest.mark.parametrize("data", [True, False], ids=["data", "notes"])
+class TestGcc48Sets:
+    """Every case of a set, on both discovery paths, in both orders the code sees."""
+
+    @pytest.mark.parametrize(
+        "kinds",
+        [
+            ["gcc"],
+            ["gcc", "gcc"],
+            ["gcc-408R"],
+            ["gcc", "gcc-408R"],
+            ["gcc", "neutral"],
+            ["neutral", "gcc"],
+            ["gcc-408R", "neutral"],
+        ],
+    )
+    def test_gcc_written_sets_read_with_gcov_4_8(self, tmp_path, monkeypatch, caplog, data, kinds):
+        for order in (kinds, kinds[::-1]):
+            sub = tmp_path / "-".join(order) / str(order is kinds)
+            d = _set(sub, monkeypatch, order, data=data)
+            want = _fake_tool(sub / "bin", "gcov-4.8")
+            _fake_tool(sub / "bin", "llvm-cov")
+            monkeypatch.setenv("PATH", str(sub / "bin"))
+
+            with caplog.at_level(logging.WARNING, logger="otto.host.toolchain_discovery"):
+                tc = _discover(d, data=data)
+
+            assert tc is not None
+            assert tc.gcov_bin == str(want)
+            monkeypatch.undo()
+        assert _warnings(caplog) == []
+
+    @pytest.mark.parametrize(
+        ("kinds", "gcc", "others"),
+        [
+            (["gcc", "clang"], 1, 1),
+            (["gcc", "unknown"], 1, 1),
+            (["gcc-408R", "clang"], 1, 1),
+            (["gcc-408R", "unknown"], 1, 1),
+            (["gcc", "gcc-408R", "clang"], 2, 1),
+            (["gcc-408R", "unknown-408R"], 1, 1),
+            (["gcc", "b11"], 1, 1),
+        ],
+    )
+    def test_mixed_sets_read_with_llvm_cov_and_one_warning(
+        self, tmp_path, monkeypatch, caplog, data, kinds, gcc, others
+    ):
+        """In either order, with a system gcov 4.8 and both readers on PATH."""
+        for first in (True, False):
+            order = kinds if first else kinds[::-1]
+            if order[0] == "b11":
+                continue  # a non-408 sample is the case below
+            caplog.clear()
+            sub = tmp_path / str(first)
+            d = _set(sub, monkeypatch, order, data=data)
+            llvm_cov = _fake_tool(sub / "bin", "llvm-cov")
+            _fake_tool(sub / "bin", "gcov-4.8")
+            _fake_tool(sub / "bin", "gcov")
+            monkeypatch.setenv("PATH", str(sub / "bin"))
+            _gcov_version(monkeypatch, GCOV_48_VERSION)
+
+            with caplog.at_level(logging.WARNING, logger="otto.host.toolchain_discovery"):
+                tc = _discover(d, data=data)
+
+            assert tc is not None
+            assert tc.gcov_bin == str(llvm_cov)
+            (warning,) = _warnings(caplog)
+            total = gcc + others
+            assert (
+                f"{d} holds {total} coverage files: {gcc} written by gcc 4.8, {others} not "
+                "recognised as gcc 4.8's, so gcov 4.8 is not used and llvm-cov reads them all; "
+                "each call in the gcc 4.8 files counts as two extra branches. Keep the gcc 4.8 "
+                f"objects in a {'product' if data else 'build directory'} of their own."
+            ) in warning
+            assert "compiler" not in warning
+            monkeypatch.undo()
+
+    @pytest.mark.parametrize("kinds", [["clang"], ["clang", "unknown"], ["unknown-408R"]])
+    def test_sets_with_no_gcc_file_read_with_llvm_cov_silently(
+        self, tmp_path, monkeypatch, caplog, data, kinds
+    ):
+        for first in (True, False):
+            sub = tmp_path / str(first)
+            d = _set(sub, monkeypatch, kinds if first else kinds[::-1], data=data)
+            llvm_cov = _fake_tool(sub / "bin", "llvm-cov")
+            _fake_tool(sub / "bin", "gcov-4.8")
+            monkeypatch.setenv("PATH", str(sub / "bin"))
+            _gcov_version(monkeypatch, GCOV_48_VERSION)
+
+            with caplog.at_level(logging.WARNING, logger="otto.host.toolchain_discovery"):
+                tc = _discover(d, data=data)
+
+            assert tc is not None
+            assert tc.gcov_bin == str(llvm_cov)
+            monkeypatch.undo()
+        assert _warnings(caplog) == []
+
+    def test_a_non_408_sample_weighs_no_writers(self, tmp_path, monkeypatch, caplog, data):
+        """The check runs only when the first coverage file carries a 408 stamp."""
+        d = _set(tmp_path, monkeypatch, ["b11", "gcc"], data=data)
+        llvm_cov = _fake_tool(tmp_path / "bin", "llvm-cov")
+        _fake_tool(tmp_path / "bin", "gcov-4.8")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+        with caplog.at_level(logging.WARNING, logger="otto.host.toolchain_discovery"):
+            tc = _discover(d, data=data)
+
+        assert tc is not None
+        assert tc.gcov_bin == str(llvm_cov)
+        assert _warnings(caplog) == []
+
+    def test_408r_with_no_gcov_4_8_reads_with_llvm_cov_and_one_warning(
+        self, tmp_path, monkeypatch, caplog, data
+    ):
+        d = _set(tmp_path, monkeypatch, ["gcc-408R"], data=data)
+        llvm_cov = _fake_tool(tmp_path / "bin", "llvm-cov")
+        _fake_tool(tmp_path / "bin", "gcov")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+        _gcov_version(monkeypatch, GCOV_13_VERSION)
+
+        with caplog.at_level(logging.WARNING, logger="otto.host.toolchain_discovery"):
+            tc = _discover(d, data=data)
+
+        assert tc is not None
+        assert tc.gcov_bin == str(llvm_cov)
+        (warning,) = _warnings(caplog)
+        assert "so llvm-cov reads them" in warning
+        assert "decodes to no GCC major" not in warning
+
+    def test_one_warning_per_scope_across_directories(self, tmp_path, monkeypatch, caplog, data):
+        _fake_tool(tmp_path / "bin", "llvm-cov")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+        _gcov_version(monkeypatch, GCOV_13_VERSION)
+        scope = ReaderScope()
+        dirs = [_set(tmp_path / p, monkeypatch, ["gcc"], data=data) for p in "abc"]
+
+        with caplog.at_level(logging.WARNING, logger="otto.host.toolchain_discovery"):
+            for d in dirs:
+                _discover(d, data=data, scope=scope)
+            assert len(_warnings(caplog)) == 1
+            _discover(dirs[0], data=data)  # a fresh scope warns again
+
+        assert len(_warnings(caplog)) == 2
+
+
+def test_the_notes_tree_is_listed_only_for_a_408_sample(tmp_path, monkeypatch):
+    """A non-408 build's notes are sampled lazily: no full walk of the tree."""
+    build = tmp_path / "build"
+    for i in range(20):
+        (build / f"d{i}").mkdir(parents=True)
+        _fixture("gcc-15.2.0-same.gcno", build / f"d{i}" / "a.gcno")
+    pulled = []
+    real = Path.rglob
+
+    def counting(self, pattern):
+        for path in real(self, pattern):
+            pulled.append(path)
+            yield path
+
+    monkeypatch.setattr(Path, "rglob", counting)
+
+    assert discover_toolchain_from_gcno(build) is None
+    assert len(pulled) == 1

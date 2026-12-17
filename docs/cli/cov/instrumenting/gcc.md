@@ -195,11 +195,20 @@ counter kind). A mismatched `gcov` fails with *"Incompatible GCC/GCOV
 version"* or *"record size mismatch"*, or silently reports 0%. otto reads
 the major from the `.gcda` stamp: a product built by the system gcc's major
 is read by the system `gcov`, one built by another major by `gcov-<major>`
-from `PATH` (`apt install gcc-12` ships `gcov-12`), and that package is
-named when it is missing. gcc 11.1.0 is the one exception
-({ref}`coverage-gcov-resolution`). A missing `gcov` fails only that product:
-it gets a `capture.failed` naming the package, and every other product still
-captures. `otto test --cov` logs the failure as a warning, `otto cov get`
+from `PATH` (`apt install gcc-12` ships `gcov-12`), and for gcc 7 and later
+that package is named when it is missing. gcc 4.7, 4.9, 5 and 6 are read by
+`gcov-4.7`, `gcov-4.9`, `gcov-5` and `gcov-6` from `PATH`, except that a gcc
+5 or 6 build of the system `gcov`'s own major is read by that `gcov`. When
+the `gcov` of a gcc older than 7 is missing, otto names no package, only the
+setting that names the gcov. Two
+releases share a stamp with clang: gcc 4.8 (`408*`, or Red Hat's `408R`) is
+read by gcov 4.8 (`gcov-4.8` on `PATH`, or a system `gcov` 4.8) when one is
+installed and gcc 4.8 wrote every file of the product, and otherwise by
+`llvm-cov`, with a warning that each call counts as two extra branches;
+gcc 11.1.0 (`B11*`) is read by `llvm-cov` unless you name its `gcov-11`
+({ref}`coverage-gcov-resolution`). A missing `gcov` fails
+only that product: it gets a `capture.failed` naming the package or the
+setting, and every other product still captures. `otto test --cov` logs the failure as a warning, `otto cov get`
 names it and exits `1`, and `otto cov report` names it in its one warning
 about products that failed to capture. A
 host record that names a

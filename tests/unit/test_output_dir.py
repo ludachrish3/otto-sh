@@ -22,6 +22,7 @@ import pytest
 from typer.testing import CliRunner
 
 from otto.cli.registry import register_cli_command
+from otto.host.toolchain_discovery import GcovRelease
 from otto.result import CommandResult
 from otto.utils import Status
 from tests.unit.cli import conftest as _cli_conftest
@@ -226,7 +227,9 @@ def _get_coverage_adapter(tmp_path, monkeypatch, dest):
     project = _project({"hosts": ".*"}, root=_git_sut(tmp_path))
     board = _embedded_board("board1")
     monkeypatch.setattr("otto.fleet.all_hosts", lambda pattern=None, **kw: iter([board]))
-    monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_major", lambda gcov="gcov": 13)
+    monkeypatch.setattr(
+        "otto.host.toolchain_discovery.system_gcov_version", lambda gcov="gcov": GcovRelease(13, 3)
+    )
 
     async def collect(cov_dir, **_kw):
         cap = cov_dir / "board1" / "app" / "capture.json"

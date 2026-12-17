@@ -105,7 +105,7 @@ asked for. A consumer from the other family never gets that far: the library
 exports only its own family's runtime symbols, so `insmod` fails with
 `Unknown symbol __gcov_init` (a gcc consumer on a clang-built library) or
 `Unknown symbol llvm_gcov_init` (the reverse).
-clang's file format changed at clang 21 (its stamp went from `408*` to
+clang's file format changed at clang 20 (its stamp went from `408*` to
 `B11*`), but the `llvm_gcda_*` calls the library answers did not, so for
 clang the rule is just the family and kbuild's own floor of clang 11. What
 each installed compiler was last measured to do, contract by contract, is

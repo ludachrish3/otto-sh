@@ -617,8 +617,8 @@ size_t store_gcov_u64(void *buffer, size_t off, u64 v)
 /* ---- otto_kmodcov's backend hooks ---------------------------------------- */
 
 /*
- * clang writes gcc 4.8's format up to clang 20 ("408*") and gcc 11.1's
- * from clang 21 ("B11*"); otto reads both with llvm-cov by their stamp.
+ * clang writes gcc 4.8's format from clang 11 to 19 ("408*") and gcc
+ * 11.1's from clang 20 ("B11*"); otto reads both with llvm-cov by their stamp.
  * The llvm_gcda_* callback ABI above has been stable since clang 11, the
  * oldest kbuild accepts: any clang unit this build can link, it can parse.
  */

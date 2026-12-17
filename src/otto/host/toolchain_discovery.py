@@ -2,20 +2,29 @@
 
 A ``.gcno``/``.gcda`` embeds no compiler path, but its header carries the
 gcov *format version stamp* its writer chose: GCC stamps its own release
-(``B33*`` for 13.3); ``clang --coverage`` stamps the GCC 4.8-era ``408*``
-(``402*`` on old LLVM) up to clang 20 and gcc 11.1.0's ``B11*`` from clang
-21. The stamp alone chooses the reader
-(:func:`~otto.host.gcovformat.is_llvm_stamp`):
+(``B33*`` for 13.3, ``504*`` for 5.4); ``clang --coverage`` stamps the GCC 4.8-era ``408*``
+(``402*`` before clang 11) up to clang 19 and gcc 11.1.0's ``B11*`` from
+clang 20. The stamp chooses the reader
+(:func:`~otto.host.gcovformat.is_llvm_stamp`), and for gcc 4.8's ``408``
+stamps who wrote the files too:
 
 * **llvm-cov's stamps** (``402*``, ``408*``, ``B11*``) are read by
   ``llvm-cov gcov``, resolved from ``PATH`` here. GNU gcov refuses or
-  crashes on ``402*``/``408*``, and a gcov 12 or later reads ``B11*`` as
-  empty. A gcc 11.1.0 build, which stamps ``B11*`` too, names its
-  ``gcov-11`` by hand;
+  crashes on clang's ``402*``/``408*``, and a gcov 12 or later reads
+  ``B11*`` as empty. gcc 4.8 stamps ``408*`` too (Red Hat's ``408R``), and
+  llvm-cov reports each call in its data as two extra branches, so a set of
+  files gcc 4.8 positively wrote, every one
+  (:func:`~otto.host.gcovformat.read_gcov_writer`), is read by gcov 4.8
+  when one is found (``gcov-4.8`` on ``PATH``, or a system ``gcov`` 4.8).
+  Any other set stays with the stamp's reader, and a warning names the gcc
+  4.8 files it holds. gcc 11.1.0 stamps
+  ``B11*`` too, and llvm-cov loses counts on its data, so that build names
+  its ``gcov-11`` by hand;
 * **every other stamp** names a GCC major, and gcov reads only its own
   major's record format, so a stamp from another major than the system
-  gcov's is read by that major's ``gcov-<major>`` from ``PATH``; gcc 4.7's
-  digit-led ``407*`` is read by ``gcov-4.7``.
+  gcov's is read by that major's ``gcov-<major>`` from ``PATH`` (gcc 5 and 6
+  stamp a digit-led ``5NN*``/``6NN*``, gcc 7 on a letter-led word); gcc 4.7's
+  ``407*`` and gcc 4.9's ``409*`` are read by ``gcov-4.7`` and ``gcov-4.9``.
 
 A cross toolchain cannot be *located* from a stamp (it names a compiler,
 never a target) and must be named by hand: in the host's ``toolchain`` for a
@@ -29,7 +38,7 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,11 +46,15 @@ from ..host.toolchain import Toolchain
 from ..layout import product_label
 from .errors import CoverageToolMissingError
 from .gcovformat import (
-    GCC_407_STAMP,
     LLVM_COV_STAMPS,
+    Gcc48Files,
+    gcc4_release,
     gcov_stamp_major,
+    is_408_stamp,
     is_llvm_stamp,
     read_gcov_version,
+    read_gcov_writer,
+    tally_gcc48_files,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,7 +68,11 @@ _GCNO_SAMPLE_LIMIT = 5
 # llvm-cov's stamps as a message names them: ``402*/408*/B11*``.
 _LLVM_COV_STAMPS = "/".join(sorted(LLVM_COV_STAMPS))
 
-_GCOV_VERSION_RE = re.compile(r"\b(\d+)\.\d+(?:\.\d+)?\b")
+_GCOV_VERSION_RE = re.compile(r"\b(\d+)\.(\d+)(?:\.\d+)?\b")
+
+# The gcov that reads gcc 4.8's files, and its release.
+_GCOV_48 = "gcov-4.8"
+_GCC_48_MAJOR, _GCC_48_MINOR = 4, 8
 
 
 def read_gcno_version(gcno: Path) -> str | None:
@@ -90,12 +107,32 @@ def system_gcov_major(gcov: str = "gcov") -> int | None:
     when the tool is missing, exits non-zero, or prints no version on its
     first line; the caller then treats every GCC stamp as another major.
     """
+    version = system_gcov_version(gcov)
+    return None if version is None else version.major
+
+
+@dataclass(frozen=True)
+class GcovRelease:
+    """The major and minor a gcov reports for ``--version``."""
+
+    major: int
+    minor: int
+
+
+def system_gcov_version(gcov: str = "gcov") -> GcovRelease | None:
+    """Return the release *gcov* reports for ``--version``, read as :func:`system_gcov_major` does.
+
+    ``gcov (Ubuntu 4.8.4-2ubuntu1~14.04.4) 4.8.4`` is major 4, minor 8. ``None``
+    when the tool is missing, exits non-zero, or prints no version on its first line.
+    """
     stdout = _probe([gcov, "--version"])
     if stdout is None:
         return None
     first = stdout.splitlines()[0] if stdout else ""
     matches = list(_GCOV_VERSION_RE.finditer(first))
-    return int(matches[-1].group(1)) if matches else None
+    if not matches:
+        return None
+    return GcovRelease(major=int(matches[-1].group(1)), minor=int(matches[-1].group(2)))
 
 
 def _first_stamp(files: Iterable[Path]) -> tuple[str, Path] | tuple[None, None]:
@@ -128,6 +165,8 @@ class StampSubject:
     """How to name the reader by hand, as an imperative clause."""
     where: Path
     """The directory whose data it is, as a warning about its stamp names it."""
+    unit: str = "product"
+    """``product`` or ``directory``, what a build keeps apart to change its reader."""
 
 
 def _product_subject(gcda_dir: Path) -> StampSubject:
@@ -148,6 +187,7 @@ def _build_subject(gcno_dir: Path) -> StampSubject:
         log=str(gcno_dir),
         remedy="name the gcov to use in the host's `toolchain.gcov`",
         where=gcno_dir,
+        unit="build directory",
     )
 
 
@@ -158,7 +198,7 @@ def _missing_tool(
 
     *release* is a GCC major (``"12"``) or, for gcc 4, major and minor
     (``"4.7"``); ``None`` names an llvm-cov stamp. *package* is the one to
-    install for *tool*, or ``None`` when no current distribution ships one.
+    install for *tool*, or ``None`` when otto names none (a gcc older than 7).
     """
     if release is None:
         needs = f"has gcov stamp {stamp!r}, read by `{tool}`,"
@@ -175,37 +215,112 @@ def _missing_tool(
     )
 
 
+class ReaderScope:
+    """What one reader resolution shares across its directories: one probe, one notice.
+
+    A resolution (one unit report's directories; one collection's embedded
+    builds and product captures together; one report's captures) makes one and
+    hands it to every :func:`gcov_for_stamp` call, so the system gcov's
+    ``--version`` runs at most once and the gcc 4.8 warning is logged at most once.
+    """
+
+    def __init__(self) -> None:
+        self._probed = False
+        self._version: GcovRelease | None = None
+        self._warned = False
+
+    def _system_version(self) -> GcovRelease | None:
+        if not self._probed:
+            self._version = system_gcov_version()
+            self._probed = True
+        return self._version
+
+    def system_major(self) -> int | None:
+        """Return the system gcov's major, from this scope's one probe."""
+        version = self._system_version()
+        return None if version is None else version.major
+
+    def system_is_48(self) -> bool:
+        """Return whether the system gcov is 4.8, from this scope's one probe."""
+        version = self._system_version()
+        return version is not None and (version.major, version.minor) == (
+            _GCC_48_MAJOR,
+            _GCC_48_MINOR,
+        )
+
+    def claim_gcc48_warning(self) -> bool:
+        """Return ``True`` the first time only: the gcc 4.8 warning is logged once per scope."""
+        claimed = not self._warned
+        self._warned = True
+        return claimed
+
+
+def count_gcc48_files(files: Iterable[Path]) -> Gcc48Files:
+    """Count who wrote *files* (:func:`~otto.host.gcovformat.tally_gcc48_files`).
+
+    Opens each file once, and reads past its 12-byte header only for a ``408`` stamp.
+    """
+    return tally_gcc48_files(read_gcov_writer(path) for path in files)
+
+
 def gcov_for_stamp(
-    stamp: str, sample: Path, *, system_major: int | None, subject: StampSubject
+    stamp: str,
+    sample: Path,
+    *,
+    system_major: int | None,
+    subject: StampSubject,
+    files: Gcc48Files | None = None,
+    scope: ReaderScope | None = None,
 ) -> Path | None:
     """Return the reader a gcov *stamp* needs, or ``None`` for the default ``gcov``.
 
-    One of llvm-cov's stamps (``402*``, ``408*``, ``B11*``) resolves
-    ``llvm-cov`` from ``PATH``; gcc 4.7's ``407*`` resolves ``gcov-4.7``
-    from ``PATH``, whatever *system_major* is; a GCC stamp whose major is
-    *system_major* (the system gcov's, or ``None`` when it could not be
-    probed) returns ``None``; any other GCC major resolves ``gcov-<major>``
-    from ``PATH``; a stamp that decodes to no major returns ``None`` with one warning naming
-    the subject's directory and *sample*, the file it came from. Every
-    diagnostic names *subject*.
+    A ``408`` stamp (:func:`~otto.host.gcovformat.is_408_stamp`: ``408*``, or
+    Red Hat's ``408R``) names a set whose writers decide (*files*, the set the
+    reader is for; *sample* alone when ``None``). When gcc 4.8 positively wrote
+    every file of it that counts, it resolves ``gcov-4.8`` from ``PATH``, else
+    ``None`` when the system gcov is 4.8 (probed once per *scope*). Any other
+    ``408`` set, and a gcc 4.8 set with no gcov 4.8, resolves ``llvm-cov`` from
+    ``PATH``, never the default gcov; when gcc 4.8 wrote any of its files, one
+    warning per *scope*, after ``llvm-cov`` is found, says each call in them
+    counts as two extra branches. Any other stamp ignores *files*: one of
+    llvm-cov's (``402*``, ``B11*``) resolves ``llvm-cov`` from ``PATH``; gcc
+    4.7's ``407*`` and gcc 4.9's ``409*`` resolve ``gcov-4.7`` and
+    ``gcov-4.9`` from ``PATH``, whatever *system_major* is; a GCC stamp whose
+    major is *system_major* (the system gcov's, or ``None`` when it could not
+    be probed) returns ``None``; any other GCC major resolves ``gcov-<major>``
+    from ``PATH``; a stamp that decodes to no major returns ``None`` with one
+    warning naming the subject's directory and *sample*, the file it came
+    from. Every diagnostic names *subject*.
 
     Raises:
         CoverageToolMissingError: the tool the data needs is not on ``PATH``.
     """
+    if not is_408_stamp(stamp):
+        return _stamp_reader(stamp, sample, system_major=system_major, subject=subject)
+    scope = ReaderScope() if scope is None else scope
+    files = count_gcc48_files([sample]) if files is None else files
+    if files.all_gcc:
+        gcov_48 = shutil.which(_GCOV_48)
+        if gcov_48 is not None:
+            _log_gcc48_reader(subject, files, gcov_48)
+            return Path(gcov_48)
+        if system_major in (None, _GCC_48_MAJOR) and scope.system_is_48():
+            _log_gcc48_reader(subject, files, "the system gcov 4.8")
+            return None
+    llvm_cov = _llvm_cov_reader(subject, stamp)
+    if files.gcc and scope.claim_gcc48_warning():
+        _warn_gcc48(subject, files)
+    return llvm_cov
+
+
+def _stamp_reader(
+    stamp: str, sample: Path, *, system_major: int | None, subject: StampSubject
+) -> Path | None:
+    """Apply the stamp rule of :func:`gcov_for_stamp`, without gcc 4.8's routing."""
     if is_llvm_stamp(stamp):
-        llvm_cov = _find_llvm_cov()
-        if llvm_cov is None:
-            raise _missing_tool(subject, stamp, None, "llvm-cov", "llvm")
-        logger.info(
-            "%s: gcov stamp %r is llvm-cov's (stamps %s); reading counters with %s",
-            subject.log,
-            stamp,
-            _LLVM_COV_STAMPS,
-            llvm_cov,
-        )
-        return llvm_cov
-    if stamp == GCC_407_STAMP:
-        return _gcc_gcov(subject, stamp, "4.7")
+        return _llvm_cov_reader(subject, stamp)
+    if (release := gcc4_release(stamp)) is not None:
+        return _gcc_gcov(subject, stamp, release)
     major = gcov_stamp_major(stamp)
     if major is None:
         logger.warning(
@@ -220,13 +335,78 @@ def gcov_for_stamp(
     return _gcc_gcov(subject, stamp, str(major))
 
 
+def _llvm_cov_reader(subject: StampSubject, stamp: str) -> Path:
+    """Resolve ``llvm-cov`` from ``PATH`` for *stamp*'s data."""
+    llvm_cov = _find_llvm_cov()
+    if llvm_cov is None:
+        raise _missing_tool(subject, stamp, None, "llvm-cov", "llvm")
+    logger.info(
+        "%s: gcov stamp %r is llvm-cov's (stamps %s); reading counters with %s",
+        subject.log,
+        stamp,
+        _LLVM_COV_STAMPS,
+        llvm_cov,
+    )
+    return llvm_cov
+
+
+def _files(count: int) -> str:
+    return f"{count} coverage file" if count == 1 else f"{count} coverage files"
+
+
+def _log_gcc48_reader(subject: StampSubject, files: Gcc48Files, reader: str) -> None:
+    logger.info(
+        "%s: gcc 4.8 wrote the %s in %s; reading counters with %s",
+        subject.log,
+        _files(files.gcc),
+        subject.where,
+        reader,
+    )
+
+
+def _warn_gcc48(subject: StampSubject, files: Gcc48Files) -> None:
+    """Tell the user llvm-cov reads gcc 4.8's files, counting each call as two extra branches."""
+    if files.all_gcc:
+        why = (
+            f"gcc 4.8 wrote the {_files(files.gcc)} in {subject.where}, but no gcov 4.8 is "
+            f"found (`{_GCOV_48}` on PATH, or a system `gcov` 4.8), so llvm-cov reads them"
+        )
+        fix = (
+            f"Install gcov 4.8 as `{_GCOV_48}` on PATH, or name a gcov 4.8 yourself: "
+            f"{subject.remedy}"
+        )
+    else:
+        why = (
+            f"{subject.where} holds {_files(files.gcc + files.others)}: {files.gcc} written "
+            f"by gcc 4.8, {files.others} not recognised as gcc 4.8's, so gcov 4.8 is not used "
+            "and llvm-cov reads them all"
+        )
+        fix = f"Keep the gcc 4.8 objects in a {subject.unit} of their own"
+    logger.warning(
+        "%s: %s; each call in the gcc 4.8 files counts as two extra branches. %s.",
+        subject.log,
+        why,
+        fix,
+    )
+
+
+# The oldest gcc major otto names a package for when its gcov is missing.
+_FIRST_PACKAGED_GCC = 7
+
+
+def _major_of(release: str) -> int:
+    """Return the major of gcc *release* (``"4.9"`` is 4, ``"12"`` 12)."""
+    return int(release.split(".", 1)[0])
+
+
 def _gcc_gcov(subject: StampSubject, stamp: str, release: str) -> Path:
     """Resolve ``gcov-<release>`` from ``PATH`` for gcc *release*'s *stamp*."""
     tool = f"gcov-{release}"
     found = shutil.which(tool)
     if found is None:
-        # gcc 4.7 left the distributions long ago; its gcov is named by hand.
-        package = None if release == "4.7" else f"gcc-{release}"
+        # otto names a package for gcc 7 and later only; an older gcc's gcov is
+        # named in the setting the message gives.
+        package = f"gcc-{release}" if _major_of(release) >= _FIRST_PACKAGED_GCC else None
         raise _missing_tool(subject, stamp, release, tool, package)
     logger.info(
         "%s: gcov stamp %r is gcc %s's; reading counters with %s",
@@ -238,33 +418,46 @@ def _gcc_gcov(subject: StampSubject, stamp: str, release: str) -> Path:
     return Path(found)
 
 
-def discover_toolchain_from_gcda(gcda_dir: Path, *, system_major: int | None) -> Toolchain | None:
+def discover_toolchain_from_gcda(
+    gcda_dir: Path, *, system_major: int | None, scope: ReaderScope | None = None
+) -> Toolchain | None:
     """Return the gcov the ``.gcda`` files under *gcda_dir* need, or ``None`` for the default.
 
     *gcda_dir* is one ``<cov>/<host>/<product>`` directory; the stamp of its
-    first readable ``.gcda`` decides, by :func:`gcov_for_stamp`. A directory
-    with no readable ``.gcda`` returns ``None`` and is left to gcov.
+    first readable ``.gcda`` decides, by :func:`gcov_for_stamp`; a ``408``
+    stamp first counts who wrote every ``.gcda`` of the directory, so gcov 4.8
+    reads it only when gcc 4.8 wrote them all. A directory with no readable
+    ``.gcda`` returns ``None`` and is left to gcov.
 
     Raises:
         CoverageToolMissingError: the tool the data needs is not on ``PATH``.
     """
-    stamp, sample = _first_stamp(sorted(gcda_dir.rglob("*.gcda")))
+    data = sorted(gcda_dir.rglob("*.gcda"))
+    stamp, sample = _first_stamp(data)
     if stamp is None or sample is None:
         logger.debug("No readable .gcda under %s; leaving the choice to the default gcov", gcda_dir)
         return None
     gcov = gcov_for_stamp(
-        stamp, sample, system_major=system_major, subject=_product_subject(gcda_dir)
+        stamp,
+        sample,
+        system_major=system_major,
+        subject=_product_subject(gcda_dir),
+        files=_gcc48_files(stamp, lambda: data),
+        scope=scope,
     )
     return None if gcov is None else toolchain_for(gcov)
 
 
-def discover_toolchain_from_gcno(gcno_dir: Path) -> Toolchain | None:
-    """Return a toolchain reading with the ``llvm-cov`` the ``.gcno`` files under *gcno_dir* need.
+def discover_toolchain_from_gcno(
+    gcno_dir: Path, *, scope: ReaderScope | None = None
+) -> Toolchain | None:
+    """Return a toolchain reading with the reader the ``.gcno`` files under *gcno_dir* need.
 
     ``None`` when they need none.
 
     The collect-time rule for an embedded build directory: one of llvm-cov's
-    stamps resolves an ``llvm-cov`` from ``PATH``, by :func:`gcov_for_stamp`;
+    stamps resolves an ``llvm-cov`` from ``PATH``, by :func:`gcov_for_stamp`
+    (gcov 4.8 when gcc 4.8 wrote every ``408`` notes file and one is found);
     a GCC stamp returns ``None`` (the host's configured or default cross gcov
     applies, and a mismatch fails loudly at capture with
     :class:`~otto.coverage.errors.CoverageToolVersionError`), as does a
@@ -272,6 +465,8 @@ def discover_toolchain_from_gcno(gcno_dir: Path) -> Toolchain | None:
 
     Args:
         gcno_dir: Directory tree containing the build's ``.gcno`` files.
+        scope: The resolution this build belongs to, for one gcc 4.8 warning
+            across its build directories; a fresh one when ``None``.
 
     Raises:
         CoverageToolMissingError: the stamp is llvm-cov's and no ``llvm-cov``
@@ -281,15 +476,27 @@ def discover_toolchain_from_gcno(gcno_dir: Path) -> Toolchain | None:
     if stamp is None or sample is None:
         logger.debug("No readable .gcno files under %s", gcno_dir)
         return None
-    if not is_llvm_stamp(stamp):
+    if not is_llvm_stamp(stamp) and not is_408_stamp(stamp):
         logger.debug(
             "%s carries GCC-family gcov stamp %r; leaving the default gcov in place",
             sample,
             stamp,
         )
         return None
-    llvm_cov = gcov_for_stamp(stamp, sample, system_major=None, subject=_build_subject(gcno_dir))
-    return None if llvm_cov is None else toolchain_for(llvm_cov)
+    reader = gcov_for_stamp(
+        stamp,
+        sample,
+        system_major=None,
+        subject=_build_subject(gcno_dir),
+        files=_gcc48_files(stamp, lambda: gcno_dir.rglob("*.gcno")),
+        scope=scope,
+    )
+    return None if reader is None else toolchain_for(reader)
+
+
+def _gcc48_files(stamp: str, files: Callable[[], Iterable[Path]]) -> Gcc48Files | None:
+    """Count who wrote *files* (listed only then) when the sampled *stamp* is a ``408`` one."""
+    return count_gcc48_files(files()) if is_408_stamp(stamp) else None
 
 
 def is_llvm_cov(tool: str) -> bool:

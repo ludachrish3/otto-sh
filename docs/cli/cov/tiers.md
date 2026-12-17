@@ -407,13 +407,24 @@ the host record, the tool from `PATH`.
 
 The stamps are read from the notes of every kept source, so a directory
 whose notes need two readers (llvm-cov's stamps and a gcc's, or two gcc
-majors) is refused whatever the setting — no single reader decodes both;
+releases with different readers, such as gcc 12 and 13 or gcc 4.7 and 4.9) is refused whatever the setting — no single reader decodes both;
 build them into separate directories. A configured `coverage_tool` whose name
-proves it cannot read one of the stamps — an `llvm-cov` over a gcc stamp, or a
-`gcov`, `gcov-<N>`, `<triplet>-gcov` or `<triplet>-gcov-<N>` over `402*` or
-`408*` notes — is refused too, because an `llvm-cov` run over gcc
-data can report success with nothing in it. A GNU gcov over `B11*` notes passes
-({ref}`coverage-gcov-resolution`). Any other name passes: a
+proves it cannot read one of the stamps — an `llvm-cov` over a gcc stamp, a
+`gcov`, `gcov-<N>`, `<triplet>-gcov` or `<triplet>-gcov-<N>` over `402*`
+notes (`<N>` is a release, which may carry a minor and a patch level, as in
+`gcov-4.9` or `gcov-4.8.5`), a GNU gcov whose name gives a
+release other than gcc 4.8 (`gcov-13`, `gcov-4.9`) over `408*` notes, or any
+GNU gcov over a directory holding both `408*` and `B11*` notes — is refused
+too, because an `llvm-cov` run over gcc data can report success with nothing in
+it. A GNU gcov over `B11*` notes passes, and so do `gcov`, `gcov-4`,
+`gcov-4.8` (with any patch level) and their `<triplet>-` forms over `408*` notes: gcc 4.8 writes `408*` too, and
+with no `coverage_tool` its notes go to gcov 4.8 on their own when one is
+installed and gcc 4.8 wrote every notes file of the directory (a notes file
+with no function counts for neither; `408R` notes are treated the same way).
+A directory that also holds clang's notes, or notes not recognised as gcc
+4.8's, is read by llvm-cov, with one warning per report that counts both and
+says to keep the gcc 4.8 objects in a directory of their own. Naming gcov 4.8 here still works, as a gcc 11.1.0 build
+names its `gcov-11` ({ref}`coverage-gcov-resolution`). Any other name passes: a
 wrapper script, and any name containing `llvm`, such as the usual clang
 wrapper `llvm-gcov`; and a capture that still records nothing for a directory
 that keeps product sources fails rather than adding an empty run. Within its family a
@@ -432,8 +443,8 @@ paths are printed absolute; `<project>` below is the project root:
 | *coverage.tiers.unit.toolchain.coverage_tool = 'gcov-12': no `gcov-12` command is on PATH* (or *… is not an executable file*) | A configured tool cannot be found — checked for every unit tier, even one whose directories are all skipped | Install it, or correct the setting | `2` |
 | *coverage.tiers.unit.toolchain.coverage_tool = 'llvm-cov' cannot read \<project\>/build/tests: an llvm-cov reads only gcov stamps 402\*/408\*/B11\*, …* | The configured reader's name contradicts the directory's stamps | Name a reader for that stamp, or leave the setting unset | `2` |
 | *unit tier unit/core: \<project\>/build/tests holds notes for more than one reader — …* | One directory's notes need two readers | Build each compiler's objects into its own directory | `2` |
-| *unit tier unit/core: capturing \<project\>/build/tests needs `gcov`, but no `gcov` is on PATH* | A default tool the data needs is missing; for another gcc major's stamp, or one of llvm-cov's, the message names `gcov-<major>` or `llvm-cov` and its package | Install it, or set the key the message names | `1` |
-| *unit tier unit/core: the capture of \<project\>/build/tests with … recorded no source file* | The reader read nothing — one of another compiler's data that its name did not reveal | Check `coverage_tool` | `1` |
+| *unit tier unit/core: capturing \<project\>/build/tests needs `gcov`, but no `gcov` is on PATH* | A default tool the data needs is missing; for another gcc major's stamp, or one of llvm-cov's, the message names `gcov-<release>` or `llvm-cov`, and the package to install for llvm-cov and gcc 7 and later | Install it, or set the key the message names | `1` |
+| *unit tier unit/core: the capture of \<project\>/build/tests with … recorded no source file* | The reader read nothing — one of another compiler's data that its name did not reveal. A GNU gcov of another release over clang's `408*` notes, such as a plain `gcov` from gcc 13, fails earlier instead: *The gcov tool cannot read this build's coverage data* | Check `coverage_tool` | `1` |
 | *unit tier unit/core: capturing \<project\>/build/tests failed; if the counter reader is the wrong one, set …* | gcov failed; its first diagnostic and last lines follow, and the message ends with the file that holds its full output | Fix what gcov says, or name the right reader | `1` |
 
 (coverage-validity)=

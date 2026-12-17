@@ -1,0 +1,1 @@
+gcov-7 -b -c -x -i tiny.gcda

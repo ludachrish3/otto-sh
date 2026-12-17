@@ -1,11 +1,16 @@
 """gcov intermediate text parses to the records lcov 2.0 writes for it."""
 
+from pathlib import Path
+
 import pytest
 
-from otto.coverage.capture.gcov_intermediate import parse_intermediate
-from otto.coverage.capture.gcov_run import GcovOutputError
+from otto.coverage.capture.gcov_intermediate import parse_intermediate, parse_intermediate_reports
+from otto.coverage.capture.gcov_run import GcovForm, GcovOutputError, choose_form, form_argv
 from otto.coverage.merge.tracefile import SourceRecord
+from otto.host.toolchain_discovery import gcov_help_capabilities
 from tests._fixtures.gcov_records import assert_same_records, expected, parsed
+
+DATA = Path(__file__).parent / "data"
 
 INTERMEDIATE_IDS = ("gcc-4.9", "gcc-7", "gcc-8", "clang-18")
 
@@ -75,3 +80,34 @@ def test_a_malformed_known_line_is_an_output_error() -> None:
 def test_a_negative_count_is_an_output_error(line: str) -> None:
     with pytest.raises(GcovOutputError):
         parse_intermediate(f"file:/w/a.c\n{line}\n", "/d")
+
+
+@pytest.mark.parametrize("fixture", ["gcc49", "gcc5", "gcc6", "gcc7"])
+def test_real_old_gcov_intermediate_output_parses(fixture: str) -> None:
+    """Each release's gcov, run as otto runs it, writes intermediate text otto reads.
+
+    ``data/<fixture>`` (described in ``test_gcovformat``) holds the release's
+    ``--help``, the argv it was run with on ``tiny.gcda``, and the files that
+    run wrote: gcov-4.9 and gcov-5 name theirs ``tiny.gcda.gcov``, gcov-7 hashes
+    the name (``-x``).
+    """
+    directory = DATA / fixture
+    capabilities = gcov_help_capabilities((directory / "gcov-help.txt").read_text())
+    form = choose_form(capabilities)
+    assert form is GcovForm.INTERMEDIATE
+    # Provenance, not a check of form_argv: the fixture's argv was made by form_argv, and this
+    # pins that the captured files still match the options otto passes today.
+    argv = (directory / "otto-i.argv.txt").read_text().split()
+    assert argv[1:-1] == form_argv(form, capabilities)
+    texts = [path.read_text() for path in sorted((directory / "otto-i").iterdir())]
+    assert len(texts) == 1
+
+    records = parse_intermediate_reports(texts, "/d")
+
+    assert list(records) == ["/d/tiny.c"]
+    record = records["/d/tiny.c"]
+    # gcov's own classic report of the same run (tiny.c.gcov-b-c.txt)
+    assert record.lines == {1: 1, 3: 1, 4: 1, 5: 0, 8: 1, 11: 1}
+    assert record.branches == {(3, 0, 0): 1, (3, 0, 1): 0}
+    assert record.function_hits == {"f": 1, "main": 1}
+    assert {name: f.start_line for name, f in record.functions.items()} == {"f": 1, "main": 8}

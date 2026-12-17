@@ -35,6 +35,7 @@ from otto.coverage.get import _resolve_tester, get_coverage
 from otto.coverage.reports import CleanReport
 from otto.coverage.tiers import TierConfig
 from otto.coverage.tree import ProductKey
+from otto.host.toolchain_discovery import GcovRelease
 from otto.result import Result
 from otto.utils import Status
 from tests._fixtures.gitrepo import TmpGitRepo
@@ -118,7 +119,9 @@ def _gcc13_system_gcov(monkeypatch):
     The capture step resolves each product's gcov from its ``.gcda`` stamp;
     this keeps it off the real ``gcov --version`` probe and on the default tool.
     """
-    monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_major", lambda gcov="gcov": 13)
+    monkeypatch.setattr(
+        "otto.host.toolchain_discovery.system_gcov_version", lambda gcov="gcov": GcovRelease(13, 3)
+    )
 
 
 @pytest.fixture

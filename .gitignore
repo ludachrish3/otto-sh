@@ -33,6 +33,20 @@ reports/
 # ...and gcc 4.7's notes and data from a booted old-kernel guest.
 !tests/unit/cov/data/gcc47/*.gcda
 !tests/unit/cov/data/gcc47/*.gcno
+# ...and gcc 4.8, 4.9, 5, 6 and 7's notes and data for one tiny C file.
+!tests/unit/cov/data/gcc48/*.gcda
+!tests/unit/cov/data/gcc48/*.gcno
+!tests/unit/cov/data/gcc49/*.gcda
+!tests/unit/cov/data/gcc49/*.gcno
+!tests/unit/cov/data/gcc5/*.gcda
+!tests/unit/cov/data/gcc5/*.gcno
+!tests/unit/cov/data/gcc6/*.gcda
+!tests/unit/cov/data/gcc6/*.gcno
+!tests/unit/cov/data/gcc7/*.gcda
+!tests/unit/cov/data/gcc7/*.gcno
+# ...and clang 18's notes and data for the same tiny C file.
+!tests/unit/cov/data/clang18/*.gcda
+!tests/unit/cov/data/clang18/*.gcno
 # ...and the notes the classic-form capture fixtures read function names from.
 !tests/unit/cov/data/gcov_capture/**/*.gcno
 

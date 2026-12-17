@@ -36,6 +36,7 @@ from otto.coverage.errors import (
 from otto.coverage.report_inputs import ReportInputs
 from otto.coverage.reports import CleanReport, GetReport
 from otto.host.errors import HostUnreachableError
+from otto.host.toolchain_discovery import GcovRelease
 from otto.result import CommandResult, Result
 from otto.utils import Status
 from tests.unit.cli.conftest import _flat
@@ -448,7 +449,9 @@ class TestCovReportUnitRefusals:
         assert not (tmp_path / "report").exists()
 
     def test_a_missing_default_tool_exits_1_naming_the_setting(self, tmp_path, monkeypatch):
-        monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_major", lambda: 13)
+        monkeypatch.setattr(
+            "otto.host.toolchain_discovery.system_gcov_version", lambda: GcovRelease(13, 3)
+        )
         monkeypatch.setattr("shutil.which", _which_but("gcov"))
         with patch.object(cov_module.logger, "error") as mock_err:
             result, _ = self._unit_report(tmp_path, monkeypatch, None)

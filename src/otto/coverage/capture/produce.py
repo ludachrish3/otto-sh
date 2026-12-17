@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ...host.toolchain_discovery import ReaderScope
 from ..errors import (
     CaptureCommitError,
     CaptureFailedError,
@@ -137,6 +138,7 @@ async def produce_captures(  # noqa: PLR0913 — one keyword per capture annotat
     note: str | None = None,
     only: list[ProductKey] | None = None,
     objects: ObjectListCache | None = None,
+    readers: ReaderScope | None = None,
 ) -> ProduceResult:
     """Produce a ``capture.json`` anchored to ``base_commit`` per product dir under *cov_dir*.
 
@@ -201,6 +203,8 @@ async def produce_captures(  # noqa: PLR0913 — one keyword per capture annotat
     indexes: dict[Path, GcnoIndex] = {}
 
     capture_runner = GcovCapture()
+    # One system gcov probe and one gcc 4.8 warning per pass, or per the caller's scope.
+    readers = ReaderScope() if readers is None else readers
     results: list[ProductCapture] = []
     for board, product, board_dir in product_dirs:
         key = ProductKey(board, product)
@@ -217,7 +221,7 @@ async def produce_captures(  # noqa: PLR0913 — one keyword per capture annotat
         try:
             # One resolver with the reporter: a recorded gcov wins, else the
             # product's own .gcda stamp names the tool, before gcov runs.
-            (toolchain,) = resolve_toolchains([board_dir], toolchains)
+            (toolchain,) = resolve_toolchains([board_dir], toolchains, scope=readers)
             gcno_dir = source_roots.get(board, fallback_root)
             if gcno_dir not in indexes:
                 indexes[gcno_dir] = GcnoIndex(gcno_dir)
