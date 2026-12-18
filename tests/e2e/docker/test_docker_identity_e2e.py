@@ -33,6 +33,7 @@ import pytest
 
 from tests._fixtures._host_pool import DOCKER_HOST, docker_host_lease
 from tests._fixtures.app_shells import InteractiveSh
+from tests._fixtures.docker_base import SAMPLE_BASE_IMAGE
 from tests._fixtures.labdata import make_host
 
 from ._cli import _PROJECT1_USE_CASE, _run_otto
@@ -47,7 +48,7 @@ from ._containers import (
 
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("docker_e2e")]
 
-_IMAGE = "alpine:3.20"
+_IMAGE = SAMPLE_BASE_IMAGE
 _TRAP_LOG = "/tmp/otto-trap.log"
 # Records the call, then waits for a password: what a real sudo or su does to a
 # caller with no credentials. `read` with nothing typed never returns.

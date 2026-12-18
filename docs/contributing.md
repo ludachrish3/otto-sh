@@ -136,6 +136,28 @@ paths. On a `test3` built before the script existed, run
 `vagrant provision test3 --provision-with "test3 ftp-jail"`; it restarts
 only that server, never the guest.
 
+### The docker tests' base image
+
+The sample projects' Dockerfiles, and the tests that write or run an alpine
+image of their own, all name one base image: `SAMPLE_BASE_IMAGE` in
+`tests/_fixtures/docker_base.py` (`alpine:3.20`). A hostless test,
+`tests/unit/docker/test_sample_base_image.py`, fails when a sample Dockerfile
+names another.
+
+A docker daemon that holds the image a `FROM` names builds from its own
+store and makes no request to a registry or a registry mirror. A daemon that
+does not hold it asks the registry for the image's metadata on every build, so
+an outage of DNS, the network link or the mirror fails the build. The docker e2e
+fixtures (`docker_host`, `default_parent_host`) therefore check, when they
+lease a parent, that its daemon holds the base image, and pull it once only
+when it does not. A failed pull fails the test's setup with a message naming the
+host and the image. On a guest with no route to a registry, load the image
+first with `docker save` on a host that has it and `docker load` on the guest.
+
+A build that runs a Dockerfile's steps still needs what those steps fetch:
+`tests/project1/docker/Dockerfile` runs `apk add`, so a build with a cold layer
+cache, or with `--no-cache`, needs the Alpine package mirror.
+
 The `zephyr` VM builds **unmodified** Zephyr samples seven times, once per
 guest. The four x86 guests build `samples/subsys/shell/shell_module`, layering
 `common/otto-overlay.conf`, the per-version supplement when one exists, and the
