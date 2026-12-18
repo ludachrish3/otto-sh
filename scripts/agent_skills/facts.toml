@@ -271,7 +271,7 @@ must_contain = "backend = \"jsonnet\""
 [[fact]]
 id = "probe-failure"
 skill = "otto-labs"
-text = "a probe that cannot connect still exits 0; its ssh row says why"
+text = "a probe that cannot connect exits non-zero, in one line that says why"
 source = "capture:skills-probe-unreachable"
 must_contain = "connection refused"
 
@@ -498,9 +498,9 @@ last = "transports: ssh, scp"
 
 [[excerpt]]
 skill = "otto-labs"
-directive = "capture skills-probe-unreachable lines=37-40"
-first = "╭──"
-last = "│ ssh "
+directive = "capture skills-probe-unreachable lines=3-3"
+first = "devbox: probe opened no session"
+last = "devbox: probe opened no session"
 
 [[excerpt]]
 skill = "otto-tests"

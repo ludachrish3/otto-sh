@@ -27,7 +27,9 @@ Once a Unix host answers its first command, probe it:
 otto --lab <lab> host <id> probe
 ```
 
-It prints every capability with its value and its source, then the settled
+If otto cannot open a session on the host, it prints one error line saying
+why and exits non-zero ({ref}`what a failed probe prints <probe-no-session>`); fix the host's entry and probe
+again. Otherwise it prints every capability with its value and its source, then the settled
 answers as a pin to paste, then its {doc}`protocol survey
 <../../cli/host/capabilities/protocols>`, which ends with a menu or port pin
 of its own when the survey disagrees with the lab record. The userland pin

@@ -321,11 +321,20 @@ async def test_a_user_with_no_cred_for_the_own_term_opens_it_unswitched(seams, m
 
 
 @pytest.mark.asyncio
-async def test_a_term_that_logged_in_is_named_when_the_own_term_did_not(seams, monkeypatch):
+@pytest.mark.parametrize(
+    "failure",
+    [
+        LoginOutcome("login-failed", "login 'admin': permission denied"),
+        LoginOutcome("closed", "connection refused"),
+    ],
+)
+async def test_a_term_that_logged_in_is_named_when_the_own_term_did_not(
+    seams, monkeypatch, failure
+):
     """Ruling 18: no silent fallback — the row names the term that worked and the fix."""
 
     async def own(host, timeout, *, who=None):
-        return LoginOutcome("login-failed", "login 'admin': permission denied")
+        return failure
 
     async def term(host, protocol, port, *, login, timeout):
         seams["term"].append((protocol, port, login))
@@ -337,6 +346,34 @@ async def test_a_term_that_logged_in_is_named_when_the_own_term_did_not(seams, m
     assert _row(s, "shell", 1).state == "no-session"
     assert _row(s, "shell", 1).detail == (
         "needs the host's own term (ssh); telnet logged in — set term=telnet to use it"
+    )
+    assert s.own_session_failure == (
+        f"ssh on port 1: {failure.detail}; telnet logged in — set term=telnet to use it"
+    )
+
+
+@pytest.mark.asyncio
+async def test_failed_ssh_names_the_telnet_port_that_logged_in_during_scan(seams, monkeypatch):
+    async def own(host, timeout, *, who=None):
+        return LoginOutcome("closed", "connection refused")
+
+    async def dial(ip, port, *, timeout):
+        return DialOutcome(state="open", service="telnet", detail="login:")
+
+    async def term(host, protocol, port, *, login, timeout):
+        if port != 9000:
+            return LoginOutcome("closed", "connection refused")
+        return LoginOutcome("supported", "session opened")
+
+    monkeypatch.setattr(engine, "_open_own_session", own)
+    monkeypatch.setattr(engine, "dial_direct", dial)
+    monkeypatch.setattr(engine, "attempt_term_login", term)
+    host = _unix(valid_terms=["ssh"], valid_transfers=["shell"])
+    s = await engine.run_survey(host, scan_ports="9000")
+    assert _row(s, "telnet", 9000).state == "supported"
+    assert s.own_session_failure == (
+        "ssh on port 1: connection refused; telnet logged in on port 9000"
+        " — set term=telnet to use it"
     )
 
 
@@ -678,6 +715,19 @@ async def test_docker_rows_are_not_checkable_with_the_stated_reason():
         v.detail == "containers have no generic probe; docker exec is the only transport"
         for v in s.verdicts
     )
+
+
+@pytest.mark.asyncio
+async def test_local_probe_reports_why_its_shell_did_not_open(monkeypatch):
+    from otto.host.local_host import LocalHost
+
+    async def refused(host, timeout):
+        return LoginOutcome("closed", "shell unavailable")
+
+    monkeypatch.setattr(engine, "_open_own_session", refused)
+    result = await LocalHost().probe()
+    assert result.exit_code == 2
+    assert "probe opened no session: local shell: shell unavailable" in result.msg
 
 
 @pytest.mark.asyncio
@@ -2322,3 +2372,46 @@ async def test_under_user_the_backend_asked_for_is_that_users_and_no_pin_is_offe
     assert nc_backend.users == ["root"]
     pin = menu_pin(host.valid_terms, host.valid_transfers, s)
     assert not any("port_strategy" in line or "listener_check" in line for line in pin), pin
+
+
+@pytest.mark.asyncio
+async def test_a_unix_own_session_that_opened_reports_no_failure(seams):
+    """#1742: the probe's exit status reads this field, so an opened session must leave it empty."""
+    s = await engine.run_survey(_unix(valid_terms=["ssh"], valid_transfers=["scp", "shell"]))
+    assert s.own_session_failure is None
+
+
+@pytest.mark.asyncio
+async def test_a_unix_own_session_that_did_not_open_names_its_term_port_and_why(seams, monkeypatch):
+    """#1742: the own term's row is the failure the probe reports, port and reason included.
+
+    Mutation: leave the field unset on the no-session arm and `otto host <id>
+    probe` exits 0 on a host it never reached.
+    """
+
+    async def own(host, timeout, *, who=None):
+        return LoginOutcome("closed", "connection refused")
+
+    monkeypatch.setattr(engine, "_open_own_session", own)
+    host = _unix(ssh_options=SshOptions(port=9), valid_terms=["ssh"], valid_transfers=["shell"])
+    s = await engine.run_survey(host)
+    assert s.own_session_failure == "ssh on port 9: connection refused"
+
+
+@pytest.mark.asyncio
+async def test_an_embedded_console_that_did_not_open_names_its_port_and_why(monkeypatch):
+    """#1742: the embedded family's own session is its console; a refused one is the failure."""
+
+    async def telnet_refused():
+        raise ConnectionRefusedError(111, "Connection refused")
+
+    async def sweep(ports, dial, *, concurrency):
+        return [SweepRow(p, DialOutcome(state="timeout")) for p in ports]
+
+    host = _embedded(telnet_options=TelnetOptions(port=2325))
+    monkeypatch.setattr(type(host.connections), "telnet", lambda self: telnet_refused())
+    monkeypatch.setattr(engine, "sweep_ports", sweep)
+    s = await engine.run_survey(host)
+    row = _row(s, "telnet", 2325)
+    assert row.state != "supported"
+    assert s.own_session_failure == f"telnet on port 2325: {row.detail}"
