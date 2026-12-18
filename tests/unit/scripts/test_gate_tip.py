@@ -1314,6 +1314,7 @@ def _census_scopes():
             scope(leaf, texts={("base", leaf): "def test_removed():\n    pass\n"}),
         ),
         ("src-leaf", scope(src_leaf)),
+        ("api-rendered src", scope(min(gs.api_rendered(real, "head", head)))),
         ("scripts", scope("scripts/gate_tip.py")),
         ("trigger", scope(min(gs.TRIGGER_FILES))),
         ("unknown", scope("mystery/thing.bin")),
@@ -1352,10 +1353,12 @@ def _census():
 class TestCensus:
     def test_every_tip_line_the_oracle_can_emit_has_exactly_one_kind(self):
         seen = _census()
-        assert seen == set(gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.BED_GOALS + gs.LIVE_GOALS)
-        assert gt.STAMPED_GOALS == gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.BED_GOALS, (
-            "the runner reads the oracle's"
+        assert seen == set(
+            gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.DOCS_GOALS + gs.BED_GOALS + gs.LIVE_GOALS
         )
+        assert gt.STAMPED_GOALS == (
+            gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.DOCS_GOALS + gs.BED_GOALS
+        ), "the runner reads the oracle's"
         assert not any("hostless" in g for g in gs.STAMPED_GOALS), "the PR's CI owns them (#795)"
 
     @pytest.mark.parametrize(
@@ -1363,6 +1366,7 @@ class TestCensus:
         [
             "check-vocabulary",
             "check-python",
+            "docs",
             "conformance-bed",
             "kmodcov",
             "docs-captures-check",
