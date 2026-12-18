@@ -103,6 +103,12 @@ extern int gcov_events_enabled;
 void kmodcov_ctor_info(struct gcov_info *info);
 
 /*
+ * The gcc major a gcov version word names, or -1 for an encoding this
+ * library does not know.
+ */
+int gcov_version_major(unsigned int v);
+
+/*
  * Whether this build of the library can parse *info. On false, *have and
  * *want name the consumer's and the library's compiler major for the log.
  * *mod is the consumer module's name, for a backend that logs on its own.

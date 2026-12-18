@@ -9,12 +9,14 @@ builder's own `build` and `smoke` subcommands, run by hand.
 
 import gzip
 import hashlib
+import json
 import re
 import time
 from pathlib import Path
 
 import pytest
 
+import scripts.build_kmodcov_guest_images as builder
 from scripts.build_kmodcov_guest_images import (
     _SHIMS,
     GUEST_IDS,
@@ -25,27 +27,48 @@ from scripts.build_kmodcov_guest_images import (
     BuildError,
     OttoTelnet,
     PinMismatchError,
+    TreeRules,
+    _make,
+    _trimmed_tree,
     apply_frag,
+    build_column,
     build_env,
+    build_image_name,
     build_initramfs_bytes,
+    column_unready,
     console_findings,
     deterministic_tar_xz,
     fetch,
     frag_lines,
+    host_cc,
     image_pin_mismatch,
+    kernel_cmdline,
     kernel_frags,
     load_recipe,
     logins_run_verdict,
     logins_verdict,
+    machine_options,
+    make_vars,
     missing_symbols,
     normalise_config_stamp,
     provision_recipe,
+    release_pattern,
+    release_refusal,
     required_lost,
     required_symbols,
+    smoke_module_command,
     smoke_verdict,
+    source_record,
+    stamp_paths,
     telnet_login_ready,
+    tree_rules,
+    uname_release,
     verify_sha256,
 )
+from tests._fixtures.kmodcov_guests import guest_ids, kernel_entry, word_of_entry
+from tests._fixtures.kmodcov_kernel_log import markers_pattern
+
+_FIVE = ["kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64"]
 
 
 def _parse_newc(blob: bytes) -> dict[str, dict]:
@@ -87,22 +110,22 @@ def _members(tmp_path: Path) -> dict[str, dict]:
     return _parse_newc(gzip.decompress(_initramfs(tmp_path)))
 
 
-def test_the_guest_ids_are_the_five_of_the_first_landing():
-    assert GUEST_IDS == ["kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64"]
-    assert sorted(load_recipe()["kernels"]) == sorted(GUEST_IDS)
-
-
 def test_recipe_pins_every_source():
     recipe = load_recipe()
     for gid, kernel in recipe["kernels"].items():
         assert re.fullmatch(r"[0-9a-f]{64}", kernel["source"]["sha256"]), gid
         assert kernel["source"]["url"].startswith("https://"), gid
         assert kernel["arch"] in ("x86_64", "i386"), gid
-        assert kernel["cc"] == ("gcc-4.7 -m32" if kernel["arch"] == "i386" else "gcc-4.7"), gid
         for patch in kernel["patches"]:
             assert (RECIPE_DIR / "patches" / patch).is_file(), (gid, patch)
         for frag in kernel["frags"]:
             assert (RECIPE_DIR / "config" / frag).is_file(), (gid, frag)
+        for variant in kernel.get("variants", {}).values():
+            for frag in variant.get("frags", []):
+                assert (RECIPE_DIR / "config" / frag).is_file(), (gid, frag)
+    for gid in _FIVE:
+        kernel = recipe["kernels"][gid]
+        assert kernel["cc"] == ("gcc-4.7 -m32" if kernel["arch"] == "i386" else "gcc-4.7"), gid
     for name, files in recipe["userland_sources"].items():
         for f in files:
             assert re.fullmatch(r"[0-9a-f]{64}", f["sha256"]), name
@@ -200,7 +223,7 @@ _DEBUG_ALWAYS = [
 ]
 
 
-@pytest.mark.parametrize("gid", GUEST_IDS)
+@pytest.mark.parametrize("gid", _FIVE)
 def test_every_kernel_has_debug_frag(gid):
     kernel = load_recipe()["kernels"][gid]
     merged = dict(frag_lines(kernel_frags(kernel)))
@@ -233,19 +256,6 @@ _ARRIVED = {
 }
 """First minor version that has each check; the guests sit at 16, 25 and 32, so
 only on/off per guest is asserted, not the exact boundary."""
-
-
-@pytest.mark.parametrize("gid", GUEST_IDS)
-def test_the_required_set_covers_every_check_the_fragments_turn_on(gid):
-    kernel = load_recipe()["kernels"][gid]
-    turned_on = {
-        s.removeprefix("CONFIG_")
-        for s, v in frag_lines(
-            [f for f in kernel_frags(kernel) if not f.name.startswith(("base", "net"))]
-        )
-        if v == "y"
-    }
-    assert turned_on <= {c.removeprefix("CONFIG_") for c in required_symbols(kernel)}, gid
 
 
 def test_required_lost_names_a_check_oldconfig_dropped():
@@ -388,6 +398,329 @@ def test_fetch_takes_a_matching_local_copy_without_downloading(tmp_path, monkeyp
         "sha256": hashlib.sha256(b"pinned").hexdigest(),
     }
     assert fetch(entry, tmp_path / "cache", [mirror]) == mirror / "src.tar.gz"
+
+
+def _no_network(monkeypatch):
+    import urllib.request
+
+    def refuse(*_a, **_k):
+        raise AssertionError("a network call under OTTO_KMODCOV_NO_PULL=1")
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(builder, "busybox_binary", refuse)
+
+
+def test_a_mirror_only_build_refuses_an_input_the_mirror_lacks(tmp_path, monkeypatch):
+    """An inputs mirror that is consistent with its pins but lacks one kernel tarball."""
+    _no_network(monkeypatch)
+    monkeypatch.setenv("OTTO_KMODCOV_NO_PULL", "1")
+    recipe = load_recipe()
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    sources = [recipe["kernels"][g]["source"] for g in ("kg44-64", "kg54-64")]
+    # The other tarball is in the mirror; only its pin is read, so a stand-in under a
+    # sha256 of its own bytes is as consistent as the real file.
+    (mirror / "stand-in.tar.xz").write_bytes(b"other")
+    present = {"url": "https://example.invalid/stand-in.tar.xz", "sha256": _sha(b"other")}
+    assert fetch(present, tmp_path / "cache", [mirror]) == mirror / "stand-in.tar.xz"
+    with pytest.raises(builder.MirrorOnlyError, match="OTTO_KMODCOV_NO_PULL=1 refuses"):
+        fetch(sources[0], tmp_path / "cache", [mirror])
+    # A copy whose bytes are not the pinned ones is refused the same way, not replaced.
+    (mirror / "linux-5.4.302.tar.xz").write_bytes(b"not the tarball")
+    with pytest.raises(builder.MirrorOnlyError, match=re.escape("linux-5.4.302.tar.xz")):
+        fetch(sources[1], tmp_path / "cache", [mirror])
+    assert not (tmp_path / "cache").exists()
+
+
+def test_a_mirror_only_build_ignores_a_matching_copy_in_its_download_cache(tmp_path, monkeypatch):
+    """A tarball left in the cache must not let a build pass against an incomplete mirror."""
+    _no_network(monkeypatch)
+    entry = {"url": "https://example.invalid/linux.tar.xz", "sha256": _sha(b"tarball")}
+    cache, mirror = tmp_path / "cache", tmp_path / "mirror"
+    cache.mkdir()
+    mirror.mkdir()
+    (cache / "linux.tar.xz").write_bytes(b"tarball")
+    monkeypatch.delenv("OTTO_KMODCOV_NO_PULL", raising=False)
+    assert fetch(entry, cache, [mirror]) == cache / "linux.tar.xz"
+    monkeypatch.setenv("OTTO_KMODCOV_NO_PULL", "1")
+    with pytest.raises(builder.MirrorOnlyError, match=re.escape(str(mirror))):
+        fetch(entry, cache, [mirror])
+
+
+# Each Alpine image is pinned by both identities docker may report for the same loaded tarball:
+# the manifest (list) digest, which the containerd image store gives as the image ID, and the
+# config digest (the tarball's manifest.json Config), which the classic store gives.
+_DROPBEAR_IDS = {
+    "dropbear-64": [
+        "sha256:66952b313e51c3bd1987d7c4ddf5dba9bc0fb6e524eed2448fa660246b3e76ec",
+        "sha256:f80194ae2e0ccf0f098baa6b981396dfbffb16e6476164af72158577a7de2dd9",
+    ],
+    "dropbear-32": [
+        "sha256:5549962c7e629fe49e644fc91046b906bb494cea9c000d8a6621cb2b3456c77b",
+        "sha256:007874110cdbdc9c23a735b5dbf65340406f19966af6e526f1308e2044f85714",
+    ],
+}
+
+
+def _recording_docker(monkeypatch, answers: "dict[str, str]") -> "list[list[str]]":
+    """A docker that records each call; ``image inspect`` prints *answers*' ID or fails."""
+    import subprocess
+
+    calls: "list[list[str]]" = []
+
+    def run(args, **_k):
+        calls.append(list(args))
+        if args[:3] == ["docker", "image", "inspect"]:
+            got = answers.get(args[-1])
+            return subprocess.CompletedProcess(args, 0 if got else 1, got and got + "\n", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(builder.subprocess, "run", run)
+    return calls
+
+
+def _inspect(image_id: str) -> "list[str]":
+    return ["docker", "image", "inspect", "--format", "{{.Id}}", image_id]
+
+
+def test_the_recipe_pins_each_dropbear_image_by_both_identities():
+    assert load_recipe()["images"]["dropbear_image_ids"] == _DROPBEAR_IDS
+
+
+@pytest.mark.parametrize("word", ["64", "32"])
+def test_a_containerd_store_id_is_accepted(monkeypatch, word):
+    monkeypatch.setenv("OTTO_KMODCOV_NO_PULL", "1")
+    manifest, _config = _DROPBEAR_IDS[f"dropbear-{word}"]
+    calls = _recording_docker(monkeypatch, {manifest: manifest})
+    assert builder.dropbear_image(word, load_recipe()) == manifest
+    assert calls == [_inspect(manifest)]
+
+
+@pytest.mark.parametrize("word", ["64", "32"])
+def test_a_classic_store_id_is_accepted(monkeypatch, word):
+    monkeypatch.setenv("OTTO_KMODCOV_NO_PULL", "1")
+    manifest, config = _DROPBEAR_IDS[f"dropbear-{word}"]
+    calls = _recording_docker(monkeypatch, {config: config})
+    assert builder.dropbear_image(word, load_recipe()) == config
+    assert calls == [_inspect(manifest), _inspect(config)]
+
+
+def test_an_image_with_neither_pinned_id_is_refused_naming_both(monkeypatch):
+    monkeypatch.setenv("OTTO_KMODCOV_NO_PULL", "1")
+    manifest, config = _DROPBEAR_IDS["dropbear-64"]
+    other = "sha256:" + "1" * 64
+    calls = _recording_docker(monkeypatch, {manifest: other, config: other})
+    with pytest.raises(builder.MirrorOnlyError) as err:
+        builder.dropbear_image("64", load_recipe())
+    for named in (manifest, config, other):
+        assert named in str(err.value)
+    assert all(c[:2] != ["docker", "run"] and "pull" not in c for c in calls)
+
+
+def test_an_absent_image_with_pulling_off_is_refused(monkeypatch):
+    monkeypatch.setenv("OTTO_KMODCOV_NO_PULL", "1")
+    manifest, config = _DROPBEAR_IDS["dropbear-64"]
+    calls = _recording_docker(monkeypatch, {})
+    with pytest.raises(builder.MirrorOnlyError, match="not loaded") as err:
+        builder.dropbear_image("64", load_recipe())
+    for named in (manifest, config):
+        assert named in str(err.value)
+    assert calls == [_inspect(manifest), _inspect(config)]
+
+
+@pytest.mark.parametrize(
+    "pinned", ["TO-FETCH", ["sha256:" + "a" * 64], ["sha256:" + "a" * 64, "TO-FETCH"], []]
+)
+def test_a_mirror_only_dropbear_image_with_no_pinned_id_is_refused(monkeypatch, pinned):
+    monkeypatch.setenv("OTTO_KMODCOV_NO_PULL", "1")
+    calls = _recording_docker(monkeypatch, {})
+    recipe = load_recipe()
+    recipe["images"]["dropbear_image_ids"] = {"dropbear-64": pinned}
+    with pytest.raises(builder.MirrorOnlyError, match="dropbear-64: no pinned image ID"):
+        builder.dropbear_image("64", recipe)
+    assert calls == []
+
+
+def test_without_the_switch_dropbear_runs_by_its_recipe_name(monkeypatch):
+    monkeypatch.delenv("OTTO_KMODCOV_NO_PULL", raising=False)
+    calls = _recording_docker(monkeypatch, {})
+    recipe = load_recipe()
+    assert builder.dropbear_image("32", recipe) == recipe["images"]["dropbear-32"]
+    assert calls == []
+
+
+def _inspected_as(monkeypatch, image: str, image_id: str) -> None:
+    """Make docker report *image_id* for *image*, and refuse to inspect any other."""
+    import subprocess
+
+    def run(args, **kwargs):
+        assert args == ["docker", "image", "inspect", "--format", "{{json .}}", image]
+        return subprocess.CompletedProcess(args, 0, json.dumps({"Id": image_id}), "")
+
+    monkeypatch.setattr(builder.subprocess, "run", run)
+
+
+def test_a_record_of_an_image_run_by_id_keeps_the_recipe_name(monkeypatch):
+    image_id = _DROPBEAR_IDS["dropbear-64"][0]
+    _inspected_as(monkeypatch, image_id, image_id)
+    name = load_recipe()["images"]["dropbear-64"]
+    assert builder.image_record(image_id, name) == {
+        "image": name,
+        "id": image_id,
+        "recipe_label": "",
+    }
+
+
+@pytest.mark.parametrize("word", ["64", "32"])
+def test_the_first_pinned_id_is_the_digest_in_the_recipe_name(word):
+    recipe = load_recipe()
+    manifest = recipe["images"]["dropbear_image_ids"][f"dropbear-{word}"][0]
+    assert recipe["images"][f"dropbear-{word}"].endswith("@" + manifest)
+
+
+@pytest.mark.parametrize("word", ["64", "32"])
+@pytest.mark.parametrize("store", [0, 1], ids=["containerd", "classic"])
+def test_a_pinned_image_is_recorded_by_its_manifest_digest_on_either_store(
+    monkeypatch, word, store
+):
+    pinned = _DROPBEAR_IDS[f"dropbear-{word}"]
+    _inspected_as(monkeypatch, pinned[store], pinned[store])
+    name = load_recipe()["images"][f"dropbear-{word}"]
+    assert builder.image_record(pinned[store], name, pinned=pinned) == {
+        "image": name,
+        "id": pinned[0],
+        "recipe_label": "",
+    }
+
+
+_LOCAL_ID = "sha256:" + "1" * 64
+
+
+@pytest.mark.parametrize(
+    "pinned",
+    [
+        None,
+        "TO-FETCH",
+        _LOCAL_ID,
+        [],
+        ["sha256:" + "a" * 64] * 2,
+        ["TO-FETCH", _LOCAL_ID],
+        ["sha256:" + "a" * 64, "sha256:" + "b" * 64, _LOCAL_ID],
+    ],
+)
+def test_an_image_outside_a_pinned_pair_is_recorded_by_its_local_id(monkeypatch, pinned):
+    _inspected_as(monkeypatch, "some-image", _LOCAL_ID)
+    assert builder.image_record("some-image", pinned=pinned)["id"] == _LOCAL_ID
+
+
+# sha256 of userland.json in the published userland-source-<w>.tar.xz.
+_PUBLISHED_USERLAND_JSON = {
+    "32": "e4f430400fa0d9817447d644135d1f34fb8c0afeabf0bbeb47e64703eb23a813",
+    "64": "d8f6346e05e4e7b93417ed50358eff33a6f2eedaa8ceba66d431dc90abed1c9c",
+}
+
+
+@pytest.mark.parametrize("word", ["64", "32"])
+@pytest.mark.parametrize("store", [0, 1], ids=["containerd", "classic"])
+@pytest.mark.parametrize("mirror_only", [True, False], ids=["no-pull", "pulling"])
+def test_the_userland_record_is_the_published_bytes_on_either_store(
+    monkeypatch, tmp_path, word, store, mirror_only
+):
+    # The published records were built where docker reports the manifest digest; a
+    # rebuild where it reports the config digest must write the same userland.json.
+    import subprocess
+
+    recipe = load_recipe()
+    local = _DROPBEAR_IDS[f"dropbear-{word}"][store]
+    known = {local, recipe["images"][f"dropbear-{word}"]}
+    if mirror_only:
+        monkeypatch.setenv("OTTO_KMODCOV_NO_PULL", "1")
+    else:
+        monkeypatch.delenv("OTTO_KMODCOV_NO_PULL", raising=False)
+
+    def run(args, **kwargs):
+        assert args[:4] == ["docker", "image", "inspect", "--format"]
+        fmt, image = args[4:]
+        if image not in known:
+            return subprocess.CompletedProcess(args, 1, "", "No such image")
+        text = local if fmt == "{{.Id}}" else json.dumps({"Id": local})
+        return subprocess.CompletedProcess(args, 0, text, "")
+
+    a_file = tmp_path / "input"
+    a_file.write_bytes(b"input")
+    written = {}
+
+    def tar(root, dest, arcname):
+        written[arcname] = (root / "userland.json").read_bytes()
+        return dest
+
+    monkeypatch.setattr(builder.subprocess, "run", run)
+    monkeypatch.setattr(builder, "select_busybox", lambda release, search: a_file)
+    monkeypatch.setattr(builder, "mirror_input", lambda path, out, name: None)
+    monkeypatch.setattr(builder, "_dropbear", lambda *a: (a_file, a_file))
+    monkeypatch.setattr(builder, "build_initramfs_bytes", lambda *a: b"initramfs")
+    monkeypatch.setattr(builder, "fetch", lambda entry, cache, search: a_file)
+    monkeypatch.setattr(builder, "deterministic_tar_xz", tar)
+    out = tmp_path / "out"
+    out.mkdir()
+    builder.build_userland(word, recipe, out, tmp_path / "work", tmp_path / "cache", [])
+    assert {k: _sha(v) for k, v in written.items()} == {
+        f"userland-source-{word}": _PUBLISHED_USERLAND_JSON[word]
+    }
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+@pytest.mark.parametrize("case", ["missing", "mismatched", "unpinned"])
+def test_a_mirror_only_build_never_falls_back_for_busybox(tmp_path, monkeypatch, case):
+    import dataclasses
+
+    from tests._fixtures.busybox import BUSYBOX_MATRIX
+
+    _no_network(monkeypatch)
+    monkeypatch.setenv("OTTO_KMODCOV_NO_PULL", "1")
+    release = BUSYBOX_MATRIX[0]
+    if case == "unpinned":
+        release = dataclasses.replace(release, version="0.0.0")
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    if case != "missing":
+        (mirror / release.filename).write_bytes(b"not busybox")
+    with pytest.raises(builder.MirrorOnlyError, match=re.escape(release.filename)):
+        builder.select_busybox(release, [mirror])
+
+
+def test_without_the_switch_busybox_still_falls_back_to_its_cache(tmp_path, monkeypatch):
+    from tests._fixtures.busybox import BUSYBOX_MATRIX
+
+    monkeypatch.delenv("OTTO_KMODCOV_NO_PULL", raising=False)
+    monkeypatch.setattr(builder, "busybox_binary", lambda release: tmp_path / "cached")
+    assert builder.select_busybox(BUSYBOX_MATRIX[0], [tmp_path]) == tmp_path / "cached"
+
+
+@pytest.mark.parametrize(("switch", "pull"), [("1", ["--pull", "never"]), (None, [])])
+def test_every_docker_run_passes_pull_never_when_mirror_only(tmp_path, monkeypatch, switch, pull):
+    import subprocess
+
+    if switch:
+        monkeypatch.setenv("OTTO_KMODCOV_NO_PULL", switch)
+    else:
+        monkeypatch.delenv("OTTO_KMODCOV_NO_PULL", raising=False)
+    seen = []
+    monkeypatch.setattr(
+        builder.subprocess,
+        "run",
+        lambda args, **k: seen.append(args) or subprocess.CompletedProcess(args, 0),
+    )
+    assert builder._docker("alpine@sha256:" + "0" * 64, {}, "true", tmp_path / "log") == 0
+    (args,) = seen
+    assert args[:7] == ["docker", "run", "--rm", "--platform", "linux/amd64", "--hostname", "otto"]
+    if pull:
+        assert args[7:9] == ["--pull", "never"]
+    else:
+        assert "--pull" not in args
 
 
 def test_console_findings_catch_a_hung_task_and_a_warn():
@@ -943,3 +1276,1534 @@ def test_the_smoke_and_the_guest_tests_share_one_fault_list():
 def test_a_marker_spliced_onto_user_text_is_still_a_finding(console, marker):
     """On 2.6.16's serial line kernel text lands mid-line, glued to what userland printed."""
     assert console_findings(console) == [marker]
+
+
+# --- the 2.6 guests do not move ---
+
+_GCC47 = (
+    "make -C /work/src O=/work/o ARCH={arch} {cc} HOSTCC=gcc-4.7 "
+    "'HOSTCFLAGS_gen_init_cpio.o=-include /otto-shims/fixed_time.h -DOTTO_EPOCH=1796947200'"
+)
+_CC = {"x86_64": "CC=gcc-4.7", "i386": "'CC=gcc-4.7 -m32'"}
+_ARCH = {
+    "kg2616-64": "x86_64",
+    "kg2616-32": "i386",
+    "kg2625-64": "x86_64",
+    "kg2625-32": "i386",
+    "kg2632-64": "x86_64",
+}
+GOLDEN_MAKE = {g: _GCC47.format(arch=a, cc=_CC[a]) for g, a in _ARCH.items()}
+GOLDEN_SMOKE_MAKE = {
+    g: f"make -C /work/{g}-buildtree M=/work/mod ARCH={a} {_CC[a]} HOSTCC=gcc-4.7 modules"
+    for g, a in _ARCH.items()
+}
+GOLDEN_CMDLINE = {
+    g: (
+        "console=ttyS0 panic=1 otto.ip=10.0.2.15 otto.mask=255.255.255.0 "
+        f"otto.gw=10.0.2.2 otto.host={g}"
+    )
+    for g in _ARCH
+}
+GOLDEN_STAMPED = [".config", "include/linux/autoconf.h", "include/config/auto.conf"]
+GOLDEN_BUILD_IMAGE = {
+    "image": "otto-kmodcov-kernel:2.6.32",
+    "id": "sha256:" + "0" * 64,
+    "recipe_label": "1" * 64,
+}
+GOLDEN_RECORD_SHA = {
+    "kg2616-64": "334bc92419a5fd588e223ec64d51098b9485c508ebf17acbcde092f0b9ca9cc9",
+    "kg2616-32": "8235709356becc01af05565edcfbf00d1a1903ee9cdc04d829c2a435bfb6dad2",
+    "kg2625-64": "a4a70abf7f5c7e0d4ea3acdf69f60623f5a2b976307cd56d418a07312650044f",
+    "kg2625-32": "71f34b9844e7d9575e80dd4a211d25802a1d3e5ac2ab6fd872d845fd671a99d0",
+    "kg2632-64": "51cc3068df6222804a36a60384544dff545898a8ba90d2eaa6e8f1a8d62e25d2",
+}
+GOLDEN_TREE: list[list[str]] = [
+    [".config", "f", "c869324314ac701893ffa12d9d4ed1e21bd985065b67748ddc76cadb4647bef4", "0o644"],
+    ["Makefile", "f", "e809bcafc411687bb68e4e1fec8abb2ea2e761cfaaf8d179df3d9b9e8fdc18e8", "0o644"],
+    [
+        "Module.symvers",
+        "f",
+        "3f1041104bca10f953c62bcc9ae54576d5d5e75023a939ec0fad59d646c2141f",
+        "0o644",
+    ],
+    [
+        "arch/x86/Makefile",
+        "f",
+        "7fcb87333c9a714c975fb52d1563604c4a8dec044495e06edc5b540904743a27",
+        "0o644",
+    ],
+    [
+        "arch/x86/Makefile_32.cpu",
+        "f",
+        "89d949c3a9b2c4bc145d51d09f26cfa2ac27b1819f4ac05fe7d2c5164387a7cd",
+        "0o644",
+    ],
+    [
+        "arch/x86/include/asm/d.h",
+        "f",
+        "373bf01c6f51c699cc7a744615a5c79a3f988dfbca94e1de6e0d27ab4009ca51",
+        "0o644",
+    ],
+    [
+        "arch/x86/include/generated/asm/g.h",
+        "f",
+        "6d01ac3b93523ac01176a9907a1b0bbdfbceef700fbc29e9868e26986a7ad5b6",
+        "0o644",
+    ],
+    [
+        "drivers/Kconfig",
+        "f",
+        "64bff385b9dcdaee8fc10ae85be8af7dc3c9f76b7ce0d4ffe1cd881fa19650e8",
+        "0o644",
+    ],
+    # Dangling: the fake source tree has no include/asm-x86_64 to keep; today's builder
+    # writes this relative link anyway, and it is pinned on purpose.
+    ["include/asm", "l", "asm-x86_64", ""],
+    [
+        "include/config/auto.conf",
+        "f",
+        "c6ee64e10fa2c538f6e1701ba7ed7d349087e60aaa4b6901de6899c28fdb1e2f",
+        "0o644",
+    ],
+    [
+        "include/generated/autoconf.h",
+        "f",
+        "2ae6f93d6bd7c59169893648ab823fb5a64d8f2b73d1e8de60a652a4d8e3f3e3",
+        "0o644",
+    ],
+    [
+        "include/linux/a.h",
+        "f",
+        "c678d54bcbf41a4a76df5f371c2a5c72b83f76c7f735adfe1df2828dc8c9b95c",
+        "0o644",
+    ],
+    [
+        "include/linux/autoconf.h",
+        "f",
+        "73aacf7aec942f927a64c0cbbbd68ca8ff71a8730588654934606ac6bd004b50",
+        "0o644",
+    ],
+    [
+        "scripts/kallsyms",
+        "f",
+        "c5a04f2a7b57011989b969a5a523a3a54d0270720149e0a30e0efa962fd375a4",
+        "0o755",
+    ],
+    [
+        "scripts/mod/modpost",
+        "f",
+        "737d65b96670fa056d7aed582027e62163b0b74dd71b05105f7ccfa76eeddc89",
+        "0o755",
+    ],
+    [
+        "scripts/mod/modpost.c",
+        "f",
+        "ac2b2d0ac765ae1f32c2a9d243df72b4c05f69291f6a0f7bff61277e2e78b1fb",
+        "0o644",
+    ],
+    [
+        "scripts/module.lds",
+        "f",
+        "ab6ec5e122afde5cf56eb9f96bff155472adc166b22907a624deebd10f7af3c8",
+        "0o644",
+    ],
+    [
+        "tools/objtool/objtool",
+        "f",
+        "3fc2f72a5d03b7ad44bf6d308f6cb33e6d8044ad61201f210c2c6849fc94ac1e",
+        "0o755",
+    ],
+]
+
+
+def _record_text(gid: str, recipe: dict) -> str:
+    kernel = recipe["kernels"][gid]
+    build_image = GOLDEN_BUILD_IMAGE
+    return (
+        json.dumps(
+            {
+                "id": gid,
+                "kernel": kernel,
+                "build_env": recipe["build_env"],
+                "build_image": build_image,
+                "kernel_image_pins": recipe["images"]["kernel_pins"],
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n"
+    )
+
+
+def _fake_tree(root: Path) -> None:
+    src, o = root / "src", root / "o"
+    files = {
+        src: [
+            ("Makefile", 0o644),
+            ("scripts/mod/modpost.c", 0o644),
+            ("scripts/kallsyms", 0o755),
+            ("include/linux/a.h", 0o644),
+            ("include/asm-x86_64/b.h", 0o644),
+            ("include/asm-arm/c.h", 0o644),
+            ("arch/x86/include/asm/d.h", 0o644),
+            ("arch/x86/Makefile", 0o644),
+            ("arch/x86/Makefile_32.cpu", 0o644),
+            ("arch/x86/kernel/e.c", 0o644),
+            ("drivers/f.c", 0o644),
+            ("drivers/Kconfig", 0o644),
+        ],
+        o: [
+            (".config", 0o644),
+            (".config.old", 0o644),
+            ("Makefile", 0o644),
+            ("vmlinux", 0o644),
+            ("Module.symvers", 0o644),
+            ("include/linux/autoconf.h", 0o644),
+            ("include/config/auto.conf", 0o644),
+            ("include2/asm", 0o644),
+            ("scripts/mod/modpost", 0o755),
+            ("scripts/mod/modpost.o", 0o644),
+            ("scripts/basic/.fixdep.cmd", 0o644),
+            ("scripts/module.lds", 0o644),
+            ("arch/x86/kernel/vmlinux.lds", 0o644),
+            ("arch/x86/include/generated/asm/g.h", 0o644),
+            ("include/generated/autoconf.h", 0o644),
+            ("tools/objtool/objtool", 0o755),
+            ("tools/objtool/check.o", 0o644),
+            ("arch/x86/boot/bzImage", 0o644),
+            ("kernel/h.o", 0o644),
+        ],
+    }
+    for base, entries in files.items():
+        for rel, mode in entries:
+            path = base / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(f"{base.name}:{rel}\n".encode())
+            path.chmod(mode)
+    (o / "include" / "asm").symlink_to("/work/src/include/asm-x86_64")
+
+
+def _tree_listing(root: Path) -> list[list[str]]:
+    rows = []
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            rows.append([rel, "l", str(path.readlink()), ""])
+        elif path.is_file():
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            rows.append([rel, "f", digest, oct(path.stat().st_mode & 0o7777)])
+    return sorted(rows)
+
+
+@pytest.mark.parametrize("gid", _FIVE)
+def test_the_make_line_of_a_2_6_guest_does_not_move(gid):
+    recipe = load_recipe()
+    assert _make(recipe["kernels"][gid], recipe) == GOLDEN_MAKE[gid]
+
+
+@pytest.mark.parametrize("gid", _FIVE)
+def test_the_source_record_of_a_2_6_guest_does_not_move(gid):
+    record = _record_text(gid, load_recipe())
+    assert hashlib.sha256(record.encode()).hexdigest() == GOLDEN_RECORD_SHA[gid]
+
+
+@pytest.mark.parametrize("gid", _FIVE)
+def test_the_2_6_entries_carry_only_the_first_landings_keys(gid):
+    keys = {"version", "source", "arch", "cc", "patches", "frags", "checks", "check_notes"}
+    assert set(load_recipe()["kernels"][gid]) == keys
+
+
+def test_the_smoke_machine_is_still_256_mb_two_sockets():
+    assert MACHINE_OPTIONS == (
+        "-m",
+        "256",
+        "-smp",
+        "2,sockets=2,cores=1,threads=1",
+        "-nographic",
+        "-no-reboot",
+    )
+
+
+def test_the_trimmed_tree_of_a_2_6_shape_does_not_move(tmp_path):
+    _fake_tree(tmp_path)
+    _trimmed_tree(tmp_path / "src", tmp_path / "o", "x86", tmp_path / "out")
+    assert _tree_listing(tmp_path / "out") == GOLDEN_TREE
+
+
+def _fake_old_tree(root: Path, arch_dir: str) -> None:
+    """A pre-``arch/x86`` (2.6.16) source and O= tree, with source-side symlinks."""
+    src, o = root / "src", root / "o"
+    files = {
+        src: [
+            ("Makefile", 0o644),
+            ("scripts/Makefile.build", 0o644),
+            ("scripts/kconfig/conf.c", 0o644),
+            ("include/linux/a.h", 0o644),
+            ("include/asm-x86_64/b.h", 0o644),
+            ("include/asm-i386/c.h", 0o644),
+            ("include/asm-arm/d.h", 0o644),
+            ("include/asm-generic/e.h", 0o644),
+            ("arch/x86_64/Makefile", 0o644),
+            ("arch/x86_64/Kconfig", 0o644),
+            ("arch/x86_64/kernel/f.c", 0o644),
+            ("arch/i386/Makefile", 0o644),
+            ("arch/i386/Kconfig.cpu", 0o644),
+            ("arch/i386/kernel/g.c", 0o644),
+            ("drivers/Kconfig", 0o644),
+            ("drivers/h.c", 0o644),
+        ],
+        o: [
+            (".config", 0o644),
+            ("Makefile", 0o644),
+            ("Module.symvers", 0o644),
+            ("include/linux/autoconf.h", 0o644),
+            ("include/config/auto.conf", 0o644),
+            (f"arch/{arch_dir}/kernel/asm-offsets.s", 0o644),
+            (f"arch/{arch_dir}/kernel/vmlinux.lds", 0o644),
+            (f"arch/{arch_dir}/Makefile", 0o644),
+            ("scripts/mod/modpost", 0o755),
+            ("scripts/kconfig/conf.o", 0o644),
+        ],
+    }
+    for base, entries in files.items():
+        for rel, mode in entries:
+            path = base / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(f"{base.name}:{rel}\n".encode())
+            path.chmod(mode)
+    (src / "include" / "asm-x86_64" / "link.h").symlink_to("b.h")
+    (src / "include" / "asm-arm" / "link.h").symlink_to("d.h")
+    (src / "include" / "asm").symlink_to("asm-arm")
+    asm = "asm-x86_64" if arch_dir == "x86_64" else "asm-i386"
+    (o / "include" / "asm").symlink_to(f"/work/src/include/{asm}")
+
+
+def _file_row(side: str, rel: str, mode: str = "0o644") -> "list[str]":
+    """The listing row of *rel* copied from *side* (``src`` or ``o``) of a fake tree."""
+    return [rel, "f", hashlib.sha256(f"{side}:{rel}\n".encode()).hexdigest(), mode]
+
+
+_GOLDEN_OLD_COMMON = [
+    _file_row("o", ".config"),
+    _file_row("src", "Makefile"),
+    _file_row("o", "Module.symvers"),
+    _file_row("src", "arch/i386/Kconfig.cpu"),
+    _file_row("src", "arch/x86_64/Kconfig"),
+    _file_row("src", "drivers/Kconfig"),
+    _file_row("src", "include/asm-generic/e.h"),
+    _file_row("src", "include/asm-i386/c.h"),
+    _file_row("o", "include/config/auto.conf"),
+    _file_row("src", "include/linux/a.h"),
+    _file_row("o", "include/linux/autoconf.h"),
+    _file_row("src", "scripts/Makefile.build"),
+    _file_row("src", "scripts/kconfig/conf.c"),
+    _file_row("o", "scripts/mod/modpost", "0o755"),
+]
+GOLDEN_OLD_TREE = {
+    "x86_64": sorted(
+        [
+            *_GOLDEN_OLD_COMMON,
+            _file_row("src", "arch/i386/Makefile"),
+            _file_row("o", "arch/x86_64/Makefile"),
+            ["include/asm", "l", "asm-x86_64", ""],
+            _file_row("src", "include/asm-x86_64/b.h"),
+            ["include/asm-x86_64/link.h", "l", "b.h", ""],
+        ]
+    ),
+    "i386": sorted(
+        [
+            *_GOLDEN_OLD_COMMON,
+            _file_row("o", "arch/i386/Makefile"),
+            _file_row("src", "arch/x86_64/Makefile"),
+            ["include/asm", "l", "asm-i386", ""],
+        ]
+    ),
+}
+
+
+@pytest.mark.parametrize("arch_dir", ["x86_64", "i386"])
+def test_the_trimmed_tree_of_a_pre_arch_x86_shape_does_not_move(tmp_path, arch_dir):
+    _fake_old_tree(tmp_path, arch_dir)
+    _trimmed_tree(tmp_path / "src", tmp_path / "o", arch_dir, tmp_path / "out")
+    assert _tree_listing(tmp_path / "out") == GOLDEN_OLD_TREE[arch_dir]
+
+
+_SYNTH = {
+    "kernels": {
+        "kgA-64": {
+            "version": "9.9.9",
+            "source": {"url": "https://x/a.tar.xz", "sha256": "0" * 64},
+            "arch": "x86_64",
+            "cc": "gcc",
+            "hostcc": "gcc",
+            "patches": [],
+            "frags": ["base.frag"],
+            "checks": ["DEBUG_KERNEL"],
+            "check_notes": {"X": "a"},
+            "build_column": "5.4-amd64",
+            "make_vars": {"KCFLAGS": "-O2", "A": "b"},
+            "stamp_headers": ["include/generated/autoconf.h"],
+            "variants": {
+                "gcov": {
+                    "frags": ["gcov.frag"],
+                    "checks": ["GCOV_KERNEL"],
+                    "check_notes": {"Y": "b"},
+                }
+            },
+        },
+        "kgB-32": {
+            "version": "1.2.3",
+            "source": {"url": "https://x/b", "sha256": "0" * 64},
+            "arch": "i386",
+            "cc": "gcc",
+            "patches": [],
+            "frags": [],
+            "checks": [],
+            "check_notes": {},
+            "variants": {"gcov": {"frags": ["gcov.frag"], "checks": []}},
+        },
+    },
+    "images": {
+        "kernel": "otto-kmodcov-kernel:2.6.32",
+        "kernel_column": "2.6.32",
+        "kernel_pins": "P",
+    },
+    "build_env": {"SOURCE_DATE_EPOCH": "1"},
+}
+
+
+def test_variants_expand_after_their_base_in_recipe_order():
+    assert guest_ids(_SYNTH) == ["kgA-64", "kgA-64-gcov", "kgB-32", "kgB-32-gcov"]
+
+
+def test_a_variant_adds_its_fragments_and_checks_and_never_touches_the_base():
+    before = json.dumps(_SYNTH, sort_keys=True)
+    v = kernel_entry(_SYNTH, "kgA-64-gcov")
+    assert v["frags"] == ["base.frag", "gcov.frag"]
+    assert v["checks"] == ["DEBUG_KERNEL", "GCOV_KERNEL"]
+    assert v["check_notes"] == {"X": "a", "Y": "b"}
+    assert v["variant"] == "gcov"
+    assert "variants" not in v
+    assert json.dumps(_SYNTH, sort_keys=True) == before
+    assert kernel_entry(_SYNTH, "kgA-64") is _SYNTH["kernels"]["kgA-64"]
+
+
+def test_the_word_size_of_a_32_bit_variant_is_32():
+    assert word_of_entry(kernel_entry(_SYNTH, "kgB-32-gcov")) == "32"
+
+
+def test_an_unknown_id_names_the_known_ones():
+    with pytest.raises(KeyError, match="kgA-64-gcov"):
+        kernel_entry(_SYNTH, "kgZ-64")
+
+
+def test_a_new_entry_names_its_column_compiler_make_variables_and_stamped_headers():
+    k = _SYNTH["kernels"]["kgA-64"]
+    assert build_image_name(k, _SYNTH) == "otto-kmodcov-kernel:5.4-amd64"
+    assert _make(k, _SYNTH).endswith(
+        "HOSTCC=gcc 'HOSTCFLAGS_gen_init_cpio.o=-include /otto-shims/fixed_time.h"
+        " -DOTTO_EPOCH=1' A=b KCFLAGS=-O2"
+    )
+    assert stamp_paths(k) == [".config", "include/generated/autoconf.h"]
+
+
+@pytest.mark.parametrize("gid", _FIVE)
+def test_a_2_6_entry_keeps_every_default(gid):
+    r = load_recipe()
+    k = kernel_entry(r, gid)
+    assert (build_column(k, r), build_image_name(k, r), host_cc(k), make_vars(k)) == (
+        "2.6.32",
+        GOLDEN_BUILD_IMAGE["image"],
+        "gcc-4.7",
+        [],
+    )
+    assert stamp_paths(k) == GOLDEN_STAMPED
+    text = source_record(gid, k, r, GOLDEN_BUILD_IMAGE)
+    assert text == _record_text(gid, r)
+    assert hashlib.sha256(text.encode()).hexdigest() == GOLDEN_RECORD_SHA[gid]
+
+
+def test_an_unready_column_stops_the_whole_build_before_any_work(tmp_path, monkeypatch):
+    calls = []
+    for name in ("build_userland", "build_kernel", "fetch", "_docker", "image_record"):
+        monkeypatch.setattr(builder, name, lambda *a, _n=name, **k: calls.append(_n))
+    monkeypatch.setattr(
+        builder,
+        "column_unready",
+        lambda c, script=None: None if c == "2.6.32" else f"{c}: not mirrored",
+    )
+    merged = {
+        **load_recipe(),
+        "kernels": {**load_recipe()["kernels"], "kgA-64": _SYNTH["kernels"]["kgA-64"]},
+    }
+    monkeypatch.setattr(builder, "load_recipe", lambda: merged)
+    monkeypatch.setattr(builder, "GUEST_IDS", [*_FIVE, "kgA-64"])
+    assert builder.main(["build", "kg2616-64", "kgA-64", "--out", str(tmp_path / "out")]) == 1
+    assert calls == []
+
+
+def test_column_unready_never_runs_the_scripts_main(tmp_path):
+    stand_in = tmp_path / "p.sh"
+    stand_in.write_text(
+        '#!/usr/bin/env bash\ncolumn_ready() { echo "$1: no" >&2; return 1; }\n'
+        f"main() {{ touch {tmp_path / 'ran'}; }}\n"
+        'if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi\n'
+    )
+    assert column_unready("x", stand_in) == "x: no"
+    assert not (tmp_path / "ran").exists()
+
+
+def test_a_script_without_column_ready_treats_every_column_as_ready(tmp_path):
+    stand_in = tmp_path / "p.sh"
+    stand_in.write_text("#!/usr/bin/env bash\n")
+    assert column_unready("2.6.32", stand_in) is None
+
+
+def test_tree_rules_keep_what_the_default_drops_and_drop_nothing(tmp_path):
+    _fake_tree(tmp_path)
+    rules = TreeRules(keep_src=("arch/x86/kernel/e.c",), keep_o=("arch/x86/kernel/vmlinux.lds",))
+    _trimmed_tree(tmp_path / "src", tmp_path / "o", "x86", tmp_path / "out", rules)
+    got = _tree_listing(tmp_path / "out")
+    extra = {"arch/x86/kernel/e.c", "arch/x86/kernel/vmlinux.lds"}
+    assert [r for r in got if r[0] not in extra] == GOLDEN_TREE
+    assert {r[0] for r in got} - {r[0] for r in GOLDEN_TREE} == extra
+
+
+def test_no_rule_set_is_the_default_and_an_unknown_one_is_refused():
+    r = load_recipe()
+    assert tree_rules(r["kernels"]["kg2616-64"], r) == TreeRules()
+    with pytest.raises(BuildError, match="kbuild-9"):
+        tree_rules({"tree_rules": "kbuild-9"}, {"tree_rules": {"kbuild-3": {}}})
+
+
+def test_a_named_rule_set_is_read_from_the_recipe():
+    recipe = {"tree_rules": {"kbuild-3": {"keep_src": ["a/*"]}}}
+    assert tree_rules({"tree_rules": "kbuild-3"}, recipe) == TreeRules(keep_src=("a/*",))
+
+
+@pytest.mark.parametrize("gid", _FIVE)
+def test_the_2_6_smoke_inputs_do_not_move(gid):
+    k = load_recipe()["kernels"][gid]
+    assert smoke_module_command(gid, k) == GOLDEN_SMOKE_MAKE[gid]
+    assert kernel_cmdline(gid, k) == GOLDEN_CMDLINE[gid]
+    assert machine_options(k) == list(MACHINE_OPTIONS)
+
+
+def test_a_modern_entry_gets_its_memory_cmdline_and_make_variables():
+    k = {
+        "arch": "i386",
+        "cc": "gcc",
+        "hostcc": "gcc",
+        "make_vars": {"A": "b"},
+        "smoke": {"memory_mb": 512},
+        "cmdline": ["debug_pagealloc=on"],
+    }
+    assert machine_options(k)[:2] == ["-m", "512"]
+    assert kernel_cmdline("kgB-32-gcov", k).endswith("otto.host=kgB-32-gcov debug_pagealloc=on")
+    assert smoke_module_command("kgB-32-gcov", k).endswith("HOSTCC=gcc A=b modules")
+
+
+@pytest.mark.parametrize(
+    ("kernel", "transcript", "release"),
+    [
+        ({}, "uname -r\n2.6.32.71\nINSMOD_RC=0\n", "2.6.32.71"),
+        (
+            {"smoke": {"release_regex": r"^(\d+\.\d+\.\d+)\s*$"}},
+            "uname -r\n5.15.227\nINSMOD_RC=0\n",
+            "5.15.227",
+        ),
+        ({}, "uname -r\n5.4.302\n", None),
+    ],
+)
+def test_the_release_pattern_reads_the_entrys_uname(kernel, transcript, release):
+    found = release_pattern(kernel).findall(transcript)
+    assert (found[0] if found else None) == release
+
+
+def test_logins_boots_the_expanded_32_bit_variant(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_boot(gid, kernel, initrd, *a, **k):
+        seen.append((gid, kernel["arch"], kernel.get("variant"), initrd))
+        raise RuntimeError("stop")
+
+    kg_b = {**_SYNTH["kernels"]["kgB-32"], "smoke": {"release_regex": r"^(1\.2\.3)$"}}
+    recipe = {**_SYNTH, "kernels": {**_SYNTH["kernels"], "kgB-32": kg_b}}
+    monkeypatch.setattr(builder, "_boot", fake_boot)
+    monkeypatch.setattr(builder, "load_recipe", lambda: recipe)
+    (tmp_path / "initramfs-32.cpio.gz").write_bytes(b"")
+    with pytest.raises(RuntimeError, match="stop"):
+        builder.logins("kgB-32-gcov", tmp_path, None, tmp_path / "bz", 1, 0)
+    assert seen == [("kgB-32-gcov", "i386", "gcov", tmp_path / "initramfs-32.cpio.gz")]
+
+
+@pytest.mark.parametrize(
+    ("line", "marker"),
+    [
+        (
+            "[   30.1] WARNING: CPU: 1 PID: 1 at kernel/locking/lockdep.c:4001 foo+0x1/0x2",
+            "WARNING:",
+        ),
+        ("[   31.0] BUG: KASAN: slab-out-of-bounds in bar+0x1/0x2", "BUG:"),
+        ("[   32.0] rcu: INFO: rcu_preempt detected stalls on CPUs/tasks:", "detected stalls"),
+        ("[   32.0] INFO: rcu_sched self-detected stall on CPU", "detected stall"),
+        ("[   33.0] watchdog: BUG: soft lockup - CPU#0 stuck for 22s!", "BUG:"),
+        (
+            "[   34.0] kmemleak: 2 new suspected memory leaks (see /sys/kernel/debug/kmemleak)",
+            "suspected memory leak",
+        ),
+        ("[   34.5] kmemleak: Kernel memory leak detector disabled", "leak detector disabled"),
+        (
+            "[   35.0] INFO: task kworker/0:1:12 blocked for more than 120 seconds.",
+            "INFO: task kworker/0:1:12 blocked for more than",
+        ),
+    ],
+)
+def test_the_shared_fault_list_sees_what_the_modern_kernels_print(line, marker):
+    assert [m.group(0) for m in markers_pattern().finditer(line)] == [marker]
+    assert console_findings(line) == [marker]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "[    0.0] kasan: KernelAddressSanitizer initialized",
+        "[    0.1] ODEBUG: selftest passed",
+        "[    1.0] kmemleak: Kernel memory leak detector initialized (mem pool available: 15000)",
+        "[    1.2] rcu: Preemptible hierarchical RCU implementation.",
+    ],
+)
+def test_console_findings_ignore_modern_boot_banners(line):
+    assert console_findings(line) == []
+
+
+def test_a_ready_column_is_not_refused(tmp_path):
+    stand_in = tmp_path / "p.sh"
+    stand_in.write_text("#!/usr/bin/env bash\ncolumn_ready() { return 0; }\n")
+    assert column_unready("x", stand_in) is None
+
+
+def test_a_silent_refusal_still_names_the_column(tmp_path):
+    stand_in = tmp_path / "p.sh"
+    stand_in.write_text("#!/usr/bin/env bash\ncolumn_ready() { return 2; }\n")
+    refusal = column_unready("x", stand_in)
+    assert refusal is not None
+    assert "x" in refusal
+    assert "exit 2" in refusal
+
+
+def test_a_command_failing_part_way_through_the_script_is_a_refusal(tmp_path):
+    """errexit holds inside the sourced script, so a later ready column_ready does not hide it."""
+    stand_in = tmp_path / "p.sh"
+    stand_in.write_text(
+        "#!/usr/bin/env bash\nset -euo pipefail\nfalse\ncolumn_ready() { return 0; }\n"
+    )
+    refusal = column_unready("x", stand_in)
+    assert refusal is not None
+    assert "could not source" in refusal
+
+
+def test_a_missing_provisioning_script_is_a_refusal(tmp_path):
+    refusal = column_unready("x", tmp_path / "absent.sh")
+    assert refusal is not None
+    assert "could not source" in refusal
+    assert "absent.sh" in refusal
+
+
+@pytest.mark.parametrize("tail", ["echo boom >&2; exit 3", "false", "exit 0"])
+def test_a_script_failing_at_top_level_is_a_refusal(tmp_path, tail):
+    stand_in = tmp_path / "p.sh"
+    stand_in.write_text(f"#!/usr/bin/env bash\ncolumn_ready() {{ return 0; }}\n{tail}\n")
+    refusal = column_unready("x", stand_in)
+    assert refusal is not None
+    assert "could not source" in refusal
+
+
+@pytest.mark.parametrize(
+    ("rules", "key"),
+    [
+        ({"keep_src": "arch/x86/*"}, "keep_src"),
+        ({"keep_o": [1]}, "keep_o"),
+        ("arch/x86/*", "kbuild-3"),
+        ({"keep_sources": []}, "keep_sources"),
+    ],
+)
+def test_malformed_rule_data_is_refused_naming_the_key(rules, key):
+    with pytest.raises(BuildError, match=key):
+        tree_rules({"tree_rules": "kbuild-3"}, {"tree_rules": {"kbuild-3": rules}})
+
+
+def test_an_o_tree_file_a_rule_keeps_replaces_the_source_copy(tmp_path):
+    """The O= tree wins a path both sides write, as it does without rules."""
+    _fake_tree(tmp_path)
+    rules = TreeRules(keep_src=("arch/x86/kernel/*",), keep_o=("Makefile", "kernel/*.o"))
+    _trimmed_tree(tmp_path / "src", tmp_path / "o", "x86", tmp_path / "out", rules)
+    assert (tmp_path / "out" / "Makefile").read_text() == "o:Makefile\n"
+    assert (tmp_path / "out" / "kernel" / "h.o").read_text() == "o:kernel/h.o\n"
+    assert (tmp_path / "out" / "arch/x86/kernel/e.c").read_text() == "src:arch/x86/kernel/e.c\n"
+
+
+_MODERN = {
+    **_SYNTH,
+    "kernels": {
+        "kgC-32": {
+            "version": "5.15.227",
+            "source": {"url": "https://x/c.tar.xz", "sha256": "0" * 64},
+            "arch": "i386",
+            "cc": "gcc",
+            "hostcc": "gcc-11",
+            "patches": [],
+            "frags": [],
+            "checks": [],
+            "check_notes": {},
+            "build_column": "5.15-amd64",
+            "smoke": {"memory_mb": 512, "release_regex": r"^(\d+\.\d+\.\d+)\s*$"},
+            "variants": {"gcov": {"frags": [], "checks": []}},
+        },
+        "kgD-64": {
+            "version": "5.4.302",
+            "source": {"url": "https://x/d.tar.xz", "sha256": "0" * 64},
+            "arch": "x86_64",
+            "cc": "gcc",
+            "patches": [],
+            "frags": [],
+            "checks": [],
+            "check_notes": {},
+            "build_column": "5.4-amd64",
+        },
+    },
+}
+
+
+def test_smoke_of_a_32_bit_variant_uses_its_image_compiler_and_32_bit_initramfs(
+    tmp_path, monkeypatch
+):
+    import tarfile
+
+    out, work_root = tmp_path / "out", tmp_path / "work"
+    out.mkdir()
+    tree = tmp_path / "t" / "kgC-32-gcov-buildtree"
+    tree.mkdir(parents=True)
+    with tarfile.open(out / "kgC-32-gcov-buildtree.tar.xz", "w:xz") as tar:
+        tar.add(tree, arcname="kgC-32-gcov-buildtree")
+    (out / "initramfs-32.cpio.gz").write_bytes(b"INITRAMFS32")
+    (out / "initramfs-64.cpio.gz").write_bytes(b"INITRAMFS64")
+    docker, booted = [], []
+
+    def fake_docker(image, mounts, cmd, log, env=None):
+        docker.append((image, cmd))
+        (next(iter(mounts)) / "mod" / "otto_smoke.ko").write_bytes(b"ko")
+        return 0
+
+    def fake_boot(gid, kernel, initrd, *a, **k):
+        booted.append(initrd.read_bytes()[:11])
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(builder, "_docker", fake_docker)
+    monkeypatch.setattr(builder, "_boot", fake_boot)
+    with pytest.raises(RuntimeError, match="stop"):
+        builder.smoke("kgC-32-gcov", _MODERN, out, work_root, None, tmp_path / "bz")
+    assert docker == [
+        (
+            "otto-kmodcov-kernel:5.15-amd64",
+            (
+                "make -C /work/kgC-32-gcov-buildtree M=/work/mod ARCH=i386 CC=gcc HOSTCC=gcc-11"
+                " modules"
+            ),
+        )
+    ]
+    assert booted == [b"INITRAMFS32"]
+
+
+def _smoke_with_release(tmp_path, monkeypatch, gid, release):
+    """Run smoke() end to end on fakes where telnet and ssh both report *release*."""
+    import subprocess
+    import tarfile
+
+    from scripts.build_kmodcov_guest_images import _Guest
+
+    out = tmp_path / "out"
+    out.mkdir()
+    tree = tmp_path / "t" / f"{gid}-buildtree"
+    tree.mkdir(parents=True)
+    with tarfile.open(out / f"{gid}-buildtree.tar.xz", "w:xz") as tar:
+        tar.add(tree, arcname=f"{gid}-buildtree")
+    for word in ("32", "64"):
+        (out / f"initramfs-{word}.cpio.gz").write_bytes(b"")
+    serial = tmp_path / "serial.log"
+    serial.write_text("OTTO_GUEST_UP\n")
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+
+    def fake_docker(image, mounts, cmd, log, env=None):
+        (next(iter(mounts)) / "mod" / "otto_smoke.ko").write_bytes(b"ko")
+        return 0
+
+    class FakeTelnet:
+        def __init__(self, port):
+            pass
+
+        async def open(self, timeout):
+            return None
+
+        async def run(self, command, marker, timeout):
+            return f"uname -r\n{release}\nINSMOD_RC=0\nRMMOD_RC=0\n"
+
+        def send(self, text):
+            return None
+
+        def transcript(self):
+            return ""
+
+        async def close(self):
+            return None
+
+    async def fake_uname(port):
+        return release
+
+    results = []
+    monkeypatch.setattr(builder, "_docker", fake_docker)
+    monkeypatch.setattr(builder, "_boot", lambda *a, **k: _Guest(proc, 1, 2, serial))
+    monkeypatch.setattr(
+        builder,
+        "_wait_for_login_prompt",
+        lambda guest, result, started: result.update(telnet_ready_s=1.0) or True,
+    )
+    monkeypatch.setattr(builder, "OttoTelnet", FakeTelnet)
+    monkeypatch.setattr(builder, "syslog_verdict", lambda transcript: "ok")
+    monkeypatch.setattr(builder, "_ssh_uname", fake_uname)
+    monkeypatch.setattr(builder, "_stop", lambda g: None)
+    real_finish = builder._finish
+    monkeypatch.setattr(
+        builder,
+        "_finish",
+        lambda r, s, log, v: results.append(r) or real_finish(r, s, log, v),
+    )
+    builder.smoke(gid, load_recipe(), out, tmp_path / "work", None, tmp_path / "bz")
+    return results[0]
+
+
+def test_a_smoke_whose_two_channels_agree_on_another_milestone_fails(tmp_path, monkeypatch):
+    result = _smoke_with_release(tmp_path, monkeypatch, "kg515-32-gcov", "6.17.13")
+    assert result["release"] == result["ssh"] == "6.17.13"
+    assert result["ok"] is False
+    assert result["reason"] == "uname -r gave '6.17.13', but this guest is 5.15.227"
+
+
+def test_a_smoke_whose_two_channels_report_the_entrys_version_passes(tmp_path, monkeypatch):
+    result = _smoke_with_release(tmp_path, monkeypatch, "kg515-32-gcov", "5.15.227")
+    assert (result["ok"], result["reason"]) == (True, "pass")
+
+
+@pytest.mark.parametrize("gid", _FIVE)
+def test_a_2_6_guests_own_release_is_its_entry_version(gid):
+    """The 2.6 default pattern already reads the four-part release the entry pins."""
+    k = load_recipe()["kernels"][gid]
+    assert uname_release(k, f"uname -r\n{k['version']}\n") == k["version"]
+    assert release_refusal(k, k["version"]) is None
+    assert release_refusal(k, "2.6.99.1") is not None
+
+
+def _run_logins_with_ssh_reply(tmp_path, monkeypatch, recipe, gid, reply):
+    import subprocess
+
+    from scripts.build_kmodcov_guest_images import _Guest
+
+    async def fake_uname(port):
+        return reply
+
+    results = []
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+    monkeypatch.setattr(builder, "load_recipe", lambda: recipe)
+    monkeypatch.setattr(
+        builder, "_boot", lambda *a, **k: _Guest(proc, 1, 2, tmp_path / "serial.log")
+    )
+    monkeypatch.setattr(builder, "_wait_for_login_prompt", lambda *a: True)
+    monkeypatch.setattr(builder, "_ssh_uname", fake_uname)
+    monkeypatch.setattr(builder, "_stop", lambda g: None)
+    monkeypatch.setattr(
+        builder, "_finish", lambda r, s, log, v: results.append(r["ssh_ok"]) or True
+    )
+    builder.logins(gid, tmp_path, None, tmp_path / "bz", 0, 1)
+    return results[0] == 1
+
+
+@pytest.mark.parametrize(
+    ("reply", "ok"),
+    [
+        ("5.15.227", True),
+        ("Welcome to the guest\n5.15.227", True),
+        ("2.6.32.71", False),
+        ("5.15.227-rc1", False),
+        ("6.17.13", False),
+    ],
+)
+def test_logins_ssh_release_check_searches_with_the_entrys_pattern(
+    tmp_path, monkeypatch, reply, ok
+):
+    assert _run_logins_with_ssh_reply(tmp_path, monkeypatch, _MODERN, "kgC-32", reply) is ok
+
+
+def test_a_non_2_6_entry_without_a_release_regex_is_refused_before_any_work(
+    tmp_path, monkeypatch, capsys
+):
+    calls = []
+    for name in ("build_userland", "build_kernel", "fetch", "_docker", "image_record", "_boot"):
+        monkeypatch.setattr(builder, name, lambda *a, _n=name, **k: calls.append(_n))
+    monkeypatch.setattr(builder, "column_unready", lambda c, script=None: None)
+    monkeypatch.setattr(builder, "load_recipe", lambda: _MODERN)
+    monkeypatch.setattr(builder, "GUEST_IDS", guest_ids(_MODERN))
+    out = str(tmp_path / "out")
+    assert builder.main(["build", "kgD-64", "--out", out]) == 1
+    assert builder.main(["smoke", "kgD-64", "--out", out]) == 1
+    assert builder.main(["logins", "kgD-64", "--out", out]) == 1
+    assert calls == []
+    assert capsys.readouterr().err.count("smoke.release_regex") == 3
+
+
+@pytest.mark.parametrize("gid", _FIVE)
+def test_a_2_6_entry_needs_no_release_regex(gid):
+    r = load_recipe()
+    assert builder.entry_unready(gid, kernel_entry(r, gid), r) is None
+
+
+# Dependency lines read at v3.13.11, v4.4.302, v5.4.302, v5.15.227, v6.17.13 (lib/Kconfig.debug,
+# mm/Kconfig.debug, lib/Kconfig.kasan, kernel/rcu/Kconfig.debug, arch/x86/Kconfig).
+_CORE = [
+    "DEBUG_KERNEL",
+    "DEBUG_FS",
+    "SLUB_DEBUG",
+    "SLUB_DEBUG_ON",
+    "DEBUG_OBJECTS",
+    "DEBUG_OBJECTS_FREE",
+    "DEBUG_OBJECTS_TIMERS",
+    "DEBUG_OBJECTS_WORK",
+    "DEBUG_OBJECTS_RCU_HEAD",
+    "DEBUG_OBJECTS_PERCPU_COUNTER",
+    "DEBUG_KMEMLEAK",
+    "DEBUG_VM",
+    "DEBUG_VM_RB",
+    "DEBUG_VIRTUAL",
+    "DEBUG_MEMORY_INIT",
+    "DEBUG_PER_CPU_MAPS",
+    "DEBUG_SHIRQ",
+    "DETECT_HUNG_TASK",
+    "DEBUG_PREEMPT",
+    "DEBUG_RT_MUTEXES",
+    "DEBUG_SPINLOCK",
+    "DEBUG_MUTEXES",
+    "PROVE_LOCKING",
+    "DEBUG_ATOMIC_SLEEP",
+    "DEBUG_LIST",
+    "DEBUG_SG",
+    "DEBUG_NOTIFIERS",
+    "DEBUG_PAGEALLOC",
+]
+DEBUG = {
+    "3.13": [
+        *_CORE,
+        "DEBUG_STACKOVERFLOW",
+        "DEBUG_CREDENTIALS",
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_PI_LIST",
+        "DEBUG_WRITECOUNT",
+    ],
+    "4.4": [
+        *_CORE,
+        "DEBUG_STACKOVERFLOW",
+        "DEBUG_CREDENTIALS",
+        "LOCKUP_DETECTOR",
+        "DEBUG_PI_LIST",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_VMACACHE",
+        "RCU_EQS_DEBUG",
+    ],
+    "5.4": [
+        *_CORE,
+        "DEBUG_CREDENTIALS",
+        "SOFTLOCKUP_DETECTOR",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_VMACACHE",
+        "DEBUG_VM_PGFLAGS",
+        "DEBUG_PLIST",
+        "WQ_WATCHDOG",
+        "PAGE_POISONING",
+        "RCU_EQS_DEBUG",
+    ],
+    "5.15": [
+        *_CORE,
+        "DEBUG_STACKOVERFLOW",
+        "DEBUG_CREDENTIALS",
+        "SOFTLOCKUP_DETECTOR",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_VMACACHE",
+        "DEBUG_VM_PGFLAGS",
+        "DEBUG_VM_PGTABLE",
+        "DEBUG_PLIST",
+        "WQ_WATCHDOG",
+        "PAGE_POISONING",
+        "DEBUG_WX",
+        "DEBUG_IRQFLAGS",
+        "CSD_LOCK_WAIT_DEBUG",
+        "RCU_EQS_DEBUG",
+    ],
+    "6.17": [
+        *_CORE,
+        "SOFTLOCKUP_DETECTOR",
+        "SOFTLOCKUP_DETECTOR_INTR_STORM",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_PGFLAGS",
+        "DEBUG_VM_PGTABLE",
+        "DEBUG_VM_MAPLE_TREE",
+        "DEBUG_PLIST",
+        "WQ_WATCHDOG",
+        "PAGE_POISONING",
+        "DEBUG_WX",
+        "DEBUG_IRQFLAGS",
+        "CSD_LOCK_WAIT_DEBUG",
+        "DETECT_HUNG_TASK_BLOCKER",
+        "PAGE_TABLE_CHECK",
+        "SLUB_RCU_DEBUG",
+        "RCU_EQS_DEBUG",
+    ],
+}
+PREREQ = {  # fragment lines that are not checks
+    "3.13": ["DEBUG_KMEMLEAK_EARLY_LOG_SIZE=4000"],
+    # 4.4 keeps the leak detector's default early log (16000, lib/Kconfig.debug:520-524 at
+    # v4.4.302); 3.13's default is 400, which boot overflows.
+    "4.4": ["SPARSEMEM_MANUAL=y", "SPARSEMEM_VMEMMAP=y"],
+    "5.4": ["DEBUG_PAGEALLOC_ENABLE_DEFAULT=y"],
+    "5.15": ["DEBUG_PAGEALLOC_ENABLE_DEFAULT=y"],
+    "6.17": [
+        "DEBUG_PAGEALLOC_ENABLE_DEFAULT=y",
+        "CSD_LOCK_WAIT_DEBUG_DEFAULT=y",
+        "PAGE_TABLE_CHECK_ENFORCED=y",
+        "IRQ_TIME_ACCOUNTING=y",
+    ],
+}
+AUTO = {  # =y in the final config, set by another symbol; checks, in no fragment
+    "3.13": [],
+    "4.4": ["PROVE_RCU"],  # def_bool PROVE_LOCKING (lib/Kconfig.debug:1204)
+    "5.4": [
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_RWSEMS",
+        "DEBUG_WW_MUTEX_SLOWPATH",
+    ],  # selected / def_bool
+    "5.15": ["LOCKUP_DETECTOR", "PROVE_RCU", "DEBUG_RWSEMS", "DEBUG_WW_MUTEX_SLOWPATH"],
+    "6.17": [
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_RWSEMS",
+        "DEBUG_WW_MUTEX_SLOWPATH",
+        "DEBUG_VM_IRQSOFF",
+        "DEBUG_MAPLE_TREE",
+    ],
+}
+# 4.4 offers x86_64 KASAN only with SPARSEMEM_VMEMMAP (arch/x86/Kconfig:82 at v4.4.302), so
+# its sparse memory lines are 4.4 prerequisites; from 5.4 the arch offers KASAN unconditionally,
+# and 6.17 cannot select SPARSEMEM_MANUAL on x86_64 (ARCH_SELECT_MEMORY_MODEL needs
+# ARCH_FLATMEM_ENABLE).
+KASAN_FRAG = ["KASAN"]
+KASAN_ON = {
+    "kg313-64": [],
+    "kg44-64": ["KASAN"],
+    "kg54-64": ["KASAN", "KASAN_GENERIC"],
+    "kg515-64": ["KASAN", "KASAN_GENERIC"],
+    "kg515-32": [],
+    "kg617-64": ["KASAN", "KASAN_GENERIC"],
+}
+I386 = {
+    "kg515-32": ["M686", "HIGHMEM4G", "DEBUG_HIGHMEM"]
+}  # i386.frag, as the 2.6 i386 entries list them
+ARCH_OFF = {
+    "kg515-64": ["DEBUG_STACKOVERFLOW"],
+    "kg515-32": ["CSD_LOCK_WAIT_DEBUG", "DEBUG_WX"],
+}
+AUTO_ARCH = {
+    "kg515-32": ["DEBUG_KMAP_LOCAL"]
+}  # selected by DEBUG_HIGHMEM in 5.15; appended to checks after I386
+
+_SELFTEST = "a self-test or fault injector, not a check"
+_REPORT = "reports or counts, checks nothing"
+NOTES = {  # check_notes keys per version; the reason group follows each key
+    "3.13": {
+        "DEBUG_KOBJECT": _REPORT,
+        "DEBUG_KOBJECT_RELEASE": _SELFTEST,
+        "DEBUG_OBJECTS_SELFTEST": _SELFTEST,
+        "DEBUG_KMEMLEAK_TEST": _SELFTEST,
+        "DEBUG_LOCKING_API_SELFTESTS": _SELFTEST,
+        "DEBUG_WW_MUTEX_SLOWPATH": _SELFTEST,
+        "PROVE_RCU_REPEATEDLY": _SELFTEST,
+        "PROVE_RCU_DELAY": _SELFTEST,
+        "FAIL_PAGE_ALLOC": _SELFTEST,
+        "SLUB_STATS": _REPORT,
+        "LOCK_STAT": _REPORT,
+        "DEBUG_STACK_USAGE": _REPORT,
+        "RCU_TRACE": _REPORT,
+        "DEBUG_LOCKDEP": "debugs lockdep itself",
+        "DEBUG_KMEMLEAK_DEFAULT_OFF": "kept off: it would leave the leak detector off at boot",
+        "DEBUG_SLAB": "SLUB guest",
+        "PAGE_POISONING": (
+            "hidden; selected only where the arch lacks "
+            "ARCH_SUPPORTS_DEBUG_PAGEALLOC, which x86 has"
+        ),
+        "HARDLOCKUP_DETECTOR": "needs a perf NMI that QEMU TCG does not provide",
+        "SPARSE_RCU_POINTER": "a sparse annotation, not a runtime check",
+        "KASAN": "not offered: x86_64 KASAN arrived in 4.0",
+    },
+    "4.4": {
+        "DEBUG_KOBJECT": _REPORT,
+        "DEBUG_KOBJECT_RELEASE": _SELFTEST,
+        "DEBUG_OBJECTS_SELFTEST": _SELFTEST,
+        "DEBUG_KMEMLEAK_TEST": _SELFTEST,
+        "DEBUG_LOCKING_API_SELFTESTS": _SELFTEST,
+        "DEBUG_WW_MUTEX_SLOWPATH": _SELFTEST,
+        "PROVE_RCU_REPEATEDLY": _SELFTEST,
+        "FAIL_PAGE_ALLOC": _SELFTEST,
+        "SLUB_STATS": _REPORT,
+        "LOCK_STAT": _REPORT,
+        "DEBUG_STACK_USAGE": _REPORT,
+        "PAGE_OWNER": _REPORT,
+        "RCU_TRACE": _REPORT,
+        "DEBUG_LOCKDEP": "debugs lockdep itself",
+        "DEBUG_KMEMLEAK_DEFAULT_OFF": "kept off: it would leave the leak detector off at boot",
+        "DEBUG_SLAB": "SLUB guest",
+        "PAGE_POISONING": (
+            "hidden in 4.4 (mm/Kconfig.debug:30-31, v4.4.302); selected only "
+            "without ARCH_SUPPORTS_DEBUG_PAGEALLOC, which x86 has; absent from "
+            "the hosted build's .config"
+        ),
+        "HARDLOCKUP_DETECTOR": "needs a perf NMI that QEMU TCG does not provide",
+        "SPARSE_RCU_POINTER": "a sparse annotation, not a runtime check",
+    },
+    "5.4": {
+        "DEBUG_KOBJECT": _REPORT,
+        "DEBUG_KOBJECT_RELEASE": _SELFTEST,
+        "DEBUG_OBJECTS_SELFTEST": _SELFTEST,
+        "DEBUG_KMEMLEAK_TEST": _SELFTEST,
+        "DEBUG_LOCKING_API_SELFTESTS": _SELFTEST,
+        "DEBUG_RODATA_TEST": _SELFTEST,
+        "TEST_DEBUG_VIRTUAL": _SELFTEST,
+        "FAIL_PAGE_ALLOC": _SELFTEST,
+        "SLUB_STATS": _REPORT,
+        "LOCK_STAT": _REPORT,
+        "DEBUG_STACK_USAGE": _REPORT,
+        "PAGE_OWNER": _REPORT,
+        "DEBUG_PAGE_REF": _REPORT,
+        "DEBUG_LOCKDEP": "debugs lockdep itself",
+        "DEBUG_KMEMLEAK_DEFAULT_OFF": "kept off: it would leave the leak detector off at boot",
+        "PAGE_POISONING_NO_SANITY": "weakens the check",
+        "PAGE_POISONING_ZERO": "weakens the check",
+        "DEBUG_SLAB": "SLUB guest",
+        "HARDLOCKUP_DETECTOR": "needs a perf NMI that QEMU TCG does not provide",
+        "DEBUG_STACKOVERFLOW": (
+            "x86_64 cannot select it: HAVE_DEBUG_STACKOVERFLOW is selected by "
+            "X86_32 only (arch/x86/Kconfig:17)"
+        ),
+    },
+    "5.15": {
+        "DEBUG_KOBJECT": _REPORT,
+        "DEBUG_KOBJECT_RELEASE": _SELFTEST,
+        "DEBUG_OBJECTS_SELFTEST": _SELFTEST,
+        "DEBUG_KMEMLEAK_TEST": _SELFTEST,
+        "DEBUG_LOCKING_API_SELFTESTS": _SELFTEST,
+        "DEBUG_RODATA_TEST": _SELFTEST,
+        "TEST_DEBUG_VIRTUAL": _SELFTEST,
+        "TEST_LOCKUP": _SELFTEST,
+        "SLUB_KUNIT_TEST": _SELFTEST,
+        "FAIL_PAGE_ALLOC": _SELFTEST,
+        "SLUB_STATS": _REPORT,
+        "LOCK_STAT": _REPORT,
+        "DEBUG_STACK_USAGE": _REPORT,
+        "PAGE_OWNER": _REPORT,
+        "DEBUG_PAGE_REF": _REPORT,
+        "PTDUMP_DEBUGFS": _REPORT,
+        "DEBUG_LOCKDEP": "debugs lockdep itself",
+        "DEBUG_KMEMLEAK_DEFAULT_OFF": "kept off: it would leave the leak detector off at boot",
+        "DEBUG_SLAB": "SLUB guest",
+        "HARDLOCKUP_DETECTOR": "needs a perf NMI that QEMU TCG does not provide",
+        "PROVE_RAW_LOCK_NESTING": "PREEMPT_RT nesting rules a non-RT kernel does not follow",
+    },
+    "6.17": {
+        "DEBUG_KOBJECT": _REPORT,
+        "DEBUG_KOBJECT_RELEASE": _SELFTEST,
+        "DEBUG_OBJECTS_SELFTEST": _SELFTEST,
+        "DEBUG_LOCKING_API_SELFTESTS": _SELFTEST,
+        "DEBUG_RODATA_TEST": _SELFTEST,
+        "TEST_DEBUG_VIRTUAL": _SELFTEST,
+        "TEST_LOCKUP": _SELFTEST,
+        "SLUB_KUNIT_TEST": _SELFTEST,
+        "FAIL_PAGE_ALLOC": _SELFTEST,
+        "LOCK_STAT": _REPORT,
+        "DEBUG_STACK_USAGE": _REPORT,
+        "PAGE_OWNER": _REPORT,
+        "DEBUG_PAGE_REF": _REPORT,
+        "PTDUMP_DEBUGFS": _REPORT,
+        "PER_VMA_LOCK_STATS": _REPORT,
+        "DEBUG_LOCKDEP": "debugs lockdep itself",
+        "DEBUG_KMEMLEAK_DEFAULT_OFF": "kept off: it would leave the leak detector off at boot",
+        "HARDLOCKUP_DETECTOR": "needs a perf NMI that QEMU TCG does not provide",
+        "PROVE_RAW_LOCK_NESTING": "PREEMPT_RT nesting rules a non-RT kernel does not follow",
+        "DEBUG_VM_SHOOT_LAZIES": "needs MMU_LAZY_TLB_SHOOTDOWN, which x86 does not select",
+        "DEBUG_CLOSURES": "bcache only, not built",
+        "DEBUG_STACKOVERFLOW": (
+            "x86_64 cannot select it: HAVE_DEBUG_STACKOVERFLOW is selected by "
+            "X86_32 only (arch/x86/Kconfig:18)"
+        ),
+    },
+}
+_NO_NX_NOTE = (
+    "no NX to check: X86_PAE depends on !HIGHMEM4G (arch/x86/Kconfig, v5.15.227) and this "
+    "guest needs HIGHMEM4G, so no page is non-executable and the W^X warning cannot fire; "
+    "the symbol stays in the shared fragment, and PAE is not chosen because DEBUG_VM_PGTABLE "
+    "needs !X86_PAE"
+)
+ARCH_NOTES = {  # per id, beside NOTES[ver]
+    "kg313-64": {"DEBUG_HIGHMEM": "no high memory on x86_64"},
+    "kg44-64": {"DEBUG_HIGHMEM": "no high memory on x86_64"},
+    "kg54-64": {"DEBUG_HIGHMEM": "no high memory on x86_64"},
+    "kg515-64": {
+        "DEBUG_HIGHMEM": "no high memory on x86_64",
+        "DEBUG_STACKOVERFLOW": (
+            "x86_64 cannot select it: HAVE_DEBUG_STACKOVERFLOW is selected by "
+            "X86_32 only (arch/x86/Kconfig:18)"
+        ),
+    },
+    "kg515-32": {
+        "KASAN": "not offered on 32-bit x86",
+        "CSD_LOCK_WAIT_DEBUG": "64BIT only (lib/Kconfig.debug, v5.15.227)",
+        "DEBUG_WX": _NO_NX_NOTE,
+    },
+    "kg617-64": {"DEBUG_HIGHMEM": "no high memory on x86_64"},
+}
+VERSION = {
+    "kg313-64": "3.13",
+    "kg44-64": "4.4",
+    "kg54-64": "5.4",
+    "kg515-64": "5.15",
+    "kg515-32": "5.15",
+    "kg617-64": "6.17",
+}
+
+
+_MILESTONES = list(VERSION)
+_COLUMN = {
+    "kg313-64": "3.13-amd64",
+    "kg44-64": "4.4-amd64",
+    "kg54-64": "5.4-amd64",
+    "kg515-64": "5.15-amd64",
+    "kg515-32": "5.15-amd64",
+    "kg617-64": "6.17-amd64",
+}
+_CMDLINE = {
+    "kg313-64": [],
+    "kg44-64": ["pci=noacpi", "debug_pagealloc=on"],
+    "kg54-64": ["pci=noacpi", "page_poison=1"],
+    "kg515-64": ["pci=noacpi", "page_poison=1", "csdlock_debug=1"],
+    "kg515-32": ["pci=noacpi", "page_poison=1"],
+    "kg617-64": ["pci=noacpi", "page_poison=1"],
+}
+
+
+@pytest.mark.parametrize("gid", GUEST_IDS)
+def test_only_the_3_13_guest_keeps_acpi_interrupt_routing(gid):
+    """The PC machine of QEMU before 9.2 builds its PCI interrupt routing table in a 128-pass AML
+    loop. Kernels from 4.16 on stop any AML loop after 30 seconds, and a slow checked kernel
+    run without hardware virtualisation can pass that limit, so the network card gets no
+    interrupt. An older kernel runs the loop to its end: the 4.4 guest, which has the address
+    checker, takes minutes over it, and the 3.13 guest, which has not, does not.
+    ``pci=noacpi`` routes from the firmware's MP table instead."""
+    entry = kernel_entry(load_recipe(), gid)
+    major, minor = (int(n) for n in entry["version"].split(".")[:2])
+    words = entry.get("cmdline", [])
+    skips_acpi = (major, minor) >= (4, 16) or "kasan.frag" in entry["frags"]
+    assert ("pci=noacpi" in words) == skips_acpi
+    if skips_acpi:
+        assert words[0] == "pci=noacpi"
+        assert "X86_MPPARSE" in entry["required"]
+
+
+def _expected_checks(gid):
+    ver = VERSION[gid]
+    debug = [s for s in DEBUG[ver] if s not in ARCH_OFF.get(gid, [])]
+    return [*debug, *AUTO[ver], *KASAN_ON[gid], *I386.get(gid, []), *AUTO_ARCH.get(gid, [])]
+
+
+def test_the_guest_ids_are_the_five_then_the_milestones_each_with_gcov():
+    assert [*_FIVE, *(i for m in _MILESTONES for i in (m, f"{m}-gcov"))] == GUEST_IDS
+    assert list(load_recipe()["kernels"]) == [*_FIVE, *_MILESTONES]
+
+
+@pytest.mark.parametrize("gid", _MILESTONES)
+def test_a_milestone_checks_exactly_what_its_version_and_arch_can_select(gid):
+    k = load_recipe()["kernels"][gid]
+    assert k["checks"] == _expected_checks(gid)
+    assert set(k["check_notes"]) == set(NOTES[VERSION[gid]]) | set(ARCH_NOTES[gid])
+    assert not set(k["checks"]) & set(k["check_notes"])
+
+
+@pytest.mark.parametrize("gid", _MILESTONES)
+def test_each_check_comes_from_its_named_fragment_or_from_none(gid):
+    k = load_recipe()["kernels"][gid]
+    ver = VERSION[gid]
+    debug = dict(frag_lines([RECIPE_DIR / "config" / f"debug-{ver}.frag"]))
+    # Values too: an activation symbol spelled "# CONFIG_X is not set" must not pass.
+    assert debug == {f"CONFIG_{s}": "y" for s in DEBUG[ver]} | {
+        f"CONFIG_{p.split('=')[0]}": p.split("=", 1)[1] for p in PREREQ[ver]
+    }
+    kasan = {s for s, _ in frag_lines([RECIPE_DIR / "config" / "kasan.frag"])}
+    assert kasan == {f"CONFIG_{s}" for s in KASAN_FRAG}
+    in_frags = {s for s, _ in frag_lines(kernel_frags(k))}
+    for auto in [*AUTO[ver], *AUTO_ARCH.get(gid, []), "KASAN_GENERIC"]:
+        assert f"CONFIG_{auto}" not in in_frags, auto
+
+
+_ACTIVATION = {  # the one symbol that switches a promised check on at boot
+    "kg54-64": ["DEBUG_PAGEALLOC_ENABLE_DEFAULT"],
+    "kg515-64": ["DEBUG_PAGEALLOC_ENABLE_DEFAULT"],
+    "kg515-32": ["DEBUG_PAGEALLOC_ENABLE_DEFAULT"],
+    "kg617-64": [
+        "DEBUG_PAGEALLOC_ENABLE_DEFAULT",
+        "CSD_LOCK_WAIT_DEBUG_DEFAULT",
+        "PAGE_TABLE_CHECK_ENFORCED",
+    ],
+}
+
+
+@pytest.mark.parametrize("gid", list(_ACTIVATION))
+def test_a_final_config_without_an_activation_symbol_is_refused(gid):
+    k = load_recipe()["kernels"][gid]
+    frag = frag_lines(kernel_frags(k))
+    wanted = {s: v for s, v in frag if v is not None}
+    required = required_symbols(k)
+    full = "".join(f"{s}={wanted.get(s, 'y')}\n" for s in sorted(required))
+    assert required_lost(full, frag, required) == []
+    for symbol in _ACTIVATION[gid]:
+        name = f"CONFIG_{symbol}"
+        assert name in required
+        lost = full.replace(f"{name}=y\n", f"# {name} is not set\n")
+        assert required_lost(lost, frag, required) == [name]
+
+
+@pytest.mark.parametrize("gid", _MILESTONES)
+def test_a_milestone_is_pinned_and_builds_in_its_own_amd64_column(gid):
+    r = load_recipe()
+    k = r["kernels"][gid]
+    assert (
+        k["source"]["url"]
+        == f"https://cdn.kernel.org/pub/linux/kernel/v{k['version'][0]}.x/linux-{k['version']}.tar.xz"
+    )
+    assert re.fullmatch(r"[0-9a-f]{64}", k["source"]["sha256"])
+    assert build_column(k, r) == _COLUMN[gid]
+    assert (k["cc"], host_cc(k)) == ("gcc", "gcc")
+    assert re.fullmatch(r"[0-9a-f]{64}", provision_recipe(_COLUMN[gid]))
+    assert tree_rules(k, r) != TreeRules()
+    assert k.get("cmdline", []) == _CMDLINE[gid]
+
+
+@pytest.mark.parametrize("gid", GUEST_IDS)
+def test_no_symbol_is_spelled_twice_across_an_entrys_fragments(gid):
+    symbols = [s for s, _ in frag_lines(kernel_frags(kernel_entry(load_recipe(), gid)))]
+    assert len(symbols) == len(set(symbols)), sorted({s for s in symbols if symbols.count(s) > 1})
+
+
+@pytest.mark.parametrize("gid", _MILESTONES)
+def test_a_milestone_uses_slub_never_slab(gid):
+    merged = dict(frag_lines(kernel_frags(load_recipe()["kernels"][gid])))
+    assert merged["CONFIG_SLUB"] == "y"
+    assert merged["CONFIG_SLAB"] is None
+    assert "CONFIG_DEBUG_SLAB" not in merged
+    assert "CONFIG_GCOV_KERNEL" not in merged
+
+
+@pytest.mark.parametrize("gid", GUEST_IDS)
+def test_the_required_set_covers_every_check(gid):
+    k = kernel_entry(load_recipe(), gid)
+    assert {f"CONFIG_{c}" for c in k["checks"]} <= required_symbols(k)
+    assert ("CONFIG_MULTIUSER" in required_symbols(k)) == (
+        gid.split("-")[0] in {"kg44", "kg54", "kg515", "kg617"}
+    )
+
+
+@pytest.mark.parametrize("gid", _MILESTONES)
+def test_the_gcov_variant_adds_only_the_kernels_gcov(gid):
+    r = load_recipe()
+    base, gcov = kernel_entry(r, gid), kernel_entry(r, f"{gid}-gcov")
+    extra = dict(frag_lines(kernel_frags(gcov)))
+    assert extra["CONFIG_GCOV_KERNEL"] == "y"
+    assert extra["CONFIG_GCOV_PROFILE_ALL"] is None
+    assert gcov["source"] is base["source"]
+    assert gcov["checks"] == [*base["checks"], "GCOV_KERNEL"]
+
+
+def test_the_32_bit_milestone_is_5_15_only():
+    r = load_recipe()
+    assert [g for g in _MILESTONES if r["kernels"][g]["arch"] == "i386"] == ["kg515-32"]
+    assert word_of_entry(kernel_entry(r, "kg515-32-gcov")) == "32"
+
+
+def test_6_17_carries_the_gcc_15_gcov_fix():
+    major, minor, point = (
+        int(x) for x in load_recipe()["kernels"]["kg617-64"]["version"].split(".")
+    )
+    assert (major, minor) == (6, 17)
+    assert point >= 9
+
+
+# Every per-guest value of the milestone entries, as literals: a wrong version, a mistyped
+# hash or the 2.6 smoke memory on a modern guest fails here, not on a hosted build.
+_CDN = "https://cdn.kernel.org/pub/linux/kernel"
+_SMOKE = {"release_regex": "^(\\d+\\.\\d+\\.\\d+)\\s*$", "memory_mb": 512}
+_STAMPS = ["include/generated/autoconf.h", "include/config/auto.conf"]
+_NET_REQ = ["ETHERNET", "NET_VENDOR_INTEL", "UNIX98_PTYS"]
+_LITERAL = {
+    "kg313-64": {
+        "version": "3.13.11",
+        "url": f"{_CDN}/v3.x/linux-3.13.11.tar.xz",
+        "sha256": "fcd2fe4039246480f43ec4b8c965a9b04c316e4061a88b9fd867656b412d11da",
+        "arch": "x86_64",
+        "column": "3.13-amd64",
+        "frags": ["base-modern.frag", "net-modern.frag", "debug-3.13.frag"],
+        "required": _NET_REQ,
+        "cmdline": [],
+    },
+    "kg44-64": {
+        "version": "4.4.302",
+        "url": f"{_CDN}/v4.x/linux-4.4.302.tar.xz",
+        "sha256": "35017bb40b604e0b577fc2b87e727632b46608a2ba3a4f5858b9177f58f376b3",
+        "arch": "x86_64",
+        "column": "4.4-amd64",
+        "frags": ["base-modern.frag", "net-modern.frag", "debug-4.4.frag", "kasan.frag"],
+        "required": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE"],
+        "cmdline": ["pci=noacpi", "debug_pagealloc=on"],
+    },
+    "kg54-64": {
+        "version": "5.4.302",
+        "url": f"{_CDN}/v5.x/linux-5.4.302.tar.xz",
+        "sha256": "ae6a3207f12aa4d6cfb0fa793ec9da4a6fcdfdcb57d869d63d6b77e3a8c1423d",
+        "arch": "x86_64",
+        "column": "5.4-amd64",
+        "frags": ["base-modern.frag", "net-modern.frag", "debug-5.4.frag", "kasan.frag"],
+        "required": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE", "DEBUG_PAGEALLOC_ENABLE_DEFAULT"],
+        "cmdline": ["pci=noacpi", "page_poison=1"],
+    },
+    "kg515-64": {
+        "version": "5.15.227",
+        "url": f"{_CDN}/v5.x/linux-5.15.227.tar.xz",
+        "sha256": "e866c524090e8d268eb49431f747ed561ef7fa27030073f40c4bf2e6bc9bd5fe",
+        "arch": "x86_64",
+        "column": "5.15-amd64",
+        "frags": ["base-modern.frag", "net-modern.frag", "debug-5.15.frag", "kasan.frag"],
+        "required": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE", "DEBUG_PAGEALLOC_ENABLE_DEFAULT"],
+        "cmdline": ["pci=noacpi", "page_poison=1", "csdlock_debug=1"],
+    },
+    "kg515-32": {
+        "version": "5.15.227",
+        "url": f"{_CDN}/v5.x/linux-5.15.227.tar.xz",
+        "sha256": "e866c524090e8d268eb49431f747ed561ef7fa27030073f40c4bf2e6bc9bd5fe",
+        "arch": "i386",
+        "column": "5.15-amd64",
+        "frags": ["base-modern.frag", "net-modern.frag", "debug-5.15.frag", "i386.frag"],
+        "required": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE", "DEBUG_PAGEALLOC_ENABLE_DEFAULT"],
+        "cmdline": ["pci=noacpi", "page_poison=1"],
+    },
+    "kg617-64": {
+        "version": "6.17.13",
+        "url": f"{_CDN}/v6.x/linux-6.17.13.tar.xz",
+        "sha256": "116802dc3ad1646163cc6ffe9bddba24a8069b569135ec0523cd799064f2edb9",
+        "arch": "x86_64",
+        "column": "6.17-amd64",
+        "frags": ["base-modern.frag", "net-modern.frag", "debug-6.17.frag", "kasan.frag"],
+        "required": [
+            *_NET_REQ,
+            "MULTIUSER",
+            "X86_MPPARSE",
+            "DEBUG_PAGEALLOC_ENABLE_DEFAULT",
+            "CSD_LOCK_WAIT_DEBUG_DEFAULT",
+            "PAGE_TABLE_CHECK_ENFORCED",
+        ],
+        "cmdline": ["pci=noacpi", "page_poison=1"],
+    },
+}
+_KBUILD_3 = {
+    "keep_src": ["arch/x86/Makefile*", "arch/x86/include/uapi/*", "include/uapi/*"],
+    "keep_o": [
+        "arch/x86/include/generated/*",
+        "include/generated/*",
+        "include/config/*",
+        "tools/objtool/objtool",
+        "scripts/module*.lds",
+        "scripts/mod/*",
+        "Module.symvers",
+    ],
+}
+_GCOV_NOTE = (
+    'the kernel\'s own gcov, for coverage = "kernel"; otto_kmodcov is refused here (the kernel '
+    "exports the same __gcov_* names), so this build is separate"
+)
+
+
+@pytest.mark.parametrize("gid", _MILESTONES)
+def test_a_milestone_entry_is_its_literal_expectation(gid):
+    want = _LITERAL[gid]
+    k = load_recipe()["kernels"][gid]
+    assert k["version"] == want["version"]
+    assert k["source"] == {"url": want["url"], "sha256": want["sha256"]}
+    assert k["arch"] == want["arch"]
+    assert (k["cc"], k["hostcc"], k["build_column"]) == ("gcc", "gcc", want["column"])
+    assert k["patches"] == []
+    assert k["frags"] == want["frags"]
+    assert k["required"] == want["required"]
+    assert k.get("cmdline", []) == want["cmdline"]
+    assert k["smoke"] == _SMOKE
+    assert k["stamp_headers"] == _STAMPS
+    assert k["tree_rules"] == "kbuild-3"
+    assert k["variants"] == {
+        "gcov": {
+            "frags": ["gcov.frag"],
+            "checks": ["GCOV_KERNEL"],
+            "check_notes": {"GCOV_KERNEL": _GCOV_NOTE},
+        }
+    }
+    assert machine_options(k)[machine_options(k).index("-m") + 1] == "512"
+
+
+def test_the_kbuild_3_rule_set_is_its_literal_expectation():
+    assert load_recipe()["tree_rules"] == {"kbuild-3": _KBUILD_3}
+
+
+@pytest.mark.parametrize("gid", _MILESTONES)
+def test_the_gcov_variant_is_its_base_plus_the_kernels_gcov_only(gid):
+    r = load_recipe()
+    base, gcov = kernel_entry(r, gid), kernel_entry(r, f"{gid}-gcov")
+    assert gcov["frags"] == [*base["frags"], "gcov.frag"]
+    assert gcov["checks"] == [*base["checks"], "GCOV_KERNEL"]
+    assert gcov["check_notes"] == {**base["check_notes"], "GCOV_KERNEL": _GCOV_NOTE}
+    assert required_symbols(gcov) == required_symbols(base) | {"CONFIG_GCOV_KERNEL"}
+    for key in ("source", "version", "arch", "cc", "hostcc", "build_column", "smoke"):
+        assert gcov[key] == base[key], key
+    for key in ("cmdline", "required", "stamp_headers", "tree_rules", "patches"):
+        assert gcov.get(key) == base.get(key), key
+    assert set(gcov) == (set(base) - {"variants"}) | {"variant"}
+
+
+@pytest.mark.parametrize("gid", _FIVE)
+def test_every_check_a_2_6_debug_fragment_turns_on_is_required(gid):
+    kernel = load_recipe()["kernels"][gid]
+    turned_on = {
+        s.removeprefix("CONFIG_")
+        for s, v in frag_lines(
+            [f for f in kernel_frags(kernel) if not f.name.startswith(("base", "net"))]
+        )
+        if v == "y"
+    }
+    assert turned_on <= {c.removeprefix("CONFIG_") for c in required_symbols(kernel)}, gid
+
+
+def test_no_fragment_the_32_bit_milestone_lists_sets_a_64_bit_only_prerequisite():
+    k = load_recipe()["kernels"]["kg515-32"]
+    symbols = {s for s, _ in frag_lines(kernel_frags(k))}
+    assert not symbols & {"CONFIG_KASAN", "CONFIG_SPARSEMEM_MANUAL", "CONFIG_SPARSEMEM_VMEMMAP"}

@@ -49,13 +49,15 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
+from tests._fixtures import kmodcov_guests
+from tests._fixtures.kmodcov_guests import kernel_entry, word_of
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 SCHEMA_PATH = CHECKOUT_ROOT / "schemas" / "kmodcov-matrix.schema.json"
 MATRIX_PATH = CHECKOUT_ROOT / "schemas" / "kmodcov_matrix.json"
 PAGE_PATH = CHECKOUT_ROOT / "docs" / "cli" / "cov" / "instrumenting" / "kmodcov-matrix.md"
 MAKEFILE_PATH = CHECKOUT_ROOT / "Makefile"
-RECIPE_PATH = CHECKOUT_ROOT / "scripts" / "kmodcov_guests" / "recipe.json"
+RECIPE_PATH = CHECKOUT_ROOT / kmodcov_guests.RECIPE_IN_CHECKOUT
 KMODCOV_TESTS = sorted((CHECKOUT_ROOT / "tests" / "e2e" / "cov").glob("test_kmodcov_*.py"))
 
 FORMAT = 1
@@ -387,20 +389,20 @@ def required_attribution(profile_id: str) -> "str | None":
 
 
 def guest_profiles() -> "list[Profile]":
-    """One column per guest and build route, in the guest recipe's order."""
-    kernels = json.loads(RECIPE_PATH.read_text(encoding="utf-8"))["kernels"]
+    """One column per published guest and build route, in the guest recipe's order."""
+    recipe = kmodcov_guests.load_guest_recipe()
     return [
         Profile(
             f"{guest}-{name}",
             f"{guest} {compiler} ({route})",
             GUEST,
             guest=guest,
-            word=64 if spec["arch"] == "x86_64" else 32,
+            word=int(word_of(guest, recipe)),
             compiler=compiler,
             route=route,
-            checks=tuple(spec["checks"]),
+            checks=tuple(kernel_entry(recipe, guest)["checks"]),
         )
-        for guest, spec in kernels.items()
+        for guest in kmodcov_guests.published_guests()
         for name, compiler, route in GUEST_ROUTES
     ]
 

@@ -222,6 +222,7 @@ UNIT_TREES = {
         "tests/unit/test_collate_kmodcov_matrix.py",
         "tests/unit/test_kmodcov_cc_with_flags.py",
         "tests/unit/test_kmodcov_cells.py",
+        "tests/unit/test_kmodcov_cells_data.py",
         "tests/unit/test_kmodcov_compat_overrides.py",
         "tests/unit/test_kmodcov_cov_dir_param.py",
         "tests/unit/test_kmodcov_export.py",
@@ -235,6 +236,7 @@ UNIT_TREES = {
         "tests/unit/test_kmodcov_plt32_rewrite.py",
         "tests/unit/test_provision_kmodcov_kernels.py",
         "tests/unit/scripts/test_build_kmodcov_guest_images.py",
+        "tests/unit/scripts/test_build_kmodcov_guest_cli.py",
         # a module under another package's tree, not found by name: it tests the
         # kmod tool kind `kmodcov` builds (the standalone-name pin cannot see it)
         "tests/unit/host/test_kmod_tool_kind.py",
@@ -423,6 +425,7 @@ WORKFLOW_READERS = [
     "tests/unit/host/test_busybox_artifacts.py",
     "tests/unit/host/test_cut_sweep_shards.py",
     "tests/unit/host/test_kmodcov_guest_assets.py",
+    "tests/unit/scripts/test_build_kmodcov_guest_cli.py",
     "tests/unit/scripts/test_ci_apt_install.py",
     "tests/unit/scripts/test_ci_breaking_marks_checkout.py",
     "tests/unit/scripts/test_ci_failure_report.py",

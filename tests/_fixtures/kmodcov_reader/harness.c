@@ -8,12 +8,17 @@
  *
  * ops, run in order: load, unload, run:<n> (unit.c's loop, n iterations),
  * dump, reset, fail-read:<errno> (every file read returns -errno from now
- * on; 0 stops it). Each op prints one line to stdout: "<op> <result>".
+ * on; 0 stops it), version:<word> (gcc backends only: the major the gcc
+ * backend decodes from a gcov version word), built-by:<word> (gcc backends only:
+ * gcov_info_built_by_this_compiler() on a unit whose version word is <word>,
+ * printed as "<op> <answer> <have> <want>"). Each other op prints one line to
+ * stdout: "<op> <result>".
  * Library log lines go to stderr as "kmodcov[<level>]: <line>".
  */
 #include <sys/stat.h>
 
 #include "kmodcov.h"
+#include "kmodcov_gcov.h"
 
 /* ---- kshim.h's out-of-line half ----------------------------------------- */
 
@@ -161,6 +166,36 @@ int main(int argc, char **argv)
 		} else if (!strncmp(op, "fail-read:", 10)) {
 			kshim_read_error = -atoi(op + 10);
 			r = 0;
+#ifndef __clang__
+		} else if (!strncmp(op, "version:", 8)) {
+			r = gcov_version_major(strtoul(op + 8, NULL, 0));
+		} else if (!strncmp(op, "built-by:", 9)) {
+			/*
+			 * A unit is read only through its version word, the first
+			 * field of gcc's struct gcov_info (whose layout only the
+			 * backend sees); the rest stays zero. The union gives the
+			 * storage the alignment of every member type that struct
+			 * holds (pointers, unsigned int, gcov_type), in
+			 * plain C any compiler accepts.
+			 */
+			union {
+				unsigned int version;
+				void *pointer;
+				gcov_type counter;
+				long double widest;
+				unsigned char bytes[512];
+			} unit;
+			int have = 0, want = 0;
+			bool same;
+
+			memset(&unit, 0, sizeof(unit));
+			unit.version = strtoul(op + 9, NULL, 0);
+			same = gcov_info_built_by_this_compiler((struct gcov_info *)&unit,
+								kshim_mod.name, &have, &want);
+			printf("%s %d %d %d\n", op, same, have, want);
+			fflush(stdout);
+			continue;
+#endif
 		} else {
 			fprintf(stderr, "unknown op %s\n", op);
 			return 2;

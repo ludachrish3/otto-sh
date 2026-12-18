@@ -1,25 +1,42 @@
-# Rebuild the old-kernel QEMU guests otto_kmodcov is proven on, from the published inputs,
-# and upload them as a DRAFT release for the owner to publish. Run by hand only.
+# Build the old-kernel QEMU guests otto_kmodcov is proven on, from the published inputs. Run by
+# hand only, in one of two modes.
+#
+# Release mode (release_number set, only empty) builds every guest the pin file does not pin yet
+# (`ids --unpublished`), smoke-boots each, checks the rebuilt shared userland is byte-identical
+# to its pins, and uploads the new guests as a DRAFT release for the owner to publish. A
+# published guest is never rebuilt. Probe mode (only set, release_number empty) builds and
+# smokes the named guests (all of them, after a successful build), keeps their logs as a workflow
+# artifact and the built guests' images for three days as a second one; it never creates, edits
+# or uploads a release.
 #
 # Every input comes from the inputs release ci-assets-kmodcov-inputs-<n> and is checked against
 # the per-file sha256 committed in tests/_fixtures/kmodcov_guest_pins.json ("inputs"), never
-# against anything the release itself serves. The build is scripts/build_kmodcov_guest_images.py
-# (the same script the dev VM runs); each guest is smoke-booted before anything is uploaded. A
-# published guests release is never edited or deleted: this workflow refuses a release number
-# that already exists (draft or published), and a rebuild always takes the next number, after
-# which the pin file is re-pinned in a reviewed commit. See docs/developing/kmodcov-provisioning.md.
+# against anything the release itself serves. OTTO_KMODCOV_NO_PULL=1 is set for the whole job,
+# so provisioning, the fetch helper and the builder take files and images only from that
+# mirror and never download or pull. The one exception: a guest that builds in the 2.6.32
+# column (a probe of a 2.6 guest) makes provisioning docker build that column's image, which
+# pulls its base and apt packages. The build is scripts/build_kmodcov_guest_images.py
+# (the same script the dev VM runs), and the guest ids, build columns and asset names come from
+# its ids, columns and assets subcommands, never from a list written here. A published guests
+# release is never edited or deleted: this workflow refuses a release number that already exists
+# (draft or published), and a rebuild always takes the next number, after which the pin file is
+# re-pinned in a reviewed commit. See docs/developing/kmodcov-provisioning.md.
 name: kmodcov guest images
 
 on:
   workflow_dispatch:
     inputs:
       release_number:
-        description: "n in ci-assets-kmodcov-guests-<n>: a number no release has used yet"
-        required: true
+        description: "n in ci-assets-kmodcov-guests-<n>: a number no release has used yet (empty for a probe)"
+        required: false
       inputs_release_number:
         description: "n in ci-assets-kmodcov-inputs-<n>: must be the inputs release the pin file names"
         required: true
-        default: "1"
+        default: "2"
+      only:
+        description: "space-separated guest ids to build and smoke as a probe: no release is created or touched"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -34,13 +51,17 @@ jobs:
     timeout-minutes: 300
     env:
       GH_TOKEN: ${{ github.token }}
+      # Mirror-only: every input and image comes from the verified inputs release.
+      OTTO_KMODCOV_NO_PULL: "1"
       # Dispatch inputs reach the scripts only through the environment, and are validated
       # in the first step before any use.
       RELEASE_NUMBER: ${{ inputs.release_number }}
+      ONLY: ${{ inputs.only }}
       INPUTS_RELEASE_NUMBER: ${{ inputs.inputs_release_number }}
       PINS: tests/_fixtures/kmodcov_guest_pins.json
       OTTO_KMODCOV_KERNELS_DIR: ${{ github.workspace }}/../kmodcov-kernels
-      # The runner is amd64: the 2.6.32 build image runs natively, no qemu-user needed.
+      # The runner is amd64: every build image (2.6.32 and the amd64 era columns) runs natively,
+      # so provisioning's qemu-user check is pointed at a path that exists.
       OTTO_KMODCOV_BINFMT_CHECK: /dev/null
     steps:
       - uses: actions/checkout@v7.0.1
@@ -48,17 +69,30 @@ jobs:
       - name: Validate the dispatch inputs
         run: |
           set -euo pipefail
-          [[ "$RELEASE_NUMBER" =~ ^[1-9][0-9]*$ ]] \
-            || { echo "release_number must be a positive integer" >&2; exit 1; }
+          if [ -n "$ONLY" ]; then
+            [[ "$ONLY" =~ ^kg[0-9]+-(32|64)(-gcov)?( kg[0-9]+-(32|64)(-gcov)?)*$ ]] \
+              || { echo "only must be guest ids separated by single spaces" >&2; exit 1; }
+            known=$(jq -r '.kernels | to_entries[] | .key, (.key + "-" + ((.value.variants // {}) | keys_unsorted[]))' scripts/kmodcov_guests/recipe.json)
+            for id in $ONLY; do
+              grep -qxF -- "$id" <<< "$known" \
+                || { echo "$id is not a guest id in scripts/kmodcov_guests/recipe.json" >&2; exit 1; }
+            done
+            [ -z "$RELEASE_NUMBER" ] \
+              || { echo "a probe (only) never makes a release: leave release_number empty" >&2; exit 1; }
+          else
+            [[ "$RELEASE_NUMBER" =~ ^[1-9][0-9]*$ ]] \
+              || { echo "release_number must be a positive integer" >&2; exit 1; }
+            echo "RELEASE=ci-assets-kmodcov-guests-$RELEASE_NUMBER" >> "$GITHUB_ENV"
+          fi
           [[ "$INPUTS_RELEASE_NUMBER" =~ ^[1-9][0-9]*$ ]] \
             || { echo "inputs_release_number must be a positive integer" >&2; exit 1; }
           pinned=$(jq -r .inputs_release "$PINS")
           [ "ci-assets-kmodcov-inputs-$INPUTS_RELEASE_NUMBER" = "$pinned" ] \
             || { echo "the pin file names $pinned; re-pin its inputs in a commit before building from another" >&2; exit 1; }
-          echo "RELEASE=ci-assets-kmodcov-guests-$RELEASE_NUMBER" >> "$GITHUB_ENV"
           echo "INPUTS_RELEASE=$pinned" >> "$GITHUB_ENV"
 
       - name: Refuse a release number already used
+        if: env.ONLY == ''
         run: |
           set -euo pipefail
           # Every release, drafts included; an API failure fails the step, never reads as "absent".
@@ -87,50 +121,135 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: true
 
+      - name: Resolve the guests
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/plan"
+          # A refusal (an unknown id, or a column whose toolchain is not mirrored) fails here,
+          # before anything is loaded or built. One line per uv call: the workflow guards read
+          # each `uv run` line on its own.
+          if [ -z "$ONLY" ]; then
+            uv run python -m scripts.build_kmodcov_guest_images ids --unpublished > "$RUNNER_TEMP/plan/ids"
+          else
+            # Unquoted on purpose: validated in the first step as ids separated by single spaces.
+            uv run python -m scripts.build_kmodcov_guest_images ids $ONLY > "$RUNNER_TEMP/plan/ids"
+          fi
+          mapfile -t ids < "$RUNNER_TEMP/plan/ids"
+          [ "${#ids[@]}" -gt 0 ] || { echo "every guest is published already: nothing to build" >&2; exit 1; }
+          uv run python -m scripts.build_kmodcov_guest_images columns "${ids[@]}" > "$RUNNER_TEMP/plan/columns"
+          uv run python -m scripts.build_kmodcov_guest_images assets "${ids[@]}" > "$RUNNER_TEMP/plan/assets"
+          uv run python -m scripts.build_kmodcov_guest_images assets --with-userland "${ids[@]}" > "$RUNNER_TEMP/plan/all-assets"
+          # The shared userland the build rewrites for these guests' word sizes.
+          grep -E '^(initramfs|userland-source)-' "$RUNNER_TEMP/plan/all-assets" > "$RUNNER_TEMP/plan/userland"
+          tail -n +1 "$RUNNER_TEMP/plan/ids" "$RUNNER_TEMP/plan/columns" "$RUNNER_TEMP/plan/assets" "$RUNNER_TEMP/plan/userland"
+
+      - name: Refuse guests already in a guests release
+        if: env.ONLY == ''
+        run: |
+          set -euo pipefail
+          # A guest already in any guests release (drafts included) is never uploaded again,
+          # whatever number this run was given.
+          scripts/check_kmodcov_guests_unpublished.sh "$PINS" "$RUNNER_TEMP/plan/assets"
+
       - name: Load the pinned build images and the compiler debs
         run: |
           set -euo pipefail
           in="$RUNNER_TEMP/inputs"
-          xz -dc "$in/alpine-3.5-x86_64.docker.tar.xz" | docker load
-          xz -dc "$in/alpine-3.5-i386.docker.tar.xz" | docker load
-          # The gcc 4.7 debs go where the provisioning script looks first, under their upstream names.
-          dl="$OTTO_KMODCOV_KERNELS_DIR/2.6.32/_downloads"
-          mkdir -p "$dl"
-          awk -F'\t' '$4 == "scripts/provision_kmodcov_kernels.sh" {print $1 "\t" $3}' "$in/MANIFEST.tsv" \
-            | while IFS=$'\t' read -r name url; do cp "$in/$name" "$dl/${url##*/}"; done
-          cp "$in/linux-2.6.32.71.tar.xz" "$dl/"
-          scripts/provision_kmodcov_kernels.sh 2.6.32
-
-      - name: Build every guest
-        run: |
-          set -euo pipefail
-          ids="kg2616-64 kg2616-32 kg2625-64 kg2625-32 kg2632-64"
-          opts=(--out "$RUNNER_TEMP/out" --mirror "$RUNNER_TEMP/inputs" --jobs "$(nproc)")
-          # One line per uv call: the workflow guards read each `uv run` line on its own.
-          uv run python -m scripts.build_kmodcov_guest_images build $ids "${opts[@]}"
-
-      - name: Smoke every guest
-        run: |
-          set -euo pipefail
-          for id in kg2616-64 kg2616-32 kg2625-64 kg2625-32 kg2632-64; do
-            uv run python -m scripts.build_kmodcov_guest_images smoke "$id" --out "$RUNNER_TEMP/out"
+          for image in "$in"/*.docker.tar.xz; do
+            xz -dc "$image" | docker load
           done
+          mapfile -t columns < "$RUNNER_TEMP/plan/columns"
+          for column in "${columns[@]}"; do
+            # Each column's debs go where the provisioning script looks first, under their
+            # upstream names: the gcc 4.7 debs it pins for 2.6.32, a toolchain file's for the others.
+            if [ "$column" = 2.6.32 ]; then
+              pinned_in=scripts/provision_kmodcov_kernels.sh
+            else
+              pinned_in="scripts/kmodcov_guests/toolchains/$column.debs"
+            fi
+            dl="$OTTO_KMODCOV_KERNELS_DIR/$column/_downloads"
+            mkdir -p "$dl"
+            # Every deb comes from the verified inputs: provisioning runs with downloads off, so
+            # a column with no row here, or a row naming a file that is not there, fails now.
+            mapfile -t rows < <(awk -F'\t' -v where="$pinned_in" '$4 == where {print $1 "\t" $3}' "$in/MANIFEST.tsv")
+            [ "${#rows[@]}" -gt 0 ] \
+              || { echo "$column: no MANIFEST.tsv row is pinned in $pinned_in: its debs are not in $INPUTS_RELEASE" >&2; exit 1; }
+            for row in "${rows[@]}"; do
+              name=${row%%$'\t'*}
+              url=${row#*$'\t'}
+              [ -f "$in/$name" ] \
+                || { echo "$column: MANIFEST.tsv names $name, which is not among the verified inputs" >&2; exit 1; }
+              cp "$in/$name" "$dl/${url##*/}"
+            done
+            if [ "$column" = 2.6.32 ]; then
+              cp "$in/linux-2.6.32.71.tar.xz" "$dl/"
+            fi
+          done
+          # A base image absent after the loads above is refused, never pulled.
+          for column in "${columns[@]}"; do
+            OTTO_KMODCOV_NO_PULL=1 scripts/provision_kmodcov_kernels.sh "$column"
+          done
+
+      - name: Build the guests
+        run: |
+          set -euo pipefail
+          mapfile -t ids < "$RUNNER_TEMP/plan/ids"
+          opts=(--out "$RUNNER_TEMP/out" --mirror "$RUNNER_TEMP/inputs" --jobs "$(nproc)")
+          uv run python -m scripts.build_kmodcov_guest_images build "${ids[@]}" "${opts[@]}"
+
+      - name: Smoke the guests
+        run: |
+          set -euo pipefail
+          mapfile -t ids < "$RUNNER_TEMP/plan/ids"
+          # Every guest is smoked, so one failure never hides the others; the step then fails
+          # naming each guest that did.
+          failed=()
+          for id in "${ids[@]}"; do
+            if ! uv run python -m scripts.build_kmodcov_guest_images smoke "$id" --out "$RUNNER_TEMP/out"; then
+              failed+=("$id")
+            fi
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "the smoke failed for: ${failed[*]}" >&2
+            exit 1
+          fi
 
       - name: Sizes
         run: uv run python -m scripts.build_kmodcov_guest_images sizes --out "$RUNNER_TEMP/out"
 
+      - name: Check the shared userland against its release 1 pins
+        if: env.ONLY == ''
+        run: |
+          set -euo pipefail
+          # The initramfs and userland records stay in release 1: a rebuild must reproduce them
+          # byte for byte, and is never uploaded again.
+          out="$RUNNER_TEMP/out"
+          mapfile -t shared < "$RUNNER_TEMP/plan/userland"
+          [ "${#shared[@]}" -gt 0 ] || { echo "the plan names no shared userland" >&2; exit 1; }
+          # Every file is checked, so one mismatch never hides the others.
+          bad=0
+          for name in "${shared[@]}"; do
+            [ -f "$out/$name" ] || { echo "$name was not rebuilt" >&2; bad=1; continue; }
+            pinned=$(jq -r --arg n "$name" '.assets[$n] // ""' "$PINS")
+            got=$(sha256sum "$out/$name" | cut -d' ' -f1)
+            if [ "$got" != "$pinned" ]; then
+              echo "$name rebuilt as $got, not its pinned ${pinned:-(no pin)}" >&2
+              bad=1
+            fi
+          done
+          [ "$bad" -eq 0 ]
+
       - name: Upload as a draft release (the owner publishes it)
+        if: env.ONLY == ''
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"
-          files=()
-          for id in kg2616-64 kg2616-32 kg2625-64 kg2625-32 kg2632-64; do
-            files+=("$out/$id.bzImage" "$out/$id-buildtree.tar.xz" "$out/$id-config" "$out/$id-source.tar.xz")
-          done
-          for word in 32 64; do
-            files+=("$out/initramfs-$word.cpio.gz" "$out/userland-source-$word.tar.xz")
-          done
-          (cd "$out" && sha256sum "${files[@]##*/}") | tee "$RUNNER_TEMP/SHA256SUMS"
+          mapfile -t names < "$RUNNER_TEMP/plan/assets"
+          files=("${names[@]/#/$out/}")
+          (cd "$out" && sha256sum "${names[@]}") | tee "$RUNNER_TEMP/SHA256SUMS"
+          # A guest already in any guests release (drafts included) is never uploaded again,
+          # whatever number this run was given.
+          scripts/check_kmodcov_guests_unpublished.sh "$PINS" "$RUNNER_TEMP/plan/assets"
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/releases.txt"
           if grep -qxF "$RELEASE" "$RUNNER_TEMP/releases.txt"; then
             echo "$RELEASE appeared during the build" >&2
@@ -139,3 +258,40 @@ jobs:
           gh release create "$RELEASE" --draft --target "$GITHUB_SHA" --title "$RELEASE" \
             --notes "kmodcov guest images built from $INPUTS_RELEASE at $GITHUB_SHA by scripts/build_kmodcov_guest_images.py. Never edited: a rebuild takes the next number." \
             "${files[@]}" "$RUNNER_TEMP/SHA256SUMS"
+
+      - name: Stage the probe images
+        if: always() && env.ONLY != ''
+        run: |
+          set -euo pipefail
+          # A run that stopped before it planned has nothing to stage.
+          [ -s "$RUNNER_TEMP/plan/ids" ] || exit 0
+          # Only a guest a local smoke can run is staged: its kernel image, its build tree and
+          # the initramfs of its word size, which the builder names. A word size shared by
+          # several guests is staged once.
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$RUNNER_TEMP/probe"
+          mapfile -t ids < "$RUNNER_TEMP/plan/ids"
+          for id in "${ids[@]}"; do
+            initramfs=$(uv run python -m scripts.build_kmodcov_guest_images assets --with-userland "$id" \
+              | grep -E '^initramfs-')
+            if [ -f "$out/$id.bzImage" ] && [ -f "$out/$id-buildtree.tar.xz" ] && [ -f "$out/$initramfs" ]; then
+              cp "$out/$id.bzImage" "$out/$id-buildtree.tar.xz" "$out/$initramfs" "$RUNNER_TEMP/probe/"
+            fi
+          done
+
+      - name: Keep the probe images
+        if: always() && env.ONLY != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: kmodcov-guest-probe-images
+          path: ${{ runner.temp }}/probe/*
+          retention-days: 3
+          if-no-files-found: warn
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kmodcov-guest-logs
+          path: ${{ runner.temp }}/out/*.log
+          if-no-files-found: warn

@@ -137,6 +137,20 @@ through `tests/_fixtures/kmodcov_guests.py` into
 `tests/_fixtures/kmodcov_guest_pins.json` only, and refuse any file whose
 sha256 is not the pinned one.
 
+The guests from 4.4 on boot with `pci=noacpi`, the first of the recipe's own
+command-line words (after `console=ttyS0` and the lab address). The PC machine
+of QEMU before 9.2 builds its PCI interrupt routing table in a 128-pass ACPI
+loop, which a checked kernel run without hardware virtualisation can interpret
+very slowly. Kernels from 4.16 on stop any such loop after 30 seconds; when
+the loop is stopped, the network card gets no interrupt. The 4.4 kernel has no
+such limit: on QEMU 7.0 its network driver waits about 160 seconds at this
+point, and the hosted smoke runs out of time. With the word, the kernel routes
+interrupts from the firmware's MP table instead and skips the ACPI scan of the
+PCI root bridge. It then logs a block of `can't claim BAR` address conflicts
+and leaves the network card's I/O port range unassigned; the card works
+through its memory range. The 3.13 guest passes the hosted smoke with ACPI
+routing and keeps it.
+
 ### The guest-tree build columns
 
 Five build columns of `make kmodcov` compile the library and the demo
@@ -167,11 +181,98 @@ unpacked trees are a cache:
 (the stamp first), and the next provisioning fetches them again from the
 cache or the release.
 
+### The amd64 guest build columns
+
+The guest kernels from 3.13 on build in five amd64 images, one per Ubuntu
+release: `3.13-amd64` (14.04), `4.4-amd64` (16.04), `5.4-amd64` (20.04),
+`5.15-amd64` (22.04) and `6.17-amd64` (25.10), each tagged
+`otto-kmodcov-kernel:<id>`. They are not `make kmodcov` columns, so
+`--list` and the Makefile's kernel list leave them out, and they have no
+prepared tree; `scripts/provision_kmodcov_kernels.sh --help` names them.
+
+Each is built from mirrored inputs only. Its base is a `docker save`
+tarball loaded with `docker load` and named by its local image ID. Docker
+reports a different ID for the same loaded tarball on each image store:
+the manifest digest on the containerd store, the config digest (the
+tarball's `manifest.json` `Config`) on the classic store. `BASE_IDS` in
+the script pins both, and the script accepts either, builds from the one
+that matched, and refuses any other ID, naming both pins and what it found.
+Its toolchain is the list of debs in
+`scripts/kmodcov_guests/toolchains/<id>.debs`, one `<url> <sha256>` line
+each. The script installs them with `docker run --pull never --network
+none <base image ID> dpkg -i` and `docker commit`, with no Dockerfile, so
+no registry is consulted. A base that is not loaded is pulled by its digest
+on the dev VM, and refused instead when `OTTO_KMODCOV_NO_PULL=1`.
+
+`OTTO_KMODCOV_NO_PULL=1` makes a build mirror-only. Under it:
+
+- The amd64 guest build columns use only a base already loaded with
+  `docker load`.
+- Every `fetch` in the provisioning script downloads nothing: each pinned
+  file of any column or guest tree must already be in that column's
+  `_downloads/` (under `$OTTO_KMODCOV_KERNELS_DIR/<column>/`) with its
+  sha256.
+- The release-fetch helper `tests/_fixtures/kmodcov_guests.py`, which
+  provisioning calls for guest assets and inputs, downloads nothing: each file must
+  already be in the guest cache, `~/.cache/otto/kmodcov-guests/`, with its
+  pin.
+- `scripts/build_kmodcov_guest_images.py` reads each pinned input only from
+  a `--mirror` directory (not from its own download cache), uses only a
+  pinned BusyBox from a `--mirror` directory, runs the two Alpine images
+  the dropbear build uses by their local image IDs (either of the two
+  pinned per image in `images.dropbear_image_ids` in the recipe, for the
+  same reason as `BASE_IDS`), and runs every container
+  with `docker run --pull never`, so an image that was not loaded is
+  refused. The userland record names each Alpine image by the first
+  pinned ID, its manifest digest, whichever of the two docker reports, so
+  the record is the same bytes on either image store.
+- The docker run that prepares a column's tree passes `--pull never`.
+
+A missing or different file is refused by name. The switch does not reach
+the `docker build` of the 2.6.32 column or of the arm64 headers columns,
+which still pull their bases and packages, and it does not reach the
+gcov-4.7 wrapper provisioning writes to disk, which runs later with
+docker's own pull policy. All five columns are pinned: each base by the
+registry digest of its `linux/amd64` image manifest and by its two image
+IDs, and each toolchain by the closure of the packages `packages_for`
+names, checked against the release's signed `Packages` indexes. The 3.13,
+4.4 and 5.4 closures are resolved by apt inside their amd64 bases. The 5.15
+and 6.17 closures are resolved by apt run natively on arm64 against the
+amd64 base's package status and the signed amd64 indexes, because apt's
+signature check crashes under amd64 emulation for those releases. Each deb
+URL is its Launchpad `+files` link, which keeps serving a published file
+after the archive drops it; Ubuntu 25.10 is served by
+`archive.ubuntu.com`. A column whose base digest or either base image ID is
+not a full `sha256:` digest, or whose debs read `TO-FETCH` or are empty, is
+refused by the script and `scripts/build_kmodcov_guest_images.py` before
+anything is fetched.
+
+The 6.17 install and the 5.15 `-m32` compile run on a native amd64
+machine: a probe on the hosted runner built kg617-64 and kg515-32. Under
+the emulator on the arm64 dev VM, `dpkg -i` of the 6.17 toolchain and
+`gcc -m32` in the 5.15 image both crash with the qemu-user SIGSEGV below.
+
+Every amd64 column, these five and 2.6.32, needs the qemu-x86_64 binfmt
+handler on the arm64 dev VM; the script checks for
+`/proc/sys/fs/binfmt_misc/qemu-x86_64` (or the path in
+`OTTO_KMODCOV_BINFMT_CHECK`) before any docker work, so the hosted x86_64
+workflow, which runs them natively, sets `OTTO_KMODCOV_BINFMT_CHECK` to
+`/dev/null`.
+
+Building a 4.16-or-newer tree under amd64 emulation on the dev VM fails at
+`allnoconfig`: Ubuntu 20.04's flex 2.6.4 crashes under qemu-user 8.2.2
+(`x86_64-binfmt-P: QEMU internal SIGSEGV {code=MAPERR, addr=0x20}`, 3 of 3
+runs) while generating `scripts/kconfig/lexer.lex.c`. This hits 5.4, 5.15
+and 6.17; the hosted x86_64 workflow is the route for them.
+
 ### The two releases
 
 - `ci-assets-kmodcov-inputs-<n>` holds every input the build reads, byte
   for byte, so a rebuild never depends on an upstream that has moved:
-  the three kernel snapshots from git.kernel.org, the BusyBox binaries and
+  the three kernel snapshots from git.kernel.org, the five cdn.kernel.org
+  tarballs of the 3.13-and-newer guests, the five Ubuntu amd64 bases of the
+  guest build columns (`ubuntu-<release>-amd64.docker.tar.xz`) and their
+  toolchain debs, the BusyBox binaries and
   sources, the BusyBox 1.35.0 configuration, the dropbear 2012.55 source,
   the Alpine 3.5 packages dropbear is compiled with and the two Alpine 3.5
   images they are installed into (`docker save` of the pinned digests), the
@@ -185,8 +286,9 @@ cache or the release.
   or different file; the release's own `SHA256SUMS` is a convenience, not
   the check. The deb names have `~` and `+` replaced by `_`, because GitHub
   renames such names on upload; the rebuild matches files by sha256, so a
-  renamed asset still finds its pin. The two image tarballs are pinned by
-  their own bytes: `docker save` does not write the same bytes twice, so
+  renamed asset still finds its pin. The image tarballs
+  (`*.docker.tar.xz`) are pinned by their own bytes: `docker save` does
+  not write the same bytes twice, so
   saving the images again gives new files that need a new inputs release.
 - The inputs release does not hold everything a rebuild reads. Provisioning
   the `otto-kmodcov-kernel:2.6.32` build image pulls the Ubuntu 12.04 base
@@ -210,18 +312,43 @@ that still exist.
 
 ### Rebuilding and republishing
 
-The primary path builds the images on the dev VM with the script, uploads
-them by hand as a draft release, and leaves publishing to the owner:
+A release is built by the hosted workflow below. Today every unpublished
+guest goes into the next release, a release cannot ship a subset, and the
+dev VM cannot configure the 5.4, 5.15 and 6.17 kernels (see the flex crash
+above). On the dev VM, the commands in this section try named guests
+before a hosted run. They have built the 2.6 guests and their userland.
+The dev VM is the expected route for kg313-64 and kg44-64 (and their
+`-gcov` variants), but no build of them has been run there yet. The
+release is uploaded as a draft, and the owner publishes it. A
+published guest is never rebuilt or uploaded again: only the guests the
+pin file does not pin yet are built, and the shared userland
+(`initramfs-<w>.cpio.gz`, `userland-source-<w>.tar.xz`) stays in release
+1. `ids --unpublished` refuses the whole set, printing a `REFUSED:` line
+per cause and nothing on stdout, while any one unpublished guest's build
+column or recipe entry is not ready; a release cannot ship a subset.
 
 ```bash
-uv run python -m scripts.build_kmodcov_guest_images build \
-    kg2616-64 kg2616-32 kg2625-64 kg2625-32 kg2632-64 --out OUT
-uv run python -m scripts.build_kmodcov_guest_images smoke kg2616-64 --out OUT   # each id
+set -e   # a refusal from `ids` stops here instead of reaching `build` with no ids
+# The ids the dev VM can attempt; 5.4, 5.15 and 6.17 build on the hosted runner only.
+ids=$(uv run python -m scripts.build_kmodcov_guest_images ids kg313-64 kg313-64-gcov kg44-64 kg44-64-gcov)
+uv run python -m scripts.build_kmodcov_guest_images build $ids --out OUT
+for id in $ids; do
+    uv run python -m scripts.build_kmodcov_guest_images smoke "$id" --out OUT
+done
 uv run python -m scripts.build_kmodcov_guest_images sizes --out OUT
 ```
 
 The builds are reproducible: building kg2616-64, kg2625-32, kg2632-64 and
-both initramfs twice gave identical bytes.
+both initramfs twice gave identical bytes. The rebuilt shared userland in
+`OUT` must equal its release 1 pins before anything is uploaded:
+
+```bash
+uv run python -m scripts.build_kmodcov_guest_images assets --with-userland $ids \
+    | grep -E '^(initramfs|userland-source)-' \
+    | while read -r name; do
+        jq -r --arg n "$name" '"\(.assets[$n])  \($n)"' CHECKOUT/tests/_fixtures/kmodcov_guest_pins.json
+      done | (cd OUT && sha256sum -c --strict)
+```
 
 Upload each release as a draft with the next unused number `<n>`
 (`CHECKOUT` is the otto checkout). An
@@ -232,22 +359,32 @@ existing tag is never reused, draft or published:
 cd INPUTS
 gh release create ci-assets-kmodcov-inputs-<n> -R ludachrish3/otto-sh --draft \
     --title ci-assets-kmodcov-inputs-<n> --notes "kmodcov guest inputs" ./*
-# the guests, from the build's output directory
+# the new guests only (no userland), named in CHECKOUT, uploaded from the build's output directory
+cd CHECKOUT
+names=$(uv run python -m scripts.build_kmodcov_guest_images assets $ids)
 cd OUT
-names=$(jq -r '.assets | keys[]' CHECKOUT/tests/_fixtures/kmodcov_guest_pins.json)
 sha256sum $names > SHA256SUMS
 gh release create ci-assets-kmodcov-guests-<n> -R ludachrish3/otto-sh --draft \
     --title ci-assets-kmodcov-guests-<n> --notes "kmodcov guest images" $names SHA256SUMS
 ```
 
-The owner then publishes each draft. Afterwards, download the published
-assets and check them against the pin file (re-pinning first if `<n>` is
-new):
+The owner then publishes each draft. Then pin the new assets the way
+`tests/_fixtures/kmodcov_guests.py` reads them: add each name and its
+sha256 under `assets`, and map each name to `ci-assets-kmodcov-guests-<n>`
+under `asset_release`. The pin file's `release` stays
+`ci-assets-kmodcov-guests-1`, where every asset without an
+`asset_release` entry (the 2.6 guests and the shared userland) is served.
+Then download the new release and check exactly its assets against the
+pins:
 
 ```bash
 gh release download ci-assets-kmodcov-guests-<n> -R ludachrish3/otto-sh --dir CHECK
-jq -r '.assets | to_entries[] | "\(.value)  \(.key)"' \
-    CHECKOUT/tests/_fixtures/kmodcov_guest_pins.json | (cd CHECK && sha256sum -c --strict)
+jq -r --arg r ci-assets-kmodcov-guests-<n> \
+    '.asset_release | to_entries[] | select(.value == $r) | .key' \
+    CHECKOUT/tests/_fixtures/kmodcov_guest_pins.json \
+  | while read -r name; do
+      jq -r --arg n "$name" '"\(.assets[$n])  \($n)"' CHECKOUT/tests/_fixtures/kmodcov_guest_pins.json
+    done | (cd CHECK && sha256sum -c --strict)
 ```
 
 `build_kmodcov_guest_images.py` reads inputs from `--mirror` directories
@@ -255,20 +392,79 @@ first. Its published mirror URL (`MIRROR_BASE_URL`) stays unset until the
 inputs release exists, so until then a build without `--mirror` downloads
 each input from its upstream URL and checks it against the recipe's pin.
 
-`.github/workflows/kmodcov-guest-images.yml` is the rebuild path. Run by
-hand with a new `release_number` and an `inputs_release_number` that must
-equal the inputs release the pin file names, it fetches that release and
-checks every file against the committed pins, builds every guest on an
-`ubuntu-24.04` runner, smoke-boots each, and uploads the outputs as a
-**draft** `ci-assets-kmodcov-guests-<n>`; it refuses a number that already
-exists and never publishes. The workflow has not yet run on a hosted
-runner, so the first run may need fixes. To republish:
+`.github/workflows/kmodcov-guest-images.yml` is the rebuild path, run by
+hand on an `ubuntu-24.04` runner. Its `inputs_release_number` must equal
+the inputs release the pin file names; it fetches that release and checks
+every file against the committed pins. It never names a guest itself: the
+builder's `ids`, `columns` and `assets` subcommands give it the guest ids,
+their build columns and the asset names, and a unit test holds the
+workflow's own id check equal to `ids`. It has two modes:
 
-1. Run the workflow, or the commands above, for the next number.
+- **Release mode** (`release_number` set, `only` empty) builds only the
+  guests the pin file does not pin yet (`ids --unpublished`), smoke-boots
+  each, and uploads their files as a **draft**
+  `ci-assets-kmodcov-guests-<n>`. The five 2.6 guests stay in release 1
+  and are never rebuilt. The shared userland (`initramfs-<w>.cpio.gz`,
+  `userland-source-<w>.tar.xz`) also stays in release 1: the run rebuilds
+  it and fails unless the bytes equal their pins, and does not upload it.
+  The workflow refuses a number that already exists and never publishes.
+  Before building and again just before creating the draft, it lists every
+  `ci-assets-kmodcov-guests-*` release, drafts included, and refuses the
+  run if any planned asset is already in one of them, so a second number
+  dispatched before the pin commit lands cannot upload the same guests
+  again.
+- **Probe mode** (`only` set to guest ids separated by single spaces,
+  `release_number` empty) builds and smokes just those guests. After a
+  successful build every guest is smoked, even when an earlier smoke
+  fails, and the step then names the guests that failed. It keeps the
+  build and smoke logs as a workflow artifact, and keeps the images of each
+  guest that built completely (kernel image, build tree and the initramfs
+  of its word size) for three days as the `kmodcov-guest-probe-images`
+  artifact; a local smoke also needs the guest's build image loaded. It
+  skips both release steps, so it never creates, edits or uploads a
+  release. Use it to try a newly mirrored column before a release run:
+
+  ```bash
+  gh workflow run kmodcov-guest-images.yml -f only=kg54-64 -f inputs_release_number=<n>
+  ```
+
+The first step refuses a malformed or unknown `only`, and `only` together with
+`release_number`. Either mode refuses, before loading anything, a guest whose
+build column's toolchain is not mirrored yet. The build images come from the
+`docker save` tarballs of the inputs release, and each build column's debs are
+copied from its `MANIFEST.tsv` rows; a column with no row, or a row naming a
+file not among the verified inputs, fails the step. Provisioning then runs
+with `OTTO_KMODCOV_NO_PULL=1`, so a base missing from the tarballs is refused,
+not pulled, and no deb or source is downloaded. In both modes, BusyBox comes
+only from the verified inputs release, as a pinned copy; a missing or
+different copy fails the build. A probe of a 2.6 guest provisions the 2.6.32
+image, whose gcc 4.7 debs and `linux-2.6.32.71.tar.xz` must be in the inputs
+release; that image's `docker build` still pulls the Ubuntu 12.04 base from
+Docker Hub and its packages from old-releases.ubuntu.com, which the switch
+does not stop. Every other step runs with `OTTO_KMODCOV_NO_PULL=1` set for the
+whole job, so the build and the smoke take inputs, BusyBox and images only
+from the inputs release. Release mode never builds a 2.6 guest. On a hosted
+runner every guest from 3.13 on builds and passes the smoke, as its
+`otto_kmodcov` build and as its `-gcov` build. Not yet proven there: a
+release-mode run through to its draft. To republish:
+
+1. Run the workflow, or the commands above, for the next number. The
+   workflow refuses the run if any guest it would upload is already in a
+   guests release, draft or published.
 2. The owner publishes the draft.
-3. Download the published assets, write their sha256 into
-   `tests/_fixtures/kmodcov_guest_pins.json` with the new `release`, and
-   commit that.
+3. Pin the new assets under `assets` and `asset_release` as above,
+   leaving `release` unchanged, check the download against them, and
+   commit the pin file.
+
+Two rules follow from the guard:
+
+- A draft that was abandoned or only partly uploaded, and never
+  published, is deleted by the maintainer before the next release run.
+  Deleting an unpublished draft is not editing a published release. The
+  next run reuses nothing of it and takes the next unused number.
+- Release mode builds only guests that have no pins. This workflow does
+  not rebuild a guest that is already published, and a recipe change to a
+  published guest needs that designed first.
 
 ### Every change to stock source
 

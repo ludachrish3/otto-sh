@@ -1,0 +1,49 @@
+# The toolchain of the 5.15-amd64 guest build column: the .deb files that
+# scripts/provision_kmodcov_kernels.sh installs with `dpkg -i` into the column's pinned
+# base image, with no network. One "<url> <sha256>" line per deb; lines starting with
+# # and blank lines are ignored. The mirroring step fills this file with the closure of:
+# packages: gcc make binutils libc6-dev bc kmod flex bison libelf-dev
+https://launchpad.net/ubuntu/+archive/primary/+files/bc_1.07.1-3build1_amd64.deb 928e0bd1f8b3718be0271ab25d6b95902bdc63fdba0bfc15e078e243ba74aab8
+https://launchpad.net/ubuntu/+archive/primary/+files/binutils_2.38-4ubuntu2.14_amd64.deb 69673e17c725e6434f4221fa60a2643a4f5d3407aa95c50371af8a846e154e6b
+https://launchpad.net/ubuntu/+archive/primary/+files/binutils-common_2.38-4ubuntu2.14_amd64.deb d60c3ebcb14a4880f607f667ef900f8cb9d13412e14efe4ba0fd2807443f9238
+https://launchpad.net/ubuntu/+archive/primary/+files/binutils-x86-64-linux-gnu_2.38-4ubuntu2.14_amd64.deb e9f3c478451b96bdea13c7010332e497f7c30f9d8fafa169ec735802ccdf3ac4
+https://launchpad.net/ubuntu/+archive/primary/+files/libbinutils_2.38-4ubuntu2.14_amd64.deb f07f596cd688422fb9b57a140f24687f6266dba0f428586f4ee8971e53fdcb6a
+https://launchpad.net/ubuntu/+archive/primary/+files/libctf0_2.38-4ubuntu2.14_amd64.deb 6323a429311d2bd29b134b96ec8133a92b90ea72d3acdae35f08f5c635a1c57c
+https://launchpad.net/ubuntu/+archive/primary/+files/libctf-nobfd0_2.38-4ubuntu2.14_amd64.deb 02c5f8c37bd1ce4b345fa079ba20e4eba1d95f68d9c54b4050c11463729dc55e
+https://launchpad.net/ubuntu/+archive/primary/+files/bison_3.8.2+dfsg-1ubuntu0.22.04.1_amd64.deb 40ba998a24ce53a420fc3f8188b833fde276564df1a7e90acaf875f4f9b76c4e
+https://launchpad.net/ubuntu/+archive/primary/+files/libelf1_0.186-1ubuntu0.2_amd64.deb 8a6e04ce4a2749b3c0938cb95064ffdf330bfeef62c8a69ba5a2391e7d1127e6
+https://launchpad.net/ubuntu/+archive/primary/+files/libelf-dev_0.186-1ubuntu0.2_amd64.deb 0bf600f11f033e482ebed4257ffcb8db67f47c24a2f9f68d2e52086e992b28bf
+https://launchpad.net/ubuntu/+archive/primary/+files/flex_2.6.4-8build2_amd64.deb 980674f410fa6cb5e41d1bdf434a9391dcec0ac8fae5194cd90f9598ae074d8d
+https://launchpad.net/ubuntu/+archive/primary/+files/cpp-11_11.4.0-1ubuntu1~22.04.5_amd64.deb a41a9adf09ae37238e6a18bc47d1a9d237ba9e255e99819828d179cb0e60e1ff
+https://launchpad.net/ubuntu/+archive/primary/+files/gcc-11_11.4.0-1ubuntu1~22.04.5_amd64.deb ba6d059eb9b01f91b1377ad4df28a727cfb01db8983e5a6d55c487fbf8c18d3b
+https://launchpad.net/ubuntu/+archive/primary/+files/gcc-11-base_11.4.0-1ubuntu1~22.04.5_amd64.deb 8aa1a2819e36a05d5a902c3c8cc197b90e2c6a55ac9ccf1be6e1f20eaca87e4d
+https://launchpad.net/ubuntu/+archive/primary/+files/libasan6_11.4.0-1ubuntu1~22.04.5_amd64.deb 6643ebc364ff3630c7499d79955c36624164221df07bd3f0dd0c38d266f95e7e
+https://launchpad.net/ubuntu/+archive/primary/+files/libgcc-11-dev_11.4.0-1ubuntu1~22.04.5_amd64.deb c605e7b7e63d3ed23e53378332024ca1519f684ef4a1849c641580b9ff2dc933
+https://launchpad.net/ubuntu/+archive/primary/+files/libtsan0_11.4.0-1ubuntu1~22.04.5_amd64.deb d74ae9a2874beefad5ea0c325944f94fb19ff0f97977ccfe63597daa2883c0a5
+https://launchpad.net/ubuntu/+archive/primary/+files/libatomic1_12.3.0-1ubuntu1~22.04.5_amd64.deb fc9bf713bea6a2bf6c7a5e9a1b7bdd3c40e2089eb88ad45cd3178a8ce8560272
+https://launchpad.net/ubuntu/+archive/primary/+files/libcc1-0_12.3.0-1ubuntu1~22.04.5_amd64.deb 36eafc65dc3f7b9c2ea00b7a05a828ebb344262367e6b2d2c6169cac3f3682c0
+https://launchpad.net/ubuntu/+archive/primary/+files/libgomp1_12.3.0-1ubuntu1~22.04.5_amd64.deb 8527ebbdda9ebc63102676f8de0c7de2ec02e9fec96f8f850919826718f412fa
+https://launchpad.net/ubuntu/+archive/primary/+files/libitm1_12.3.0-1ubuntu1~22.04.5_amd64.deb 862427c9928eb3a0bb7d2771940019c55147620f2faa9e4a5faa39b1d4ebdde5
+https://launchpad.net/ubuntu/+archive/primary/+files/liblsan0_12.3.0-1ubuntu1~22.04.5_amd64.deb c6c409220ceb20e8bf03e51ec3a63034a4a987e3688465dba1b5999be1a2422b
+https://launchpad.net/ubuntu/+archive/primary/+files/libquadmath0_12.3.0-1ubuntu1~22.04.5_amd64.deb bcb6e4878849b24ae5e3fa0fb5741093ef5dbefa4b9fb74ec80a098251392fd4
+https://launchpad.net/ubuntu/+archive/primary/+files/libubsan1_12.3.0-1ubuntu1~22.04.5_amd64.deb 8df49113e0624be53a8cdc3ff24d59705e955134b2f7326a00f54d82e362843d
+https://launchpad.net/ubuntu/+archive/primary/+files/cpp_11.2.0-1ubuntu1_amd64.deb 44f881cf66bfaac163a6c45b4bfb5e79a40780b96af78bec6e9c58f973b8d7bd
+https://launchpad.net/ubuntu/+archive/primary/+files/gcc_11.2.0-1ubuntu1_amd64.deb be895c1a9611905254f818c41092f147f5f2a566f87f1817b5c36d977020bea7
+https://launchpad.net/ubuntu/+archive/primary/+files/libc6-dev_2.35-0ubuntu3.19_amd64.deb fb10d8aeac0309f49329d38da06abdbe0068dd191153281cf6dfccdb61d2ffa2
+https://launchpad.net/ubuntu/+archive/primary/+files/libc-dev-bin_2.35-0ubuntu3.19_amd64.deb 6d786ed3aa769f40e0e6ec8bb37e92ab137df6926e88c47b653f1a2a0009c6ea
+https://launchpad.net/ubuntu/+archive/primary/+files/libisl23_0.24-2build1_amd64.deb 4cb0faab32c896165cf4ebe3c3ebce3176bf869453636d7fe8be89dccc2ae5af
+https://launchpad.net/ubuntu/+archive/primary/+files/kmod_29-1ubuntu1.1_amd64.deb 242f8b1c109b282ebee016d7afb2461fa846106bbfc2fb4296a0be3c8f646cfd
+https://launchpad.net/ubuntu/+archive/primary/+files/libkmod2_29-1ubuntu1.1_amd64.deb 29f9e84907601e604d16fc892829d50ac32415da04f9b1ce6b1f8c4ed9b93d1f
+https://launchpad.net/ubuntu/+archive/primary/+files/libnsl-dev_1.3.0-2build2_amd64.deb e93aa448fe708a4bbfcc40b2a8cab6f5f88896174a301caab2719f734e08a621
+https://launchpad.net/ubuntu/+archive/primary/+files/libsigsegv2_2.13-1ubuntu3_amd64.deb 894fcb0804df54dca59edbd0860d6f3eeac25d1555aebd3fa99d80665969f891
+https://launchpad.net/ubuntu/+archive/primary/+files/libtirpc-dev_1.3.2-2ubuntu0.1_amd64.deb f4254aff5a32ef3c9fca06d3f4f2eff71c93b9393cc1ecc718f7478a5d6a83da
+https://launchpad.net/ubuntu/+archive/primary/+files/libcrypt-dev_4.4.27-1_amd64.deb a79be2f6e45823dcc09e04d5e98c88ec88d07d5b8895d05b875a8ade8b345efa
+https://launchpad.net/ubuntu/+archive/primary/+files/linux-libc-dev_5.15.0-208.218_amd64.deb 512d7b7b3f393d88257fbf4a02d9e23481e69afba0804381e824fc7805306865
+https://launchpad.net/ubuntu/+archive/primary/+files/m4_1.4.18-5ubuntu2_amd64.deb 572a544d2c18bf49d25c465720c570cd8e6e38731386ac9c0a7f29bed2486f3e
+https://launchpad.net/ubuntu/+archive/primary/+files/make_4.3-4.1build1_amd64.deb 080b79a1a1623a2e6c6eead37d62b15fdf2c3dbfeafe8ecf5e31c54eb09eadcc
+https://launchpad.net/ubuntu/+archive/primary/+files/libmpc3_1.2.1-2build1_amd64.deb 6cd43b60ac14890737a3402a35350d6696bc1521de8731cdecc9e7ef10041446
+https://launchpad.net/ubuntu/+archive/primary/+files/libmpfr6_4.1.0-3build3_amd64.deb ffdc36247e5fc96ba3fca5a9448856c9327e93631ce5646acd9fffd286d10de3
+https://launchpad.net/ubuntu/+archive/primary/+files/libreadline8_8.1.2-1_amd64.deb 51fd16f608efa710c987e4b071ffba0bec63a9ac8e55eddd5770f5e5252edc09
+https://launchpad.net/ubuntu/+archive/primary/+files/readline-common_8.1.2-1_all.deb a78d02935f6107a12d3d349c25ce4f92fcdcbf6b65e37f1f5a13a9054b5b9e94
+https://launchpad.net/ubuntu/+archive/primary/+files/rpcsvc-proto_1.4.2-0ubuntu6_amd64.deb 447c6d8f7624a3d728a12232440d3f10e6e53bbf60cc202b7beb8a3bc9f7acc9
+https://launchpad.net/ubuntu/+archive/primary/+files/zlib1g-dev_1.2.11.dfsg-2ubuntu9.2_amd64.deb 679f94589586a433c31fa9f705a6fd2e3bfa2407542ba06227ce14f821647764

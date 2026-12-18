@@ -9,7 +9,7 @@ from jsonschema import Draft202012Validator
 
 from scripts.render_kmodcov_matrix import main as render_main
 from scripts.render_kmodcov_matrix import render
-from tests._fixtures import kmodcov_matrix
+from tests._fixtures import kmodcov_guests, kmodcov_matrix
 from tests._fixtures.kmodcov_matrix import (
     BED,
     BUILD,
@@ -591,3 +591,8 @@ def test_the_guest_section_says_which_guest_columns_were_measured(monkeypatch):
     never = provenance_row("kg2625-64-clang")
     assert "not measured yet" in never
     assert "| loaded |" not in never
+
+
+def test_guest_columns_are_the_published_guests_only():
+    assert sorted({p.guest for p in guest_profiles()}) == sorted(kmodcov_guests.GUESTS)
+    assert {p.guest: p.word for p in guest_profiles()}["kg2616-32"] == 32

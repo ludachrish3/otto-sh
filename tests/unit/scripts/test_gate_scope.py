@@ -1072,7 +1072,9 @@ def test_a_kmodcov_change_runs_its_direct_tests():
             "tests/unit/cov",
             "tests/unit/host/test_kmod_tool_kind.py",
             "tests/unit/host/test_kmodcov_guest_lab_entries.py",
+            "tests/unit/scripts/test_build_kmodcov_guest_cli.py",
             "tests/unit/scripts/test_build_kmodcov_guest_images.py",
+            "tests/unit/test_kmodcov_cells_data.py",
             "tests/unit/test_kmodcov_compat_overrides.py",
             "tests/unit/test_kmodcov_export.py",
             "tests/unit/test_kmodcov_guest_kernel_log.py",
@@ -1219,6 +1221,7 @@ _WORKFLOW_QUICK = (
     'make quick PATHS="tests/unit/host/test_busybox_artifacts.py '
     "tests/unit/host/test_cut_sweep_shards.py "
     "tests/unit/host/test_kmodcov_guest_assets.py "
+    "tests/unit/scripts/test_build_kmodcov_guest_cli.py "
     'tests/unit/test_declared_harness_bounds.py"'
 )
 

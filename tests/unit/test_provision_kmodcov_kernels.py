@@ -9,6 +9,7 @@ network fetch. The provisioning itself is dev-VM work and is proven by
 `make kmodcov` building against what it left behind.
 """
 
+import hashlib
 import os
 import re
 import shutil
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._fixtures.kmodcov_unmirrored import unmirrored_script
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -492,3 +494,473 @@ def test_clang_packages_without_their_libraries_are_refused(tmp_path: Path):
     lib_dir = tmp_path / "kernels" / "clang-21" / "usr" / "lib" / "llvm-21" / "lib"
     assert [p for p in lib_dir.iterdir() if p.is_symlink()] == []
     assert not (tmp_path / "kernels" / ".prepared-clang-21").exists()
+
+
+RECIPE_HASHES = {
+    "2.6.32": "11a91afc2fc620efeb2716fe1ceabc52d0ceac14550aff2bff9e69ae18126c6b",
+    "3.13": "695f3530db461596d7d3006333700214d327b16a383989abacc71255357b7360",
+    "4.4": "bf283d972f17d1f6910fcad657a07d88a6f9fe0dfa9a5727483a8ab6505a6bc8",
+    "5.4": "d510a930f2745553ed722917824b858c3cf6eb368507845239ac62b37bb356dd",
+    "5.15": "c03d39cccab745127c04c3f7616e320dd6223ae6cbe42920319a3e0d78bd8375",
+    "6.17": "bcfd69106834fdeb99e4bc13f040611f6132dbf58848917e388b67d0f2d360ba",
+}
+AMD64 = ["3.13-amd64", "4.4-amd64", "5.4-amd64", "5.15-amd64", "6.17-amd64"]
+
+
+def test_every_guest_build_column_is_mirrored():
+    for column in AMD64:
+        done = _sourced('column_ready "$1"', column)
+        assert done.returncode == 0, done.stderr
+
+
+def _sourced(
+    program: str, *args: str, path: str = "/usr/bin:/bin", env: "dict[str, str] | None" = None
+) -> subprocess.CompletedProcess:
+    # provision_recipe()'s mechanism: the script is $1, never $0, so its main() never runs
+    return subprocess.run(
+        ["bash", "-c", f'source "$1"; shift; {program}', "bash", str(SCRIPT), *args],
+        capture_output=True,
+        text=True,
+        env={"PATH": path, **(env or {})},
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("column", list(RECIPE_HASHES))
+def test_the_existing_columns_keep_their_recipe(column):
+    assert _sourced('recipe_for "$1"', column).stdout.strip() == RECIPE_HASHES[column]
+
+
+@pytest.mark.parametrize("column", AMD64)
+def test_an_amd64_column_is_an_image_only_amd64_row_on_a_local_base(column):
+    assert _sourced('column_field "$1" 2', column).stdout.strip() == "linux/amd64"
+    assert _sourced('column_field "$1" 5', column).stdout.strip() == "-"
+    text = _sourced('dockerfile_for "$1" ignored', column).stdout
+    assert "FROM" not in text
+    assert "apt-get" not in text
+    assert "dpkg -i /ctx/*.deb" in text
+    assert re.fullmatch(r"[0-9a-f]{64}", _sourced('recipe_for "$1"', column).stdout.strip())
+
+
+@pytest.mark.parametrize("column", AMD64)
+@pytest.mark.parametrize("fn", ["downloads_for", "context_pins_for", "tree_pins_for"])
+def test_the_pin_sets_succeed_under_errexit(column, fn):
+    done = _sourced(f'set -euo pipefail; out=$({fn} "$1"); printf "[%s]" "$out"', column)
+    assert done.returncode == 0, done.stderr
+    if fn == "tree_pins_for":
+        assert done.stdout == "[]"  # image only: no tree
+        return
+    lines = done.stdout[1:-1].splitlines()
+    debs = (SCRIPT.parent / "kmodcov_guests" / "toolchains" / f"{column}.debs").read_text()
+    assert lines == [line for line in debs.splitlines() if line and not line.startswith("#")]
+    assert all(re.fullmatch(r"https://\S+\.deb [0-9a-f]{64}", line) for line in lines)
+
+
+def test_the_amd64_columns_are_not_make_kmodcov_columns():
+    assert not {row[0] for row in listed()} & set(AMD64)
+
+
+@pytest.mark.parametrize(
+    ("column", "extra"),
+    [
+        ("3.13-amd64", False),
+        ("4.4-amd64", False),
+        ("5.4-amd64", True),
+        ("5.15-amd64", True),
+        ("6.17-amd64", True),
+    ],
+)
+def test_each_column_names_the_packages_its_kernel_needs(column, extra):
+    got = set(_sourced('packages_for "$1"', column).stdout.split())
+    assert {"gcc", "make", "binutils", "libc6-dev", "bc", "kmod"} <= got
+    assert ({"flex", "bison", "libelf-dev"} <= got) is extra
+
+
+def _recording(bin_dir: Path, tool: str, calls: Path) -> None:
+    (bin_dir / tool).write_text(f'#!/bin/sh\necho {tool} "$@" >> {calls}\nexit 1\n')
+    (bin_dir / tool).chmod(0o755)
+
+
+@pytest.mark.parametrize("column", AMD64)
+def test_an_unmirrored_column_is_refused_before_any_fetch_or_docker(tmp_path, column):
+    calls = tmp_path / "calls"
+    bin_dir = _bin_dir_with_real_tools(
+        tmp_path, ("sha256sum", "dpkg", "tar", "xz", "mkdir", "cat", "grep", "tr", "basename")
+    )
+    for tool in ("docker", "curl"):
+        _recording(bin_dir, tool, calls)
+    done = subprocess.run(
+        ["/bin/bash", str(unmirrored_script(tmp_path, column)), column],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            "PATH": str(bin_dir),
+            "OTTO_KMODCOV_KERNELS_DIR": str(tmp_path / "k"),
+            "OTTO_KMODCOV_BINFMT_CHECK": str(SCRIPT),
+        },
+    )
+    assert done.returncode == 1
+    assert f"{column}: its toolchain is not mirrored yet" in done.stderr
+    assert not calls.exists()
+
+
+_BASE = "sha256:" + "ab" * 32  # the manifest digest: the image ID on the containerd store
+_CONFIG = "sha256:" + "cf" * 32  # the config digest: the image ID on the classic store
+_OTHER = "sha256:" + "cd" * 32
+
+
+def _docker_stub(tmp_path: Path, inspect_id: "str | dict[str, str] | None") -> Path:
+    """A docker that records every call and answers `image inspect <ref>` with *inspect_id*.
+
+    A dict answers per ref (a ref it does not name is not found); a string answers every ref;
+    None: no image is found.
+    """
+    calls = tmp_path / "calls"
+    if isinstance(inspect_id, dict):
+        cases = "".join(f'  "{ref}") echo "{got}"; exit 0 ;;\n' for ref, got in inspect_id.items())
+        answer = f'case "$5" in\n{cases}  *) exit 1 ;;\nesac'
+    else:
+        answer = f'echo "{inspect_id}"; exit 0' if inspect_id else "exit 1"
+    (tmp_path / "docker").write_text(
+        f'#!/bin/sh\necho "$@" >> {calls}\n'
+        f'case "$1 $2" in "image inspect")\n{answer} ;; esac\nexit 0\n'
+    )
+    (tmp_path / "docker").chmod(0o755)
+    return calls
+
+
+def _with_base(cmd: str) -> str:
+    # the test pins BASE_IDS for 5.4-amd64 in the sourced shell; nothing on disk changes
+    return f'BASE_IDS=("5.4-amd64|{_BASE}|{_CONFIG}"); {cmd}'
+
+
+def _inspect(ref: str) -> str:
+    return f"image inspect --format {{{{.Id}}}} {ref}"
+
+
+def _ensure(tmp_path: Path) -> subprocess.CompletedProcess:
+    return _sourced(
+        _with_base('ensure_base "$1"'),
+        "5.4-amd64",
+        path=f"{tmp_path}:/usr/bin:/bin",
+        env={"OTTO_KMODCOV_NO_PULL": "1"},
+    )
+
+
+def test_the_pinned_base_id_is_accepted(tmp_path):
+    calls = _docker_stub(tmp_path, _BASE)
+    done = _ensure(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == _BASE
+    assert calls.read_text().splitlines() == [_inspect(_BASE)]
+
+
+def test_a_containerd_store_id_is_accepted(tmp_path):
+    calls = _docker_stub(tmp_path, {_BASE: _BASE})
+    done = _ensure(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == _BASE
+    assert calls.read_text().splitlines() == [_inspect(_BASE)]
+
+
+def test_a_classic_store_id_is_accepted(tmp_path):
+    calls = _docker_stub(tmp_path, {_CONFIG: _CONFIG})
+    done = _ensure(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == _CONFIG
+    assert calls.read_text().splitlines() == [_inspect(_BASE), _inspect(_CONFIG)]
+
+
+def test_a_wrong_base_id_is_refused(tmp_path):
+    _docker_stub(tmp_path, _OTHER)
+    done = _ensure(tmp_path)
+    assert done.returncode == 1
+    assert done.stdout == ""
+    assert f"not the pinned {_BASE} or {_CONFIG}" in done.stderr
+    assert _OTHER in done.stderr
+
+
+def test_a_missing_base_with_pulling_off_is_refused_without_a_pull(tmp_path):
+    calls = _docker_stub(tmp_path, None)
+    done = _ensure(tmp_path)
+    assert done.returncode == 1
+    assert "pulling is off" in done.stderr
+    assert f"{_BASE} or {_CONFIG}" in done.stderr
+    assert calls.read_text().splitlines() == [_inspect(_BASE), _inspect(_CONFIG)]
+
+
+def test_the_recipe_names_both_pinned_ids_and_reads_no_docker(tmp_path):
+    calls = _docker_stub(tmp_path, _CONFIG)
+    done = _sourced(
+        _with_base('dockerfile_for "$1" ignored'), "5.4-amd64", path=f"{tmp_path}:/usr/bin:/bin"
+    )
+    assert done.stdout.splitlines()[0] == f"BASE_ID {_BASE} {_CONFIG}"
+    assert not calls.exists()
+
+
+def _build_amd64(
+    tmp_path: Path, base: str = _BASE
+) -> "tuple[subprocess.CompletedProcess, list[str]]":
+    done = _sourced(
+        _with_base('build_amd64_image "$1" "$2" /ctx "$3"'),
+        "5.4-amd64",
+        "f" * 64,
+        base,
+        path=f"{tmp_path}:/usr/bin:/bin",
+        env={"OTTO_KMODCOV_NO_PULL": "1"},
+    )
+    return done, (tmp_path / "calls").read_text().splitlines()
+
+
+_RUN = re.compile(
+    r"run --name (otto-kmodcov-build-5\.4-amd64-\S+) --pull never --network none "
+    r"--platform linux/amd64 -v /ctx:/ctx:ro (\S+) sh -c dpkg -i /ctx/\*\.deb"
+)
+
+
+def test_the_amd64_image_is_built_from_the_base_id_with_no_registry_access(tmp_path):
+    _docker_stub(tmp_path, _BASE)
+    done, lines = _build_amd64(tmp_path)
+    assert done.returncode == 0, done.stderr
+    (m,) = [m for m in map(_RUN.fullmatch, lines) if m]
+    name = m.group(1)
+    assert m.group(2) == _BASE
+    assert (
+        f"commit --change LABEL otto.kmodcov.recipe={'f' * 64} {name} otto-kmodcov-kernel:5.4-amd64"
+    ) in lines
+    assert lines[-1] == f"rm {name}"
+    assert not any(line.split()[0] in ("pull", "build", "buildx") for line in lines)
+
+
+def test_the_amd64_image_is_built_from_the_resolved_classic_id(tmp_path):
+    _docker_stub(tmp_path, _CONFIG)
+    done, lines = _build_amd64(tmp_path, _CONFIG)
+    assert done.returncode == 0, done.stderr
+    (m,) = [m for m in map(_RUN.fullmatch, lines) if m]
+    assert m.group(2) == _CONFIG
+
+
+def test_build_image_runs_the_base_ensure_base_resolved(tmp_path):
+    _docker_stub(tmp_path, {_CONFIG: _CONFIG})
+    root = tmp_path / "k"
+    (root / "5.4-amd64" / "_downloads").mkdir(parents=True)
+    done = _sourced(
+        _with_base(f'ROOT={root}; context_pins_for() {{ :; }}; build_image "$1" "$2"'),
+        "5.4-amd64",
+        "f" * 64,
+        path=f"{tmp_path}:/usr/bin:/bin",
+        env={"OTTO_KMODCOV_NO_PULL": "1"},
+    )
+    assert done.returncode == 0, done.stderr
+    lines = (tmp_path / "calls").read_text().splitlines()
+    (m,) = [
+        m
+        for m in map(
+            _RUN.fullmatch,
+            [line.replace(str(root / "5.4-amd64" / "image"), "/ctx") for line in lines],
+        )
+        if m
+    ]
+    assert m.group(2) == _CONFIG
+
+
+def test_each_build_names_its_own_container(tmp_path):
+    names = []
+    for run in ("a", "b"):
+        (tmp_path / run).mkdir()
+        _docker_stub(tmp_path / run, _BASE)
+        _, lines = _build_amd64(tmp_path / run)
+        names += [m.group(1) for m in map(_RUN.fullmatch, lines) if m]
+    assert len(set(names)) == 2
+
+
+def test_a_failing_run_commits_nothing_and_still_removes_its_container(tmp_path):
+    calls = tmp_path / "calls"
+    (tmp_path / "docker").write_text(
+        f'#!/bin/sh\necho "$@" >> {calls}\n[ "$1" = run ] && exit 3\nexit 0\n'
+    )
+    (tmp_path / "docker").chmod(0o755)
+    done, lines = _build_amd64(tmp_path)
+    assert done.returncode != 0
+    assert not any(line.startswith("commit ") for line in lines)
+    (m,) = [m for m in map(_RUN.fullmatch, lines) if m]
+    assert lines[-1] == f"rm {m.group(1)}"
+
+
+def _pull_stub(tmp_path: Path, pulled_id: str) -> Path:
+    """A docker whose first `image inspect` finds nothing and whose later ones find *pulled_id*."""
+    calls = tmp_path / "calls"
+    (tmp_path / "docker").write_text(
+        f'#!/bin/sh\necho "$@" >> {calls}\n'
+        'case "$1 $2" in "image inspect")\n'
+        f'  [ -e {tmp_path}/pulled ] || exit 1; echo "{pulled_id}"; exit 0 ;;\n'
+        f'"pull "*) touch {tmp_path}/pulled ;;\nesac\nexit 0\n'
+    )
+    (tmp_path / "docker").chmod(0o755)
+    return calls
+
+
+def _ensure_with_pull(tmp_path: Path) -> subprocess.CompletedProcess:
+    program = _with_base(
+        'COLUMNS=("5.4-amd64|linux/amd64|ubuntu@sha256:12ef|gcc|-"); ensure_base "$1"'
+    )
+    return _sourced(program, "5.4-amd64", path=f"{tmp_path}:/usr/bin:/bin")
+
+
+def test_a_missing_base_is_pulled_by_digest_for_its_platform_then_checked(tmp_path):
+    calls = _pull_stub(tmp_path, _BASE)
+    done = _ensure_with_pull(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert calls.read_text().splitlines() == [
+        _inspect(_BASE),
+        _inspect(_CONFIG),
+        "pull --platform linux/amd64 ubuntu@sha256:12ef",
+        _inspect(_BASE),
+    ]
+
+
+def test_a_pulled_base_with_another_id_is_refused(tmp_path):
+    _pull_stub(tmp_path, _OTHER)
+    done = _ensure_with_pull(tmp_path)
+    assert done.returncode == 1
+    assert f"not the pinned {_BASE} or {_CONFIG}" in done.stderr
+
+
+def test_a_grep_error_in_tree_pins_for_still_fails(tmp_path):
+    real = shutil.which("grep", path=os.defpath)
+    (tmp_path / "grep").write_text(f'#!/bin/sh\n[ "$1" = -vFxf ] && exit 2\nexec {real} "$@"\n')
+    (tmp_path / "grep").chmod(0o755)
+    done = _sourced(
+        'set -euo pipefail; out=$(tree_pins_for "$1"); echo reached',
+        "2.6.32",
+        path=f"{tmp_path}:/usr/bin:/bin",
+    )
+    assert done.returncode != 0
+    assert "reached" not in done.stdout
+
+
+@pytest.mark.parametrize("column", AMD64)
+def test_an_unmirrored_column_is_refused_before_the_binfmt_check(tmp_path, column):
+    done = subprocess.run(
+        ["/bin/bash", str(unmirrored_script(tmp_path, column)), column],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "OTTO_KMODCOV_KERNELS_DIR": str(tmp_path / "k"),
+            "OTTO_KMODCOV_BINFMT_CHECK": str(tmp_path / "absent"),
+        },
+    )
+    assert done.returncode == 1
+    assert f"{column}: its toolchain is not mirrored yet" in done.stderr
+    assert "qemu-user-static" not in done.stderr
+
+
+_DIGEST = "ubuntu@sha256:" + "12" * 32
+_DEB = "https://example.invalid/gcc.deb " + "ab" * 32
+
+
+@pytest.mark.parametrize(
+    ("debs", "digest", "base_ids", "ready"),
+    [
+        (_DEB, _DIGEST, f"{_BASE}|{_CONFIG}", True),
+        ("https://example.invalid/gcc.deb TO-FETCH", _DIGEST, f"{_BASE}|{_CONFIG}", False),
+        ("", _DIGEST, f"{_BASE}|{_CONFIG}", False),  # a comment-only .debs file
+        (_DEB, "ubuntu@sha256:TO-FETCH", f"{_BASE}|{_CONFIG}", False),
+        (_DEB, "ubuntu@sha256:12ef", f"{_BASE}|{_CONFIG}", False),
+        (_DEB, "ubuntu", f"{_BASE}|{_CONFIG}", False),
+        (_DEB, _DIGEST, "TO-FETCH|TO-FETCH", False),
+        (_DEB, _DIGEST, f"{_BASE}|", False),
+        (_DEB, _DIGEST, f"|{_CONFIG}", False),
+        (_DEB, _DIGEST, f"{_BASE}|sha256:12ef", False),
+        (_DEB, _DIGEST, _BASE, False),
+    ],
+)
+def test_column_ready_needs_every_pin(tmp_path, debs, digest, base_ids, ready):
+    (tmp_path / "5.4-amd64.debs").write_text(f"# header\n{debs}\n")
+    program = (
+        f'BASE_IDS=("5.4-amd64|{base_ids}"); '
+        f'COLUMNS=("5.4-amd64|linux/amd64|{digest}|gcc|-"); '
+        f'TOOLCHAINS_DIR={tmp_path}; column_ready "$1"'
+    )
+    done = _sourced(program, "5.4-amd64")
+    assert (done.returncode == 0) is ready, done.stderr
+    assert ("its toolchain is not mirrored yet" in done.stderr) is not ready
+
+
+@pytest.mark.parametrize("fn", ["downloads_for", "context_pins_for"])
+def test_a_comment_only_debs_file_gives_an_empty_pin_set(tmp_path, fn):
+    (tmp_path / "5.4-amd64.debs").write_text("# header\n\n# packages: gcc\n")
+    done = _sourced(
+        f'set -euo pipefail; TOOLCHAINS_DIR={tmp_path}; out=$({fn} "$1"); printf "[%s]" "$out"',
+        "5.4-amd64",
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "[]"
+
+
+def test_a_guest_tree_id_without_binfmt_is_refused(tmp_path):
+    done = subprocess.run(
+        ["/bin/bash", str(SCRIPT), "2.6.16-x86_64"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "OTTO_KMODCOV_KERNELS_DIR": str(tmp_path / "k"),
+            "OTTO_KMODCOV_BINFMT_CHECK": str(tmp_path / "absent"),
+        },
+    )
+    assert done.returncode == 1
+    assert "install qemu-user-static" in done.stderr
+
+
+def test_usage_names_the_guest_build_columns():
+    out = _run(["--help"], path="/usr/bin:/bin").stdout
+    assert "guest build columns: 3.13-amd64 4.4-amd64 5.4-amd64 5.15-amd64 6.17-amd64" in out
+
+
+def _fetch_without_pulling(tmp_path: Path, body: "bytes | None", sum_of: bytes):
+    """Run fetch() under OTTO_KMODCOV_NO_PULL=1 with a curl that records being called."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "curl-calls"
+    curl = bin_dir / "curl"
+    curl.write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\nexit 0\n')
+    curl.chmod(0o755)
+    dl = tmp_path / "dl"
+    dl.mkdir()
+    if body is not None:
+        (dl / "x.deb").write_bytes(body)
+    done = _sourced(
+        'fetch "$1" "$2" "$3"',
+        str(dl),
+        "https://example.invalid/pool/x.deb",
+        hashlib.sha256(sum_of).hexdigest(),
+        path=f"{bin_dir}:/usr/bin:/bin",
+        env={"OTTO_KMODCOV_NO_PULL": "1"},
+    )
+    return done, calls.exists()
+
+
+def test_without_pulling_a_present_file_with_its_pin_is_used_and_nothing_is_downloaded(tmp_path):
+    done, curled = _fetch_without_pulling(tmp_path, b"pinned", b"pinned")
+    assert done.returncode == 0, done.stderr
+    assert not curled
+
+
+def test_without_pulling_an_absent_file_is_refused_and_nothing_is_downloaded(tmp_path):
+    done, curled = _fetch_without_pulling(tmp_path, None, b"pinned")
+    assert done.returncode != 0
+    assert "x.deb" in done.stderr
+    assert "OTTO_KMODCOV_NO_PULL" in done.stderr
+    assert not curled
+
+
+def test_without_pulling_a_present_file_that_is_not_its_pin_is_refused(tmp_path):
+    done, curled = _fetch_without_pulling(tmp_path, b"other", b"pinned")
+    assert done.returncode != 0
+    assert "x.deb" in done.stderr
+    assert not curled
