@@ -52,7 +52,8 @@ def test_prune_removes_the_sidecar_too(tmp_path):
 def test_prune_ignores_non_matching_names(tmp_path):
     from otto.config.cache_maintenance import prune
 
-    trap = tmp_path / "inventory-cache"
+    # Not a workspace key and not a named home-record directory: never reached.
+    trap = tmp_path / "operator-notes"
     trap.mkdir()
     (trap / "completion_cache.json").write_text("{}")
     (tmp_path / "settings.toml").write_text("")  # scaffold-exempt: decoy prune must not touch
@@ -539,12 +540,15 @@ def test_clear_workspace_never_reaches_the_home_level(tmp_path, monkeypatch):
     assert log.read_text() == "kept\n"
 
 
-# ── the home-level records of scoped jsonnet sources' last known lab names ──
+# ── the home-level records: last known lab names, and inventory snapshots ──
+
+HOME_RECORD_DIRS = pytest.mark.parametrize("dirname", ["lab-names", "inventory-cache"])
+"""Both home-level record directories, spelled as they land on disk: each is pruned the same way."""
 
 
-def _lab_name_record(home, name, *, age):
-    """Write a last-known-lab-name record *name* under *home*, *age* seconds old."""
-    directory = home / "lab-names"
+def _home_record(home, name, *, age, dirname="lab-names"):
+    """Write a home-level record *name* under *home*'s *dirname*, *age* seconds old."""
+    directory = home / dirname
     directory.mkdir(parents=True, exist_ok=True)
     record = directory / name
     record.write_text('{"names": ["router-lab.east"], "recorded_at": "2026-01-01T00:00:00+00:00"}')
@@ -560,11 +564,19 @@ def test_lab_names_dirname_matches_the_home_constant():
     assert LAB_NAMES_DIRNAME == LAB_NAMES_CACHE_DIRNAME
 
 
-def test_prune_takes_old_lab_name_records_and_keeps_young_ones(tmp_path):
+def test_snapshot_dirname_matches_the_home_constant():
+    from otto.config.cache_maintenance import SNAPSHOT_DIRNAME
+    from otto.config.home import SNAPSHOT_CACHE_DIRNAME
+
+    assert SNAPSHOT_DIRNAME == SNAPSHOT_CACHE_DIRNAME
+
+
+@HOME_RECORD_DIRS
+def test_prune_takes_old_home_records_and_keeps_young_ones(tmp_path, dirname):
     from otto.config.cache_maintenance import prune
 
-    old = _lab_name_record(tmp_path, "old.json", age=OLD)
-    young = _lab_name_record(tmp_path, "young.json", age=YOUNG)
+    old = _home_record(tmp_path, "old.json", age=OLD, dirname=dirname)
+    young = _home_record(tmp_path, "young.json", age=YOUNG, dirname=dirname)
     report = prune(tmp_path, max_age_days=60)
     assert report.files_removed == [old]
     assert report.bytes_freed > 0
@@ -573,45 +585,72 @@ def test_prune_takes_old_lab_name_records_and_keeps_young_ones(tmp_path):
     assert young.parent.is_dir()  # the directory itself stays
 
 
-def test_prune_age_blind_takes_every_lab_name_record(tmp_path):
+@HOME_RECORD_DIRS
+def test_prune_age_blind_takes_every_home_record(tmp_path, dirname):
     # `otto cache clear --all` is prune(age_blind=True).
     from otto.config.cache_maintenance import prune
 
-    young = _lab_name_record(tmp_path, "young.json", age=YOUNG)
-    temporary = _lab_name_record(tmp_path, ".young.json.abc.tmp", age=YOUNG)
+    young = _home_record(tmp_path, "young.json", age=YOUNG, dirname=dirname)
+    temporary = _home_record(tmp_path, ".young.json.abc.tmp", age=YOUNG, dirname=dirname)
     report = prune(tmp_path, age_blind=True)
     assert sorted(report.files_removed) == sorted([young, temporary])
     assert not young.exists()
     assert not temporary.exists()
 
 
-def test_prune_dry_run_reports_lab_name_records_and_removes_nothing(tmp_path):
+@HOME_RECORD_DIRS
+def test_prune_dry_run_reports_home_records_and_removes_nothing(tmp_path, dirname):
     from otto.config.cache_maintenance import prune
 
-    old = _lab_name_record(tmp_path, "old.json", age=OLD)
+    old = _home_record(tmp_path, "old.json", age=OLD, dirname=dirname)
     report = prune(tmp_path, dry_run=True)
     assert report.files_removed == [old]
     assert old.is_file()
 
 
-def test_a_symlinked_lab_names_dir_is_never_entered(tmp_path):
+@HOME_RECORD_DIRS
+def test_a_symlinked_home_record_dir_is_never_entered(tmp_path, dirname):
     from otto.config.cache_maintenance import prune
 
     elsewhere = tmp_path / "elsewhere"
-    target = _lab_name_record(elsewhere, "keep.json", age=OLD)
+    target = _home_record(elsewhere, "keep.json", age=OLD, dirname=dirname)
     home = tmp_path / "home"
     home.mkdir()
-    (home / "lab-names").symlink_to(target.parent, target_is_directory=True)
+    (home / dirname).symlink_to(target.parent, target_is_directory=True)
     report = prune(home, age_blind=True)
     assert report.files_removed == []
     assert target.is_file()
 
 
-def test_clear_workspace_never_reaches_the_lab_name_records(tmp_path):
+@HOME_RECORD_DIRS
+def test_clear_workspace_never_reaches_the_home_records(tmp_path, dirname):
     from otto.config.cache_maintenance import clear_workspace
 
-    record = _lab_name_record(tmp_path, "rec.json", age=OLD)
+    record = _home_record(tmp_path, "rec.json", age=OLD, dirname=dirname)
     ws = _mk_workspace(tmp_path, workspace_key([tmp_path / "proj"]), cache_age=OLD)
     report = clear_workspace(ws)
     assert ws / "completion_cache.json" in report.files_removed
     assert record.is_file()
+
+
+def test_clear_all_takes_a_snapshot_the_inventory_cache_wrote(tmp_path):
+    """The real writer's files, not hand-made ones: what SnapshotCache leaves, clear --all takes."""
+    from datetime import timedelta
+
+    from otto.config.cache_maintenance import prune
+    from otto.config.home import SNAPSHOT_CACHE_DIRNAME
+    from otto.inventory.cache import SnapshotCache
+    from tests._fixtures.named_inventory import FakeInventory
+
+    cache = SnapshotCache(
+        FakeInventory({"k": {"ip": "10.0.0.1"}}, supplies=["ip"]),
+        ttl=timedelta(hours=1),
+        cache_dir=tmp_path / SNAPSHOT_CACHE_DIRNAME,
+        slug_material="fake",
+    )
+    cache.list_keys()
+    written = sorted((tmp_path / SNAPSHOT_CACHE_DIRNAME).iterdir())
+    assert written == sorted([cache.snapshot_path, cache.meta_path])
+    report = prune(tmp_path, age_blind=True)
+    assert sorted(report.files_removed) == written
+    assert not any((tmp_path / SNAPSHOT_CACHE_DIRNAME).iterdir())

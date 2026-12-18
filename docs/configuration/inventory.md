@@ -786,12 +786,16 @@ returns a string opts out ({doc}`../extend/inventory-backends`).
   the error, as it would be uncached.
 - **The snapshot is a stage-1 document** ({doc}`adopting-an-inventory`). You can copy one out of
   `inventory-cache/` and point a `json` inventory at it.
+- **Cleanup.** `otto cache prune` removes snapshots older than its `--age`
+  (60 days by default), which takes the ones for inventories you no longer
+  declare, or whose configuration changed; `otto cache clear --all` removes
+  them all. A removed snapshot costs one fetch ({doc}`../cli/cache/index`).
 
 ```{note}
 **Upgrading.** The snapshot key now comes from the backend's normalized
 configuration and `cache_ttl`, so every existing snapshot misses once and is
-fetched again. The old snapshot files are left in `inventory-cache/`; delete
-them at leisure.
+fetched again. The old snapshot files are left in `inventory-cache/` until
+`otto cache prune` ages them out, or `otto cache clear --all` removes them.
 ```
 
 ```{important}
