@@ -420,3 +420,19 @@ def test_the_pin_sees_an_unrouted_value(tmp_path: Path) -> None:
     )
     found = _value_calls_outside_clean(source, ast.parse(source.read_text()))
     assert [lineno for _, lineno, _ in found] == [2, 3]
+
+
+@pytest.mark.asyncio
+async def test_busybox_probe_rejects_a_leaked_frame_and_closes(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from tests.conformance._busybox_accel import _probe_output
+
+    host = SimpleNamespace(close=AsyncMock())
+    monkeypatch.setattr("tests._fixtures.labdata.make_host", lambda *args, **kwargs: host)
+    result = SimpleNamespace(is_ok=True, output=_mint().begin)
+    monkeypatch.setattr("otto.host.host.exec_own", AsyncMock(return_value=result))
+    with pytest.raises(ValueError, match="frame marker"):
+        await _probe_output("probe")
+    host.close.assert_awaited_once()
