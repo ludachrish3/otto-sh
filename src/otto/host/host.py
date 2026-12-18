@@ -5828,6 +5828,20 @@ def output_log_prefix(name: str, *, session: str = "") -> str:
     reader of the host log that needs to tell one writer's output from its
     command lines strips this, and nothing else: the host's own records with
     no *session*, a named session's with its name.
+
+    Asked for with every line a host prints, so the answer is kept per host
+    and session.
+    """
+    return _output_log_prefix(name, session)
+
+
+@functools.lru_cache(maxsize=256)
+def _output_log_prefix(name: str, session: str) -> str:
+    """Build what :func:`output_log_prefix` returns, once per host and session.
+
+    Apart from it so that the public name stays a plain function: a
+    traceback's locals panel hides a function a module imported and shows any
+    other callable, a cache's wrapper among them, with its address.
     """
     from rich.markup import escape
 
