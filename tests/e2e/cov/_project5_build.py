@@ -64,6 +64,8 @@ KMODCOV = PROJECT5 / "third_party" / "otto_kmodcov"
 """The demo project's vendored copy, held ``current`` against ``otto.kmodcov`` by a guard — what a
 user's project holds."""
 DOCKER = PROJECT5 / "docker"
+DOCKER_BUILD_SAVE = CHECKOUT_ROOT / "tests" / "_fixtures" / "docker_build_save.sh"
+"""Builds and saves a fixed-tag image under the dev box's host-wide lock (#1813)."""
 DOCKER_SRC = DOCKER / "src"
 DOCKER_UNIT = DOCKER / "unit"
 UNIT_BUILD = DOCKER / "build-unit"
@@ -1073,7 +1075,24 @@ def _image_sources() -> list[Path]:
         *DOCKER_UNIT.glob("*.c"),
         DOCKER / "Dockerfile",
         DOCKER / "build.sh",
+        DOCKER_BUILD_SAVE,
     ]
+
+
+def saved_image_id(tarball: Path) -> str:
+    """Return the image id :data:`DOCKER_BUILD_SAVE` recorded beside *tarball* when it saved it.
+
+    The id the dev box's daemon gave the image it saved, which a target whose
+    daemon uses the same image store reports once it loads the tarball. A
+    fixture compares against this, never the dev box's tag, which another
+    checkout's build may have moved since this checkout saved (#1813).
+    """
+    return saved_image_id_file(tarball).read_text(encoding="utf-8").strip()
+
+
+def saved_image_id_file(tarball: Path) -> Path:
+    """Return where :data:`DOCKER_BUILD_SAVE` records *tarball*'s image id."""
+    return tarball.with_name(tarball.name + ".id")
 
 
 def _artifacts_are_stale(artifacts: list[Path], sources: list[Path]) -> bool:
