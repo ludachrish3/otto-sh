@@ -23,7 +23,7 @@ class TestOuter:
 
 @pytest.mark.parametrize("v", ["a-b"])
 def test_param(test_dir, v):
-    assert test_dir.name == "test_param_a-b_"
+    assert test_dir.name == "test_param(a-b)"
 """
 
 
@@ -232,3 +232,61 @@ def test_same_stem_modules_end_to_end_via_test_dir(pytester, otto_output_dir):
         reset_context(token)
     assert (otto_output_dir / "pa" / "test_same" / "test_one" / "f").read_text() == "pa"
     assert (otto_output_dir / "pb" / "test_same" / "test_one" / "f").read_text() == "pb"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("test_parse[fast_path]", "test_parse(fast_path)"),
+        ("test_parse_fast[path]", "test_parse_fast(path)"),
+        ("test_foo[a]", "test_foo(a)"),
+        ("test_foo_a_", "test_foo_a_"),
+        ("test_x[f(1)]", "test_x(f(1))"),
+        ("test_x[]", "test_x()"),
+        ("test_x[a[b]", "test_x(a[b)"),
+    ],
+)
+def test_a_parametrize_id_goes_in_parentheses(name, expected):
+    """Issue #1720: a function name cannot hold ``(``, so the split is unambiguous."""
+    from otto.suite.layout import _parenthesize_id
+
+    assert _parenthesize_id(name) == expected
+
+
+_ALIKE_BODY = """
+import pytest
+
+@pytest.mark.parametrize("mode", ["fast_path"])
+def test_parse(mode, test_dir):
+    (test_dir / "out.txt").write_text("parse")
+
+@pytest.mark.parametrize("mode", ["path"])
+def test_parse_fast(mode, test_dir):
+    (test_dir / "out.txt").write_text("parse_fast")
+
+@pytest.mark.parametrize("v", ["a"])
+def test_foo(v, test_dir):
+    (test_dir / "out.txt").write_text("foo[a]")
+
+def test_foo_a_(test_dir):
+    (test_dir / "out.txt").write_text("foo_a_")
+
+class TestK:
+    @pytest.mark.parametrize("v", ["a"])
+    def test_m(self, v, test_dir):
+        (test_dir / "out.txt").write_text("K")
+"""
+
+
+def test_differently_named_tests_never_share_a_test_dir(pytester, otto_plugins, otto_output_dir):
+    """Issue #1720, end to end: ids and function names that read alike with ``_`` stay apart."""
+    run_inner(pytester, otto_plugins, test_alike_names=_ALIKE_BODY).assert_outcomes(passed=5)
+    module_dir = otto_output_dir / "test_alike_names"
+    written = {p.parent.name: p.read_text() for p in module_dir.glob("*/out.txt")}
+    assert written == {
+        "test_parse(fast_path)": "parse",
+        "test_parse_fast(path)": "parse_fast",
+        "test_foo(a)": "foo[a]",
+        "test_foo_a_": "foo_a_",
+    }
+    assert (module_dir / "TestK" / "test_m(a)" / "out.txt").read_text() == "K"

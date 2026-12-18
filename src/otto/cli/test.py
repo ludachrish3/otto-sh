@@ -804,6 +804,11 @@ class _OttoTestCommand(TyperCommand):
         if ctx.resilient_parsing:
             return rest
         params = ctx.params
+        if params.get("names"):
+            # The strip run_tests applies, done once here so every check, the
+            # listing, the dry run and the run judge the same names: a name
+            # of only whitespace is no name at all.
+            params["names"] = [n.strip() for n in params["names"] if n.strip()]
         try:
             if params.get("list_tests"):
                 _check_all(params)

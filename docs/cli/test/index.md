@@ -264,6 +264,7 @@ hand out mirror each test's pytest ID:
 ├── test_router/                 module_dir for tests/test_router.py
 │   ├── TestRouter/
 │   │   └── test_uplink/         test_dir for TestRouter::test_uplink
+│   ├── test_up(eth0)/           test_dir for test_up[eth0]
 │   └── test_plain/              test_dir for the plain function test_plain
 └── switch/
     └── test_ports/              module_dir for tests/switch/test_ports.py
@@ -273,8 +274,11 @@ hand out mirror each test's pytest ID:
   without `.py`: `tests/test_router.py` gives `test_router/`, and
   `tests/switch/test_ports.py` gives `switch/test_ports/`.
 - **A test's directory** is inside its module's, under its class if it has
-  one. Parametrized names are made filesystem-safe: `test_up[eth0]` becomes
-  `test_up_eth0_`.
+  one. A parametrized test's id goes in parentheses, `test_up[eth0]` becomes
+  `test_up(eth0)`, so two differently named tests never share a directory
+  (`test_parse[fast_path]` and `test_parse_fast[path]` stay apart). A
+  character a file name cannot hold is made safe. Quote the path when a
+  shell command uses it: `(` and `)` are special to a shell.
 - **With more than one project configured** (each with a test directory), each
   project's directories go under a directory named after the project,
   `<run dir>/<project>/test_router/...`, whichever projects the names turn out to

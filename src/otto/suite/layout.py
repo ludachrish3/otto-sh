@@ -59,4 +59,24 @@ class ArtifactLayout:
     def test_dir(self, item: pytest.Item) -> Path:
         """``<module_dir>/<Class>/.../<sanitized test name>``, classes outermost first."""
         classes = [node.name for node in item.listchain() if isinstance(node, pytest.Class)]
-        return self.module_dir(item.path).joinpath(*classes, sanitize_node_name(item.name))
+        name = sanitize_node_name(_parenthesize_id(item.name))
+        return self.module_dir(item.path).joinpath(*classes, name)
+
+
+_PARAMETRIZED = re.compile(r"([^\[]*)\[(.*)\]", re.DOTALL)
+"""A parametrized test's name: the function, then its id in one trailing ``[...]``."""
+
+
+def _parenthesize_id(name: str) -> str:
+    """Put a parametrized test's id in parentheses: ``test_foo[a]`` becomes ``test_foo(a)``.
+
+    A function name cannot hold ``(``, so the function part of a test's
+    directory name ends at its first ``(``: two differently named tests never
+    share a directory (issue #1720). With ``_`` as the delimiter they could,
+    since ``_`` is legal in both halves: ``test_parse[fast_path]`` and
+    ``test_parse_fast[path]`` both gave ``test_parse_fast_path_``. Parentheses
+    are safe in a file name on every platform, so :func:`sanitize_node_name`
+    leaves them alone. A name with no ``[...]`` is returned as it is.
+    """
+    match = _PARAMETRIZED.fullmatch(name)
+    return name if match is None else f"{match[1]}({match[2]})"

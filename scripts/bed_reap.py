@@ -173,11 +173,26 @@ async def cancel_timers(host: Any) -> int:
 
 
 async def repair_links(lab: Any) -> list[str]:
-    """Repair every declared link; the failures, if any (a skipped link is no failure)."""
+    """Repair every declared link; the failures, if any (a skipped link is no failure).
+
+    A link whose only miss is an end otto cannot place
+    (``RepairAllReport.unplaced``, #1771) is no reap failure either. It is
+    printed, never dropped. Examples are a link derived from ``hop`` on a hub
+    that declares several interfaces, or a guest whose route is ``lo``. The
+    reap has already cleared every tree with otto's handle, and every guarded
+    tree, on each netdev of the host. Its after-snapshot then judges every
+    netdev, so a tree left on that end still fails the reap. This relies on
+    each such end's host being one the reap sweeps (:func:`unix_bed_hosts`).
+    A link's placement hosts are ``netem_capable`` SSH hosts, which that list
+    covers.
+    """
     from otto.link import repair_all
 
     report = await repair_all(lab=lab)
-    return list(report.failures)
+    for failure in report.unplaced:
+        _say(f"not placed, left to the qdisc sweep: {failure}")
+    unplaced = set(report.unplaced)
+    return [failure for failure in report.failures if failure not in unplaced]
 
 
 def link_netdevs(lab: Any, host_id: str) -> frozenset[str]:
