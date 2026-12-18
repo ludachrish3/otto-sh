@@ -24,6 +24,7 @@ the venue knob rather than the marker.
 
 import ast
 import contextlib
+import functools
 import os
 import re
 import shlex
@@ -914,6 +915,27 @@ def _python_pytest_invocations(
     return found
 
 
+@functools.cache
+def _checkout_makefile_text() -> str:
+    """The checkout's Makefile, read once: a recipe excerpt names its variables."""
+    return (CHECKOUT_ROOT / "Makefile").read_text()
+
+
+def makefile_root_variables(text: str) -> "dict[str, str]":
+    """The ``NAME_ROOTS := paths`` definitions *text* declares: a lane's roots, named once.
+
+    The suffix is the convention, so the reader expands a pytest root list and
+    nothing else: an environment, a worker count or a make function call keeps
+    its literal ``$(...)`` spelling. An undeclared ``$(X_ROOTS)`` therefore
+    stays unexpanded, and :func:`_selected_roots` refuses it.
+    """
+    return {
+        name: value
+        for name, value in _makefile_simple_variables(text).items()
+        if name.endswith("_ROOTS")
+    }
+
+
 def _makefile_pytest_invocations(text: str) -> "list[list[str]]":
     """Every ``pytest`` argv in the Makefile's recipes, each kept whole.
 
@@ -922,7 +944,13 @@ def _makefile_pytest_invocations(text: str) -> "list[list[str]]":
     reason :func:`_makefile_marker_expressions` drops them: the marker-policy
     prose quotes real invocations, and a scanner that reads documentation as
     configuration fails on the wrong thing.
+
+    A ``$(NAME_ROOTS)`` reference is expanded to its paths before the split
+    (:func:`makefile_root_variables`), so a lane whose roots are named once in
+    the Makefile reads with the same roots as one that spells them inline.
+    Every other reference stays literal for the caller to judge.
     """
+    roots = {**makefile_root_variables(_checkout_makefile_text()), **makefile_root_variables(text)}
     lines: "list[str]" = []
     pending = ""
     for raw in text.splitlines():
@@ -932,7 +960,7 @@ def _makefile_pytest_invocations(text: str) -> "list[list[str]]":
         if stripped.endswith("\\"):
             pending += stripped[:-1] + " "
             continue
-        lines.append(pending + raw)
+        lines.append(_expand_makefile_refs(pending + raw, roots))
         pending = ""
 
     found: "list[list[str]]" = []
@@ -2099,7 +2127,7 @@ def test_the_bed_lane_collects_the_bed_venue():
     THE LANE IS READ OUT OF THE MAKEFILE, not retyped: the target is whichever
     one exports the venue knob, the child's environment is that recipe's own
     `NAME=value` prefix expanded through the Makefile's variables, and the
-    marker expression is the recipe's own. A retyped copy is a test of the
+    roots and marker expression come from that recipe. A retyped copy tests the
     copy. An unexpandable `$(...)` fails loudly rather than being exported to
     a child as literal text.
 
@@ -2143,11 +2171,9 @@ def _assert_lane_collects_the_bed_venue(
         f"`_makefile_simple_variables` the definition rather than dropping the value"
     )
 
-    expressions = re.findall(r'-m\s+"([^"]*)"', recipe)
-    assert len(expressions) == 1, (
-        f"`make {target}` has {len(expressions)} `-m` expressions {expressions}; this "
-        f"guard runs the lane's selector and does not know which one to take"
-    )
+    (invocation,) = _makefile_pytest_invocations(recipe)
+    roots = _selected_roots(invocation)
+    (expression,) = _makefile_marker_expressions(recipe)
 
     result = subprocess.run(
         [
@@ -2155,7 +2181,8 @@ def _assert_lane_collects_the_bed_venue(
             "-m",
             "pytest",
             "-m",
-            expressions[0],
+            expression,
+            *roots,
             "--collect-only",
             "-q",
             "-n0",
@@ -2179,8 +2206,7 @@ def _assert_lane_collects_the_bed_venue(
     selected = [line for line in output.splitlines() if line.startswith("tests/conformance/")]
     assert selected, (
         f"`make {target}` collected nothing from tests/conformance/, so the bed venue "
-        f"has no lane: either the selector reaches other trees only, or the tree left "
-        f"`testpaths` and this path-less invocation never saw it (G11e). Where it "
+        f"has no lane. Check the recipe roots {roots} and marker {expression!r}. Where it "
         f"reaches nothing at all pytest exits 5 and the recipe aborts, which the "
         f"return-code assertion above catches first:\n{output[-2000:]}"
     )
