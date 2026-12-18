@@ -71,6 +71,7 @@ def test_surfaces_table_well_formed():
         "bootstrap_project",
         "run_help_project",
         "dispatch_project_warm",
+        "env_project",
         "completion_project_warm",
         "completion_project_handover",
         "completion_host_warm",

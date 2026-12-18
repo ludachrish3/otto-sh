@@ -1198,10 +1198,14 @@ def two_projects(monkeypatch):
     """``alpha`` and ``beta``, both discovered; the bootstrap gate and the lab load stand aside."""
     projects = [fake_project("alpha"), fake_project("beta")]
     monkeypatch.setattr("otto.declared.get_projects", lambda: projects)
-    monkeypatch.setattr("otto.cli.invoke.fail_loud_on_bootstrap_errors", lambda ctx=None: None)
+    monkeypatch.setattr(
+        "otto.cli.invoke.fail_loud_on_bootstrap_errors", lambda selection=None, spec=None: None
+    )
     monkeypatch.setattr("otto.cli.invoke.ensure_inline_lab", lambda ctx: None)
     # The switch check reads the real discovery, which does not know alpha and beta.
-    monkeypatch.setattr("otto.cli.invoke.validate_project_switches", lambda ctx: None)
+    monkeypatch.setattr(
+        "otto.cli.invoke.validate_project_switches", lambda selection, spec=None: None
+    )
     return projects
 
 

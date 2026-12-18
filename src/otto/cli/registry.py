@@ -4,7 +4,7 @@ A :class:`CommandSpec` describes one top-level command or group: its name, a
 loader (a live Typer app, a plain/async function, or a lazy ``"pkg.mod:attr"``
 string imported only on dispatch), the help line shown by ``otto --help``
 *without* importing the module, and dispatch metadata (``lab_free``,
-``output_dir``, ``gate``, ``scoped``, ``dry_run_preview``,
+``init_free``, ``output_dir``, ``gate``, ``scoped``, ``dry_run_preview``,
 ``accepts_options``). First-party subcommands and third-party plugins
 register through the same :func:`register_cli_command`.
 """
@@ -20,14 +20,15 @@ import typer
 from typer.models import TyperInfo
 from typing_extensions import final
 
-from ..registry import Registry, get_registering_project, registration_boundary
+from ..registry import RegistrationRefused, Registry, get_registering_project, registration_boundary
 from .builtin_commands import register_builtin_commands
-from .invoke import prepare_command_target
+from .invoke import prepare_command_target, spec_accepts_options
 
 if TYPE_CHECKING:
     from ..config.cache_sections import EntryPath, EntryScope
     from ..declared import BootstrapResult
     from ..params import OptionsClass, Registration
+    from ..registry import Proposed
 
 __all__ = ["CLI_COMMANDS", "CommandSpec", "cli_command", "register_cli_command"]
 
@@ -48,6 +49,28 @@ class CommandSpec:
 
     lab_free: bool = False
     """True when the command never needs the lab (e.g. ``schema``)."""
+
+    init_free: bool = False
+    """True when the command needs nothing the projects' init modules register.
+
+    The command's bootstrap requirement, the one declaration the console entry
+    reads before it composes the projects (``otto.cli.main.entry``): for an
+    init-free command it runs discovery and the dependency pass and imports
+    no project's init module, so a contained init failure is not reported
+    either. ``False`` (the default) composes everything. Only a command
+    registered before the projects' init modules run can be dispatched that
+    way. Registration refuses this flag for project-owned commands and those
+    needing a lab or registered options. Command-local flags are allowed.
+    The next reader in the same process that needs the registered world
+    (:func:`otto.declared.compose` and every project reader through it,
+    ``otto.open_context``, a command that is not init-free) resumes the
+    composition, so the init modules run then and their registrations and
+    failures count. A project's init module can neither replace nor
+    unregister an init-free command, which the console dispatches before any
+    init module runs (:func:`register_cli_command`). A static command an init
+    module adds to ``otto.app`` under that name is not supported: the console
+    runs otto's command, a program that composed first runs the module's.
+    Only code that runs before the dispatch may shadow an init-free command."""
 
     output_dir: bool = True
     """Whether invocations create a per-command output directory."""
@@ -100,8 +123,66 @@ class CommandSpec:
     ``pytest.main`` is."""
 
 
+def can_skip_init(spec: "CommandSpec | None", *, owner: "str | None" = None) -> bool:
+    """Only non-project registrations independent of labs and registered flags qualify.
+
+    The registry checks ownership on insertion. Readers of an accepted spec
+    need no second registry lookup, including during dispatch.
+    """
+    return (
+        spec is not None
+        and spec.init_free
+        and owner is None
+        and spec.lab_free
+        and not spec_accepts_options(spec)
+    )
+
+
+def _refuse_a_hidden_change(name: str, owner: "str | None", change: str) -> None:
+    """Refuse a project's *change* to an init-free command, which ``otto <name>`` would never see.
+
+    Refused when a project (*owner* not ``None``) changes a name whose stored
+    command is init-free: the console reads that
+    registration before any init module runs (``otto.cli.main.dispatched_spec``),
+    so the change would be seen by a program that composed first and never by
+    ``otto <name>``. Otto's own code and an embedder's run before the dispatch,
+    so their changes are always seen. Judged by the stored command alone:
+    once one that is not init-free replaces it, the name is free.
+    """
+    if owner is None or name not in CLI_COMMANDS or CLI_COMMANDS.project(name=name) is not None:
+        return
+    if can_skip_init(CLI_COMMANDS.peek(name=name)):
+        raise RegistrationRefused(
+            f"otto {name} is init-free: the console runs it without importing any "
+            f"project's init module, so project {owner!r}'s {change} of it would never "
+            "be seen there. Register the command under a name of its own."
+        )
+
+
+def _check_init_free_registration(
+    name: str, entry: CommandSpec, proposed: "Proposed[CommandSpec]"
+) -> None:
+    """``CLI_COMMANDS``' validate hook: a project cannot replace an init-free command."""
+    if entry.init_free and not can_skip_init(entry, owner=proposed.owner):
+        raise RegistrationRefused(
+            f"otto {name} cannot be init-free: only commands outside projects that "
+            "need neither a lab nor registered options can skip project initialization."
+        )
+    _refuse_a_hidden_change(name, proposed.owner, "replacement")
+
+
+def _check_init_free_unregister(name: str, stored: CommandSpec, owner: "str | None") -> None:
+    """``CLI_COMMANDS``' unregister hook: a project cannot remove an init-free command."""
+    del stored  # the same judgement as a replacement's, by the stored command
+    _refuse_a_hidden_change(name, owner, "removal")
+
+
 CLI_COMMANDS: Registry[CommandSpec] = Registry(
-    "CLI command", entry=CommandSpec, register_hint="otto.register_cli_command()"
+    "CLI command",
+    entry=CommandSpec,
+    register_hint="otto.register_cli_command()",
+    validate=_check_init_free_registration,
+    validate_unregister=_check_init_free_unregister,
 )
 """Every registered top-level ``otto`` command or group, keyed by CLI name.
 
@@ -115,6 +196,7 @@ def register_cli_command(  # noqa: PLR0913 — one keyword per CommandSpec field
     *,
     help: str | None = None,  # noqa: A002 — mirrors typer's own `help=` keyword
     lab_free: bool = False,
+    init_free: bool = False,
     output_dir: bool = True,
     gate: bool = True,
     scoped: bool = True,
@@ -142,6 +224,15 @@ def register_cli_command(  # noqa: PLR0913 — one keyword per CommandSpec field
     options classes; left ``None``, a command that uses the lab does and a
     *lab_free* one does not (see :attr:`CommandSpec.accepts_options`).
 
+    *init_free* says the command needs nothing the projects' init modules
+    register, so its invocations import none (see
+    :attr:`CommandSpec.init_free`). A project's init module can neither
+    declare, replace (*overwrite*) nor unregister an init-free command.
+    This raises :class:`~otto.registry.RegistrationRefused`,
+    because the console dispatches that name without running the init module
+    that would change it. Otto's own code and an embedder's may replace it,
+    and once the stored command is not init-free, the name is free.
+
     The command is credited to the module that called this function (or
     applied :func:`cli_command`), which is what the completion cache reads to
     tell a third-party command from one of otto's own.
@@ -158,6 +249,7 @@ def register_cli_command(  # noqa: PLR0913 — one keyword per CommandSpec field
         loader=loader,
         help=help,
         lab_free=lab_free,
+        init_free=init_free,
         output_dir=output_dir,
         gate=gate,
         scoped=scoped,
@@ -477,7 +569,6 @@ def entry_error(
     a command marks, attaches or completes registered flags.
     """
     from ..params import EVERY_VERB, _who
-    from .invoke import spec_accepts_options
 
     if entry == EVERY_VERB:
         return None
@@ -500,6 +591,8 @@ def entry_error(
             f"{said}: otto {first} does not accept registered options; "
             f"the commands that do: {', '.join(accepting)}"
         )
+    if can_skip_init(spec):
+        return f"{said}: otto {entry} does not accept registered options"
     name = words[1]
     from ..instruction_catalog import INSTRUCTION_GROUP
 

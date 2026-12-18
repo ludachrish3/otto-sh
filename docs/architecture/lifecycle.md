@@ -83,6 +83,39 @@ effects with an explicit composition root:
 {func}`~otto.context.open_context` reaches it only through `declared.compose()`
 and the initiator the root installed, and repeated calls return the same result.
 
+A command can need less. One that needs nothing a project's `init` module
+registers declares it with `init_free=True` on its
+{class}`~otto.cli.registry.CommandSpec` (`otto env` and `otto skill` do).
+Only a command outside a project that needs neither a lab nor registered
+options can set this flag. Its own flags, help and project selection use
+the discovered projects. Building a host after discovery resumes registration
+before looking up product and dev tool kinds. Building a host before discovery
+still leaves the workspace untouched.
+Plain `otto skill` runs in the launcher without project discovery. With a
+root option before `skill`, the launcher delegates to the full CLI.
+Before it composes anything, the full CLI reads which command the words
+dispatch, by the root group's own option grammar
+({func}`~otto.cli.main.dispatched_spec`), and for an init-free one it calls
+{func}`~otto.bootstrap.discover_only`: phase 1 and the dependency pass, published as
+the in-progress result. Both functions share one implementation, and
+`bootstrap` stays the patch seam: a stand-in for it is the whole composition,
+so an init-free command answers with the stand-in's result too. An init-free command gets discovery and the dependency
+pass, and nothing else: no `init` module is imported, so none can fail, the
+project's `libs` are not put on `sys.path`, and the checks over what the
+modules register do not run (the `[os_profiles]` meaning check, the providing
+projects' scope refusal, the options-entry check). The dispatch gate judges
+the errors discovery and the dependency pass found, which the result keeps
+apart from the rest (`BootstrapResult.discovery_errors`), so a process that
+composed everything earlier still judges an init-free command by them alone. The stage stops that command
+only. The next reader in the same process that needs the registered world
+(`declared.compose()` and the project readers built on it, such as
+`get_projects()`, {func}`~otto.context.open_context`, or a command that is not
+init-free) resumes the composition: phase 2 runs then, over the projects
+already discovered, and its registrations and failures count as they would
+have. Plain `otto --help` can use a valid completion cache. Without one,
+it runs full composition. The root options `--list-products` and `--list-tools`
+also run full composition, as does a command registered by an `init` module.
+
 Lab loading is deliberately **not** part of bootstrap. `otto --help`,
 `--list-*` flags, and shell completion never open `lab.json`, and a missing
 or malformed lab file only matters once a command that needs the lab runs.
@@ -102,7 +135,8 @@ A broken test file still fails loudly where it matters, and only there. When
 naming it and still runs the tests that were asked for; the run exits 1, as
 pytest does ({doc}`../cli/test/selection`). Init modules stay in phase 2, and a broken
 one still gates every dispatch as described above, because init modules are
-where extensions register and every command depends on them.
+where extensions register and almost every command depends on them; the
+init-free commands, which import none, are the exception.
 
 A test file may register nothing. An instruction, an options class, a
 backend or a CLI command registered from a test file would exist for

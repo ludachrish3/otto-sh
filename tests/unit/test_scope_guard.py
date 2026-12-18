@@ -17,6 +17,7 @@ import ast
 import functools
 
 import pytest
+from typing_extensions import override
 
 from scripts.render_module_graph import module_of
 from tests._fixtures.import_walk import SRC, ImportWalk, package_of, resolve_import
@@ -86,10 +87,13 @@ _READERS: dict[str, dict[str, str]] = {
     "otto.cli.inventory": {
         "get_projects": _PARTICIPATION,
     },
-    # bootstrap: the pre-lab gates; get_projects: a lab-free command's owner,
-    # judged over every parsed project before any lab; published_result: otto
-    # run's menu asks the composed projects who owns an entry.
+    # bootstrap: the pre-lab gates, through composition_for, which composes as
+    # far as the command needs (an init-free one, #455, stops at the
+    # discovered stage); get_projects: a lab-free command's owner, judged over
+    # every parsed project before any lab; published_result: otto run's menu
+    # asks the composed projects who owns an entry.
     "otto.cli.invoke": {
+        "discover_only": "validate selection against every discovered project before init",
         "bootstrap": _LAB_BUILD,
         "get_projects": _PARTICIPATION,
         "published_result": _COMPLETION,
@@ -233,7 +237,8 @@ class _Reads(ImportWalk):
         self.attrs: set[str] = set()
         self.chains: list[tuple[str, list[str]]] = []
 
-    def visit_Import(self, node: ast.Import) -> None:  # noqa: N802 — ast.NodeVisitor spelling
+    @override
+    def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
             self.dotted.add(alias.name)
             if alias.asname:
@@ -242,7 +247,8 @@ class _Reads(ImportWalk):
                 root = alias.name.split(".")[0]
                 self.aliases[root] = root
 
-    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:  # noqa: N802 — ast.NodeVisitor spelling
+    @override
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         module = resolve_import(self.package, node)
         self.dotted.add(module)
         for alias in node.names:
@@ -250,7 +256,8 @@ class _Reads(ImportWalk):
             self.dotted.add(full)
             self.aliases[alias.asname or alias.name] = full
 
-    def visit_Call(self, node: ast.Call) -> None:  # noqa: N802 — ast.NodeVisitor spelling
+    @override
+    def visit_Call(self, node: ast.Call) -> None:
         """Read ``getattr(x, "name")`` as the attribute read ``x.name``."""
         func = node.func
         if (
@@ -260,22 +267,22 @@ class _Reads(ImportWalk):
             and isinstance(node.args[1], ast.Constant)
             and isinstance(node.args[1].value, str)
         ):
-            self.attrs.add(node.args[1].value)
-            target = node.args[0]
-            if isinstance(target, ast.Name):
-                self.chains.append((target.id, [node.args[1].value]))
+            self._record_attribute(node.args[0], node.args[1].value)
         self.generic_visit(node)
 
-    def visit_Attribute(self, node: ast.Attribute) -> None:  # noqa: N802 — ast.NodeVisitor spelling
-        self.attrs.add(node.attr)
-        parts = [node.attr]
-        value = node.value
+    @override
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        self._record_attribute(node.value, node.attr)
+        self.generic_visit(node)
+
+    def _record_attribute(self, value: ast.expr, name: str) -> None:
+        self.attrs.add(name)
+        parts = [name]
         while isinstance(value, ast.Attribute):
             parts.append(value.attr)
             value = value.value
         if isinstance(value, ast.Name):
             self.chains.append((value.id, parts[::-1]))
-        self.generic_visit(node)
 
 
 def tokens_in(text: str, package: str) -> "set[str]":
@@ -291,10 +298,12 @@ def tokens_in(text: str, package: str) -> "set[str]":
         found.add(_UNSCOPED_ATTR)
     for name in dotted:
         module, _, leaf = name.rpartition(".")
-        if leaf in _ANY_SPELLING or (module in _ACCESSOR_HOMES and leaf in _DECLARED_NAMES):
+        if (
+            leaf in _ANY_SPELLING
+            or (module in _ACCESSOR_HOMES and leaf in _DECLARED_NAMES)
+            or (module == "otto.bootstrap" and leaf in {"bootstrap", "discover_only"})
+        ):
             found.add(leaf)
-        elif name == "otto.bootstrap.bootstrap":
-            found.add("bootstrap")
         elif name in _LAB_HOMES:
             found.add("Lab")
     return found
@@ -361,6 +370,13 @@ def test_every_reader_has_a_reason() -> None:
         ("import otto.bootstrap\n", set()),
         ("from .. import bootstrap\nbootstrap.bootstrap()\n", {"bootstrap"}),
         ("import otto.bootstrap as b\nb.bootstrap()\n", {"bootstrap"}),
+        ("import otto.bootstrap as b\ngetattr(b, 'discover_only')\n", {"discover_only"}),
+        ("import otto.bootstrap\notto.bootstrap.discover_only()\n", {"discover_only"}),
+        ("from .. import bootstrap as bs\nbs.discover_only()\n", {"discover_only"}),
+        ("from ..bootstrap import discover_only as load_projects\n", {"discover_only"}),
+        ("from otto.bootstrap import discover_only\n", {"discover_only"}),
+        ("import otto.bootstrap\ngetattr(otto.bootstrap, 'discover_only')()\n", {"discover_only"}),
+        ("import otto.bootstrap\ngetattr(otto.bootstrap, 'bootstrap')()\n", {"bootstrap"}),
         ("from otto.bootstrap import get_projects\n", {"get_projects"}),
         ("from ..bootstrap import get_ordered_projects as g\n", {"get_ordered_projects"}),
         ("from .. import bootstrap\nbootstrap.get_projects()\n", {"get_projects"}),

@@ -623,6 +623,15 @@ class BootstrapResult:
     ordered_projects: "list[Project]" = field(default_factory=list)
     """Projects in the dependency pass's topological order (skipped projects excluded)."""
 
+    discovery_errors: "list[BootstrapError] | None" = None
+    """The errors discovery and the dependency pass found, kept apart from :attr:`errors`.
+
+    :attr:`errors` gains what the projects' init modules and the checks after
+    them find; this list never does. It is what an init-free command is judged
+    by (``otto.cli.registry.CommandSpec.init_free``), whatever composed
+    earlier in the process. ``None`` (a result built by hand) means every
+    error in :attr:`errors` counts as one."""
+
 
 @dataclass
 class _Composition:
@@ -644,6 +653,17 @@ class _Composition:
     nested root.
     """
 
+    registering: bool = False
+    """Whether the projects' init modules are running for :attr:`in_progress`.
+
+    ``False`` with an in-progress result is a composition that stopped after
+    discovery and the dependency pass, at its caller's request: the invocation
+    runs a command that needs none of what the init modules register
+    (``otto.cli.registry.CommandSpec.init_free``). Its ``projects``,
+    ``ordered_projects`` and ``errors`` are final for what it composed, and a
+    later :func:`otto.bootstrap.bootstrap` that needs the registered world
+    resumes it from there rather than answering with it."""
+
     initiator: "Callable[[], BootstrapResult] | None" = None
     """The function that starts composition, installed when :mod:`otto.bootstrap` is imported."""
 
@@ -652,17 +672,38 @@ _composition: _Composition = _Composition()
 """The catalog and the initiator slot: written only through the functions below."""
 
 
-def publish_composed(result: "BootstrapResult", *, complete: bool) -> None:
+def publish_composed(
+    result: "BootstrapResult", *, complete: bool, registering: bool = True
+) -> None:
     """Publish *result*: the complete composition, or (``complete=False``) the one still running.
 
     Privileged: only :mod:`otto.bootstrap` calls it. Publishing the complete
-    result withdraws the in-progress one.
+    result withdraws the in-progress one. An in-progress result published with
+    *registering* false is one whose composition stopped after the dependency
+    pass (see ``_Composition.registering``).
     """
     if complete:
         _composition.result = result
         _composition.in_progress = None
+        _composition.registering = False
     else:
         _composition.in_progress = result
+        _composition.registering = registering
+
+
+def published_stage() -> 'Literal["discovered", "registering", "complete"] | None':
+    """Return how far the published composition got, or ``None`` when nothing is published.
+
+    ``"complete"``: a finished composition. ``"registering"``: one whose
+    projects' init modules are running now. ``"discovered"``: one that stopped
+    after discovery and the dependency pass, which a composition that needs the
+    registered world resumes. Never starts composition.
+    """
+    if _composition.result is not None:
+        return "complete"
+    if _composition.in_progress is None:
+        return None
+    return "registering" if _composition.registering else "discovered"
 
 
 def clear_composed() -> None:
@@ -673,6 +714,7 @@ def clear_composed() -> None:
     """
     _composition.result = None
     _composition.in_progress = None
+    _composition.registering = False
 
 
 def install_initiator(initiator: "Callable[[], BootstrapResult]") -> None:
@@ -708,25 +750,39 @@ def published_result() -> "BootstrapResult | None":
 def compose() -> "BootstrapResult":
     """Return the composition: the published result, else the one the initiator composes.
 
-    The one read below the root that starts composition. It answers with the
-    complete result when one is published, else with the in-progress one (a
-    project init module that asks during composition gets the result being
-    built, never a second, nested composition), else with what the
-    initiator returns: :func:`otto.bootstrap.bootstrap`, looked up when
-    called, so a patched one runs. A composition that raises publishes
-    nothing, so the next call composes again and fails the same way.
+    The one read below the root that starts composition, and the registered
+    world is what it answers with. It answers with the complete result when
+    one is published, else with the in-progress one while the projects' init
+    modules run (a project init module that asks during composition gets the
+    result being built, never a second, nested composition), else with what
+    the initiator returns: :func:`otto.bootstrap.bootstrap`, looked up when
+    called, so a patched one runs. A composition that stopped after discovery
+    (stage ``"discovered"``, :func:`published_stage`: an init-free command ran
+    in this process) is resumed through the initiator, so its init modules run
+    now and their registrations and failures count. A composition that raises
+    publishes nothing, so the next call composes again and fails the same way.
 
     Raises:
         RuntimeError: no initiator is installed: :mod:`otto.bootstrap` was
             never imported in this process.
     """
     result = published_result()
-    if result is not None:
+    if result is not None and published_stage() != "discovered":
         return result
     initiator = _composition.initiator
     if initiator is None:
         raise RuntimeError(_NO_COMPOSITION_ROOT)
     return initiator()
+
+
+def resume_registration() -> None:
+    """Finish discovery-only composition without exposing projects to the caller.
+
+    A cold library call has no workspace to resume. An init module building
+    a host during registration must not re-enter the initiator.
+    """
+    if published_stage() == "discovered":
+        compose()
 
 
 def get_projects() -> "list[Project]":
@@ -833,13 +889,8 @@ class _LoadedProjects(NamedTuple):
 def _loaded_projects() -> "_LoadedProjects | None":
     """Return the published projects and the survivors' names, or ``None`` if nothing is published.
 
-    The one place that decides which projects' declarations exist. It reads the
-    catalog only: the complete result, else the one a running composition
-    published, whose ``projects`` and ``ordered_projects`` are already final, so a
-    host an init module builds mid-composition gets its entries. It never
-    starts composition and never calls the initiator. Discovery order is kept
-    for the projects; the survivors are the ones the dependency pass did not
-    skip.
+    Host ingestion resumes discovery before requesting declarations. During an
+    init import this reads the in-progress result without recursing.
     """
     result = published_result()
     if result is None:
@@ -867,8 +918,7 @@ def declared_for_host(host: Any, seam_attr: str) -> list[DeclaredEntry]:
     lazy so a bare-library caller (``create_host_from_dict`` in an ``otto
     init``/unit-test process, say) never pays discovery's cost or runs project
     init imports unless something else needed them. So collection reads the
-    published results only (the complete one, else the in-progress one) and
-    never calls the initiator.
+    published results only (the complete one, else the in-progress one).
 
     Dependency-skipped projects contribute nothing: a project the dependency pass
     dropped had its ``[[products]]``/``[[dev_tools]]`` parsed in phase 1, but

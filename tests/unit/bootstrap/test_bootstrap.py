@@ -1160,3 +1160,107 @@ def test_a_ref_class_s_bad_own_profile_names_its_registering_module(tmp_path, mo
     assert "[os_profiles.alpha] in project 'project-user'" in text
     assert "base 'typo-host' (host class registered by project_owner_init)" in text
     assert "unknown default field(s)" in text
+
+
+# ── A composition that stops after discovery (CommandSpec.init_free) ─────────
+
+
+def _sentinel_project(tmp_path, body: str = "") -> "tuple[str, pathlib.Path]":
+    """A project whose init module writes a sentinel when imported, then runs *body*."""
+    sentinel = tmp_path / "init-imported"
+    init = f"import pathlib\npathlib.Path({str(sentinel)!r}).write_text('x')\n{body}"
+    return _write_project_with_init_module(tmp_path, "staged", init), sentinel
+
+
+def test_a_composition_without_registration_imports_no_init_module(tmp_path, monkeypatch):
+    """``discover_only`` stops after the dependency pass and publishes what it found."""
+    from otto import declared
+
+    project, sentinel = _sentinel_project(tmp_path)
+    monkeypatch.setenv("OTTOPATH", project)
+
+    result = bs.discover_only()
+
+    assert not sentinel.exists()
+    assert [p.name for p in result.projects] == ["staged"]
+    assert [p.name for p in result.ordered_projects] == ["staged"]
+    assert declared.published_stage() == "discovered"
+    # Asking again for no registration composes nothing more; neither does the
+    # non-forcing probe.
+    assert bs.is_bootstrapped()
+    again = bs.discover_only()
+    assert again.projects is result.projects
+    assert again.ordered_projects is result.ordered_projects
+    assert again.errors == result.errors
+    assert again.errors is not result.errors
+    assert not sentinel.exists()
+
+
+@pytest.mark.parametrize("reader", ["compose", "get_projects", "get_ordered_projects"])
+def test_a_registered_world_reader_resumes_a_discovered_composition(tmp_path, monkeypatch, reader):
+    """A reader below the root wants the registered world: it runs the init modules then."""
+    from otto import declared
+
+    project, sentinel = _sentinel_project(tmp_path)
+    monkeypatch.setenv("OTTOPATH", project)
+    discovered = bs.discover_only()
+
+    getattr(declared, reader)()
+
+    assert sentinel.exists()
+    assert declared.published_stage() == "complete"
+    assert declared.compose().projects is discovered.projects
+
+
+def test_a_full_bootstrap_resumes_a_discovered_composition(tmp_path, monkeypatch):
+    """The registered world, when asked for, is phase 2 over the projects already discovered."""
+    from otto import declared
+
+    project, sentinel = _sentinel_project(tmp_path)
+    monkeypatch.setenv("OTTOPATH", project)
+    calls: list[int] = []
+    real_discover = config_project.discover
+
+    def counted():
+        calls.append(1)
+        return real_discover()
+
+    monkeypatch.setattr(config_project, "discover", counted)
+    discovered = bs.discover_only()
+
+    result = bs.bootstrap()
+
+    assert sentinel.exists()
+    assert len(calls) == 1, "discovery ran again"
+    assert result.projects is discovered.projects
+    assert declared.published_stage() == "complete"
+    assert bs.bootstrap() is result
+
+
+def test_a_discovered_composition_reports_init_failures_only_once_resumed(tmp_path, monkeypatch):
+    """No init module runs, so none can fail: its error is the resumed composition's alone."""
+    project = _write_project_with_init_module(tmp_path, "failing", "raise ImportError('gone')\n")
+    monkeypatch.setenv("OTTOPATH", project)
+
+    discovered = bs.discover_only()
+    assert discovered.errors == []
+
+    result = bs.bootstrap()
+    assert len(result.errors) == 1
+    assert "failed to load failing_init" in str(result.errors[0])
+    assert discovered.errors == [], "resuming changed the discovered result"
+
+
+def test_discovery_only_after_a_full_composition_has_discovery_errors(tmp_path, monkeypatch):
+    """The registered world's projects, judged by discovery: an init module's error is not one."""
+    project = _write_project_with_init_module(tmp_path, "failing", "raise ImportError('gone')\n")
+    monkeypatch.setenv("OTTOPATH", project)
+
+    full = bs.bootstrap()
+    assert len(full.errors) == 1
+
+    discovered = bs.discover_only()
+    assert discovered.errors == []
+    assert discovered.projects is full.projects
+    assert full.discovery_errors == []
+    assert len(full.errors) == 1, "the view's errors are not the registered world's list"

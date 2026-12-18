@@ -92,7 +92,12 @@ policy](#what-remains-policy)).
 **Final types.** `Registry`, `BackendRegistry`, `Subscription` and
 `RegistryView` cannot be subclassed (`@final`; a `Registry` subclass also
 fails when constructed). A seam's own rules live in its record type and its
-`validate` and `check_resolved` hooks.
+`validate` and `check_resolved` hooks, and a rule about removing an entry in
+its `validate_unregister` hook, which `unregister()` runs with the name, the
+stored record (never resolved) and the project the unregistering code runs
+for. `validate` never runs on an unregister. `CLI_COMMANDS` uses both hooks
+to prevent a project's init module from declaring, replacing or removing
+an init-free command.
 
 **Views.** A {class}`~otto.registry.RegistryView` has no `register` or
 `unregister`. Its entries are derived from its source tables, each with the

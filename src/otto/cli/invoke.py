@@ -1471,15 +1471,44 @@ def try_ensure_lab(ctx: typer.Context) -> "OttoContext | None":
         return None
 
 
-def validate_project_switches(selection: "ScopeSelection") -> None:
+def composition_for(spec: "CommandSpec | None") -> "BootstrapResult":
+    """Compose the projects as far as the command *spec* needs, and return the composition.
+
+    The one decision of how far to compose, read from the command's
+    ``can_skip_init``: an init-free command
+    gets discovery and the dependency pass, any other command (and ``None``,
+    no command known) the registered world. Both ways a command is dispatched
+    ask it: the console entry before argv parsing, with the command its words
+    name (``otto.cli.main.dispatched_spec``), and the preamble's gates, with the
+    invoked command's spec, which is the only ask when a program drives
+    ``otto.app`` directly. Whatever is already composed far enough is returned
+    as it is (:func:`otto.bootstrap.bootstrap`,
+    :func:`otto.bootstrap.discover_only`), so the second ask composes nothing.
+    Both are looked up when called, so a patch of either reaches here, and a
+    stand-in for ``bootstrap`` answers an init-free command too
+    (:func:`~otto.bootstrap.discover_only`).
+    """
+    from .. import bootstrap as bs
+    from .registry import can_skip_init, check_option_entries
+
+    if can_skip_init(spec):
+        return bs.discover_only()
+    result = bs.bootstrap()
+    check_option_entries(result)
+    return result
+
+
+def validate_project_switches(
+    selection: "ScopeSelection", spec: "CommandSpec | None" = None
+) -> None:
     """Exit 2 when *selection*'s ``-I``/``-E`` names a project discovery never found (spec §2).
 
     Takes the selection :func:`scope_selection` returned, so it validates
     wherever the selection is read: in the preamble, in an inline lab load,
     and before the root callback has recorded anything. It claims no saving
-    on user code: ``entry()`` has already called ``bootstrap()`` before argv
+    on user code: ``entry()`` has already composed the projects before argv
     parsing on every non-completion invocation, and the gate that follows it
-    calls it again. The early return below is just "nothing was asked for, so
+    reads them again. The early return below is just "nothing was asked for, so
     look nothing up".
 
     The name is normalized on BOTH sides — the switch values arrive
@@ -1498,13 +1527,14 @@ def validate_project_switches(selection: "ScopeSelection") -> None:
     """
     if not (selection.include or selection.exclude):
         return
-    from ..bootstrap import bootstrap
     from ..config.scope import refused_names
     from ..session.errors import ProjectSelectionError
     from ..session.projects import select_projects_with_refused
 
     try:
-        result = bootstrap()
+        # As far as the command *spec* needs: the discovered projects are final
+        # at every stage.
+        result = composition_for(spec)
         select_projects_with_refused(
             result.projects,
             list(selection.include),
@@ -1672,18 +1702,31 @@ def unknown_lab_on_failed_parse(ctx: typer.Context) -> None:
     outcome returns, so the parser's error stands: the load succeeds, the lab
     is out of reach, a source or the inventory cannot be read, or anything
     else is raised. With several labs the load's first error decides. Which
-    option failed is not asked. Only this failure path pays the load: a line
+    option failed is not asked. The projects are composed as far as the
+    failing command needs (:func:`composition_for`), so an init-free
+    command's failed parse imports no init module. Only this failure path pays the load: a line
     that parses, its ``--help`` and a completion parse never reach it.
     """
     labs = list(scope_selection(ctx).labs)
     if not labs:
         return
-    from ..bootstrap import bootstrap
     from ..session.errors import LabBuildError
     from ..session.lab import load_lab_and_view
 
+    # Composed as far as the command whose parse failed needs (the root
+    # dispatch stashed its spec; none for a static command): an init-free
+    # command's lab is looked up over the discovered projects.
+    spec = ctx.meta.get(_COMMAND_SPEC_KEY)
     try:
-        load_lab_and_view(bootstrap().projects, labs=labs)
+        from .registry import can_skip_init
+
+        projects = composition_for(spec).projects
+        with contextlib.ExitStack() as stack:
+            if can_skip_init(spec):
+                from ..host.factory import _lab_name_probe
+
+                stack.enter_context(_lab_name_probe())
+            load_lab_and_view(projects, labs=labs)
     except LabBuildError as e:
         if e.kind == "unknown_lab":
             report_lab_context_error(e)
@@ -1723,7 +1766,9 @@ def listing_participation(ctx: typer.Context, projects: "Sequence[Project]") -> 
     return participating(projects, selection=selection)
 
 
-def fail_loud_on_bootstrap_errors(selection: "ScopeSelection | None" = None) -> None:
+def fail_loud_on_bootstrap_errors(
+    selection: "ScopeSelection | None" = None, spec: "CommandSpec | None" = None
+) -> None:
     """Exit(1) on an ACTIVE project's load error, or one an active project requires — loud gate.
 
     The per-error ``warning:`` lines were already printed by ``entry()`` at
@@ -1753,12 +1798,17 @@ def fail_loud_on_bootstrap_errors(selection: "ScopeSelection | None" = None) -> 
 
     The rule is :func:`otto.session.check_projects`'s, the same one
     :func:`~otto.context.open_context` applies; this function only renders its verdict.
+
+    It judges the composition as far as the command *spec* needs it
+    (:func:`composition_for`): an init-free command
+    (``otto.cli.registry.CommandSpec.init_free``) imports no init module, so
+    its gate judges the discovery and dependency errors only. Without *spec*
+    (a listing, a library caller) it judges the registered world.
     """
-    from ..bootstrap import bootstrap
     from ..session.errors import ProjectLoadError
     from ..session.projects import ProjectSelection, check_projects
 
-    result = bootstrap()
+    result = composition_for(spec)
     if not result.errors:
         return
     # No selection (a test, a library caller): nothing is selected and no lab
@@ -2359,19 +2409,26 @@ def leaf_accepts_options(spec: "CommandSpec", callback: object, *, beneath_group
     """
     if not beneath_group:
         return spec_accepts_options(spec)
-    marker = _accepts_marker(callback)
-    if marker is not None:
-        return marker
-    if spec.accepts_options is not None:
-        return spec.accepts_options
-    return not leaf_is_lab_free(spec, callback)
+    from .registry import can_skip_init
+
+    accepts = _accepts_marker(callback)
+    if accepts is None:
+        accepts = spec.accepts_options
+    if accepts is None:
+        accepts = not leaf_is_lab_free(spec, callback)
+    if accepts and can_skip_init(spec):
+        raise OptionsRegistrationError(
+            f"init-free group {spec.name!r} has a command accepting registered "
+            "options. Remove init_free=True or the command's options opt-in."
+        )
+    return accepts
 
 
 def refuse_a_disagreeing_marker(spec: "CommandSpec", command: object) -> None:
     """Refuse a top-level single command whose marker disagrees with its registration.
 
-    *command* is the command *spec* resolved to. A group passes (its leaves'
-    markers are theirs to carry); so does a single command (a function, or an
+    An init-free group cannot offer registered options through any leaf.
+    Other groups pass, as does a single command (a function, or an
     app Typer flattens to its one command) with no :data:`ACCEPTS_OPTIONS_ATTR`
     on its callback, or one that agrees with :func:`spec_accepts_options`.
 
@@ -2385,6 +2442,10 @@ def refuse_a_disagreeing_marker(spec: "CommandSpec", command: object) -> None:
             command, both answers and the fix.
     """
     if hasattr(command, "commands"):
+        from .registry import _accepts_beneath, can_skip_init
+
+        if can_skip_init(spec):
+            _accepts_beneath(spec, command)
         return
     marker = _accepts_marker(getattr(command, "callback", None))
     registered = spec_accepts_options(spec)
@@ -2487,10 +2548,10 @@ def command_preamble(ctx: typer.Context) -> None:
     # being silently absorbed into a demotion decision the gate makes next.
     # One read of the selection serves both gates, so they cannot disagree.
     selection = scope_selection(ctx)
-    validate_project_switches(selection)
-    fail_loud_on_bootstrap_errors(selection)
-
     spec = command_spec(ctx)
+    validate_project_switches(selection, spec)
+    fail_loud_on_bootstrap_errors(selection, spec)
+
     # A leaf under a lab-bound group may opt out of the lab slice with the
     # same per-leaf mechanism ``ensure_lab_session`` reads for the output dir:
     # ``otto cov kmodcov export`` writes a local directory and touches no host.
@@ -3686,11 +3747,12 @@ def _project_offer(ctx: typer.Context) -> _ProjectOffer:
         return unfiltered
     if _KEPT_PROJECTS not in root.meta:
         selection = scope_selection(ctx)
+        spec = ctx.meta.get(_COMMAND_SPEC_KEY)
         if not ctx.resilient_parsing:
-            validate_project_switches(selection)
+            validate_project_switches(selection, spec)
         offer = unfiltered
         # Gathered at most once, and only when the lab axis decides.
-        records_of = functools.cache(_scope_records)
+        records_of = functools.cache(lambda: _scope_records(spec))
         if can_drop(
             labs=selection.labs,
             exclude=selection.exclude,
@@ -3708,7 +3770,7 @@ def _project_offer(ctx: typer.Context) -> _ProjectOffer:
     return cast("_ProjectOffer", root.meta[_KEPT_PROJECTS])
 
 
-def _scope_records() -> "list[ScopeRecord]":
+def _scope_records(spec: "CommandSpec | None") -> "list[ScopeRecord]":
     """Return every project's scope record: the installed cache's, else each project's own.
 
     The cache's ``project_scopes`` were validated before it was installed
@@ -3723,9 +3785,8 @@ def _scope_records() -> "list[ScopeRecord]":
     if isinstance(cached, list):
         return cached
     from ..config.scope import scope_records
-    from ..declared import get_projects
 
-    return scope_records(get_projects())
+    return scope_records(composition_for(spec).projects)
 
 
 def offered_scope(ctx: typer.Context) -> "OfferScope":

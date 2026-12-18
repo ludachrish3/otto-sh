@@ -234,8 +234,8 @@ def test_a_listing_still_reads_defaults():
 def test_the_preparation_runs_before_the_dry_run_seam(monkeypatch):
     """The preparation, which settles a leaf that records nothing, runs before the seam."""
     calls: list[str] = []
-    monkeypatch.setattr(invoke, "validate_project_switches", lambda ctx: None)
-    monkeypatch.setattr(invoke, "fail_loud_on_bootstrap_errors", lambda ctx: None)
+    monkeypatch.setattr(invoke, "validate_project_switches", lambda sel, spec=None: None)
+    monkeypatch.setattr(invoke, "fail_loud_on_bootstrap_errors", lambda sel, spec=None: None)
     monkeypatch.setattr(
         invoke,
         "command_spec",

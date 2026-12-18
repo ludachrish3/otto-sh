@@ -21,7 +21,6 @@ from ..config._typer import (
     NoSuchOption,
     ParameterSource,
     QuietCompletionGroup,
-    UsageError,
     built_spellings,
     pending_subcommand_args,
 )
@@ -437,6 +436,19 @@ ROOT_ARGS_KEY = "_otto_root_args"
 """The ``ctx.meta`` key holding the root's raw words, kept before its parse for root help."""
 
 
+class RootWords(NamedTuple):
+    """The root's words, as ``_OttoGroup.root_words`` tokenised them."""
+
+    probe: Any
+    """A fresh resilient context of the root group, for processing what was given."""
+
+    opts: "dict[str, Any]"
+    """The root options given, by parameter name, as the words spelled them."""
+
+    rest: "list[str]"
+    """The words from the subcommand on, the first of them its name."""
+
+
 class _OttoGroup(QuietCompletionGroup):
     """Root group: registry-backed lazy dispatch + pending-token snapshot.
 
@@ -520,7 +532,15 @@ class _OttoGroup(QuietCompletionGroup):
         holds nothing.
         """
         target = self._dispatch_target(ctx)
-        spec = None if target is None else self._registered_spec(ctx, target)
+        spec = None if target is None else self.registered_spec(ctx, target)
+        if target is not None and not ctx.resilient_parsing:
+            from ..declared import published_stage
+
+            if published_stage() in {"discovered", "complete"}:
+                from .invoke import composition_for
+
+                composition_for(spec)
+                spec = self.registered_spec(ctx, target)
         if spec is None:
             return contextlib.nullcontext()
         from ..params import command_options
@@ -529,8 +549,12 @@ class _OttoGroup(QuietCompletionGroup):
         stash_command_spec(ctx, spec)
         return command_options(pending_options(ctx))
 
-    def _registered_spec(self, ctx: Any, cmd_name: str) -> "CommandSpec | None":
+    def registered_spec(self, ctx: Any, cmd_name: str) -> "CommandSpec | None":
         """Return the registration *cmd_name* dispatches to, else ``None``.
+
+        The one resolution of a name to its registration: the dispatch's
+        options context and the console entry's bootstrap requirement
+        (:func:`dispatched_spec`) both read it.
 
         ``None`` for a static command of this group (it shadows the registry)
         and for a name nothing registered.
@@ -576,21 +600,16 @@ class _OttoGroup(QuietCompletionGroup):
         the variable). No other root option is converted or called back, so
         ``--version``, ``--list-products`` and a bad ``--log-level`` keep their own
         behaviour, and plain ``otto --help`` converts nothing. A malformed
-        value, or a word the grammar refuses, selects nothing: help is never
-        refused for it.
+        value selects nothing, and a word the grammar refuses ends the reading
+        (:meth:`root_words`): the options before it select, nothing after it
+        does. Help is never refused for either.
         """
         from .invoke import SELECTION_PARAMS
 
         args = ctx.meta.get(ROOT_ARGS_KEY)
         if args is None:
             return dict(ctx.params)
-        probe = self.context_class(
-            self, info_name=ctx.info_name, resilient_parsing=True, **self.context_settings
-        )
-        try:
-            opts, _, _ = self.make_parser(probe).parse_args(args=list(args))
-        except UsageError:
-            return {}
+        probe, opts, _ = self.root_words(args, info_name=ctx.info_name)
         for param in self.get_params(probe):
             # One not given (no word, no OTTO_LAB) is left unprocessed: its default
             # selects nothing, and converting it would build what plain help never did.
@@ -599,6 +618,24 @@ class _OttoGroup(QuietCompletionGroup):
             ):
                 param.handle_parse_result(probe, opts, [])
         return dict(probe.params)
+
+    def root_words(self, args: "list[str]", *, info_name: "str | None") -> RootWords:
+        """Tokenise *args* by this group's own option grammar, converting and calling back nothing.
+
+        The one reading of the root's words before the root parses them: root
+        help's selection (:meth:`_help_selection`) and the bootstrap
+        requirement of the command a console invocation dispatches
+        (:func:`dispatched_spec`). The probe context is resilient, so a word
+        the grammar refuses (an unknown option, an option missing its value)
+        raises nothing: the reading stops there, with the options before it
+        and no words from it on (``rest`` empty, as the root group's options
+        end at its subcommand). The root's own parse refuses that word later.
+        """
+        probe = self.context_class(
+            self, info_name=info_name, resilient_parsing=True, **self.context_settings
+        )
+        opts, rest, _ = self.make_parser(probe).parse_args(args=list(args))
+        return RootWords(probe=probe, opts=opts, rest=rest)
 
     def _wants_real(self, ctx: Any, cmd_name: str) -> bool:
         """Return whether *cmd_name* is the invocation's actual dispatch/completion target.
@@ -688,7 +725,7 @@ class _OttoGroup(QuietCompletionGroup):
 
     @override
     def get_command(self, ctx: Any, cmd_name: str) -> Any:
-        spec = self._registered_spec(ctx, cmd_name)
+        spec = self.registered_spec(ctx, cmd_name)
         if spec is None:
             static = super().get_command(ctx, cmd_name)
             return static if static is not None else self._cached_stub(ctx, cmd_name)
@@ -907,7 +944,7 @@ def main(  # noqa: PLR0913 — CLI command params
             help="Show per-line timestamps on the live console (log files are always timestamped).",
         ),
     ] = False,
-    list_products: Annotated[
+    list_products: Annotated[  # noqa: ARG001 — read through ROOT_LISTINGS, with the console entry
         bool,
         typer.Option(
             "--list-products",
@@ -917,7 +954,7 @@ def main(  # noqa: PLR0913 — CLI command params
             ),
         ),
     ] = False,
-    list_tools: Annotated[
+    list_tools: Annotated[  # noqa: ARG001 — read through ROOT_LISTINGS, with the console entry
         bool,
         typer.Option(
             "--list-tools",
@@ -1077,18 +1114,55 @@ def main(  # noqa: PLR0913 — CLI command params
 
     management.install_console(log_level, show_time=show_time)
 
-    if list_products or list_tools:
+    listings = [kind for name, kind in ROOT_LISTINGS.items() if ctx.params.get(name)]
+    if listings:
         # Read-only listings that contact no host, and never run the command
         # after them: nothing marks. Without --lab they describe what the
         # projects declare, so they do not demand one.
         settle_for_root_listing(ctx)
         from .listing import show_listing
 
-        if list_products:
-            show_listing(ctx, "products")
-        if list_tools:
-            show_listing(ctx, "dev_tools")
+        for kind in listings:
+            show_listing(ctx, kind)
         raise typer.Exit
+
+
+ROOT_LISTINGS: "dict[str, str]" = {"list_products": "products", "list_tools": "dev_tools"}
+"""The root's listing options, by parameter name, and the listing each prints.
+
+:func:`main` prints each one given, in this order, and exits; the
+console entry reads them from here too (:data:`ROOT_ACTION_PARAMS`)."""
+
+ROOT_ACTION_PARAMS = frozenset({"help", *ROOT_LISTINGS})
+"""The root parameters that act in place of the subcommand they precede.
+
+Root help, and the listings of :data:`ROOT_LISTINGS`, which :func:`main`
+prints before it exits. Each reads the registered world (a project's
+commands, its registered providers), so an invocation that gives one
+composes everything, whatever command it names (:func:`dispatched_spec`)."""
+
+
+def dispatched_spec(argv: "list[str]") -> "CommandSpec | None":
+    """Return the registered command the console words *argv* dispatch, read before any bootstrap.
+
+    The words are tokenised by the root group's own grammar
+    (``_OttoGroup.root_words``), and the first word after the root options
+    names the command, resolved as the dispatch resolves it
+    (``_OttoGroup.registered_spec``). ``None`` when nothing registered yet is
+    named (no command, a word the grammar refuses, a static command of the
+    root group, a command a project's init module registers) and when a root
+    option in :data:`ROOT_ACTION_PARAMS` acts in its place. :func:`entry`
+    uses ``can_skip_init``
+    to decide how much to compose.
+    """
+    root = typer.main.get_command(app)
+    if not isinstance(root, _OttoGroup):
+        return None
+    words = root.root_words(argv, info_name=None)
+    if not words.rest or any(words.opts.get(name) for name in ROOT_ACTION_PARAMS):
+        return None
+    # The dispatch's own resolution: a static command shadows the registry.
+    return root.registered_spec(words.probe, words.rest[0])
 
 
 def _mark_cached(cmd: Any, record: "dict[str, Any]") -> None:
@@ -1173,12 +1247,12 @@ def _judge_group_entries(spec: "CommandSpec", group: Any, *, quiet: bool = False
     TAB) nothing is printed or appended: each error goes to the debug log,
     and the next real parse of the group reports it.
     """
-    from ..declared import published_result
+    from ..declared import published_result, published_stage
+    from .registry import can_skip_init, check_group_entries
 
     result = published_result()
-    if result is None:
+    if result is None or published_stage() == "discovered" or can_skip_init(spec):
         return
-    from .registry import check_group_entries
 
     before = len(result.errors)
     check_group_entries(result, spec, group, quiet=quiet)
@@ -1690,8 +1764,15 @@ def entry(cache_stale: bool = False) -> None:
                 set_completion_names(*(_cached_names_payload(discover().projects) or (None,)))
 
         if get_completion_names() is None:
+            # The command's bootstrap requirement: an init-free command is
+            # dispatched over the discovered projects, no init module imported.
+            # Completion and root help name no command here (their words are
+            # empty or a help flag), so they compose everything.
+            spec = None if completion else dispatched_spec(sys.argv[1:])
             try:
-                result = bs.bootstrap()
+                from .invoke import composition_for
+
+                result = composition_for(spec)
             except (FileNotFoundError, ValueError, bs.BootstrapError) as e:
                 # Env-level discovery failure (bad OTTOPATH / OTTO_* values;
                 # pydantic validation errors are ValueErrors): nothing user-specific
@@ -1709,9 +1790,6 @@ def entry(cache_stale: bool = False) -> None:
                 # front of it is noise, not information.
                 typer.echo(f"error: {e}", err=True)
                 raise SystemExit(1) from e
-            from .registry import check_option_entries
-
-            check_option_entries(result)
             _emit_bootstrap_findings(result, completion=completion)
             # From here a resilient resolution judges a group's entries too (the
             # rebuild's walk below, a TAB's parse), quietly under a TAB.
