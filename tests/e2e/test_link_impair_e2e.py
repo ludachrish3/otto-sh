@@ -104,6 +104,7 @@ from otto.utils import wait_for_async
 from tests._fixtures.bed_hygiene import argv_pattern
 from tests._fixtures.labdata import host_data, make_host
 from tests._fixtures.scope_boundary import held_for_scope
+from tests._fixtures.tunnel_bed import wait_for_tcp_bound
 
 pytestmark = [
     pytest.mark.integration,
@@ -749,6 +750,26 @@ async def test_scoped_impair_readback_and_pristine_repair(impair_lab: Lab) -> No
 # ---------------------------------------------------------------------------
 
 
+async def _start_echo_listener(host: UnixHost, port: int) -> None:
+    """Start a fresh detached socat TCP echo on *port* of *host*, listening before it returns.
+
+    Any echo a previous run left on *port* is killed first. The backgrounded
+    ``setsid socat ... &`` returns before socat has bound the port, so a
+    connection made at once is refused (#1849): the start waits, bounded, for
+    the wildcard listener to appear, and fails naming the host and the port
+    if it never does.
+    """
+    # Bracket-tricked (Wave 14): the bare spelling matched the pkill's own
+    # wrapper shell too — see tests/_fixtures/bed_hygiene.argv_pattern.
+    await _root_best_effort(host, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{port}')}'")
+    await host.exec(
+        f"setsid socat TCP4-LISTEN:{port},fork,reuseaddr EXEC:cat </dev/null >/dev/null 2>&1 &",
+        timeout=_HOST_CMD_TIMEOUT,
+        log=LogMode.QUIET,
+    )
+    await wait_for_tcp_bound(host, "0.0.0.0", port)
+
+
 async def _tcp_rtt_ms(host: UnixHost, target_ip: str, port: int) -> float:
     """Wall-clock ms for one tiny TCP echo exchange, timed ON the host so ssh
     overhead cancels out of the differential comparison."""
@@ -777,14 +798,7 @@ async def test_scoped_differential_and_two_selectors(impair_lab: Lab) -> None:
     test1 = impair_lab.hosts[_TEST1]
     test3 = impair_lab.hosts[_TEST3]
     for port in (_SCOPED_PORT, _CLEAN_PORT):
-        # Bracket-tricked (Wave 14): the bare spelling matched the pkill's own
-        # wrapper shell too — see tests/_fixtures/bed_hygiene.argv_pattern.
-        await _root_best_effort(test3, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{port}')}'")
-        await test3.exec(
-            f"setsid socat TCP4-LISTEN:{port},fork,reuseaddr EXEC:cat </dev/null >/dev/null 2>&1 &",
-            timeout=_HOST_CMD_TIMEOUT,
-            log=LogMode.QUIET,
-        )
+        await _start_echo_listener(test3, port)
     try:
         base_scoped = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _SCOPED_PORT)
         base_clean = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _CLEAN_PORT)
@@ -840,12 +854,7 @@ async def test_range_dst_selector_live(impair_lab: Lab) -> None:
     test3 = impair_lab.hosts[_TEST3]
     sel = Selector(port=_SCOPED_PORT - 1, proto="tcp", end=_SCOPED_PORT, side="dst")
     for port in (_SCOPED_PORT, _CLEAN_PORT):
-        await _root_best_effort(test3, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{port}')}'")
-        await test3.exec(
-            f"setsid socat TCP4-LISTEN:{port},fork,reuseaddr EXEC:cat </dev/null >/dev/null 2>&1 &",
-            timeout=_HOST_CMD_TIMEOUT,
-            log=LogMode.QUIET,
-        )
+        await _start_echo_listener(test3, port)
     try:
         base_scoped = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _SCOPED_PORT)
         base_clean = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _CLEAN_PORT)
@@ -1001,13 +1010,7 @@ async def test_narrower_nested_selector_outranks_its_wide_parent(impair_lab: Lab
     test3 = impair_lab.hosts[_TEST3]
     wide = Selector(port=_WIDE_RANGE_LO, end=_WIDE_RANGE_HI)
     narrow = Selector(port=_NARROW_PORT, proto="tcp")
-    await _root_best_effort(test3, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{_NARROW_PORT}')}'")
-    await test3.exec(
-        f"setsid socat TCP4-LISTEN:{_NARROW_PORT},fork,reuseaddr EXEC:cat </dev/null "
-        ">/dev/null 2>&1 &",
-        timeout=_HOST_CMD_TIMEOUT,
-        log=LogMode.QUIET,
-    )
+    await _start_echo_listener(test3, _NARROW_PORT)
     try:
         baseline = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _NARROW_PORT)
 

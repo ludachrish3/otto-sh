@@ -231,6 +231,45 @@ def listener_script(port: int, outfile: str, timeout: float) -> str:
     )
 
 
+TCP_LISTENERS_COMMAND = "ss -Htln 2>/dev/null || true"
+"""The read of a bed host's TCP listeners that :func:`bound_in_ss` reads."""
+
+UDP_SOCKETS_COMMAND = "ss -H -u -a -n 2>/dev/null || true"
+"""The read of a bed host's UDP sockets that :func:`bound_in_ss` reads."""
+
+
+def bound_in_ss(ss_text: str, ip: str, port: int) -> bool:
+    """Whether a row of headerless ``ss`` output has *ip*:*port* as its local address.
+
+    The one reading of "is this port bound" for the bed's waits. A row is
+    ``State Recv-Q Send-Q Local Peer``; the local address is compared whole,
+    so a listener on port 52010 is not one on 5201, and a connection whose
+    PEER is *ip*:*port* is not a socket bound there.
+    """
+    needle = f"{ip}:{port}"
+    return any(
+        len(fields) >= 5 and fields[3] == needle
+        for fields in (line.split() for line in ss_text.splitlines())
+    )
+
+
+async def _wait_for_bound(
+    host: UnixHost, command: str, kind: str, ip: str, port: int, timeout: float
+) -> None:
+    """Poll *command* on *host* until :func:`bound_in_ss` finds *ip*:*port*; the waits' one core."""
+
+    async def _bound() -> bool:
+        result = await exec_own(host, command, timeout=15, log=LogMode.QUIET)
+        return bound_in_ss(result.output, ip, port)
+
+    await wait_for_async(
+        _bound,
+        timeout,
+        interval=0.1,
+        on_timeout=f"host {host.id!r}: no {kind} bound to {ip}:{port} within {timeout}s",
+    )
+
+
 async def wait_for_udp_bound(
     host: UnixHost, ip: str, port: int, timeout: float = BIND_CONFIRM_TIMEOUT
 ) -> None:
@@ -243,21 +282,12 @@ async def wait_for_udp_bound(
     a not-yet-bound port and is simply dropped (never queued) -- so every
     listener spawn must be followed by this confirmation, not just trusted to
     already be up by the time a sender fires.
+
+    Raises:
+        ~otto.utils.WaitTimeoutError: if nothing binds within *timeout*; the
+            message names the host and the address.
     """
-    needle = f"{ip}:{port}"
-
-    async def _bound() -> bool:
-        result = await exec_own(
-            host, "ss -H -u -a -n 2>/dev/null || true", timeout=15, log=LogMode.QUIET
-        )
-        return needle in result.output
-
-    await wait_for_async(
-        _bound,
-        timeout,
-        interval=0.1,
-        on_timeout=f"host {host.id!r}: no UDP listener bound to {needle} within {timeout}s",
-    )
+    await _wait_for_bound(host, UDP_SOCKETS_COMMAND, "UDP socket", ip, port, timeout)
 
 
 async def spawn_udp_listener(host: UnixHost, port: int, outfile: str, timeout: float) -> None:
@@ -304,21 +334,17 @@ async def wait_for_tcp_bound(
     """Poll until a TCP socket is LISTENing on *ip*:*port* on *host*.
 
     Same launch race as :func:`wait_for_udp_bound`: ``host.exec`` returns once
-    the remote shell has accepted the backgrounded ``setsid python3 ... &``,
-    which is before the interpreter has actually called ``bind``/``listen``.
+    the remote shell has accepted a backgrounded ``setsid python3 ... &`` or
+    ``setsid socat TCP4-LISTEN:... &``, which is before the program has
+    actually called ``bind``/``listen``. A connection made in that gap is
+    refused (#1849). A wildcard listener such as ``socat TCP4-LISTEN`` is
+    *ip* ``0.0.0.0``.
+
+    Raises:
+        ~otto.utils.WaitTimeoutError: if nothing listens within *timeout*; the
+            message names the host and the address.
     """
-    needle = f"{ip}:{port}"
-
-    async def _bound() -> bool:
-        result = await exec_own(host, "ss -Htln 2>/dev/null || true", timeout=15, log=LogMode.QUIET)
-        return needle in result.output
-
-    await wait_for_async(
-        _bound,
-        timeout,
-        interval=0.1,
-        on_timeout=f"host {host.id!r}: no TCP listener bound to {needle} within {timeout}s",
-    )
+    await _wait_for_bound(host, TCP_LISTENERS_COMMAND, "TCP listener", ip, port, timeout)
 
 
 def tcp_echo_script(port: int, lifetime: float) -> str:
