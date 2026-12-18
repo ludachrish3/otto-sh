@@ -19,16 +19,20 @@ from ._guarantee import (
     ENDINGS_AWAITING_A_RULING,
     ENDS,
     MISSING_MEANS,
+    NEW_WORK_STEPS,
     NOTHING_CHECKED,
     OPENING_STEPS,
     STEP_TEXT,
     TEXT_RULES,
     UNSEEN_PARTS,
     Reading,
+    _Reader,
     breaks_of,
     ends_of,
+    first_unreached_refusal,
     history_steps,
     reading_of,
+    unwinds,
 )
 from ._record import row_key
 from ._store import committed_records
@@ -48,6 +52,7 @@ PINNED_COUNTS: dict[str, int] = {
     "as-user-password-not-used-by-every-operation": 66,
     "su-missing-blamed-on-a-password": 87,
     "sudo-right-missing-not-told-from-a-wrong-password": 51,
+    "refused-credential-waits-for-the-timeout": 19,
     "declared-login-not-tried": 27,
     "user-option-fails-after-an-attempt": 9,
     "sudo-runs-part-of-the-command-unelevated": 44,
@@ -60,7 +65,7 @@ PINNED_COUNTS: dict[str, int] = {
     "ftp-refuses-a-named-user": 79,
     "console-transfer-refuses-another-user": 3,
     "verb-not-built-on-this-kind-of-host": 54,
-    "undecided": 26,  # embedded put-mode@console: a failed mode= awaits a ruling
+    "undecided": 24,  # embedded put-mode@console: a failed mode= awaits a ruling
 }
 """Each kind's row runs and the undecided row runs, pinned exactly: a fix that lowers one
 lowers its pin in the same change, and a rise is a new finding, named where its pin is
@@ -410,6 +415,17 @@ SAYS: dict[str, Callable[[dict[str, Any], Row, dict[str, Any], Steps], bool]] = 
         any(s["step"] == "sudo-refused" and s.get("why") in MISSING_MEANS for s in seq)
         and o["outcome"] in ("failed", "failed-after-attempt")
     ),
+    "refused-credential-waits-for-the-timeout": lambda rec, row, o, seq: (
+        (at := first_unreached_refusal(_Reader(rec, rec["steps"]), seq, _password_refusal))
+        is not None
+        and (
+            bool(o.get("timed_out"))
+            or any(
+                s["step"] in NEW_WORK_STEPS or (s["step"] == "typed" and not unwinds(seq[at:], n))
+                for n, s in enumerate(seq[at:])
+            )
+        )
+    ),
     "sudo-runs-part-of-the-command-unelevated": lambda rec, row, o, seq: (
         "sudo" in row["varied"]
         and any(a != "root" for a in _ran_as(o))
@@ -556,10 +572,12 @@ def _sudo_missing(rec: dict[str, Any], row: Row) -> bool:
     return not (asks_none or ("sudo" in elevation and login_password))
 
 
+def _password_refusal(step: dict[str, Any]) -> bool:
+    return step["step"] in ("sudo-refused", "switch-refused") and step.get("why") == "password"
+
+
 def _password_refused_today(seq: Steps) -> bool:
-    return any(
-        s["step"] in ("sudo-refused", "switch-refused") and s.get("why") == "password" for s in seq
-    )
+    return any(_password_refusal(s) for s in seq)
 
 
 def _on_a_handle(row: Row) -> bool:
@@ -839,6 +857,90 @@ def test_part_2_a_refused_login_ends_the_call() -> None:
     ]
 
 
+_SU_REFUSED = [
+    {"step": "ssh-connect", "channel": "c1", "account": "alice"},
+    {"step": "typed", "channel": "c1.ch1", "as": "alice", "line": "su - root"},
+    {"step": "switch-refused", "channel": "c1.ch1", "to": "root", "why": "password"},
+    {"step": "resync", "channel": "c1.ch1", "as": "alice"},
+]
+_REFUSED_AT_ONCE = {
+    "outcome": "failed-after-attempt",
+    "error": {
+        "type": "LoginProxyError",
+        "message": "box: after becoming 'root' the shell answered as 'alice', not 'root'",
+    },
+}
+
+
+def _waits(outcome: dict[str, Any], seq: Steps) -> bool:
+    row = _row("run-sudo", "run", None, "sudo")
+    return "refused-credential-waits-for-the-timeout" in _kinds(_record([(row, outcome, seq)]))
+
+
+def test_the_wait_after_a_refusal_is_a_break_and_a_direct_refusal_is_not() -> None:
+    timed_out = {"outcome": "failed", "status": "Error", "timed_out": True}
+    assert _waits(timed_out, _SU_REFUSED)
+    assert not _waits(_REFUSED_AT_ONCE, _SU_REFUSED)
+
+
+def test_new_work_after_a_refusal_is_a_break_on_its_own() -> None:
+    probed = [
+        *_SU_REFUSED,
+        {"step": "channel-open", "channel": "c1.ch2"},
+        {"step": "userland-probed", "channel": "c1.ch2", "as": "alice"},
+    ]
+    assert _waits(_REFUSED_AT_ONCE, probed)
+    unwound = [
+        *_SU_REFUSED,
+        {"step": "typed", "channel": "c1.ch1", "as": "alice", "line": "exit"},
+        {"step": "returned", "channel": "c1.ch1", "to": "alice"},
+    ]
+    assert not _waits(_REFUSED_AT_ONCE, unwound)
+
+
+def test_a_refusal_the_call_got_past_is_not_this_break() -> None:
+    """The account was reached another way after the refusal: other kinds read that."""
+    reached = [*_SU_REFUSED, {"step": "switched", "channel": "c1.ch1", "to": "root"}]
+    assert not _waits({"outcome": "failed", "status": "Error", "timed_out": True}, reached)
+
+
+def test_reaching_another_account_after_the_refusal_does_not_hide_the_wait() -> None:
+    elsewhere = [*_SU_REFUSED, {"step": "ssh-connect", "channel": "c2", "account": "bob"}]
+    assert _waits({"outcome": "failed", "status": "Error", "timed_out": True}, elsewhere)
+
+
+def test_a_second_switch_typed_after_the_refusal_is_new_work() -> None:
+    again = [
+        *_SU_REFUSED,
+        {"step": "typed", "channel": "c1.ch1", "as": "alice", "line": "su - root"},
+    ]
+    assert _waits(_REFUSED_AT_ONCE, again)
+
+
+def test_a_refused_user_password_ends_as_today() -> None:
+    """A ``user=`` row whose password is refused, timing out: its ending holds by today's run."""
+    row = _row("run-user-own-credential", "run", "own-credential", "user")
+    seq = [
+        {"step": "ssh-connect", "channel": "c1", "account": "alice"},
+        {"step": "typed", "channel": "c1.ch1", "as": "alice", "line": "su - bob"},
+        {"step": "switch-refused", "channel": "c1.ch1", "to": "bob", "why": "password"},
+    ]
+    timed_out = {"outcome": "failed", "status": "Error", "timed_out": True}
+    record = _record([(row, timed_out, seq)])
+    (b,) = [b for b in breaks_of(*record) if b.kind == "refused-credential-waits-for-the-timeout"]
+    ends = ends_of(b)
+    assert ends in ENDS
+    assert TODAY_DIFFERS[ends](record[0], row, timed_out, seq), ends
+
+
+def test_a_refusal_of_an_account_the_plan_does_not_name_is_not_this_break() -> None:
+    other = [
+        *_SU_REFUSED[:2],
+        {"step": "switch-refused", "channel": "c1.ch1", "to": "bob", "why": "password"},
+    ]
+    assert not _waits({"outcome": "failed", "status": "Error", "timed_out": True}, other)
+
+
 def test_part_2_a_missing_means_is_not_a_refused_credential() -> None:
     row = _row("exec-sudo-user-own-credential", "exec", "own-credential", "sudo+user")
     not_sudoer = [
@@ -1111,3 +1213,55 @@ def test_cannot_reach_root_is_judged_on_the_hosts_fact(can: bool) -> None:
     else:
         assert reading.breaks == []
         assert len(reading.met) == 1
+
+
+def test_the_sentence_check_needs_a_timeout_or_new_work_and_no_reach_past_the_refusal() -> None:
+    says = SAYS["refused-credential-waits-for-the-timeout"]
+    row = _row("run-sudo", "run", None, "sudo")
+    timed_out = {"outcome": "failed", "status": "Error", "timed_out": True}
+    reached = [*_SU_REFUSED, {"step": "switched", "channel": "c1.ch1", "to": "root"}]
+    record, steps = _record([(row, timed_out, _SU_REFUSED)])
+    rec = {**record, "steps": steps}
+    assert says(rec, row, timed_out, _SU_REFUSED)
+    assert not says(rec, row, _REFUSED_AT_ONCE, _SU_REFUSED), "an error alone is no wait"
+    assert not says(rec, row, timed_out, reached), "the refused account was reached after"
+
+
+def _replayed(
+    scenario: str,
+    row_id: str,
+    backend: "str | None" = None,
+    *,
+    timed_out: bool = False,
+    typed: "dict[str, Any] | None" = None,
+) -> "dict[str, str]":
+    """The kinds read on one committed row, each with its evidence, replayed with its call
+    timing out or with a typed step planted at the end of its steps."""
+    import copy
+
+    record = copy.deepcopy(committed_records()[scenario])
+    row = next(r for r in record["calls"] if r["id"] == row_id and r.get("backend") == backend)
+    if timed_out:
+        record["outcomes"]["planted"] = {"outcome": "failed", "status": "Error", "timed_out": True}
+        row["live"]["outcome"] = "planted"
+    if typed is not None:
+        record["steps"]["typed.planted"] = {**typed, "step": "typed"}
+        seq = record["sequences"][row["live"]["outside"]]
+        record["sequences"]["planted"] = [*seq, "typed.planted"]
+        row["live"]["outside"] = "planted"
+    key = f"{row_id}@{backend}" if backend else row_id
+    return {b.kind: b.evidence for b in reading_of(record, record["steps"]).breaks if b.row == key}
+
+
+def test_a_refused_switch_credential_is_read_beside_another_finding() -> None:
+    kind = "refused-credential-waits-for-the-timeout"
+    row = ("unix-telnet", "exec-sudo-user-own-credential")
+    assert kind not in _replayed(*row)
+    assert kind in _replayed(*row, typed={"as": "bob", "channel": "t2", "line": "su - carol"})
+
+
+def test_an_earlier_refused_login_does_not_hide_a_later_refused_switch() -> None:
+    kind = "refused-credential-waits-for-the-timeout"
+    row = ("unix-ssh-proxied-login", "put-user-root-credential-refused", "scp")
+    evidence = _replayed(*row, timed_out=True).get(kind, "")
+    assert evidence.startswith("switch-refused (password) on c2.ch2;"), evidence

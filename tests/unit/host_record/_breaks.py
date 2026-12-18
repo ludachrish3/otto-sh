@@ -303,6 +303,13 @@ BREAKS: dict[str, BreakEntry] = {
         + ".",
         5,
     ),
+    "refused-credential-waits-for-the-timeout": BreakEntry(
+        "After the host refuses a credential (`sudo=True` or `user=`), otto does not end the "
+        "call at that refusal: it waits out the command's timeout or starts new work on the "
+        "host.",
+        2,
+        1852,
+    ),
 }
 """Each kind of break: a sentence true of every row of the kind, its part, and its issue."""
 
@@ -351,6 +358,13 @@ regular expression."""
 REFUSED_CREDENTIAL = {"ssh-refused": None, "switch-refused": "password", "sudo-refused": "password"}
 """The steps that show the host refusing a credential, with the ``why`` that makes it one
 (``None``: any)."""
+REOPENING_STEPS = frozenset({"ssh-connect", "elevated", "switched"})
+"""Steps after a refused credential that reach the account another way: the call did not
+end at the refusal, which other kinds read."""
+NEW_WORK_STEPS = frozenset({"channel-open", "ran", "userland-probed", "program-command"})
+"""Steps after a refused credential that start new work on the host. A ``typed`` step is new
+work too, unless the next step on its channel returns from a switch: that is otto leaving a
+switch it made, the refusal's own unwinding (:func:`_guarantee.unwinds`)."""
 MISSING_MEANS = frozenset({"not in sudoers", "a password is required", "no password was provided"})
 """The ``why`` of a ``sudo-refused`` step that says a means is missing: never a refused
 credential."""
@@ -420,6 +434,7 @@ KIND_ENDS: dict[str, str] = {
     "as-user-password-not-used-by-every-operation": "works",
     "su-missing-blamed-on-a-password": "refused",
     "sudo-right-missing-not-told-from-a-wrong-password": "refused",
+    "refused-credential-waits-for-the-timeout": "same result",
     "declared-login-not-tried": "fails at the login",
     "user-option-fails-after-an-attempt": "refused",
     "sudo-runs-part-of-the-command-unelevated": "different result",

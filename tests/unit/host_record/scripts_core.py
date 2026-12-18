@@ -70,11 +70,16 @@ def _nothing(shell: Shell, holes: dict[str, str]) -> tuple[str, int]:
     return "", 0
 
 
+def _marked(shell: Shell, holes: dict[str, str]) -> tuple[str, int]:
+    shell.session_mark = holes["mark"]
+    return "", 0
+
+
 def register() -> None:
     """Add the core's steps and recognisers."""
     register_core_steps()
     register_scripts(
-        Script("opened-with", 'OTTO_SESSION={mark} exec "${SHELL:-/bin/sh}" -l 2>&1', _nothing),
+        Script("opened-with", 'OTTO_SESSION={mark} exec "${SHELL:-/bin/sh}" -l 2>&1', _marked),
         Script("ran", "id -un", _id_un),
         *SU_SCRIPTS,
         Script("typed", "exit", _exit),

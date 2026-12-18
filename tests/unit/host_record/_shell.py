@@ -66,6 +66,10 @@ def carriage(script: "Script", holes: dict[str, str]) -> dict[str, Any]:
     return carries(words[0].removeprefix("if=") if words else "", direction)
 
 
+INTERRUPT = "\x03"
+"""The byte a terminal turns into SIGINT for its foreground: how otto stops a command."""
+
+
 @dataclass(frozen=True)
 class Script:
     """One script otto types, recognised by its whole text.
@@ -282,6 +286,13 @@ class Shell:
         """The program in the foreground of the open frame, reading each next line."""
         self._typed = ""
         self.ended = False
+        self.session_mark: str | None = None
+        """The token the channel's opening command put in the shell's environment, if any:
+        what otto's marked stop names to end this shell."""
+        self.lost = False
+        """The connection under this channel is gone: nothing more is read or answered."""
+        self.connection: Any = None
+        """The connection the channel is on, where the double has one."""
         self.terminal = False
         """The channel has a terminal; set by the double before :meth:`open_with`."""
         self._lines_read = 0
@@ -705,6 +716,12 @@ class Shell:
         # The command is read on the chunk's first line (otto's frames put it there): it
         # is that line while it runs; the chunk's other lines are counted once it is
         # answered (:meth:`_count_rest`), so the next chunk starts after them.
+        if text.startswith(INTERRUPT):
+            # Ctrl+C at a terminal: the line discipline signals the foreground and drops
+            # nothing typed after it. At an idle prompt it interrupts nothing.
+            if self._frame is not None:
+                raise self._fault("an interrupt of a running command is not modelled")
+            text = text[len(INTERRUPT) :]
         self._lines_read += 1
         self._rest = (len(self.stack), text.count("\n") - 1)
         framed = parse_bash_frame(text)

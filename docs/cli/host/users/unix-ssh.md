@@ -151,14 +151,14 @@ On the command line, `exec --user alice`: ran as that user; its steps: `ssh` log
 | `exec` | S4 | completed: `ssh` login as `root` → `sudo` to `root` → ran as `root` |
 | `exec` | S8, S9 | completed today: `ssh` login as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → ran as `alice`; breaks {ref}`B14 <users-break-14>` (a different result once fixed) |
 | `exec` | S10 | completed today: `ssh` login as `alice` → `sudo` to `root` → ran as `root`; breaks {ref}`B14 <users-break-14>` (a different result once fixed) |
-| `exec` | S11 | failed: `ssh` login as `alice` → gave a password otto was never handed → `su` to `root` refused (password) |
+| `exec` | S11 | failed today: `ssh` login as `alice` → gave a password otto was never handed → `su` to `root` refused (password); breaks {ref}`B24 <users-break-24>` (ends the same once fixed) |
 | `exec` | S12 | failed after an attempt: `ssh` login as `alice` |
 | `exec` | S13 | failed today: `ssh` login as `alice` → `sudo` refused (no password was provided); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
 | `run` | all but S2, S3, S4, S11, S12, S13 | completed today: `ssh` login as `alice` → gave `alice`'s declared password → `su` to `alice` → `sudo` to `root` → ran as `root` → ran as `alice`; breaks {ref}`B4 <users-break-4>` (a different result once fixed), {ref}`B14 <users-break-14>` (a different result once fixed) |
 | `run` | S2 | failed today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → gave `alice`'s declared password → `su` to `alice` → `sudo` refused (not in sudoers); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
 | `run` | S3 | completed today: `ssh` login as `alice` → ran as `alice` → gave `alice`'s declared password → `su` to `alice` → `sudo` to `root` → ran as `root`; breaks {ref}`B4 <users-break-4>` (a different result once fixed), {ref}`B14 <users-break-14>` (a different result once fixed) |
 | `run` | S4 | completed today: `ssh` login as `root` → `su` to `root` → `sudo` to `root` → ran as `root`; breaks {ref}`B4 <users-break-4>` (ends the same once fixed) |
-| `run` | S11 | failed today: `ssh` login as `alice` → gave `alice`'s declared password → `su` to `alice` → gave a password otto was never handed → `su` to `root` refused (password); breaks {ref}`B4 <users-break-4>` (ends the same once fixed) |
+| `run` | S11 | failed today: `ssh` login as `alice` → gave `alice`'s declared password → `su` to `alice` → gave a password otto was never handed → `su` to `root` refused (password); breaks {ref}`B4 <users-break-4>` (ends the same once fixed), {ref}`B24 <users-break-24>` (ends the same once fixed) |
 | `run` | S12, S13 | failed after an attempt today: `ssh` login as `alice`; breaks {ref}`B4 <users-break-4>` (refused once fixed) |
 
 ### Transfers
@@ -239,13 +239,13 @@ On the command line, `exec --user bob`: ran as that user; its steps: `ssh` login
 | `exec` | S3 | failed after an attempt today: `ssh` login as `alice` → ran as `alice` → `ssh` login as `bob` → ran as `bob` → gave `bob`'s declared password → `sudo` refused (not in sudoers); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
 | `exec` | S4 | failed after an attempt today: `ssh` login as `root` → `ssh` login as `bob` → gave `bob`'s declared password → `sudo` refused (not in sudoers); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
 | `exec` | S7, S8 | failed today: `ssh` login as `alice` → `ssh` login as `bob` → gave `bob`'s declared password → `sudo` refused (not in sudoers); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
-| `exec` | S11 | failed: `ssh` login as `alice` → `ssh` login as `bob` → gave a password otto was never handed → `su` to `root` refused (password) |
+| `exec` | S11 | failed today: `ssh` login as `alice` → `ssh` login as `bob` → gave a password otto was never handed → `su` to `root` refused (password); breaks {ref}`B24 <users-break-24>` (ends the same once fixed) |
 | `exec` | S12 | failed after an attempt: `ssh` login as `alice` |
 | `run` | all but S2, S3, S4, S11, S12 | failed today: `ssh` login as `alice` → gave `bob`'s declared password → `su` to `bob` → `sudo` refused (not in sudoers) → `ssh` login as `bob`; breaks {ref}`B5 <users-break-5>` (refused once fixed), {ref}`B11 <users-break-11>` (refused once fixed) |
 | `run` | S2 | failed today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → gave `bob`'s declared password → `su` to `bob` → `sudo` refused (not in sudoers) → `ssh` login as `bob`; breaks {ref}`B5 <users-break-5>` (refused once fixed), {ref}`B11 <users-break-11>` (refused once fixed) |
 | `run` | S3 | failed today: `ssh` login as `alice` → ran as `alice` → gave `bob`'s declared password → `su` to `bob` → `sudo` refused (not in sudoers) → `ssh` login as `bob` → ran as `bob`; breaks {ref}`B5 <users-break-5>` (refused once fixed), {ref}`B11 <users-break-11>` (refused once fixed) |
 | `run` | S4 | failed today: `ssh` login as `root` → `su` to `bob` → gave `bob`'s declared password → `sudo` refused (not in sudoers) → `ssh` login as `bob`; breaks {ref}`B5 <users-break-5>` (refused once fixed), {ref}`B11 <users-break-11>` (refused once fixed) |
-| `run` | S11 | failed today: `ssh` login as `alice` → gave `bob`'s declared password → `su` to `bob` → gave a password otto was never handed → `su` to `root` refused (password) → `ssh` login as `bob`; breaks {ref}`B5 <users-break-5>` (ends the same once fixed) |
+| `run` | S11 | failed today: `ssh` login as `alice` → gave `bob`'s declared password → `su` to `bob` → gave a password otto was never handed → `su` to `root` refused (password) → `ssh` login as `bob`; breaks {ref}`B5 <users-break-5>` (ends the same once fixed), {ref}`B24 <users-break-24>` (ends the same once fixed) |
 | `run` | S12 | failed after an attempt today: `ssh` login as `alice`; breaks {ref}`B5 <users-break-5>` (refused once fixed) |
 
 ### Transfers
@@ -444,7 +444,7 @@ On the command line, `exec --user carol`: ran as that user; its steps: `ssh` log
 | `exec` | S4 | failed after an attempt today: `ssh` login as `root` → `su` to `carol` → gave `carol`'s declared password → `sudo` refused (not in sudoers); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
 | `exec` | S5 | failed after an attempt today: `ssh` login as `alice` → gave `alice`'s declared password → `su` to `carol` → gave `carol`'s declared password → `sudo` refused (not in sudoers); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
 | `exec` | S7, S8 | failed today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → `sudo` refused (not in sudoers); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
-| `exec` | S11 | failed: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → gave a password otto was never handed → `su` to `root` refused (password) |
+| `exec` | S11 | failed today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → gave a password otto was never handed → `su` to `root` refused (password); breaks {ref}`B24 <users-break-24>` (ends the same once fixed) |
 | `exec` | S12 | failed after an attempt: `ssh` login as `alice` |
 | `run` | S1, S6, S9, S10, S13 | failed today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → `sudo` refused (not in sudoers); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
 | `run` | S2 | failed today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → gave `dave`'s declared password → `su` to `dave` → `sudo` refused (not in sudoers); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
@@ -715,7 +715,7 @@ On the command line, `exec --user erin`: fails today (a password prompt otto had
 | `exec` | S4 | failed today: `ssh` login as `root` → `su` to `erin` → `sudo` refused (no password was provided); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
 | `exec` | S11, S12, S13 | failed after an attempt: `ssh` login as `alice` |
 | `run` | all but S4, S12 | as `exec` |
-| `run` | S4 | failed: `ssh` login as `root` → `su` to `erin` → gave a password otto was never handed → `sudo` refused (password) |
+| `run` | S4 | failed today: `ssh` login as `root` → `su` to `erin` → gave a password otto was never handed → `sudo` refused (password); breaks {ref}`B24 <users-break-24>` (ends the same once fixed) |
 | `run` | S12 | failed after an attempt today: `ssh` login as `alice`; breaks {ref}`B10 <users-break-10>` (refused once fixed) |
 
 ### Transfers
@@ -1039,25 +1039,25 @@ On the command line, `exec --user root`: fails (`ssh` login as `root` refused; o
 | `put` over scp (CLI) | S10 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → `sudo` to `root` → ran as `root` → `scp` carried as `alice` → file written as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over scp (CLI) | S11 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over scp (CLI) | S12 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
-| `put` over scp (CLI) | S13 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → `sudo` refused (a password is required) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
+| `put` over scp (CLI) | S13 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → `sudo` refused (a password is required) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed), {ref}`B24 <users-break-24>` (fails at the login once fixed) |
 | `put` over sftp (CLI) | all but S2, S4, S10, S11, S12, S13 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → `sftp` carried as `alice` → file written as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over sftp (CLI) | S2 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → `sudo` refused (not in sudoers) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over sftp (CLI) | S10 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → `sudo` to `root` → ran as `root` → `sftp` carried as `alice` → file written as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over sftp (CLI) | S11 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over sftp (CLI) | S12 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
-| `put` over sftp (CLI) | S13 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → `sudo` refused (a password is required) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
+| `put` over sftp (CLI) | S13 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → `sudo` refused (a password is required) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed), {ref}`B24 <users-break-24>` (fails at the login once fixed) |
 | `put` over nc (CLI) | all but S2, S4, S10, S11, S12, S13 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → `nc` carried as `alice` → file written as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over nc (CLI) | S2 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → `sudo` refused (not in sudoers) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over nc (CLI) | S10 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → `sudo` to `root` → ran as `root` → `nc` carried as `alice` → file written as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over nc (CLI) | S11 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over nc (CLI) | S12 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
-| `put` over nc (CLI) | S13 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → `sudo` refused (a password is required) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
+| `put` over nc (CLI) | S13 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → `sudo` refused (a password is required) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed), {ref}`B24 <users-break-24>` (fails at the login once fixed) |
 | `put` over shell (CLI) | all but S2, S4, S10, S11, S12, S13 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → `shell` carried as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → file written as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over shell (CLI) | S2 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → `sudo` refused (not in sudoers) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over shell (CLI) | S10 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → `shell` carried as `alice` → `sudo` to `root` → ran as `root` → file written as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over shell (CLI) | S11 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over shell (CLI) | S12 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
-| `put` over shell (CLI) | S13 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → `sudo` refused (a password is required) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
+| `put` over shell (CLI) | S13 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → `sudo` refused (a password is required) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed), {ref}`B24 <users-break-24>` (fails at the login once fixed) |
 | `put` over ftp (CLI) | all but S4, S6 | backend not simulated |
 | `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-26>` today; breaks {ref}`B21 <users-break-21>` (fails at the login once fixed) |
 | `get` over scp (CLI) | all but S2, S4, S10, S11, S12, S13 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → `scp` carried as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
@@ -1129,14 +1129,14 @@ On the command line, `exec --sudo`: ran as `alice` today; breaks {ref}`B14 <user
 | `exec` (CLI) | S4 | completed: `ssh` login as `root` → `sudo` to `root` → ran as `root` |
 | `exec` (CLI) | S8, S9 | completed today: `ssh` login as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → ran as `alice`; breaks {ref}`B14 <users-break-14>` (a different result once fixed) |
 | `exec` (CLI) | S10 | completed today: `ssh` login as `alice` → `sudo` to `root` → ran as `root`; breaks {ref}`B14 <users-break-14>` (a different result once fixed) |
-| `exec` (CLI) | S11 | failed: `ssh` login as `alice` → gave a password otto was never handed → `su` to `root` refused (password) |
+| `exec` (CLI) | S11 | failed today: `ssh` login as `alice` → gave a password otto was never handed → `su` to `root` refused (password); breaks {ref}`B24 <users-break-24>` (ends the same once fixed) |
 | `exec` (CLI) | S12 | failed after an attempt: `ssh` login as `alice` |
 | `exec` (CLI) | S13 | failed today: `ssh` login as `alice` → `sudo` refused (no password was provided); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
 | `run` (Python) | S1, S5, S6, S7 | completed today: `ssh` login as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → ran as `alice`; breaks {ref}`B14 <users-break-14>` (a different result once fixed) |
 | `run` (Python) | S2 | failed today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → `sudo` refused (not in sudoers); breaks {ref}`B11 <users-break-11>` (refused once fixed) |
 | `run` (Python) | S3, S4, S8, S9, S11, S12 | as `exec` |
 | `run` (Python) | S10 | completed today: `ssh` login as `alice` → `sudo` to `root` → ran as `root` → ran as `alice`; breaks {ref}`B14 <users-break-14>` (a different result once fixed) |
-| `run` (Python) | S13 | failed: `ssh` login as `alice` → gave a password otto was never handed → `sudo` refused (password) |
+| `run` (Python) | S13 | failed today: `ssh` login as `alice` → gave a password otto was never handed → `sudo` refused (password); breaks {ref}`B24 <users-break-24>` (ends the same once fixed) |
 | on a named session (Python) | every setup | no such option |
 
 ## `switch_user()` with no user (root)

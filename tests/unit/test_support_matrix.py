@@ -9791,3 +9791,240 @@ def test_every_broken_command_cell_is_a_known_gap_on_its_commands_page(committed
         "measured-broken command cells no page names as a known gap; declare the "
         f"userland.GAPS record on the row's Voice.gaps and re-render: {sorted(set(missing))}"
     )
+
+
+def _defines(test: str) -> bool:
+    """Whether *test* (``path::function``) names a function its file defines at top level."""
+    path, _, name = test.partition("::")
+    source = CHECKOUT_ROOT / path
+    if not source.is_file():
+        return False
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    return any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name
+        for node in tree.body
+    )
+
+
+def test_every_double_check_names_a_test_that_exists():
+    from scripts.render_support_matrix import DOUBLE_CHECKS
+
+    assert DOUBLE_CHECKS
+    for check in DOUBLE_CHECKS:
+        assert _defines(check.test), check.test
+
+
+def test_control_a_double_check_naming_no_test_is_refused():
+    assert not _defines("tests/unit/test_support_matrix.py::test_no_such_test")
+    assert not _defines("tests/unit/no_such_file.py::test_x")
+    assert _defines(
+        "tests/unit/test_support_matrix.py::test_control_a_double_check_naming_no_test_is_refused"
+    )
+
+
+def _double_check_rows(page: str) -> "dict[tuple[str, str], str]":
+    """The double-check table on *page*: (promise, test) -> its issue cell."""
+    section = page.split("## Checked on a double, not on a host", 1)[1].split("\n## ", 1)[0]
+    rows = {}
+    for line in section.splitlines():
+        cells = [c.strip() for c in line.strip("|").split(" | ")]
+        if len(cells) == 3 and cells[2].startswith("`tests/"):
+            rows[(cells[0], cells[2].strip("`"))] = cells[1]
+    return rows
+
+
+def test_the_page_lists_every_double_check(committed):
+    from scripts.render_support_matrix import DOUBLE_CHECKS, _esc, render
+
+    rows = _double_check_rows(render(committed))
+    assert len(rows) == len(DOUBLE_CHECKS)
+    for check in DOUBLE_CHECKS:
+        cell = rows[(_esc(check.what), check.checked_by)]
+        when = f" ({check.only_on} only)" if check.only_on else ""
+        assert cell == (f"#{check.issue}{when}" if check.issue else "holds"), check.test
+
+
+def _param_id(param: object) -> str:
+    return param.id if param.id is not None else str(param.values[0])
+
+
+def _xfail_marks(test: str, params: "tuple[str, ...]" = ()) -> "list[pytest.Mark]":
+    """The expected-failure marks *test* carries: on itself, and on each parameter whose id
+    is in *params* (every parameter where *params* is empty). A named parameter the test
+    does not have fails."""
+    import importlib
+
+    path, name = test.split("::")
+    module = importlib.import_module(path.removesuffix(".py").replace("/", "."))
+    function = getattr(module, name)
+    own = list(getattr(function, "pytestmark", []))
+    marks = [m for m in own if m.name != "parametrize"]
+    found = set()
+    for mark in own:
+        if mark.name == "parametrize":
+            for param in mark.args[1]:
+                pid = _param_id(param) if hasattr(param, "values") else str(param)
+                if not params or pid in params:
+                    found.add(pid)
+                    marks += list(getattr(param, "marks", ()))
+    missing = set(params) - found
+    assert not missing, f"{test} has no parameter {sorted(missing)}"
+    return [m for m in marks if m.name == "xfail"]
+
+
+def double_check_pinned(check, break_issues: "set[int]") -> None:
+    """A row with issue N is a strict expected failure naming (#N) on each parameter it
+    names, or, where its test carries no expected failure, a break the record's table files
+    under N; a row that holds has no expected failure. A row declared for some interpreters
+    only is a conditional mark whose reason names them; a row declared for all is an
+    unconditional one."""
+    marks = _xfail_marks(check.test, check.params)
+    reasons = [m.kwargs.get("reason", "") for m in marks]
+    if check.issue is None:
+        assert not reasons, f"{check.test} holds on the page, yet fails as expected: {reasons}"
+        return
+    if not marks and check.issue in break_issues:
+        return
+    for pid in check.params or (None,):
+        on = _xfail_marks(check.test, (pid,)) if pid is not None else marks
+        assert on, f"{check.checked_by}: {pid or 'the test'} names no (#{check.issue}): {reasons}"
+        for mark in on:
+            reason = mark.kwargs.get("reason", "")
+            assert f"(#{check.issue})" in reason, (
+                f"{check.checked_by}: {pid or 'the test'} names no (#{check.issue}): {reason}"
+            )
+            assert mark.kwargs.get("strict") is True, f"{check.checked_by}: not strict: {mark}"
+            assert_scoped_as_declared(check, mark)
+
+
+def marked_params(test: str) -> "set[str]":
+    """The parameter ids of *test* that carry an expected failure."""
+    import importlib
+
+    path, name = test.split("::")
+    module = importlib.import_module(path.removesuffix(".py").replace("/", "."))
+    found = set()
+    for mark in getattr(getattr(module, name), "pytestmark", []):
+        if mark.name == "parametrize":
+            for param in mark.args[1]:
+                if any(m.name == "xfail" for m in getattr(param, "marks", ())):
+                    found.add(_param_id(param))
+    return found
+
+
+def assert_rows_cover_marks(checks) -> None:
+    """The rows naming one test together name every parameter of it that is marked to fail
+    (a row naming none covers them all)."""
+    by_test: dict[str, set[str] | None] = {}
+    for check in checks:
+        if check.issue is None:
+            continue
+        if not check.params:
+            by_test[check.test] = None
+        elif by_test.get(check.test, set()) is not None:
+            by_test[check.test] = by_test.get(check.test, set()) | set(check.params)
+    for test, named in by_test.items():
+        missing = set() if named is None else marked_params(test) - named
+        assert not missing, f"{test}: no row names the marked parameters {sorted(missing)}"
+
+
+def test_the_double_check_rows_cover_every_marked_parameter():
+    from scripts.render_support_matrix import DOUBLE_CHECKS
+
+    assert_rows_cover_marks(DOUBLE_CHECKS)
+
+
+def test_control_a_marked_parameter_no_row_names_is_refused():
+    from scripts.render_support_matrix import DoubleCheck
+
+    fails = "tests/unit/host_record/test_failure_lost_connection.py::"
+    fails += "test_every_drop_is_told_one_way_on_the_route"
+    with pytest.raises(AssertionError, match="command-line"):
+        assert_rows_cover_marks([DoubleCheck("x", fails, 1284, params=("run", "exec"))])
+    assert_rows_cover_marks(
+        [
+            DoubleCheck("x", fails, 1284, params=("run", "exec")),
+            DoubleCheck("x", fails, 1285, params=("exec-or-unreachable", "command-line")),
+        ]
+    )
+
+
+def test_control_a_second_mark_with_another_issue_is_refused(monkeypatch):
+    from scripts.render_support_matrix import DoubleCheck
+
+    marks = [
+        pytest.mark.xfail(strict=True, reason="it fails (#9)").mark,
+        pytest.mark.xfail(strict=True, reason="it fails (#8)").mark,
+    ]
+    monkeypatch.setattr(sys.modules[__name__], "_xfail_marks", lambda test, params=(): marks)
+    with pytest.raises(AssertionError, match="names no"):
+        double_check_pinned(DoubleCheck("x", "t::f", 9), set())
+
+
+def assert_scoped_as_declared(check, mark: "pytest.Mark") -> None:
+    """*mark* is conditional exactly where *check* is declared for some interpreters only,
+    and then its reason names them."""
+    if check.only_on is None:
+        assert not mark.args, f"{check.test}: (#{check.issue}) is conditional: {mark}"
+        return
+    refused = f"{check.test}: (#{check.issue}) is not conditional on {check.only_on}"
+    assert mark.args, f"{refused}: {mark}"
+    assert check.only_on in mark.kwargs["reason"], f"{refused}: {mark}"
+
+
+def _break_issues() -> "set[int]":
+    from tests.unit.host_record._breaks import BREAKS
+
+    return {b.issue for b in BREAKS.values() if b.issue is not None}
+
+
+def test_every_double_check_issue_is_the_one_its_test_names():
+    from scripts.render_support_matrix import DOUBLE_CHECKS
+
+    for check in DOUBLE_CHECKS:
+        double_check_pinned(check, _break_issues())
+
+
+def test_control_a_double_check_with_the_wrong_issue_or_a_false_hold_is_refused():
+    from scripts.render_support_matrix import DoubleCheck
+
+    lost = "tests/unit/host_record/test_failure_lost_connection.py::"
+    fails = lost + "test_every_drop_is_told_one_way_on_the_route"
+    holds = lost + "test_each_drop_is_told_alike_by_run_and_exec"
+    told = lost + "test_a_drop_is_never_told_as_the_commands_timeout"
+    with pytest.raises(AssertionError, match="names no"):
+        double_check_pinned(DoubleCheck("x", fails, 9, params=("run",)), set())
+    with pytest.raises(AssertionError, match="names no"):
+        double_check_pinned(DoubleCheck("x", fails, 1285, params=("run",)), set())
+    with pytest.raises(AssertionError, match="names no"):
+        double_check_pinned(DoubleCheck("x", fails, 1284, params=("run", "command-line")), set())
+    with pytest.raises(AssertionError, match="has no parameter"):
+        double_check_pinned(DoubleCheck("x", fails, 1284, params=("nowhere",)), set())
+    with pytest.raises(AssertionError, match="holds on the page"):
+        double_check_pinned(DoubleCheck("x", fails), set())
+    with pytest.raises(AssertionError, match="names no"):
+        double_check_pinned(DoubleCheck("x", fails, 9, params=("run",)), {9})
+    double_check_pinned(DoubleCheck("x", holds), set())
+    double_check_pinned(DoubleCheck("x", holds, 9), {9})
+    double_check_pinned(DoubleCheck("x", fails, 1285, params=("command-line",)), set())
+    with pytest.raises(AssertionError, match="is conditional"):
+        double_check_pinned(DoubleCheck("x", told, 2190, params=("timed-out",)), set())
+    with pytest.raises(AssertionError, match=r"not conditional on Python 3\.10"):
+        double_check_pinned(DoubleCheck("x", told, 2190, "Python 3.10", ("timed-out",)), set())
+    with pytest.raises(AssertionError, match="not conditional"):
+        double_check_pinned(DoubleCheck("x", fails, 1284, "Python 3.11 and later", ("run",)), set())
+    double_check_pinned(
+        DoubleCheck("x", told, 2190, "Python 3.11 and later", ("timed-out",)), set()
+    )
+    unconditional = pytest.mark.xfail(reason="on Python 3.11 and later it fails (#9)").mark
+    with pytest.raises(AssertionError, match="not conditional"):
+        assert_scoped_as_declared(DoubleCheck("x", told, 9, "Python 3.11 and later"), unconditional)
+
+
+def test_control_a_mark_that_is_not_strict_is_refused(monkeypatch):
+    from scripts.render_support_matrix import DoubleCheck
+
+    lenient = pytest.mark.xfail(strict=False, reason="it fails (#9)").mark
+    monkeypatch.setattr(sys.modules[__name__], "_xfail_marks", lambda test, params=(): [lenient])
+    with pytest.raises(AssertionError, match="not strict"):
+        double_check_pinned(DoubleCheck("x", "t::f", 9), set())

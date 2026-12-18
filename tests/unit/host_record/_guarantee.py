@@ -23,6 +23,7 @@ reworded message is a red test naming the rule.
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -48,6 +49,7 @@ from ._breaks import (
     MISSING_MEANS,
     NAMED,
     NATIVE_CARRIERS,
+    NEW_WORK_STEPS,
     NOTHING_CHECKED,
     ON_A_HANDLE,
     OPEN_TOO,
@@ -55,6 +57,7 @@ from ._breaks import (
     OUTSIDE_MOUNT,
     REFUSED_CREDENTIAL,
     RELATIVE,
+    REOPENING_STEPS,
     ROOT,
     STEP_TEXT,
     TEXT_RULES,
@@ -95,6 +98,7 @@ __all__ = [
     "MISSING_MEANS",
     "NAMED",
     "NATIVE_CARRIERS",
+    "NEW_WORK_STEPS",
     "NOTHING_CHECKED",
     "ON_A_HANDLE",
     "OPENING_STEPS",
@@ -102,6 +106,7 @@ __all__ = [
     "OUTSIDE_MOUNT",
     "REFUSED_CREDENTIAL",
     "RELATIVE",
+    "REOPENING_STEPS",
     "ROOT",
     "STEP_TEXT",
     "TEXT_RULES",
@@ -716,6 +721,9 @@ class _Verdict:
         elif self.outcome.get("timed_out") and any(
             s["step"] in REFUSED_CREDENTIAL for s in self.seq
         ):
+            # Reached only where no refusal is of an account the plan names, or the refused
+            # account was reached after it: the call did not end at a refusal of its own, so
+            # its hang is not the refused-credential kind's to read.
             self.undecide(
                 2,
                 "the host refused a credential, otto opened a fresh channel and the call hung "
@@ -796,22 +804,65 @@ class _Verdict:
         return False
 
     def refused_credential(self) -> bool:
-        """The host refused a credential for the account the plan names, and nothing followed."""
-        for n, step in enumerate(self.seq):
-            if step["step"] not in REFUSED_CREDENTIAL:
-                continue
-            why = REFUSED_CREDENTIAL[step["step"]]
-            if why is not None and step.get("why") != why:
-                continue
-            if step["step"] == "ssh-refused" and step["account"] != self.c.user.account:
-                continue
-            plan = {self.c.user.account} | ({ROOT} if self.varies("sudo") else set())
-            if step["step"] == "switch-refused" and step["to"] not in plan:
-                continue
-            after = self.seq[n + 1 :]
-            if not any(s["step"] in ("ssh-connect", "elevated", "switched") for s in after):
-                return True
-        return False
+        """The host refused a credential for the account the plan names, and nothing after it
+        reaches that account another way. Where the call did not end there, that is read too
+        (:meth:`refusal_not_ended`)."""
+        self.refusal_not_ended()
+        return self.unreached_refusal() is not None
+
+    def unreached_refusal(
+        self, *, switch_only: bool = False
+    ) -> "tuple[dict[str, Any], list[dict[str, Any]]] | None":
+        """The first refusal of a credential the plan names that the call does not get past,
+        with the steps after it (only a refused switch where *switch_only*); ``None`` where
+        there is none."""
+
+        def eligible(step: dict[str, Any]) -> bool:
+            if switch_only and step["step"] == "ssh-refused":
+                return False
+            return self.refuses_the_plan(step)
+
+        at = first_unreached_refusal(self.r, self.seq, eligible)
+        return None if at is None else (self.seq[at], self.seq[at + 1 :])
+
+    def refusal_not_ended(self) -> None:
+        """A failed call whose sudo or su credential was refused did not end at the refusal:
+        it timed out or started new work. Read on its own, whatever else the row shows; a
+        refused login is not read here (it has its own kind)."""
+        found = self.unreached_refusal(switch_only=True)
+        if found is not None:
+            self.waited_after_refusal(*found)
+
+    def refuses_the_plan(self, step: dict[str, Any]) -> bool:
+        """*step* is the host refusing a credential for an account the call's plan names."""
+        if step["step"] not in REFUSED_CREDENTIAL:
+            return False
+        why = REFUSED_CREDENTIAL[step["step"]]
+        if why is not None and step.get("why") != why:
+            return False
+        if step["step"] == "ssh-refused":
+            return step["account"] == self.c.user.account
+        plan = {self.c.user.account} | ({ROOT} if self.varies("sudo") else set())
+        return step["step"] != "switch-refused" or step["to"] in plan
+
+    def waited_after_refusal(self, refused: dict[str, Any], after: list[dict[str, Any]]) -> None:
+        """After *refused*, the call timed out or started new work: each found on its own."""
+        found = []
+        if self.outcome.get("timed_out"):
+            found.append("the call timed out")
+        work = [
+            s["step"]
+            for i, s in enumerate(after)
+            if s["step"] in NEW_WORK_STEPS or (s["step"] == "typed" and not unwinds(after, i))
+        ]
+        if work:
+            found.append(f"then {', '.join(dict.fromkeys(work))}")
+        if found:
+            self.brk(
+                "refused-credential-waits-for-the-timeout",
+                f"{refused['step']} ({refused.get('why', 'refused')}) on {refused['channel']}; "
+                + "; ".join(found),
+            )
 
     def already_the_user(self) -> None:
         """Work to become the account the session already is."""
@@ -1114,6 +1165,9 @@ class _Verdict:
 
     def error(self, error: dict[str, str]) -> None:
         if self.kinds:
+            # Another finding already reads the row; a refused switch credential it shows
+            # is still read on its own evidence.
+            self.refusal_not_ended()
             return
         entry = self.classified(error)
         if entry is not None and self.by_entry(entry):
@@ -1279,6 +1333,47 @@ NO_ROOT_MET = (
 )
 AWAITING_A_RULING = "awaiting a ruling on this refusal"
 """The reason a refusal no ruling, limitation or open issue settles is undecided."""
+
+
+def refused_target(step: dict[str, Any]) -> str:
+    """The account a refused step would have brought the call to: ``sudo`` elevates to root."""
+    if step["step"] == "ssh-refused":
+        return step["account"]
+    if step["step"] == "switch-refused":
+        return step["to"]
+    return ROOT
+
+
+def reaches(step: dict[str, Any]) -> str | None:
+    """The account *step* brings the call to: a login, a switch or an elevation."""
+    if step["step"] not in REOPENING_STEPS:
+        return None
+    return step.get("account") if step["step"] == "ssh-connect" else step.get("to")
+
+
+def first_unreached_refusal(
+    reader: "_Reader", seq: list[dict[str, Any]], eligible: "Callable[[dict[str, Any]], bool]"
+) -> int | None:
+    """Where in *seq* the first *eligible* refusal is that the call does not get past: no
+    later step reaches the refused account, and the channel was not already that account
+    (the work goes on as it). ``None`` where there is none."""
+    for n, step in enumerate(seq):
+        if not eligible(step):
+            continue
+        target = refused_target(step)
+        if any(reaches(s) == target for s in seq[n + 1 :]):
+            continue
+        if reader.left_as(seq[:n], step["channel"]) == target:
+            continue
+        return n
+    return None
+
+
+def unwinds(after: list[dict[str, Any]], at: int) -> bool:
+    """The typed step *at* leaves a switch otto made: the next step on its channel returns."""
+    channel = after[at]["channel"]
+    following = next((s for s in after[at + 1 :] if s["channel"] == channel), None)
+    return following is not None and following["step"] == "returned"
 
 
 def reading_of(record: dict[str, Any], steps: dict[str, Any]) -> Reading:

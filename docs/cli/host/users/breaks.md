@@ -179,6 +179,12 @@ with no ending.
 - 1 call: will be refused once fixed, by a refusal that names what is missing.
 - 53 calls: will work once fixed.
 
+(users-break-24)=
+**B24.** After the host refuses a credential (`sudo=True` or `user=`), otto does not end the call at that refusal: it waits out the command's timeout or starts new work on the host. Issue: [#1852](https://github.com/ludachrish3/otto-sh/issues/1852). Shows on 2 kinds of host: a unix host over ssh, a unix host over telnet, in 19 calls.
+
+- 8 calls: will fail once fixed, when the host refuses the user's own login.
+- 11 calls: will end as it does today once fixed; only the way otto gets there changes.
+
 ## Refusals
 
 Each refusal as otto prints it, by why it is refused, with its issue where it has

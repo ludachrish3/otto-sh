@@ -11,42 +11,13 @@ from otto.host.command_frame import SessionMarkers
 from otto.host.output_codec import PatternReader
 from otto.host.shell_liveness import Liveness, confirm_live
 from tests._fixtures.clock import LONG_DEADLINE, stepped_loop_clock
+from tests.unit.host._liveness_io import FIXED as _FIXED
+from tests.unit.host._liveness_io import FakeIO as _FakeIO
+from tests.unit.host._liveness_io import fixed_markers as _fixed_markers
+from tests.unit.host._liveness_io import pattern as _pattern
+from tests.unit.host._liveness_io import render as _render
 
-_FIXED = SessionMarkers.for_session(session_id="cafef00d")
 OTTO = "__OTTO_"
-
-
-def _render(m: SessionMarkers) -> str:
-    return f"probe {m.end_prefix}\n"
-
-
-def _pattern(m: SessionMarkers) -> re.Pattern[str]:
-    return re.compile(re.escape(m.end_prefix) + r"(\d+)__")
-
-
-class _FakeIO:
-    """send/expect fake: expect times out `fail_times` times, then matches."""
-
-    def __init__(self, fail_times: int, sleep_on_fail: bool = False) -> None:
-        self.sent: list[str] = []
-        self._fail_times = fail_times
-        self.calls = 0
-        self._sleep_on_fail = sleep_on_fail
-
-    async def send(self, text: str) -> None:
-        self.sent.append(text)
-
-    async def expect(self, pattern: re.Pattern[str], timeout: float) -> str:
-        self.calls += 1
-        if self.calls <= self._fail_times:
-            if self._sleep_on_fail:
-                await asyncio.sleep(timeout)
-            raise asyncio.TimeoutError
-        return "matched"
-
-
-def _fixed_markers() -> SessionMarkers:
-    return _FIXED
 
 
 @pytest.mark.asyncio
