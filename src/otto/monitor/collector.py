@@ -17,7 +17,7 @@ import asyncio
 import copy
 import json
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Protocol
@@ -53,7 +53,7 @@ from .parsers import (
     default_catalog,
 )
 from .snmp import SnmpMetric, SnmpSource, process_snmp_values, resolve_snmp_metric
-from .store import MetricStore
+from .store import MetricRow, MetricStore
 
 if TYPE_CHECKING:
     from ..host.remote_host import RemoteHost
@@ -241,8 +241,8 @@ class MetricCollector:
         self._pending_db = db
 
         # All series keyed by "hostname/label" — e.g. "router1/CPU %" for regular
-        # metrics or "router1/core 3" for a per-core CPU series.  Each point is a
-        # ``MetricPoint`` so that every series shares exactly one data structure
+        # metrics or "router1/core 3" for a per-core CPU series. Every series is
+        # stored the same way, as columns (see otto.monitor.store.SeriesColumns),
         # regardless of its type.
         # Series are created lazily in _process_host_results() as data arrives,
         # so multi-series parsers (which produce labels not known until parse() runs)
@@ -582,8 +582,6 @@ class MetricCollector:
         chart/unit/title presentation regardless of where the point came from.
         """
         key = f"{host_name}/{label}"
-        # Hot path: model_construct skips validation (the values are otto's own).
-        point = MetricPoint.model_construct(ts=ts, value=dp.value, meta=dp.meta)
         # The store's chart_map only learns a label when its first point lands
         # (append_point), which is strictly AFTER the DB's session row was
         # INSERTed by open() — so the map can never be seeded at construction
@@ -593,7 +591,7 @@ class MetricCollector:
         # (end left NULL) still carries its grouping. Writing it at finalize
         # instead would lose exactly that case.
         map_changed = self._store.chart_map.get(label) != view.chart
-        self._store.append_point(key, point, label=label, chart=view.chart)
+        self._store.append_point(key, ts, dp.value, dp.meta, label=label, chart=view.chart)
         if self._db:
             await self._db.write_point(ts, host_name, label, dp.value)
             if map_changed:
@@ -1093,6 +1091,16 @@ class MetricCollector:
         Format: ``{"hostname/label": [MetricPoint(ts, value, meta), ...]}``
         """
         return self._store.snapshot_series()
+
+    def series_rows(self) -> Iterator[tuple[str, Iterator[MetricRow]]]:
+        """Yield ``(key, rows)`` per series, each row ``(ts, value, meta)``, oldest first.
+
+        :meth:`get_series` without building a ``MetricPoint`` per sample, for a
+        reader that walks the samples once. The rows are live views of the
+        store: walk them without an ``await`` in between (see
+        :meth:`otto.monitor.store.MetricStore.series_rows`).
+        """
+        return self._store.series_rows()
 
     def get_chart_map(self) -> dict[str, str]:
         """Return a mapping of series label → chart group key.

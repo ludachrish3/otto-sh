@@ -2,11 +2,13 @@
 
 Three seams:
 
-* :class:`MetricPoint` — the in-memory series element (replaces the old
-  ``(ts, value, meta)`` 3-tuple in ``MetricStore.series``). It is an
+* :class:`MetricPoint` — one sample of a series, as
+  :meth:`~otto.monitor.MetricCollector.get_series` hands it out. The store
+  itself keeps a series as columns (``otto.monitor.store.SeriesColumns``),
+  not a model per sample, and builds the points when asked. It is an
   :class:`~otto.models.base.OttoModel` (``extra='forbid'``) because otto is the
-  only thing that builds it: the live append path uses ``model_construct`` (no
-  validation, hot loop) and the import path uses ``model_validate``.
+  only thing that builds it: the snapshot uses ``model_construct`` (no
+  validation, otto's own values) and the import path uses ``model_validate``.
 
 * :class:`MetricRecord` / :class:`EventRecord` / :class:`LogEventRecord` —
   flat records at the ``format:1`` JSON export and v2 SQLite session-archive

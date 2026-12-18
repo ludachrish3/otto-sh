@@ -1,14 +1,13 @@
 """Producer: live store / v2 archive → format:1 MonitorExport."""
 
 import os
-from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from typing_extensions import override
 
-from otto.models import HostSnapshot, LabSnapshot, MetricPoint, MonitorExport, SessionMeta
+from otto.models import HostSnapshot, LabSnapshot, MonitorExport, SessionMeta
 from otto.monitor.collector import MetricCollector
 from otto.monitor.db import MetricDB
 from otto.monitor.errors import MonitorInputError
@@ -101,12 +100,11 @@ def test_live_export_wraps_one_open_session():
 
 def test_live_export_splits_series_keys_on_first_slash_only():
     collector = MetricCollector(hosts=[])
-    collector._store.series["h1/proc/io read"] = deque([MetricPoint(ts=T0, value=1.5)])
-    collector._store.chart_map["proc/io read"] = "IO"
+    collector._store.append_point("h1/proc/io read", T0, 1.5, label="proc/io read", chart="IO")
     # Bare-label edge case (no "/" at all): the historical --file compat shape
     # (history.load_json_into's empty-host case) — must not swallow the whole
     # key into `host`, matching store.hosts_from_series/history.to_json.
-    collector._store.series["bare label"] = deque([MetricPoint(ts=T0, value=9.0)])
+    collector._store.append_point("bare label", T0, 9.0, label="bare label", chart="bare label")
     frame = new_frame(label=None, note=None, now=T0)
 
     export = build_live_export(frame, collector, LabSnapshot())
@@ -121,8 +119,7 @@ def test_live_export_splits_series_keys_on_first_slash_only():
 @pytest.mark.asyncio
 async def test_live_export_carries_meta_and_chart_map():
     collector = MetricCollector(hosts=[], parsers=[PerCoreCpuParser()])
-    collector._store.series["h1/Overall CPU"] = deque([MetricPoint(ts=T0, value=10.0)])
-    collector._store.chart_map["Overall CPU"] = "CPU"
+    collector._store.append_point("h1/Overall CPU", T0, 10.0, label="Overall CPU", chart="CPU")
     await collector.add_event(label="marker", timestamp=T0)
     frame = new_frame(label=None, note=None, now=T0)
 
