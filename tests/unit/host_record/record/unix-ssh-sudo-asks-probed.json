@@ -1,7 +1,7 @@
 {
 "calls": [
-{"dry":{"cleanup":"q4f53cda18c","internal":"q4f53cda18c","outcome":"obbafa14594","outside":"q4f53cda18c"},"for":{"block":null,"named":"none","supplied":null,"user":"alice"},"id":"exec-sudo","kind":null,"live":{"cleanup":"q928a134bff","internal":"qf8dd12ec10","outcome":"oe96e057bb8","outside":"q91dec201da"},"reason":"","variant":"base","varied":"sudo","verb":"exec"},
-{"dry":{"cleanup":"q4f53cda18c","internal":"q4f53cda18c","outcome":"obbafa14594","outside":"q4f53cda18c"},"for":{"block":null,"named":"call","supplied":null,"user":"alice"},"id":"exec-sudo-user-login","kind":"login","live":{"cleanup":"q928a134bff","internal":"qf8dd12ec10","outcome":"oe96e057bb8","outside":"q91dec201da"},"reason":"sudo authenticates the acting user: whose password it asks once a user is named","variant":"base","varied":"sudo+user","verb":"exec"}
+{"dry":{"cleanup":"q4f53cda18c","internal":"q4f53cda18c","outcome":"obbafa14594","outside":"q4f53cda18c"},"for":{"block":null,"named":"none","supplied":null,"user":"alice"},"id":"exec-sudo","kind":null,"live":{"cleanup":"q928a134bff","internal":"qf8dd12ec10","outcome":"oe96e057bb8","outside":"q5a58efe566"},"reason":"","variant":"base","varied":"sudo","verb":"exec"},
+{"dry":{"cleanup":"q4f53cda18c","internal":"q4f53cda18c","outcome":"obbafa14594","outside":"q4f53cda18c"},"for":{"block":null,"named":"call","supplied":null,"user":"alice"},"id":"exec-sudo-user-login","kind":"login","live":{"cleanup":"q928a134bff","internal":"qf8dd12ec10","outcome":"oe96e057bb8","outside":"q5a58efe566"},"reason":"sudo authenticates the acting user: whose password it asks once a user is named","variant":"base","varied":"sudo+user","verb":"exec"}
 ],
 "not_run": [],
 "order": [
@@ -701,7 +701,7 @@
 },
 "sequences": {
 "q4f53cda18c": [],
-"q91dec201da": ["ssh-connect.0e048c57","channel-open.6c131989","opened-with.edb60761","handshake.d0c29e53","userland-probed.9c2feeaa","channel-open.1295dc89","handshake.a7d84ded","typed.b73ab7e9","prompt.f9056dd8","prompt-answered.a594e51b","typed.09e474a0","elevated.ea94ecf7","ran.7a6da734","ran.af0542d4","environment.7f09a604"],
+"q5a58efe566": ["ssh-connect.0e048c57","channel-open.6c131989","opened-with.edb60761","handshake.d0c29e53","userland-probed.4b46216a","channel-open.1295dc89","handshake.a7d84ded","typed.b73ab7e9","prompt.f9056dd8","prompt-answered.a594e51b","typed.09e474a0","elevated.ea94ecf7","ran.7a6da734","ran.af0542d4","environment.7f09a604"],
 "q928a134bff": ["ssh-close.340a5c85","channel-close.ff34be75","channel-close.3d9e7f78"],
 "qf8dd12ec10": ["note-opened.a05aa554","note-served.37e2b2ec","note-opened.87b5bea4","note-served.676d1326"]
 }

@@ -1,4 +1,8 @@
 {
+"channel-close.119390c9": {
+"channel": "c1.ch14",
+"step": "channel-close"
+},
 "channel-close.223bcd0f": {
 "channel": "c1.ch13",
 "step": "channel-close"
@@ -107,6 +111,11 @@
 "channel": "c2.ch3",
 "step": "channel-open",
 "terminal": false
+},
+"channel-open.588cfda9": {
+"channel": "c1.ch14",
+"step": "channel-open",
+"terminal": true
 },
 "channel-open.624419db": {
 "channel": "c1.ch2",
@@ -1330,6 +1339,11 @@
 "handshake.896ca2cd": {
 "as": "alice",
 "channel": "c2.ch2",
+"step": "handshake"
+},
+"handshake.9e1456ff": {
+"as": "alice",
+"channel": "c1.ch14",
 "step": "handshake"
 },
 "handshake.9f3d008f": {
@@ -3137,6 +3151,11 @@
 "credential": "carol",
 "step": "prompt-answered"
 },
+"prompt-answered.627e0277": {
+"channel": "c1.ch14",
+"credential": "carol",
+"step": "prompt-answered"
+},
 "prompt-answered.662b99c6": {
 "channel": "c1.ch7",
 "credential": "carol",
@@ -3352,6 +3371,12 @@
 "prompt": "<R0>:",
 "step": "prompt"
 },
+"prompt.1562ccb0": {
+"as": "alice",
+"channel": "c1.ch14",
+"prompt": "Password: ",
+"step": "prompt"
+},
 "prompt.205eeb0c": {
 "as": "bob",
 "channel": "c1.ch1",
@@ -3547,6 +3572,12 @@
 "prompt.a112206c": {
 "as": "alice",
 "channel": "t2",
+"prompt": "Password: ",
+"step": "prompt"
+},
+"prompt.a6bc4155": {
+"as": "carol",
+"channel": "c1.ch14",
 "prompt": "Password: ",
 "step": "prompt"
 },
@@ -8394,6 +8425,11 @@
 "channel": "c1.ch7",
 "step": "resync"
 },
+"resync.924cfb16": {
+"as": "carol",
+"channel": "c1.ch14",
+"step": "resync"
+},
 "resync.980c313e": {
 "as": "erin",
 "channel": "c1.ch2",
@@ -8707,14 +8743,6 @@
 "carries": {"direction":"get","path":"/tmp/otto-xfer-root-<R1>/hold/nested.bin"},
 "channel": "c1.ch4",
 "command": "scp -f -r /tmp/otto-xfer-root-<R1>/hold/nested.bin",
-"step": "scp"
-},
-"scp.31591a35": {
-"answer": "scp: /tmp/file.bin: Permission denied",
-"as": "alice",
-"carries": {"direction":"get","path":"/tmp/file.bin"},
-"channel": "c1.ch12",
-"command": "scp -f -r /tmp/file.bin",
 "step": "scp"
 },
 "scp.36d0b94c": {
@@ -9037,6 +9065,14 @@
 "command": "scp -f -r /tmp/otto-xfer-root-<R3>/hold/file.bin",
 "step": "scp"
 },
+"scp.e089fd41": {
+"answer": "scp: /tmp/file.bin: Permission denied",
+"as": "alice",
+"carries": {"direction":"get","path":"/tmp/file.bin"},
+"channel": "c1.ch13",
+"command": "scp -f -r /tmp/file.bin",
+"step": "scp"
+},
 "scp.ebeb8341": {
 "answer": "ok",
 "as": "alice",
@@ -9053,20 +9089,20 @@
 "command": "scp -f -r /tmp/otto-xfer-root-<R2>/hold/top.bin",
 "step": "scp"
 },
-"scp.f111f209": {
-"answer": "ok",
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/file.bin"},
-"channel": "c1.ch12",
-"command": "scp -t -r /tmp/file.bin",
-"step": "scp"
-},
 "scp.fa6aa529": {
 "answer": "ok",
 "as": "root",
 "carries": {"direction":"put","path":"file.bin"},
 "channel": "c1.ch2",
 "command": "scp -t -r file.bin",
+"step": "scp"
+},
+"scp.fc592fff": {
+"answer": "ok",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c1.ch13",
+"command": "scp -t -r /tmp/file.bin",
 "step": "scp"
 },
 "scp.feccfb5b": {
@@ -10179,6 +10215,12 @@
 "credential": "root",
 "step": "ssh-refused"
 },
+"ssh-refused.4d0ba47b": {
+"account": "root",
+"channel": "c12",
+"credential": "root",
+"step": "ssh-refused"
+},
 "ssh-refused.6871152b": {
 "account": "root",
 "channel": "c1",
@@ -10657,6 +10699,12 @@
 "channel": "c1.ch3",
 "step": "switched",
 "to": "dave"
+},
+"switched.fbbca287": {
+"asked": true,
+"channel": "c1.ch14",
+"step": "switched",
+"to": "carol"
 },
 "terminal-end-of-input.05ac18d6": {
 "channel": "terminal",
@@ -11732,6 +11780,12 @@
 "command": "SUDO_PROMPT='<R5>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R2>/hold/file.bin",
 "step": "typed"
 },
+"typed.47ca8147": {
+"as": "alice",
+"channel": "c1.ch14",
+"line": "su - carol",
+"step": "typed"
+},
 "typed.480d0ef4": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -11754,6 +11808,12 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R8>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R3>/hold",
+"step": "typed"
+},
+"typed.4a52a942": {
+"as": "alice",
+"channel": "c1.ch14",
+"line": "su - erin",
 "step": "typed"
 },
 "typed.4c442356": {
@@ -13532,6 +13592,12 @@
 "command": "su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/tree/top.bin /tmp/otto-xfer-root-<R7>/in/top.bin'",
 "step": "typed"
 },
+"typed.d09e482c": {
+"as": "carol",
+"channel": "c1.ch14",
+"line": "su - erin",
+"step": "typed"
+},
 "typed.d0e882e3": {
 "as": "root",
 "channel": "c1.ch1",
@@ -14240,148 +14306,118 @@
 "command": "SUDO_PROMPT='<R18>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R2>",
 "step": "typed"
 },
-"userland-probed.0ba30e0f": {
-"as": "root",
-"channel": "c2.ch1",
-"probes": 8,
-"step": "userland-probed"
-},
-"userland-probed.18fac188": {
-"as": "bob",
-"channel": "c2.ch1",
-"probes": 8,
-"step": "userland-probed"
-},
-"userland-probed.2f01e5f1": {
-"as": "carol",
-"channel": "c1.ch2",
-"probes": 9,
-"step": "userland-probed"
-},
-"userland-probed.3b459561": {
+"userland-probed.12e9580b": {
 "as": "alice",
 "channel": "t2",
-"probes": 8,
+"probes": 1,
 "step": "userland-probed"
 },
-"userland-probed.420c3056": {
-"as": "carol",
+"userland-probed.1efa229b": {
+"as": "root",
 "channel": "c1.ch2",
-"probes": 8,
+"probes": 1,
 "step": "userland-probed"
 },
-"userland-probed.5a89318f": {
+"userland-probed.20ab5757": {
+"as": "bob",
+"channel": "t1",
+"probes": 1,
+"step": "userland-probed"
+},
+"userland-probed.4b46216a": {
+"as": "alice",
+"channel": "c1.ch1",
+"probes": 1,
+"step": "userland-probed"
+},
+"userland-probed.522d3f3a": {
+"as": "root",
+"channel": "c2.ch1",
+"probes": 1,
+"step": "userland-probed"
+},
+"userland-probed.8081c263": {
+"as": "carol",
+"channel": "c2.ch1",
+"probes": 1,
+"step": "userland-probed"
+},
+"userland-probed.853bc8d7": {
+"as": "alice",
+"channel": "c2.ch1",
+"probes": 1,
+"step": "userland-probed"
+},
+"userland-probed.97c0114b": {
+"as": "root",
+"channel": "c1.ch1",
+"probes": 1,
+"step": "userland-probed"
+},
+"userland-probed.995362c5": {
+"as": "bob",
+"channel": "t2",
+"probes": 1,
+"step": "userland-probed"
+},
+"userland-probed.a1bcd89a": {
+"as": "bob",
+"channel": "c2.ch1",
+"probes": 1,
+"step": "userland-probed"
+},
+"userland-probed.b51037e4": {
 "as": "alice",
 "channel": "c2.ch2",
-"probes": 8,
+"probes": 1,
 "step": "userland-probed"
 },
-"userland-probed.6d0c54e5": {
-"as": "dave",
-"channel": "c1.ch2",
-"probes": 8,
-"step": "userland-probed"
-},
-"userland-probed.798a8e24": {
-"as": "alice",
-"channel": "c2.ch1",
-"probes": 8,
-"step": "userland-probed"
-},
-"userland-probed.862f234a": {
-"as": "bob",
-"channel": "t3",
-"probes": 8,
-"step": "userland-probed"
-},
-"userland-probed.8630ecec": {
-"as": "bob",
-"channel": "t2",
-"probes": 8,
-"step": "userland-probed"
-},
-"userland-probed.9494b86e": {
-"as": "carol",
-"channel": "c2.ch1",
-"probes": 8,
-"step": "userland-probed"
-},
-"userland-probed.9c2feeaa": {
-"as": "alice",
-"channel": "c1.ch1",
-"probes": 8,
-"step": "userland-probed"
-},
-"userland-probed.aa11329d": {
-"as": "carol",
-"channel": "c1.ch1",
-"probes": 8,
-"step": "userland-probed"
-},
-"userland-probed.ab1418dd": {
-"as": "bob",
-"channel": "c2.ch1",
-"probes": 9,
-"step": "userland-probed"
-},
-"userland-probed.af0eda4b": {
-"as": "alice",
-"channel": "t3",
-"probes": 8,
-"step": "userland-probed"
-},
-"userland-probed.b4783a57": {
+"userland-probed.b82b7cb1": {
 "as": "erin",
 "channel": "c1.ch2",
-"probes": 8,
+"probes": 1,
 "step": "userland-probed"
 },
-"userland-probed.c25867ff": {
-"as": "root",
-"channel": "c1.ch1",
-"probes": 8,
-"step": "userland-probed"
-},
-"userland-probed.c9b860c2": {
+"userland-probed.c697cb5c": {
 "as": "alice",
 "channel": "t1",
-"probes": 8,
+"probes": 1,
 "step": "userland-probed"
 },
-"userland-probed.d2a5b59d": {
+"userland-probed.ca6e9aa7": {
 "as": "bob",
-"channel": "t1",
-"probes": 8,
+"channel": "t3",
+"probes": 1,
 "step": "userland-probed"
 },
-"userland-probed.d3a65dae": {
+"userland-probed.db44394a": {
 "as": "alice",
-"channel": "c2.ch1",
-"probes": 9,
+"channel": "t3",
+"probes": 1,
 "step": "userland-probed"
 },
-"userland-probed.d454b56c": {
+"userland-probed.dc69f6bb": {
+"as": "carol",
+"channel": "c1.ch2",
+"probes": 1,
+"step": "userland-probed"
+},
+"userland-probed.e371408d": {
 "as": "alice",
 "channel": "c1.ch2",
-"probes": 9,
+"probes": 1,
 "step": "userland-probed"
 },
-"userland-probed.e017cf07": {
-"as": "root",
-"channel": "c1.ch2",
-"probes": 8,
-"step": "userland-probed"
-},
-"userland-probed.f0c0597d": {
-"as": "alice",
+"userland-probed.e5eabb50": {
+"as": "carol",
 "channel": "c1.ch1",
-"probes": 9,
+"probes": 1,
 "step": "userland-probed"
 },
-"userland-probed.fd21bd80": {
-"as": "alice",
+"userland-probed.f6aa7296": {
+"as": "dave",
 "channel": "c1.ch2",
-"probes": 8,
+"probes": 1,
 "step": "userland-probed"
 }
 }
