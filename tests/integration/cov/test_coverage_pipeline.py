@@ -22,17 +22,19 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
-import tomli
 
 import otto.host.factory  # noqa: F401 — imported for its side effect: the factory module is what puts the built-in "file" product kind in PRODUCT_KINDS
 from otto.coverage.fetcher.remote import _GcdaFetcher
-from otto.host.local_host import LocalHost
 from otto.host.product import PRODUCT_KIND_BUILDER, stamp_cov_dir
 from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
 from otto.models.settings import DeclaredEntrySpec
-from otto.utils import Status
-from tests._fixtures.paths import TESTS_ROOT
+from tests._fixtures.product_tree import (
+    PRODUCT_NAME,
+    declared_product,
+    make_product,
+    private_product_project,
+)
 from tests.conftest import active_context
 
 
@@ -47,14 +49,15 @@ def configured_hosts(*hosts):
     return active_context(lab=lab)
 
 
-PROJECT1 = TESTS_ROOT / "project1"
-PRODUCT_DIR = PROJECT1 / "product"
 REMOTE_INSTALL_DIR = "/opt/coverage_product"
-PRODUCT_NAME = "product"
 
 
-def _declared_entry():
-    """project1's ``[[products]]`` entry for the C product, in runtime form.
+def _declared_entry(project: Path):
+    """*project*'s ``[[products]]`` entry for the C product, in runtime form.
+
+    *project* is the test's private copy of project1, the one its product is
+    built in, so the strip otto counts from ``build_root`` is the copy's
+    (:mod:`tests._fixtures.product_tree`).
 
     Read from the fixture project's own ``settings.toml`` rather than restated
     here. These tests build their hosts directly (no lab loader, so no ingest
@@ -64,20 +67,18 @@ def _declared_entry():
     here and the declaration there ever disagreed, the fetch would come back
     empty and every assertion below would read as a transport failure.
     """
-    settings = tomli.loads((PROJECT1 / ".otto" / "settings.toml").read_text())
-    raw = next(e for e in settings["products"] if e["name"] == PRODUCT_NAME)
-    spec = DeclaredEntrySpec.model_validate(raw)
-    return spec.to_runtime(owner="project1", base_dir=PROJECT1, seam="products")
+    spec = DeclaredEntrySpec.model_validate(declared_product(project))
+    return spec.to_runtime(owner="project1", base_dir=project, seam="products")
 
 
-def attach_product(host: UnixHost) -> None:
-    """Give *host* project1's declared product, the way lab ingest would.
+def attach_product(host: UnixHost, project: Path) -> None:
+    """Give *host* *project*'s declared product, the way lab ingest would.
 
     ``PRODUCT_KIND_BUILDER.build`` applies the entry's match table, so a host these
     tests point at that project1 does not declare fails here — loudly — instead
     of silently fetching nothing.
     """
-    built = PRODUCT_KIND_BUILDER.build([_declared_entry()], host)
+    built = PRODUCT_KIND_BUILDER.build([_declared_entry(project)], host)
     assert built, f"project1's {PRODUCT_NAME!r} entry does not match host {host.id}"
     for product in built:
         stamp_cov_dir(product)
@@ -97,23 +98,12 @@ def _gcov_prefix_strip(host: UnixHost) -> int:
     return product.gcov_prefix_strip
 
 
-async def _compile_product() -> None:
-    """Compile the C product with --coverage."""
-    localhost = LocalHost()
-    try:
-        result = await localhost.exec(f"make -C {PRODUCT_DIR} clean all", timeout=30)
-        assert result.status == Status.Success, f"Compilation failed:\n{result.output}"
-    finally:
-        await localhost.close()
-
-
-async def _install_on_host(host: UnixHost) -> None:
-    """Deploy the product's binary to a remote host that already carries the declared product."""
+async def _install_on_host(host: UnixHost, binary: Path) -> None:
+    """Deploy *binary* to a remote host that already carries the declared product."""
     cov_dir = _cov_dir(host)
     await host.exec(f"sudo mkdir -p {REMOTE_INSTALL_DIR} {cov_dir}", timeout=10)
     await host.exec(f"sudo chmod 777 {REMOTE_INSTALL_DIR} {cov_dir}", timeout=10)
 
-    binary = PRODUCT_DIR / "product"
     res = await host.put(
         src_files=[binary],
         dest_dir=Path(REMOTE_INSTALL_DIR),
@@ -141,23 +131,29 @@ async def _run_product(host: UnixHost, op: str, *args: int) -> str:
 
 
 @pytest_asyncio.fixture
-async def installed_product_hosts(test1, test2):
+async def installed_product_hosts(test1, test2, tmp_path):
     """Compile the product and install it on test1 and test2, then yield both.
+
+    The product is built in a private copy of project1, never in the
+    checked-in tree: every xdist worker reads that one, and a ``make clean
+    all`` there takes the artifact away under another group's ``otto test``
+    (:mod:`tests._fixtures.product_tree`, #1924).
 
     pytest-timeout times a test's body only, so the compile and the two installs
     are preparation and live here, in setup. Teardown uninstalls from each host
     the product was attached to, and runs whether or not the test passed (#1274).
     """
     hosts = [test1, test2]
-    await _compile_product()
+    project = private_product_project(tmp_path / "project1")
+    binary = make_product(project, "all")
     # The uninstall reads the cov dir off the attached product, so only a host
     # the product was attached to is cleaned up; a failed attach keeps its own error.
     attached: list[UnixHost] = []
     try:
         for host in hosts:
-            attach_product(host)
+            attach_product(host, project)
             attached.append(host)
-            await _install_on_host(host)
+            await _install_on_host(host, binary)
         yield hosts
     finally:
         for host in attached:
