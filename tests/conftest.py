@@ -69,9 +69,10 @@ moved back into a package conftest.
 # e2e on another worker and read nothing. One group for the two boards, not
 # one per board, because the coverage e2e holds both at once.
 ZEPHYR_LLEXT_GROUP = "zephyr_llext"
+DOCKER_POOL_GROUP = "docker_pool"
 
 _FRONTLOAD_GROUPS: frozenset[str] = frozenset(
-    {ZEPHYR_LLEXT_GROUP, "docker_e2e", "coverage_e2e", "zephyr_fanout"}
+    {ZEPHYR_LLEXT_GROUP, DOCKER_POOL_GROUP, "docker_e2e", "coverage_e2e", "zephyr_fanout"}
 )
 
 
