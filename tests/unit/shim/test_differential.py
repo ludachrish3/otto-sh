@@ -22,6 +22,7 @@ from otto.cli import expose
 from otto.cli.main import write_completion_cache
 from otto.config import completion_cache as cc
 from otto.config.project import PYTEST_CONFIG_NAMES
+from tests._fixtures.completion_deadline import WAIT
 from tests._fixtures.completion_sites import completion_nodes
 from tests._fixtures.entry_runner import bash_tab
 from tests._fixtures.shim_project import make_shim_project
@@ -176,6 +177,8 @@ def _bootstrapped(monkeypatch, ottopath: str, home: Path, seed):
     explicitly NOT it — a warm-side difference would be a stub defect, not a
     shim one.
     """
+    # Compare complete host sets. Deadline drops have their own tests in test_completion_drops.
+    monkeypatch.setenv(cc.HOST_SUMMARY_DEADLINE_ENV_VAR, str(WAIT))
     monkeypatch.setenv("OTTOPATH", ottopath)
     monkeypatch.setenv("OTTO_HOME", str(home))
     monkeypatch.delenv("OTTO_LAB", raising=False)
