@@ -2,7 +2,8 @@
 
 Two verbs hand a user sources that ship inside the wheel: ``otto cov kmodcov``
 and ``otto cov embedded-gcov``. Both write the files verbatim, report only what
-they changed, and compare byte for byte; that decision lives here once.
+they changed, and compare by content and execute bits; what "the same as
+shipped" means is ``_stale``, which export and compare both call.
 """
 
 from dataclasses import dataclass, field
@@ -23,41 +24,56 @@ class FileComparison:
         return not self.missing and not self.differing
 
 
+def _stale(source: Path, target: Path) -> tuple[bool, bool]:
+    """Report whether *target*'s content, and whether its execute bits, differ from *source*'s.
+
+    A missing *target* differs in both. Only the EXECUTE bits count, because
+    they are the only mode bits version control tracks: an installed wheel's
+    0644 against a umask-002 checkout's 0664 is not a difference, and reporting
+    it would name every file over a clean tree. A lost execute bit is one: the
+    vendored ``build.sh`` is run directly.
+    """
+    if not target.is_file():
+        return True, True
+    content = target.read_bytes() != source.read_bytes()
+    x_bits = (target.stat().st_mode & 0o111) != (source.stat().st_mode & 0o111)
+    return content, x_bits
+
+
 def export_files(source_dir: Path, names: list[str], dest: Path) -> list[str]:
     """Write *names* from *source_dir* into *dest*, overwriting; return the names that changed.
 
-    A name changed when its content differs from what was there or its execute
-    bits do. Only the EXECUTE bits travel with the copy, because they are the
-    only mode bits version control tracks: an installed wheel's 0644 against a
-    umask-002 checkout's 0664 is not a difference, and reporting it would name
-    every file as written over a clean tree.
+    A name changed when ``_stale`` says its content or execute bits differ;
+    the copy then gets the source's content and execute bits.
     """
     dest.mkdir(parents=True, exist_ok=True)
     changed = []
     for name in names:
         source = source_dir / name
-        data = source.read_bytes()
-        x_bits = source.stat().st_mode & 0o111
         target = dest / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        content_changed = not target.is_file() or target.read_bytes() != data
-        if content_changed:
-            target.write_bytes(data)
-        mode = target.stat().st_mode & 0o777
-        if content_changed or (mode & 0o111) != x_bits:
-            target.chmod((mode & ~0o111) | x_bits)
+        content_stale, x_stale = _stale(source, target)
+        if content_stale:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(source.read_bytes())
+        if content_stale or x_stale:
+            mode = target.stat().st_mode & 0o777
+            target.chmod((mode & ~0o111) | (source.stat().st_mode & 0o111))
             changed.append(name)
     return changed
 
 
 def compare_files(source_dir: Path, names: list[str], directory: Path) -> FileComparison:
-    """Sort *names* into missing from, differing in and equal in *directory*, byte for byte."""
+    """Sort *names* into missing from, differing in and equal in *directory*.
+
+    A name differs exactly when :func:`export_files` would rewrite it: its
+    content or its execute bits (``_stale``).
+    """
     found = FileComparison()
     for name in names:
         target = directory / name
         if not target.is_file():
             found.missing.append(name)
-        elif target.read_bytes() != (source_dir / name).read_bytes():
+        elif any(_stale(source_dir / name, target)):
             found.differing.append(name)
         else:
             found.equal.append(name)
