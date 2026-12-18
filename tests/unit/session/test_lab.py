@@ -113,13 +113,62 @@ def test_an_unknown_backend_is_a_sources_refusal(tmp_path):
 
 
 def test_preferences_merge_lists_atomically_and_tables_per_key():
+    from otto.host.capability import select_option_defaults, select_preferences
     from otto.session import merge_host_preferences
 
-    a = fake_project(host_preferences={"*": {"transfer": ["scp"], "ssh": {"port": 22, "x": 1}}})
-    b = fake_project(host_preferences={"*": {"transfer": ["nc"], "ssh": {"port": 2222}}})
-    assert merge_host_preferences(projects=[a, b]) == {
-        "*": {"transfer": ["nc"], "ssh": {"port": 2222, "x": 1}}
-    }
+    a = fake_project(host_preferences={".*": {"transfer": ["scp"], "ssh": {"port": 22, "x": 1}}})
+    b = fake_project(host_preferences={".*": {"transfer": ["nc"], "ssh": {"port": 2222}}})
+    merged = merge_host_preferences(projects=[a, b])
+    assert select_preferences(merged, "h") == {"transfer": ["nc"]}
+    assert select_option_defaults(merged, "h") == {"ssh": {"port": 2222, "x": 1}}
+
+
+def test_a_later_projects_repeated_selector_applies_after_the_earlier_projects_blocks():
+    """#1660: the later ``.*`` is not merged into the earlier ``.*``'s slot, before ``dev.*``."""
+    from otto.host.capability import (
+        option_default_selectors,
+        select_option_defaults,
+        select_preferences,
+    )
+    from otto.session import merge_host_preferences
+
+    a = fake_project(
+        host_preferences={".*": {"ssh": {"t": 1}}, "dev.*": {"ssh": {"port": 1111}, "term": ["x"]}}
+    )
+    b = fake_project(host_preferences={".*": {"ssh": {"port": 2222}, "term": ["y"]}})
+    merged = merge_host_preferences(projects=[a, b])
+    assert list(merged) == [".*", "dev.*", ".*(?:)"]
+    assert select_option_defaults(merged, "devbox") == {"ssh": {"t": 1, "port": 2222}}
+    assert select_preferences(merged, "devbox") == {"term": ["y"]}
+    # The winner is named by its selector as written.
+    assert option_default_selectors(merged, "devbox") == {"ssh": {"t": ".*", "port": ".*"}}
+
+
+def test_a_selector_repeated_by_three_projects_applies_in_ottopath_order():
+    """#1660: each repeat gets its own key after the last, so the last project wins."""
+    from otto.host.capability import option_default_selectors, select_option_defaults
+    from otto.session import merge_host_preferences
+
+    a = fake_project(host_preferences={".*": {"ssh": {"port": 1}}, "dev.*": {"ssh": {"port": 9}}})
+    b = fake_project(host_preferences={".*": {"ssh": {"port": 2}}})
+    c = fake_project(host_preferences={".*": {"ssh": {"port": 3}}})
+    merged = merge_host_preferences(projects=[a, b, c])
+    assert list(merged) == [".*", "dev.*", ".*(?:)", ".*(?:)(?:)"]
+    assert select_option_defaults(merged, "devbox") == {"ssh": {"port": 3}}
+    assert option_default_selectors(merged, "devbox") == {"ssh": {"port": ".*"}}
+
+
+def test_a_written_empty_group_never_takes_a_repeats_key():
+    """#1660: a selector written as ``.*(?:)`` and a repeated ``.*`` both keep their blocks."""
+    from otto.host.capability import select_option_defaults
+    from otto.session import merge_host_preferences
+
+    a = fake_project(host_preferences={".*": {"ssh": {"port": 1}}})
+    b = fake_project(host_preferences={".*(?:)": {"ssh": {"x": 2}}, ".*": {"ssh": {"port": 3}}})
+    merged = merge_host_preferences(projects=[a, b])
+    assert list(merged) == [".*", ".*(?:)", ".*(?:)(?:)"]
+    assert merged[".*(?:)"] == {"ssh": {"x": 2}}
+    assert select_option_defaults(merged, "h") == {"ssh": {"port": 3, "x": 2}}
 
 
 def test_a_later_projects_source_overrides_an_earlier_ones_host(tmp_path):

@@ -360,6 +360,36 @@ def test_capability_preferences_are_attributed(tmp_path, otto_home):
     assert ("term", ".*") not in _layers(explained)
 
 
+@pytest.mark.parametrize("catch_all", [".*", "(.*)"])
+def test_a_later_project_wins_whatever_selector_an_earlier_one_used(tmp_path, otto_home, catch_all):
+    """#1660: a later project's block applies after every earlier project's.
+
+    The earlier project's narrower ``du.*`` must not win over the later
+    project's catch-all because the two catch-alls are spelled alike, and the
+    host gets the same value from ``".*"`` as from the equivalent ``"(.*)"``.
+    """
+    root = tmp_path / "p1"
+    first = (
+        '[host_preferences.".*"]\nssh_options = { connect_timeout = 1.0 }\n\n'
+        '[host_preferences."du.*"]\nssh_options = { port = 1111 }\nterm = ["telnet"]\n\n'
+        + json_source(_lab_file(root, [{"ip": "10.0.0.9", "creds": CREDS}]))
+    )
+    later = f'[host_preferences."{catch_all}"]\nssh_options = {{ port = 2222 }}\nterm = ["ssh"]\n'
+    projects = [project(root, first, name="hp1"), project(tmp_path / "p2", later, name="hp2")]
+    with recording() as trace:
+        built = build_lab_and_view(projects, labs=["bench"])
+    explained = explain_host(host_id="dut", lab=built.lab, view=built.view, trace=trace)
+    host = built.lab.hosts["dut"]
+    assert host.ssh_options.port == 2222
+    assert host.ssh_options.connect_timeout == 1.0
+    assert host.term == "ssh"
+    layers = _layers(explained)
+    # The winner is named by the selector as the project wrote it.
+    assert layers[("ssh_options.port", catch_all)] == "host preferences"
+    assert layers[("ssh_options.connect_timeout", ".*")] == "host preferences"
+    assert layers[("term", catch_all)] == "host preferences"
+
+
 @pytest.mark.parametrize("options", [False, True], ids=["no-option-table", "option-table"])
 def test_a_capability_winner_does_not_depend_on_an_unrelated_option_table(
     tmp_path, otto_home, options

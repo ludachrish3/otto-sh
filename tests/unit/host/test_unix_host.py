@@ -3250,6 +3250,59 @@ async def test_unload_idempotent_when_not_resident():
 
 
 @pytest.mark.asyncio
+async def test_unload_reports_a_failed_module_read_instead_of_success():
+    """#611: a failed /proc/modules read is not "not resident"; the module may still be loaded."""
+    from unittest.mock import AsyncMock
+
+    from otto.host.kmod_tool_kind import unload_module
+    from otto.utils import Status
+
+    host = _unix_host()
+    failed = Result(
+        status=Status.Error,
+        value=[],
+        msg="reading /proc/modules failed: Command timed out after 30.0s",
+    )
+    host._loaded_modules = AsyncMock(return_value=failed)
+    host.run = AsyncMock()
+    for result in (await host.unload("my_mod"), await unload_module(host, "my_mod")):
+        assert result.status is Status.Error
+        assert "my_mod" in result.msg
+        assert "reading /proc/modules failed: Command timed out" in result.msg
+    host.run.assert_not_awaited()  # residency unknown -> no rmmod guessed either
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("timed_out", "retcode", "cause"),
+    [(True, -1, "timed out"), (False, -1, "the command never ran"), (False, 1, "exit 1")],
+)
+async def test_unload_names_why_a_silent_module_read_failed(timed_out, retcode, cause):
+    """#611: a read that failed with no output (a timeout, a dropped session) still says why."""
+    from unittest.mock import AsyncMock
+
+    from otto.host.unix_host import UnixHost
+    from otto.result import CommandResult
+    from otto.utils import Status
+
+    failed = CommandResult(
+        status=Status.Failed,
+        output="",
+        command="cat /proc/modules",
+        retcode=retcode,
+        timed_out=timed_out,
+    )
+    host = _unix_host()
+    host.run = AsyncMock()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(UnixHost, "exec", AsyncMock(return_value=failed))
+        result = await host.unload("my_mod")
+    assert result.status is Status.Error
+    assert result.msg == f"unload my_mod: reading /proc/modules failed: {cause}"
+    host.run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_unload_rmmod_with_sudo_when_resident():
     from unittest.mock import AsyncMock, MagicMock
 
