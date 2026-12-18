@@ -217,7 +217,8 @@ _PYTHONS = ("python", "python3")
 _PROC_NET = "/proc/net"
 
 
-def _tool_present(tool: str) -> str:
+def tool_present(tool: str) -> str:
+    """Return the script whose exit status says whether *tool* is on ``PATH``: 0 yes, 1 no."""
     return f"command -v {tool} >/dev/null 2>&1"
 
 
@@ -284,17 +285,17 @@ def _proc_port_scripts(base_port: int, reserved: str) -> tuple[str, ...]:
 
 
 PORT_LADDER: tuple[PortRung, ...] = (
-    PortRung("ss", _tool_present("ss"), _ss_port_scripts, "ss port scan failed", True),
+    PortRung("ss", tool_present("ss"), _ss_port_scripts, "ss port scan failed", True),
     PortRung(
         "netstat",
-        _tool_present("netstat"),
+        tool_present("netstat"),
         _netstat_port_scripts,
         "netstat port scan failed",
         True,
     ),
     PortRung(
         "python",
-        " || ".join(_tool_present(exe) for exe in _PYTHONS),
+        " || ".join(tool_present(exe) for exe in _PYTHONS),
         _python_port_scripts,
         "python port discovery failed",
         False,
@@ -311,8 +312,8 @@ PORT_LADDER: tuple[PortRung, ...] = (
 """The port finder's rungs, in the order ``auto`` tries them: the one place it is spelt."""
 
 LISTENER_LADDER: tuple[ListenerRung, ...] = (
-    ListenerRung("ss", _tool_present("ss"), ss_listener_script),
-    ListenerRung("netstat", _tool_present("netstat"), netstat_listener_script),
+    ListenerRung("ss", tool_present("ss"), ss_listener_script),
+    ListenerRung("netstat", tool_present("netstat"), netstat_listener_script),
     ListenerRung("proc", _proc_present(_PROC_NET), proc_listener_script),
 )
 """The listener check's rungs, in the order ``auto`` tries them: the one place it is spelt."""

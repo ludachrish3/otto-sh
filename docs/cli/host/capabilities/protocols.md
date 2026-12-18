@@ -31,7 +31,10 @@ tier that produced it:
   the pick). A refused login is never retried.
 - **session** / **userland** — checks made from inside the session that
   logged in: `shell` is the session itself, `scp` and `nc` are the
-  binaries the userland recon found, `sftp` is the subsystem opening.
+  binaries the userland recon found, `sftp` is the subsystem opening. The
+  `nc` row answers for the netcat a transfer runs: when
+  `nc_options.exec_name` names another one (`ncat`, or `busybox` of
+  `busybox nc`), the session asks the host for that program instead.
 - **inventory** — the listening sockets and their owning programs, read
   from inside the session (`ss`, else `netstat`, else `/proc`). On an
   embedded host an external sweep replaces it — from the hop when the host
@@ -236,8 +239,7 @@ Nothing is applied for you.
 (netcat-strategy-probe)=
 ### Netcat strategies
 
-When the survey finds `nc` supported (or `nc_options.exec_name` names
-another netcat) and the session is not a console, it also measures which {doc}`netcat strategy <../netcat>` works on the host:
+When the survey finds `nc` supported and the session is not a console, it also measures which {doc}`netcat strategy <../netcat>` works on the host:
 a port strategy for finding a free port (`port_strategy`) and a listener
 check for confirming the listener is up (`listener_check`). It tries each
 one whose tool is on the host, in the `auto` order, and keeps the first
