@@ -185,6 +185,7 @@ async def test_bind_mount_reachable_through_parent(
         "services:\n"
         "  mountcheck:\n"
         "    image: project1-api:latest\n"
+        "    pull_policy: never\n"
         '    command: ["sh", "-c", "while sleep 3600; do :; done"]\n'
         "    volumes:\n"
         f"      - {host_dir}:/var/lib/app\n"
