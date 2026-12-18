@@ -318,3 +318,9 @@ id = "docker-parent-many-containers-checks-refused"
 ask = "One of my docker hosts runs fifteen containers. When I run otto run status, the checks for some of those containers fail with a refused channel while the rest answer. Why, and what do I change?"
 answers = ["cli/docker/use-cases", "cli/run/defaults"]
 source = "#1948"
+
+[[task]]
+id = "run-the-tests-in-one-file"
+ask = "I only want to run the tests in one file, or one test in it. How do I tell otto which?"
+answers = ["cli/test/selection"]
+source = "#2003"

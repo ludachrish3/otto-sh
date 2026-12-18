@@ -22,7 +22,7 @@ import os
 import secrets
 import sys
 import threading
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from ..run_context import OttoContext
     from .layout import ArtifactLayout
     from .plugin import SelectedTest, StabilityCollector
+    from .selection import NodeId
 
 import logging
 
@@ -259,10 +260,12 @@ class _Selection:
     what :func:`~otto.config.collected_tests.classify` made of it: the
     session trusts its stats for the files it does not read, and what it
     reads is merged into *table*. ``candidates`` ``None`` collects the whole
-    tree; otherwise those files, and :attr:`candidate_dirs` in full. A name
-    in *must_match* the session cannot find stops it before any test.
-    *markers* is pytest's ``-m``: it narrows what the names select, and the
-    table still records everything collected.
+    tree; otherwise those files, and :attr:`candidate_dirs` in full. *named*:
+    the candidates are the files the names name (every name is a
+    :class:`~otto.suite.selection.NodeId`), and the session reads them and
+    nothing else. A name in *must_match* the session cannot find stops it
+    before any test. *markers* is pytest's ``-m``: it narrows what the names
+    select, and the table still records everything collected.
     """
 
     table: "ProjectTable | None"
@@ -271,11 +274,18 @@ class _Selection:
     names: list[str] = dataclasses.field(default_factory=list)
     must_match: list[str] = dataclasses.field(default_factory=list)
     markers: str = ""
+    named: bool = False
 
     @property
     def candidate_dirs(self) -> list[Path]:
-        """The directories a pruned session takes in full: they gained or lost an entry."""
-        return [] if self.candidates is None else list(self.classification.candidate_dirs)
+        """The directories a pruned session takes in full: they gained or lost an entry.
+
+        None for a session over the named files: it lists no directory, so
+        each such directory stays one for the next collection to list.
+        """
+        if self.candidates is None or self.named:
+            return []
+        return list(self.classification.candidate_dirs)
 
 
 def own_markers(root: Path, sources: "dict[str, list[str]]") -> "list[str]":
@@ -321,6 +331,7 @@ class _SessionOutcome:
     collection did not finish (it vouches for nothing)."""
     collection_finished: bool = False
     unmatched_names: list[str] = dataclasses.field(default_factory=list)
+    not_modules: list[str] = dataclasses.field(default_factory=list)
     selected: "list[SelectedTest]" = dataclasses.field(default_factory=list)
     records: "dict[str, FileRecord]" = dataclasses.field(default_factory=dict)
     dirs: dict[str, list[int] | None] = dataclasses.field(default_factory=dict)
@@ -1127,18 +1138,25 @@ def _run_pytest_session(
     if not outcome.collection_finished:
         return outcome
     whole_tree = selection.candidates is None
+    stored, classification = selection.table, selection.classification
+    cold = not whole_tree and classification.whole_tree
+    if cold:
+        # Only the named files were read, and the table vouches for nothing
+        # else: the session's table holds what it read and is never written,
+        # so the next collection is still a whole-tree one.
+        stored, classification = None, dataclasses.replace(classification, whole_tree=False)
     table = updated_table(
         project,
-        selection.table,
-        selection.classification,
+        stored,
+        classification,
         outcome.records,
         registered_markers=outcome.registered_markers if whole_tree else None,
         own_markers=own_markers(project.root, outcome.marker_sources) if whole_tree else None,
         whole_tree=whole_tree,
-        dirs=outcome.dirs,
+        dirs=None if selection.named else outcome.dirs,
         dep_stats=outcome.dep_stats,
     )
-    if table != selection.table:
+    if table != selection.table and not cold:
         write_tables([table], home=home)
     return dataclasses.replace(outcome, table=table)
 
@@ -1355,6 +1373,7 @@ def _pytest_session(
         iteration_failures_only=otto_plugin.iteration_failures_only,
         collection_finished=otto_plugin.collection_finished,
         unmatched_names=list(otto_plugin.unmatched_names),
+        not_modules=list(otto_plugin.not_modules),
         selected=list(otto_plugin.selected),
         records=dict(otto_plugin.records),
         dirs=dict(otto_plugin.dirs),
@@ -1420,14 +1439,16 @@ class _Known:
     file a module loops over, an environment variable, a plain value
     imported from another module), so a run never lets it decide what a
     session collects (#592). It is the truth only once a collection earlier
-    in this run read the whole tree (*searched*); *found* is what its names
-    matched there.
+    in this run read the whole tree, or, when every name is a node id, every
+    file the names name (*searched*); *found* is what its names matched
+    there.
     """
 
     table: "ProjectTable | None"
     classification: "Classification"
     searched: bool = False
-    """A session earlier in this run collected the whole tree: :attr:`found` is all there is."""
+    """A session earlier in this run collected all the names can select: :attr:`found` is all
+    there is."""
     found: set[str] = dataclasses.field(default_factory=set)
     """The requested names that session matched (only meaningful when :attr:`searched`)."""
 
@@ -1446,7 +1467,7 @@ class _Known:
         Otherwise whether a record of a file still there holds a test *name*
         selects: a hint of where the name is.
         """
-        from .selection import matches_name
+        from .selection import selects
 
         if self.searched:
             return name in self.found
@@ -1454,7 +1475,7 @@ class _Known:
             return False
         gone = {str(p) for p in self.classification.deleted}
         return any(
-            matches_name(name, test.classes, test.name)
+            selects(name, key, test.classes, test.name)
             for key, record in self.table.files.items()
             if key not in gone
             for test in record.tests
@@ -1474,7 +1495,12 @@ class _Decision:
     no record places."""
 
 
-def _decide(names: list[str], projects: list[_Known], markers: str = "") -> _Decision:
+def _decide(
+    names: list[str],
+    projects: list[_Known],
+    markers: str = "",
+    owners: "Mapping[str, Mapping[int, NodeId]] | None" = None,
+) -> _Decision:
     """Decide which projects run a session for *names*, and which names each must find.
 
     Every session collects its project's whole tree, and the names select from
@@ -1482,44 +1508,86 @@ def _decide(names: list[str], projects: list[_Known], markers: str = "") -> _Dec
     table is a hint (:class:`_Known`). They decide only the order of the
     sessions, and how early a name no project holds is refused.
 
-    A name is placed when some project holds it (:meth:`_Known.holds`). A name
-    placed nowhere may be in any project this run has not searched. With none,
-    it is unknown, before any session. Otherwise one of them searches: the first whose table is
+    *owners* maps each node id among *names*
+    (:class:`~otto.suite.selection.NodeId`) to the projects, by position,
+    whose test directories hold its file, each with the node id bound to the
+    file as that project's session reaches it (:func:`_node_ids`): no other
+    project can hold it, and each of them gets the node id as it reaches it.
+    When every name is a node id, each session collects only
+    the files its project's node ids name (pytest's own narrowing: what is
+    collected is still pytest's, from the named files, never the table's),
+    and a project that holds none of them runs no session.
+
+    A name is placed when some project that may hold it holds it
+    (:meth:`_Known.holds`). A name placed nowhere may be in any project that
+    may hold it and that this run has not searched. With none, it is unknown,
+    before any session. Otherwise one of them searches: the first whose table is
     :attr:`~_Known.stale` (where a test was just written), or the first.
     Its run session runs first and must find the name: lacking it, the
     session stops before any test, the project is searched, and the caller
     decides again (:meth:`_Sessions.run`). So a name no project holds is
     refused before any test in any project, each project collected once.
 
-    Every project gets one run session, in the configured order, except one
-    this run searched that holds none of the names. Each must find the
-    names no other project of the run can hold (should it lack one, it says so
-    before its tests run), and *markers* narrows what it selects.
+    Every project that may hold a name gets one run session, in the
+    configured order, except one this run searched that holds none of the
+    names. Each must find the names no other project of the run can hold
+    (should it lack one, it says so before its tests run), and *markers*
+    narrows what it selects.
     """
-    holding = [{name: known.holds(name) for name in names} for known in projects]
+    owner = owners or {}
+
+    def may_hold(i: int, name: str) -> bool:
+        return name not in owner or i in owner[name]
+
+    def held_as(i: int, name: str) -> str:
+        """*name* as project *i* holds it: a node id bound to its file there."""
+        return owner[name][i] if name in owner and i in owner[name] else name
+
+    holding = [
+        {name: may_hold(i, name) and known.holds(held_as(i, name)) for name in names}
+        for i, known in enumerate(projects)
+    ]
     unplaced = [name for name in names if not any(held[name] for held in holding)]
     unsearched = [i for i, known in enumerate(projects) if not known.searched]
-    if unplaced and not unsearched:
-        return _Decision(unknown=unplaced)
+    unknown = [n for n in unplaced if not any(may_hold(i, n) for i in unsearched)]
+    if unknown:
+        return _Decision(unknown=unknown)
     searching = None
     if unplaced:
-        searching = next((i for i in unsearched if projects[i].stale), unsearched[0])
+        pool = [i for i in unsearched if any(may_hold(i, n) for n in unplaced)]
+        searching = next((i for i in pool if projects[i].stale), pool[0])
     running = [
-        i for i, known in enumerate(projects) if not known.searched or any(holding[i].values())
+        i
+        for i, known in enumerate(projects)
+        if any(holding[i].values()) or (not known.searched and any(may_hold(i, n) for n in names))
     ]
 
     def elsewhere(i: int, name: str) -> bool:
-        return any(j != i and (not projects[j].searched or holding[j][name]) for j in running)
+        return any(
+            j != i and may_hold(j, name) and (not projects[j].searched or holding[j][name])
+            for j in running
+        )
 
+    named = bool(names) and all(name in owner for name in names)
     sessions: dict[int, _Selection] = {}
     for i in sorted(running, key=lambda i: i != searching):
-        must_match = [n for n in names if not elsewhere(i, n) or (i == searching and n in unplaced)]
+        # The searching session must find every unplaced name, its own or
+        # not: one it cannot hold stops it before any test, and the next
+        # decision sends the search on to that name's project.
+        must_match = [
+            held_as(i, n)
+            for n in names
+            if (may_hold(i, n) and not elsewhere(i, n)) or (i == searching and n in unplaced)
+        ]
+        files = [Path(owner[n][i].file) for n in names if n in owner and i in owner[n]]
         sessions[i] = _Selection(
             table=projects[i].table,
             classification=projects[i].classification,
-            names=names,
+            candidates=sorted(set(files)) if named else None,
+            names=[held_as(i, n) for n in names],
             must_match=must_match,
             markers=markers,
+            named=named,
         )
     return _Decision(sessions=sessions, searching=searching)
 
@@ -1586,8 +1654,13 @@ class _Sessions:
         home: Path,
         ctx: "OttoContext | None" = None,
         not_searched: Sequence[str] = (),
+        owners: "Mapping[str, Mapping[int, NodeId]] | None" = None,
     ) -> None:
         self.projects = projects
+        self.owners: Mapping[str, Mapping[int, NodeId]] = owners or {}
+        """Each node id among the names -> the position in *runs* of each project holding
+        its file -> the node id bound to the file as that project reaches it
+        (:func:`_node_ids`)."""
         self.not_searched = list(not_searched)
         """The notices for the projects this run does not search, carried by its errors."""
         self.runs = runs
@@ -1605,6 +1678,9 @@ class _Sessions:
         """This invocation's pre-run reset, the one owner of its presence evidence."""
         self._logged: set[tuple[str, str]] = set()
         """(project, file) pairs whose collection failure this run already logged."""
+        self._not_modules: set[str] = set()
+        """Every named file a session of this run made no test module of
+        (:attr:`_SessionOutcome.not_modules`): a node id naming one is told why."""
 
     def run(self) -> None:
         """Run every project's session; stop at an interrupt or an unfinished search."""
@@ -1616,7 +1692,7 @@ class _Sessions:
                     return
             return
         while True:
-            decision = _decide(self.names, [run.known for run in self.runs], markers)
+            decision = _decide(self.names, [run.known for run in self.runs], markers, self.owners)
             if decision.unknown:
                 raise self._unknown(decision.unknown)
             for i, selection in decision.sessions.items():
@@ -1681,6 +1757,7 @@ class _Sessions:
         if outcome is None or (outcome.table is None and searching):
             return False
         if outcome.table is not None:
+            self._not_modules.update(outcome.not_modules)
             run.known = dataclasses.replace(run.known, table=outcome.table)
             run.matched |= {n for n in self.names if n not in outcome.unmatched_names}
             missing = [n for n in selection.must_match if n in outcome.unmatched_names]
@@ -1761,13 +1838,16 @@ class _Sessions:
         """Return the error for names no project answers to: did-you-mean, and what broke.
 
         :class:`NoTestsMatchedError` when no table knows a single name and no
-        file failed to collect (no test universe to suggest from).
+        file failed to collect (no test universe to suggest from), and no
+        unknown is a node id. A node id is offered the node ids of its file's
+        tests, spelled with the file as written; one naming a file pytest made
+        no test module of is told so instead.
         """
-        from .selection import UnknownSelectionError, unknown_names_message
+        from .selection import NodeId, UnknownSelectionError, unknown_names_message
 
         known: set[str] = set()
         broken: list[str] = []
-        for run in self.runs:
+        for i, run in enumerate(self.runs):
             table = run.known.table
             if table is None:
                 continue
@@ -1775,10 +1855,21 @@ class _Sessions:
             for key, record in table.files.items():
                 if record.error is not None:
                     broken.append(f"{_shown(run.project, key)} did not collect: {record.error}")
-        if not (known or broken):
+            for name in unknown:
+                node = self.owners.get(name, {}).get(i)
+                record = None if node is None else table.files.get(node.file)
+                if node is not None and record is not None:
+                    known.update(node.spelled(t.classes, t.name) for t in record.tests)
+        if not (known or broken or any(isinstance(n, NodeId) for n in unknown)):
             return _no_tests(self.not_searched)
+        why: dict[str, str] = {
+            n: _NOT_A_TEST_MODULE
+            for n in unknown
+            if any(node.file in self._not_modules for node in self.owners.get(n, {}).values())
+        }
         return UnknownSelectionError(
-            unknown_names_message(unknown, known, broken=broken), not_searched=self.not_searched
+            unknown_names_message(unknown, known, broken=broken, why=why),
+            not_searched=self.not_searched,
         )
 
     def _log_broken(self, run: _ProjectRun, outcome: _SessionOutcome) -> None:
@@ -1792,6 +1883,15 @@ class _Sessions:
                     run.project.name,
                     record.error,
                 )
+
+
+_NOT_A_TEST_MODULE = (
+    "pytest collects no test module from it: a conftest.py, a file whose name matches "
+    "none of the project's python_files patterns (test_*.py and *_test.py unless "
+    "configured), or one a conftest's collect_ignore names"
+)
+"""Why a node id naming a file pytest makes no test module of selects nothing: a whole-tree
+run never collects that file either."""
 
 
 def _shown(project: "Project", key: str) -> Path:
@@ -1839,6 +1939,80 @@ def _collection_candidates(participation: "Participation") -> "list[Project]":
     return [p for p in participation.kept if _has_tests(p)]
 
 
+def _under(path: Path, test_dir: Path, real_dir: Path, real_test_dir: Path) -> Path | None:
+    """Return absolute file *path* relative to *test_dir*, or ``None`` when it is not in it.
+
+    As written first: a file in a symlinked directory under *test_dir* is
+    where pytest's walk reaches it. Otherwise by real directories
+    (*real_dir* is *path*'s directory resolved, *real_test_dir* the test
+    directory's), the file's own name kept, so a link stays the link.
+    """
+    if path.is_relative_to(test_dir.absolute()):
+        return path.relative_to(test_dir.absolute())
+    if real_dir.is_relative_to(real_test_dir):
+        return real_dir.relative_to(real_test_dir) / path.name
+    return None
+
+
+def _node_ids(
+    names: list[str], projects: "list[Project]", not_searched: Sequence[str]
+) -> "tuple[list[str], dict[str, dict[int, NodeId]]]":
+    """Return *names* with each word that names a file made a node id, and each node id's projects.
+
+    THE one place a word is read as a node id
+    (:func:`~otto.suite.selection.node_id_file`) and its file placed, shared
+    by :func:`run_tests` and :func:`selected_tests`. A relative file is read
+    from the current directory. The file goes into the form a session reaches
+    it in: the test directory as the project lists it, joined with the path
+    under it (:func:`_under`; a symlinked file keeps the link's name, as
+    pytest's walk of the directory reaches it). Its projects are every one
+    of *projects* (the projects the run searches, in order) with a test
+    directory holding it, as a whole-tree run of each would collect it
+    there; the returned map gives, by each one's position, the node id bound
+    to the file as that project reaches it (through its first test
+    directory holding it). The returned word is the first's.
+
+    Raises:
+        otto.suite.selection.UnknownSelectionError: a node id's file is not
+            there, is a directory, or is in no test directory of *projects*
+            (then the message carries the *not_searched* lines). Nothing
+            has been collected.
+    """
+    from .selection import NodeId, UnknownSelectionError, node_id_file
+
+    words: list[str] = []
+    owners: dict[str, dict[int, NodeId]] = {}
+    test_dirs: list[tuple[int, Path, Path]] | None = None
+    for word in names:
+        head = node_id_file(word)
+        if head is None:
+            words.append(word)
+            continue
+        # The file keeps its own name (a symlink is reached by the link's
+        # name, as pytest reaches it); only its directory is resolved.
+        path = Path(os.path.abspath(head))  # noqa: PTH100 — lexical: resolve() follows the link
+        if not path.is_file():
+            what = "is a directory, not a test file" if path.is_dir() else "is not there"
+            raise UnknownSelectionError(f"{head!r} {what}")
+        if test_dirs is None:
+            test_dirs = [(i, d, d.resolve()) for i, p in enumerate(projects) for d in p.tests]
+        real_dir = path.parent.resolve()
+        held: dict[int, NodeId] = {}
+        for i, d, real in test_dirs:
+            under = None if i in held else _under(path, d, real_dir, real)
+            if under is not None:
+                held[i] = NodeId(word, d / under)
+        if not held:
+            raise UnknownSelectionError(
+                f"{head!r} is in no test directory of a project taking part",
+                not_searched=not_searched,
+            )
+        node = next(iter(held.values()))
+        owners[node] = held
+        words.append(node)
+    return words, owners
+
+
 def _not_searched(participation: "Participation") -> list[str]:
     """One notice per dropped project, as the errors and a listing carry them."""
     from ..config.scope import not_searched_line
@@ -1864,7 +2038,12 @@ def run_tests(
     ``test_reboot`` selects every test of that name, ``TestDevice`` every
     test in a class of that name, and ``TestDevice::test_reboot`` that test
     in every such class. ``run_options.markers`` narrows the named tests, or,
-    with no names, selects on its own.
+    with no names, selects on its own. A word naming a test file, alone or
+    followed by ``::`` and nodes in it (``tests/test_a.py::TestA::test_x``),
+    is a pytest node id (:class:`otto.suite.selection.NodeId`), its path read
+    from the current directory; when every word is one, each project's session
+    collects only the files they name, and a project none of them is in
+    starts no session (``_decide``).
 
     *all_tests* runs every test of every project taking part, and is the only
     way to ask for all of them: with no names, no marker expression and no
@@ -1928,9 +2107,12 @@ def run_tests(
         otto.suite.selection.UnknownSelectionError: a name matches no test
             in any project although there were collected tests to search; the
             message carries did-you-mean suggestions and names each file
-            that did not collect. No test has run, except when a table's
-            record said a name was there and an edit its file's stat did
-            not show took it away: then the error comes after the run.
+            that did not collect. Also a node id whose file is not there, is a
+            directory or is in no test directory of a project taking part,
+            or with an empty part after ``::``, before anything is collected.
+            No test has run, except when a table's record said a name was
+            there and an edit its file's stat did not show took it away:
+            then the error comes after the run.
         NoTestsMatchedError: no project had a test to run — no projects, no project
             carrying the marker, named tests the marker expression excludes,
             or no test universe to search at all, or every project was left out by
@@ -1986,6 +2168,7 @@ def run_tests(
         searched = _collection_candidates(participation)
         if not searched:
             raise _no_tests(not_searched)
+        names, owners = _node_ids(names, searched, not_searched)
 
         # Destination and tickets preflight: local checks only, so they fail
         # before the instrumentation scan. Check-only here: an overwrite
@@ -2034,7 +2217,7 @@ def run_tests(
             )
             runs.append(_ProjectRun(project=project, known=known, setup=setup))
         sessions = _Sessions(
-            projects, runs, names, opts, home, session_ctx, not_searched=not_searched
+            projects, runs, names, opts, home, session_ctx, not_searched=not_searched, owners=owners
         )
         taking_part: list[tuple[_ProjectRun, _SessionOutcome]] = []
         in_flight: BaseException | None = None
@@ -2169,8 +2352,9 @@ def selected_tests(
     says why, and nothing is logged.
 
     The sessions a run would start, each ``--collect-only``: the same
-    decision over the test-names cache, the same pruned or whole-tree
-    collections, and every table written back. Nothing runs: pytest imports
+    decision over the test-names cache, the same collections (only the named
+    files when every name is a node id, else the whole tree), and every table
+    written back. Nothing runs: pytest imports
     the test files and conftests it collects, and no test, fixture or host
     is touched. With neither names nor *markers*, each project's whole tree is
     collected, so every file is read again.
@@ -2226,11 +2410,18 @@ def _collect_listing(names: list[str], markers: str) -> Listing:
     participation = participating(projects, ctx=ctx)
     not_searched = _not_searched(participation)
     searched = _collection_candidates(participation)
+    names, owners = _node_ids(names, searched, not_searched)
     home = workspace_home()
     known = _read_known(searched, home)
     runs = [_ProjectRun(project=r, known=k) for r, k in zip(searched, known, strict=True)]
     sessions = _Sessions(
-        projects, runs, names, RunOptions(markers=markers), home, not_searched=not_searched
+        projects,
+        runs,
+        names,
+        RunOptions(markers=markers),
+        home,
+        not_searched=not_searched,
+        owners=owners,
     )
     sessions.run()
     if sessions.interrupted is not None:
