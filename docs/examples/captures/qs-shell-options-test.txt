@@ -2,15 +2,7 @@ $ otto --lab example_lab test --no-cov --no-random --shell-rounds 2 TestOptionKi
 INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
 ======================================= test session starts ========================================
 INFO     === test_the_tools_answer_every_round ===
-INFO     @dut   | GCOV_PREFIX=/tmp/wordcount GCOV_PREFIX_STRIP=3 /tmp/quickstart/wordcount one two
-INFO     @dut > | 2
-INFO     @dut   | GCOV_PREFIX=/tmp/shout GCOV_PREFIX_STRIP=3 /tmp/quickstart/shout hey
-INFO     @dut > | HEY
 INFO     round 1: both tools answered
-INFO     @dut   | GCOV_PREFIX=/tmp/wordcount GCOV_PREFIX_STRIP=3 /tmp/quickstart/wordcount one two
-INFO     @dut > | 2
-INFO     @dut   | GCOV_PREFIX=/tmp/shout GCOV_PREFIX_STRIP=3 /tmp/quickstart/shout hey
-INFO     @dut > | HEY
 INFO     round 2: both tools answered
 
 ------------- generated xml file: /tmp/otto-gs/xdir/test/<run>/junit.xml -------------

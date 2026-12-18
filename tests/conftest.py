@@ -1010,7 +1010,7 @@ def active_context(
     lab=None,
     *,
     dry_run: bool = False,
-    log_command_output: bool = True,
+    log_command_output: "bool | None" = None,
     output_dir: "Path | None" = None,
     **kwargs,
 ):
@@ -1018,14 +1018,17 @@ def active_context(
 
     The three run flags become the context's policy (``OttoContext`` takes
     them only through ``policy=``), copying the current variant and teardown
-    deadline as a policy-less context does.
+    deadline as a policy-less context does. *log_command_output* left
+    ``None`` is the policy's own default (quiet command I/O).
     """
-    from otto.invocation import current_policy
+    from otto.invocation import RunPolicy, current_policy
 
     policy = dataclasses.replace(
         current_policy(),
         dry_run=dry_run,
-        log_command_output=log_command_output,
+        log_command_output=(
+            RunPolicy().log_command_output if log_command_output is None else log_command_output
+        ),
         output_dir=output_dir,
     )
     lab = lab if lab is not None else Lab(name="test")

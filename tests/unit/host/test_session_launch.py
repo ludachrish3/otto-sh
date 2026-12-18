@@ -522,8 +522,8 @@ async def test_the_launch_logs_its_bare_command_and_no_marker():
     assert await session._launch(
         "mysql", started=PROMPT, framed=True, timeout=5.0
     ) == LaunchStarted("\n")
-    assert commands == [("mysql", LogMode.NORMAL)]
-    assert outputs == [("Welcome", LogMode.NORMAL)]
+    assert commands == [("mysql", LogMode.QUIET)]
+    assert outputs == [("Welcome", LogMode.QUIET)]
     assert "__OTTO_" not in repr(commands + outputs)
     assert parse_bash_frame(inner.shell.writes[-1]).cmd == "mysql"  # the bytes are the frame's
 
@@ -561,7 +561,11 @@ async def test_under_a_dry_run_the_bare_launch_is_announced_and_nothing_is_typed
 @pytest.mark.asyncio
 async def test_a_declined_session_announces_the_launch_and_refuses_its_match():
     commands: list[tuple[str, LogMode]] = []
-    with pytest.raises(CommandNotRunError, match="preview is a PREFIX"):
+    # A declined session exists only in a dry run, whose default shows the announcement.
+    with (
+        active_context(dry_run=True),
+        pytest.raises(CommandNotRunError, match="preview is a PREFIX"),
+    ):
         await _declined_session(commands)._launch("mysql", started=PROMPT, framed=True, timeout=5.0)
     assert commands[0] == ("[DRY RUN] send('mysql\\n')", LogMode.NORMAL)
 
@@ -768,7 +772,7 @@ async def test_plain_expect_on_the_handle_still_calls_the_session_s_expect():
     inner.expect = AsyncMock(return_value="x")
     assert await session.expect("x") == "x"
     inner.expect.assert_awaited_once()
-    assert outputs[-1] == ("x", LogMode.NORMAL)
+    assert outputs[-1] == ("x", LogMode.QUIET)
 
 
 @pytest.mark.asyncio

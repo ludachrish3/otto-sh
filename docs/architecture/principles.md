@@ -108,12 +108,15 @@ ordinary rejected argument is still a bare `ValueError`. So `except
 OttoError` asks "was this otto's own named failure?", not "did otto raise?".
 ({doc}`utilities/results`)
 
-## Logging: most-restrictive wins, and only for command I/O
+## Logging: quiet by default, NEVER always holds, and only for command I/O
 
-Sensitivity composes by `max`: if either the host or the call says `QUIET`
-or `NEVER`, the stricter mode holds. And {class}`~otto.logger.mode.LogMode`
-gates command echo/output only — never warnings or errors, so silencing
-chatter can't hide failures. ({doc}`utilities/logging`)
+A host's command I/O is `QUIET` unless something asks to show it: one
+default, read where every mode is resolved. The nearest layer that sets a
+mode (the command, then the host) decides, and an unset layer inherits; but
+if any layer says `NEVER`, the redaction holds. And
+{class}`~otto.logger.mode.LogMode` gates command echo/output only — never
+warnings or errors, so silencing chatter can't hide failures.
+({doc}`utilities/logging`)
 
 ## One event loop, stateless strategies
 

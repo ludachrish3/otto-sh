@@ -1,8 +1,6 @@
 $ otto --lab example_lab run embedded-call --embedded-fn op_div_zero
 INFO     fleet of interest: 2 of 3 lab hosts (1 project(s), 0 excluded)
 INFO     Connected to <Peer 127.0.0.1 <port>>
-INFO     @dut   | llext call_fn mathops op_div_zero
-INFO     @dut > | op_div_zero=-1,0
 INFO     op_div_zero printed 'op_div_zero=-1,0'
 INFO     Connection closed to <Peer 127.0.0.1 <port>>
 
