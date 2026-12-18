@@ -5,15 +5,22 @@
 other job ``needs:`` it, so no validation runs for a head nobody gated.
 """
 
+import hashlib
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 import yaml
 
-from scripts import local_gate_status
-from scripts.import_budget_delta import INSTRUMENT_PATHS
+from otto.interpreter_identity import interpreter_identity
+from scripts import local_gate_status, source_mtimes
+from tests._fixtures import suite_caches
 from tests._fixtures.gha_matrix import expand_names as _expand
 from tests._fixtures.gha_matrix import matrix_rows, render
+from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_coverage_floors import makefile_variable
 from tests.unit.test_lane_invariants import _PRIMARY_CI_SESSIONS
@@ -26,6 +33,9 @@ RELEASE = yaml.safe_load((_WORKFLOWS / "release.yml").read_text())
 NIGHTLY = yaml.safe_load((_WORKFLOWS / "nightly.yml").read_text())
 _MAKEFILE = (CHECKOUT_ROOT / "Makefile").read_text()
 ACTION = yaml.safe_load((CHECKOUT_ROOT / ".github/actions/hostless-setup/action.yml").read_text())
+SAVE_ACTION = yaml.safe_load(
+    (CHECKOUT_ROOT / ".github/actions/bytecode-save/action.yml").read_text()
+)
 
 
 def _required() -> list[str]:
@@ -339,6 +349,14 @@ def test_every_list_of_the_primarys_sessions_is_the_fold_list():
     assert set(_PRIMARY_CI_SESSIONS) == fold
 
 
+def test_canary_collection_runs_without_coverage():
+    runs = _step_runs(NIGHTLY["jobs"]["python-canary"])
+    [collect] = [
+        line for run in runs for line in run.splitlines() if "pytest --collect-only" in line
+    ]
+    assert "--no-cov" in collect.split()
+
+
 def test_the_primary_legs_check_the_data_file_then_upload_it_and_the_fold_downloads_it():
     primary = CI["jobs"]["tests-primary"]
     sessions = primary["strategy"]["matrix"]["session"]
@@ -346,7 +364,11 @@ def test_the_primary_legs_check_the_data_file_then_upload_it_and_the_fold_downlo
     assert _expand("tests-primary", primary) == [f"{s}-3.10" for s in sessions]
     steps = primary["steps"]
     runs = [s.get("run", "") for s in steps]
-    assert "uv run nox -s ${{ matrix.session }}-3.10" in runs
+    run = (
+        "uv run nox -s ${{ matrix.session }}-3.10 -- -o "
+        '"$(uv run python scripts/coverage_data_only.py)"'
+    )
+    assert run in runs
     check = runs.index("test -f reports/coverage/.coverage")
     assert steps[check]["name"] == "the session's combined data exists"
     upload = next(i for i, s in enumerate(steps) if s.get("uses") == "actions/upload-artifact@v7")
@@ -384,6 +406,240 @@ def test_the_leg_jobs_share_one_setup_action():
     assert run_steps
     assert all(s.get("shell") == "bash" for s in run_steps)
     assert "uv python install ${{ inputs.python }}" in [s["run"] for s in run_steps]
+
+
+_NAMING = "Name the bytecode cache (leg, exact interpreter, pytest, week)"
+"""The setup action's step that computes the bytecode cache's key and directory."""
+
+
+def test_the_bytecode_cache_is_keyed_by_leg_interpreter_and_pytest_and_saved_on_main_only():
+    """A restored cache may come only from the same leg, interpreter build and pytest.
+
+    The restore prefix is what admits an older cache, so everything that
+    decides whether bytecode is usable at all must be in it: the interpreter
+    build, and pytest's code and configuration (source_mtimes records both
+    in the manifest and distrusts a cache written under another). The
+    lockfile is in no key: a dependency bump that leaves pytest alone
+    changes no bytecode, and keyed on it every such bump made every leg cold.
+    The sources are in no key either, because source_mtimes decides per
+    file; the week ends the full key, so `main` saves one cache per saving
+    leg per week for each state of the rest of the key, and not one per
+    landing. Pull requests restore and never save, so they cannot fill the
+    cache quota.
+    """
+    steps = {step["name"]: step for step in ACTION["runs"]["steps"]}
+    naming = steps[_NAMING]
+    prefix_line = next(line for line in naming["run"].splitlines() if 'prefix="' in line)
+    for part in (
+        *("runner.os", "runner.arch", "inputs.bytecode-scope"),
+        *("$interpreter", "$rewriter", "$config"),
+    ):
+        assert part in prefix_line, part
+    assert "uv.lock" not in naming["run"], "the lockfile decides no bytecode"
+    assert "$lock" not in prefix_line
+    # The tool that distrusts a manifest of another configuration or pytest
+    # names them, in the environment the tests run in, where it finds pytest.
+    assert "config=$(uv run python scripts/source_mtimes.py config | cut -c1-16)" in naming["run"]
+    assert (
+        "rewriter=$(uv run python scripts/source_mtimes.py rewriter | cut -c1-16)" in naming["run"]
+    )
+    assert "$week" not in prefix_line
+    assert '"key=$prefix$week"' in naming["run"]
+    assert "week=$(date -u +%G-W%V)" in naming["run"]
+    assert "ls-files" not in naming["run"], "a key per source tree is a cache per landing"
+
+    reading = steps["Restore the bytecode cache"]
+    assert reading["uses"].startswith("actions/cache/restore@")
+    assert reading["id"] == "bytecode-restore"
+    # ... and it uses what the naming step computed, nothing else.
+    assert reading["with"] == {
+        "path": "${{ steps.bytecode.outputs.dir }}",
+        "key": "${{ steps.bytecode.outputs.key }}",
+        "restore-keys": "${{ steps.bytecode.outputs.prefix }}",
+    }
+    assert 'echo "prefix=$prefix" >> "$GITHUB_OUTPUT"' in naming["run"]
+    assert naming["id"] == "bytecode"
+
+    names = list(steps)
+    sync = "Give unchanged sources the times the restored bytecode was written under"
+    assert names.index(sync) > names.index(reading["name"]) > names.index(naming["name"])
+    assert all(
+        steps[name]["if"] == "inputs.bytecode-scope != ''"
+        for name in (naming["name"], reading["name"], sync)
+    )
+    # The setup action saves nothing: a save must follow the tests. It hands
+    # the leg the key to save under, which is the restore's own key on `main`
+    # when that key was not there, and empty everywhere else.
+    on_the_directory = [
+        step["uses"]
+        for step in ACTION["runs"]["steps"]
+        if "uses" in step and "steps.bytecode." in json.dumps(step)
+    ]
+    assert on_the_directory == [reading["uses"]]
+    assert ACTION["outputs"]["bytecode-dir"]["value"] == "${{ steps.bytecode.outputs.dir }}"
+    assert ACTION["outputs"]["bytecode-save-key"]["value"] == (
+        "${{ github.ref == 'refs/heads/main'"
+        " && steps.bytecode-restore.outputs.cache-hit != 'true'"
+        " && steps.bytecode.outputs.key || '' }}"
+    )
+
+
+def test_the_bytecode_key_names_the_interpreter_as_every_cache_and_record_does():
+    """The key's interpreter is the shared answer to which interpreter this is, asked of the leg's.
+
+    The step's own line runs here with the session's interpreter as the
+    leg's: what it keys on is ``otto.interpreter_identity``'s answer, the
+    build by value, and not a spelling of its own (``python -VV``) that
+    another site would have to match.
+    """
+    naming = {step["name"]: step for step in ACTION["runs"]["steps"]}[_NAMING]
+    [line] = [line for line in naming["run"].splitlines() if line.startswith("interpreter=")]
+    keyed = subprocess.run(
+        ["bash", "-c", f'{line}\necho "$interpreter"'],
+        cwd=CHECKOUT_ROOT,
+        env={"python": sys.executable, "PATH": os.environ["PATH"]},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    expected = hashlib.sha256((interpreter_identity() + "\n").encode()).hexdigest()[:16]
+    assert keyed == expected
+
+
+def test_the_rewrite_configuration_is_set_in_a_file_the_digest_reads_or_nowhere(tmp_path):
+    """``-o enable_assertion_pass_hook=...`` on a command line would escape the manifest.
+
+    ``source_mtimes.rewrite_config`` reads pytest's configuration files. A
+    lane that set the option on its command line would write bytecode under
+    a configuration the manifest does not record, into the cache every other
+    run restores.
+    """
+    option = "enable_assertion_pass_hook"
+    spelled = subprocess.run(
+        ["git", "grep", "-l", "-F", option, "--", "."],
+        cwd=CHECKOUT_ROOT,
+        env=git_env(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()
+    explains = {
+        "docs/contributing.md",
+        "scripts/source_mtimes.py",
+        "tests/unit/scripts/test_source_mtimes.py",
+        "tests/unit/test_ci_gate_admission.py",
+    }
+    elsewhere = [
+        path
+        for path in spelled
+        if path not in explains and Path(path).name not in source_mtimes.CONFIG_FILES
+    ]
+    assert elsewhere == []
+    assert explains <= set(spelled), "git grep found none of the files that name the option"
+
+
+_SAVING_JOBS = ("tests-primary", "tests-canary", "tests")
+"""The legs that run a lane's whole selection, so their bytecode is the lane's."""
+
+
+def test_the_bytecode_cache_is_pruned_under_its_manifest_and_then_saved_after_the_tests():
+    """What is saved is what the next restore keeps.
+
+    A run compiles the standard library, the installed packages and its own
+    scratch files into the cache directory. ``actions/cache`` saved all of it
+    when the job ended, and the sync of every later job deleted it on arrival
+    (568 of 761 files in one measured cache). The save is therefore a step of
+    its own, after the tests, behind a prune by the sync's own rule.
+    """
+    prune, save = SAVE_ACTION["runs"]["steps"]
+    assert prune["run"] == (
+        'uv run python scripts/source_mtimes.py prune --cache "${{ inputs.dir }}"'
+    )
+    assert prune["shell"] == "bash"
+    assert save["uses"].startswith("actions/cache/save@")
+    assert save["with"] == {"path": "${{ inputs.dir }}", "key": "${{ inputs.key }}"}
+    # Nothing runs when the setup action named no key: any ref but `main`, or
+    # a week whose cache exists, where a second save could only be refused.
+    assert prune["if"] == save["if"] == "inputs.key != ''"
+    assert sorted(SAVE_ACTION["inputs"]) == ["dir", "key"]
+
+    saving = {
+        job_id: [s for s in job["steps"] if s.get("uses") == "./.github/actions/bytecode-save"]
+        for job_id, job in CI["jobs"].items()
+    }
+    assert sorted(job_id for job_id, found in saving.items() if found) == sorted(_SAVING_JOBS)
+    for job_id in _SAVING_JOBS:
+        steps = CI["jobs"][job_id]["steps"]
+        (step,) = saving[job_id]
+        # Last, so every step that compiles is behind it and a failed save
+        # cannot skip one; no `if`, so a red leg saves nothing.
+        assert steps[-1] is step, job_id
+        assert "if" not in step, job_id
+        assert steps[1]["id"] == "setup", job_id
+        assert step["with"] == {
+            "key": "${{ steps.setup.outputs.bytecode-save-key }}",
+            "dir": "${{ steps.setup.outputs.bytecode-dir }}",
+        }, job_id
+    # A repeat leg runs only the changed files and only on a pull request: it
+    # restores its lane's cache and has nothing of its own to save.
+    assert all(
+        CI["jobs"][job_id]["if"] == "github.event_name == 'pull_request'"
+        for job_id in LEG_JOBS
+        if job_id not in _SAVING_JOBS
+    )
+
+
+def test_the_bytecode_cache_directory_is_asked_of_the_suite_and_named_once():
+    """The steps cache and sync the directory the suite compiles into, whatever the environment.
+
+    One step asks ``suite_caches`` for it, by the command the make targets
+    use, and the others take that step's output. No step restates the path:
+    a copy would miss the rule that a job's own ``PYTHONPYCACHEPREFIX`` wins,
+    and restore and save a directory the suite never uses.
+    """
+    steps = {step["name"]: step for step in ACTION["runs"]["steps"]}
+    naming = steps[_NAMING]
+    asked = makefile_variable(_MAKEFILE, "SUITE_CACHES") + " path bytecode"
+    assert asked == "uv run python -m tests._fixtures.suite_caches path bytecode"
+    assert f"dir=$({asked})\n" in naming["run"]
+    assert 'echo "dir=$dir" >> "$GITHUB_OUTPUT"' in naming["run"]
+    for action in (ACTION, SAVE_ACTION):
+        restated = suite_caches.bytecode_root({}).name
+        assert restated not in json.dumps(action), "the action restates the directory"
+        assert "XDG_CACHE_HOME" not in json.dumps(action)
+
+    taken = "${{ steps.bytecode.outputs.dir }}"
+    assert steps["Restore the bytecode cache"]["with"]["path"] == taken
+    sync = steps["Give unchanged sources the times the restored bytecode was written under"]
+    assert sync["run"] == f'uv run python scripts/source_mtimes.py sync --cache "{taken}"'
+    for action in (ACTION, SAVE_ACTION):
+        assert source_mtimes.MANIFEST_NAME not in json.dumps(action), "the tool names its manifest"
+
+
+def test_every_leg_restores_the_bytecode_cache_of_its_session():
+    """A repeat job restores its lane's cache: same session, same interpreter, same key."""
+    scopes = {
+        job_id: CI["jobs"][job_id]["steps"][1]["with"].get("bytecode-scope") for job_id in LEG_JOBS
+    }
+    assert scopes == {
+        "tests-primary": "${{ matrix.session }}",
+        "repeat-primary": "${{ matrix.session }}",
+        "tests-canary": "${{ matrix.session }}",
+        "repeat-canary": "${{ matrix.session }}",
+        "tests": "tests_hostless_unit",
+        "repeat-interior": "tests_hostless_unit",
+    }
+
+
+def test_only_record_jobs_omit_the_reader_toolchains():
+    assert ACTION["inputs"]["compilers"]["default"] == "true"
+    [install] = [s for s in ACTION["runs"]["steps"] if "gcc-11" in s.get("run", "")]
+    assert install["if"] == "inputs.compilers == 'true'"
+    for job_id, job in CI["jobs"].items():
+        for step in job["steps"]:
+            if step.get("uses") == "./.github/actions/hostless-setup":
+                expected = "false" if job_id in {"host-record", "import-budget-delta"} else "true"
+                assert step["with"].get("compilers", "true") == expected, job_id
 
 
 def test_report_failure_needs_every_job():
@@ -437,18 +693,12 @@ def test_the_budget_legs_run_only_when_the_scope_job_says_so_and_never_fail_fast
     steps = job["steps"]
     assert steps[0]["with"]["ref"] == "${{ needs.budget-scope.outputs.head }}"
     setup = next(s for s in steps if s.get("uses") == "./.github/actions/hostless-setup")
-    assert setup["with"] == {"python": "${{ matrix.python }}"}
-    image = next(s for s in steps if s.get("id") == "img")
-    assert image["run"] == 'echo "v=$ImageVersion" >> "$GITHUB_OUTPUT"'
-    # restore + save (always) with one key: a growth stop fails the job, and a
-    # plain actions/cache saves only on success, so every re-run re-measured the base.
-    key = (
-        "budget-base-${{ needs.budget-scope.outputs.tag }}-${{ matrix.python }}"
-        "-${{ hashFiles('scripts/import_budget.py', 'scripts/uv_env.py', 'tests/_fixtures/**') }}"
-        "-${{ runner.os }}-${{ steps.img.outputs.v }}"
-    )
-    for instrument in INSTRUMENT_PATHS:  # a change to any instrument file invalidates the cache
-        assert f"'{instrument}" in key, instrument
+    assert setup["with"] == {"python": "${{ matrix.python }}", "compilers": "false"}
+    records = next(s for s in steps if s.get("id") == "records")
+    assert records["env"]["TAG"] == "${{ needs.budget-scope.outputs.tag }}"
+    assert 'base-cache-key --base "$TAG" --minor "${{ matrix.python }}"' in records["run"]
+    assert "budget-base-$TAG-$provenance-$RUNNER_OS-$RUNNER_ARCH-$ImageVersion" in records["run"]
+    key = "${{ steps.records.outputs.key }}"
     path = "reports/budget/${{ needs.budget-scope.outputs.tag }}"
     caches = [s for s in steps if s.get("uses", "").startswith("actions/cache")]
     assert [s["uses"].split("@")[0] for s in caches] == [
@@ -457,10 +707,10 @@ def test_the_budget_legs_run_only_when_the_scope_job_says_so_and_never_fail_fast
     ]
     restore, save = caches
     measure = next(s for s in steps if "import_budget_delta.py measure" in s.get("run", ""))
-    assert steps.index(image) < steps.index(restore) < steps.index(measure) < steps.index(save)
+    assert steps.index(records) < steps.index(restore) < steps.index(measure) < steps.index(save)
     assert restore["with"] == {"path": path, "key": key}
     assert save["with"] == {"path": path, "key": key}
-    assert save["if"] == "always()"
+    assert save["if"] == "always() && steps.records.outputs.key != ''"
     assert measure["run"] == (
         'uv run python scripts/import_budget_delta.py measure --minors "${{ matrix.python }}"'
         ' --base-rev "${{ needs.budget-scope.outputs.base }}"'

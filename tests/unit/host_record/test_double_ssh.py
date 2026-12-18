@@ -345,6 +345,29 @@ def test_the_transfer_recipes_import_nothing_of_otto():
     assert [n for n in named if n.split(".")[0] == "otto"] == []
 
 
+def test_transfer_roles_are_resolved_once_per_batch_from_its_own_kinds(monkeypatch):
+    from dataclasses import replace
+
+    from . import calls_command
+    from .calls_transfer import calls
+    from .scenarios import scenarios
+
+    scenario = scenarios()["unix-ssh"]
+    seen = []
+    original = calls_command.kind_facts
+
+    def observe(host, kind):
+        seen.append(kind)
+        return original(host, kind)
+
+    monkeypatch.setattr(calls_command, "kind_facts", observe)
+    made = {c.id for c in calls(scenario) if c.run is not None}
+    assert seen == calls_command.user_kinds(scenario)
+    assert "put-user-no-credential-mode" in made
+    changed = replace(scenario, kinds=())
+    assert "put-user-no-credential-mode" not in {c.id for c in calls(changed) if c.run is not None}
+
+
 def test_a_device_gets_the_transfers_its_facts_allow():
     """A device has the calls a unix host has that name no kind of user, but for the rows
     whose setup needs a fact it lacks (another owner's file: no owners), plus a put outside

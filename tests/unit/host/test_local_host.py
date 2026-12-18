@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pytest
 from pydantic import SecretStr
 
+from otto.host import login_proxy
 from otto.host.host import (
     SuppressCommandOutput,
     _HostFilter,
@@ -365,6 +366,26 @@ def stand_in_elevation(fake_sudo_on_path, monkeypatch):
     return Path(fake_sudo_on_path["FAKE_SUDO_DIR"])
 
 
+@pytest.fixture
+def unprompted_switch(stand_in_elevation) -> "list[Cred]":
+    """The stand-in elevation, and the creds of a host whose only elevation is ``su - USER``.
+
+    The stand-in ``su - USER`` asks nothing, and a switch that may be asked
+    costs the whole watch for its prompt (``login_proxy._PROMPT_WATCH``, five
+    seconds, by design): these tests sat it out once per switch, 35 s between
+    three of them (#1988). The creds returned here declare the second user as
+    one nobody is asked a password for (``expect_prompt: False``), which is
+    how an inventory says it of such a host, so the switch takes the shipped
+    path of a hop that cannot be challenged: no watch, and the resync's own
+    settle before its first probe. The watch is never shortened. A test hands
+    them to its host (``LocalHost(creds=unprompted_switch)``); one that
+    answers a prompt takes ``stand_in_elevation`` and the shipped watch, and
+    the watch itself is ``tests/unit/host/test_login_proxy.py``'s to prove.
+    """
+    assert stand_in_elevation.is_dir()
+    return [Cred(login=_OTHER, params={"expect_prompt": False})]
+
+
 def _password_reads(state: Path) -> int:
     reads = state / "reads"
     return len(reads.read_text().splitlines()) if reads.exists() else 0
@@ -414,8 +435,8 @@ async def test_exec_sudo_without_a_credential_fails_as_sudo_fails_within_the_tim
 
 
 @pytest.mark.asyncio
-async def test_run_and_exec_with_user_run_as_that_user(stand_in_elevation):
-    host = LocalHost()
+async def test_run_and_exec_with_user_run_as_that_user(unprompted_switch):
+    host = LocalHost(creds=unprompted_switch)
     try:
         ran = (await host.run("id -un", timeout=10, user=_OTHER)).only
         execd = await host.exec("id -un", timeout=10, user=_OTHER)
@@ -427,8 +448,41 @@ async def test_run_and_exec_with_user_run_as_that_user(stand_in_elevation):
 
 
 @pytest.mark.asyncio
-async def test_exec_inside_as_user_runs_as_the_switched_user(stand_in_elevation):
-    host = LocalHost()
+async def test_an_unprompted_switch_waits_as_a_shipped_switch_that_cannot_be_asked_does(
+    unprompted_switch, monkeypatch
+):
+    """The fixture's switches settle before the first probe, on the shipped watch.
+
+    A declared prompt replaces the settle with the watch for it, so a watch
+    cut to nothing left neither and the first probe went out straight behind
+    ``su - USER``: a timing no shipped switch has. The fixture's switches
+    take the path of a hop that cannot be challenged, which settles first.
+    """
+    watch = login_proxy._PROMPT_WATCH
+    settles: "list[float]" = []
+    confirm_live = login_proxy.confirm_live
+
+    async def recording(*args, settle, **kwargs):
+        settles.append(settle)
+        return await confirm_live(*args, settle=settle, **kwargs)
+
+    monkeypatch.setattr(login_proxy, "confirm_live", recording)
+    host = LocalHost(creds=unprompted_switch)
+    try:
+        execd = await host.exec("id -un", timeout=10, user=_OTHER)
+    finally:
+        await host.close()
+    assert execd.output == _OTHER
+    assert settles, "the switch never resynced"
+    # The switch's resync is the first; the proof after the session's setup
+    # (``prove_identity``) follows it and settles nothing, as shipped.
+    assert settles[0] == login_proxy._RESYNC_SETTLE
+    assert watch == login_proxy._PROMPT_WATCH > login_proxy._RESYNC_SETTLE > 0
+
+
+@pytest.mark.asyncio
+async def test_exec_inside_as_user_runs_as_the_switched_user(unprompted_switch):
+    host = LocalHost(creds=unprompted_switch)
     try:
         async with host.as_user(user=_OTHER):
             inside = await host.exec("id -un", timeout=10)
@@ -1130,12 +1184,12 @@ async def test_overlapping_global_suppressions_leave_command_output_on():
 
 @pytest.mark.asyncio
 async def test_a_login_name_in_the_environment_never_stands_for_the_shells_user(
-    stand_in_elevation, monkeypatch
+    unprompted_switch, monkeypatch
 ):
     """``LOGNAME``/``USER`` name the second user: ``exec(user=)`` and ``as_user()`` still switch."""
     monkeypatch.setenv("LOGNAME", _OTHER)
     monkeypatch.setenv("USER", _OTHER)
-    host = LocalHost()
+    host = LocalHost(creds=unprompted_switch)
     try:
         assert host.configured_login_user() == _INVOKING
         named = await host.exec("id -un", timeout=10, user=_OTHER)

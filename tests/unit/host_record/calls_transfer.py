@@ -19,7 +19,7 @@ from typing import Any
 from ._facts import scenario_login, work_for
 from ._outcome import Planted, Transfer
 from .calls import KIND_NOT_DECLARED, Call, not_made, reached
-from .calls_command import block_kinds, kind_with, password_for, user_kinds
+from .calls_command import ScenarioRoles
 from .double_local import local_dir
 from .scenarios import Scenario, UserKind
 
@@ -288,23 +288,23 @@ call names the user with none."""
 
 
 def _one(
-    scenario: Scenario, verb: str, suffix: str, varied: str, reason: str, recipe: Any
+    users: ScenarioRoles, verb: str, suffix: str, varied: str, reason: str, recipe: Any
 ) -> list[Call]:
     """*verb* with ``user=`` the elevated kind and one more option; where the scenario has
     no such kind, the row is named as not made."""
-    kind = kind_with(scenario, ELEVATED)
+    kind = users.kind_with(ELEVATED)
     if kind is None:
         return [not_made(f"{verb}-user-{ELEVATED}-{suffix}", verb, KIND_NOT_DECLARED)]
     return [Call(f"{verb}-user-{kind.kind}-{suffix}", verb, kind.kind, varied, reason, recipe)]
 
 
-def _put_calls(scenario: Scenario, world: Any) -> list[Call]:
-    kinds = user_kinds(scenario)
+def _put_calls(users: ScenarioRoles, world: Any) -> list[Call]:
+    kinds = users.kinds
     out = [Call("put", "put", None, "baseline", "", _put(local_mode=EXEC_MODE))]
     out += [Call(f"put-user-{k.kind}", "put", k.kind, "user", "", _put()) for k in kinds]
     out.append(Call("put-mode", "put", None, "mode", "", _put(mode=SET_MODE)))
     out += _one(
-        scenario,
+        users,
         "put",
         "mode",
         "user+mode",
@@ -338,7 +338,7 @@ def _put_calls(scenario: Scenario, world: Any) -> list[Call]:
         )
     )
     out += _one(
-        scenario,
+        users,
         "put",
         "relative",
         "user+relative path",
@@ -347,14 +347,14 @@ def _put_calls(scenario: Scenario, world: Any) -> list[Call]:
     )
     out.append(Call("put-recursive", "put", None, "recursive", "", _put(tree=True)))
     out += _one(
-        scenario,
+        users,
         "put",
         "recursive",
         "user+recursive",
         "reached by elevating, the tree's directories are made by root's su to the user",
         _put(tree=True),
     )
-    out += _blocks(scenario, "put", _put)
+    out += _blocks(users, "put", _put)
     if world.mount is not None:
         out.append(
             Call(
@@ -366,7 +366,7 @@ def _put_calls(scenario: Scenario, world: Any) -> list[Call]:
                 _put(outside_mount=True),
             )
         )
-    root = kind_with(scenario, "root-no-credential")
+    root = users.kind_with("root-no-credential")
     if root is None:
         out.append(not_made("put-user-root-no-credential-twice", "put", KIND_NOT_DECLARED))
     else:
@@ -384,8 +384,8 @@ def _put_calls(scenario: Scenario, world: Any) -> list[Call]:
     return out
 
 
-def _get_calls(scenario: Scenario) -> list[Call]:
-    kinds = user_kinds(scenario)
+def _get_calls(users: ScenarioRoles) -> list[Call]:
+    kinds = users.kinds
     out = [Call("get", "get", None, "baseline", "", _get())]
     out += [Call(f"get-user-{k.kind}", "get", k.kind, "user", "", _get()) for k in kinds]
     out.append(Call("get-mode", "get", None, "mode", "", None))
@@ -401,7 +401,7 @@ def _get_calls(scenario: Scenario) -> list[Call]:
         )
     )
     out += _one(
-        scenario,
+        users,
         "get",
         "relative",
         "user+relative path",
@@ -410,25 +410,25 @@ def _get_calls(scenario: Scenario) -> list[Call]:
     )
     out.append(Call("get-recursive", "get", None, "recursive", "", _get(tree=True)))
     out += _one(
-        scenario,
+        users,
         "get",
         "recursive",
         "user+recursive",
         "reached by elevating, the tree is listed by root's su to the user",
         _get(tree=True),
     )
-    out += _blocks(scenario, "get", _get)
+    out += _blocks(users, "get", _get)
     return out
 
 
-def _blocks(scenario: Scenario, verb: str, recipe: Any) -> list[Call]:
+def _blocks(users: ScenarioRoles, verb: str, recipe: Any) -> list[Call]:
     out = []
-    for role, with_password, kind in block_kinds(scenario, BLOCKS):
+    for role, with_password, kind in users.block_kinds(BLOCKS):
         suffix = "-password" if with_password else ""
         if kind is None or kind.account is None:
             out.append(not_made(f"{verb}-in-as-user-{role}{suffix}", verb, KIND_NOT_DECLARED))
             continue
-        password, secrets = password_for(scenario, kind) if with_password else (None, ())
+        password, secrets = users.password_for(kind) if with_password else (None, ())
         out.append(
             Call(
                 f"{verb}-in-as-user-{kind.kind}{suffix}",
@@ -442,7 +442,7 @@ def _blocks(scenario: Scenario, verb: str, recipe: Any) -> list[Call]:
                 supplied="as-user-block" if with_password else None,
             )
         )
-    block, named = (kind_with(scenario, k) for k in NAMED_IN_BLOCK)
+    block, named = (users.kind_with(k) for k in NAMED_IN_BLOCK)
     if block is not None and named is not None and block.account is not None:
         out.append(
             Call(
@@ -473,7 +473,8 @@ def calls(scenario: Scenario) -> list[Call]:
     if not scenario.backends:
         return []
     world = scenario.build_world("base")
-    made = _put_calls(scenario, world) + _get_calls(scenario)
+    users = ScenarioRoles(scenario)
+    made = _put_calls(users, world) + _get_calls(users)
     # A recipe says whether it has setup of its own (a seeded file, a host option, a block);
     # every transfer's answer can depend on the backend, so each is made on every backend.
     return [replace(c, setup=bool(getattr(c.run, "setup", False)), per_backend=True) for c in made]

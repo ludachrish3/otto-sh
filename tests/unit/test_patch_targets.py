@@ -45,6 +45,7 @@ import ast
 import importlib
 import inspect
 import sys
+import unicodedata
 from pathlib import Path
 from typing import NamedTuple
 
@@ -60,11 +61,28 @@ def _dotted(node: ast.AST) -> str | None:
     return None
 
 
-def _package_aliases(tree: ast.AST) -> dict[str, str]:
+def _patch_nodes(source: str) -> list[ast.AST]:
+    """Keep imports and calls in walk order for both passes over a file.
+
+    Every supported spelling includes a patch, setattr or delattr identifier
+    (including patch.object). Python normalizes identifiers before parsing.
+    Only rule out a file when even that spelling is absent.
+    """
+    normalized = unicodedata.normalize("NFKC", source)
+    if not any(name in normalized for name in ("patch", "setattr", "delattr")):
+        return []
+    return [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, (ast.Import, ast.ImportFrom, ast.Call))
+    ]
+
+
+def _package_aliases(nodes: list[ast.AST]) -> dict[str, str]:
     """``local expression -> otto package`` for the plain imports in one file."""
     packages = set(lazy_facade_names())
     aliases: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name in packages:
@@ -92,15 +110,17 @@ class PatchSite(NamedTuple):
     name: str
 
 
-def _patched_names(tree: ast.AST, aliases: "dict[str, str] | None" = None) -> list[PatchSite]:
+def _patched_names(
+    nodes: list[ast.AST], aliases: "dict[str, str] | None" = None
+) -> list[PatchSite]:
     """A :class:`PatchSite` for every patch call whose target is a module attribute.
 
     *aliases* maps a local expression to the module it names; by default, the
     lazy packages' (:func:`_package_aliases`).
     """
-    aliases = _package_aliases(tree) if aliases is None else aliases
+    aliases = _package_aliases(nodes) if aliases is None else aliases
     found: list[PatchSite] = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if not (isinstance(node, ast.Call) and len(node.args) >= 1):
             continue
         func = node.func
@@ -128,7 +148,7 @@ def package_level_patches(source: str, filename: str) -> list[str]:
     exports = lazy_export_map()
     return [
         f"{filename}:{site.line} {target} -> patch {exports[target]}"
-        for site in _patched_names(ast.parse(source))
+        for site in _patched_names(_patch_nodes(source))
         if (target := f"{site.module}.{site.name}") in exports
     ]
 
@@ -160,6 +180,10 @@ class TestTheScannerSeesEveryForm:
                 " -> patch otto.config.user_settings.load_user_settings"
             )
         ]
+
+    def test_normalized_patch_identifier_survives_the_source_filter(self):
+        call = '\N{FULLWIDTH LATIN SMALL LETTER P}atch("otto.app")'
+        assert self.scan(call) == ["t.py:1 otto.app -> patch otto.cli.main.app"]
 
     def test_mock_patch_in_its_spellings(self):
         for call in (
@@ -282,7 +306,7 @@ def eager_reexports(module: str) -> dict[str, str]:
     return found
 
 
-def _module_aliases(tree: ast.AST, module: str) -> dict[str, str]:
+def _module_aliases(nodes: list[ast.AST], module: str) -> dict[str, str]:
     """``local expression -> module`` for each import in one file that binds *module*.
 
     A plain ``import otto`` (or ``import otto.<anything>``) binds ``otto``, so
@@ -290,7 +314,7 @@ def _module_aliases(tree: ast.AST, module: str) -> dict[str, str]:
     """
     parent, _, leaf = module.rpartition(".")
     aliases: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == module:
@@ -308,13 +332,13 @@ def eager_reexport_patches(
     source: str, filename: str, reexports: "dict[str, dict[str, str]]"
 ) -> list[Offence]:
     """Each patch in *source* of a name a scanned module re-exports (*reexports*: per module)."""
-    tree = ast.parse(source)
+    nodes = _patch_nodes(source)
     found = []
     for module, names in reexports.items():
-        aliases = _module_aliases(tree, module)
+        aliases = _module_aliases(nodes, module)
         found.extend(
             Offence(filename, site.line, f"{module}.{site.name}", names[site.name])
-            for site in _patched_names(tree, aliases)
+            for site in _patched_names(nodes, aliases)
             if site.module == module and site.name in names
         )
     return found

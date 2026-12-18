@@ -338,6 +338,13 @@ UNIT_TREES = {
     # otto.session, otto.params, the instruction catalog and the shim's filter: the scope
     # decisions it makes are tested across the whole unit tree
     "pre_lab_scope": ["tests/unit"],
+    # the one answer to which interpreter this is: the import budget's record
+    # provenance and the CI bytecode key ask it, no product module yet
+    "interpreter_identity": [
+        "tests/unit/test_interpreter_identity.py",
+        "tests/unit/scripts/test_import_budget_delta.py",
+        "tests/unit/test_ci_gate_admission.py",
+    ],
     "__main__": ["tests/unit"],
 }
 
@@ -383,6 +390,7 @@ BED_SCRIPTS = frozenset(
         "scripts/process_group.py",
         "scripts/render_chaos_guest_seed.py",
         "scripts/regen_gcov_fixtures.py",
+        "scripts/source_mtimes.py",
     }
 )
 """The scripts the bed half runs on: a change to one sends the tip to `make coverage-bed`.

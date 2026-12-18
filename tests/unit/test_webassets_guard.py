@@ -17,7 +17,7 @@ import pytest
 from otto import _webassets
 from otto._webassets import artifacts
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests._fixtures.webassets import CONSUMERS
+from tests._fixtures.webassets import CONSUMERS, neutralized
 
 REPO_ROOT = CHECKOUT_ROOT
 WEBASSETS_GLOB = "src/otto/_webassets/*/"
@@ -149,6 +149,39 @@ def test_every_consumer_is_neutralized_by_default():
         assert isinstance(value, Path)
         assert not value.exists()
         assert value not in _webassets.ALL.values()
+
+
+def test_the_neutralizer_makes_no_directory_for_a_test_that_asks_for_none(request):
+    """The tree-wide neutralizer asks for no ``tmp_path``: one absent path serves the worker.
+
+    A ``tmp_path`` in an autouse fixture is a ``mkdir`` for every test, and
+    pytest lists every directory the worker already made to number the next,
+    so each test cost more than the one before it (#1988).
+    """
+    assert "neutralized_webassets" in request.fixturenames
+    assert "tmp_path" not in request.fixturenames
+
+
+def test_a_test_that_creates_the_absent_path_is_failed_and_the_path_removed(tmp_path):
+    """What a test leaves at the shared absent path fails that test and is removed."""
+    void = tmp_path / "void"
+    module_name, attr = CONSUMERS[0]
+    module = importlib.import_module(module_name)
+    before = getattr(module, attr)
+    body = neutralized(void)
+    assert next(body) == void
+    getattr(module, attr).mkdir(parents=True)
+    with pytest.raises(pytest.fail.Exception, match="this test created"):
+        next(body)
+    assert not void.exists()
+    assert getattr(module, attr) == before
+
+
+def test_a_test_that_leaves_the_absent_path_alone_ends_quietly(tmp_path):
+    body = neutralized(tmp_path / "void")
+    next(body)
+    with pytest.raises(StopIteration):
+        next(body)
 
 
 def test_every_artifact_has_a_registered_consumer():

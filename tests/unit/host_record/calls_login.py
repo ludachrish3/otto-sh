@@ -10,7 +10,7 @@ its refusal.
 from typing import Any
 
 from .calls import KIND_NOT_DECLARED, Call, not_made, reached
-from .calls_command import baseline_command, block_kinds
+from .calls_command import ScenarioRoles, baseline_command
 from .double_login import AT_PROMPT, Key, current_terminal, keyboard
 from .scenarios import Scenario, UserKind
 
@@ -115,7 +115,9 @@ def calls(scenario: Scenario) -> list[Call]:
         Call(f"login-user-{k.kind}", "login", k.kind, "user", "", _login_recipe(named=True))
         for k in kinds
     ]
-    for role, _password, kind in block_kinds(scenario, tuple((b, False) for b in AS_USER_BLOCKS)):
+    for role, _password, kind in ScenarioRoles(scenario).block_kinds(
+        tuple((b, False) for b in AS_USER_BLOCKS)
+    ):
         if kind is None or kind.account is None:
             out.append(not_made(f"login-in-as-user-{role}", "login", KIND_NOT_DECLARED))
             continue

@@ -242,13 +242,13 @@ def test_no_docs_page_or_example_spells_an_old_hook_name():
 
 
 def test_no_code_file_spells_an_unambiguous_old_hook_name():
-    names = OLD - AMBIGUOUS
+    pattern = _word(OLD - AMBIGUOUS)
     hits = []
     for path in _files(CODE_ROOTS):
         rel = path.relative_to(CHECKOUT_ROOT).as_posix()
         allowed = TEXT_EXCEPTIONS.get(rel, set())
         for no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            hits += [f"{rel}:{no}: {n}" for n in _word(names).findall(line) if n not in allowed]
+            hits += [f"{rel}:{no}: {n}" for n in pattern.findall(line) if n not in allowed]
     assert hits == [], "a renamed hook is still spelled the old way:\n" + "\n".join(hits)
 
 

@@ -255,6 +255,122 @@ package directory's mtime and moves another process's file-operation counts
 (#321/#343/#360/#361). That cache also lives outside the checkout, which is why
 `make clean` does not empty it.
 
+The directory holds one tree per pytest, `pytest-<digest>`, named by a digest
+of the code of the pytest the session runs (every file of its `pytest` and
+`_pytest` packages, by content). pytest names the bytecode of a test module it
+rewrote for its version only and checks it against the test's time and size,
+so a pytest patched in place, or another build of the same version, would
+otherwise run the modules the one before it rewrote. The same pytest
+installed in two virtual environments shares a tree. A tree of a pytest you no longer run
+stays until you clear the cache (below), which removes every tree at once.
+
+The caches the suite itself fills and serves from are named entries in
+`tests/_fixtures/suite_caches.py`, so each can be handled on its own. (Not
+every reuse is one: the BusyBox artifact cache holds downloaded, hash-verified
+inputs and keeps its own `OTTO_BUSYBOX_CACHE`, `.pytest_cache` is pytest's,
+and the import budget's base records are that script's.)
+
+- `make test-cache-status` lists them: whether each is on, what it holds,
+  where its state lives and how large it is. With `PYTHONPYCACHEPREFIX`
+  already set, it names that directory as the one runs use; it is yours, and
+  clearing leaves it alone.
+- `OTTO_TEST_CACHE_OFF=<name>[,<name>]` (or `all`) runs without the named
+  caches, for example `OTTO_TEST_CACHE_OFF=bytecode uv run pytest tests/unit`.
+  A name that is not a cache stops the run, so a typo cannot leave a cache on.
+  A `PYTHONPYCACHEPREFIX` you set yourself still decides where bytecode goes,
+  with `bytecode` switched off as well: point it at an empty directory.
+  The variable is a declared harness opt-in (`tests/_ambient_env.py`), so it
+  reaches every xdist worker and every test.
+- `make test-cache-clear CACHE=<name>` (or `CACHE=all`) removes that cache's
+  state; the next run rebuilds it. The bytecode directory is shared by every
+  run on the machine: clear it while a test run is compiling and the command
+  removes what it can, names the directory and the number of files left, and
+  exits 1. Run it again when no test run is going.
+- `uv run python -m tests._fixtures.suite_caches path bytecode` prints the
+  directory runs compile into under the current environment (your
+  `PYTHONPYCACHEPREFIX` when you set one). CI's cache steps ask it and do not
+  spell the directory themselves.
+
+CI restores the `bytecode` cache on the legs that collect a whole test tree
+(`bytecode-scope` in `.github/actions/hostless-setup/action.yml`): a cold
+collection of `tests/unit` costs about four times a warm one, in every xdist
+worker. A fresh checkout stamps every file with a new time, which Python and
+pytest would read as "changed", so `scripts/source_mtimes.py sync` runs after
+the restore: a source whose content is what the cache's manifest recorded
+gets its recorded time back, and a changed or new one gets the next time of a
+counter kept in the manifest, so it is compiled afresh. No two files and no
+two contents of one file ever get the same time, and the counter runs in
+2001 and skips an hour before each sync's new times, so neither a file
+written during the job (the clock's time) nor a recorded time a test nudges
+by a second ever lands on one the counter gives that file. The manifest is
+written before any time is set, so an interrupted sync hands no time out twice. Bytecode restored without a manifest it can stand under is
+deleted (`.pyc`, and the `.pyo` pytest writes under `python -O`), and so is the bytecode of anything that is not a tracked source
+(generated files, scratch copies, installed packages): the sync cannot
+answer for those. A hash-based `.pyc` (PEP 552, checked or unchecked) is
+deleted as well, a tracked source's included, because Python compares no time
+for it and a new time therefore cannot retire it. The step reads a cache
+file's header to find those and nothing else of it; the freshness check stays
+Python's and pytest's own.
+
+What pytest's rewriter writes also depends on pytest's configuration
+(`enable_assertion_pass_hook` adds a hook call after every passing
+assertion), and neither the cache file's name nor its header says which
+configuration wrote it. The manifest therefore records a digest of every
+tracked file pytest reads options from (`pytest.ini`, `pytest.toml`,
+`tox.ini`, `setup.cfg` and their dotted forms at any depth, and each
+`pyproject.toml` by its `[tool.pytest]` table), and a manifest written under
+another digest is not trusted: all its bytecode is deleted and the run is
+cold. An option given on a command line (`-o`) is not in the digest, so
+`enable_assertion_pass_hook` is set in a configuration file or not at all;
+`tests/unit/test_ci_gate_admission.py` holds the tree to that.
+
+The rewriter's own code decides what it writes as well, and the cache file's
+name gives only pytest's version. The manifest also records the digest of
+pytest's code that names the local tree above, and a manifest written under
+another pytest is not trusted either: its bytecode, the old pytest's rewritten
+modules included, is deleted. The sync and the prune therefore run in the
+environment the tests run in (`uv run python scripts/source_mtimes.py`), and
+an interpreter that imports no pytest is refused (exit 2).
+
+`scripts/source_mtimes.py` is CI's tool, for a directory one checkout owns.
+On your machine the suite's bytecode directory is shared by every checkout
+and holds no manifest, and a sync there would delete every other checkout's
+bytecode, so the command refuses a directory that holds bytecode and no
+manifest (exit 2). To try it locally, give it a directory of its own
+(`--cache`, and the same directory as `PYTHONPYCACHEPREFIX` for the runs);
+`--take-over` deletes what is there and proceeds.
+
+The cache is keyed by leg, exact interpreter build, those two digests (of
+pytest's code and of its configuration) and ISO week, and pull requests only
+restore it. The interpreter build is `src/otto/interpreter_identity.py`'s
+answer, which the import budget's records are kept by too. The lockfile is
+not in the key: a dependency bump that leaves pytest alone changes no
+bytecode the cache keeps. `main` saves one per saving leg per week for each
+state of the rest of the key, not one per landing: eight in a week in which
+pytest, its configuration and the interpreter builds stand still, eight more
+for each change of pytest or the configuration, and one more per leg of a
+Python whose build changes.
+
+A test run compiles more than the tracked sources into that directory: the
+standard library, the session's installed packages and the tests' scratch
+files, about three files in four of what one run of `tests/unit` leaves
+there. The sync of the job that restores them deletes them, so they are not
+saved. The save is a step of its own at the end of the leg
+(`.github/actions/bytecode-save`), after the tests and only when they passed:
+`scripts/source_mtimes.py prune` first deletes what the next sync would
+delete, by the same rule, and `actions/cache/save` then stores the rest. It
+runs on `main` when the week's cache does not exist yet; a key another job
+saved in the meantime makes the save a warning, not a failure. The legs that
+save are the ones that run a lane's whole selection (`tests-primary`,
+`tests-canary`, `tests`); a changed-test repeat restores its lane's cache
+and saves none.
+
+The bytecode cache above is the entry `bytecode`. Switched off, a run compiles
+into a private directory and removes it when it ends, so it still writes
+nothing under `src/otto`. A new cache gets an entry there and asks
+`suite_caches.enabled("<name>")` where it serves; it does not get a switch of
+its own.
+
 ### Node (the monitor dashboard's web lane)
 
 The monitor dashboard's frontend (`web/`) is a separate React + Vite +
@@ -1431,6 +1547,18 @@ Set on the make command line instead, like any variable there, either cap marks
 that `make coverage` run as overridden, so the run is not stamped, and
 `make gate-tip` refuses it outright. The caps are separate from pytest-timeout's
 per-test limit (`timeout` in `pyproject.toml`).
+
+A run that loses a worker process ends there, and it is red. When a worker
+dies (a segmentation fault, a kill from outside, an `os._exit` in a test),
+pytest fails the test that worker was in, with `worker 'gw3' crashed while
+running '<test>'`, runs nothing more, and exits non-zero. `addopts` carries
+`--max-worker-restart=0` for this. Without it pytest starts a replacement
+worker, and under `--dist loadgroup` the run then stops making progress at
+99 % until a lane cap or a person ends it
+(`tests/unit/test_lost_worker_ends_the_run.py`). A dead worker is never a
+reason to run the lane again: the named test is where to start looking, and
+`PYTHONFAULTHANDLER=1` with `ulimit -c unlimited` in the shell that runs the
+lane keeps the worker's last Python frames and its core file.
 
 (slower-machines)=
 
@@ -3093,6 +3221,36 @@ make import-snapshot ONLY=help_project_warm   # rewrite only these surfaces' ent
 
 ### Where the test suite's time goes
 
+The shim differential and validator fixtures bootstrap their own projects.
+Within one completion-cache write, `stable_verb_menu`
+reuses each class's exposed methods, which the host verb menu is built from. The comparison of
+the shim with Typer never runs inside it: a memo there freezes Typer's side at
+its first answer and hides a discovery that depends on the completion line. On exit it
+checks the ordered entries against live discovery and discards both. It is
+the suite's `verb-menu` cache (`OTTO_TEST_CACHE_OFF=verb-menu` runs without
+it).
+Keep class and registry edits outside that block. A temporary edit undone
+inside it could escape the closing check.
+
+Coverage runs measure branches throughout. The dashboard and intermediate
+Python legs keep their data and leave reporting to the final append leg.
+In CI the three primary sessions upload their data and `coverage-hostless`
+reports the combined result. Passing `--cov-report=` alongside the default
+`term-missing` still generates that report, so `scripts/coverage_data_only.py`
+derives a pytest `-o` override from the suite defaults for these legs.
+The nightly Python canary collects tests with `--no-cov` because that
+step only checks collection.
+
+CI restores the import budget's base records from one key computed before
+measurement. It covers the release tag, its measured tree (including
+`uv.lock`), the interpreter's build (`src/otto/interpreter_identity.py`, as a
+digest), the tip's committed instrument, and the runner OS, architecture and
+image version. Both restore and save use that
+key so bytecode written under `tests/_fixtures/` cannot change it mid-job.
+The delta still validates the records before reuse. To force a cold CI run,
+delete the corresponding `budget-base-` entry from the Actions caches.
+The budget and host-record jobs omit the kernel coverage reader compilers.
+
 Every `make` test target writes JUnit XML under `reports/junit/<target>/`, so
 after a gate run the timings are already on disk. `scripts/junit_durations.py`
 reads them:
@@ -3104,6 +3262,22 @@ make unit-outliers UNIT_OUTLIERS_XML="reports/junit/coverage-unit/coverage-unit.
 uv run python scripts/junit_durations.py --by-file reports/junit/coverage-python/*.xml  # per module
 uv run python scripts/junit_durations.py --top 40 reports/junit/coverage-python/*.xml   # slowest cases
 ```
+
+Each xdist worker collects the whole selection. To time collection alone,
+run `uv run pytest -n0 --no-cov --collect-only -q tests/unit`. Build parameter
+lists together when they share an input. For example, the lazy package
+checks scan for facades once during collection, and the host record resolves
+user roles once per batch of recipes. Each new batch reads its own scenario.
+Keep `--dist loadgroup` so tests sharing an `xdist_group` stay on one worker.
+
+For a local debugging loop, `uv run pytest -n0 --no-cov --lf tests/unit`
+selects the last failures (all selected tests if there are no recorded
+failures). Use `--ff` to run those failures first and then the rest, or
+`--nf` to put new tests first and order by file modification time. For
+`--sw`, use `-n0` and a fixed `--randomly-seed` across runs to stop at a
+failure and resume from it. These options rely on `.pytest_cache`. Lanes
+that pass `-p no:cacheprovider`, including stability runs, leave that
+history alone. Keep selection and resume options out of verification runs.
 
 The suite's time splits by venue, and the split is what [the landing's
 tip](#gating-a-branch-before-it-lands) is built on: the pull request's CI runs
@@ -3160,6 +3334,39 @@ the wall and in no test's time: the serial `-n0` leg of `make coverage`
 reads well below 1 for that reason (about 0.3x on the 4-vCPU dev VM, where
 the 2026-10-31 run spent 127 s of wall on 40 s of tests). The wall is the
 number to put against a stamp's `elapsed_s` below.
+
+Three costs are fixed per test and easy to add without seeing them, because
+no single test shows them (#1988 found each of these in the unit tree):
+
+- **An autouse fixture never requests `tmp_path`.** It would make a directory
+  for every test in its tree, and pytest numbers each new one by listing every
+  directory the worker already made, so a test costs more the more tests ran
+  before it on its worker. The unit tree's neutralizer of built web assets did this: 2.1
+  ms of a no-op test's 4.7 ms at 3,000 tests on a worker. A guard that needs
+  a path takes one per worker from a session-scoped fixture over
+  `tmp_path_factory`, as `_absent_webassets_dir` and
+  `_hermetic_otto_home_dir` in `tests/conftest.py` do.
+- **A stub server's thread comes from
+  `tests._fixtures._static_server.serving_thread`.** `socketserver`'s
+  `shutdown()` returns when `serve_forever` next looks, half a second apart by
+  default, so a test that stops its own server waits out the rest of that half
+  second. The helper passes the documented `poll_interval` and is the one
+  place the thread is built.
+- **A wait the test is not about is not sat out, and is not shortened.** A
+  product wait that the test's stand-in can never end (the five-second watch
+  for a password prompt, after a stand-in `su` that asks nothing) is avoided
+  the way a user avoids it: the test declares what makes the product skip the
+  wait. `unprompted_switch` in `tests/unit/host/test_local_host.py` hands its
+  hosts a cred with `expect_prompt: False`, so the switch takes the shipped
+  path of a hop nobody is asked a password for, with that path's own settle.
+  Patching the wait's constant instead leaves the test on a timing no shipped
+  run has. A wait that is the test's subject keeps its shipped value.
+
+To find the first kind, time a file of no-op tests under the tree's conftests
+with `-n0 --no-cov` and profile it (`python -m cProfile -m pytest ...`): the
+fixed cost is the whole of what such a run measures. The other two show as
+many tests of one file sharing one round duration (0.5 s, 5 s) in
+`scripts/junit_durations.py --by-file`.
 
 ### What a gate costs
 
