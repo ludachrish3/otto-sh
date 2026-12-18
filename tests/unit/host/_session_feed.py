@@ -107,6 +107,9 @@ def handshake_reply(frame: "CommandFrame", ready: str) -> str:
     """What a shell of *frame*'s dialect answers its handshake with (bash: on a pipe)."""
     if frame.measures_terminal_mapping:
         return identity_handshake_reply(ready)
+    if frame.type_name == "zephyr-inline":
+        # The 2.7 firmware reports the rejection's code on a line of its own.
+        return zephyr_handshake_reply(ready) + "\x1b[mretCode = -8\r\n"
     return zephyr_handshake_reply(ready)
 
 
@@ -182,8 +185,9 @@ def _completion(
     framed = parse_bash_frame(data) if frame.measures_terminal_mapping else None
     if framed is not None:
         return f"{value}{end_record_for(framed, code)}\n"
-    # The Zephyr shell prints its prompt after the output and after retval's line.
-    return f"{value}\r\nuart:~$ \r\n{code}\r\nuart:~$ \r\n{m.end_prefix}"
+    # The Zephyr shell prints its prompt after the output and after retval's
+    # line, then rejects END as it rejects every marker.
+    return f"{value}\r\nuart:~$ \r\n{code}\r\nuart:~$ \r\n{m.end_prefix}: command not found\r\n"
 
 
 def _probe_answer(frame: "CommandFrame", m: "SessionMarkers") -> str:

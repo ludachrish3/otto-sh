@@ -40,7 +40,7 @@ async def test_enter_frame_delegates_to_the_target_frame(landed):
         # Ordered on the target handshake WRITE, so the marker read here is
         # the one enter_frame just minted (feed_after_write calls `then`
         # after it) — see test_session_enter_frame.py for the pattern.
-        landed.feed(f"{landed.markers.ready}: command not found\n")
+        landed.feed(f"{landed.markers.ready}: command not found\r\n")
 
     feeder = asyncio.create_task(landed.feed_after_write(then=answer_target_handshake))
     await h.enter_frame()

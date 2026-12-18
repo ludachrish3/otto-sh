@@ -49,7 +49,7 @@ async def test_enter_frame_never_reopens_the_transport():
     def answer_target_handshake() -> None:
         # Ordered on the Zephyr handshake WRITE, so the marker read here is the
         # one enter_frame just minted (feed_after_write calls `then` after it).
-        s.feed(f"{s.markers.ready}: command not found\n")
+        s.feed(f"{s.markers.ready}: command not found\r\n")
 
     feeder = asyncio.create_task(s.feed_after_write(then=answer_target_handshake))
     await s.enter_frame(frame=ZephyrFrame())
@@ -67,7 +67,7 @@ async def test_enter_frame_mints_fresh_markers_and_ignores_a_stale_landing_ready
     landed.feed(old.ready + "\n")
 
     def answer_with_new_marker() -> None:
-        landed.feed(f"{landed.markers.ready}: command not found\n")
+        landed.feed(f"{landed.markers.ready}: command not found\r\n")
 
     feeder = asyncio.create_task(landed.feed_after_write(then=answer_with_new_marker))
     await landed.enter_frame(frame=ZephyrFrame())
@@ -82,7 +82,7 @@ async def test_enter_frame_twice_sends_two_handshakes(landed):
 
     def answer_one() -> None:
         seen.append(landed.written[-1])
-        landed.feed(f"{landed.markers.ready}: command not found\n")
+        landed.feed(f"{landed.markers.ready}: command not found\r\n")
 
     first = asyncio.create_task(landed.feed_after_write(then=answer_one))
     await landed.enter_frame(frame=ZephyrFrame())

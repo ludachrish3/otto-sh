@@ -52,8 +52,15 @@ class TestFraming:
         # turn echo off so the echoed END marker can't desync the read loop.
         assert FRAME.handshake(M) == f"shell echo off\r{M.ready}\n"
 
-    def test_inherits_zephyr_end_pattern(self):
-        assert FRAME.end_pattern(M).pattern == re.escape(M.end_prefix)
+    def test_end_pattern_is_the_end_line_and_the_retcode_line_follows(self):
+        # END is found on the line the shell rejects it on; the retCode line
+        # after it is the rest of the answer, read after END (#1987).
+        assert FRAME.end_pattern(M).pattern == re.escape(M.end_prefix) + r": command not found\r\n"
+        rest = re.compile("".join(FRAME.marker_answer_lines[1:]))
+        assert rest.fullmatch("\x1b[mretCode = -8\r\n")
+        assert re.compile(re.escape(M.ready) + FRAME.marker_answer_tail).fullmatch(
+            f"{M.ready}: command not found\r\n\x1b[mretCode = -8\r\n"
+        )
 
 
 class TestRetcode:

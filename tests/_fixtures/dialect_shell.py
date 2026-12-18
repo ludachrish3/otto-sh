@@ -349,9 +349,9 @@ class DialectShell:
                 f"{red}{m.group(3)}: command not found\r\n{reset}{prompt}\r\n"
             )
         if (m := _ZEPHYR_RECOVER_RE.search(text)) is not None:
-            return f"{m.group(1)}: command not found\n"
+            return f"{m.group(1)}: command not found\r\n"
         if (m := _ZEPHYR_READY_RE.search(text)) is not None:
-            return f"{m.group(1)}: command not found\n"
+            return f"{m.group(1)}: command not found\r\n"
         return None
 
 

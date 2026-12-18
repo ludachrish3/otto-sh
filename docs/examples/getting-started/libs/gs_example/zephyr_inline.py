@@ -28,6 +28,12 @@ class ZephyrInlineRetcodeFrame(ZephyrFrame):
     type_name = "zephyr-inline"
     shell_lines_after_begin = 3  # the BEGIN rejection, its retCode line, the prompt
     live_hold_lines = 2  # the command's retCode line and the prompt after it
+    # The shell's answer to a marker runs on through its own retCode line, so
+    # the session reads that line with the marker instead of leaving it behind.
+    marker_answer_lines = (
+        r": command not found\r\n",
+        r"(?:\x1b\[[0-9;]{0,16}m){0,4}retCode\s{0,4}=\s{0,4}-?\d{1,10}\r\n",
+    )
 
     def handshake(self, m: SessionMarkers, *, prefix: str = "") -> str:
         """Disable shell echo, then emit the readiness probe.

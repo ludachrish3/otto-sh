@@ -2,7 +2,8 @@
 
 What each bed shell sent back for a framed command, recorded on 2026-11-14 by
 `make shell-transcripts` (`scripts/capture_shell_transcripts.py`, under the bed
-lease). One file per `(element, term)`; `test1-ssh-pooled.json` is `test1` over
+lease); the Zephyr files again on 2026-12-12, once the read went on to the end
+of the shell's answer to each marker (#1987). One file per `(element, term)`; `test1-ssh-pooled.json` is `test1` over
 ssh through the hook-built pooled shell (`host.exec`), every other file is
 `host.run` on the cell's default shell session.
 
@@ -35,17 +36,18 @@ Cells: `zephyr37_fat`, `zephyr37_lfs`, `zephyr44_lfs` (telnet, `zephyr`);
 `terminal_mapping` is `unmeasured` (the frame does not measure it): no fold.
 
 The frame types `B\r<cmd>\rretval\rE\r`. The shell does not echo input. The
-read stops at `E`, so the tail of the previous command's END line is the head
-of the next buffer.
+read stops at the end of the shell's rejection of `E` (the frame's
+`marker_answer_lines`, #1987), so the head of the next buffer is the prompt
+that rejection left.
 
 ```
-buffer = ": command not found\r\n" RST P "\r\n"        # tail of the previous E line, its prompt, the CR that runs B
+buffer = RST P "\r\n"                                  # the previous E line's prompt, the CR that runs B
        + RED B ": command not found\r\n" RST P "\r\n"  # B rejected, prompt, the CR that runs <cmd>
        + out                                           # the command
        + P "\r\n"                                      # prompt, the CR that runs retval
        + str(retcode) "\r\n"                           # retval
        + P "\r\n"                                      # prompt, the CR that runs E
-       + RED E                                         # read stops here
+       + RED E ": command not found\r\n"               # E rejected: the read stops here
 ```
 
 - **Prompt.** `P` is `\x1b[1;32m~$ \x1b[m` on telnet and `\x1b[1;32muart:~$ \x1b[m`
@@ -101,12 +103,15 @@ prints `retCode = <n>\r\n` after every executed line, before the prompt. The
 frame types `B\r<cmd>\rE\r` (no `retval`).
 
 ```
-buffer = ": command not found\r\n" RST "retCode = -8\r\n" P "\r\n"
+buffer = P "\r\n"
        + RED B ": command not found\r\n" RST "retCode = -8\r\n" P "\r\n"
        + out
        + "retCode = " str(retcode) "\r\n" P "\r\n"
-       + RED E
+       + RED E ": command not found\r\n"
 ```
+
+The read loop stops at END's rejection line; the session then reads the
+`RST "retCode = -8\r\n"` that completes the answer, outside the buffer.
 
 `P` is `\x1b[1;32m~$ \x1b[m`. Line endings, the message-level colouring
 (`"\x1b[1;31motto_not_a_command: command not found\r\n\x1b[mretCode = -8\r\n"`)

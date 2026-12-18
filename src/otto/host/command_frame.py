@@ -549,6 +549,31 @@ class CommandFrame(ABC):
     ``unmeasured`` and the output as it arrived, so a dialect whose READY is
     not a line of its own (Zephyr's is an error message) is unaffected."""
 
+    marker_answer_lines: ClassVar[tuple[str, ...]] = ()
+    r"""What the shell prints after a marker it answers, up to the answer's end, one regex per line.
+
+    One answer boundary per dialect, for READY, RECOVER and END alike: the
+    session reads each of them to the end of the shell's answer, so nothing
+    of that answer is left for the next reader (a first ``expect``, the
+    ``login`` bridge) to show (#1987). Empty (the default) where the marker
+    itself ends the answer, as an ``echo`` of it does. :class:`ZephyrFrame`
+    types its markers as commands the shell rejects, so its answer runs on
+    through the rejection's ``: command not found`` and its line ending; a
+    dialect that reports every command's code on a line of its own (the
+    getting-started 2.7 frame) adds that line.
+
+    Each entry is one line, its line ending included: a command's read finds
+    END within one line (the first entry joins END's pattern) and then reads
+    the later lines (``ShellSession._read_reply``). Every entry keeps its
+    match at most :data:`~otto.host.output_codec.MAX_SEPARATOR_LEN`
+    characters long (END's pattern is searched as a bounded one), so a
+    repetition in it is bounded (``{0,4}``, not ``*``)."""
+
+    @property
+    def marker_answer_tail(self) -> str:
+        """All of :attr:`marker_answer_lines` as one regex source: what a single read waits for."""
+        return "".join(self.marker_answer_lines)
+
     streams_output_live: ClassVar[bool] = False
     """Whether the session logs this dialect's output line by line as it arrives.
 
@@ -1037,13 +1062,15 @@ class CommandFrame(ABC):
     def recover_pattern(self, m: SessionMarkers) -> re.Pattern[str]:
         r"""Pattern that PROVES the shell executed the recover probe.
 
-        Default: the bare ``RECOVER`` token, matching the convention where
-        ``recover`` echoes it back (Zephyr rejects it as an unknown command and
-        its error handler prints it; a third-party frame inherits this). Bash
+        Default: the ``RECOVER`` token and the rest of the shell's answer to
+        it (:attr:`~otto.host.command_frame.CommandFrame.marker_answer_tail`),
+        matching the convention where ``recover`` echoes it back (Zephyr
+        rejects it as an unknown command and its error handler prints it; a
+        third-party frame inherits this). Bash
         strengthens it to the exit-code form an echo/REPL cannot fake — see
         :meth:`BashFrame.recover_pattern`.
         """
-        return re.compile(re.escape(m.recover))
+        return re.compile(re.escape(m.recover) + self.marker_answer_tail)
 
 
 _PROBE_VAR = "__otto_probe"
@@ -1909,6 +1936,13 @@ class ZephyrFrame(CommandFrame):
                 f"streams_output_live = False to log the output once, at END"
             )
 
+    marker_answer_lines = (r": command not found\r\n",)
+    """The shell's rejection of a marker typed as a command, after the marker it quotes.
+
+    ``<marker>: command not found`` and its line ending, on 2.7 through 4.4
+    (``tests/measurements/zephyr_live_log/``); the prompt that follows is the
+    shell's, not part of the answer."""
+
     single_client_console = True
     """Zephyr's ``shell_telnet`` backend accepts exactly one client per device
     and the console has no login at all — see ``tests/conformance/
@@ -1952,9 +1986,11 @@ class ZephyrFrame(CommandFrame):
     @override
     def end_pattern(self, m: SessionMarkers) -> re.Pattern[str]:
         # The Zephyr END marker carries no exit code — `retval` reports it on
-        # its own line — so the end pattern is the bare token, not the bash
-        # form's `..._END__(\d+)__`.
-        return re.compile(re.escape(m.end_prefix))
+        # its own line — so the end pattern is the token and the rest of the
+        # line the shell rejects it on (marker_answer_lines' first; the read
+        # takes any later line after it), not the bash form's
+        # `..._END__(\d+)__`.
+        return re.compile(re.escape(m.end_prefix) + "".join(self.marker_answer_lines[:1]))
 
     @override
     def marks_begin(self, data: str, *, m: SessionMarkers) -> bool:

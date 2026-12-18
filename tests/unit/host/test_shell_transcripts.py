@@ -98,7 +98,9 @@ def test_each_model_reproduces_its_recorded_transcript(stem):
             frame = _ZEPHYR_FRAMES[data["frame"]]()
             assert frame.parse_output(buffer, cmd=entry["cmd"], m=m) == command_value(text)
         assert frame.extract_retcode(buffer, m=m) == rc
-        assert buffer == entry["raw"] or data["terminal_mapping"] == "onlcr"
+        # Every read for the command: the buffer, then (2.7) the rest of END's answer.
+        rest = "" if data["frame"] == "bash" else ZEPHYR_MODELS[data["frame"]].rest
+        assert buffer + rest == entry["raw"] or data["terminal_mapping"] == "onlcr"
 
 
 def test_the_zephyr_frame_passes_the_kit():

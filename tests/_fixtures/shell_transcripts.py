@@ -121,15 +121,16 @@ def zephyr_output(text: str, *, error: bool) -> str:
 def zephyr_buffer(out: str, *, retcode: int, m: SessionMarkers, prompt: str) -> str:
     r"""The ``zephyr`` / ``zephyr-serial`` buffer around *out*, as the shell sent it.
 
-    The head is the tail of the previous command's END rejection; the read
-    stops at END, which arrives in the error colour.
+    The head is the prompt the previous command's END rejection left (the
+    read before this one ended with that rejection, #1987); the read stops at
+    the end of END's own rejection, which arrives in the error colour.
     """
     return (
-        f"{NOT_FOUND}{ERROR_OFF}{prompt}\r\n"
+        f"{ERROR_OFF}{prompt}\r\n"
         f"{ERROR_ON}{m.begin}{NOT_FOUND}{ERROR_OFF}{prompt}\r\n"
         f"{out}"
         f"{prompt}\r\n{retcode}\r\n{prompt}\r\n"
-        f"{ERROR_ON}{m.end_prefix}"
+        f"{ERROR_ON}{m.end_prefix}{NOT_FOUND}"
     )
 
 
@@ -140,12 +141,16 @@ def zephyr_inline_buffer(out: str, *, retcode: int, m: SessionMarkers, prompt: s
     ``retCode = <n>`` form (only those two were recorded).
     """
     return (
-        f"{NOT_FOUND}{ERROR_OFF}retCode = -8\r\n{prompt}\r\n"
+        f"{prompt}\r\n"
         f"{ERROR_ON}{m.begin}{NOT_FOUND}{ERROR_OFF}retCode = -8\r\n{prompt}\r\n"
         f"{out}"
         f"retCode = {retcode}\r\n{prompt}\r\n"
-        f"{ERROR_ON}{m.end_prefix}"
+        f"{ERROR_ON}{m.end_prefix}{NOT_FOUND}"
     )
+
+
+ZEPHYR_INLINE_END_REST = f"{ERROR_OFF}retCode = -8\r\n"
+"""What the 2.7 shell sends after END's rejection line: the session reads it after the buffer."""
 
 
 def _errs(case: OutputCase) -> bool:
@@ -165,9 +170,10 @@ def zephyr_serial_transcript(case: OutputCase, m: SessionMarkers) -> str:
 
 
 def zephyr_inline_transcript(case: OutputCase, m: SessionMarkers) -> str:
-    """The ``zephyr-inline`` frame's buffer for *case*."""
+    """What the ``zephyr-inline`` shell sends for *case*: its buffer, then END's retCode line."""
     out = zephyr_output(case.text, error=_errs(case))
-    return zephyr_inline_buffer(out, retcode=case.retcode, m=m, prompt=ZEPHYR_PROMPT)
+    buffer = zephyr_inline_buffer(out, retcode=case.retcode, m=m, prompt=ZEPHYR_PROMPT)
+    return buffer + ZEPHYR_INLINE_END_REST
 
 
 def recordings() -> "dict[str, dict[str, Any]]":
@@ -188,6 +194,8 @@ class _ZephyrModel:
     build: "Callable[..., str]"
     prompt: str
     lines_after_begin: int
+    rest: str = ""
+    """What the session reads after the buffer: the lines of END's answer after its first."""
 
 
 #: Each Zephyr frame's buffer model, its prompt, and how many ``\r\n``-ended
@@ -196,7 +204,7 @@ class _ZephyrModel:
 ZEPHYR_MODELS: "dict[str, _ZephyrModel]" = {
     "zephyr": _ZephyrModel(zephyr_buffer, ZEPHYR_PROMPT, 2),
     "zephyr-serial": _ZephyrModel(zephyr_buffer, ZEPHYR_SERIAL_PROMPT, 2),
-    "zephyr-inline": _ZephyrModel(zephyr_inline_buffer, ZEPHYR_PROMPT, 3),
+    "zephyr-inline": _ZephyrModel(zephyr_inline_buffer, ZEPHYR_PROMPT, 3, ZEPHYR_INLINE_END_REST),
 }
 
 
@@ -227,6 +235,9 @@ def zephyr_recorded_output(recording: "dict[str, Any]", entry: "dict[str, Any]")
     model = ZEPHYR_MODELS[recording["frame"]]
     m = recording_markers(recording)
     raw, rc = entry["raw"], entry["retcode"]
+    if not raw.endswith(model.rest):
+        raise ValueError(f"the recorded read does not end with END's answer: {raw[-120:]!r}")
+    raw = raw.removesuffix(model.rest)
     tail = model.build("", retcode=rc, m=m, prompt=model.prompt)
     tail = tail[tail.index(m.begin) :].split("\r\n", model.lines_after_begin)[-1]
     start = raw.rindex(m.begin)
