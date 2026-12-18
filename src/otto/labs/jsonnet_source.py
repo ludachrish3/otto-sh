@@ -50,7 +50,7 @@ from .sources import JSONNET_FILE_RULE, LabSourceEnv, LabSourceFacts
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
 
-    from ..host.os_profile import ProfileContext
+    from ..host.os_profile import OsProfile, ProfileContext
     from ..inventory.view import InventoryView
     from ..models.lab import ElementSpec
     from ..registry import Configured, Prepared
@@ -311,12 +311,16 @@ class JsonnetSourceInputs:
 class _SourceReadKey:
     """Everything one ``jsonnet`` source's validated read depends on, within one operation."""
 
+    recorded: bool
+    """Whether the inventory join must preserve credential origins."""
     label: str
     """The source's label."""
     config: str
     """The source's configuration, as JSON: its inventories, scope and the rest."""
     profiles: "ProfileContext"
     """The data profiles its host ids are composed under."""
+    code_profiles: "tuple[tuple[str, OsProfile], ...]"
+    """Code registrations can change while the data profiles stay fixed."""
     project_root: "Path | None"
     """The project the view resolves references as."""
     renders: "tuple[RenderKey, ...]"
@@ -361,10 +365,15 @@ def validated_source_read(*, inputs: JsonnetSourceInputs, view: "InventoryView")
         renders = tuple(render_key(e, render, protected=protected) for e in render.entries)
     except TemplatingError:  # no packaged library: each entry's render reports it, unkept
         return _validated_read(inputs=inputs, view=view, render=render)
+    from ..host.inventory_ref import recording_fields
+    from ..host.os_profile import OS_PROFILES
+
     key = _SourceReadKey(
+        recorded=recording_fields(),
         label=inputs.env.label,
         config=inputs.config.model_dump_json(),
         profiles=inputs.env.profiles,
+        code_profiles=tuple(OS_PROFILES.items()),
         project_root=view.project_root,
         renders=renders,
     )
@@ -390,10 +399,26 @@ def _validated_read(
             referenced.append(doc)
         else:
             problems.append(problem)
-    duplicated = _duplicate_ids(referenced, view=view, inputs=inputs)
+    from types import MappingProxyType
+
+    from .json_repository import EntryIdentities
+
+    identities: dict[tuple[str, int], IdentifiedEntry | str] = {}
+    from .drops import collecting_drops
+
+    # Validation populates identities on a cache miss. The summary walk
+    # reports their failures on every read, including cache hits.
+    with collecting_drops():
+        duplicated = _duplicate_ids(referenced, view=view, inputs=inputs, identities=identities)
     problems.extend(duplicated.values())
     documents = [doc for doc in referenced if doc.path not in duplicated]
-    return SourceRead(documents=documents, problems=problems)
+    return SourceRead(
+        documents=documents,
+        problems=problems,
+        identities=EntryIdentities(
+            view, inputs.env.profiles, MappingProxyType(identities), tuple(referenced)
+        ),
+    )
 
 
 def _reference_problem(doc: LabDocument, *, declared: tuple[str, ...]) -> "Diagnostic | None":
@@ -481,7 +506,11 @@ def _entry_named(element: "ElementSpec", index: int) -> str:
 
 
 def _duplicate_ids(
-    docs: "list[LabDocument]", *, view: "InventoryView", inputs: JsonnetSourceInputs
+    docs: "list[LabDocument]",
+    *,
+    view: "InventoryView",
+    inputs: JsonnetSourceInputs,
+    identities: "dict[tuple[str,int], IdentifiedEntry | str]",
 ) -> "dict[Path, Diagnostic]":
     """Return, by document, the first host entry that repeats a canonical id the source holds.
 
@@ -493,7 +522,9 @@ def _duplicate_ids(
 
     first: dict[str, IdentifiedEntry] = {}
     refused: dict[Path, Diagnostic] = {}
-    for found in _identified_entries(docs, view=view, profiles=inputs.env.profiles):
+    for found in _identified_entries(
+        docs, view=view, profiles=inputs.env.profiles, capture=identities
+    ):
         if found.origin in refused:
             continue
         host_id = found.identity.id

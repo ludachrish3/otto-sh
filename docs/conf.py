@@ -325,6 +325,9 @@ _INTERNAL_ALIASES = {
     # otto.host.construction: HostContext.preferences names the alias in a
     # string annotation, which autodoc renders bare.
     "FlatPreferences": "otto.host.construction.FlatPreferences",
+    # otto.labs.json_repository: SourceRead.identities names the snapshot in a
+    # string annotation (imported for annotations only), which autodoc renders bare.
+    "EntryIdentities": "otto.labs.json_repository.EntryIdentities",
     # otto.host.transfer.base (requires transfer_base.rst to be documented)
     "NcPortStrategy": "otto.host.transfer.base.NcPortStrategy",
     "NcListenerCheck": "otto.host.transfer.base.NcListenerCheck",
