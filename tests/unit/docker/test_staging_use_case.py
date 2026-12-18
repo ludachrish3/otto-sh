@@ -474,6 +474,22 @@ async def test_a_timed_out_prepare_is_an_unreachable_host(tmp_path):
         await stage_use_case(parent, "p", [], "")
 
 
+_SESSION_DIED = CommandResult(
+    status=Status.Error, output="Session died unexpectedly (EOF)", command="", retcode=-1
+)
+"""A pooled parent session whose transport dropped: otto's own text, retcode -1 (#1893)."""
+
+
+@pytest.mark.asyncio
+async def test_a_prepare_on_a_session_that_died_is_an_unreachable_host(tmp_path):
+    from otto.host.errors import HostUnreachableError
+
+    parent = _parent(tmp_path)
+    parent.exec = AsyncMock(return_value=_SESSION_DIED)
+    with pytest.raises(HostUnreachableError, match="failed to prepare the compose staging dir"):
+        await stage_use_case(parent, "p", [], "")
+
+
 @pytest.mark.asyncio
 async def test_a_refused_mkdir_for_a_compose_subdir_is_a_command_failure(tmp_path):
     from otto.host.errors import HostCommandError
@@ -679,6 +695,21 @@ async def test_an_empty_launcher_is_refused_not_run_as_a_successful_no_op(tmp_pa
     parent.exec = AsyncMock(return_value=_fail(""))
 
     with pytest.raises(HostCommandError, match=r"otto-env\.sh is empty"):
+        await staged_use_case(parent, "p")
+
+
+@pytest.mark.asyncio
+async def test_a_launcher_check_on_a_session_that_died_is_unreachable_not_an_empty_launcher(
+    tmp_path,
+):
+    """A dead session's EOF says nothing about the launcher: never "it is empty" (#1893)."""
+    from otto.host.errors import HostUnreachableError
+
+    parent = _parent(tmp_path)
+    parent._walk_remote = AsyncMock(return_value=_a_staging(compose_dir(ROOT, "p")))
+    parent.exec = AsyncMock(return_value=_SESSION_DIED)
+
+    with pytest.raises(HostUnreachableError, match=r"otto-env\.sh is empty never completed"):
         await staged_use_case(parent, "p")
 
 

@@ -494,6 +494,16 @@ When a loop's hosts close is decided by **cleanup boundaries**
   count, and the loop refuses new boundaries. So under `otto test` an
   `open_context` inside a test leaves its hosts open until its runner's loop
   shuts down ({doc}`../setup/host-scopes`).
+- **An interrupted test unwinds first.** The first interrupt stops the loop
+  under the test and leaves the test's task pending; pytest then finalizes
+  its fixtures, this shutdown among them, and only the runner's close would
+  cancel that task. So `OttoPlugin` cancels every task the test's call
+  started on its loop, and runs them to their end under the teardown
+  deadline, before the interrupt goes on
+  ({func}`~otto.suite.loops.unwound_on_interrupt`). A `deployed()` or
+  `composed()` the test holds tears its stack down in that unwind, on hosts
+  still open; were the hosts closed first, its teardown would read their
+  dead sessions as answers.
 
 A script that drives a loop itself, with none of these around it, holds no
 boundary; it closes its hosts with {meth}`~otto.context.OttoContext.sweep_loop`

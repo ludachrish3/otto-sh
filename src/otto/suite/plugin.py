@@ -96,7 +96,13 @@ from _pytest.runner import call_and_report, show_test_item
 from typing_extensions import override
 
 from otto.suite._retry import report_retries, retry_hookwrapper
-from otto.suite.loops import RUNNER_FIXTURE, runner_for, runner_label, sweep_runner_loop
+from otto.suite.loops import (
+    RUNNER_FIXTURE,
+    runner_for,
+    runner_label,
+    sweep_runner_loop,
+    unwound_on_interrupt,
+)
 from otto.suite.pytest_plugin import (
     iteration_dir,
     otto_iteration_key,
@@ -1216,6 +1222,15 @@ class OttoPlugin:
             item_any.funcargs = None
 
         return True
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_pyfunc_call(self, pyfuncitem: pytest.Function) -> Generator[None, Any, Any]:
+        """Unwind an async test an interrupt stopped, before its fixtures and hosts close.
+
+        See :func:`~otto.suite.loops.unwound_on_interrupt` (#1893).
+        """
+        with unwound_on_interrupt(pyfuncitem, pyfuncitem._request):  # noqa: SLF001 — pytest.Function's own request; the public one is a fixture's
+            return (yield)
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_call(self, item: pytest.Item) -> Generator[None, Any, None]:
