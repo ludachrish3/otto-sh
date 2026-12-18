@@ -130,13 +130,17 @@ export function AppBar() {
                 <>
                   <Dropdown.Separator />
                   <Dropdown.Section>
+                    {/* Named for what it opens (#884): the palette, which
+                        lists every command with its keycap. "Keyboard
+                        shortcuts…" is the coverage report's real sheet
+                        (covapp/chrome/ShortcutsDialog.tsx). */}
                     <Dropdown.Item
-                      id="shortcuts"
-                      label="Keyboard shortcuts…"
+                      id="palette"
+                      label="Command palette…"
                       icon={Command}
                       addon={formatBinding(PALETTE_BINDING)}
                       onAction={openPalette}
-                      data-testid="menu-shortcuts"
+                      data-testid="menu-palette"
                     />
                   </Dropdown.Section>
                 </>
