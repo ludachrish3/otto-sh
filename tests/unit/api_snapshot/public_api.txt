@@ -5079,6 +5079,7 @@ member	otto.link:RepairAllReport.out_of_scope	field
 member	otto.link:RepairAllReport.planned	field
 member	otto.link:RepairAllReport.repaired	field
 member	otto.link:RepairAllReport.skipped	field
+member	otto.link:RepairAllReport.unresolved_hosts	field
 abstract	otto.link:RepairAllReport	@final @manifest:subclass=false
 name	otto.link:RepairReport	class
 mro	otto.link:RepairReport	-
@@ -5092,6 +5093,7 @@ member	otto.link:RepairReport.plan	field
 member	otto.link:RepairReport.timers_cancelled	field
 member	otto.link:RepairReport.unreachable	field
 member	otto.link:RepairReport.unresolved	field
+member	otto.link:RepairReport.unresolved_hosts	field
 abstract	otto.link:RepairReport	@final @manifest:subclass=false
 name	otto.link:ScopedState	class
 mro	otto.link:ScopedState	-

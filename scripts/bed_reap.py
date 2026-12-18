@@ -24,6 +24,9 @@ there was nothing:
    netem root without the handle only on a netdev a declared link places
    on), nc listeners and ``/tmp/otto*``
    staging entries are removed through otto's own removers.
+   An unresolved end prints ``unresolved, left to the qdisc sweep`` when
+   every affected host was swept. Otherwise ``unresolved, on a host this
+   reap does not sweep`` names the gap and the failure stands.
 2. Docker, on the cell's container parents, under each host's own pool lease:
    orphan stacks, e2e-labelled images and expired otto scan snapshots.
 3. The embedded coverage product, local to this machine: a declared build
@@ -64,6 +67,7 @@ import asyncio
 import contextlib
 import shutil
 import sys
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -172,12 +176,32 @@ async def cancel_timers(host: Any) -> int:
     return await cancel_all_timers(host)
 
 
-async def repair_links(lab: Any) -> list[str]:
-    """Repair every declared link; the failures, if any (a skipped link is no failure)."""
+async def repair_links(lab: Any, swept: Collection[str]) -> list[str]:
+    """Repair every declared link; the failures, if any (a skipped link is no failure).
+
+    A link whose only miss is an end otto cannot place
+    (``RepairAllReport.unresolved_hosts``, #1771) is no reap failure either, but only
+    when every such end's host is in *swept*: a host this reap snapshotted,
+    cleared on every netdev and judges again in its after-snapshot. Examples
+    are a link derived from ``hop`` on a hub that declares several interfaces,
+    or a guest whose route is ``lo``. The discounted entry is printed, never
+    dropped. An unresolved end on any other host keeps its failure: nothing
+    else would look at that host, so dropping it could report clean over a
+    leftover impairment.
+    """
     from otto.link import repair_all
 
     report = await repair_all(lab=lab)
-    return list(report.failures)
+    covered = frozenset(swept)
+    discounted: set[str] = set()
+    for failure, hosts in report.unresolved_hosts.items():
+        if hosts and hosts <= covered:
+            _say(f"unresolved, left to the qdisc sweep: {failure}")
+            discounted.add(failure)
+        else:
+            unswept = ", ".join(sorted(hosts - covered)) or "unknown"
+            _say(f"unresolved, on a host this reap does not sweep ({unswept}): {failure}")
+    return [failure for failure in report.failures if failure not in discounted]
 
 
 def link_netdevs(lab: Any, host_id: str) -> frozenset[str]:
@@ -483,11 +507,16 @@ async def _snapshot_residual(lab: Any, host: Any, out: Outcome) -> None:
 async def _reap_unix(lab: Any, hosts: list[Any], out: Outcome) -> dict[str, Any]:
     """Snapshot and reap every host; the snapshots of the hosts that answered."""
     snapshots: dict[str, Any] = {}
+    swept: set[str] = set()
     for host in hosts:
         if await _guarded(host, out.unreachable, _snapshot(host, snapshots)):
-            await _guarded(host, out.failures, _reap_host_state(lab, host, snapshots[host.id], out))
+            cleared = await _guarded(
+                host, out.failures, _reap_host_state(lab, host, snapshots[host.id], out)
+            )
+            if cleared and _link_state(host):
+                swept.add(host.id)
     if out.links_touched:
-        out.failures.extend(await repair_links(lab))
+        out.failures.extend(await repair_links(lab, swept=swept))
     return snapshots
 
 

@@ -202,9 +202,17 @@ class RepairReport:
     """The placements on a host this lab scope does not load (#695)."""
 
     unresolved: list[str] = dc_field(default_factory=list)
-    """One sentence per end whose host declares no interface and whose route
-    named no netdev, so nothing was cleared there. Like :attr:`unreachable`,
-    these set the exit code, since otto did not look at that end."""
+    """One sentence per end otto could not place, so nothing was cleared
+    there. Either the end names no interface on a host that declares
+    several, or the host declares none and its route named no netdev. Like
+    :attr:`unreachable`, these set the exit code, since otto did not look at
+    that end."""
+
+    unresolved_hosts: frozenset[str] = frozenset()
+    """The host id of each end in :attr:`unresolved`: the host whose interface
+    otto could not pick. A caller that clears every netdev of some hosts itself
+    (the bed reap) discounts an unresolved end only when its host is one of
+    them."""
 
 
 @final
@@ -274,6 +282,16 @@ class RepairAllReport:
     (#695). Named, never silent, and not a failure: it does not set the exit
     code. Reading the link's state from the same scope already treats it as
     not impairable."""
+
+    unresolved_hosts: dict[str, frozenset[str]] = dc_field(default_factory=dict)
+    """Map each failure caused solely by unresolved ends to their host ids.
+
+    These entries remain in :attr:`failures` for link repair and cleanup.
+    No in-scope contact failure was recorded. The bed reap can disregard an
+    entry only if it sweeps and checks every host in the value. Keys are the
+    full failure messages because sibling links can share an id. Identical
+    messages combine the hosts from :attr:`RepairReport.unresolved_hosts`.
+    """
 
 
 @final
@@ -893,7 +911,7 @@ def unchecked_route(link: Link, direction: FlowDirection) -> str:
 
 
 def route_placeholders(link: Link, plan: EndpointPlan) -> list[Placement]:
-    """Return the plan's placements, each unnamed end on :data:`ROUTE_NETDEV`."""
+    """Return the plan's placements, each unnamed end on ``ROUTE_NETDEV``."""
     placements = [
         *plan.placements,
         *(
@@ -1256,7 +1274,11 @@ async def repair_link(
     names is not found here: ``otto link list`` reports it
     (:func:`unaccounted_sites`).
     """
-    link = find_link(lab=lab, ident=ident)
+    return await _repair_link(lab, find_link(lab=lab, ident=ident), selector=selector)
+
+
+async def _repair_link(lab: "LabView", link: Link, *, selector: Selector | None) -> RepairReport:
+    """Repair the selected edge without looking up a sibling with the same id."""
     directions = resolve_directions(link, None)
     if is_dry_run():
         return RepairReport(link.id, plan=_plan_repair(lab, link, selector=selector))
@@ -1295,6 +1317,7 @@ async def repair_link(
         unreachable=unreachable,
         outside=outside,
         unresolved=list(resolved.unresolved.values()),
+        unresolved_hosts=frozenset(origin_end(link, d).host for d in resolved.unresolved),
     )
 
 
@@ -1316,11 +1339,11 @@ def _first_failure(failed: list[Exception]) -> Exception:
     return combined
 
 
-def _not_repaired(report: RepairReport) -> list[str]:
-    """Return why *report* leaves an end unexamined, other than an end outside the lab scope."""
+def _not_repaired(report: RepairReport) -> tuple[list[str], frozenset[str]]:
+    """Return in-scope misses and the hosts a sweep can cover if all misses are unresolved."""
     outside = tuple(f"{p.host_id}/{p.netdev}: " for p in report.outside)
     missed = [u for u in report.unreachable if not (outside and u.startswith(outside))]
-    return [*report.unresolved, *missed]
+    return [*report.unresolved, *missed], frozenset() if missed else report.unresolved_hosts
 
 
 def describe_out_of_scope(report: RepairReport) -> str:
@@ -1349,9 +1372,10 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
     failed) is collected into :attr:`~RepairAllReport.failures` instead of
     aborting the rest. So is a link with an end otto could not look at: an
     end whose route named no netdev, or whose host did not answer the route
-    lookup. Its other end was cleared, but the link is not repaired. A link
-    with an end on a host this lab scope does not load has the ends it can
-    see cleared and lands in
+    lookup. Its other end was cleared, but the link is not repaired. When no
+    host failed to answer, its entry is also listed in
+    :attr:`~RepairAllReport.unresolved_hosts`. A link with an end on a host this lab
+    scope does not load has the ends it can see cleared and lands in
     :attr:`~RepairAllReport.out_of_scope`, named but not a failure.
 
     Under ``--dry-run`` each link's preview lands in
@@ -1372,18 +1396,23 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
             # contacted, and the link is not a decline (it is not impairable).
             continue
         try:
-            outcome = await repair_link(lab, ident=link.id)
+            outcome = await _repair_link(lab, link, selector=None)
         except ValueError as e:
             report.skipped.append(f"{link.id}: {e}")
         except RuntimeError as e:
             report.failures.append(f"{link.id}: {e}")
         else:
-            missed = _not_repaired(outcome)
+            missed, unresolved_hosts = _not_repaired(outcome)
             if missed:
                 # An end otto could not look at is not repaired, whatever the
                 # other end's outcome: a sweep that counted it would report
                 # a clean lab over an impairment it never saw.
-                report.failures.append(f"{link.id}: {'; '.join(missed)}")
+                failure = f"{link.id}: {'; '.join(missed)}"
+                report.failures.append(failure)
+                if unresolved_hosts:
+                    report.unresolved_hosts[failure] = (
+                        report.unresolved_hosts.get(failure, frozenset()) | unresolved_hosts
+                    )
                 continue
             if outcome.outside:
                 # Not `repaired` (an end is still unexamined) and not `skipped`
@@ -1677,7 +1706,7 @@ async def unaccounted_sites(lab: Any, states: list[LinkState]) -> list[Unaccount
     (``ip -o link show``), then each netdev no link of the lab places there.
     A lab whose ends all name their interfaces is sent nothing, and a dry
     run reads nothing. A read that fails does not hide the rest: the host
-    gets an item of kind :data:`UNREAD` saying what could not be read.
+    gets an item of kind ``UNREAD`` saying what could not be read.
     """
     hosts = _routed_hosts(states)
     if not hosts or is_dry_run():

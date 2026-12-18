@@ -29,6 +29,7 @@ from tests.unit.link.test_manage_impair import FILTER_SCOPED_ONE, QDISC_SCOPED_O
 
 pytestmark = pytest.mark.interpreter_agnostic
 
+_real_repair_links = bed_reap.repair_links
 LAB = lab_data_path("tech1")
 ME = os.getpid()
 CLEAN_ROOT = "qdisc noqueue 0: root refcnt 2"
@@ -108,13 +109,14 @@ class Doubles:
         return snap
 
     def record(self, name):
-        async def _call(*args):
+        async def _call(*args, swept=None):
             self.calls.append((name, *[getattr(a, "id", a) for a in args]))
             if name == "remove_tunnels":
                 return list(args[1])
             if name == "cancel_timers":
                 return self.timers_cancelled
             if name == "repair_links":
+                self.swept = set(swept)
                 return list(self.repair_failures)
             return None
 
@@ -461,6 +463,69 @@ def test_a_repair_failure_is_reported_as_failed(cell, doubles, lab, capsys):
     status, out = _reap(cell, capsys)
     assert status == bed_reap.EXIT_DIRTY
     assert "bed-reap: failed edge: clear did not take on test1" in out
+
+
+def _hub_with_two_interfaces():
+    """tech1's shape: a hop-derived link with a bare hub end, on a hub declaring two."""
+    from tests.unit.link.test_resolve import BARE, _declaring
+
+    lab = _declaring(eth2="192.168.1.11", **{"bbeth-1350": "198.51.100.18"})
+    lab.hosts["test1"].ip = "10.10.201.11"
+    return lab, BARE
+
+
+def test_an_end_the_link_layer_cannot_place_is_no_reap_failure(capsys):
+    """#1771: ``repair_all`` counts the link as not repaired; the reap's sweep covers the end."""
+    lab, link = _hub_with_two_interfaces()
+    assert asyncio.run(bed_reap.repair_links(lab, swept={"test1", "test2"})) == []
+    out = capsys.readouterr().out
+    assert f"bed-reap: unresolved, left to the qdisc sweep: {link.id}: " in out
+    assert "ambiguous interface" in out
+
+
+def test_an_unplaced_end_outside_the_sweep_still_fails_the_reap(capsys):
+    lab, link = _hub_with_two_interfaces()
+    (failure,) = asyncio.run(bed_reap.repair_links(lab, swept={"test2"}))
+    assert failure.startswith(f"{link.id}: ")
+    assert "does not sweep (test1)" in capsys.readouterr().out
+
+
+def test_a_snapshot_without_link_state_is_not_a_sweep(cell, doubles, lab, capsys):
+    lab.hosts["test3"].netem_capable = False
+    doubles.snapshots["test1"] = [_snap(impair_timers=frozenset({"200 edge eth1.100"})), _snap()]
+    status, out = _reap(cell, capsys)
+    assert status == 0, out
+    assert "test1" in doubles.swept
+    assert "test3" not in doubles.swept
+
+
+def test_an_unplaced_end_beside_a_host_that_does_not_answer_still_fails_the_reap(capsys):
+    """A host that did not answer is a live miss: the whole link stays a reap failure."""
+    from tests.unit.link.test_resolve import _route_lookup_unanswered
+
+    lab, link = _hub_with_two_interfaces()
+    _route_lookup_unanswered(lab.hosts["test2"])
+    (failure,) = asyncio.run(bed_reap.repair_links(lab, swept={"test1", "test2"}))
+    assert failure.startswith(f"{link.id}: ")
+    assert "unresolved" not in capsys.readouterr().out
+
+
+def test_a_sibling_link_sharing_the_id_keeps_its_live_failure(monkeypatch, capsys):
+    """Defensive filter test for two failure messages sharing a link id."""
+    from otto.link.manage import RepairAllReport
+
+    unplaced = "a--b: host 'a': ambiguous interface, specify one of: eth1, eth2"
+    live = "a--b: b/eth1: host 'b' unreachable"
+    report = RepairAllReport(
+        failures=[unplaced, live], unresolved_hosts={unplaced: frozenset({"a"})}
+    )
+
+    async def repair_all(*, lab):
+        return report
+
+    monkeypatch.setattr("otto.link.manage.repair_all", repair_all)
+    assert asyncio.run(bed_reap.repair_links(object(), swept={"a"})) == [live]
+    assert f"bed-reap: unresolved, left to the qdisc sweep: {unplaced}" in capsys.readouterr().out
 
 
 def test_an_unreachable_host_is_reported_and_the_others_are_reaped(cell, doubles, lab, capsys):
@@ -1178,3 +1243,79 @@ def test_link_netdevs_are_the_endpoint_netdevs_lab_data_places_on_a_host(lab):
     assert bed_reap.link_netdevs(lab, "test1") == frozenset({"eth1.100"})
     assert bed_reap.link_netdevs(lab, "test3") == frozenset({"eth1.200"})
     assert bed_reap.link_netdevs(lab, "hopped") == frozenset()
+
+
+def _inventory(monkeypatch, failures):
+    from otto.result import CommandResult
+    from otto.utils import Status
+
+    calls = []
+
+    async def execute(host, cmd, **kwargs):
+        code = 0
+        if cmd == bed_hygiene._NETDEV_PROBE and host.id == "test1":
+            calls.append(cmd)
+            rc = 2 if len(calls) in failures else 0
+            proc = await asyncio.create_subprocess_exec(
+                "sh", "-c", f"tc() {{ return {rc}; }}; {cmd}"
+            )
+            code = await proc.wait()
+        return CommandResult(
+            command=cmd,
+            status=Status.Failed if code else Status.Success,
+            retcode=code,
+            output="",
+        )
+
+    monkeypatch.setattr(bed_hygiene, "exec_own", execute)
+    return calls
+
+
+def test_netdev_listing_failure_reaches_snapshot(monkeypatch):
+    calls = _inventory(monkeypatch, {1})
+    host = FakeHost("test1")
+    asyncio.run(bed_hygiene.snapshot_host(host, link_state=False))
+    assert not calls
+    with pytest.raises(bed_hygiene.ProbeFailedError, match="tc qdisc show"):
+        asyncio.run(bed_hygiene.snapshot_host(host))
+
+
+@pytest.mark.parametrize("failures", [{1}, {2}, {1, 2}])
+def test_a_failed_inventory_prevents_a_clean_reap(cell, doubles, monkeypatch, capsys, failures):
+    hub, _ = _hub_with_two_interfaces()
+    monkeypatch.setattr(bed_lease, "load_labs", lambda *args: hub)
+    monkeypatch.setattr(bed_reap, "repair_links", _real_repair_links)
+    calls = _inventory(monkeypatch, failures)
+    doubles.snapshots["test2"] = [_snap(impair_timers=frozenset({"200 edge eth1.100"})), _snap()]
+
+    async def snapshot(host, *, link_state):
+        if host.id == "test1":
+            return await bed_hygiene.snapshot_host(host, link_state=link_state)
+        return await doubles.snapshot_host(host, link_state=link_state)
+
+    monkeypatch.setattr(bed_reap._hygiene(), "snapshot_host", snapshot)
+    status, out = _reap(cell, capsys)
+    assert status == 1, out
+    assert "tc qdisc show" in out
+    assert "bed-reap: clean" not in out
+    assert "ambiguous interface" in out
+    assert ("does not sweep" in out) == (1 in failures)
+    assert len(calls) == (1 if 1 in failures else 2)
+
+
+@pytest.mark.parametrize("shared_id", [False, True])
+def test_a_siblings_failed_clear_survives_the_sweep(capsys, shared_id):
+    from tests.unit.link.test_resolve import FULL
+
+    hub, bare = _hub_with_two_interfaces()
+    first = bare if shared_id else dataclasses.replace(bare, name="bare", id="")
+    second = FULL if shared_id else dataclasses.replace(FULL, name="wired", id="")
+    hub.links[:] = [first, second]
+    host = hub.hosts["test1"]
+    host.qdisc_texts = [MARKED_ROOT]
+    host.fail_on = "tc qdisc del"
+    (failure,) = asyncio.run(bed_reap.repair_links(hub, swept={"test1", "test2"}))
+    assert failure.startswith(f"{second.id}: "), failure
+    assert "impairment still present" in failure
+    assert "tc qdisc del dev eth1.100 root" in host.sudo_commands
+    assert f"sweep: {first.id}:" in capsys.readouterr().out
