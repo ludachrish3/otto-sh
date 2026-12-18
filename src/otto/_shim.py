@@ -231,4 +231,9 @@ def main() -> None:
 
     from .cli.main import entry
 
-    entry(cache_stale=cache_stale)
+    # The console script owns its process, so `entry` may set the startup
+    # heap aside for the command's collections
+    # (`otto.cli.main._set_startup_heap_aside`). Said here, never decided in
+    # `entry`: a caller that runs `entry()` inside its own process keeps its
+    # collector as it was.
+    entry(cache_stale=cache_stale, owns_process=True)

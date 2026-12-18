@@ -546,7 +546,7 @@ def test_a_candidate_stdout_cannot_encode_falls_through_to_the_full_path(monkeyp
 
     _shim.main()  # no SystemExit(0), and no UnicodeEncodeError
 
-    assert fell_through == [{"cache_stale": False}]
+    assert fell_through == [{"cache_stale": False, "owns_process": True}]
     assert stdout.buffer.getvalue() == b""
 
 
@@ -564,7 +564,7 @@ def test_a_stale_handover_reaches_entry_as_cache_stale(monkeypatch):
     monkeypatch.setattr("otto.cli.main.entry", lambda **kw: seen.append(kw))
     monkeypatch.setattr(shim.sys, "argv", ["otto"])
     shim.main()
-    assert seen == [{"cache_stale": True}]
+    assert seen == [{"cache_stale": True, "owns_process": True}]
 
 
 def test_a_non_bash_shell_takes_the_full_path(tmp_path):

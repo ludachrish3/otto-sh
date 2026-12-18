@@ -289,6 +289,47 @@ otherwise open a file in every installed package; `PYDANTIC_DISABLE_PLUGINS`
 under [Environment variables](../cli/environment-variables.md) says how
 to turn it back on.
 
+## Full collections skip what startup built
+
+The console script imports tens of thousands of objects before it loads a
+project. Most live for the rest of the process. A full garbage collection
+would walk all of them every time, including twice as pytest ends a session.
+
+In `otto/cli/main.py`, `entry()` calls `_set_startup_heap_aside()` **before
+project initialization**. It registers `gc.unfreeze` with `atexit` first,
+then calls `gc.freeze()`. This order covers a Ctrl-C immediately after the
+freeze. Python can then collect the startup objects during shutdown and
+flush buffered data in files that modules still hold open.
+
+On a hostless `otto --lab unix test test_example` in project1, full collections
+took about 127 ms of CPU time with this freeze and 204 ms without it. Total
+CPU time fell from 1,651 ms to 1,573 ms (medians of nine alternating runs
+on Python 3.10 with runtime dependencies only).
+
+The boundary matters for commands that manage resources. Suppose a project
+init module creates an object. A command later attaches an open file to it,
+makes a cycle and drops the last outside reference. A call to `gc.collect()`
+can reclaim that cycle and release the file lock before the command ends.
+Freezing after initialization would keep the lock through the command's
+own `atexit` handlers, which run before otto gives the heap back.
+
+The freeze is visible through `gc.get_freeze_count()`. Reference counting
+still works, but even an explicit collection skips cycles through frozen
+objects. Such a cycle can keep a resource alive and delay a finalizer or
+weak-reference callback until shutdown. A forked child inherits the freeze.
+
+- **Only the console script does it.** `otto._shim.main` passes
+  `owns_process=True` to `entry()`. A program that calls `entry()` itself,
+  or uses otto as a library, keeps its collector as it was.
+- **The enabled state and configured thresholds stay the same.** Freezing
+  can reset the allocation counters that trigger collections. The timing
+  and number of collections can therefore change.
+
+`tests/unit/cli/test_startup_heap.py` checks the console and embedded paths
+with a generated project. It checks the file lock after collection and at
+exit, buffered writes across interruptions and the single place where otto
+changes the collector.
+
 ## What holds these numbers in place
 
 The import budget, `scripts/import_budget.py`, measures **file operations,
