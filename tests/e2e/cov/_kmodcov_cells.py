@@ -45,8 +45,9 @@ from pathlib import Path
 from typing import Literal
 
 from tests._ambient_env import ambient
-from tests._fixtures.kmodcov_guests import GUESTS
+from tests._fixtures.kmodcov_guests import GUESTS, published_guests, word_of
 from tests._fixtures.kmodcov_kernel_log import kernel_log_faults
+from tests._fixtures.kmodcov_matrix import required_attribution
 from tests._fixtures.labdata import tech1_document
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e.cov._project5_build import (
@@ -150,18 +151,19 @@ class Cell:
 
     @property
     def needs_attribution(self) -> bool:
-        """Whether the cell stands on the 2.6.16 attribution note."""
-        return self.guest.startswith("kg2616-")
+        """Whether the cell stands on an attribution note (the matrix names which)."""
+        return required_attribution(self.guest) is not None
 
 
 def cell(spec: str) -> Cell:
     """Parse ``<guest>/<compiler>``, or a ValueError naming what is allowed."""
     guest, _, compiler = spec.partition("/")
-    if guest not in GUESTS:
-        raise ValueError(f"{spec!r}: {guest!r} is not a kmodcov guest ({', '.join(GUESTS)})")
+    guests = published_guests()
+    if guest not in guests:
+        raise ValueError(f"{spec!r}: {guest!r} is not a kmodcov guest ({', '.join(guests)})")
     if compiler not in ROUTES:
         raise ValueError(f"{spec!r}: the compiler is one of {', '.join(ROUTES)}, not {compiler!r}")
-    word = 32 if guest.endswith("-32") else 64
+    word = int(word_of(guest))
     return Cell(guest, word, compiler, ROUTES[compiler][1])  # type: ignore[arg-type]
 
 

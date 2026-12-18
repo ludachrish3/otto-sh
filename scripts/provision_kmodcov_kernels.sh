@@ -53,6 +53,25 @@
 # 21.1.8 arm64 packages, fetched the same way from the pinned inputs release, into
 # ${ROOT}/clang-21/ (clang at clang-21/usr/lib/llvm-21/bin/clang). The image and clang are
 # tooling and stay; the trees are a cache that --clear-trees removes, stamp first.
+#
+# The guest build columns (3.13-amd64, 4.4-amd64, 5.4-amd64, 5.15-amd64, 6.17-amd64) are the
+# amd64 images the 3.13-and-newer guest kernels build in, one per Ubuntu release. They are
+# image-only (no tree) and not `make kmodcov` columns, so --list leaves them out. Each is built
+# from mirrored inputs only: its base, loaded with `docker load` and named by its local image
+# ID, one of the two pinned in BASE_IDS, and its toolchain debs (scripts/kmodcov_guests/toolchains/<id>.debs) installed
+# with `docker run --pull never --network none <base ID> dpkg -i` and `docker commit`, with no
+# Dockerfile, so no registry is consulted. A base absent locally is pulled by its digest
+# unless OTTO_KMODCOV_NO_PULL=1, which refuses instead. Under that switch nothing is downloaded
+# or pulled: every pinned file, of any column or guest tree, must already be in that column's
+# $ROOT/<column>/_downloads with its sha256 (fetch never downloads), and every file the release
+# fetch helper (fetch_pinned) gives must already be in the guest cache,
+# ~/.cache/otto/kmodcov-guests, with its pin. scripts/build_kmodcov_guest_images.py honours the
+# same switch, and so does the docker run that prepares a column's tree. It does not stop the
+# docker build of the 2.6.32 column or of the arm64 headers columns, which still pull their bases
+# and apt packages, and it does not reach the gcov-4.7 wrapper this script writes to disk: that
+# wrapper runs later, on whatever machine uses it, with docker's own pull policy.
+# A column whose base or debs still read TO-FETCH is refused (column_ready) before anything is
+# fetched.
 set -euo pipefail
 
 ROOT="${OTTO_KMODCOV_KERNELS_DIR:-/home/vagrant/build/kmodcov-kernels}"
@@ -70,7 +89,9 @@ OLD_RELEASES="old-releases.ubuntu.com"
 
 # The pin table: id | docker platform | base image by digest | CC | tree relative to <id>/.
 # The digests are the RepoDigests docker recorded for the tags on 2026-09-28
-# (ubuntu:12.04 and arm64v8/ubuntu:{14.04,16.04,20.04,22.04,25.10}).
+# (ubuntu:12.04 and arm64v8/ubuntu:{14.04,16.04,20.04,22.04,25.10}). The amd64 guest build
+# columns pin the linux/amd64 image manifest of ubuntu:{14.04,16.04,20.04,22.04,25.10}, as
+# listed on 2026-12-17.
 COLUMNS=(
   "2.6.32|linux/amd64|ubuntu@sha256:18305429afa14ea462f810146ba44d4363ae76e4c8dfc38288cf73aa07485005|gcc-4.7|src/linux-2.6.32.71"
   "3.13|linux/arm64|arm64v8/ubuntu@sha256:5ed16aa332467821529d451800e6fe599d83e30471e91b096752f8696d9bf6e9|gcc|root/usr/src/linux-headers-3.13.0-170-generic"
@@ -78,7 +99,31 @@ COLUMNS=(
   "5.4|linux/arm64|arm64v8/ubuntu@sha256:0908a765aeb02fe4e564b543eaed1d77839b7a08de94041e24328b2cb62ac553|gcc|root/usr/src/linux-headers-5.4.0-218-generic"
   "5.15|linux/arm64|arm64v8/ubuntu@sha256:a0c17bf45e5df8a1434cc5501c157fa175def4b86b6db39d97182a403e43d97c|gcc|root/usr/src/linux-headers-5.15.0-198-generic"
   "6.17|linux/arm64|arm64v8/ubuntu@sha256:b04591b69a7431ee0349621b300793b2dbc996d59ccf73bbd227903359790c3c|gcc|root/usr/src/linux-headers-6.17.0-41-generic"
+  "3.13-amd64|linux/amd64|ubuntu@sha256:881afbae521c910f764f7187dbfbca3cc10c26f8bafa458c76dda009a901c29d|gcc|-"
+  "4.4-amd64|linux/amd64|ubuntu@sha256:a3785f78ab8547ae2710c89e627783cfa7ee7824d3468cae6835c9f4eae23ff7|gcc|-"
+  "5.4-amd64|linux/amd64|ubuntu@sha256:c664f8f86ed5a386b0a340d981b8f81714e21a8b9c73f658c4bea56aa179d54a|gcc|-"
+  "5.15-amd64|linux/amd64|ubuntu@sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591|gcc|-"
+  "6.17-amd64|linux/amd64|ubuntu@sha256:e0b84ef30bbe766773e6056c60a3e706712e4119508e3da12516f1eddd6f761b|gcc|-"
 )
+
+# The guest build columns' bases: id | manifest ID | config ID. The same loaded base has a
+# different local image ID (`docker image inspect --format '{{.Id}}'`) on each docker image
+# store: the manifest digest on the containerd store, the config digest (the mirrored
+# tarball's manifest.json Config) on the classic store. Both are pinned and either is accepted
+# (ensure_base); the image is built from the one that matched, never from a tag or digest, so
+# building it consults no registry. TO-FETCH means not mirrored.
+BASE_IDS=(
+  "3.13-amd64|sha256:881afbae521c910f764f7187dbfbca3cc10c26f8bafa458c76dda009a901c29d|sha256:13b66b487594a1f2b75396013bc05d29d9f527852d96c5577cc4f187559875d0"
+  "4.4-amd64|sha256:a3785f78ab8547ae2710c89e627783cfa7ee7824d3468cae6835c9f4eae23ff7|sha256:b6f50765242581c887ff1acc2511fa2d885c52d8fb3ac8c4bba131fd86567f2e"
+  "5.4-amd64|sha256:c664f8f86ed5a386b0a340d981b8f81714e21a8b9c73f658c4bea56aa179d54a|sha256:b7bab04fd9aa0c771e5720bf0cc7cbf993fd6946645983d9096126e5af45d713"
+  "5.15-amd64|sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591|sha256:8e9535ad1abbecf1f8f7b41afd69df511aea86a0b908a53c73118c21e6c4c50f"
+  "6.17-amd64|sha256:e0b84ef30bbe766773e6056c60a3e706712e4119508e3da12516f1eddd6f761b|sha256:3a2e92b4133d06d1287f96ec47bacd743717b377f4b9df6be1e3af626c35dbb0"
+)
+
+# The amd64 columns the guest kernels build in (Ubuntu 14.04, 16.04, 20.04, 22.04, 25.10).
+# They are not `make kmodcov` columns, so ORDER and --list leave them out.
+GUEST_BUILD_COLUMNS=(3.13-amd64 4.4-amd64 5.4-amd64 5.15-amd64 6.17-amd64)
+TOOLCHAINS_DIR="${BASH_SOURCE[0]%/*}/kmodcov_guests/toolchains"
 
 # The guest-tree ids: id | guest | kbuild ARCH.
 GUESTS=(
@@ -137,6 +182,12 @@ $PORTS/linux-headers-5.15.0-198-generic_5.15.0-198.208_arm64.deb 1cce5a97c3ef986
 $PORTS/linux-headers-5.15.0-198_5.15.0-198.208_all.deb 7ad14fd344c5fbc8b7b250747ac700a3e6be08937f7a5d38a0a6c7b8d4c00287
 EOF
     ;;
+    *-amd64)
+      local line
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in '' | '#'*) ;; *) printf '%s\n' "$line" ;; esac
+      done < "$TOOLCHAINS_DIR/$1.debs"
+    ;;
     6.17) cat <<EOF
 $PORTS/linux-headers-6.17.0-41-generic_6.17.0-41.41_arm64.deb 740b75c38e80eea384d070795970939b3fe441fd300f980ae7b186279b6c35e8
 $PORTS/linux-headers-6.17.0-41_6.17.0-41.41_all.deb f94c2e09446c652f481e4f68ceab39cf486e4b41de3ad0683969521050719f10
@@ -149,7 +200,10 @@ context_pins_for() { # <id>: the downloads_for lines copied into the id's build 
                       # 2.6.32's nine .deb lines; empty for headers columns, whose debs feed the
                       # TREE, never the image, so their own re-pin must not touch the recipe)
   local id=$1
-  if [ "$id" = "2.6.32" ]; then downloads_for "$id" | grep '\.deb '; fi
+  case "$id" in
+    *-amd64) downloads_for "$id" ;; # every line is a toolchain deb for the image
+    2.6.32) downloads_for "$id" | grep '\.deb ' ;;
+  esac
 }
 
 tree_pins_for() { # <id>: the downloads_for lines the tree is made from -- every line
@@ -157,9 +211,47 @@ tree_pins_for() { # <id>: the downloads_for lines the tree is made from -- every
                    # Every downloads_for line belongs to exactly one of the two (provision()
                    # asserts it).
   local id=$1 context
+  case "$id" in *-amd64) return 0 ;; esac # image only: no tree
   context=$(context_pins_for "$id")
   if [ -z "$context" ]; then downloads_for "$id"; return; fi
-  grep -vFxf <(printf '%s\n' "$context") <(downloads_for "$id")
+  grep -vFxf <(printf '%s\n' "$context") <(downloads_for "$id") || [ $? -eq 1 ]
+}
+
+packages_for() { # <id>: the Ubuntu packages a guest build column's toolchain debs provide
+  case "$1" in
+    3.13-amd64 | 4.4-amd64) echo "gcc make binutils libc6-dev bc kmod" ;;
+    5.4-amd64 | 5.15-amd64 | 6.17-amd64) echo "gcc make binutils libc6-dev bc kmod flex bison libelf-dev" ;;
+  esac
+}
+
+base_ids_for() { # <id>: the guest build column's two pinned base image IDs (BASE_IDS),
+                   # manifest ID then config ID, one line, space-separated
+  local b f
+  for b in "${BASE_IDS[@]}"; do
+    IFS='|' read -r -a f <<<"$b"
+    if [ "${f[0]}" = "$1" ]; then printf '%s %s\n' "${f[1]:-}" "${f[2]:-}"; return; fi
+  done
+  return 1
+}
+
+column_ready() { # <id>: 0 when every input the id is built from is pinned; else why not, status 1
+  local id=$1 base_ids manifest_id config_id debs pinned=1 _url sum
+  local digest='sha256:[0-9a-f]{64}'
+  case "$id" in *-amd64) ;; *) return 0 ;; esac
+  base_ids=$(base_ids_for "$id") || base_ids=
+  read -r manifest_id config_id <<<"$base_ids" || true
+  # Each base ID, and the base's registry digest, must be a full sha256 digest.
+  [[ "${manifest_id:-}" =~ ^${digest}$ && "${config_id:-}" =~ ^${digest}$ ]] || pinned=0
+  [[ "$(column_field "$id" 3)" =~ @${digest}$ ]] || pinned=0
+  debs=$(downloads_for "$id")
+  # A debs line counts only with a real checksum: a placeholder would fail later, at the fetch.
+  while read -r _url sum; do
+    [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || pinned=0
+  done <<<"$debs"
+  if [[ -z "$debs" || "$pinned" == 0 ]]; then
+    echo "$id: its toolchain is not mirrored yet: pin its base digest and both image IDs in COLUMNS/BASE_IDS and its debs in scripts/kmodcov_guests/toolchains/$id.debs" >&2
+    return 1
+  fi
 }
 
 all_ids() { printf '%s\n' "${ORDER[@]}"; }
@@ -185,7 +277,10 @@ column_field() { # <id> <n>: the n-th |-separated field of the id's row; pure ba
   return 1
 }
 
-usage_text() { printf 'usage: %s [--list] [--help] [--clear-trees] [<id>...]   ids: %s\n' "$0" "$(all_ids | tr '\n' ' ')"; }
+usage_text() {
+  printf 'usage: %s [--list] [--help] [--clear-trees] [<id>...]   ids: %s\n' "$0" "$(all_ids | tr '\n' ' ')"
+  printf 'guest build columns: %s\n' "${GUEST_BUILD_COLUMNS[*]}"
+}
 usage() { usage_text >&2; exit 2; }
 
 list_table() { # pure bash: no external command, so a machine without docker can read it
@@ -216,6 +311,10 @@ fetch() { # <dir> <url> <sha256>: download once, verify always
   if [ -f "$file" ] && printf '%s  %s\n' "$sum" "$file" | sha256sum -c --quiet - 2>/dev/null; then
     return
   fi
+  if [ "${OTTO_KMODCOV_NO_PULL:-}" = 1 ]; then
+    echo "$(basename "$url"): not in $dir with its pinned sha256, and OTTO_KMODCOV_NO_PULL=1 refuses any download: copy the mirrored file there first" >&2
+    exit 1
+  fi
   echo "fetching $url"
   curl -fsSL --retry 3 -o "$file.part" "$url" \
     || { rm -f "$file.part"; echo "$(basename "$url"): could not fetch $url -- a pin has rotted: Ubuntu's pool drops a kernel deb once a newer one supersedes it (every published build stays under https://launchpad.net/ubuntu/+source/linux), and a PPA or kernel.org file can move; re-pin in $0, never skip" >&2; exit 1; }
@@ -239,6 +338,12 @@ COPY *.deb /tmp/debs/
 RUN dpkg -i /tmp/debs/*.deb && rm -rf /tmp/debs
 EOF
     ;;
+    # Not a Dockerfile: the guest build column's recipe text, built by build_amd64_image.
+    *-amd64) cat <<EOF
+BASE_ID $(base_ids_for "$1")
+dpkg -i /ctx/*.deb
+EOF
+    ;;
     # libdw1: kbuild from 6.14 on links modules through gendwarfksyms, which needs libdw.so.1.
     *) cat <<EOF
 FROM $2
@@ -259,8 +364,55 @@ recipe_for() { # <id>: sha256 of the Dockerfile text plus context_pins_for's lin
   printf '%s\n' "${result%% *}"
 }
 
+local_base_id() { # <id>: the pinned base ID docker reports for a loaded base, on stdout;
+                    # status 1 with nothing on stdout when neither is loaded under its own ID
+  local want got
+  for want in $(base_ids_for "$1"); do
+    if got=$(docker image inspect --format '{{.Id}}' "$want" 2>/dev/null) && [ "$got" = "$want" ]; then
+      printf '%s\n' "$want"; return 0
+    fi
+    [ -z "$got" ] || FOUND_BASE_ID=$got
+  done
+  return 1
+}
+
+ensure_base() { # <id>: the local ID of the guest build column's base on stdout. Either pinned
+                 # ID is accepted (manifest ID on the containerd image store, config ID on the
+                 # classic one); anything else is refused, naming both and what was found.
+  local id=$1 ids digest
+  ids=$(base_ids_for "$id"); ids=${ids/ / or }; digest=$(column_field "$id" 3)
+  FOUND_BASE_ID=
+  local_base_id "$id" && return 0
+  if [ -z "$FOUND_BASE_ID" ]; then
+    if [ "${OTTO_KMODCOV_NO_PULL:-}" = 1 ]; then
+      echo "$id: base $ids is not loaded and pulling is off: docker load the mirrored base" >&2
+      return 1
+    fi
+    docker pull --platform "$(column_field "$id" 2)" "$digest" >&2
+    local_base_id "$id" && return 0
+  fi
+  echo "$id: the local base is ${FOUND_BASE_ID:-nothing after pulling $digest}, not the pinned $ids" >&2
+  return 1
+}
+
+build_amd64_image() { # <id> <recipe> <context dir> <base ID>: the guest build column's image,
+                       # no Dockerfile, run from the base ID ensure_base resolved
+  # The base is named by its full local image ID, which docker never resolves against a
+  # registry, and --pull never forbids the pull a missing image would otherwise trigger.
+  # The container name is unique per run, so two sessions building the same column never
+  # remove each other's container.
+  local id=$1 recipe=$2 ctx=$3 base_id=$4 name status=0
+  name="otto-kmodcov-build-$id-$$-$RANDOM"
+  docker run --name "$name" --pull never --network none --platform "$(column_field "$id" 2)" \
+      -v "$ctx:/ctx:ro" "$base_id" sh -c 'dpkg -i /ctx/*.deb' \
+    && docker commit --change "LABEL otto.kmodcov.recipe=$recipe" "$name" "$IMAGE_PREFIX:$id" \
+    || status=$?
+  docker rm "$name" >/dev/null || true
+  return "$status"
+}
+
 build_image() { # <id> <recipe>
-  local id=$1 recipe=$2 platform base image ctx current url old_id new_id rmi_err
+  local id=$1 recipe=$2 platform base image ctx current url old_id new_id rmi_err base_id
   platform=$(column_field "$id" 2); base=$(column_field "$id" 3); image="$IMAGE_PREFIX:$id"
   # The recipe (computed once in provision() and shared with prepare_tree, so the image and the
   # stamp that names it always agree) is compared against the otto.kmodcov.recipe label the image
@@ -278,10 +430,16 @@ build_image() { # <id> <recipe>
     echo "building $image from $base ($platform)"
   fi
   ctx="$ROOT/$id/image"; rm -rf "$ctx"; mkdir -p "$ctx"
-  dockerfile_for "$id" "$base" > "$ctx/Dockerfile"
   while read -r url _; do cp "$ROOT/$id/_downloads/$(basename "$url")" "$ctx/"; done < <(context_pins_for "$id")
-  docker build --platform "$platform" --label "otto.kmodcov.recipe=$recipe" -t "$image" "$ctx" > "$ROOT/$id/image-build.log" 2>&1 \
-    || { tail -30 "$ROOT/$id/image-build.log" >&2; echo "$image: docker build failed (log: $ROOT/$id/image-build.log)" >&2; exit 1; }
+  if [[ "$id" == *-amd64 ]]; then
+    base_id=$(ensure_base "$id") || exit 1
+    build_amd64_image "$id" "$recipe" "$ctx" "$base_id" > "$ROOT/$id/image-build.log" 2>&1 \
+      || { tail -30 "$ROOT/$id/image-build.log" >&2; echo "$image: build failed (log: $ROOT/$id/image-build.log)" >&2; exit 1; }
+  else
+    dockerfile_for "$id" "$base" > "$ctx/Dockerfile"
+    docker build --platform "$platform" --label "otto.kmodcov.recipe=$recipe" -t "$image" "$ctx" > "$ROOT/$id/image-build.log" 2>&1 \
+      || { tail -30 "$ROOT/$id/image-build.log" >&2; echo "$image: docker build failed (log: $ROOT/$id/image-build.log)" >&2; exit 1; }
+  fi
   # A rebuild retires precisely the id it replaced -- never `docker image prune`, which would
   # also sweep other sessions' dangling images that are not ours to remove.
   if [ -n "$old_id" ]; then
@@ -328,7 +486,10 @@ prepare_tree() { # <id> <recipe>
     tar -xJf "$dir/_downloads/$(basename "$tarball")" -C "$dir/src"
     platform=$(column_field "$id" 2); image="$IMAGE_PREFIX:$id"
     echo "preparing $tree inside $image (emulated; about a minute)"
-    docker run --rm --platform "$platform" --user "$(id -u):$(id -g)" -v "$dir/src:$dir/src" -w "$tree" "$image" \
+    # Mirror-only: the column image must be the one built or loaded here, never pulled.
+    local pull=()
+    if [ "${OTTO_KMODCOV_NO_PULL:-}" = 1 ]; then pull=(--pull never); fi
+    docker run --rm "${pull[@]}" --platform "$platform" --user "$(id -u):$(id -g)" -v "$dir/src:$dir/src" -w "$tree" "$image" \
       make CC=gcc-4.7 HOSTCC=gcc-4.7 defconfig modules_prepare > "$dir/prepare.log" 2>&1 \
       || { tail -30 "$dir/prepare.log" >&2; echo "$tree: modules_prepare failed (log: $dir/prepare.log)" >&2; exit 1; }
   else
@@ -463,6 +624,7 @@ clear_trees() { # <id>...: remove fetched guest trees, stamp first; refuses any 
 
 provision() { # <id>
   local id=$1 url sum recipe total ctx_n tree_n
+  column_ready "$id" || exit 1
   echo "== $id"
   while read -r url sum; do fetch "$ROOT/$id/_downloads" "$url" "$sum"; done < <(downloads_for "$id")
   # Every downloads_for line must belong to exactly one of context_pins_for/tree_pins_for
@@ -474,7 +636,7 @@ provision() { # <id>
     || { echo "$id: context_pins_for ($ctx_n) + tree_pins_for ($tree_n) != downloads_for ($total) -- every pin line must belong to exactly one" >&2; exit 1; }
   recipe=$(recipe_for "$id")
   build_image "$id" "$recipe"
-  prepare_tree "$id" "$recipe"
+  if [ "$(column_field "$id" 5)" != - ]; then prepare_tree "$id" "$recipe"; fi
 }
 
 main() {
@@ -495,12 +657,15 @@ main() {
   [ ${#ids[@]} -gt 0 ] || mapfile -t ids < <(all_ids)
   for arg in "${ids[@]}"; do
     is_known "$arg" || { echo "$arg is not a kernel id; the set is: $(all_ids | tr '\n' ' ')" >&2; exit 1; }
+    # An unpinned guest build column is refused here, before the binfmt check: an input that
+    # is not mirrored is the truer reason it cannot be built.
+    column_ready "$arg" || exit 1
     if is_guest "$arg"; then guests=1; fi
   done
   for arg in "${ids[@]}"; do
-    if [ "$arg" = "2.6.32" ] || is_guest "$arg"; then
+    if is_guest "$arg" || [ "$(column_field "$arg" 2)" = linux/amd64 ]; then
       [ -e "$PROVISION_BINFMT_CHECK" ] \
-        || { echo "2.6.32 builds amd64 under emulation: install qemu-user-static and binfmt-support (no $PROVISION_BINFMT_CHECK)" >&2; exit 1; }
+        || { echo "$arg builds amd64 under emulation: install qemu-user-static and binfmt-support (no $PROVISION_BINFMT_CHECK)" >&2; exit 1; }
       break
     fi
   done

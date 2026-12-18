@@ -75,6 +75,92 @@ def harness(request, tmp_path_factory) -> Harness:
     return Harness(tc, build(tc, tmp_path_factory.mktemp(f"kmodcov-{request.param}")))
 
 
+@pytest.fixture(scope="module", params=["gcc-pre12", "gcc-12+"])
+def gcc_harness(request, tmp_path_factory) -> Harness:
+    tc = _toolchain(request.param)
+    return Harness(tc, build(tc, tmp_path_factory.mktemp(f"kmodcov-version-{request.param}")))
+
+
+@pytest.mark.parametrize(
+    ("word", "major"),
+    [
+        (0x3430372A, 4),  # "407*" gcc 4.7
+        (0x3530342A, 5),  # "504*" gcc 5.4
+        (0x3630352A, 6),  # "605*" gcc 6.5
+        (0x4137352A, 7),  # "A75*" gcc 7.5
+        (0x4139352A, 9),  # "A95*" gcc 9.5
+        (0x4234322A, 14),  # "B42*" gcc 14.2
+        (0x3730342A, -1),  # "704*" no gcc writes a digit lead past 6
+        (0x3541342A, -1),  # "5A4*" not a gcc 5 word
+        (0x4330302A, -1),  # "C00*" a gcc this decoder predates
+        (0x4135342A, -1),  # "A54*" no gcc writes a letter lead below 7
+        (0x4130352A, -1),  # "A05*"
+        (0x4136352A, -1),  # "A65*"
+        (0x41375A2A, -1),  # "A7Z*" the minor is not a digit
+        (0x4234582A, -1),  # "B4X*" the minor is not a digit
+        (0x4137302A, 7),  # "A70*" gcc 7.0
+        (0x4139392A, 9),  # "A99*"
+        (0x4231302A, 11),  # "B10*" gcc 11.0
+    ],
+)
+def test_the_gcc_version_word_decodes_to_its_major(gcc_harness, tmp_path, word, major):
+    out = subprocess.run(
+        [str(gcc_harness.program), str(tmp_path), f"version:{word:#x}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out.strip() == f"version:{word:#x} {major}"
+
+
+def _gcc_word(major: int) -> int:
+    """The version word gcc *major* (7 on) writes for its minor 1."""
+    lead = "A" if major < 10 else "B"
+    return int.from_bytes(f"{lead}{major % 10}1*".encode(), "big")
+
+
+def _built_by(harness: Harness, tmp_path: Path, word: int) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [str(harness.program), str(tmp_path), f"built-by:{word:#x}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("word", "have"),
+    [(0x3530342A, 5), (0x3630352A, 6)],  # "504*" gcc 5.4, "605*" gcc 6.5
+)
+def test_a_unit_from_another_gcc_major_is_refused(gcc_harness, tmp_path, word, have):
+    done = _built_by(gcc_harness, tmp_path, word)
+    assert done.stdout.split() == [
+        f"built-by:{word:#x}",
+        "0",
+        str(have),
+        str(gcc_harness.tc.major),
+    ]
+
+
+def test_a_unit_from_this_gcc_major_is_taken(gcc_harness, tmp_path):
+    major = gcc_harness.tc.major
+    word = _gcc_word(major)
+    done = _built_by(gcc_harness, tmp_path, word)
+    assert done.stdout.split() == [f"built-by:{word:#x}", "1", str(major), str(major)]
+
+
+def test_a_unit_whose_encoding_is_unknown_is_taken_as_it_comes_and_logged(gcc_harness, tmp_path):
+    word = 0x4135342A  # "A54*"
+    done = _built_by(gcc_harness, tmp_path, word)
+    assert done.stdout.split() == [
+        f"built-by:{word:#x}",
+        "1",
+        "-1",
+        str(gcc_harness.tc.major),
+    ]
+    assert "is an encoding otto_kmodcov's gcc" in done.stderr
+
+
 @dataclass
 class Session:
     """One harness process: what each op returned, and the library's log."""

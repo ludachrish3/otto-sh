@@ -9,12 +9,13 @@ for ssh, and a getty on the serial console.
 
 The recipe is ``scripts/kmodcov_guests/``: ``recipe.json`` pins every
 upstream input by sha256, ``patches/`` holds the only changes made to stock
-source, ``config/`` the configuration fragments. Kernels build in the
-``otto-kmodcov-kernel:2.6.32`` image (gcc 4.7.3): ``allnoconfig`` in ``O=``,
-the fragments applied strip-then-append with three ``oldconfig`` passes (old
-kconfig keeps the first of two spellings of a symbol), then ``bzImage`` and
-``modules`` as two make calls, because one call races on ``scripts/mod`` in
-2.6.16's ``O=`` build.
+source, ``config/`` the configuration fragments. Each kernel builds in the
+image of its entry's ``build_column``, ``otto-kmodcov-kernel:<column>``; an
+entry without one (the 2.6 kernels) builds in ``otto-kmodcov-kernel:2.6.32``
+(gcc 4.7.3). There: ``allnoconfig`` in ``O=``, the fragments applied
+strip-then-append with three ``oldconfig`` passes (old kconfig keeps the first
+of two spellings of a symbol), then ``bzImage`` and ``modules`` as two make
+calls, because one call races on ``scripts/mod`` in 2.6.16's ``O=`` build.
 
 Usage::
 
@@ -22,6 +23,15 @@ Usage::
     uv run python -m scripts.build_kmodcov_guest_images smoke kg2616-64 --out DIR
     uv run python -m scripts.build_kmodcov_guest_images logins kg2616-64 --out DIR --count 150
     uv run python -m scripts.build_kmodcov_guest_images sizes --out DIR
+    uv run python -m scripts.build_kmodcov_guest_images ids --unpublished
+    uv run python -m scripts.build_kmodcov_guest_images columns ID...
+    uv run python -m scripts.build_kmodcov_guest_images assets --with-userland ID...
+
+``ids`` prints guest ids one per line (the named ones, or every id, or with
+``--unpublished`` those without a pinned kernel) and refuses, printing nothing,
+when any of them cannot be built yet; ``columns`` prints their distinct build
+columns and ``assets`` the release asset names they build. The rebuild workflow
+reads its lists from these, never from a literal list.
 
 ``build`` writes per guest ``<id>.bzImage``, ``<id>-buildtree.tar.xz`` (the
 trimmed tree a module build needs), ``<id>-config`` and ``<id>-source.tar.xz``
@@ -29,7 +39,7 @@ trimmed tree a module build needs), ``<id>-config`` and ``<id>-source.tar.xz``
 build image's ID), per word size ``initramfs-<bits>.cpio.gz`` and
 ``userland-source-<bits>.tar.xz``, and ``mirror/``: every pinned upstream input
 (kernel snapshots, BusyBox and dropbear sources, the Alpine packages dropbear is
-built with) once, byte for byte, under its pinned name. Inputs are read from
+built with) once, byte for byte, under its pinned name. Inputs, BusyBox included, are read from
 ``--mirror`` directories first, then from the published mirror
 (:data:`MIRROR_BASE_URL`) or upstream, and always checked against their pins.
 Every container runs with ``--network none``. A failed id leaves no work tree
@@ -67,6 +77,7 @@ smoke.
 import argparse
 import contextlib
 import dataclasses
+import fnmatch
 import gzip
 import hashlib
 import json
@@ -93,11 +104,22 @@ from scripts.build_busybox_guest_images import (  # noqa: E402
     CpioEntry,
     cpio_newc,
 )
-from tests._fixtures.busybox import BUSYBOX_MATRIX, busybox_binary  # noqa: E402
+from tests._fixtures.busybox import (  # noqa: E402
+    BUSYBOX_MATRIX,
+    BusyBoxRelease,
+    BusyBoxUnavailableError,
+    busybox_binary,
+    verify_busybox,
+)
+from tests._fixtures.kmodcov_guests import (  # noqa: E402
+    guest_ids,
+    kernel_entry,
+    published_guests,
+    word_of_entry,
+)
 from tests._fixtures.kmodcov_kernel_log import markers_pattern  # noqa: E402
 
 RECIPE_DIR = REPO_ROOT / "scripts" / "kmodcov_guests"
-GUEST_IDS = ["kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64"]
 
 REQUIRED_SYMBOLS = [
     "CONFIG_SMP",
@@ -232,19 +254,16 @@ strip dropbear dropbearkey
 cp dropbear dropbearkey /b/
 """
 
-# The guest tests' fault markers plus the smoke's own: the lockdep banner, kmemleak,
-# the hung-task detector, the module loader's relocation refusals and rcS's syslogd
-# check. The smoke's own come first, so a hit reads as the longer "WARNING: at".
+# The guest tests' fault markers plus the smoke's own: the lockdep banner, the
+# module loader's relocation refusals and rcS's syslogd check. The smoke's own come
+# first, so a hit reads as the longer "WARNING: at".
 _BAD_CONSOLE = markers_pattern(
     r"WARNING: at",
     r"kernel BUG",
     r"INFO: inconsistent",
     r"INFO: trying to register",
     r"=====================",
-    r"suspected memory leak",
     r"Call Trace",
-    r"leak detector disabled",
-    r"INFO: task \S+ blocked for more than",
     r"Unknown rel(?:a|ocation)",
     r"syslogd did not bind",
 )
@@ -272,6 +291,128 @@ def load_recipe() -> dict:
     return json.loads((RECIPE_DIR / "recipe.json").read_text())
 
 
+GUEST_IDS = guest_ids(load_recipe())
+"""Every guest id the recipe defines, variants after their base."""
+
+_DEFAULT_STAMP_HEADERS = ["include/linux/autoconf.h", "include/config/auto.conf"]
+
+
+def build_column(kernel: dict, recipe: dict) -> str:
+    """Return the provisioning column whose image builds *kernel*."""
+    return kernel.get("build_column", recipe["images"]["kernel_column"])
+
+
+def build_image_name(kernel: dict, recipe: dict) -> str:
+    """Return the docker image that builds *kernel*."""
+    if "build_column" not in kernel:
+        return recipe["images"]["kernel"]
+    return f"otto-kmodcov-kernel:{kernel['build_column']}"
+
+
+def host_cc(kernel: dict) -> str:
+    """Return the compiler for host programs of *kernel*'s build."""
+    return kernel.get("hostcc", "gcc-4.7")
+
+
+def make_vars(kernel: dict) -> "list[str]":
+    """Return the extra ``make`` variables of *kernel*, sorted and shell-quoted."""
+    return sorted(shlex.quote(f"{k}={v}") for k, v in kernel.get("make_vars", {}).items())
+
+
+@dataclasses.dataclass(frozen=True)
+class TreeRules:
+    """Extra files a module build reads that the default trimming drops.
+
+    Each pattern is an :func:`fnmatch.fnmatchcase` pattern on the POSIX path relative
+    to the source (``keep_src``) or the O= tree (``keep_o``); ``*`` crosses ``/``. A
+    match keeps a file; a rule never removes one. A path both sides keep is taken
+    from the O= tree, with or without rules.
+    """
+
+    keep_src: "tuple[str, ...]" = ()
+    keep_o: "tuple[str, ...]" = ()
+
+
+def tree_rules(kernel: dict, recipe: dict) -> TreeRules:
+    """Return the trimming rule set *kernel* names, or the default without one."""
+    name = kernel.get("tree_rules")
+    if name is None:
+        return TreeRules()
+    defined = recipe.get("tree_rules", {})
+    if name not in defined:
+        raise BuildError(
+            f"tree rule set {name!r} is not defined; the recipe defines {sorted(defined)}"
+        )
+    rules = defined[name]
+    if not isinstance(rules, dict):
+        raise BuildError(f"tree rule set {name!r} must be an object with keep_src and keep_o")
+    unknown = sorted(set(rules) - {"keep_src", "keep_o"})
+    if unknown:
+        raise BuildError(f"tree rule set {name!r} has unknown keys {unknown}")
+    for key in ("keep_src", "keep_o"):
+        value = rules.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(p, str) for p in value):
+            raise BuildError(f"tree rule set {name!r}: {key} must be a list of patterns")
+    return TreeRules(
+        keep_src=tuple(rules.get("keep_src", ())), keep_o=tuple(rules.get("keep_o", ()))
+    )
+
+
+def entry_unready(gid: str, kernel: dict, recipe: dict) -> "str | None":
+    """Return why *gid*'s recipe entry cannot be built or booted, or ``None``.
+
+    Its tree rule set must be well formed, and an entry that is not 2.6 must name
+    ``smoke.release_regex``: the default matches only a 2.6 ``uname -r``.
+    """
+    try:
+        tree_rules(kernel, recipe)
+    except BuildError as exc:
+        return f"{gid}: {exc}"
+    if not kernel.get("version", "2.6.").startswith("2.6.") and "release_regex" not in kernel.get(
+        "smoke", {}
+    ):
+        return f"{gid}: version {kernel['version']} needs smoke.release_regex in the recipe"
+    return None
+
+
+def _kept_by(rel: Path, patterns: "tuple[str, ...]") -> bool:
+    posix = rel.as_posix()
+    return any(fnmatch.fnmatchcase(posix, p) for p in patterns)
+
+
+def stamp_paths(kernel: dict) -> "list[str]":
+    """Return the O=-relative files whose kconfig write time is normalised."""
+    return [".config", *kernel.get("stamp_headers", _DEFAULT_STAMP_HEADERS)]
+
+
+def source_record(gid: str, kernel: dict, recipe: dict, build_image: "dict[str, str]") -> str:
+    """Return the ``recipe.json`` text a guest's source archive carries."""
+    if "build_column" in kernel:
+        column = kernel["build_column"]
+        pins = (
+            f"built by scripts/provision_kmodcov_kernels.sh, column {column}: the base image "
+            "pinned by image ID and the debs pinned by sha256 in "
+            f"scripts/kmodcov_guests/toolchains/{column}.debs; the image carries the hash of "
+            "that recipe as its label otto.kmodcov.recipe"
+        )
+    else:
+        pins = recipe["images"]["kernel_pins"]
+    return (
+        json.dumps(
+            {
+                "id": gid,
+                "kernel": kernel,
+                "build_env": recipe["build_env"],
+                "build_image": build_image,
+                "kernel_image_pins": pins,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n"
+    )
+
+
 def sha256_of(path: Path) -> str:
     """Return the hex sha256 of *path*."""
     digest = hashlib.sha256()
@@ -297,6 +438,21 @@ project). ``None`` until that release exists: inputs then come from their
 upstream URLs. Either way every file is checked against its pin."""
 
 
+NO_PULL_ENV = "OTTO_KMODCOV_NO_PULL"
+"""Set to ``1`` (as the hosted workflow does), the build is mirror-only: every pinned
+input must already be on disk with its sha256, BusyBox has no fallback, and every
+``docker run`` passes ``--pull never``, so nothing is fetched from outside the mirror."""
+
+
+def no_pull() -> bool:
+    """Return whether ``OTTO_KMODCOV_NO_PULL=1`` makes this build mirror-only."""
+    return os.environ.get(NO_PULL_ENV) == "1"
+
+
+class MirrorOnlyError(PinMismatchError):
+    """A file is not in the mirror while ``OTTO_KMODCOV_NO_PULL=1`` refuses any download."""
+
+
 def input_name(entry: dict) -> str:
     """Return the file name a pinned input is kept under, in caches and in the mirror."""
     return entry.get("name") or entry["url"].rsplit("/", 1)[1]
@@ -307,13 +463,22 @@ def fetch(entry: dict, cache: Path, search: "list[Path]") -> Path:
 
     Local directories come first (*cache*, then *search*: a local mirror, copies
     already on disk); then the published mirror, or upstream while there is none.
-    A download that does not match its pin is deleted and refused.
+    A download that does not match its pin is deleted and refused. Under
+    ``OTTO_KMODCOV_NO_PULL=1`` only *search* (the ``--mirror`` directories) is read and
+    nothing is downloaded: a file not there with its pinned sha256 is refused.
     """
     name, sha256 = input_name(entry), entry["sha256"]
-    for where in [cache, *search]:
+    # Mirror-only means the mirror: a copy left in the download cache does not count.
+    for where in search if no_pull() else [cache, *search]:
         candidate = where / name
         if candidate.is_file() and sha256_of(candidate) == sha256:
             return candidate
+    if no_pull():
+        places = ", ".join(str(p) for p in search) or "no --mirror directory"
+        raise MirrorOnlyError(
+            f"{name}: not in {places} with its pinned sha256 {sha256}, and "
+            f"{NO_PULL_ENV}=1 refuses any download: put the mirrored file there first"
+        )
     url = f"{MIRROR_BASE_URL}/{name}" if MIRROR_BASE_URL else entry["url"]
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / name
@@ -390,8 +555,16 @@ def required_lost(
 
 
 def required_symbols(kernel: dict) -> "set[str]":
-    """Return the symbols a guest's build stops without: the core set and its checks."""
-    return set(REQUIRED_SYMBOLS) | {f"CONFIG_{c}" for c in kernel["checks"]}
+    """Return the symbols a guest's build stops without.
+
+    They are the core set, the entry's checks and its ``required`` symbols
+    (prerequisites that are not checks).
+    """
+    return (
+        set(REQUIRED_SYMBOLS)
+        | {f"CONFIG_{c}" for c in kernel["checks"]}
+        | {f"CONFIG_{s}" for s in kernel.get("required", [])}
+    )
 
 
 def missing_symbols(config: str, frag: "list[tuple[str, str | None]]") -> "list[str]":
@@ -500,6 +673,8 @@ def _docker(
     network: bool = False,
 ) -> int:
     args = ["docker", "run", "--rm", "--platform", platform, "--hostname", "otto"]
+    # Mirror-only: an image that was not loaded is refused, never resolved from a registry.
+    args += ["--pull", "never"] if no_pull() else []
     args += [] if network else ["--network", "none"]
     args += ["-u", f"{os.getuid()}:{os.getgid()}"] if image.startswith("otto-") else []
     for host, guest in mounts.items():
@@ -515,8 +690,18 @@ def _docker(
         ).returncode
 
 
-def image_record(image: str) -> "dict[str, str]":
-    """Return the local image ID (and its ``otto.kmodcov.recipe`` label, if any) a build ran in."""
+def image_record(
+    image: str, name: "str | None" = None, *, pinned: "list[str] | None" = None
+) -> "dict[str, str]":
+    """Return the image ID (and its ``otto.kmodcov.recipe`` label, if any) a build ran in.
+
+    *name*, when given, is what the record calls the image: the recipe's pinned name
+    for one that was run by its image ID. *pinned*, when it is the recipe's pair of IDs
+    for one image (manifest digest first, see :func:`local_image_id`), makes the record
+    name the first of them whichever one docker reports, so the record of one image is
+    the same bytes on either image store. Anything else, and any image outside the
+    pair, is recorded by the ID docker reports.
+    """
     out = subprocess.run(  # noqa: S603 -- docker with fixed arguments, no shell
         ["docker", "image", "inspect", "--format", "{{json .}}", image],  # noqa: S607
         capture_output=True,
@@ -525,7 +710,92 @@ def image_record(image: str) -> "dict[str, str]":
     ).stdout
     info = json.loads(out)
     labels = (info.get("Config") or {}).get("Labels") or {}
-    return {"image": image, "id": info["Id"], "recipe_label": labels.get("otto.kmodcov.recipe", "")}
+    local = info["Id"]
+    return {
+        "image": name or image,
+        "id": pinned[0] if _is_id_pair(pinned) and local in pinned else local,
+        "recipe_label": labels.get("otto.kmodcov.recipe", ""),
+    }
+
+
+# A mirrored image is pinned by two IDs: its manifest digest and its config digest.
+IDS_PER_IMAGE = 2
+
+
+def _is_id_pair(pinned: object) -> bool:
+    """Whether *pinned* is one image's two pinned IDs, each a full ``sha256:`` digest."""
+    return (
+        isinstance(pinned, list)
+        and len(pinned) == IDS_PER_IMAGE
+        and all(isinstance(p, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", p) for p in pinned)
+    )
+
+
+def _reported_ids(pinned: "list[str]") -> "dict[str, str]":
+    """Map each of *pinned*, in order, to the ID ``docker image inspect`` reports for it.
+
+    An image not found is left out. It stops at the first one reported as itself.
+    """
+    reported: "dict[str, str]" = {}
+    for want in pinned:
+        done = subprocess.run(  # noqa: S603 -- docker with fixed arguments, no shell
+            ["docker", "image", "inspect", "--format", "{{.Id}}", want],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if not done.returncode and done.stdout.strip():
+            reported[want] = done.stdout.strip()
+            if reported[want] == want:
+                break
+    return reported
+
+
+def local_image_id(pinned: "list[str]") -> "str | None":
+    """Return the pinned ID docker reports for a loaded image, or ``None``.
+
+    A loaded ``docker save`` tarball has a different local image ID on each docker image
+    store: its manifest (or manifest list) digest on the containerd store, its config digest
+    on the classic store. *pinned* lists the IDs to accept; the first one ``docker image
+    inspect`` reports as the image's own ID is returned.
+    """
+    return next((w for w, got in _reported_ids(pinned).items() if got == w), None)
+
+
+def dropbear_image(word: str, recipe: dict) -> str:
+    """Return the image the dropbear build of *word* runs in.
+
+    That is the recipe's ``name@digest``. Under ``OTTO_KMODCOV_NO_PULL=1`` it is the
+    local image ID instead, which must be one of the two pinned in
+    ``images.dropbear_image_ids`` (manifest digest, config digest: see
+    :func:`local_image_id`): a ``docker save`` tarball loaded with ``docker load``
+    carries no registry digest, so only the ID finds it, and an image loaded under
+    neither ID is refused, naming both.
+    """
+    key = f"dropbear-{word}"
+    if not no_pull():
+        return recipe["images"][key]
+    pinned = recipe["images"].get("dropbear_image_ids", {}).get(key, "TO-FETCH")
+    if not _is_id_pair(pinned):
+        raise MirrorOnlyError(
+            f"{key}: no pinned image ID for {recipe['images'][key]} (read {pinned!r}), and "
+            f"{NO_PULL_ENV}=1 runs images by ID only"
+        )
+    reported = _reported_ids(pinned)
+    image_id = next((w for w, got in reported.items() if got == w), None)
+    if image_id:
+        return image_id
+    both = " or ".join(pinned)
+    found = sorted(set(reported.values()))
+    if found:
+        raise MirrorOnlyError(
+            f"{key}: the local image is {', '.join(found)}, not the pinned {both} "
+            f"({recipe['images'][key]})"
+        )
+    raise MirrorOnlyError(
+        f"{key}: image {both} ({recipe['images'][key]}) is not loaded, and "
+        f"{NO_PULL_ENV}=1 never pulls: docker load its mirrored tarball first"
+    )
 
 
 PROVISION_SCRIPT = REPO_ROOT / "scripts" / "provision_kmodcov_kernels.sh"
@@ -558,6 +828,37 @@ def provision_recipe(column: str, script: Path = PROVISION_SCRIPT) -> str:
     return recipe
 
 
+def column_unready(column: str, script: Path = PROVISION_SCRIPT) -> "str | None":
+    """Return why provisioning cannot yet build *column*, or ``None`` when it can.
+
+    The script is sourced as ``provision_recipe`` sources it (its source guard keeps
+    ``main`` from running) and its own ``column_ready`` answers; a script without
+    ``column_ready`` treats every column as ready. A script that is missing, or that
+    fails or exits while being sourced, is itself a refusal. The script is sourced as a
+    command of its own under errexit: on the left of ``||`` bash would ignore errexit
+    inside it, and a command failing part-way would go unnoticed. The ``sourced`` line
+    catches a script that exits early with status 0.
+    """
+    program = (
+        'set -e; source "$1"; echo sourced; '
+        'if declare -F column_ready >/dev/null; then column_ready "$2"; fi'
+    )
+    done = subprocess.run(  # noqa: S603 -- bash with a fixed program and arguments
+        ["bash", "-c", program, "bash", str(script), column],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    stderr = done.stderr.strip()
+    if "sourced" not in done.stdout.splitlines():
+        return f"{column}: could not source {script} (exit {done.returncode})" + (
+            f": {stderr}" if stderr else ""
+        )
+    if done.returncode:
+        return stderr or f"{column} is not ready (exit {done.returncode})"
+    return None
+
+
 def image_pin_mismatch(image: str, label: str, expected: str) -> "str | None":
     """Return why *image* may not be built in, or ``None`` when its label is the pinned recipe."""
     if label == expected:
@@ -584,10 +885,11 @@ def _make(kernel: dict, recipe: dict) -> str:
             "make -C /work/src O=/work/o",
             f"ARCH={kernel['arch']}",
             shlex.quote(f"CC={kernel['cc']}"),
-            "HOSTCC=gcc-4.7",
+            shlex.quote(f"HOSTCC={host_cc(kernel)}"),
             shlex.quote(
                 f"HOSTCFLAGS_gen_init_cpio.o=-include /otto-shims/fixed_time.h -DOTTO_EPOCH={epoch}"
             ),
+            *make_vars(kernel),
         ]
     )
 
@@ -595,8 +897,26 @@ def _make(kernel: dict, recipe: dict) -> str:
 _O_SKIP = re.compile(r"(\.o|\.ko|\.a|\.mod\.c|\.cmd|\.gz|\.bin|\.elf|\.lds|\.s)$")
 
 
-def _trimmed_tree(src: Path, o: Path, arch_dir: str, dest: Path) -> None:
-    """Merge what an out-of-tree module build reads from the source and the O= tree."""
+def _o_dropped(rel: Path) -> bool:
+    """Whether the default trimming drops *rel* of the O= tree."""
+    if rel.parts[0] in ("include2", "source", "usr") or rel.as_posix() in (
+        "Makefile",
+        "vmlinux",
+        ".config.old",  # oldconfig's backup: only kconfig's write time differs
+    ):
+        return True
+    generated = "boot" in rel.parts or rel.name.startswith(".tmp") or _O_SKIP.search(rel.name)
+    return bool(generated) and (rel.parts[0] != "scripts" or rel.name.endswith((".o", ".cmd")))
+
+
+def _trimmed_tree(
+    src: Path, o: Path, arch_dir: str, dest: Path, rules: TreeRules = TreeRules()
+) -> None:
+    """Merge what an out-of-tree module build reads from the source and the O= tree.
+
+    *rules* keeps files the default drops; it never drops one the default keeps. The
+    O= tree is merged second, so where both sides keep a path the O= copy wins.
+    """
     keep_asm = {"asm-generic", f"asm-{arch_dir}"}
     if arch_dir == "x86_64":
         keep_asm.add("asm-i386")  # 2.6.16's x86_64 headers include some of i386's
@@ -618,7 +938,7 @@ def _trimmed_tree(src: Path, o: Path, arch_dir: str, dest: Path) -> None:
             )
         elif re.match(r"(Makefile|Kbuild|Kconfig)", rel.name):
             keep = True
-        if keep:
+        if keep or _kept_by(rel, rules.keep_src):
             target = dest / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             if path.is_symlink():
@@ -629,14 +949,7 @@ def _trimmed_tree(src: Path, o: Path, arch_dir: str, dest: Path) -> None:
         rel = path.relative_to(o)
         if path.is_dir() and not path.is_symlink():
             continue
-        if rel.parts[0] in ("include2", "source", "usr") or rel.as_posix() in (
-            "Makefile",
-            "vmlinux",
-            ".config.old",  # oldconfig's backup: only kconfig's write time differs
-        ):
-            continue
-        generated = "boot" in rel.parts or rel.name.startswith(".tmp") or _O_SKIP.search(rel.name)
-        if generated and (rel.parts[0] != "scripts" or rel.name.endswith((".o", ".cmd"))):
+        if not _kept_by(rel, rules.keep_o) and _o_dropped(rel):
             continue
         target = dest / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -667,15 +980,17 @@ def build_kernel(
 def _build_kernel(
     gid: str, recipe: dict, out: Path, work: Path, cache: Path, search: "list[Path]", jobs: int
 ) -> None:
-    kernel = recipe["kernels"][gid]
-    build_image = image_record(recipe["images"]["kernel"])
+    kernel = kernel_entry(recipe, gid)
+    image = build_image_name(kernel, recipe)
+    build_image = image_record(image)
     refused = image_pin_mismatch(
         build_image["image"],
         build_image["recipe_label"],
-        provision_recipe(recipe["images"]["kernel_column"]),
+        provision_recipe(build_column(kernel, recipe)),
     )
     if refused:
         raise BuildError(f"{gid}: {refused}")
+    rules = tree_rules(kernel, recipe)
     (work / "shims").mkdir(parents=True)
     log = out / f"{gid}-build.log"
     log.write_text("")
@@ -715,7 +1030,7 @@ def _build_kernel(
     make = _make(kernel, recipe)
 
     def run(cmd: str) -> None:
-        rc = _docker(recipe["images"]["kernel"], mounts, cmd, log, env=env)
+        rc = _docker(image, mounts, cmd, log, env=env)
         if rc:
             raise BuildError(f"{gid}: `{cmd}` exited {rc}; see {log}")
 
@@ -735,12 +1050,7 @@ def _build_kernel(
     run(f"{make} -j{jobs} bzImage")
     run(f"{make} -j{jobs} modules")
     stamp = recipe["build_env"]["KBUILD_BUILD_TIMESTAMP"]
-    stamped_files = (
-        config_path,
-        work / "o" / "include" / "linux" / "autoconf.h",
-        work / "o" / "include" / "config" / "auto.conf",  # from 2.6.18
-    )
-    for stamped in stamped_files:
+    for stamped in (work / "o" / rel for rel in stamp_paths(kernel)):
         if stamped.is_file():
             stamped.write_text(normalise_config_stamp(stamped.read_text(), stamp))
     elapsed = time.monotonic() - started
@@ -749,7 +1059,7 @@ def _build_kernel(
     shutil.copyfile(boot, out / f"{gid}.bzImage")
     shutil.copyfile(config_path, out / f"{gid}-config")
     tree = work / "buildtree"
-    _trimmed_tree(work / "src", work / "o", arch_dir, tree)
+    _trimmed_tree(work / "src", work / "o", arch_dir, tree, rules)
     deterministic_tar_xz(tree, out / f"{gid}-buildtree.tar.xz", f"{gid}-buildtree")
     # The record: everything but the upstream snapshot, which the mirror holds
     # once, under its pinned name.
@@ -761,20 +1071,7 @@ def _build_kernel(
     for f in kernel["frags"]:
         shutil.copyfile(RECIPE_DIR / "config" / f, source / "config" / f)
     shutil.copyfile(config_path, source / "config" / f"{gid}-config")
-    (source / "recipe.json").write_text(
-        json.dumps(
-            {
-                "id": gid,
-                "kernel": kernel,
-                "build_env": recipe["build_env"],
-                "build_image": build_image,
-                "kernel_image_pins": recipe["images"]["kernel_pins"],
-            },
-            indent=2,
-            sort_keys=True,
-        )
-        + "\n"
-    )
+    (source / "recipe.json").write_text(source_record(gid, kernel, recipe, build_image))
     deterministic_tar_xz(source, out / f"{gid}-source.tar.xz", f"{gid}-source")
     with log.open("a") as fh:
         fh.write(f"built in {elapsed:.0f} s\n")
@@ -826,7 +1123,7 @@ def _dropbear(
     # userland is i686 all the same, so both run as linux/amd64.
     platform = "linux/amd64"
     rc = _docker(
-        recipe["images"][f"dropbear-{word}"],
+        dropbear_image(word, recipe),
         {work: "/b"},
         _DROPBEAR_BUILD + f"chown -R {os.getuid()}:{os.getgid()} /b\n",
         log,
@@ -840,6 +1137,37 @@ def _dropbear(
     return binaries
 
 
+def select_busybox(release: BusyBoxRelease, search: "list[Path]") -> Path:
+    """Return the first copy of *release* in *search* that passes its pin, else the cached one.
+
+    The ``--mirror`` directories are read first, so a build from the inputs mirror
+    never asks another host; a copy there that fails verification is passed over.
+    With none, :func:`busybox_binary` supplies it (its cache, then its own sources),
+    except under ``OTTO_KMODCOV_NO_PULL=1``, where a missing, unpinned or mismatched
+    mirror copy is refused.
+    """
+    reasons = []
+    for directory in search:
+        candidate = directory / release.filename
+        if not candidate.is_file():
+            reasons.append(f"{candidate}: missing")
+            continue
+        try:
+            verify_busybox(release, candidate)
+        except BusyBoxUnavailableError as exc:
+            print(f"passed over {candidate}: {exc}", file=sys.stderr)
+            reasons.append(f"{candidate}: {exc}")
+            continue
+        return candidate
+    if no_pull():
+        raise MirrorOnlyError(
+            f"{release.filename}: no verified copy in the mirror "
+            f"({'; '.join(reasons) or 'no --mirror given'}), and {NO_PULL_ENV}=1 "
+            "refuses any other source"
+        )
+    return busybox_binary(release)
+
+
 def build_userland(
     word: str, recipe: dict, out: Path, work_root: Path, cache: Path, search: "list[Path]"
 ) -> None:
@@ -848,7 +1176,7 @@ def build_userland(
     log.write_text("")
     name = recipe["userland"][word]["busybox"]
     release = next(r for r in BUSYBOX_MATRIX if r.filename == name)
-    busybox = busybox_binary(release)
+    busybox = select_busybox(release, search)
     mirror_input(busybox, out, release.filename)
     dropbear, dropbearkey = _dropbear(word, recipe, out, work_root, cache, search, log)
     (out / f"initramfs-{word}.cpio.gz").write_bytes(
@@ -876,7 +1204,15 @@ def build_userland(
                 },
                 "dropbear_build": _DROPBEAR_BUILD,
                 "apks": recipe["dropbear_apks"][word],
-                "images": {"dropbear": image_record(recipe["images"][f"dropbear-{word}"])},
+                "images": {
+                    "dropbear": image_record(
+                        dropbear_image(word, recipe),
+                        recipe["images"][f"dropbear-{word}"],
+                        pinned=recipe["images"]
+                        .get("dropbear_image_ids", {})
+                        .get(f"dropbear-{word}"),
+                    )
+                },
             },
             indent=2,
             sort_keys=True,
@@ -990,8 +1326,64 @@ MACHINE_OPTIONS: "tuple[str, ...]" = (
     "-nographic",
     "-no-reboot",
 )
-"""The machine the smoke boots every guest on. test1's kmodcov-guest units boot the
-same one (the Vagrantfile's kmodcov-guests provisioner; a unit test holds them equal)."""
+"""The machine the smoke boots a guest on, at the default memory. test1's kmodcov-guest
+units boot the same one (the Vagrantfile's kmodcov-guests provisioner; a unit test holds
+them equal)."""
+
+
+def machine_options(kernel: dict) -> "list[str]":
+    """Return :data:`MACHINE_OPTIONS` with *kernel*'s smoke memory (MB) as ``-m``."""
+    options = list(MACHINE_OPTIONS)
+    options[options.index("-m") + 1] = str(kernel.get("smoke", {}).get("memory_mb", 256))
+    return options
+
+
+def release_pattern(kernel: dict) -> "re.Pattern[str]":
+    """Return the pattern whose first group is *kernel*'s ``uname -r`` on its own line."""
+    regex = kernel.get("smoke", {}).get("release_regex", r"^(2\.6\.\d+\.\d+)\s*$")
+    return re.compile(regex, re.MULTILINE)
+
+
+def uname_release(kernel: dict, text: str) -> str:
+    """Return the first release *kernel*'s pattern finds in *text*, or ``""``."""
+    return (release_pattern(kernel).findall(text) or [""])[0]
+
+
+def release_refusal(kernel: dict, release: str) -> "str | None":
+    """Return why *release* is not *kernel*'s own ``uname -r``, or ``None`` when it is.
+
+    The pattern only says a release has the right shape; the entry's ``version`` says
+    which release this guest must report.
+    """
+    if not release:
+        return f"no release matching {release_pattern(kernel).pattern!r}"
+    if release != kernel["version"]:
+        return f"uname -r gave {release!r}, but this guest is {kernel['version']}"
+    return None
+
+
+def kernel_cmdline(gid: str, kernel: dict) -> str:
+    """Return the kernel command line a guest boots with: the lab address, then the entry's."""
+    line = (
+        "console=ttyS0 panic=1 otto.ip=10.0.2.15 otto.mask=255.255.255.0 "
+        f"otto.gw=10.0.2.2 otto.host={gid}"
+    )
+    extra = " ".join(kernel.get("cmdline", []))
+    return f"{line} {extra}" if extra else line
+
+
+def smoke_module_command(gid: str, kernel: dict) -> str:
+    """Return the ``make`` line that builds the smoke module against *gid*'s build tree."""
+    return " ".join(
+        [
+            f"make -C /work/{gid}-buildtree M=/work/mod ARCH={kernel['arch']}",
+            shlex.quote(f"CC={kernel['cc']}"),
+            shlex.quote(f"HOSTCC={host_cc(kernel)}"),
+            *make_vars(kernel),
+            "modules",
+        ]
+    )
+
 
 GUEST_NIC = "e1000"
 """The NIC model the guest kernels' configs carry a driver for."""
@@ -1192,7 +1584,7 @@ def _boot(
         qemu,
         "-L",
         str(Path(qemu).parents[1] / "share" / "qemu"),
-        *MACHINE_OPTIONS,
+        *machine_options(kernel),
     ]
     args += ["-serial", f"file:{serial}", "-monitor", "none", "-display", "none"]
     args += [
@@ -1202,13 +1594,7 @@ def _boot(
         f"{GUEST_NIC},netdev=n0",
     ]
     args += ["-kernel", str(bzimage), "-initrd", str(initrd)]
-    args += [
-        "-append",
-        (
-            "console=ttyS0 panic=1 otto.ip=10.0.2.15 otto.mask=255.255.255.0 "
-            f"otto.gw=10.0.2.2 otto.host={gid}"
-        ),
-    ]
+    args += ["-append", kernel_cmdline(gid, kernel)]
     proc = subprocess.Popen(  # noqa: S603 -- the qemu binary and fixed argv, no shell
         args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
@@ -1244,8 +1630,12 @@ def smoke(
     """Boot one guest, log in over telnet and ssh, load a module; return 0 on a clean run."""
     import asyncio
 
-    kernel = recipe["kernels"][gid]
-    word = "32" if kernel["arch"] == "i386" else "64"
+    kernel = kernel_entry(recipe, gid)
+    refused = entry_unready(gid, kernel, recipe)
+    if refused:
+        print(f"REFUSED: {refused}", file=sys.stderr)
+        return 1
+    word = word_of_entry(kernel)
     work = work_root / f"{gid}-smoke"
     if work.exists():
         shutil.rmtree(work)
@@ -1256,15 +1646,10 @@ def smoke(
         tar.extractall(work, filter="fully_trusted")  # noqa: S202 - our own archive
     (work / "mod" / "otto_smoke.c").write_text(_SMOKE_C)
     (work / "mod" / "Makefile").write_text("obj-m := otto_smoke.o\n")
-    cc = shlex.quote("CC=" + kernel["cc"])
-    cmd = (
-        f"make -C /work/{gid}-buildtree M=/work/mod ARCH={kernel['arch']} {cc} "
-        "HOSTCC=gcc-4.7 modules"
-    )
     rc = _docker(
-        recipe["images"]["kernel"],
+        build_image_name(kernel, recipe),
         {work: "/work"},
-        cmd,
+        smoke_module_command(gid, kernel),
         log,
         env=build_env(recipe)
         | {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
@@ -1311,9 +1696,9 @@ def smoke(
             result["telnet"] = True
             result["insmod_rc"] = (re.findall(r"INSMOD_RC=(\d+)", transcript) or [None])[-1]
             result["rmmod_rc"] = (re.findall(r"RMMOD_RC=(\d+)", transcript) or [None])[-1]
-            result["release"] = (
-                re.findall(r"^(2\.6\.\d+\.\d+)\s*$", transcript, re.MULTILINE) or [""]
-            )[0]
+            result["release"] = uname_release(kernel, transcript)
+            if result["release"]:
+                result["release_refused"] = release_refusal(kernel, str(result["release"]))
             step("ssh login")
             try:
                 result["ssh"] = await _ssh_uname(guest.ssh_port)
@@ -1386,6 +1771,8 @@ def smoke_verdict(result: "dict[str, object]") -> "tuple[bool, str]":
         not result.get("release") or result.get("ssh") != result.get("release")
     ):
         return False, f"ssh uname -r gave {result.get('ssh')!r}, telnet {result.get('release')!r}"
+    if result.get("release_refused"):
+        return False, str(result["release_refused"])
     if not result.get("guest_up"):
         return False, "the serial capture has no OTTO_GUEST_UP line: the kernel log is missing"
     if result.get("console_findings"):
@@ -1411,8 +1798,13 @@ def logins(
     """
     import asyncio
 
-    kernel = load_recipe()["kernels"][gid]
-    word = "32" if kernel["arch"] == "i386" else "64"
+    recipe = load_recipe()
+    kernel = kernel_entry(recipe, gid)
+    refused = entry_unready(gid, kernel, recipe)
+    if refused:
+        print(f"REFUSED: {refused}", file=sys.stderr)
+        return 1
+    word = word_of_entry(kernel)
     log = out / f"{gid}-logins.log"
     log.write_text("")
     kernel_image = bzimage or out / f"{gid}.bzImage"
@@ -1454,7 +1846,8 @@ def logins(
         for i in range(ssh_count):
             try:
                 release = await _ssh_uname(guest.ssh_port)
-                ssh.append("ok" if release.startswith("2.6.") else f"uname -r gave {release!r}")
+                refused = release_refusal(kernel, uname_release(kernel, release.strip()))
+                ssh.append("ok" if refused is None else f"uname -r gave {release!r}: {refused}")
             except Exception as exc:  # noqa: BLE001 - the verdict names it
                 ssh.append(f"FAILED: {type(exc).__name__}: {exc}")
             note(f"ssh {i + 1}/{ssh_count} {ssh[-1]}")
@@ -1536,12 +1929,70 @@ def sizes(out: Path) -> int:
     return 0
 
 
+def guest_assets(gids: "list[str]", recipe: dict, with_userland: bool) -> "list[str]":
+    """Return the release asset names *gids* build, userland files after the guests' own."""
+    names = [
+        f"{g}{suffix}"
+        for g in gids
+        for suffix in (".bzImage", "-buildtree.tar.xz", "-config", "-source.tar.xz")
+    ]
+    if with_userland:
+        for word in sorted({word_of_entry(kernel_entry(recipe, g)) for g in gids}, key=int):
+            names += [f"initramfs-{word}.cpio.gz", f"userland-source-{word}.tar.xz"]
+    return names
+
+
+def _list_command(args: argparse.Namespace) -> int:
+    """Print the ids, build columns or asset names of the named guests, one per line."""
+    unknown = [g for g in args.ids if g not in GUEST_IDS]
+    if unknown:
+        for gid in unknown:
+            print(f"{gid} is not a guest id; the set is: {' '.join(GUEST_IDS)}", file=sys.stderr)
+        return 2
+    recipe = load_recipe()
+    if args.command == "columns":
+        lines = list(dict.fromkeys(build_column(kernel_entry(recipe, g), recipe) for g in args.ids))
+    elif args.command == "assets":
+        lines = guest_assets(args.ids, recipe, args.with_userland)
+    else:
+        if args.ids:
+            gids = list(args.ids)
+        else:
+            published = set(published_guests()) if args.unpublished else set()
+            gids = [g for g in GUEST_IDS if g not in published]
+        columns = dict.fromkeys(build_column(kernel_entry(recipe, g), recipe) for g in gids)
+        refusals = [r for g in gids if (r := entry_unready(g, kernel_entry(recipe, g), recipe))]
+        refusals += [r for c in columns if (r := column_unready(c))]
+        if refusals:
+            for refusal in refusals:
+                print(f"REFUSED: {refusal}", file=sys.stderr)
+            return 1
+        lines = gids
+    for line in lines:
+        print(line)
+    return 0
+
+
 def main(argv: "list[str] | None" = None) -> int:
-    """Run the build, smoke, logins or sizes subcommand."""
+    """Run the build, smoke, logins, sizes, ids, columns or assets subcommand."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    ids = sub.add_parser("ids", help="print guest ids that can be built, one per line")
+    ids.add_argument("ids", nargs="*", metavar="id", help="these ids (default: every id)")
+    ids.add_argument(
+        "--unpublished", action="store_true", help="without ids: only those with no pinned kernel"
+    )
+    columns = sub.add_parser("columns", help="print the distinct build columns of the ids")
+    columns.add_argument("ids", nargs="+", metavar="id")
+    assets = sub.add_parser("assets", help="print the release asset names the ids build")
+    assets.add_argument("ids", nargs="+", metavar="id")
+    assets.add_argument(
+        "--with-userland",
+        action="store_true",
+        help="also the initramfs and userland record of each word size",
+    )
     for name in ("build", "smoke", "logins", "sizes"):
         p = sub.add_parser(name)
         p.add_argument("--out", type=Path, required=True, help="where the outputs are written")
@@ -1591,6 +2042,8 @@ def main(argv: "list[str] | None" = None) -> int:
                 help="boot this kernel image instead of <out>/<id>.bzImage",
             )
     args = parser.parse_args(argv)
+    if args.command in ("ids", "columns", "assets"):
+        return _list_command(args)
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     if args.command == "sizes":
@@ -1601,7 +2054,20 @@ def main(argv: "list[str] | None" = None) -> int:
     work = (args.work or out.parent / "kmodcov-guests-work").resolve()
     if args.command == "smoke":
         return smoke(args.ids[0], recipe, out, work, args.qemu_dir, args.bzimage)
-    words = sorted({"32" if recipe["kernels"][g]["arch"] == "i386" else "64" for g in args.ids})
+    refusals = [
+        r
+        for g in args.ids
+        for r in (
+            entry_unready(g, kernel_entry(recipe, g), recipe),
+            column_unready(build_column(kernel_entry(recipe, g), recipe)),
+        )
+        if r
+    ]
+    if refusals:
+        for refusal in refusals:
+            print(f"REFUSED: {refusal}", file=sys.stderr)
+        return 1
+    words = sorted({word_of_entry(kernel_entry(recipe, g)) for g in args.ids})
     results: "dict[str, str]" = {}
     # Always rebuilt (it is small): a recipe change can never leave a stale image.
     for word in words:

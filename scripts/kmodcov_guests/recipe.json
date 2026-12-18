@@ -188,6 +188,729 @@
         "ACPI": "on for a clock calibration reference (PM timer, HPET): without it 7 of 20 boots failed to calibrate the TSC against the PIT, cpu_khz stayed 0 and every one of those boots printed WARNING at apic.c:1261 (setup_local_APIC); with it 20 of 20 boots calibrated (against HPET when the PIT failed) and none warned. PM, ACPI, X86_PM_TIMER and HPET_TIMER are required symbols",
         "DEBUG_PAGEALLOC": "off. With it every boot oopsed (1 smoke and 10 boots, logs boots/kg2632-64-final-01..10.log and kg2632-64-smoke-r2-01.log under the build output): 'BUG: unable to handle kernel paging request at 000000008131e030', 'IP: vprintk+0x37/0x4d0', 'Thread overran stack, or stack corrupted', 'Oops: 0002 [#1] PREEMPT SMP DEBUG_PAGEALLOC', then 'Kernel panic'. It is the boot path: 'Pid: 0, comm: swapper', and 'Modules linked in:' is empty in the log, so no module (kmodcov or other) was loaded. The trace passes through kmemleak create_object, kmem_cache_alloc/cache_alloc_refill and warn_slowpath, but the cause inside the kernel is not attributed: a debug option that breaks boot on this version under emulation. Without it (only that option changed) 10 of 10 boots and the smoke were clean"
       }
+    },
+    "kg313-64": {
+      "version": "3.13.11",
+      "source": {
+        "url": "https://cdn.kernel.org/pub/linux/kernel/v3.x/linux-3.13.11.tar.xz",
+        "sha256": "fcd2fe4039246480f43ec4b8c965a9b04c316e4061a88b9fd867656b412d11da"
+      },
+      "arch": "x86_64",
+      "cc": "gcc",
+      "hostcc": "gcc",
+      "build_column": "3.13-amd64",
+      "patches": [],
+      "frags": [
+        "base-modern.frag",
+        "net-modern.frag",
+        "debug-3.13.frag"
+      ],
+      "required": [
+        "ETHERNET",
+        "NET_VENDOR_INTEL",
+        "UNIX98_PTYS"
+      ],
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "SLUB_DEBUG",
+        "SLUB_DEBUG_ON",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DEBUG_OBJECTS_TIMERS",
+        "DEBUG_OBJECTS_WORK",
+        "DEBUG_OBJECTS_RCU_HEAD",
+        "DEBUG_OBJECTS_PERCPU_COUNTER",
+        "DEBUG_KMEMLEAK",
+        "DEBUG_VM",
+        "DEBUG_VM_RB",
+        "DEBUG_VIRTUAL",
+        "DEBUG_MEMORY_INIT",
+        "DEBUG_PER_CPU_MAPS",
+        "DEBUG_SHIRQ",
+        "DETECT_HUNG_TASK",
+        "DEBUG_PREEMPT",
+        "DEBUG_RT_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_ATOMIC_SLEEP",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_PAGEALLOC",
+        "DEBUG_STACKOVERFLOW",
+        "DEBUG_CREDENTIALS",
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_PI_LIST",
+        "DEBUG_WRITECOUNT"
+      ],
+      "check_notes": {
+        "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
+        "DEBUG_KOBJECT_RELEASE": "a self-test or fault injector, not a check",
+        "DEBUG_OBJECTS_SELFTEST": "a self-test or fault injector, not a check",
+        "DEBUG_KMEMLEAK_TEST": "a self-test or fault injector, not a check",
+        "DEBUG_LOCKING_API_SELFTESTS": "a self-test or fault injector, not a check",
+        "DEBUG_WW_MUTEX_SLOWPATH": "a self-test or fault injector, not a check",
+        "PROVE_RCU_REPEATEDLY": "a self-test or fault injector, not a check",
+        "PROVE_RCU_DELAY": "a self-test or fault injector, not a check",
+        "FAIL_PAGE_ALLOC": "a self-test or fault injector, not a check",
+        "SLUB_STATS": "reports or counts, checks nothing",
+        "LOCK_STAT": "reports or counts, checks nothing",
+        "DEBUG_STACK_USAGE": "reports or counts, checks nothing",
+        "RCU_TRACE": "reports or counts, checks nothing",
+        "DEBUG_LOCKDEP": "debugs lockdep itself",
+        "DEBUG_KMEMLEAK_DEFAULT_OFF": "kept off: it would leave the leak detector off at boot",
+        "DEBUG_SLAB": "SLUB guest",
+        "PAGE_POISONING": "hidden; selected only where the arch lacks ARCH_SUPPORTS_DEBUG_PAGEALLOC, which x86 has",
+        "HARDLOCKUP_DETECTOR": "built in (def_bool y under LOCKUP_DETECTOR; x86 selects PERF_EVENTS and HAVE_PERF_EVENTS_NMI), but not counted as a check: it fires from a perf NMI that QEMU TCG does not provide, and the hosted boot reports \"NMI watchdog: disabled (cpu0): hardware events not enabled\"",
+        "SPARSE_RCU_POINTER": "a sparse annotation, not a runtime check",
+        "KASAN": "not offered: x86_64 KASAN arrived in 4.0",
+        "DEBUG_HIGHMEM": "no high memory on x86_64"
+      },
+      "smoke": {
+        "release_regex": "^(\\d+\\.\\d+\\.\\d+)\\s*$",
+        "memory_mb": 512
+      },
+      "stamp_headers": [
+        "include/generated/autoconf.h",
+        "include/config/auto.conf"
+      ],
+      "tree_rules": "kbuild-3",
+      "variants": {
+        "gcov": {
+          "frags": [
+            "gcov.frag"
+          ],
+          "checks": [
+            "GCOV_KERNEL"
+          ],
+          "check_notes": {
+            "GCOV_KERNEL": "the kernel's own gcov, for coverage = \"kernel\"; otto_kmodcov is refused here (the kernel exports the same __gcov_* names), so this build is separate"
+          }
+        }
+      }
+    },
+    "kg44-64": {
+      "version": "4.4.302",
+      "source": {
+        "url": "https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.4.302.tar.xz",
+        "sha256": "35017bb40b604e0b577fc2b87e727632b46608a2ba3a4f5858b9177f58f376b3"
+      },
+      "arch": "x86_64",
+      "cc": "gcc",
+      "hostcc": "gcc",
+      "build_column": "4.4-amd64",
+      "patches": [],
+      "frags": [
+        "base-modern.frag",
+        "net-modern.frag",
+        "debug-4.4.frag",
+        "kasan.frag"
+      ],
+      "required": [
+        "ETHERNET",
+        "NET_VENDOR_INTEL",
+        "UNIX98_PTYS",
+        "MULTIUSER",
+        "X86_MPPARSE"
+      ],
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "SLUB_DEBUG",
+        "SLUB_DEBUG_ON",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DEBUG_OBJECTS_TIMERS",
+        "DEBUG_OBJECTS_WORK",
+        "DEBUG_OBJECTS_RCU_HEAD",
+        "DEBUG_OBJECTS_PERCPU_COUNTER",
+        "DEBUG_KMEMLEAK",
+        "DEBUG_VM",
+        "DEBUG_VM_RB",
+        "DEBUG_VIRTUAL",
+        "DEBUG_MEMORY_INIT",
+        "DEBUG_PER_CPU_MAPS",
+        "DEBUG_SHIRQ",
+        "DETECT_HUNG_TASK",
+        "DEBUG_PREEMPT",
+        "DEBUG_RT_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_ATOMIC_SLEEP",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_PAGEALLOC",
+        "DEBUG_STACKOVERFLOW",
+        "DEBUG_CREDENTIALS",
+        "LOCKUP_DETECTOR",
+        "DEBUG_PI_LIST",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_VMACACHE",
+        "RCU_EQS_DEBUG",
+        "PROVE_RCU",
+        "KASAN"
+      ],
+      "check_notes": {
+        "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
+        "DEBUG_KOBJECT_RELEASE": "a self-test or fault injector, not a check",
+        "DEBUG_OBJECTS_SELFTEST": "a self-test or fault injector, not a check",
+        "DEBUG_KMEMLEAK_TEST": "a self-test or fault injector, not a check",
+        "DEBUG_LOCKING_API_SELFTESTS": "a self-test or fault injector, not a check",
+        "DEBUG_WW_MUTEX_SLOWPATH": "a self-test or fault injector, not a check",
+        "PROVE_RCU_REPEATEDLY": "a self-test or fault injector, not a check",
+        "FAIL_PAGE_ALLOC": "a self-test or fault injector, not a check",
+        "SLUB_STATS": "reports or counts, checks nothing",
+        "LOCK_STAT": "reports or counts, checks nothing",
+        "DEBUG_STACK_USAGE": "reports or counts, checks nothing",
+        "PAGE_OWNER": "reports or counts, checks nothing",
+        "RCU_TRACE": "reports or counts, checks nothing",
+        "DEBUG_LOCKDEP": "debugs lockdep itself",
+        "DEBUG_KMEMLEAK_DEFAULT_OFF": "kept off: it would leave the leak detector off at boot",
+        "DEBUG_SLAB": "SLUB guest",
+        "PAGE_POISONING": "hidden in 4.4 (mm/Kconfig.debug:30-31, v4.4.302); selected only without ARCH_SUPPORTS_DEBUG_PAGEALLOC, which x86 has; absent from the hosted build's .config",
+        "HARDLOCKUP_DETECTOR": "built in (def_bool y under LOCKUP_DETECTOR; x86 selects PERF_EVENTS and HAVE_PERF_EVENTS_NMI), but not counted as a check: it fires from a perf NMI that QEMU TCG does not provide, and the hosted boot reports \"NMI watchdog: disabled (cpu0): hardware events not enabled\"",
+        "SPARSE_RCU_POINTER": "a sparse annotation, not a runtime check",
+        "DEBUG_HIGHMEM": "no high memory on x86_64"
+      },
+      "cmdline": [
+        "pci=noacpi",
+        "debug_pagealloc=on"
+      ],
+      "smoke": {
+        "release_regex": "^(\\d+\\.\\d+\\.\\d+)\\s*$",
+        "memory_mb": 512
+      },
+      "stamp_headers": [
+        "include/generated/autoconf.h",
+        "include/config/auto.conf"
+      ],
+      "tree_rules": "kbuild-3",
+      "variants": {
+        "gcov": {
+          "frags": [
+            "gcov.frag"
+          ],
+          "checks": [
+            "GCOV_KERNEL"
+          ],
+          "check_notes": {
+            "GCOV_KERNEL": "the kernel's own gcov, for coverage = \"kernel\"; otto_kmodcov is refused here (the kernel exports the same __gcov_* names), so this build is separate"
+          }
+        }
+      }
+    },
+    "kg54-64": {
+      "version": "5.4.302",
+      "source": {
+        "url": "https://cdn.kernel.org/pub/linux/kernel/v5.x/linux-5.4.302.tar.xz",
+        "sha256": "ae6a3207f12aa4d6cfb0fa793ec9da4a6fcdfdcb57d869d63d6b77e3a8c1423d"
+      },
+      "arch": "x86_64",
+      "cc": "gcc",
+      "hostcc": "gcc",
+      "build_column": "5.4-amd64",
+      "patches": [],
+      "frags": [
+        "base-modern.frag",
+        "net-modern.frag",
+        "debug-5.4.frag",
+        "kasan.frag"
+      ],
+      "required": [
+        "ETHERNET",
+        "NET_VENDOR_INTEL",
+        "UNIX98_PTYS",
+        "MULTIUSER",
+        "X86_MPPARSE",
+        "DEBUG_PAGEALLOC_ENABLE_DEFAULT"
+      ],
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "SLUB_DEBUG",
+        "SLUB_DEBUG_ON",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DEBUG_OBJECTS_TIMERS",
+        "DEBUG_OBJECTS_WORK",
+        "DEBUG_OBJECTS_RCU_HEAD",
+        "DEBUG_OBJECTS_PERCPU_COUNTER",
+        "DEBUG_KMEMLEAK",
+        "DEBUG_VM",
+        "DEBUG_VM_RB",
+        "DEBUG_VIRTUAL",
+        "DEBUG_MEMORY_INIT",
+        "DEBUG_PER_CPU_MAPS",
+        "DEBUG_SHIRQ",
+        "DETECT_HUNG_TASK",
+        "DEBUG_PREEMPT",
+        "DEBUG_RT_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_ATOMIC_SLEEP",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_PAGEALLOC",
+        "DEBUG_CREDENTIALS",
+        "SOFTLOCKUP_DETECTOR",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_VMACACHE",
+        "DEBUG_VM_PGFLAGS",
+        "DEBUG_PLIST",
+        "WQ_WATCHDOG",
+        "PAGE_POISONING",
+        "RCU_EQS_DEBUG",
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_RWSEMS",
+        "DEBUG_WW_MUTEX_SLOWPATH",
+        "KASAN",
+        "KASAN_GENERIC"
+      ],
+      "check_notes": {
+        "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
+        "DEBUG_KOBJECT_RELEASE": "a self-test or fault injector, not a check",
+        "DEBUG_OBJECTS_SELFTEST": "a self-test or fault injector, not a check",
+        "DEBUG_KMEMLEAK_TEST": "a self-test or fault injector, not a check",
+        "DEBUG_LOCKING_API_SELFTESTS": "a self-test or fault injector, not a check",
+        "DEBUG_RODATA_TEST": "a self-test or fault injector, not a check",
+        "TEST_DEBUG_VIRTUAL": "a self-test or fault injector, not a check",
+        "FAIL_PAGE_ALLOC": "a self-test or fault injector, not a check",
+        "SLUB_STATS": "reports or counts, checks nothing",
+        "LOCK_STAT": "reports or counts, checks nothing",
+        "DEBUG_STACK_USAGE": "reports or counts, checks nothing",
+        "PAGE_OWNER": "reports or counts, checks nothing",
+        "DEBUG_PAGE_REF": "reports or counts, checks nothing",
+        "DEBUG_LOCKDEP": "debugs lockdep itself",
+        "DEBUG_KMEMLEAK_DEFAULT_OFF": "kept off: it would leave the leak detector off at boot",
+        "PAGE_POISONING_NO_SANITY": "weakens the check",
+        "PAGE_POISONING_ZERO": "weakens the check",
+        "DEBUG_SLAB": "SLUB guest",
+        "HARDLOCKUP_DETECTOR": "needs a perf NMI that QEMU TCG does not provide",
+        "DEBUG_STACKOVERFLOW": "x86_64 cannot select it: HAVE_DEBUG_STACKOVERFLOW is selected by X86_32 only (arch/x86/Kconfig:17)",
+        "DEBUG_HIGHMEM": "no high memory on x86_64"
+      },
+      "cmdline": [
+        "pci=noacpi",
+        "page_poison=1"
+      ],
+      "smoke": {
+        "release_regex": "^(\\d+\\.\\d+\\.\\d+)\\s*$",
+        "memory_mb": 512
+      },
+      "stamp_headers": [
+        "include/generated/autoconf.h",
+        "include/config/auto.conf"
+      ],
+      "tree_rules": "kbuild-3",
+      "variants": {
+        "gcov": {
+          "frags": [
+            "gcov.frag"
+          ],
+          "checks": [
+            "GCOV_KERNEL"
+          ],
+          "check_notes": {
+            "GCOV_KERNEL": "the kernel's own gcov, for coverage = \"kernel\"; otto_kmodcov is refused here (the kernel exports the same __gcov_* names), so this build is separate"
+          }
+        }
+      }
+    },
+    "kg515-64": {
+      "version": "5.15.227",
+      "source": {
+        "url": "https://cdn.kernel.org/pub/linux/kernel/v5.x/linux-5.15.227.tar.xz",
+        "sha256": "e866c524090e8d268eb49431f747ed561ef7fa27030073f40c4bf2e6bc9bd5fe"
+      },
+      "arch": "x86_64",
+      "cc": "gcc",
+      "hostcc": "gcc",
+      "build_column": "5.15-amd64",
+      "patches": [],
+      "frags": [
+        "base-modern.frag",
+        "net-modern.frag",
+        "debug-5.15.frag",
+        "kasan.frag"
+      ],
+      "required": [
+        "ETHERNET",
+        "NET_VENDOR_INTEL",
+        "UNIX98_PTYS",
+        "MULTIUSER",
+        "X86_MPPARSE",
+        "DEBUG_PAGEALLOC_ENABLE_DEFAULT"
+      ],
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "SLUB_DEBUG",
+        "SLUB_DEBUG_ON",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DEBUG_OBJECTS_TIMERS",
+        "DEBUG_OBJECTS_WORK",
+        "DEBUG_OBJECTS_RCU_HEAD",
+        "DEBUG_OBJECTS_PERCPU_COUNTER",
+        "DEBUG_KMEMLEAK",
+        "DEBUG_VM",
+        "DEBUG_VM_RB",
+        "DEBUG_VIRTUAL",
+        "DEBUG_MEMORY_INIT",
+        "DEBUG_PER_CPU_MAPS",
+        "DEBUG_SHIRQ",
+        "DETECT_HUNG_TASK",
+        "DEBUG_PREEMPT",
+        "DEBUG_RT_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_ATOMIC_SLEEP",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_PAGEALLOC",
+        "DEBUG_CREDENTIALS",
+        "SOFTLOCKUP_DETECTOR",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_VMACACHE",
+        "DEBUG_VM_PGFLAGS",
+        "DEBUG_VM_PGTABLE",
+        "DEBUG_PLIST",
+        "WQ_WATCHDOG",
+        "PAGE_POISONING",
+        "DEBUG_WX",
+        "DEBUG_IRQFLAGS",
+        "CSD_LOCK_WAIT_DEBUG",
+        "RCU_EQS_DEBUG",
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_RWSEMS",
+        "DEBUG_WW_MUTEX_SLOWPATH",
+        "KASAN",
+        "KASAN_GENERIC"
+      ],
+      "check_notes": {
+        "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
+        "DEBUG_KOBJECT_RELEASE": "a self-test or fault injector, not a check",
+        "DEBUG_OBJECTS_SELFTEST": "a self-test or fault injector, not a check",
+        "DEBUG_KMEMLEAK_TEST": "a self-test or fault injector, not a check",
+        "DEBUG_LOCKING_API_SELFTESTS": "a self-test or fault injector, not a check",
+        "DEBUG_RODATA_TEST": "a self-test or fault injector, not a check",
+        "TEST_DEBUG_VIRTUAL": "a self-test or fault injector, not a check",
+        "TEST_LOCKUP": "a self-test or fault injector, not a check",
+        "SLUB_KUNIT_TEST": "a self-test or fault injector, not a check",
+        "FAIL_PAGE_ALLOC": "a self-test or fault injector, not a check",
+        "SLUB_STATS": "reports or counts, checks nothing",
+        "LOCK_STAT": "reports or counts, checks nothing",
+        "DEBUG_STACK_USAGE": "reports or counts, checks nothing",
+        "PAGE_OWNER": "reports or counts, checks nothing",
+        "DEBUG_PAGE_REF": "reports or counts, checks nothing",
+        "PTDUMP_DEBUGFS": "reports or counts, checks nothing",
+        "DEBUG_LOCKDEP": "debugs lockdep itself",
+        "DEBUG_KMEMLEAK_DEFAULT_OFF": "kept off: it would leave the leak detector off at boot",
+        "DEBUG_SLAB": "SLUB guest",
+        "HARDLOCKUP_DETECTOR": "needs a perf NMI that QEMU TCG does not provide",
+        "PROVE_RAW_LOCK_NESTING": "PREEMPT_RT nesting rules a non-RT kernel does not follow",
+        "DEBUG_HIGHMEM": "no high memory on x86_64",
+        "DEBUG_STACKOVERFLOW": "x86_64 cannot select it: HAVE_DEBUG_STACKOVERFLOW is selected by X86_32 only (arch/x86/Kconfig:18)"
+      },
+      "cmdline": [
+        "pci=noacpi",
+        "page_poison=1",
+        "csdlock_debug=1"
+      ],
+      "smoke": {
+        "release_regex": "^(\\d+\\.\\d+\\.\\d+)\\s*$",
+        "memory_mb": 512
+      },
+      "stamp_headers": [
+        "include/generated/autoconf.h",
+        "include/config/auto.conf"
+      ],
+      "tree_rules": "kbuild-3",
+      "variants": {
+        "gcov": {
+          "frags": [
+            "gcov.frag"
+          ],
+          "checks": [
+            "GCOV_KERNEL"
+          ],
+          "check_notes": {
+            "GCOV_KERNEL": "the kernel's own gcov, for coverage = \"kernel\"; otto_kmodcov is refused here (the kernel exports the same __gcov_* names), so this build is separate"
+          }
+        }
+      }
+    },
+    "kg515-32": {
+      "version": "5.15.227",
+      "source": {
+        "url": "https://cdn.kernel.org/pub/linux/kernel/v5.x/linux-5.15.227.tar.xz",
+        "sha256": "e866c524090e8d268eb49431f747ed561ef7fa27030073f40c4bf2e6bc9bd5fe"
+      },
+      "arch": "i386",
+      "cc": "gcc",
+      "hostcc": "gcc",
+      "build_column": "5.15-amd64",
+      "patches": [],
+      "frags": [
+        "base-modern.frag",
+        "net-modern.frag",
+        "debug-5.15.frag",
+        "i386.frag"
+      ],
+      "required": [
+        "ETHERNET",
+        "NET_VENDOR_INTEL",
+        "UNIX98_PTYS",
+        "MULTIUSER",
+        "X86_MPPARSE",
+        "DEBUG_PAGEALLOC_ENABLE_DEFAULT"
+      ],
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "SLUB_DEBUG",
+        "SLUB_DEBUG_ON",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DEBUG_OBJECTS_TIMERS",
+        "DEBUG_OBJECTS_WORK",
+        "DEBUG_OBJECTS_RCU_HEAD",
+        "DEBUG_OBJECTS_PERCPU_COUNTER",
+        "DEBUG_KMEMLEAK",
+        "DEBUG_VM",
+        "DEBUG_VM_RB",
+        "DEBUG_VIRTUAL",
+        "DEBUG_MEMORY_INIT",
+        "DEBUG_PER_CPU_MAPS",
+        "DEBUG_SHIRQ",
+        "DETECT_HUNG_TASK",
+        "DEBUG_PREEMPT",
+        "DEBUG_RT_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_ATOMIC_SLEEP",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_PAGEALLOC",
+        "DEBUG_STACKOVERFLOW",
+        "DEBUG_CREDENTIALS",
+        "SOFTLOCKUP_DETECTOR",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_VMACACHE",
+        "DEBUG_VM_PGFLAGS",
+        "DEBUG_VM_PGTABLE",
+        "DEBUG_PLIST",
+        "WQ_WATCHDOG",
+        "PAGE_POISONING",
+        "DEBUG_IRQFLAGS",
+        "RCU_EQS_DEBUG",
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_RWSEMS",
+        "DEBUG_WW_MUTEX_SLOWPATH",
+        "M686",
+        "HIGHMEM4G",
+        "DEBUG_HIGHMEM",
+        "DEBUG_KMAP_LOCAL"
+      ],
+      "check_notes": {
+        "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
+        "DEBUG_KOBJECT_RELEASE": "a self-test or fault injector, not a check",
+        "DEBUG_OBJECTS_SELFTEST": "a self-test or fault injector, not a check",
+        "DEBUG_KMEMLEAK_TEST": "a self-test or fault injector, not a check",
+        "DEBUG_LOCKING_API_SELFTESTS": "a self-test or fault injector, not a check",
+        "DEBUG_RODATA_TEST": "a self-test or fault injector, not a check",
+        "TEST_DEBUG_VIRTUAL": "a self-test or fault injector, not a check",
+        "TEST_LOCKUP": "a self-test or fault injector, not a check",
+        "SLUB_KUNIT_TEST": "a self-test or fault injector, not a check",
+        "FAIL_PAGE_ALLOC": "a self-test or fault injector, not a check",
+        "SLUB_STATS": "reports or counts, checks nothing",
+        "LOCK_STAT": "reports or counts, checks nothing",
+        "DEBUG_STACK_USAGE": "reports or counts, checks nothing",
+        "PAGE_OWNER": "reports or counts, checks nothing",
+        "DEBUG_PAGE_REF": "reports or counts, checks nothing",
+        "PTDUMP_DEBUGFS": "reports or counts, checks nothing",
+        "DEBUG_LOCKDEP": "debugs lockdep itself",
+        "DEBUG_KMEMLEAK_DEFAULT_OFF": "kept off: it would leave the leak detector off at boot",
+        "DEBUG_SLAB": "SLUB guest",
+        "HARDLOCKUP_DETECTOR": "needs a perf NMI that QEMU TCG does not provide",
+        "PROVE_RAW_LOCK_NESTING": "PREEMPT_RT nesting rules a non-RT kernel does not follow",
+        "KASAN": "not offered on 32-bit x86",
+        "CSD_LOCK_WAIT_DEBUG": "64BIT only (lib/Kconfig.debug, v5.15.227)",
+        "DEBUG_WX": "no NX to check: X86_PAE depends on !HIGHMEM4G (arch/x86/Kconfig, v5.15.227) and this guest needs HIGHMEM4G, so no page is non-executable and the W^X warning cannot fire; the symbol stays in the shared fragment, and PAE is not chosen because DEBUG_VM_PGTABLE needs !X86_PAE"
+      },
+      "cmdline": [
+        "pci=noacpi",
+        "page_poison=1"
+      ],
+      "smoke": {
+        "release_regex": "^(\\d+\\.\\d+\\.\\d+)\\s*$",
+        "memory_mb": 512
+      },
+      "stamp_headers": [
+        "include/generated/autoconf.h",
+        "include/config/auto.conf"
+      ],
+      "tree_rules": "kbuild-3",
+      "variants": {
+        "gcov": {
+          "frags": [
+            "gcov.frag"
+          ],
+          "checks": [
+            "GCOV_KERNEL"
+          ],
+          "check_notes": {
+            "GCOV_KERNEL": "the kernel's own gcov, for coverage = \"kernel\"; otto_kmodcov is refused here (the kernel exports the same __gcov_* names), so this build is separate"
+          }
+        }
+      }
+    },
+    "kg617-64": {
+      "version": "6.17.13",
+      "source": {
+        "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.17.13.tar.xz",
+        "sha256": "116802dc3ad1646163cc6ffe9bddba24a8069b569135ec0523cd799064f2edb9"
+      },
+      "arch": "x86_64",
+      "cc": "gcc",
+      "hostcc": "gcc",
+      "build_column": "6.17-amd64",
+      "patches": [],
+      "frags": [
+        "base-modern.frag",
+        "net-modern.frag",
+        "debug-6.17.frag",
+        "kasan.frag"
+      ],
+      "required": [
+        "ETHERNET",
+        "NET_VENDOR_INTEL",
+        "UNIX98_PTYS",
+        "MULTIUSER",
+        "X86_MPPARSE",
+        "DEBUG_PAGEALLOC_ENABLE_DEFAULT",
+        "CSD_LOCK_WAIT_DEBUG_DEFAULT",
+        "PAGE_TABLE_CHECK_ENFORCED"
+      ],
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "SLUB_DEBUG",
+        "SLUB_DEBUG_ON",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DEBUG_OBJECTS_TIMERS",
+        "DEBUG_OBJECTS_WORK",
+        "DEBUG_OBJECTS_RCU_HEAD",
+        "DEBUG_OBJECTS_PERCPU_COUNTER",
+        "DEBUG_KMEMLEAK",
+        "DEBUG_VM",
+        "DEBUG_VM_RB",
+        "DEBUG_VIRTUAL",
+        "DEBUG_MEMORY_INIT",
+        "DEBUG_PER_CPU_MAPS",
+        "DEBUG_SHIRQ",
+        "DETECT_HUNG_TASK",
+        "DEBUG_PREEMPT",
+        "DEBUG_RT_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_ATOMIC_SLEEP",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_PAGEALLOC",
+        "SOFTLOCKUP_DETECTOR",
+        "SOFTLOCKUP_DETECTOR_INTR_STORM",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_PGFLAGS",
+        "DEBUG_VM_PGTABLE",
+        "DEBUG_VM_MAPLE_TREE",
+        "DEBUG_PLIST",
+        "WQ_WATCHDOG",
+        "PAGE_POISONING",
+        "DEBUG_WX",
+        "DEBUG_IRQFLAGS",
+        "CSD_LOCK_WAIT_DEBUG",
+        "DETECT_HUNG_TASK_BLOCKER",
+        "PAGE_TABLE_CHECK",
+        "SLUB_RCU_DEBUG",
+        "RCU_EQS_DEBUG",
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_RWSEMS",
+        "DEBUG_WW_MUTEX_SLOWPATH",
+        "DEBUG_VM_IRQSOFF",
+        "DEBUG_MAPLE_TREE",
+        "KASAN",
+        "KASAN_GENERIC"
+      ],
+      "check_notes": {
+        "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
+        "DEBUG_KOBJECT_RELEASE": "a self-test or fault injector, not a check",
+        "DEBUG_OBJECTS_SELFTEST": "a self-test or fault injector, not a check",
+        "DEBUG_LOCKING_API_SELFTESTS": "a self-test or fault injector, not a check",
+        "DEBUG_RODATA_TEST": "a self-test or fault injector, not a check",
+        "TEST_DEBUG_VIRTUAL": "a self-test or fault injector, not a check",
+        "TEST_LOCKUP": "a self-test or fault injector, not a check",
+        "SLUB_KUNIT_TEST": "a self-test or fault injector, not a check",
+        "FAIL_PAGE_ALLOC": "a self-test or fault injector, not a check",
+        "LOCK_STAT": "reports or counts, checks nothing",
+        "DEBUG_STACK_USAGE": "reports or counts, checks nothing",
+        "PAGE_OWNER": "reports or counts, checks nothing",
+        "DEBUG_PAGE_REF": "reports or counts, checks nothing",
+        "PTDUMP_DEBUGFS": "reports or counts, checks nothing",
+        "PER_VMA_LOCK_STATS": "reports or counts, checks nothing",
+        "DEBUG_LOCKDEP": "debugs lockdep itself",
+        "DEBUG_KMEMLEAK_DEFAULT_OFF": "kept off: it would leave the leak detector off at boot",
+        "HARDLOCKUP_DETECTOR": "needs a perf NMI that QEMU TCG does not provide",
+        "PROVE_RAW_LOCK_NESTING": "PREEMPT_RT nesting rules a non-RT kernel does not follow",
+        "DEBUG_VM_SHOOT_LAZIES": "needs MMU_LAZY_TLB_SHOOTDOWN, which x86 does not select",
+        "DEBUG_CLOSURES": "bcache only, not built",
+        "DEBUG_STACKOVERFLOW": "x86_64 cannot select it: HAVE_DEBUG_STACKOVERFLOW is selected by X86_32 only (arch/x86/Kconfig:18)",
+        "DEBUG_HIGHMEM": "no high memory on x86_64"
+      },
+      "cmdline": [
+        "pci=noacpi",
+        "page_poison=1"
+      ],
+      "smoke": {
+        "release_regex": "^(\\d+\\.\\d+\\.\\d+)\\s*$",
+        "memory_mb": 512
+      },
+      "stamp_headers": [
+        "include/generated/autoconf.h",
+        "include/config/auto.conf"
+      ],
+      "tree_rules": "kbuild-3",
+      "variants": {
+        "gcov": {
+          "frags": [
+            "gcov.frag"
+          ],
+          "checks": [
+            "GCOV_KERNEL"
+          ],
+          "check_notes": {
+            "GCOV_KERNEL": "the kernel's own gcov, for coverage = \"kernel\"; otto_kmodcov is refused here (the kernel exports the same __gcov_* names), so this build is separate"
+          }
+        }
+      }
     }
   },
   "userland": {
@@ -230,7 +953,17 @@
     "dropbear-64": "alpine@sha256:66952b313e51c3bd1987d7c4ddf5dba9bc0fb6e524eed2448fa660246b3e76ec",
     "dropbear-32": "i386/alpine@sha256:5549962c7e629fe49e644fc91046b906bb494cea9c000d8a6621cb2b3456c77b",
     "kernel_pins": "built by scripts/provision_kmodcov_kernels.sh, column 2.6.32: the Ubuntu 12.04 base pinned by digest and nine .deb files pinned by sha256 there; the image carries the hash of that recipe as its label otto.kmodcov.recipe, and each build records the image ID and label it ran in",
-    "kernel_column": "2.6.32"
+    "kernel_column": "2.6.32",
+    "dropbear_image_ids": {
+      "dropbear-64": [
+        "sha256:66952b313e51c3bd1987d7c4ddf5dba9bc0fb6e524eed2448fa660246b3e76ec",
+        "sha256:f80194ae2e0ccf0f098baa6b981396dfbffb16e6476164af72158577a7de2dd9"
+      ],
+      "dropbear-32": [
+        "sha256:5549962c7e629fe49e644fc91046b906bb494cea9c000d8a6621cb2b3456c77b",
+        "sha256:007874110cdbdc9c23a735b5dbf65340406f19966af6e526f1308e2044f85714"
+      ]
+    }
   },
   "build_env": {
     "SOURCE_DATE_EPOCH": "1796947200",
@@ -434,5 +1167,23 @@
         "name": "alpine-v3.5-x86-pkgconf-1.0.2-r0.apk"
       }
     ]
+  },
+  "tree_rules": {
+    "kbuild-3": {
+      "keep_src": [
+        "arch/x86/Makefile*",
+        "arch/x86/include/uapi/*",
+        "include/uapi/*"
+      ],
+      "keep_o": [
+        "arch/x86/include/generated/*",
+        "include/generated/*",
+        "include/config/*",
+        "tools/objtool/objtool",
+        "scripts/module*.lds",
+        "scripts/mod/*",
+        "Module.symvers"
+      ]
+    }
   }
 }

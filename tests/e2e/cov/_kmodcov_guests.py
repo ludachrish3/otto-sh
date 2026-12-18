@@ -25,7 +25,7 @@ from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
 from otto.logger.mode import LogMode
 from tests._ambient_env import ambient
-from tests._fixtures.kmodcov_guests import GUESTS
+from tests._fixtures.kmodcov_guests import GUESTS, release_of
 from tests._fixtures.labdata import element_for, host_data
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.run_state import preserved_run_state
@@ -36,13 +36,7 @@ LOGIN_BUDGET_S = 120.0
 RESULTS_DIR = CHECKOUT_ROOT / "reports" / "kmodcov-guests"
 CONSOLE_LOG_DIR = Path("/var/log/kmodcov-guests")
 
-RELEASES = {
-    "kg2616-64": "2.6.16.62",
-    "kg2616-32": "2.6.16.62",
-    "kg2625-64": "2.6.25.20",
-    "kg2625-32": "2.6.25.20",
-    "kg2632-64": "2.6.32.71",
-}
+RELEASES = {g: release_of(g) for g in GUESTS}
 """The ``uname -r`` each guest's kernel reports."""
 
 # Runs on test1 (python3): argv is the guest address, the unit and the budget.
