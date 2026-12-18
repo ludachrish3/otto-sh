@@ -681,7 +681,7 @@ redact = [
     ["otto-fetch\\n( +)-<id>\\.(?!XXXXXX)[A-Za-z0-9]{6}", "otto-fetch\\n\\1-<id>.<tmp>"],
     ["=+ (\\d+ passed[^=\\n]*?) in [\\d.]+s =+", "=== \\1 in <t>s ==="],
     # The transfer bar's rate, elapsed time and width vary, and so does the
-# artifact's size: a build differs by the lab's CPU architecture.
+    # artifact's size: a build differs by the lab's CPU architecture.
     ["━+ [\\d.]+/[\\d.]+ [kMG]?B [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ <size> <rate>"],
 ]
 

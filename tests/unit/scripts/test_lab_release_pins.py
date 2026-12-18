@@ -64,10 +64,33 @@ def test_each_zephyr_workspace_is_pinned_to_the_release_the_tests_expect(table):
         )
 
 
+def _function_body(text: str, name: str) -> str:
+    start = text.index(f"\ndef {name}\n")
+    return text[start : text.index("\nend\n", start)]
+
+
 def test_a_workspace_at_another_ref_is_recloned_not_kept():
-    """The `.west` guard alone keeps whatever an earlier provision cloned, pin or no pin."""
+    """The `.west` guard alone keeps whatever an earlier provision cloned, pin or no pin.
+
+    One function does the replacement for both tables, so the two can't drift apart.
+    """
     text = _vagrantfile()
-    assert text.count('describe --tags --exact-match 2>/dev/null)" != "${ZREF}"') == 2
+    body = _function_body(text, "zephyr_workspace_at_ref")
+    assert 'describe --tags --exact-match 2>/dev/null || true)"' in body
+    assert '"${ZHAVE}" != "${ZREF}"' in body
+    assert text.count("describe --tags --exact-match") == 1
+    assert text.count('git clone --depth 1 --branch "${ZREF}"') == 1
+    # The dev build-env table (a plain function) and the zephyr VM provisioner both use it.
+    assert "#{zephyr_workspace_at_ref}" in _function_body(text, "zephyr_workspace_matrix")
+    assert text.count("#{zephyr_workspace_at_ref}") == 2
+
+
+def test_the_workspace_replacement_says_what_it_removes_before_removing_it():
+    """It deletes local work too, so the provision log has to show what went."""
+    body = _function_body(_vagrantfile(), "zephyr_workspace_at_ref")
+    removal = body.index('rm -rf "${ZWORKSPACE}"\n')
+    for shown in ("removing the whole workspace", "status --short", 'ls -A "${ZWORKSPACE}"'):
+        assert -1 < body.index(shown) < removal, shown
 
 
 def test_every_docker_parent_can_run_an_arm64_image():
