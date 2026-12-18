@@ -73,6 +73,7 @@ from tests.conformance import _answer as _answer_helpers
 from tests.conformance import (
     _bed,
     _console_safety,
+    _container_cells,
     _lab_context,
     _options,
     _output_cases,
@@ -131,6 +132,7 @@ from tests.conformance._observation import domain_exclusions
 from tests.conformance._path_domain import NAME_LIMIT, path_domain
 from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._sample import cell_label
+from tests.conformance._venue import BED_ONLY_MODULES
 from tests.conformance._vocabulary import (
     OTTO_SENTINEL_PREFIX,
     POSIX,
@@ -2079,6 +2081,59 @@ def test_each_answer_module_collects_its_pinned_cells(module, bed, hermetic, ven
     space = bed_space() if venue == "bed" else hermetic_space()
     monkeypatch.setattr(_answer_helpers, "_venue_domain", lambda: answer_domain(space, venue))
     collected = sorted(cell_label(rc) for rc in space if contract.applicable_cell(rc))
+    assert collected == (bed if venue == "bed" else hermetic)
+
+
+@pytest.mark.parametrize(
+    ("contract", "bed", "hermetic"),
+    [
+        (
+            (
+                "tests/conformance/test_failure_long_exec_contract.py"
+                "::test_a_4000_character_exec_gives_its_own_result"
+            ),
+            ["bed-busybox[bb1350:ssh:shell:exec]"],
+            [
+                "local[local:local:local:exec]",
+                "loopback-ssh-hooked[loopback:ssh:sftp:exec]",
+                "loopback-ssh[loopback:ssh:sftp:exec]",
+            ],
+        ),
+        (
+            (
+                "tests/conformance/test_failure_container_stop_contract.py"
+                "::test_a_stopped_container_exec_leaves_no_command_running"
+            ),
+            [
+                "bed-container[alpine320-on-test3:ssh:scp:exec]",
+                "bed-container[centos7-on-test1:ssh:scp:exec]",
+            ],
+            None,
+        ),
+    ],
+)
+@pytest.mark.parametrize("venue", ["bed", "hermetic"])
+def test_each_failure_module_collects_its_pinned_cells(contract, bed, hermetic, venue, monkeypatch):
+    """Each failure contract's cells, as the conftest selects them from a venue, are its pin.
+
+    The space is the venue's with the extra cells the module opts into, and
+    the selection is the one its marks declare (``space_for``), so an
+    ``exec`` entry dropped from a mark changes the labels pinned here. A
+    hermetic pin of ``None`` is a bed-only module, which the hermetic venue
+    never collects.
+    """
+    path, _, _ = contract.partition("::")
+    module = importlib.import_module(path.removesuffix(".py").replace("/", "."))
+    if venue == "hermetic" and hermetic is None:
+        assert Path(path).name in BED_ONLY_MODULES
+        return
+    monkeypatch.setattr(_container_cells, "current_venue", lambda: venue)
+    monkeypatch.setattr(
+        _conformance_conftest, "_SPACE", bed_space() if venue == "bed" else hermetic_space()
+    )
+    extras = _conformance_conftest.extras_of(vars(module))
+    selected = space_for(contract, _conformance_conftest.venue_space(extras))
+    collected = sorted(cell_label(rc) for rc in selected if module.applicable_cell(rc))
     assert collected == (bed if venue == "bed" else hermetic)
 
 

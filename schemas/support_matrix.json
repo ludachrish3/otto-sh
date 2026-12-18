@@ -163,6 +163,16 @@
       "contract": "tests/conformance/test_path_home_contract.py::test_a_semicolon_is_part_of_the_name"
     },
     {
+      "id": "failure-long-exec",
+      "title": "exec: a 4,000-character command gives its own result",
+      "contract": "tests/conformance/test_failure_long_exec_contract.py::test_a_4000_character_exec_gives_its_own_result"
+    },
+    {
+      "id": "failure-container-stop",
+      "title": "exec: a timed-out or cancelled command in a container is stopped",
+      "contract": "tests/conformance/test_failure_container_stop_contract.py::test_a_stopped_container_exec_leaves_no_command_running"
+    },
+    {
       "id": "answer-follow-up",
       "title": "command: a follow-up call returns only its own answer",
       "contract": "tests/conformance/test_answer_contract.py::test_a_follow_up_returns_only_its_own_answer"
@@ -16344,6 +16354,377 @@
           {
             "element": "zephyr44_llext",
             "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      }
+    },
+    "failure-long-exec": {
+      "busybox-1.16.1": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-busybox[bb1161:telnet:shell:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1161",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-busybox[bb1161:telnet:shell:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.21.1": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-busybox[bb1211:telnet:shell:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1211",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-busybox[bb1211:telnet:shell:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.28.1": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-busybox[bb1281:telnet:shell:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1281",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-busybox[bb1281:telnet:shell:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.31.0": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-busybox[bb1310:telnet:shell:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1310",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-busybox[bb1310:telnet:shell:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.35.0": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_failure_long_exec_contract.py::test_a_4000_character_exec_gives_its_own_result",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "observed_on": [
+          "bb1350"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:shell:exec]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "shell",
+            "outcome": "xfailed",
+            "observable": "for a 4000-character `exec` whose coded answer comes last: whether it returned, timed out, answered exactly its token and exited with its own code, then whether a short follow-up `exec` answers exactly its own token",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_failure_long_exec_contract.py::test_control_a_lost_connection_is_refused[bed-busybox[bb1350:ssh:shell:exec]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "for a 4000-character `exec` whose coded answer comes last: whether it returned, timed out, answered exactly its token and exited with its own code, then whether a short follow-up `exec` answers exactly its own token",
+        "positive_control": "tests/conformance/test_failure_long_exec_contract.py::test_control_a_lost_connection_is_refused[bed-busybox[bb1350:ssh:shell:exec]]",
+        "failure_summary": "bed-busybox[bb1350:ssh:shell:exec]: call: expected failure -- a 4000-character exec is refused before it is sent, UnsupportedOnUserlandError over the terminal's 4095-character line (#1223)"
+      },
+      "gnu": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix-hooked[test1:ssh:scp:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix-hooked[test2:ssh:nc:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix-hooked[test3:ssh:scp:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix-hooked[test4:ssh:scp:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix[test1:ssh:scp:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix[test1:telnet:scp:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix[test2:console:scp:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix[test2:ssh:nc:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix[test2:telnet:nc:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix[test3:ssh:scp:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix[test3:telnet:scp:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix[test4:ssh:scp:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix[test4:telnet:scp:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "test1",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix-hooked[test1:ssh:scp:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "test2",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix-hooked[test2:ssh:nc:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "test3",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix-hooked[test3:ssh:scp:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "test4",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-unix-hooked[test4:ssh:scp:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-2.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr27_fat",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-3.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr37_fat",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_lfs",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-4.4": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr44_lfs",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_failure_long_exec_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      }
+    },
+    "failure-container-stop": {
+      "busybox-1.16.1": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox[bb1161:telnet:shell:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1161",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox[bb1161:telnet:shell:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.21.1": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox[bb1211:telnet:shell:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1211",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox[bb1211:telnet:shell:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.28.1": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox[bb1281:telnet:shell:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1281",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox[bb1281:telnet:shell:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.31.0": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox[bb1310:telnet:shell:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1310",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox[bb1310:telnet:shell:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.35.0": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox-hooked[bb1350:ssh:shell:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox[bb1350:console:shell:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox[bb1350:ssh:shell:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox[bb1350:telnet:shell:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1350",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-busybox-hooked[bb1350:ssh:shell:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "gnu": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix-hooked[test1:ssh:scp:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix-hooked[test2:ssh:nc:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix-hooked[test3:ssh:scp:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix-hooked[test4:ssh:scp:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix[test1:ssh:scp:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix[test1:telnet:scp:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix[test2:console:scp:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix[test2:ssh:nc:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix[test2:telnet:nc:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix[test3:ssh:scp:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix[test3:telnet:scp:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix[test4:ssh:scp:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix[test4:telnet:scp:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "test1",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix-hooked[test1:ssh:scp:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "test2",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix-hooked[test2:ssh:nc:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "test3",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix-hooked[test3:ssh:scp:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "test4",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-unix-hooked[test4:ssh:scp:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-2.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr27_fat",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-3.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr37_fat",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_lfs",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-4.4": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr44_lfs",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_failure_container_stop_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec])",
             "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
           }
         ]

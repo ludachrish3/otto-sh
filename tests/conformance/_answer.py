@@ -109,14 +109,21 @@ def follow_up(resolved: ResolvedCell, token: str) -> OutputCase:
     return planted_case(resolved.vocabulary, token)
 
 
+def assert_own_value(
+    result: "CommandResult | ShellResult", *, case: OutputCase, label: str
+) -> None:
+    """*result*'s value is exactly *case*'s."""
+    assert result.output == case.value, (
+        f"{label}: `{case.command}` answered {result.output!r}, not its own {case.value!r}"
+    )
+
+
 def assert_own_answer(
     result: "CommandResult | ShellResult", *, resolved: ResolvedCell, case: OutputCase, label: str
 ) -> None:
     """*result* carries no frame, and is *case*'s exact value and, for a command, its exit code."""
     clean(result, resolved, case.command)
-    assert result.output == case.value, (
-        f"{label}: `{case.command}` answered {result.output!r}, not its own {case.value!r}"
-    )
+    assert_own_value(result, case=case, label=label)
     if isinstance(result, CommandResult):
         assert result.retcode == case.retcode, (
             f"{label}: `{case.command}` exited {result.retcode}, not {case.retcode}"

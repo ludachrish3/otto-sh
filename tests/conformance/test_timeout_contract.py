@@ -25,7 +25,7 @@ from otto.utils import Status
 from tests.conformance._entry import RUN, issue, opened
 from tests.conformance._framing import assert_single_line_answer
 from tests.conformance._resolved import ResolvedCell
-from tests.conformance._witness import witness
+from tests.conformance._witness import finished_reads_stopped, witness
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -278,11 +278,7 @@ async def test_control_a_command_inside_its_budget_is_not_reported_as_timed_out(
                 f"contract's `stopped` is true of every process"
             )
         async with witness(resolved_cell, host, purpose="finished") as done:
-            finished = await issue(
-                host, resolved_cell, words.witness_finished_template.format(path=done.path)
-            )
-            assert finished.is_ok, f"{resolved_cell.cell}: {finished.status!r} {finished.output!r}"
-            assert await done.state() == "stopped", (
+            assert await finished_reads_stopped(resolved_cell, host, done), (
                 f"{resolved_cell.cell}: a process that exited reads as running"
             )
 

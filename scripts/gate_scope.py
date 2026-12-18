@@ -675,6 +675,12 @@ SPECIAL_TREES = [
         ["make conformance-bed"],
         ["make conformance-bed"],
     ),
+    # The container stop contract draws only the bed's container cells, so it is bed-only too.
+    (
+        "tests/conformance/test_failure_container_stop_contract.py",
+        ["make conformance-bed"],
+        ["make conformance-bed"],
+    ),
     ("tests/conformance/*", ["make conformance"], ["make conformance-bed"]),
     ("tests/busybox/*", ["make busybox"], ["make busybox"]),
     # The #386 bed proof (`release_proof`): its own lane, run when the file itself changes
