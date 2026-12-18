@@ -59,7 +59,7 @@ class MockZephyrSession(FeedAfterWriteMixin, TelnetSession):
         self._out_reader = asyncio.StreamReader()
 
     async def write_transport(self, data: str) -> None:
-        self.written.append(data)
+        self._record_write(data)
 
     async def read_transport_until(self, pattern: re.Pattern[str]) -> str:
         assert self._out_reader is not None

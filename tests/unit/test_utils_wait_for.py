@@ -7,6 +7,7 @@ probe schedules are asserted exactly — no real waiting, no tolerance windows.
 """
 
 import asyncio
+import math
 from collections.abc import AsyncIterator
 
 import pytest
@@ -382,13 +383,23 @@ async def test_async_nan_timeout_and_bad_interval_rejected(async_clock):
 
 @pytest.mark.asyncio
 async def test_async_real_loop_smoke():
-    # One un-mocked round trip on the real loop: a condition that turns true
-    # after the first real sleep, with a real (tiny) interval.
-    flips = iter([False, True])
-    await wait_for_async(lambda: next(flips), 1.0, interval=0.001, on_timeout="unreachable")
+    """One un-mocked round trip on the real loop's clock and ``asyncio.sleep``.
 
+    It proves the defaults are wired: a condition that turns true after one
+    real sleep resolves the wait, and a condition that never does raises
+    once the loop's own clock passes the deadline. Neither verdict is one a
+    slow runner can flip (#1681): the first wait has no deadline (its third
+    probe would exhaust ``flips`` and fail at once), and the second can only
+    time out, later under load, never sooner than its deadline.
+    """
+    flips = iter([False, True])
+    await wait_for_async(lambda: next(flips), math.inf, interval=0.001, on_timeout="unreachable")
+
+    loop = asyncio.get_running_loop()
+    start = loop.time()
     with pytest.raises(TimeoutError):
         await wait_for_async(lambda: False, 0.01, interval=0.002, on_timeout="real-loop timeout")
+    assert loop.time() - start >= 0.01, "the wait gave up before its deadline"
 
 
 @pytest.mark.asyncio

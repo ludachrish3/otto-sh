@@ -24,6 +24,7 @@ from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
 from otto.result import CommandResult, Result
 from otto.utils import Status
+from tests._fixtures.clock import LONG_DEADLINE, stepped_loop_clock
 
 
 def _unix_host() -> UnixHost:
@@ -96,17 +97,26 @@ async def test_reboot_wait_does_not_trust_the_cached_connection(monkeypatch):
     assert result.status == Status.Failed
 
 
-def _scripted_reachable(monkeypatch, host, sequence: "list[bool]") -> None:
+def _scripted_reachable(
+    monkeypatch, host, sequence: "list[bool]", *, strict: bool = False
+) -> "list[bool]":
     """Drive every probe from a finite script; the last value repeats.
 
     The down phase asks ``_probe_down`` and the up phase ``_probe_up`` (and
     ``is_reachable`` for any direct caller); all draw from the one script, in
     call order.
+
+    A *strict* script plays each value once: a probe past it fails the test
+    at once, so a wait over several probes is bounded by its probes and not
+    by a clock (#1681). Return what is left of the script: a strict test
+    asserts it is empty, so a wait that ended early fails too.
     """
     seq = list(sequence)
 
     def next_answer() -> bool:
-        return seq.pop(0) if len(seq) > 1 else seq[0]
+        if strict and not seq:
+            pytest.fail(f"a probe past the script {sequence}")
+        return seq.pop(0) if strict or len(seq) > 1 else seq[0]
 
     async def fake(self, *, timeout=10.0, fresh=False):
         return next_answer()
@@ -117,6 +127,43 @@ def _scripted_reachable(monkeypatch, host, sequence: "list[bool]") -> None:
     monkeypatch.setattr(type(host), "is_reachable", fake)
     monkeypatch.setattr(type(host), "_probe_up", fake_probe)
     monkeypatch.setattr(type(host), "_probe_down", fake_probe)
+    return seq
+
+
+def _scripted_exec(monkeypatch, host, outcomes: "list[CommandResult | Exception]") -> AsyncMock:
+    """The recovery gate's ``exec`` probes, one outcome each; a probe past them fails at once.
+
+    It fails with ``pytest.fail``, a ``BaseException``: the gate reads any
+    ``Exception`` from a probe as a shell not up yet and would poll on to
+    its deadline (#1681).
+    """
+    left = list(outcomes)
+
+    async def probe(*_args, **_kwargs) -> CommandResult:
+        if not left:
+            pytest.fail(f"a recovery probe past the script {outcomes}")
+        outcome = left.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    exec_ = AsyncMock(side_effect=probe)
+    monkeypatch.setattr(host, "exec", exec_)
+    return exec_
+
+
+async def _reboot_on_a_frozen_clock(host) -> Result:
+    """``reboot(wait=True)`` with its deadlines on a frozen loop clock (#1681).
+
+    The clock moves only when a test advances it, and these tests never do,
+    so no deadline can pass while the runner is slow: only the scripted
+    probes (strict, so an extra one fails at once) decide the outcome.
+    ``poll_interval=0`` keeps every sleep a bare yield, which needs no timer.
+    """
+    with stepped_loop_clock(frozen=True):
+        return await host.reboot(
+            wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+        )
 
 
 def _reboot_ready_local(monkeypatch) -> LocalHost:
@@ -130,11 +177,15 @@ def _reboot_ready_local(monkeypatch) -> LocalHost:
 @pytest.mark.asyncio
 async def test_reboot_wait_requires_down_before_up(monkeypatch):
     """Old OS still answering (True), then down (False), then back (True):
-    the wait must observe the down transition and then succeed."""
+    the wait must observe the down transition and then succeed.
+
+    Bounded by its three probes, not a clock (#1681): a fourth fails at once.
+    """
     h = _reboot_ready_local(monkeypatch)
-    _scripted_reachable(monkeypatch, h, [True, False, True])
-    result = await h.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    left = _scripted_reachable(monkeypatch, h, [True, False, True], strict=True)
+    result = await _reboot_on_a_frozen_clock(h)
     assert result.status == Status.Success
+    assert left == [], "the wait ended before the probes it must see"
 
 
 @pytest.mark.asyncio
@@ -191,14 +242,19 @@ async def test_reboot_down_timeout_zero_skips_down_phase(monkeypatch):
 async def test_unix_recovery_survives_accept_then_stall(monkeypatch):
     """The false start: sshd accepts (reachable=True) but the shell stalls.
     Recovery must retry the command probe until it answers — two stalled
-    probes then a clean round-trip is a recovery, not a failure."""
+    probes then a clean round-trip is a recovery, not a failure.
+
+    Bounded by its probes, not a clock (#1681): a fourth reachability probe
+    or a fourth command probe fails at once.
+    """
     h = _unix_host()
     monkeypatch.setattr(h, "_soft_reboot", AsyncMock(return_value=Result(status=Status.Success)))
-    _scripted_reachable(monkeypatch, h, [True, False, True])
-    monkeypatch.setattr(h, "exec", AsyncMock(side_effect=[_timed_out(), _timed_out(), _ok()]))
-    result = await h.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    left = _scripted_reachable(monkeypatch, h, [True, False, True], strict=True)
+    exec_ = _scripted_exec(monkeypatch, h, [_timed_out(), _timed_out(), _ok()])
+    result = await _reboot_on_a_frozen_clock(h)
     assert result.status == Status.Success
-    assert h.exec.await_count == 3
+    assert left == [], "the wait ended before the probes it must see"
+    assert exec_.await_count == 3
 
 
 @pytest.mark.asyncio
@@ -245,23 +301,28 @@ async def test_unix_recovery_gate_always_probes_at_least_once(monkeypatch):
 @pytest.mark.asyncio
 async def test_unix_recovery_probe_tolerates_raising_exec(monkeypatch):
     """A probe that RAISES (connection reset mid-handshake) is 'not booted
-    yet', never an error: the loop retries and later succeeds."""
+    yet', never an error: the loop retries and later succeeds. Bounded by its
+    probes, not a clock (#1681)."""
     h = _unix_host()
     monkeypatch.setattr(h, "_soft_reboot", AsyncMock(return_value=Result(status=Status.Success)))
-    _scripted_reachable(monkeypatch, h, [True, False, True])
-    monkeypatch.setattr(h, "exec", AsyncMock(side_effect=[ConnectionResetError("reset"), _ok()]))
-    result = await h.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    left = _scripted_reachable(monkeypatch, h, [True, False, True], strict=True)
+    exec_ = _scripted_exec(monkeypatch, h, [ConnectionResetError("reset"), _ok()])
+    result = await _reboot_on_a_frozen_clock(h)
     assert result.status == Status.Success
+    assert left == [], "the wait ended before the probes it must see"
+    assert exec_.await_count == 2
 
 
 @pytest.mark.asyncio
 async def test_default_recovery_gate_keeps_reachability_semantics(monkeypatch):
     """Families without a shell probe (LocalHost stands in) recover on
-    reachability alone — the base hook must not demand an exec round-trip."""
+    reachability alone — the base hook must not demand an exec round-trip.
+    Bounded by its three probes, not a clock (#1681)."""
     h = _reboot_ready_local(monkeypatch)
-    _scripted_reachable(monkeypatch, h, [True, False, True])
-    result = await h.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    left = _scripted_reachable(monkeypatch, h, [True, False, True], strict=True)
+    result = await _reboot_on_a_frozen_clock(h)
     assert result.status == Status.Success
+    assert left == [], "the wait ended before the probes it must see"
 
 
 def test_reboot_defaults_come_from_the_hosts_reboot_options(monkeypatch):
@@ -297,7 +358,8 @@ def test_wait_until_down_never_trusts_a_cached_transport(monkeypatch):
 
     Bounded by the number of probes, not by a clock (#1678): the second probe
     must see the refusal, so a third probe means the wait trusted the cached
-    transport. A 1.0 s deadline failed on a loaded CI runner.
+    transport. A 1.0 s deadline failed on a loaded CI runner, and a longer
+    one only moves the threshold, so the wait runs on a frozen loop clock.
     """
     host = _unix_host()
     dials: "list[int]" = []
@@ -319,7 +381,12 @@ def test_wait_until_down_never_trusts_a_cached_transport(monkeypatch):
         return await real_probe(self, timeout)
 
     monkeypatch.setattr(UnixHost, "_probe_down", counted_probe)
-    assert asyncio.run(host.wait_until_down(30.0, interval=0)) is True
+
+    async def wait() -> bool:
+        with stepped_loop_clock(frozen=True):  # no deadline passes under load (#1681)
+            return await host.wait_until_down(LONG_DEADLINE, interval=0)
+
+    assert asyncio.run(wait()) is True
     assert len(dials) == 2
 
 

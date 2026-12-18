@@ -15,6 +15,7 @@ modules log their import. The end-to-end test at the bottom runs the real
 ``otto`` console script, detached child included.
 """
 
+import contextlib
 import json
 import os
 import subprocess
@@ -213,13 +214,63 @@ def _lock() -> Path:
     return home / cc.COLLECT_LOCK_FILENAME
 
 
+_REAL_DEADLINE = tr._deadline
+
+
 def _exit_raises(monkeypatch) -> None:
-    """``os._exit`` raises ``SystemExit`` instead, so an expiry ends only the test's call."""
+    """Arm the collect child's real deadline, whose expiry raises ``SystemExit``.
+
+    For a test about the deadline: every other test runs the in-process child
+    unbounded (:func:`_an_expiry_never_ends_the_worker`). ``os._exit`` raises
+    instead, so an expiry ends only the test's call.
+    """
 
     def exit_(code):
         raise SystemExit(code)
 
+    monkeypatch.setattr(tr, "_deadline", _REAL_DEADLINE)
     monkeypatch.setattr(tr.os, "_exit", exit_)
+
+
+@pytest.fixture(autouse=True)
+def _an_expiry_never_ends_the_worker(monkeypatch):
+    """The in-process collect child runs unbounded, and never ``os._exit``s the worker.
+
+    These tests run :func:`~otto.config.collected_tests.collect_child_main` in
+    the xdist worker (the ``child`` fake, and direct calls), which would arm
+    the child's real cap (:data:`~otto.config.completion_cache.COLLECT_TIMEOUT_SECONDS`)
+    on the worker's ``SIGALRM``. Its expiry ends a real child with
+    ``os._exit(1)``; in here that ended the WORKER, with no traceback: xdist
+    reported "node down: Not properly terminated" for whichever test was
+    running, two workers at once on a loaded runner (#1565).
+
+    The cap is a wall-clock bound a loaded machine can reach, and only the
+    deadline's own tests are about it, so the rest run the child with no
+    deadline at all (pytest's timeout still ends a hang); a deadline test arms
+    the real one with a short cap (:func:`_exit_raises`). Should anything else
+    reach ``os._exit``, the exit is recorded and raised as ``SystemExit``, and
+    the test fails here by name. The check is at teardown because the
+    in-process child may be inside a pytest session, which swallows a
+    ``SystemExit``. A deadline test's own ``os._exit`` replaces this one, so it
+    records nothing.
+    """
+    exits: list[int] = []
+
+    def exit_(code):
+        exits.append(code)
+        raise SystemExit(code)
+
+    @contextlib.contextmanager
+    def unbounded(_seconds, _on_expiry):
+        yield
+
+    monkeypatch.setattr(tr, "_deadline", unbounded)
+    monkeypatch.setattr(tr.os, "_exit", exit_)
+    yield
+    assert not exits, (
+        f"the in-process collect child called os._exit({exits[0]}), which ends a real "
+        "child and, here, would have ended this xdist worker (#1565)"
+    )
 
 
 def test_a_hanging_bootstrap_is_stopped_by_the_deadline(project, monkeypatch):

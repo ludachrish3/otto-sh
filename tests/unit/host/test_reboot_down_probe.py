@@ -45,11 +45,13 @@ from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
 from otto.result import Result
 from otto.utils import Status
+from tests._fixtures.clock import LONG_DEADLINE, SteppedClock, stepped_loop_clock
 
 _BANNER = "SSH-2.0-OpenSSH_9.6p1"
 _BOUND = 0.05
 """The scripted tests' probe bound. Their fakes settle what the open saw
-before their first await, so the bound only has to fire, never to win a race."""
+before their first await, so the bound only has to fire, never to win a race.
+On a frozen loop clock a hanging dial advances the clock by exactly this."""
 
 _DOWN = _ProbeAnswer(reached=False)
 
@@ -100,15 +102,32 @@ class _SshDialer:
     ``"banner-then-refused-login"`` refuses the login, and ``"old-boot"`` and
     ``"new-boot"`` log in. ``"refused"`` is refused outright. Each dial's
     watch (the ``on_open`` observer) is kept, to check what it still holds.
+
+    A *strict* dialer plays each entry once: a dial past the script fails the
+    test at once, so a wait over several dials is bounded by its dials and
+    not by a clock (#1681). It fails with ``pytest.fail``, a
+    ``BaseException``, because the probe reads any ``Exception`` from the
+    dial as a host that is down.
+
+    With a frozen *clock* (:func:`~tests._fixtures.clock.stepped_loop_clock`),
+    a dial that hangs advances it by exactly :data:`_BOUND`, so the bound's
+    cut is the only thing that moves the wait's deadlines: no stall of the
+    runner can.
     """
 
-    def __init__(self, script: list[str]) -> None:
+    def __init__(
+        self, script: list[str], *, strict: bool = False, clock: SteppedClock | None = None
+    ) -> None:
         self.script = list(script)
+        self.strict = strict
+        self.clock = clock
         self.dials: list[str] = []
         self.watches: list[object] = []
 
     async def __call__(self, host: str, *, password: object, **kwargs: object) -> object:
-        step = self.script.pop(0) if len(self.script) > 1 else self.script[0]
+        if self.strict and not self.script:
+            pytest.fail(f"a dial past the script: {self.dials} were all it allowed")
+        step = self.script.pop(0) if self.strict or len(self.script) > 1 else self.script[0]
         self.dials.append(step)
         factory = kwargs["client_factory"]
         assert isinstance(factory, connections_mod._WatchedClientFactory)
@@ -116,7 +135,7 @@ class _SshDialer:
         if step == "refused":
             raise ConnectionRefusedError(111, "Connect call failed")
         if step == "no-transport":
-            await asyncio.Event().wait()
+            await self._hang()
         client = factory()
         conn = _ssh_conn(banner=step not in _BANNERLESS)
         client.connection_made(conn)
@@ -126,12 +145,24 @@ class _SshDialer:
             raise asyncssh.ConnectionLost("Connection lost")
         if step == "banner-then-refused-login":
             raise asyncssh.PermissionDenied("Permission denied")
-        await asyncio.Event().wait()  # "silent" and "slow-handshake": the bound cuts it
+        await self._hang()  # "silent" and "slow-handshake": the bound cuts it
         raise AssertionError("unreachable")
 
+    async def _hang(self) -> None:
+        """Hang until the probe's bound cuts the dial; on a frozen clock, bring the cut due."""
+        if self.clock is not None:
+            self.clock.advance(_BOUND)
+        await asyncio.Event().wait()
 
-def _dialing(monkeypatch: pytest.MonkeyPatch, script: list[str]) -> _SshDialer:
-    dialer = _SshDialer(script)
+
+def _dialing(
+    monkeypatch: pytest.MonkeyPatch,
+    script: list[str],
+    *,
+    strict: bool = False,
+    clock: SteppedClock | None = None,
+) -> _SshDialer:
+    dialer = _SshDialer(script, strict=strict, clock=clock)
     monkeypatch.setattr(connections_mod, "ssh_connect", dialer)
     return dialer
 
@@ -318,10 +349,17 @@ async def test_a_single_client_telnet_console_answering_says_nothing_of_the_devi
 
 @pytest.mark.asyncio
 async def test_the_down_wait_keeps_polling_past_a_slow_handshake(monkeypatch):
+    """Bounded by its three dials, not a clock (#1681): a fourth dial fails at once.
+
+    The wait runs on a frozen loop clock that only the two bound cuts move,
+    so its deadline cannot pass while the runner is slow.
+    """
     host = _unix_host()
-    dialer = _dialing(monkeypatch, ["slow-handshake", "slow-handshake", "refused"])
     monkeypatch.setattr(UnixHost, "probe_bound", lambda self, timeout=PROBE_TIMEOUT_S: _BOUND)
-    assert await host.wait_until_down(5.0, interval=0) is True
+    with stepped_loop_clock(frozen=True) as clock:
+        script = ["slow-handshake", "slow-handshake", "refused"]
+        dialer = _dialing(monkeypatch, script, strict=True, clock=clock)
+        assert await host.wait_until_down(LONG_DEADLINE, interval=0) is True
     assert dialer.dials == ["slow-handshake", "slow-handshake", "refused"]
 
 
@@ -346,12 +384,19 @@ async def test_a_slow_shutdown_is_reported_rebooted_only_after_it_went_down(monk
 
     The success must come from the new boot. Counting the first slow probe
     as down would send the up phase to the old boot's login instead.
+
+    Bounded by the script's six dials, not a clock (#1681): a seventh fails
+    at once. The wait runs on a frozen loop clock that only the two bound
+    cuts move, so no deadline can pass while the runner is slow.
     """
     host = _unix_host()
     _rebooting(monkeypatch, host)
     script = ["slow-handshake", "old-boot", "slow-handshake", "refused", "refused", "new-boot"]
-    dialer = _dialing(monkeypatch, script)
-    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    with stepped_loop_clock(frozen=True) as clock:
+        dialer = _dialing(monkeypatch, script, strict=True, clock=clock)
+        result = await host.reboot(
+            wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+        )
     assert result.status is Status.Success, result.msg
     assert dialer.dials == script
 
