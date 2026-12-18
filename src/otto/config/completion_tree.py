@@ -32,6 +32,7 @@ from .corpus_snapshot import observe as _snapshot_observe
 
 if TYPE_CHECKING:
     import os
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from ._typer import Command, Context, Parameter
@@ -56,11 +57,14 @@ class _ScopedGroup(Protocol):
     ``HostGroup`` is built by a factory function, not a top-level class, so
     there is no nominal type to import; this structural Protocol lets ``ty``
     narrow ``host``/``cmd`` and type-check ``scoped_names``/``scoped_command``.
+    ``verbs_discovered_once`` is the block the views are serialised in: the
+    classes' verbs are discovered once for all of them.
     """
 
     def scoped_names(self, ctx: Any, cls: type) -> list[str]: ...
     def scoped_command(self, ctx: Any, cls: type, cmd_name: str) -> Any: ...
     def builtin_provider(self, cls: type, verb: str) -> str | None: ...
+    def verbs_discovered_once(self) -> "AbstractContextManager[None]": ...
 
 
 @dataclass(frozen=True)
@@ -295,6 +299,10 @@ def _host_class_views(
     (``HostGroup.builtin_provider``) also names that class, ``"inherits"``,
     so a TAB that never imports the class resolves the verb through the
     built-in class's real command.
+
+    Each class's verbs are discovered once for the whole walk
+    (``HostGroup.verbs_discovered_once``): the menus, the commands and the
+    inheritance question all ask every class again for each verb.
     """
     from ..host.os_profile import HOST_CLASSES
     from ..registry import resolved
@@ -304,30 +312,31 @@ def _host_class_views(
         return {}
     host_ctx = _context(host, "host", root_ctx)
     views: dict[str, Any] = {}
-    for class_name, entry in HOST_CLASSES.items():  # builtins + every register_host_class()
-        cls = resolved(entry.cls)
-        verbs: dict[str, Any] = {}
-        for verb in host.scoped_names(host_ctx, cls):
-            cmd = host.scoped_command(host_ctx, cls, verb)
-            if cmd is None or getattr(cmd, "hidden", False):
-                continue
-            where = f"host<{class_name}>/{verb}"
-            verb_ctx = _context(cmd, verb, host_ctx)
-            verbs[verb] = _node(
-                cmd,
-                verb_ctx,
-                verb,
-                where,
-                unregistered,
-                pending_key,
-                leaf_candidates=leaf_candidates,
-                entry_scope=entry_scope,
-                path=("host", verb),
-            )
-            provider = host.builtin_provider(cls, verb)
-            if provider is not None and provider != class_name:
-                verbs[verb]["inherits"] = provider
-        views[class_name] = verbs
+    with host.verbs_discovered_once():
+        for class_name, entry in HOST_CLASSES.items():  # builtins + every register_host_class()
+            cls = resolved(entry.cls)
+            verbs: dict[str, Any] = {}
+            for verb in host.scoped_names(host_ctx, cls):
+                cmd = host.scoped_command(host_ctx, cls, verb)
+                if cmd is None or getattr(cmd, "hidden", False):
+                    continue
+                where = f"host<{class_name}>/{verb}"
+                verb_ctx = _context(cmd, verb, host_ctx)
+                verbs[verb] = _node(
+                    cmd,
+                    verb_ctx,
+                    verb,
+                    where,
+                    unregistered,
+                    pending_key,
+                    leaf_candidates=leaf_candidates,
+                    entry_scope=entry_scope,
+                    path=("host", verb),
+                )
+                provider = host.builtin_provider(cls, verb)
+                if provider is not None and provider != class_name:
+                    verbs[verb]["inherits"] = provider
+            views[class_name] = verbs
     return views
 
 

@@ -63,6 +63,89 @@ def test_collect_finds_only_exposed_methods():
     assert found == {"reboot": "reboot", "pwr": "power"}
 
 
+def _count_member_walks(monkeypatch) -> "list[type]":
+    """Record the class of every member walk a discovery makes; return the record."""
+    from otto.cli import expose
+
+    walked: list[type] = []
+    real = expose.inspect.getmembers
+
+    def counting(cls, predicate=None):
+        walked.append(cls)
+        return real(cls, predicate)
+
+    monkeypatch.setattr(expose.inspect, "getmembers", counting)
+    return walked
+
+
+def test_a_class_is_discovered_on_every_call_outside_the_block(monkeypatch):
+    """The default stays live: a verb exposed between two calls is found by the second."""
+
+    class Host:
+        async def ping(self): ...
+
+    walked = _count_member_walks(monkeypatch)
+    assert collect_exposed_methods(Host) == {}
+    cli_exposed(Host.ping)
+    assert collect_exposed_methods(Host) == {"ping": "ping"}
+    assert walked == [Host, Host]
+
+
+def test_the_block_discovers_each_class_once_and_hands_out_separate_dicts(monkeypatch):
+    from otto.cli.expose import one_discovery_per_class
+
+    class Other:
+        @cli_exposed
+        async def blink(self): ...
+
+    live = collect_exposed_methods(_Sample)
+    walked = _count_member_walks(monkeypatch)
+    with one_discovery_per_class():
+        first = collect_exposed_methods(_Sample)
+        assert list(first.items()) == list(live.items())  # the same verbs, in the same order
+        first["mine"] = "a caller's own edit"
+        assert list(collect_exposed_methods(_Sample).items()) == list(live.items())
+        assert collect_exposed_methods(Other) == {"blink": "blink"}  # first asked inside
+        assert exposed_cli_names(_Sample) == {"reboot", "pwr"}  # every reader shares it
+    assert walked.count(_Sample) == 1
+    assert walked.count(Other) == 1
+
+
+def test_the_block_ends_with_discovery_live_again_even_after_an_error(monkeypatch):
+    """Nothing is kept past the block: the next call walks the class and sees its edit."""
+    from otto.cli.expose import one_discovery_per_class
+
+    class Host:
+        async def ping(self): ...
+
+    def expose_inside_the_block_then_fail() -> None:
+        with one_discovery_per_class():
+            assert collect_exposed_methods(Host) == {}
+            cli_exposed(Host.ping)
+            assert collect_exposed_methods(Host) == {}  # held: the block's documented cost
+            raise RuntimeError("inside")
+
+    with pytest.raises(RuntimeError, match="inside"):
+        expose_inside_the_block_then_fail()
+    walked = _count_member_walks(monkeypatch)
+    assert collect_exposed_methods(Host) == {"ping": "ping"}
+    assert walked == [Host]
+
+
+def test_a_block_inside_a_block_shares_the_outer_one_and_does_not_end_it(monkeypatch):
+    from otto.cli.expose import one_discovery_per_class
+
+    walked = _count_member_walks(monkeypatch)
+    with one_discovery_per_class():
+        collect_exposed_methods(_Sample)
+        with one_discovery_per_class():
+            collect_exposed_methods(_Sample)
+        collect_exposed_methods(_Sample)  # the inner block's end kept the outer one's
+    assert walked == [_Sample]
+    collect_exposed_methods(_Sample)
+    assert walked == [_Sample, _Sample]
+
+
 # ---------------------------------------------------------------------------
 # make_method_command — new two-arg form
 # ---------------------------------------------------------------------------
