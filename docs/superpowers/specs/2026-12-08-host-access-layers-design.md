@@ -1991,6 +1991,31 @@ on Python 3.10 to 3.15:
 Not written: what the next call does after a lost connection, and one
 shape per outcome. Both wait on the ruling this table is for.
 
+**As built, the bed rows (2026-12-18).** Two surfaces, each a module of
+its own with its one control, both issued through `exec`.
+
+- The long `exec` runs on the BusyBox ssh cell on the bed and on every
+  cell that runs on the runner. #1223 no longer has the shape its issue
+  gives: `exec` now runs on a pooled shell session, and a 4,000-character
+  command is refused before anything is sent, with
+  `UnsupportedOnUserlandError` naming the 4,095 characters a terminal
+  delivers intact. The follow-up answers, and OpenSSH takes 9,000
+  characters. The refusal is carried as the known break, bounded to that
+  one refusal, until Chris rules whether it is the answer for this
+  device or the command should still run.
+- The container stop runs only on the bed's two containers, so its
+  module is bed-only. #1200 reproduces on both, for a timeout and for a
+  cancellation: the command reads as running 0, 2 and 5 seconds after
+  the call returns. The witness is read outside the judged parts, so a
+  missing witness or a failed observation is an instrument fault. The
+  control disables the parent session's stop, since a container's `exec`
+  has no stop of its own, and a finished witness must read stopped.
+
+A sampled bed draw can hold no cell of a domain this narrow, which
+aborts a by-hand sampled bed run (#2207); the gated lanes draw every
+cell, and a sampled draw without the bed always holds one of the long
+`exec`'s cells.
+
 ### A path means the same on every transfer
 
 Goal 14, tracked in #2032. New arms beside the transfer contract. A
