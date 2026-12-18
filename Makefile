@@ -982,7 +982,7 @@ profile: ## (Dev) Enforce the import budget (per-surface file-operation ceilings
 # reports/budget/<tag>/ (per checkout); the tip is measured on every run.
 # Each side and minor is measured in $TMPDIR/otto-budget-delta/<side>-<minor>/
 # (two worktrees and a venv, ~0.5 GB, removed before and after every
-# measurement). The harness's bytecode cache,
+# measurement), the sides side by side, one per CPU. The harness's bytecode cache,
 # ~/.cache/otto/import-budget-pycache, persists and mirrors absolute paths;
 # the stable holder path bounds it to one mirror per side and minor.
 # Wired by tests/unit/test_make_release_lanes.py; the script by
@@ -990,7 +990,7 @@ profile: ## (Dev) Enforce the import budget (per-surface file-operation ceilings
 BUDGET_DELTA := uv run python scripts/import_budget_delta.py
 BUDGET_DELTA_MINORS := $(NOX_PRIMARY) $(NOX_MIDDLE) $(NOX_CANARY)
 
-budget-delta: ## (Build & Release) The import-budget delta: the previous release tag vs HEAD, file operations per surface on every nox interpreter (primary first), in pristine worktrees; judges every interpreter, then STOPS once on growth that tests/unit/import_budget/approved_growth.json does not approve, printing the complete file to commit, or on a generated project the tag cannot run (no approval lifts that one). A stage of `make release`, after web-install. Two `uv sync`es per minor per pair (the base's skipped while its cache matches), up to three pairs per minor, each in $TMPDIR/otto-budget-delta/<side>-<minor>/ (removed per measurement; the harness's bytecode cache ~/.cache/otto/import-budget-pycache keeps one mirror per side and minor); elapsed seconds per step in reports/budget/run.log.
+budget-delta: ## (Build & Release) The import-budget delta: the previous release tag vs HEAD, file operations per surface on every nox interpreter (primary first), in pristine worktrees; judges every interpreter, then STOPS once on growth that tests/unit/import_budget/approved_growth.json does not approve, printing the complete file to commit, or on a generated project the tag cannot run (no approval lifts that one). A stage of `make release`, after web-install. Two `uv sync`es per minor per pair (the base's skipped while its cache matches), up to three pairs per minor, the sides measured side by side (one per CPU), each in $TMPDIR/otto-budget-delta/<side>-<minor>/ (removed per measurement; the harness's bytecode cache ~/.cache/otto/import-budget-pycache keeps one mirror per side and minor); elapsed seconds per step in reports/budget/run.log.
 	@$(SAY) "import-budget delta ($(BUDGET_DELTA_MINORS))"
 	@$(BUDGET_DELTA) measure --minors $(BUDGET_DELTA_MINORS)
 
