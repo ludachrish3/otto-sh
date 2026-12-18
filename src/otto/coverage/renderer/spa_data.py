@@ -24,6 +24,7 @@ source-exclusion scan) without importing from it.
 import json
 import logging
 from collections.abc import Container, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -376,63 +377,98 @@ def _mixed_product_labels(runs: Iterable[RunRecord]) -> frozenset[str]:
     return frozenset(label for label, seen in products.items() if len(seen) > 1)
 
 
-def _file_stats(
+@dataclass
+class _Signatures:
+    """One file's tier signatures, each built once per distinct set of tiers.
+
+    A file's lines and branches hit few distinct sets (one, in a single-tier
+    report), so each signature comes from the one builder
+    (:func:`tier_signature`, :func:`line_tier_signature`) the first time its
+    set is met and is read back after that.
+    """
+
+    tier_index: Mapping[str, int]
+    _lines: dict[tuple[tuple[str, ...], tuple[str, ...]], str | None] = field(default_factory=dict)
+    _plain: dict[tuple[str, ...], str | None] = field(default_factory=dict)
+
+    def of_line(self, line: LineRecord, tiers_hit: tuple[str, ...]) -> str | None:
+        """Return *line*'s signature; *tiers_hit* is its tiers with a positive hit, in order."""
+        key = (tiers_hit, tuple(line.asserted) if line.asserted else ())
+        if key not in self._lines:
+            self._lines[key] = line_tier_signature(line, self.tier_index)
+        return self._lines[key]
+
+    def plain(self, tiers_hit: tuple[str, ...]) -> str | None:
+        """Return the signature of *tiers_hit* with no tier asserted (a branch's, a run set's)."""
+        if tiers_hit not in self._plain:
+            self._plain[tiers_hit] = tier_signature(tiers_hit, (), self.tier_index)
+        return self._plain[tiers_hit]
+
+
+def _tally_lines(fr: FileRecord, stats: dict[str, Any], signatures: _Signatures) -> None:
+    """Fill ``stats["lines"]`` and the stale and aging flags from *fr*'s lines, in line order."""
+    line_stats = stats["lines"]
+    per_tier, asserted_per_tier = line_stats["per_tier"], line_stats["asserted_per_tier"]
+    tier_sets = line_stats["tier_sets"]
+    hit = stale = aging = 0
+    for lr in fr.lines.values():
+        counts = lr.hits.counts
+        if sum(counts.values()) > 0:
+            hit += 1
+        tiers_hit = tuple([t for t, n in counts.items() if n > 0])
+        for tier in tiers_hit:
+            if tier in per_tier:
+                per_tier[tier] += 1
+        # An asserted tier always carries its positive hit (see `apply_asserted_entries`).
+        for tier in lr.asserted:
+            if tier in asserted_per_tier:
+                asserted_per_tier[tier] += 1
+        _count_signature(tier_sets, signatures.of_line(lr, tiers_hit))
+        if lr.state == "stale":
+            stale += 1
+        elif lr.state == "aging":
+            aging += 1
+    line_stats["total"] = len(fr.lines)
+    line_stats["hit"] = hit
+    line_stats["asserted_only"] = sum(n for sig, n in tier_sets.items() if asserted_only(sig))
+    stats["flags"]["stale"] = stale
+    stats["flags"]["aging"] = aging
+
+
+def _tally_branches(fr: FileRecord, stats: dict[str, Any], signatures: _Signatures) -> None:
+    """Fill ``stats["branches"]`` from *fr*'s branches, in line then branch order."""
+    branch_stats = stats["branches"]
+    per_tier, tier_sets = branch_stats["per_tier"], branch_stats["tier_sets"]
+    total = hit = 0
+    for lr in fr.lines.values():
+        for b in lr.branches:
+            total += 1
+            counts = b.hits.counts
+            if sum(counts.values()) > 0:
+                hit += 1
+            tiers_hit = tuple([t for t, n in counts.items() if n > 0])
+            for tier in tiers_hit:
+                if tier in per_tier:
+                    per_tier[tier] += 1
+            _count_signature(tier_sets, signatures.plain(tiers_hit))
+    branch_stats["total"] = total
+    branch_stats["hit"] = hit
+
+
+def _tally_runs(
     fr: FileRecord,
-    tier_order: list[str],
+    stats: dict[str, Any],
+    signatures: _Signatures,
     runs_by_id: dict[int, RunRecord],
     mixed_labels: frozenset[str],
-) -> dict[str, Any]:
-    """Aggregate one file's :data:`Stats`.
-
-    Iterates every :class:`LineRecord` the file has, including ones past
-    the current source's EOF (shrunk-file tolerance) — they still count
-    here even though they have no source line to annotate.
-
-    ``ctx_lines`` and ``ctx_tier_sets`` are keyed by run label. A label in
-    *mixed_labels* (see :func:`_mixed_product_labels`) also gets a
-    ``ctx_product_tier_sets`` entry whenever it hit a line here: per product,
-    the signatures of that (label, product) pair's runs alone. The entry is
-    present (possibly empty) wherever the label is in ``ctx_tier_sets``, so a
-    reader that finds the label there never falls back to the label's map.
-    """
-    stats = _empty_stats(tier_order)
-    lines = list(fr.lines.values())
-
-    stats["lines"]["total"] = len(lines)
-    stats["lines"]["hit"] = sum(1 for lr in lines if lr.hits.is_hit())
-    for tier in tier_order:
-        stats["lines"]["per_tier"][tier] = sum(1 for lr in lines if lr.hits.for_tier(tier) > 0)
-    for tier in tier_order:
-        # An asserted tier always carries its positive hit (see `apply_asserted_entries`).
-        stats["lines"]["asserted_per_tier"][tier] = sum(1 for lr in lines if tier in lr.asserted)
-    tier_index = {tier: i for i, tier in enumerate(tier_order)}
-    line_sets = stats["lines"]["tier_sets"]
-    for lr in lines:
-        _count_signature(line_sets, line_tier_signature(lr, tier_index))
-    stats["lines"]["asserted_only"] = sum(n for sig, n in line_sets.items() if asserted_only(sig))
-
-    all_branches = [b for lr in lines for b in lr.branches]
-    stats["branches"]["total"] = len(all_branches)
-    stats["branches"]["hit"] = sum(1 for b in all_branches if b.hits.total() > 0)
-    for tier in tier_order:
-        stats["branches"]["per_tier"][tier] = sum(
-            1 for b in all_branches if b.hits.for_tier(tier) > 0
-        )
-
-    for b in all_branches:
-        _count_signature(
-            stats["branches"]["tier_sets"],
-            tier_signature((t for t, n in b.hits.counts.items() if n > 0), (), tier_index),
-        )
-
-    stats["flags"]["stale"] = sum(1 for lr in lines if lr.state == "stale")
-    stats["flags"]["aging"] = sum(1 for lr in lines if lr.state == "aging")
-    stats["flags"]["excluded"] = len(fr.excluded_lines)
-
+) -> None:
+    """Fill the per-context and per-product maps of *stats* from the runs that hit *fr*'s lines."""
     ctx: dict[str, int] = {}
     products: dict[str, int] = {}
     ctx_products = stats["ctx_product_tier_sets"]
-    for lr in lines:
+    for lr in fr.lines.values():
+        if not lr.run_hits:
+            continue
         labels: dict[str, set[str]] = {}
         seen_products: dict[str, set[str]] = {}
         pairs: dict[tuple[str, str], set[str]] = {}
@@ -452,23 +488,51 @@ def _file_stats(
             if label in mixed_labels:
                 ctx_products.setdefault(label, {})
             _count_signature(
-                stats["ctx_tier_sets"].setdefault(label, {}),
-                tier_signature(tiers_hit, (), tier_index),
+                stats["ctx_tier_sets"].setdefault(label, {}), signatures.plain(tuple(tiers_hit))
             )
         for product, tiers_hit in seen_products.items():
             products[product] = products.get(product, 0) + 1
             _count_signature(
                 stats["product_tier_sets"].setdefault(product, {}),
-                tier_signature(tiers_hit, (), tier_index),
+                signatures.plain(tuple(tiers_hit)),
             )
         for (label, product), tiers_hit in pairs.items():
             _count_signature(
-                ctx_products[label].setdefault(product, {}),
-                tier_signature(tiers_hit, (), tier_index),
+                ctx_products[label].setdefault(product, {}), signatures.plain(tuple(tiers_hit))
             )
     stats["ctx_lines"] = ctx
     stats["product_lines"] = products
 
+
+def _file_stats(
+    fr: FileRecord,
+    tier_order: list[str],
+    runs_by_id: dict[int, RunRecord],
+    mixed_labels: frozenset[str],
+) -> dict[str, Any]:
+    """Aggregate one file's :data:`Stats`.
+
+    Iterates every :class:`LineRecord` the file has, including ones past
+    the current source's EOF (shrunk-file tolerance) — they still count
+    here even though they have no source line to annotate.
+
+    ``ctx_lines`` and ``ctx_tier_sets`` are keyed by run label. A label in
+    *mixed_labels* (see :func:`_mixed_product_labels`) also gets a
+    ``ctx_product_tier_sets`` entry whenever it hit a line here: per product,
+    the signatures of that (label, product) pair's runs alone. The entry is
+    present (possibly empty) wherever the label is in ``ctx_tier_sets``, so a
+    reader that finds the label there never falls back to the label's map.
+
+    Three walks of the file's lines, one per group of maps (lines, branches,
+    runs). Each map is filled in line order, which is the order its keys are
+    emitted in.
+    """
+    stats = _empty_stats(tier_order)
+    signatures = _Signatures(tier_index={tier: i for i, tier in enumerate(tier_order)})
+    _tally_lines(fr, stats, signatures)
+    _tally_branches(fr, stats, signatures)
+    stats["flags"]["excluded"] = len(fr.excluded_lines)
+    _tally_runs(fr, stats, signatures, runs_by_id, mixed_labels)
     return stats
 
 

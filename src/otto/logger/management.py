@@ -1459,13 +1459,22 @@ def _children(directory: Path) -> "list[Path]":
 def _is_old_run_dir(path: Path, oldest: float) -> bool:
     """Whether the prune may delete *path*: a real dir otto made whose mtime is before *oldest*.
 
-    The free test first: :func:`otto.layout.is_run_dir` matches the name before
-    it reads the marker, so an entry not named like a run (every child of a
-    project's ``node_modules/`` under ``--xdir .``) costs no file operation.
+    Cheapest test first. The name (:func:`otto.layout.is_run_name`) costs no
+    file operation, so an entry not named like a run (every child of a
+    project's ``node_modules/`` under ``--xdir .``) costs none. The age is one
+    ``lstat``: every command walks every kept run and almost all are young, so
+    a young run costs that one call. Only an old run-named entry is put to
+    :func:`otto.layout.is_run_dir`, which reads the real-directory test and the
+    marker. The age is the entry's own, never a link target's: a symlink is
+    refused by ``is_run_dir`` whatever its age.
     Any filesystem error (the entry vanished, cannot be read) answers no.
     """
     try:
-        return layout.is_run_dir(path) and path.stat().st_mtime < oldest
+        return (
+            layout.is_run_name(path.name)
+            and path.lstat().st_mtime < oldest
+            and layout.is_run_dir(path)
+        )
     except OSError:
         return False
 

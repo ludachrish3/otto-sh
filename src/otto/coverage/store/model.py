@@ -828,7 +828,15 @@ class CoverageStore:
         return (hit / len(candidates)) * 100
 
     def save(self, *, path: Path) -> None:
-        """Serialise the store to JSON."""
+        """Serialise the store to JSON, compact: one line, no indentation.
+
+        The store holds a record per source line, so a report's is tens of
+        megabytes. Indentation nearly triples the file, and before Python
+        3.13 it sends all of it through the ``json`` module's pure-Python
+        encoder (the C encoder wrote only the plain layout until then), which
+        was about a third of the CPU of ``otto cov report``. :meth:`load` and
+        every other reader parse it as JSON.
+        """
         data = {
             "format": STORE_FORMAT_VERSION,
             "tier_order": list(self.tier_order),
@@ -841,7 +849,7 @@ class CoverageStore:
             "overrides": [o.to_dict() for o in self.overrides],
             "overrides_file_active": self.overrides_file_active,
         }
-        path.write_text(json.dumps(data, indent=2))
+        path.write_text(json.dumps(data))
 
     @classmethod
     def load(cls, *, path: Path) -> "CoverageStore":
