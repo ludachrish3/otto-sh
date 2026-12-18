@@ -881,6 +881,44 @@ def _held_archive_lock(path: str):
         os.close(fd)
 
 
+class TestEventIdInPath:
+    """An event id in a URL path is a plain decimal integer or a 422, on every event route (#1125).
+
+    A path parameter is a string, so ``event_id: int`` would parse it in lax
+    mode: ``1.0`` and ``01`` would address event 1 and ``1_0`` event 10.
+    """
+
+    SPELLINGS = ("{id}.0", "{id}_0", "+{id}", "%20{id}", "{id}%20", "0{id}", "0", "-{id}")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("spelling", SPELLINGS)
+    async def test_lenient_spelling_is_refused_on_every_route(
+        self, served: _Served, spelling: str
+    ) -> None:
+        created = await served.create(end_timestamp=None)
+        segment = spelling.format(id=created["id"])
+        route = f"{served.base}/{segment}"
+        calls = [
+            ("PATCH", route, {"label": "y"}),
+            ("POST", f"{route}/end", None),
+            ("POST", f"{route}/revert", {"expect": created, "write": None}),
+            ("DELETE", route, None),
+        ]
+        for method, path, payload in calls:
+            status, _, _ = await _request(served.handle, method, path, payload)
+            assert status == 422, (method, path)
+        assert (await served.events())[created["id"]] == created
+
+    @pytest.mark.asyncio
+    async def test_plain_decimal_id_still_addresses_its_event(self, served: _Served) -> None:
+        created = await served.create()
+        status, body = await patch_json(
+            served.handle, f"{served.base}/{created['id']}", {"label": "y"}
+        )
+        assert status == 200
+        assert body["label"] == "y"
+
+
 class TestEventRevertRoute:
     """``POST .../event/{id}/revert`` and the DELETE-returns-its-record contract (#929)."""
 
@@ -1089,19 +1127,18 @@ class TestEventRevertRoute:
     @pytest.mark.parametrize(
         ("pick", "restorable"),
         [
-            (lambda hw: 0, False),
-            (lambda hw: -1, False),
             (lambda hw: 1, True),
             (lambda hw: hw, True),
             (lambda hw: hw + 1, False),
         ],
-        ids=["zero", "negative", "first", "high-water", "above-high-water"],
+        ids=["first", "high-water", "above-high-water"],
     )
     async def test_restore_takes_only_a_handed_out_id(
         self, served: _Served, pick: Callable[[int], int], restorable: bool
     ) -> None:
         """Both backends share one id rule: a restore may only reuse an id
-        that was handed out, 1 up to the high-water mark."""
+        that was handed out, 1 up to the high-water mark. An id below 1 never
+        reaches it: the path refuses it (``TestEventIdInPath``)."""
         first = await served.create(label="a")
         last = await served.create(label="b")
         assert first["id"] == 1
