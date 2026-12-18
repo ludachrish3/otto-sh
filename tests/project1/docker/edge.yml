@@ -7,6 +7,7 @@
 services:
   edge:
     image: project1-api:latest        # reuse the already-built image; no new Dockerfile
+    pull_policy: never
     command: ["sh", "-c", "while sleep 3600; do :; done"]
     environment:
       # Pass-through: compose hands the variable to the container at
