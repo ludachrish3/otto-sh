@@ -2784,7 +2784,7 @@ async def test_put_recursive_mkdirs_as_root_then_stages_per_level(tmp_path: Path
 
     assert result.status == Status.Success, result.msg
     cmds = [c.args[0] for c in parent.exec.call_args_list]
-    mkdirs = [c for c in cmds if "mkdir -p /data/tree" in c]
+    mkdirs = [c for c in cmds if "mkdir -p -- /data/tree" in c]
     assert len(mkdirs) == 1, cmds
     assert " -u root " in mkdirs[0]
     assert "/data/tree/sub" in mkdirs[0]

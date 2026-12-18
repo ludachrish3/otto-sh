@@ -1008,6 +1008,16 @@ class ConnectionManager:
         """Whether this connection manager is configured to use a tunnel."""
         return self._hop is not None
 
+    async def open_tunnel(self) -> None:
+        """Open the hop's tunnel now, when this manager has one; nothing otherwise.
+
+        A caller that classifies a failure to log in to the TARGET opens the
+        hop first: a hop's own refusal then raises here, as the hop's, and
+        is never read as the target refusing the login.
+        """
+        if self._hop is not None:
+            await self._ensure_tunnel()
+
     async def _ensure_tunnel(self) -> "SSHClientConnection":
         """Return the tunnel SSH connection, creating it via the hop transport if needed."""
         assert self._hop is not None  # noqa: S101 — internal invariant: callers must check has_tunnel before calling _ensure_tunnel()

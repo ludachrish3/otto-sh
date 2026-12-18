@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from ...logger.mode import LogMode
 from ...models.base import Cred, cred_identity
 from ..connections import teardown_step
-from ..errors import HostKeyRefusedError
+from ..errors import HostKeyRefusedError, cause_chain
 from ..login_proxy import LoginProxyError, cred_for, default_login
 from ..os_profile import copy_host
 from .verdict import State
@@ -160,19 +160,6 @@ def _named_failure(exc: BaseException, *, who: str) -> "LoginOutcome | None":
     return None
 
 
-def _chain(exc: BaseException) -> "list[BaseException]":
-    """*exc* and up to :data:`_CAUSE_DEPTH` of its causes/contexts, outermost first."""
-    seen: list[BaseException] = []
-    current: BaseException | None = exc
-    while current is not None and len(seen) < _CAUSE_DEPTH:
-        if any(current is held for held in seen):
-            break
-        seen.append(current)
-        context = None if current.__suppress_context__ else current.__context__
-        current = current.__cause__ or context
-    return seen
-
-
 def classify_login_error(exc: BaseException, *, who: str) -> LoginOutcome:
     """Name what the wire said, without folding one failure into another.
 
@@ -193,7 +180,7 @@ def classify_login_error(exc: BaseException, *, who: str) -> LoginOutcome:
     answered and the login did not complete; only an ``OSError`` outside that
     family is a wire condition otto cannot judge.
     """
-    for link in _chain(exc):
+    for link in cause_chain(exc, depth=_CAUSE_DEPTH):
         named = _named_failure(link, who=who)
         if named is not None:
             return named
