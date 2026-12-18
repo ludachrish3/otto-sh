@@ -260,6 +260,16 @@ _RECOVERY_PROBE_TIMEOUT = 0.5
 # taken the interrupt before it is asked whether it is back.
 _RECOVERY_SETTLE = 0.1
 
+# Why a stop left a session dead (ShellSession._mark_stop_unanswered): the
+# timed-out result and every later refusal of the session say it, so a
+# console whose far end died reads as dead, not as one more slow command.
+_STOP_UNANSWERED = (
+    "the shell did not answer otto's interrupt within {seconds}s: its session is dead"
+)
+_STOP_CONNECTION_LOST = (
+    "the connection closed while otto interrupted the command: its session is dead"
+)
+
 
 # How long an idle local shell is given to exit on the end of its input
 # (LocalSession.end_input) before its close stops its process group. A shell
@@ -1570,6 +1580,12 @@ class ShellSession(ABC, _ReadHookGuard):
         # ExecInput.disposable), confirmed or not: the session is left dead on
         # purpose, and the exec pool closes it as a designed disposal.
         self._disposed = False
+        # Why a stop left this session dead, when the shell itself gave the
+        # reason (it never answered the interrupt, or its connection closed
+        # under the stop): the timed-out result and every later refusal say
+        # it (_mark_stop_unanswered). ``None`` on a live session, and on one
+        # ended on purpose (the ssh stop, a pooled exec, a raw landing).
+        self._dead_reason: str | None = None
         self._on_output: Callable[[str], None] = lambda _: None
         # Optional per-command write-progress sink: (bytes_written, total).
         # Set transiently around a single framed write (see _run_cmd_inner) and
@@ -2321,6 +2337,7 @@ class ShellSession(ABC, _ReadHookGuard):
 
         self._initialized = True
         self._alive = True
+        self._dead_reason = None
         if lines is not None:
             await self._enter_work_shell(lines, timeout, opening=opening)
         elif (
@@ -2631,6 +2648,8 @@ class ShellSession(ABC, _ReadHookGuard):
         self._refuse_closed()
         if not self._alive:
             msg = f"{self._log_tag}: session is not alive"
+            if self._dead_reason is not None:
+                msg += f" ({self._dead_reason})"
             if self._registered_name is not None:
                 name = self._registered_name
                 msg += f"; open_session({name!r}) gives a new session when the name is free"
@@ -3305,7 +3324,9 @@ class ShellSession(ABC, _ReadHookGuard):
                 await self._stop_cancelled(exc, restore=restore, disposable=disposable)
                 raise
             await self._stop_under_bound(restore=restore, disposable=disposable)
-            result = timed_out_result(cmd=cmd, timeout=timeout, output=output)
+            result = timed_out_result(
+                cmd=cmd, timeout=timeout, output=output, dead=self._dead_reason
+            )
             if line_log.holds:
                 # The complete lines of the timed-out value not yet logged,
                 # whatever the frame held: the log is the value's lines.
@@ -4364,6 +4385,19 @@ class ShellSession(ABC, _ReadHookGuard):
         # contract bounded_pattern states is otto's to keep, never a caller's.
         return combined if expects or prompt is not None else bounded_pattern(combined)
 
+    def _mark_stop_unanswered(self, reason: str) -> None:
+        """Leave the session dead because the shell did not come back after an interrupt.
+
+        The one site that records why: the stop's interrupt could not be
+        written, the shell never answered the recovery probes (a console
+        whose far end died silently: a crashed guest behind a hop sends no
+        FIN, so only this answers), or the connection closed under them.
+        *reason* is what the timed-out result (:func:`timed_out_result`) and
+        every later refusal (:meth:`_require_alive`) add to their message.
+        """
+        self._alive = False
+        self._dead_reason = reason
+
     async def _recover_session(self, deadline: float | None = None) -> None:
         """Interrupt the hung command, then confirm the shell is back (echo-proof).
 
@@ -4416,7 +4450,7 @@ class ShellSession(ABC, _ReadHookGuard):
             logger.debug(
                 f"{self._log_tag}: recover_session entry write failed; session marked dead"
             )
-            self._alive = False
+            self._mark_stop_unanswered(_STOP_CONNECTION_LOST)
             return
         await asyncio.sleep(_RECOVERY_SETTLE)
         await self._confirm_recovered(deadline)
@@ -4485,12 +4519,19 @@ class ShellSession(ABC, _ReadHookGuard):
             # point, though: _recover_session's own Ctrl+C entry write, just
             # before this method runs, is guarded the same way at its own
             # call site.)
-            liveness = Liveness.DEAD
+            logger.debug(f"{self._log_tag}: connection lost under recovery; session marked dead")
+            self._mark_stop_unanswered(_STOP_CONNECTION_LOST)
+            return
 
+        if liveness is Liveness.DEAD:
+            logger.debug(f"{self._log_tag}: recover_session dead; session marked dead")
+            self._mark_stop_unanswered(_STOP_UNANSWERED.format(seconds=deadline))
+            return
         if liveness is not Liveness.CLEAN:
             # An unsettled line is not recovered either: the shell answered, but
             # its answers to the earlier probes may still be on the line, and
-            # the next reader would be handed otto's markers.
+            # the next reader would be handed otto's markers. The shell did
+            # answer, so no unanswered-stop reason is recorded.
             logger.debug(f"{self._log_tag}: recover_session {liveness.value}; session marked dead")
             self._alive = False
             return
@@ -7361,16 +7402,22 @@ class _HeldLine:
     cut: bool
 
 
-def timed_out_result(*, cmd: str, timeout: float, output: ExecOutput) -> CommandResult:
+def timed_out_result(
+    *, cmd: str, timeout: float, output: ExecOutput, dead: str | None = None
+) -> CommandResult:
     """Build the one result of a command that ran past its *timeout*, on every session.
 
     Its ``output`` is ``Command timed out after <timeout>s``, then a newline and
     *output*'s value when the command printed anything before the deadline.
     Its ``msg`` is that first line alone, so the command line, which prints a
-    failed result's ``msg``, says why the command failed (#1098).
+    failed result's ``msg``, says why the command failed (#1098). *dead* is
+    why the stop after the deadline left the session dead, when the shell
+    gave the reason (it never answered the interrupt: a console whose far end
+    died): the first line then goes on ``; <dead>``, so a dead console reads
+    as one, not as one more slow command (#1905).
     """
     printed = output.value()
-    reason = f"Command timed out after {timeout}s"
+    reason = f"Command timed out after {timeout}s" + (f"; {dead}" if dead else "")
     return CommandResult(
         status=Status.Error,
         output=reason + (f"\n{printed}" if printed else ""),

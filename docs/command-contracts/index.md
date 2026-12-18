@@ -44,7 +44,10 @@ exits with the command's exit code, or 255 when the command never finished.
 A timed-out command prints `Command timed out after <N>s` as an error, after
 the output it wrote before the budget expired, and the exit code is
 255
-({doc}`/cli/host/exec`, {ref}`the host exit codes <host-exit-codes>`). From
+({doc}`/cli/host/exec`, {ref}`the host exit codes <host-exit-codes>`). When
+the shell did not answer otto's interrupt either (a console whose far end
+died), the error goes on to say that the session is dead
+({ref}`the timed-out result <timed-out-command-result>`). From
 Python, `run` and `exec` hand back a {class}`~otto.result.CommandResult` whose
 fields hold the same answers: `retcode` is the command's own return code,
 `exit_code` is what the CLI exits with, and `output` is the text. For
