@@ -1959,6 +1959,38 @@ the long `exec` (a control that reports the lost connection it must
 not), and the container stop (a control that leaves the witness
 running).
 
+**As built, the doubles (2026-12-17).** Every row that runs on a double
+or reads the behaviour record, with no change to otto: each break is
+carried as a strict expected failure naming its issue, and the support
+page lists the rows in a table of what is checked on a double. The two
+bed rows (#1223, #1200) follow in a pull request of their own. Measured
+on Python 3.10 to 3.15:
+
+- `run` and `exec` agree on every kind of drop. The kinds do not agree
+  with each other: reset, end of stream, broken pipe and asyncssh's
+  `ConnectionLost` return an error result with exit code -1, while host
+  unreachable and asyncssh's other disconnects raise. #1284 and #2000
+  are carried, not claimed, since their fixes wait on the shape ruling.
+- A drop that times out depends on the interpreter: 3.10 raises
+  `TimeoutError`, and 3.11 and later report the command's own timeout,
+  since the two timeouts are one class there (#2190).
+- `exec_or_unreachable` and the command line's exit code split the same
+  way (#1285): a returned drop comes back as a failed result and exits
+  255, a raised one is `HostUnreachableError` and exits 1.
+- `exists`, `ls` and `glob` answer absent or empty for a returned drop
+  and for a timeout (#1669). `read_file`, which the row did not name,
+  raises `FileNotFoundError` for both (#2191), and is in the row now.
+- The record gains a break kind for #1852, on 19 rows: a refused `sudo`
+  or `su` credential after which the call waits out its timeout or goes
+  on at the refused switch. A refused ssh login stays in its own kind.
+- Naming the credential is not met on 48 recorded rows: 36 where a
+  refused root password reads as an unsupported host (#2194), and 12
+  where a switch to the session's own account ends the session (#2193).
+- #1834, #1341, #2000 and #1893 reproduce as their issues say.
+
+Not written: what the next call does after a lost connection, and one
+shape per outcome. Both wait on the ruling this table is for.
+
 ### A path means the same on every transfer
 
 Goal 14, tracked in #2032. New arms beside the transfer contract. A
