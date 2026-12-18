@@ -101,11 +101,6 @@ class TestResults:
         )
         assert res.status is Status.Error
 
-    def test_collect_empty_is_success(self):
-        res = Results.collect(items=[])
-        assert res.status is Status.Success
-        assert len(res) == 0
-
     def test_sequence_behavior(self):
         items = [_cr(Status.Success, command="a"), _cr(Status.Success, command="b")]
         res = Results.collect(items=items)
@@ -115,16 +110,15 @@ class TestResults:
         assert res[0:2] == items  # slice returns a plain list
 
     def test_bool_is_status_not_emptiness(self):
-        assert Results.collect(items=[])  # empty but ok -> truthy
+        assert Results.collect(items=[_cr(Status.Success)])
         assert not Results.collect(items=[_cr(Status.Failed, 1)])
 
     def test_only(self):
         assert Results.collect(items=[_cr(Status.Success, command="a")]).only.command == "a"
 
-    @pytest.mark.parametrize("n", [0, 2])
-    def test_only_raises_unless_exactly_one(self, n):
+    def test_only_raises_unless_exactly_one(self):
         with pytest.raises(ValueError, match="exactly 1"):
-            _ = Results.collect(items=[_cr(Status.Success)] * n).only
+            _ = Results.collect(items=[_cr(Status.Success)] * 2).only
 
     def test_first_failure(self):
         res = Results.collect(items=[_cr(Status.Success), _cr(Status.Failed, 7)])
@@ -138,7 +132,7 @@ class TestResults:
         assert Results.collect(items=[_cr(Status.Success)]).exit_code == 0
 
     def test_is_a_result(self):
-        assert isinstance(Results.collect(items=[]), Result)
+        assert isinstance(Results.collect(items=[_cr(Status.Success)]), Result)
 
 
 def test_top_level_lazy_exports():

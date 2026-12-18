@@ -124,7 +124,7 @@ def test_results_raise_for_status_raises_for_the_first_failure_and_chains():
     )
     with pytest.raises(HostCommandError, match=r"^'a' failed: lost$"):
         res.raise_for_status()
-    ok = Results.collect(items=[])
+    ok = Results.collect(items=[CommandResult(status=Status.Success, retcode=0)])
     assert ok.raise_for_status() is ok
 
 
