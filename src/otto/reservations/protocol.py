@@ -5,9 +5,11 @@ A reservation backend answers two questions for otto:
 - "What resources does user X currently have reserved?"
 - "Who, if anyone, currently holds resource Y?"
 
-Otto is strictly a consumer — it never creates, modifies, or releases
-reservations.  The scheduler (Jira, a booking tool, a shared JSON file,
-anything) remains authoritative.
+The scheduler (Jira, a booking tool, a shared JSON file, anything) remains
+authoritative.  The required contract is read-only; changing a booking is an
+**optional** capability (:class:`SupportsRelease`) a backend opts into by
+implementing the method, and a backend without it is refused plainly by
+:func:`~otto.reservations.capability.require_capability`.
 
 Implementers
 ------------
@@ -44,11 +46,15 @@ translate them into a fail-closed startup error with a clear hint about the
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import (
+    TYPE_CHECKING,
     Protocol,
     runtime_checkable,
 )
 
 from typing_extensions import final
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
 
 
 @runtime_checkable
@@ -242,5 +248,48 @@ class SupportsResourceHolders(Protocol):
         An **empty list** means nobody holds it. Rows obey the same rules as
         :meth:`~otto.reservations.protocol.ReservationBackend.fetch_reservations`
         results.
+        """
+        ...
+
+
+@runtime_checkable
+class SupportsRelease(Protocol):
+    """Optional capability: give back reservations a user holds.
+
+    The first *write* capability. Like the read-side ones it is structural —
+    implement ``release`` and ``otto reservation release`` works — but its
+    absence is not silent: the command refuses through
+    :func:`~otto.reservations.capability.require_capability`, naming the
+    backend. Booking (#1553) is meant to join as a sibling Protocol through
+    the same helper.
+    """
+
+    def release(
+        self, username: str, *, resources: "Collection[str] | None" = None
+    ) -> "list[Reservation]":
+        """Release *username*'s active reservations; return the rows released.
+
+        Parameters
+        ----------
+        username : str
+            The identity whose bookings to release. A backend MUST NOT touch
+            another user's booking, even one on a requested resource.
+        resources : Collection[str] | None
+            The resource identifiers to release; ``None`` releases every
+            reservation *username* holds right now. An identifier *username*
+            does not hold is skipped, not an error.
+
+        Returns
+        -------
+        list[Reservation]
+            The rows released, as
+            :meth:`~otto.reservations.protocol.ReservationBackend.fetch_reservations`
+            reported them just before; empty when nothing was held. Releasing
+            twice is therefore harmless: the second call returns ``[]``.
+
+        Raises
+        ------
+        otto.reservations.check.ReservationBackendError
+            When the scheduler cannot be read or written.
         """
         ...

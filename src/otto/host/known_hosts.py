@@ -22,14 +22,13 @@ method that needs it.
 import contextlib
 import enum
 import errno
-import fcntl
 import os
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from ..utils import atomic_write_bytes
+from ..utils import atomic_write_bytes, locked_beside
 from ._asyncssh import asyncssh
 from .errors import (
     ForgetResult,
@@ -322,24 +321,14 @@ class KnownHosts:
 
     @contextlib.contextmanager
     def _locked(self) -> Generator[None, None, None]:
-        """Hold the exclusive cross-process lock beside the file, creating the directory."""
-        target = self._target()
-        try:
-            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            fd = os.open(target.with_name(target.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
-        except OSError as err:
-            raise _unwritable(self.path, err) from err
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+        """Hold :func:`otto.utils.locked_beside` on the file, creating its directory first."""
+        with contextlib.ExitStack() as stack:
             try:
-                yield
-            finally:
-                # Explicit: a child forked while the lock was held shares this
-                # open file description, so closing our descriptor alone would
-                # leave the lock held until the child exits.
-                fcntl.flock(fd, fcntl.LOCK_UN)
-        finally:
-            os.close(fd)
+                self._target().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                stack.enter_context(locked_beside(self.path))
+            except OSError as err:
+                raise _unwritable(self.path, err) from err
+            yield
 
     def record(self, alias: str, port: int, key: asyncssh.SSHKey) -> None:
         """Record *key* as *alias*'s key on *port*, unless the file already holds it.
