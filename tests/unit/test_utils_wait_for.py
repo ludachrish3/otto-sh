@@ -13,7 +13,7 @@ import pytest
 import pytest_asyncio
 
 import otto.utils as utils_mod
-from otto.utils import WaitTimeoutError, wait_for, wait_for_async
+from otto.utils import WaitTimeoutError, ramped_interval, wait_for, wait_for_async
 
 
 class FakeClock:
@@ -184,6 +184,27 @@ def test_interval_callable_ramps_by_sleep_index(clock):
     assert clock.sleeps[:3] == [0.05, 0.05, 0.2]
     assert clock.sleeps[-1] == pytest.approx(1.0 - 0.05 - 0.05 - 0.2 * 4)
     assert clock.now == pytest.approx(1.0)
+
+
+def test_ramped_interval_is_fast_for_its_first_polls_then_the_interval(clock):
+    with pytest.raises(TimeoutError):
+        wait_for(
+            lambda: False,
+            1.0,
+            interval=ramped_interval(0.05, interval=0.2, fast_polls=2),
+            on_timeout="ramped out",
+        )
+    assert clock.sleeps[:4] == [0.05, 0.05, 0.2, 0.2]
+
+
+def test_ramped_interval_fast_is_never_slower_than_the_interval():
+    schedule = ramped_interval(0.5, interval=0.1, fast_polls=3)
+    assert [schedule(i) for i in range(5)] == [0.1] * 5
+
+
+def test_ramped_interval_of_a_loop_turn_first():
+    schedule = ramped_interval(0.0, interval=0.02, fast_polls=1)
+    assert [schedule(i) for i in range(3)] == [0.0, 0.02, 0.02]
 
 
 def test_predicate_exception_propagates_unchanged(clock):

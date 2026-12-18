@@ -1590,13 +1590,20 @@ class TestTakeThenRelease:
 
         monkeypatch.setattr(console_mod, "CONSOLE_QUIESCE_BUDGET", 0.5)
 
+        handlers: list[asyncio.Task[None]] = []
+
         async def chatter(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
-            with contextlib.suppress(ConnectionError):
-                while not w.is_closing():
-                    w.write(b"boot log line\r\n")
-                    await w.drain()
-                    await asyncio.sleep(0.01)
-            w.close()
+            task = asyncio.current_task()
+            assert task is not None
+            handlers.append(task)
+            try:
+                with contextlib.suppress(ConnectionError):
+                    while not w.is_closing():
+                        w.write(b"boot log line\r\n")
+                        await w.drain()
+                        await asyncio.sleep(0.01)
+            finally:
+                w.close()
             with contextlib.suppress(Exception):
                 await w.wait_closed()
 
@@ -1631,6 +1638,12 @@ class TestTakeThenRelease:
         finally:
             server.close()
             await server.wait_closed()
+            # The server's end goes too: a close that returns at once can end
+            # the test before the chatter's next write sees the hang-up.
+            for task in handlers:
+                task.cancel()
+            await asyncio.gather(*handlers, return_exceptions=True)
+            await asyncio.sleep(0)  # the closed transports drop their sockets
 
         assert elapsed <= 0.5 + 0.3
         assert sock.fileno() == -1, "otto's socket was released"

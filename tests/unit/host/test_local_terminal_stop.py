@@ -149,6 +149,40 @@ def test_a_reap_runs_its_poll_step_before_every_look_the_first_included() -> Non
         child.wait()
 
 
+def test_a_reap_looks_again_soon_after_its_first_miss_then_backs_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A shell asked to exit is gone within a few ms: the reap's first sleeps are short.
+
+    Each sleep before the next look is at most ``_POLL``, the first ones
+    much shorter, so a shell that ends moments after the ask is reaped then
+    and not a whole ``_POLL`` later (every local terminal close paid it).
+    """
+    clock = [0.0]
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+        sleeps.append(seconds)
+
+    looks = [0]
+
+    def waitpid(pid: int, _options: int) -> tuple[int, int]:
+        looks[0] += 1
+        return (pid, 0) if looks[0] > 8 else (0, 0)
+
+    monkeypatch.setattr(
+        _pty_relay, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)
+    )
+    monkeypatch.setattr(_pty_relay, "os", SimpleNamespace(waitpid=waitpid, WNOHANG=os.WNOHANG))
+
+    assert _pty_relay._reap(1234, 5.0) == 0
+    assert len(sleeps) == 8
+    assert sleeps[0] <= _pty_relay._POLL / 10
+    assert sleeps == sorted(sleeps)
+    assert max(sleeps) == _pty_relay._POLL
+
+
 def _record_the_stop(monkeypatch: pytest.MonkeyPatch, *, others: bool) -> list[str]:
     """Replace every effect of ``_stop``, the clock included, with a line in the returned list.
 
