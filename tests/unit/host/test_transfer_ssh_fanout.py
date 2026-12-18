@@ -6,6 +6,10 @@ hand one call per file to :meth:`~otto.host.transfer.base.BaseFileTransfer.dispa
 sized from ``scp_options.max_concurrent_transfers`` /
 ``sftp_options.max_concurrent_transfers`` (or the derived
 :data:`~otto.host.transfer.base.DEFAULT_SESSION_TRANSFER_LIMIT` when unset).
+scp's get hands the same budget to batches of files instead
+(``BaseFileTransfer._dispatch_in_batches``), so
+the claims below hold for it with one batch in flight per permit; the batch
+itself is pinned in ``test_scp_get_batches.py``.
 
 Parametrized over both backends and both directions so the same claim is
 proven on all four call sites rather than once and assumed for the rest.
@@ -50,25 +54,27 @@ class _FanoutRecorder:
         self.order: list[str] = []
 
     @staticmethod
-    def _name(args: tuple[Any, ...]) -> str:
-        # scp's GET passes `(ssh_conn, str(src))` as the first positional arg;
+    def _names(args: tuple[Any, ...]) -> list[str]:
+        # scp's GET passes `(ssh_conn, <sources>)` as the first positional arg,
+        # where <sources> is one path, or a batch of them joined by spaces;
         # every other call (scp PUT, sftp PUT, sftp GET) passes `str(src)`
         # directly.
         first = args[0]
-        path_str = first[1] if isinstance(first, tuple) else first
-        return Path(path_str).name
+        if isinstance(first, tuple):
+            return [Path(word).name for word in first[1].split(" ")]
+        return [Path(first).name]
 
     async def __call__(self, *args: Any, **kwargs: Any) -> None:
-        name = self._name(args)
+        names = self._names(args)
         self.in_flight += 1
         self.peak = max(self.peak, self.in_flight)
         try:
             await asyncio.sleep(0.01)
-            if name == self.fail_name:
-                raise RuntimeError(f"boom: {name}")
+            if self.fail_name in names:
+                raise RuntimeError(f"boom: {self.fail_name}")
         finally:
             self.in_flight -= 1
-            self.order.append(name)
+            self.order.extend(names)
 
 
 class _ScpConnections:

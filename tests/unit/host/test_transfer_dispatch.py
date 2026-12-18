@@ -293,3 +293,102 @@ def test_resolution_prefers_a_configured_value_and_refuses_a_useless_one():
     refusal = r"scp_options\.max_concurrent_transfers must be at least 1, got 0"
     with pytest.raises(ValueError, match=refusal):
         resolve_concurrency_limit(0, derived=4, option="scp_options.max_concurrent_transfers")
+
+
+class _BatchProbe:
+    """Stands in for a backend's ``transfer_batch``: records each batch, fails on cue."""
+
+    def __init__(self, *, fail_with: set[str] | None = None, cancel_with: set[str] | None = None):
+        self._fail = fail_with or set()
+        self._cancel = cancel_with or set()
+        self.batches: list[list[str]] = []
+        self.in_flight = 0
+        self.peak = 0
+
+    async def __call__(self, batch: list[Path]) -> dict[Path, Result]:
+        names = [src.name for src in batch]
+        self.batches.append(names)
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        try:
+            if self._cancel & set(names):
+                raise asyncio.CancelledError
+            await asyncio.sleep(0.01)
+            if self._fail & set(names):
+                raise OSError(f"batch of {names} failed")
+            return {
+                src: Result(status=Status.Success, value=Path("/dest") / src.name) for src in batch
+            }
+        finally:
+            self.in_flight -= 1
+
+
+def _cut(files: list[Path], size: int) -> list[list[Path]]:
+    return [files[i : i + size] for i in range(0, len(files), size)]
+
+
+@pytest.mark.asyncio
+async def test_a_batch_holds_one_permit_of_the_same_budget():
+    probe = _Probe(limit=2)
+    batch = _BatchProbe()
+    per_file = await probe._dispatch_in_batches(
+        _cut(_files(12), 3), transfer_batch=batch, transfer_one=probe._one
+    )
+    assert batch.peak == 2, f"peak {batch.peak}: one permit per batch, the bound used"
+    assert probe.order == [], "no batch failed, so no file went the per-file way"
+    assert list(per_file) == _files(12)
+    assert all(r.is_ok for r in per_file.values())
+
+
+@pytest.mark.asyncio
+async def test_a_failed_batch_is_redone_file_by_file_and_reports_per_file():
+    """The batch reports no per-file cause; the per-file redo is what answers for each file."""
+    probe = _Probe(limit=4, fail={"f04"})
+    batch = _BatchProbe(fail_with={"f04"})
+    per_file = await probe._dispatch_in_batches(
+        _cut(_files(9), 3), transfer_batch=batch, transfer_one=probe._one
+    )
+    assert sorted(probe.order) == ["f03", "f04", "f05"], "only the failed batch is redone"
+    assert per_file[Path("/src/f04")].status is Status.Error
+    assert per_file[Path("/src/f04")].msg == "f04: refused", "the per-file message, unchanged"
+    assert all(r.is_ok for src, r in per_file.items() if src.name != "f04")
+    assert list(per_file) == _files(9)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_batch_under_a_budget_of_one_does_not_deadlock():
+    """The batch's permit is released before its files take permits of their own."""
+    probe = _Probe(limit=1)
+    batch = _BatchProbe(fail_with={"f00"})
+    per_file = await asyncio.wait_for(
+        probe._dispatch_in_batches(
+            _cut(_files(4), 2), transfer_batch=batch, transfer_one=probe._one
+        ),
+        timeout=5,
+    )
+    assert all(r.is_ok for r in per_file.values())
+    assert probe.order == ["f00", "f01"]
+
+
+@pytest.mark.asyncio
+async def test_a_batch_of_one_goes_straight_to_the_per_file_transfer():
+    probe = _Probe(limit=4)
+    batch = _BatchProbe()
+    await probe._dispatch_in_batches(
+        [[Path("/src/a")], [Path("/src/b"), Path("/src/c")]],
+        transfer_batch=batch,
+        transfer_one=probe._one,
+    )
+    assert batch.batches == [["b", "c"]]
+    assert probe.order == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_batch_is_not_redone():
+    probe = _Probe(limit=4)
+    batch = _BatchProbe(cancel_with={"f00"})
+    with pytest.raises(asyncio.CancelledError):
+        await probe._dispatch_in_batches(
+            _cut(_files(4), 2), transfer_batch=batch, transfer_one=probe._one
+        )
+    assert probe.order == [], "a cancellation is the caller's, never a reason to retry"

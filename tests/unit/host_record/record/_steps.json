@@ -11786,6 +11786,12 @@
 "command": "SUDO_PROMPT='<R12>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R4>/hold/top.bin",
 "step": "typed"
 },
+"typed.4fec0f26": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R15>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R3>/in'",
+"step": "typed"
+},
 "typed.506095d4": {
 "as": "root",
 "channel": "c1.ch2",
@@ -12758,6 +12764,12 @@
 "command": "SUDO_PROMPT='<R2>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R3> 1004",
 "step": "typed"
 },
+"typed.8c7cef9c": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R16>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R8>/hold",
+"step": "typed"
+},
 "typed.8c8b80c1": {
 "as": "root",
 "channel": "c1.ch2",
@@ -13556,6 +13568,12 @@
 "command": "<&3 3<&- SUDO_PROMPT='<R0>:' sudo -S -l \"${SHELL:-/bin/sh}\" || if sudo -n -v </dev/null 2>/dev/null; then (exit 100); else (exit 101); fi",
 "step": "typed"
 },
+"typed.d2211448": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R17>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R3>",
+"step": "typed"
+},
 "typed.d374520a": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -14088,6 +14106,12 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R4>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /home/erin/file.bin /tmp/otto-xfer-root-<R3>/in/file.bin'",
+"step": "typed"
+},
+"typed.f50a97af": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R14>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R8>/hold/top.bin",
 "step": "typed"
 },
 "typed.f55aa0f5": {
