@@ -16,6 +16,7 @@ import gc
 import os
 import select
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -42,6 +43,24 @@ def test_leak_past_tolerance_trips() -> None:
     try:
         with pytest.raises(AssertionError, match="fd leak"):
             next(gen)
+    finally:
+        for fd in leaked:
+            os.close(fd)
+
+
+@pytest.mark.parametrize("policy", ["always", "on-suspicion"])
+@pytest.mark.parametrize("tolerance", [0, FD_TOLERANCE])
+def test_closing_an_unrelated_fd_cannot_hide_a_leak(policy: fdw.GcPolicy, tolerance: int) -> None:
+    """Net growth is exactly the tolerance, but every new descriptor survives."""
+    gen = fd_watermark_bracket(tolerance, gc_policy=policy)
+    with Path(os.devnull).open("rb") as unrelated:
+        next(gen)
+        leaked = [os.dup(unrelated.fileno()) for _ in range(tolerance + 1)]
+    try:
+        with pytest.raises(AssertionError, match="fd leak") as failure:
+            next(gen)
+        for fd in leaked:
+            assert f"{fd}: '/dev/null'" in str(failure.value)
     finally:
         for fd in leaked:
             os.close(fd)
@@ -94,7 +113,7 @@ def _go_shaped_poller() -> tuple[select.epoll, int]:
     ``fdinfo`` holds one ``tfd:`` line, naming an ``anon_inode:[eventfd]``.
     """
     poller = select.epoll()
-    event = os.eventfd(0)
+    event = os.eventfd(0, os.EFD_NONBLOCK)
     poller.register(event, select.EPOLLIN)
     return poller, event
 
@@ -178,7 +197,7 @@ def test_an_epoll_that_watches_something_else_is_charged() -> None:
     gen = fd_watermark_bracket(tolerance=0, gc_policy="on-suspicion")
     next(gen)
     poller = select.epoll()
-    event = os.eventfd(0)
+    event = os.eventfd(0, os.EFD_NONBLOCK)
     read_end, write_end = os.pipe()
     poller.register(read_end, select.EPOLLIN)
     try:
@@ -210,6 +229,60 @@ def test_a_descriptor_leaked_beside_the_go_poller_is_charged_and_named() -> None
     assert "eventfd" not in message, message
 
 
+@pytest.mark.usefixtures("go_binding_loaded")
+def test_a_poller_opened_while_the_baseline_is_read_is_the_baselines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runtime's threads can open the poller while the baseline is being read.
+
+    The bracket used to read the baseline twice: a count, then a listing. When
+    the poller opened between the two, the count lacked it and the listing had
+    it, so the verdict charged two descriptors to the test and the report could
+    name none of them: "19 -> 21 open fds ...: {}" (CI, PR #2102). Here the
+    pair opens inside the baseline's read, which is where that race puts it;
+    one snapshot must give both the count and the names.
+    """
+    opened: list[tuple[select.epoll, int]] = []
+    listing = fdw.open_fds
+
+    def racing_listing() -> dict[int, str]:
+        if not opened:
+            opened.append(_go_shaped_poller())  # the Go runtime, on its own thread
+        return listing()
+
+    monkeypatch.setattr(fdw, "open_fds", racing_listing)
+    gen = fd_watermark_bracket(tolerance=0, gc_policy="on-suspicion")
+    try:
+        next(gen)
+        with pytest.raises(StopIteration):
+            next(gen)
+    finally:
+        for poller, event in opened:
+            poller.close()
+            os.close(event)
+
+
+@pytest.mark.usefixtures("no_poller_yet")
+def test_a_leak_on_a_reused_descriptor_number_is_named() -> None:
+    """A number open at the baseline that now points elsewhere is a new descriptor."""
+    reused = os.open(os.devnull, os.O_RDONLY)
+    gen = fd_watermark_bracket(tolerance=0, gc_policy="on-suspicion")
+    next(gen)
+    read_end, write_end = os.pipe()
+    os.dup2(read_end, reused)
+    os.close(read_end)
+    read_end = reused
+    try:
+        with pytest.raises(AssertionError, match="fd leak") as failure:
+            next(gen)
+    finally:
+        os.close(read_end)
+        os.close(write_end)
+    message = str(failure.value)
+    assert f"{read_end}: 'pipe:" in message, message
+    assert f"{write_end}: 'pipe:" in message, message
+
+
 def test_baseline_gc_keeps_prior_garbage_out_of_the_tolerance() -> None:
     """Garbage predating the bracket must not inflate the baseline.
 
@@ -218,8 +291,7 @@ def test_baseline_gc_keeps_prior_garbage_out_of_the_tolerance() -> None:
     into ``before``, and when the bracket's post-yield collect freed them the
     slack hid a REAL leak of the same size. Reproduce that exactly — a
     pre-bracket cycle of ``FD_TOLERANCE + 1`` fds plus an equally-sized real
-    leak inside the bracket — and require the bracket to TRIP: only a
-    baseline taken after a collect makes the real leak visible.
+    leak inside the bracket — and require the bracket to detect the retained descriptors.
     """
 
     class _FdHolder:
@@ -290,7 +362,7 @@ def test_gc_only_garbage_is_absorbed_not_blamed() -> None:
 def test_zero_tolerance_sees_a_single_descriptor() -> None:
     """The verdict boundary is where the arithmetic says it is.
 
-    ``after <= before + tolerance`` means a tolerance of ONE still passes a
+    A tolerance of ONE still passes a
     one-descriptor leak, which is why ``tests/unit/host`` runs at zero. Pinned
     both ways with the same single descriptor: green at 1, red at 0.
 
@@ -348,7 +420,7 @@ def test_on_suspicion_policy_collects_before_blaming_a_test() -> None:
     """Skipping the collects must not turn collector timing into a red build.
 
     The fast path's cheapness is only sound if suspicion still escalates: a
-    raw count over tolerance has to trigger a collect and a re-read before the
+    new descriptor count over tolerance has to trigger a collect and a re-read before the
     verdict, or every cycle-held descriptor becomes a false leak. Same
     construction as the eager test above — a cycle only a collect can free —
     but through the policy that skips the unconditional passes.
@@ -465,3 +537,113 @@ def test_consumers_import_the_authority_and_own_no_copy(conftest_rel: str) -> No
             f"{conftest_rel} defines a local _fd_watermark but does not import "
             "fd_watermark_bracket from the authority"
         )
+
+
+@pytest.mark.usefixtures("go_binding_loaded")
+def test_go_poller_can_finish_opening_after_the_baseline() -> None:
+    with select.epoll() as poller:
+        gen = fd_watermark_bracket(tolerance=0, gc_policy="on-suspicion")
+        next(gen)
+        event = os.eventfd(0, os.EFD_NONBLOCK)
+        try:
+            poller.register(event, select.EPOLLIN)
+            with pytest.raises(StopIteration):
+                next(gen)
+        finally:
+            os.close(event)
+
+
+@pytest.mark.usefixtures("go_binding_loaded")
+def test_go_poller_registers_just_after_teardown_reads_fdinfo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gen = fd_watermark_bracket(tolerance=0, gc_policy="on-suspicion")
+    next(gen)
+    with select.epoll() as poller:
+        event = os.eventfd(0, os.EFD_NONBLOCK)
+        read = fdw._epoll_watched
+
+        def register_after_read(fd: int) -> list[int]:
+            watched = read(fd)
+            if not watched:
+                poller.register(event, select.EPOLLIN)
+            return watched
+
+        monkeypatch.setattr(fdw, "_epoll_watched", register_after_read)
+        try:
+            with pytest.raises(StopIteration):
+                next(gen)
+        finally:
+            os.close(event)
+
+
+@pytest.mark.usefixtures("go_binding_loaded")
+@pytest.mark.parametrize(("event_first", "flags"), [(True, 0), (True, os.EFD_NONBLOCK), (False, 0)])
+def test_application_poller_is_charged(event_first, flags):
+    gen = fd_watermark_bracket(tolerance=0, gc_policy="on-suspicion")
+    if event_first:
+        event = os.eventfd(0, flags)
+        next(gen)
+        poller = select.epoll()
+    else:
+        poller = select.epoll()
+        next(gen)
+        event = os.eventfd(0, flags)
+    try:
+        poller.register(event, select.EPOLLIN)
+        with pytest.raises(AssertionError, match="fd leak"):
+            next(gen)
+    finally:
+        poller.close()
+        os.close(event)
+
+
+@pytest.mark.parametrize("unlink", [True, False])
+def test_an_open_file_keeps_its_identity_across_name_changes(tmp_path, unlink):
+    path = tmp_path / "original"
+    with path.open("wb"):
+        gen = fd_watermark_bracket(tolerance=0, gc_policy="on-suspicion")
+        next(gen)
+        if unlink:
+            path.unlink()
+        else:
+            path.rename(tmp_path / "renamed")
+        with pytest.raises(StopIteration):
+            next(gen)
+
+
+@pytest.mark.usefixtures("go_binding_loaded")
+@pytest.mark.parametrize("before", [True, False])
+def test_replacement_epoll_cannot_explain_original_snapshot(monkeypatch, before):
+    gen = fd_watermark_bracket(tolerance=0, gc_policy="on-suspicion")
+    next(gen)
+    with select.epoll() as original:
+        event = os.eventfd(0, os.EFD_NONBLOCK)
+        read = fdw._epoll_watched
+        replaced = False
+
+        def replace_at_read(fd):
+            nonlocal replaced
+            watched = None if before else read(fd)
+            if not replaced:
+                replaced = True
+                with select.epoll() as replacement:
+                    os.dup2(replacement.fileno(), original.fileno())
+                    replacement.register(event, select.EPOLLIN)
+            return read(fd) if before else watched
+
+        monkeypatch.setattr(fdw, "_epoll_watched", replace_at_read)
+        try:
+            with pytest.raises(AssertionError, match="fd leak"):
+                next(gen)
+            assert replaced
+        finally:
+            os.close(event)
+
+
+def test_a_leaked_regular_file_is_named(tmp_path):
+    path = tmp_path / "leaked-file"
+    gen = fd_watermark_bracket(tolerance=0, gc_policy="on-suspicion")
+    next(gen)
+    with path.open("wb"), pytest.raises(AssertionError, match="leaked-file"):
+        next(gen)

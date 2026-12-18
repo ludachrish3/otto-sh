@@ -19,7 +19,7 @@ in-test, loop open, no collect in between) and to the armed detector.
 
 Two knobs, both measured here rather than inherited from the bed lanes:
 
-``tolerance=0``. The verdict is ``after <= before + tolerance``, so the bed
+``tolerance=0``. The guard counts new descriptors still open at teardown. The bed
 lanes' default of 4 cannot see a retained leak of four descriptors or fewer.
 Zero is affordable here because the floor is flat: over 1426 tests, five runs,
 both orderings, exactly two tests moved the count at all — and both were
