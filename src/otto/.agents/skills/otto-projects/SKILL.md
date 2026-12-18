@@ -132,6 +132,12 @@ tests
   imports them, so a test file or conftest may not register anything;
   registrations belong in `init`.  Defaults to `[]`.
 
+pytest_plugins
+: The installed pytest plugins the project's tests use, each written as
+  pytest's `-p` takes it: the plugin's entry-point name or its module
+  (`["pytest_mock"]`).  `otto test` loads these and the plugins otto runs
+  with, and no other installed plugin.  Defaults to `[]`.
+
 init
 : List of Python module names (dot-separated) to import at startup.  Use
   this to register instructions (`@instruction()`) and shared option classes.

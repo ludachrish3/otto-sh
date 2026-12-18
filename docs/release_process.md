@@ -336,7 +336,7 @@ Pushing a `v*` tag fires [`.github/workflows/release.yml`](https://github.com/lu
   template that imports the installed `otto.libsonnet` under the Jsonnet
   binding the host's marker installs, imports every module, runs every
   third-party import statement in otto's source (the function-local ones
-  too), and runs `otto test`, with pytest's plugin autoload on and off.
+  too), and lists and runs tests with `otto test`.
   Every other lane runs an editable otto in the dev venv, where a
   development dependency can hide what an installed otto lacks; the import
   budget measures an editable otto too, in a runtime-only venv. CI's

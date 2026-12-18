@@ -157,6 +157,7 @@ class CompiledSettings:
     libs: list[Path]
     tests: list[Path]
     init: list[str]
+    pytest_plugins: list[str]
     halt_install_on_failure: bool
     declared_dependencies: list["ParsedDependency"]
     host_preferences: dict[str, dict[str, Any]]
@@ -239,6 +240,7 @@ def compile_settings(data: dict[str, Any], root: Path) -> CompiledSettings:
         libs=list(model.libs),
         tests=list(model.tests),
         init=list(model.init),
+        pytest_plugins=list(model.pytest_plugins),
         halt_install_on_failure=model.halt_install_on_failure,
         declared_dependencies=declared_dependencies,
         host_preferences={
@@ -314,6 +316,11 @@ def validate_settings(
 
 def find_init_module(name: str, libs: list[Path]) -> "ModuleSpec | None":
     """Find init module *name* the way the loader will import it, executing nothing.
+
+    Also how ``otto test`` tells a ``pytest_plugins`` module that exists from
+    one that does not before its sessions start
+    (``otto.suite.run._project_pytest_plugins``): one resolver for every
+    dotted name otto must find without importing.
 
     The loader appends each ``libs`` directory to ``sys.path`` and calls
     :func:`importlib.import_module`; this asks the same finder,
@@ -406,6 +413,12 @@ class Project:
 
     tests: list[Path] = field(default_factory=list[Path], init=False)
     """Directories that contain test suites."""
+
+    pytest_plugins: list[str] = field(default_factory=list[str], init=False)
+    """The ``pytest_plugins`` key: the installed pytest plugins this project's
+    ``otto test`` sessions load besides otto's own, each as pytest's ``-p``
+    takes it. No other installed plugin loads: pytest's plugin autoload is
+    off in those sessions."""
 
     halt_install_on_failure: bool = field(default=False, init=False)
     """The ``halt_install_on_failure`` key: whether one host's install failure
@@ -688,6 +701,7 @@ class Project:
         self.libs = compiled.libs
         self.tests = compiled.tests
         self.init = compiled.init
+        self.pytest_plugins = compiled.pytest_plugins
         self.halt_install_on_failure = compiled.halt_install_on_failure
         self.declared_dependencies = compiled.declared_dependencies
         self.host_preferences = compiled.host_preferences

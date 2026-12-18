@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from .monitor_fixture import MonitorHandle as MonitorHandle
     from .pytest_plugin import OttoFixturesPlugin as OttoFixturesPlugin
     from .run import NoTestsMatchedError as NoTestsMatchedError
+    from .run import PytestPluginsError as PytestPluginsError
     from .run import RunOptions as RunOptions
     from .run import SuiteRunResult as SuiteRunResult
     from .run import prepare_run as prepare_run
@@ -30,6 +31,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "MonitorHandle": "otto.suite.monitor_fixture",
     "OttoFixturesPlugin": "otto.suite.pytest_plugin",
     "NoTestsMatchedError": "otto.suite.run",
+    "PytestPluginsError": "otto.suite.run",
     "RunOptions": "otto.suite.run",
     "SuiteRunResult": "otto.suite.run",
     "prepare_run": "otto.suite.run",
@@ -57,6 +59,7 @@ __all__ = [
     "MonitorHandle",
     "NoTestsMatchedError",
     "OttoFixturesPlugin",
+    "PytestPluginsError",
     "RunOptions",
     "SuiteRunResult",
     "UnknownSelectionError",

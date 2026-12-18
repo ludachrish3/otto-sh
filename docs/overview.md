@@ -185,8 +185,10 @@ otto -l my_lab run deploy --debug
 ### Tests (`otto test`)
 
 otto tests are pytest tests: `Test`-prefixed classes and `test_`-prefixed
-functions in your project's test directories. Fixtures, `conftest.py`, markers,
-parametrize and pytest plugins all work as pytest documents them.
+functions in your project's test directories. Fixtures, `conftest.py`, markers
+and parametrize all work as pytest documents them, and so does a pytest plugin
+the project names in its settings
+([Pytest plugins](cli/test/index.md#pytest-plugins)).
 `otto test` runs them by name or marker expression.
 
 Tests get pytest markers (`timeout`, `retry`, `parametrize`, `integration`),

@@ -18,8 +18,8 @@ It checks, running otto in a scratch directory outside the checkout:
    otto's source runs, a function-local one too (#1181);
 4. the hostless CLI lists, runs (seeded, unseeded, in file order, and
    failing, with its exit code) and honors an async test and a
-   ``@pytest.mark.timeout`` — with pytest's plugin autoload on, and off
-   (``PYTEST_DISABLE_PLUGIN_AUTOLOAD``), which otto must not depend on.
+   ``@pytest.mark.timeout``: otto names the plugins its session loads, with
+   pytest's plugin autoload off.
 
 ``--installed-only`` runs the first two alone: ``nox -s packaging_offline``
 asks them of an otto installed from an offline wheel directory.
@@ -410,33 +410,36 @@ def _sut(root: Path) -> Path:
 
 
 def _cli(root: Path, project: Path) -> list[str]:
-    """Run every CLI check with plugin autoload on and off; return a line per failure."""
+    """Run every CLI check; return a line per failure."""
     otto_bin = Path(sys.executable).parent / "otto"
-    base = {
+    env = {
         k: v
         for k, v in os.environ.items()
         if not (k.startswith(("OTTO_", "PYTEST_", "COV")) or k == "OTTOPATH")
     }
-    base.update(OTTO_HOME=str(root / "home"), OTTOPATH=str(project), NO_COLOR="1")
+    env.update(
+        OTTO_HOME=str(root / "home"),
+        OTTOPATH=str(project),
+        NO_COLOR="1",
+        OTTO_XDIR=str(root / "x"),
+    )
     failures = []
-    for autoload, extra in (("on", {}), ("off", {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"})):
-        for argv, want, text in CHECKS:
-            env = {**base, **extra, "OTTO_XDIR": str(root / "x")}
-            r = subprocess.run(  # noqa: S603 — the installed otto, with fixed arguments
-                [str(otto_bin), *argv],
-                cwd=root,
-                env=env,
-                text=True,
-                capture_output=True,
-                timeout=120,
-                check=False,
-            )
-            out = r.stdout + r.stderr
-            ok = r.returncode == want and text in out
-            label = f"autoload {autoload}: otto {' '.join(argv)}"
-            print(f"{'ok  ' if ok else 'FAIL'} {label} (exit {r.returncode})")
-            if not ok:
-                failures.append(f"{label}: exit {r.returncode}, wanted {want} and {text!r}\n{out}")
+    for argv, want, text in CHECKS:
+        r = subprocess.run(  # noqa: S603 — the installed otto, with fixed arguments
+            [str(otto_bin), *argv],
+            cwd=root,
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+        out = r.stdout + r.stderr
+        ok = r.returncode == want and text in out
+        label = f"otto {' '.join(argv)}"
+        print(f"{'ok  ' if ok else 'FAIL'} {label} (exit {r.returncode})")
+        if not ok:
+            failures.append(f"{label}: exit {r.returncode}, wanted {want} and {text!r}\n{out}")
     return failures
 
 

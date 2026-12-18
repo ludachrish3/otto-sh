@@ -32,6 +32,7 @@ from otto.utils import Status
 from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.run_projects import (  # noqa: F401 — fixtures
     _generated_modules_evicted,
+    inner_pytest_env,
     one_project,
     project_root,
 )

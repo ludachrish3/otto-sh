@@ -13,6 +13,7 @@ placement-and-phases §3.6); they are imported inside ``to_runtime()``, and
 under ``TYPE_CHECKING`` for annotations only.
 """
 
+import dataclasses
 import json
 import posixpath
 import re
@@ -1386,6 +1387,57 @@ class DevToolEntrySpec(DeclaredEntrySpec):
         return data
 
 
+@dataclasses.dataclass(frozen=True)
+class KeptOutPytestPlugin:
+    """A pytest plugin ``otto test`` keeps out of every session: what it is called, and why."""
+
+    package: str
+    """Its top-level package. A ``pytest_plugins`` entry naming any module of
+    it is refused, and so is an entry point that loads one."""
+    names: tuple[str, ...]
+    """Every name pytest loads it by, which is its ``pytest11`` entry-point name
+    and its plugin module. The session blocks each with ``-p no:<name>``."""
+    why: str
+    """The reason, as the error refusing a ``pytest_plugins`` entry gives it."""
+
+
+NEVER_LOADED_PYTEST_PLUGINS: tuple[KeptOutPytestPlugin, ...] = (
+    KeptOutPytestPlugin(
+        package="tach",
+        names=("tach", "tach.pytest_plugin"),
+        why=(
+            "tach's pytest plugin installs a SIGINT handler when it is imported, and "
+            "panics the second pytest session in one process (issue #193); otto test "
+            "runs one session per project"
+        ),
+    ),
+    KeptOutPytestPlugin(
+        package="pytest_cov",
+        names=("pytest_cov", "pytest_cov.plugin"),
+        why=(
+            "pytest-cov measures the Python process a session runs in, which is otto "
+            "itself, not what the tests drive; otto test --cov collects the coverage "
+            "of the products under test"
+        ),
+    ),
+)
+"""The pytest plugins ``otto test`` keeps out of every session: the one list.
+
+The settings refuse a ``pytest_plugins`` entry naming one
+(:func:`kept_out_pytest_plugin`), ``otto test`` refuses an entry point that
+loads one (``otto.suite.run._project_pytest_plugins``), and every session
+blocks each of their names (``otto.suite.run._session_plugin_args``).
+Refused rather than switched off: ``-p`` imports a plugin before a later
+``-p no:`` can unregister it, and the import is what the block prevents.
+"""
+
+
+def kept_out_pytest_plugin(name: str) -> KeptOutPytestPlugin | None:
+    """Return the kept-out plugin *name* (an entry point or a module of its package) is, or None."""
+    root = name.partition(".")[0]
+    return next((p for p in NEVER_LOADED_PYTEST_PLUGINS if p.package == root), None)
+
+
 @final
 class DeclaredFilesSpec(OttoModel):
     """The ``[declared]`` table: where the products and dev-tool lists live (#2118).
@@ -1459,6 +1511,13 @@ class SettingsModel(OttoModel):
     libs: list[ProjectPath] = Field(default_factory=list)
     tests: list[ProjectPath] = Field(default_factory=list)
     init: list[str] = Field(default_factory=list)
+    pytest_plugins: list[str] = Field(default_factory=list)
+    """Installed pytest plugins this project's ``otto test`` sessions load.
+
+    Each entry is what pytest's ``-p`` takes: a plugin's entry-point name
+    (``xdist``) or its module (``pytest_mock``). The session loads otto's own
+    plugins and these, and no other installed plugin: pytest's plugin
+    autoload is off in it."""
 
     halt_install_on_failure: StrictBool = False
     """Whether one host's install failure stops this project's later install waves.
@@ -1539,6 +1598,40 @@ class SettingsModel(OttoModel):
                 f"version {v!r} must be MAJOR.MINOR.PATCH with an optional "
                 "'-', '+' or '.' suffix (e.g. 1.2.3, 1.2.3-rc1)"
             )
+        return v
+
+    @field_validator("pytest_plugins")
+    @classmethod
+    def _validate_pytest_plugins(cls, v: list[str]) -> list[str]:
+        """Refuse an entry ``-p`` could not take as one plugin name, and a plugin kept out.
+
+        A ``no:`` entry would switch a plugin off; the session loads no plugin
+        that is not named, so the only ones it could switch off are otto's own.
+        An entry starting with ``-`` is an option, not a plugin. A plugin of
+        :data:`NEVER_LOADED_PYTEST_PLUGINS` is refused by its entry point or any
+        module of its package.
+        """
+        for name in v:
+            if not name or any(c.isspace() for c in name):
+                raise ValueError(
+                    f"pytest_plugins entry {name!r} is not a plugin name: give an "
+                    "entry-point name such as 'xdist' or a module such as 'pytest_mock'"
+                )
+            if name.startswith("-"):
+                raise ValueError(
+                    f"pytest_plugins entry {name!r} is an option, not a plugin name: give "
+                    "an entry-point name such as 'xdist' or a module such as 'pytest_mock'"
+                )
+            if name.startswith("no:"):
+                raise ValueError(
+                    f"pytest_plugins entry {name!r}: list the plugins to load; "
+                    "otto test loads no installed plugin this list does not name"
+                )
+            kept_out = kept_out_pytest_plugin(name)
+            if kept_out is not None:
+                raise ValueError(
+                    f"pytest_plugins entry {name!r}: otto test never loads it: {kept_out.why}"
+                )
         return v
 
     @field_validator("host_preferences")
