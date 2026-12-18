@@ -64,7 +64,7 @@ def argv_pattern(needle: str) -> str:
 # qdiscs a fixed list would never see. Per netdev the probe reads the qdisc
 # and filter pair `NetEmImpairer.scoped_read_commands` reads, because a scoped
 # otto tree classifies as foreign without its filters.
-_NETDEV_PROBE = "tc qdisc show 2>/dev/null || true"
+_NETDEV_PROBE = "tc qdisc show"
 _IMPAIRER = NetEmImpairer()
 # Bracket-tricked so the probe's own wrapper shell can never appear in (or be
 # filtered from) the listener list: the old `| grep -v "$$"` self-filter also

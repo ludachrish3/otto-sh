@@ -1622,6 +1622,10 @@ as `make qemu-restart` does, and judges their consoles once they are back.
 Every reap ends by printing what it did, one line each, and exits 1 unless the
 last line is `bed-reap: clean`:
 
+- `bed-reap: unresolved, left to the qdisc sweep` means the reap swept
+  every affected host. The final snapshot must still confirm cleanup.
+- `bed-reap: unresolved, on a host this reap does not sweep` names a host
+  the sweep could not cover. The reap fails.
 - `bed-reap: removed ...`: removed, nothing to do.
 - `bed-reap: failed ...`: a step did not work, and the line says what to run.
   A console it could not bring to its login prompt reads `bed-reap: failed
