@@ -462,7 +462,7 @@ def test_a_hostless_repeat_is_a_job_of_its_own_that_runs_only_on_a_pull_request(
     job, lane = _CI["jobs"][job_id], _CI["jobs"][_REPEAT_JOBS[job_id]]
     assert job["if"] == _ON_A_PULL_REQUEST
     assert "if" not in _repeat_step(job)
-    assert job["needs"] == ["gate-admission"], "it runs beside its lane, not after it"
+    assert job["needs"] == ["ci-admission"], "it runs beside its lane, not after it"
     assert job["timeout-minutes"] == _REPEAT_TIMEOUT_MINUTES >= lane["timeout-minutes"]
     assert not [s for s in lane["steps"] if s.get("name", "").startswith(_REPEAT_STEP)]
 
