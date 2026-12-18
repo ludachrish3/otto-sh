@@ -120,7 +120,7 @@ On the command line, `exec --user bob`: ran as that user (by a route that will c
 | Call | Setups | What otto did |
 | --- | --- | --- |
 | `exec` | the setup | failed after an attempt today: line login as `alice` → gave `bob`'s declared password → `su` to `bob` → `sudo` refused (password); breaks {ref}`B5 <users-break-5>` (ends the same once fixed) |
-| `run` | the setup | failed today: line login as `alice` → gave `bob`'s declared password → `su` to `bob` → `sudo` refused (password); breaks {ref}`B5 <users-break-5>` (ends the same once fixed) |
+| `run` | the setup | failed today: line login as `alice` → gave `bob`'s declared password → `su` to `bob` → `sudo` refused (password); breaks {ref}`B5 <users-break-5>` (ends the same once fixed), {ref}`B24 <users-break-24>` (ends the same once fixed) |
 
 ### Transfers
 

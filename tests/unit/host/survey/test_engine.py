@@ -3,7 +3,6 @@
 import asyncio
 import gc
 import warnings
-from pathlib import Path
 
 import pytest
 
@@ -22,9 +21,8 @@ from otto.host.options import (
 )
 from otto.host.survey import engine
 from otto.host.survey.dial import DialOutcome
-from otto.host.survey.inventory import Inventory, Listener, parse_inventory
+from otto.host.survey.inventory import Inventory, Listener
 from otto.host.survey.login import LoginOutcome
-from otto.host.survey.own_commands import OwnCommandsCheck
 from otto.host.survey.report import menu_pin
 from otto.host.survey.sweep import SweepRow
 from otto.host.survey.verdict import ProtocolVerdict
@@ -34,126 +32,10 @@ from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from otto.utils import Status
-
-_FIX = Path(__file__).parent / "_fixtures"
-_CREDS = [Cred(login="admin", password="pw")]
-
-
-def _unix(**extra):
-    extra.setdefault("ssh_options", SshOptions(port=1))
-    extra.setdefault("telnet_options", TelnetOptions(port=1))
-    extra.setdefault("ftp_options", FtpOptions(port=1))
-    extra.setdefault("valid_terms", ["ssh", "telnet"])
-    extra.setdefault("valid_transfers", ["scp", "sftp", "ftp", "nc", "shell"])
-    extra.setdefault("transfer", extra["valid_transfers"][0])
-    extra.setdefault("creds", list(_CREDS))
-    return UnixHost(
-        element=Element(name="u1"), name="u1", ip="127.0.0.1", log=LogMode.QUIET, **extra
-    )
-
-
-class _Userland:
-    def __init__(self, *, elevation="sudo", scp="present", nc="present", settled=True):
-        self.elevation, self._scp, self._nc, self._settled = elevation, scp, nc, settled
-        self.resolved = False
-
-    async def resolve(self):
-        self.resolved = True
-
-    def is_settled(self, *, name):
-        return self._settled
-
-    def has_applet(self, *, applet):
-        return {"scp": self._scp, "nc": self._nc}[applet]
-
-
-def _row(survey, protocol, port):
-    return next(v for v in survey.verdicts if v.protocol == protocol and v.port == port)
-
-
-async def _no_rung_exec(self, cmd, **kw):
-    return CommandResult(status=Status.Success, output="", retcode=0)
-
-
-def _own_commands_seam(calls: list):
-    """The own-command check, scripted: it records the vantage and runs nothing on the host."""
-
-    async def check(host, deadline, *, vantage):
-        calls.append(vantage)
-        return OwnCommandsCheck(vantage, "passed", "", "passed", (), "")
-
-    return check
-
-
-@pytest.fixture
-def seams(monkeypatch):
-    """Scripted tiers. Each key is an engine seam; tests override what they need."""
-    calls: dict[str, list] = {
-        k: []
-        for k in (
-            "own",
-            "term",
-            "ftp",
-            "inventory",
-            "dial",
-            "snmp",
-            "sweep",
-            "console",
-            "sftp",
-            "own_commands",
-        )
-    }
-
-    async def own(host, timeout, *, who=None):
-        calls["own"].append(host.term)
-        label = who if who is not None else "login 'admin'"
-        return LoginOutcome("supported", f"{label}: session opened")
-
-    async def term(host, protocol, port, *, login, timeout):
-        calls["term"].append((protocol, port, login))
-        return LoginOutcome("closed", "connection refused")
-
-    async def ftp(host, port, *, login, timeout):
-        calls["ftp"].append((port, login))
-        return LoginOutcome("supported", "login 'admin': 230 logged in")
-
-    async def inventory(run, *, elevate):
-        calls["inventory"].append(elevate)
-        return parse_inventory((_FIX / "ss_tulnp.txt").read_text(), elevated=elevate)
-
-    async def dial(ip, port, *, timeout):
-        calls["dial"].append((ip, port, timeout))
-        return DialOutcome(state="open", service="ssh", banner="SSH-2.0-x\r\n", detail="SSH-2.0-x")
-
-    async def snmp(**kw):
-        calls["snmp"].append(kw["port"])
-        return ProtocolVerdict(
-            protocol="snmp",
-            kind="monitor",
-            port=kw["port"],
-            state="supported",
-            tier="dial",
-            vantage=kw["vantage"],
-            detail="sysUpTime 1 via community 'public'",
-        )
-
-    async def sftp(connections, *, host, attempted):
-        calls["sftp"].append(host)
-        return object()
-
-    monkeypatch.setattr(engine, "_open_own_session", own)
-    monkeypatch.setattr(engine, "attempt_term_login", term)
-    monkeypatch.setattr(engine, "attempt_ftp_login", ftp)
-    monkeypatch.setattr(engine, "run_inventory", inventory)
-    monkeypatch.setattr(engine, "dial_direct", dial)
-    monkeypatch.setattr(engine, "check_snmp", snmp)
-    monkeypatch.setattr(engine, "open_sftp_or_attribute", sftp)
-    monkeypatch.setattr(engine, "_check_own_commands", _own_commands_seam(calls["own_commands"]))
-    monkeypatch.setattr(UnixHost, "userland", lambda self: _Userland())
-    # The netcat strategy probe runs over `exec`; by default the host has no
-    # strategy's tool, so a test about something else meets one footnote.
-    monkeypatch.setattr(UnixHost, "exec", _no_rung_exec)
-    return calls
+from tests.unit.host.survey._seams import Userland as _Userland
+from tests.unit.host.survey._seams import own_commands_seam as _own_commands_seam
+from tests.unit.host.survey._seams import row as _row
+from tests.unit.host.survey._seams import unix as _unix
 
 
 @pytest.mark.asyncio

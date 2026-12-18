@@ -117,6 +117,15 @@ class _Process:
         raise self.recorder.ledger.fault("ssh channel", f"{name} is not modelled")
 
 
+class _Completed:
+    """asyncssh's ``SSHCompletedProcess`` of a command that printed nothing and exited 0."""
+
+    exit_status = 0
+    returncode = 0
+    stdout = ""
+    stderr = ""
+
+
 class _Connection:
     """One ssh connection, as *account*."""
 
@@ -129,17 +138,34 @@ class _Connection:
         self.account = account
         self.channels = 0
         self.closed = False
+        self.lost = False
+        """The far end is gone: every channel is ended and no new one opens."""
         self.shells: list[Shell] = []
         """The shells opened on this connection: closing it ends them."""
 
+    def lose(self) -> None:
+        """The far end died: each channel ends as the host's doing, and the connection is
+        gone for any later work, which needs a fresh one."""
+        self.lost = True
+        for shell in self.shells:
+            shell.lost = True
+            shell._end("host")
+
+    def _raise_lost(self) -> None:
+        """Raise what asyncssh raises for work on a connection whose far end is gone."""
+        if self.lost:
+            (lost,) = _connection_lost()
+            raise lost("the connection is gone")
+
     async def create_process(self, *args: Any, **kwargs: Any) -> _Process:
-        with self.double.ledger.guarded("ssh create_process"):
+        with self.double.ledger.guarded("ssh create_process", _connection_lost()):
             return self._create_process(*args, **kwargs)
 
     def _create_process(self, *args: Any, **kwargs: Any) -> _Process:
         double = self.double
         if self.closed:
             raise double.ledger.fault("ssh", "a channel opened on a closed connection")
+        self._raise_lost()
         allowed = {"command", "term_type", "term_size", "request_pty", "stderr", "encoding"}
         unknown = sorted(set(kwargs) - allowed)
         if unknown or len(args) > 1 or (args and "command" in kwargs):
@@ -171,6 +197,7 @@ class _Connection:
             double.world, double.recorder, double.ledger, user=self.account, channel=channel
         )
         shell.terminal = terminal
+        shell.connection = self
         self.shells.append(shell)
         refused = account_shell_refusal(
             shell, self.account, double.world.accounts[self.account].shell
@@ -187,14 +214,33 @@ class _Connection:
         return _Process(shell, double.recorder)
 
     async def run(self, *args: Any, **kwargs: Any) -> Any:
-        raise self.double.ledger.fault("ssh", f"conn.run({args!r}) is not modelled")
+        """Only otto's marked stop runs here: it ends each shell its token names.
+
+        On a connection that is gone it raises what asyncssh raises for a lost one.
+        """
+        from otto.host.process_stop import SESSION_MARK, reap_marked_command
+
+        self._raise_lost()
+        command = args[0] if len(args) == 1 and isinstance(args[0], str) else ""
+        token = command.rsplit(" ", 1)[-1]
+        if not command or command != reap_marked_command(SESSION_MARK, token):
+            raise self.double.ledger.fault("ssh", f"conn.run({args!r}) is not modelled")
+        if set(kwargs) - {"check", "request_pty"}:
+            raise self.double.ledger.fault("ssh", f"conn.run with {sorted(kwargs)!r}")
+        for shell in self.shells:
+            if shell.session_mark == token and not shell.ended:
+                shell.end()
+        return _Completed()
 
     async def start_sftp_client(self, *args: Any, **kwargs: Any) -> Any:
-        with self.double.ledger.guarded("ssh start_sftp_client"):
+        with self.double.ledger.guarded("ssh start_sftp_client", _connection_lost()):
+            self._raise_lost()
             return start_sftp_client(self, *args, **kwargs)
 
     async def open_connection(self, *args: Any, **kwargs: Any) -> Any:
-        with self.double.ledger.guarded("ssh open_connection", _channel_open_error()):
+        answers = (*_channel_open_error(), *_connection_lost())
+        with self.double.ledger.guarded("ssh open_connection", answers):
+            self._raise_lost()
             return open_connection(self, *args, **kwargs)
 
     def get_extra_info(self, name: str, default: object = None) -> object:
@@ -224,7 +270,7 @@ class _Connection:
         """Modelled: every shutdown completes at once, so no timeout of otto's is waited out."""
 
     def is_closed(self) -> bool:
-        return self.closed
+        return self.closed or self.lost
 
 
 EXTRA_INFO: dict[str, object] = {
@@ -370,6 +416,12 @@ def current() -> "SshDouble":
     if _CURRENT is None:
         raise Ledger().fault("ssh", "no call is being made: there is no ssh double")
     return _CURRENT
+
+
+def _connection_lost() -> tuple[type[BaseException], ...]:
+    from otto.host._asyncssh import asyncssh
+
+    return (asyncssh.ConnectionLost,)
 
 
 def _channel_open_error() -> tuple[type[BaseException], ...]:
@@ -566,6 +618,7 @@ class _SftpClient:
             raise self.double.ledger.fault("sftp", f"options not modelled: {unknown!r}")
         if self.exited or self.conn.closed:
             raise self.double.ledger.fault("sftp", "a transfer on a closed sftp client")
+        self.conn._raise_lost()
         return kwargs.get("progress_handler")
 
     def _step(self, name: str, path: str, answer: str) -> None:
@@ -582,7 +635,7 @@ class _SftpClient:
     async def put(self, localpaths: Any, remotepath: Any = None, **kwargs: Any) -> None:
         from otto.host._asyncssh import asyncssh
 
-        with self.double.ledger.guarded("sftp put", (asyncssh.SFTPError,)):
+        with self.double.ledger.guarded("sftp put", (asyncssh.SFTPError, *_connection_lost())):
             self._put(localpaths, remotepath, **kwargs)
 
     def _put(self, localpaths: Any, remotepath: Any = None, **kwargs: Any) -> None:
@@ -618,7 +671,7 @@ class _SftpClient:
     async def get(self, remotepaths: Any, localpath: Any = None, **kwargs: Any) -> None:
         from otto.host._asyncssh import asyncssh
 
-        with self.double.ledger.guarded("sftp get", (asyncssh.SFTPError,)):
+        with self.double.ledger.guarded("sftp get", (asyncssh.SFTPError, *_connection_lost())):
             self._get(remotepaths, localpath, **kwargs)
 
     def _get(self, remotepaths: Any, localpath: Any = None, **kwargs: Any) -> None:

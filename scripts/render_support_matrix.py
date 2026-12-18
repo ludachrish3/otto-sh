@@ -1125,6 +1125,121 @@ KNOWN_GAPS: "dict[str, list[str]]" = {
     ],
 }
 
+
+@dataclass(frozen=True)
+class DoubleCheck:
+    """One promise checked on a double, not on a host: what it says, and where."""
+
+    what: str
+    """The promise, in a reader's words."""
+    test: str
+    """The test that checks it, as ``path::function``."""
+    issue: "int | None" = None
+    """The issue a strict expected failure carries, or ``None`` where the check passes."""
+    only_on: "str | None" = None
+    """Where the expected failure is conditional, the interpreters it fails on, in the words
+    its reason uses (``"Python 3.11 and later"``); ``None`` where it fails everywhere."""
+    params: "tuple[str, ...]" = ()
+    """The test's parameter ids this row is about, where rows share one test; empty for
+    the whole test."""
+
+    @property
+    def checked_by(self) -> str:
+        """The test, with the parameters this row is about."""
+        return f"{self.test}[{', '.join(self.params)}]" if self.params else self.test
+
+
+#: Every promise checked on a double, not on a host. A double makes a fault no
+#: bed device can be made to repeat (a job notice at a stated place, a channel
+#: that drops at one read, a write that never returns), so its verdict is about
+#: otto's own reading of that fault, never about a device.
+DOUBLE_CHECKS: "tuple[DoubleCheck, ...]" = (
+    DoubleCheck(
+        "A job-control notice never reaches a command's value, wherever the shell prints it.",
+        "tests/unit/host_record/test_job_notices.py::test_no_job_notice_reaches_a_value",
+        1668,
+    ),
+    DoubleCheck(
+        "Each kind of connection lost mid-command gives `run` and `exec` the same outcome.",
+        "tests/unit/host_record/test_failure_lost_connection.py"
+        "::test_each_drop_is_told_alike_by_run_and_exec",
+    ),
+    DoubleCheck(
+        "Every kind of lost connection is told one way on `run` and `exec`.",
+        "tests/unit/host_record/test_failure_lost_connection.py"
+        "::test_every_drop_is_told_one_way_on_the_route",
+        1284,
+        params=("run", "exec"),
+    ),
+    DoubleCheck(
+        "A lost connection is never read as the command's own timeout.",
+        "tests/unit/host_record/test_failure_lost_connection.py"
+        "::test_a_drop_is_never_told_as_the_commands_timeout",
+        2190,
+        "Python 3.11 and later",
+        params=("timed-out",),
+    ),
+    DoubleCheck(
+        "`exec_or_unreachable` reads every kind of lost connection alike.",
+        "tests/unit/host_record/test_failure_lost_connection.py"
+        "::test_every_drop_is_told_one_way_on_the_route",
+        1285,
+        params=("exec-or-unreachable",),
+    ),
+    DoubleCheck(
+        "`otto host` exits with one code for every kind of lost connection.",
+        "tests/unit/host_record/test_failure_lost_connection.py"
+        "::test_every_drop_is_told_one_way_on_the_route",
+        1285,
+        params=("command-line",),
+    ),
+    DoubleCheck(
+        "`exists`, `ls` and `glob` never answer absent when the host gave no answer.",
+        "tests/unit/host_record/test_failure_file_verbs.py"
+        "::test_a_file_verb_gives_no_absence_for_no_answer",
+        1669,
+        params=("exists", "ls", "glob"),
+    ),
+    DoubleCheck(
+        "`read_file` never raises `FileNotFoundError` when the host gave no answer.",
+        "tests/unit/host_record/test_failure_file_verbs.py"
+        "::test_a_file_verb_gives_no_absence_for_no_answer",
+        2191,
+        params=("read_file",),
+    ),
+    DoubleCheck(
+        "`otto host probe` reports a login that outlasts its own timeout as that timeout.",
+        "tests/unit/host/survey/test_failure_probe_login_timeout.py"
+        "::test_a_login_that_outlasts_its_timeout_is_reported_as_that_timeout",
+        1341,
+    ),
+    DoubleCheck(
+        "The session handshake's liveness probe ends at its deadline when its write blocks.",
+        "tests/unit/host/test_failure_liveness_write.py"
+        "::test_a_blocked_probe_write_ends_at_the_deadline",
+        2000,
+    ),
+    DoubleCheck(
+        "A container step's teardown reads a dead parent session as no answer, not a refusal.",
+        "tests/unit/host/test_failure_container_teardown.py"
+        "::test_a_parent_that_gave_no_answer_is_not_read_as_a_refused_staging_root",
+        1893,
+    ),
+    DoubleCheck(
+        "A refused credential ends the call, with no wait for the command's timeout.",
+        "tests/unit/host_record/test_breaks_have_issues.py"
+        "::test_the_wait_after_a_refusal_is_a_break_and_a_direct_refusal_is_not",
+        1852,
+    ),
+    DoubleCheck(
+        "A missing means and a refused credential are two refusals, told apart.",
+        "tests/unit/host_record/test_refusals_tell_means_from_credential.py"
+        "::test_a_missing_means_and_a_refused_credential_are_two_refusals",
+        1834,
+    ),
+)
+
+
 #: command page -> what a per-host option changes about the command, and what each
 #: of its values needs of the host. Not a gap: each value is a promise with a
 #: requirement. Each renders under that page's "Per-host forms"; a key with no page
@@ -2697,6 +2812,27 @@ def _profile_section(matrix: dict, profile: dict) -> "list[str]":
         cell = matrix["cells"][surface.id][profile_id]
         coverage = cell_coverage(matrix, surface.id, profile_id)
         lines += _evidence(surface.id, cell, coverage)
+    lines.append("")
+    return lines
+
+
+def _double_checks_section() -> "list[str]":
+    """List each promise checked on a double, not on a host (:data:`DOUBLE_CHECKS`)."""
+    lines = [
+        "## Checked on a double, not on a host",
+        "",
+        "These promises are checked against a stand-in for the host, because the fault they",
+        "are about is one no device can be made to repeat. A row with an issue fails today",
+        "and that issue fixes it; a row with none holds.",
+        "",
+        "| Promise | Issue | Checked by |",
+        "| --- | --- | --- |",
+    ]
+    for check in DOUBLE_CHECKS:
+        issue = f"#{check.issue}" if check.issue is not None else "holds"
+        if check.only_on:
+            issue += f" ({check.only_on} only)"
+        lines.append(f"| {_esc(check.what)} | {issue} | `{check.checked_by}` |")
     lines.append("")
     return lines
 
@@ -4445,6 +4581,7 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
     lines += ["## The profiles", "", "One section per userland, in the artifact's own order.", ""]
     for profile in matrix["profiles"]:
         lines += _profile_section(matrix, profile)
+    lines += _double_checks_section()
     lines += _deviations_section()
     lines += _provenance_section()
     return "\n".join(lines).rstrip() + "\n"
