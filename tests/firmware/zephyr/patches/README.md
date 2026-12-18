@@ -18,6 +18,62 @@ way it does on 3.x. Adds a single line to the shell's command-dispatch path
 printing `retCode = <n>` after every command; otto's
 `ZephyrInlineRetcodeFrame` parses that in place of `retval`.
 
+## `v2_7-shell-telnet-refuse-outside-accept.patch`
+
+Stops Zephyr 2.7's guest from crashing when its telnet shell refuses a
+second client (otto issue 1850).
+
+2.7's telnet backend (`subsys/shell/shell_telnet.c`) runs on
+`net_context`, and the TCP stack (`subsys/net/ip/tcp2.c`) calls the
+backend's accept callback from `tcp_in()` on the segment that completes the
+handshake, while `tcp_in()` still holds the new connection. When a client
+is already connected, the callback logs `A telnet client is already in.` and
+calls `net_context_put()` on the new client at once. That drops the
+context's only reference, so `tcp_conn_unref()` zeroes the connection and
+frees it, and `tcp_in()` goes on using it. If the completing segment also
+carried data, `tcp_in()` passes it on through `tcp_data_get()`, which reads
+`conn->context->recv_cb` through the zeroed pointer. The network receive
+thread then faults:
+
+```
+<inf> shell_telnet: A telnet client is already in.
+<err> os: Page fault at address 0x50 (error code 0x0)
+<err> os: EIP: 0x0011772f            (tcp_data_get, tcp2.c:715)
+>>> ZEPHYR FATAL ERROR 0: CPU exception on CPU 0
+Current thread: 0x1286c0 (rx_q[0])
+```
+
+A client sends data with the handshake ACK only when its bare ACK is lost.
+otto's telnet client sends option bytes at once, and 2.7's single-descriptor
+e1000 RX drops one frame of such a pair now and then. On the bed that made
+about one refusal in 25 fatal, and the second-open tests
+(`TestSingleConsole`) refuse a client on every run.
+
+The patch puts a refused client on a queue, and the system work queue
+releases it after `tcp_in()` has finished with the connection. By then the
+connection is established, so the put closes it as it closes any other, and
+the client gets a FIN. That is what the 3.7 and 4.4 backends send a refused
+client. Upstream never fixed 2.7. From 3.0 the TCP stack takes a reference
+on the connection before it calls the accept callback, and the telnet
+backend moved to sockets, where the refusal does not happen inside the
+callback. The patch is the smallest change to the one caller that releases
+a context inside the callback; the TCP stack is left stock.
+
+Verification (2026-12-12, on the host: QEMU with a socket netdev and a
+client that writes raw TCP segments, so it can choose whether the handshake
+ACK carries data; images built from `v2.7.6` with all `v2_7-` patches
+and the bed's overlays; the stock build matches the deployed image's symbol
+addresses):
+
+| Sequence | Stock 2.7 | Patched |
+|---|---|---|
+| A client holds the console; a second connects with data on its handshake ACK | guest crashes on the first refusal, as on the bed (6 of 6 runs) | no crash in 20 refusals, and each refused client gets a FIN |
+| The same with a bare handshake ACK | no fault, but the freed connection is used (no close is sent) | no crash in 20 refusals, and each refused client gets a FIN |
+| The holder runs `kernel version` after each refusal | no answer after the crash | answers 40 of 40 |
+
+The patch applies cleanly to the `v2.7.6` tree both provisioners use, after
+the other `v2_7-` patches, and passes the reverse-check path.
+
 ## `v3_7-e1000-rx-ring.patch`
 
 Gives the qemu_x86 e1000 driver a multi-descriptor RX ring (stock 3.7
