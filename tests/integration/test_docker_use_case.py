@@ -27,7 +27,6 @@ Requires:
 import json
 import logging
 import shlex
-import uuid
 from unittest.mock import patch
 
 import pytest
@@ -110,15 +109,8 @@ def projects() -> list[Project]:
 
 
 @pytest.fixture
-def suffix() -> str:
-    """A per-test compose-project suffix so concurrent developers never collide.
-
-    ``e2e-`` is what makes the resulting project reapable by this tree's
-    orphan sweep (see ``tests/integration/conftest.py``), which is how a stack
-    left by an interrupted run stops accumulating toward address-pool
-    exhaustion.
-    """
-    return "e2e-" + uuid.uuid4().hex[:8]
+def suffix(docker_stack_suffix: str) -> str:
+    return docker_stack_suffix
 
 
 @pytest.fixture
@@ -128,7 +120,7 @@ def project(suffix) -> str:
 
 
 @pytest.fixture(autouse=True)
-def _deployment_config(monkeypatch, lab, projects, suffix):
+def _deployment_config(lab, projects, suffix):
     """Point ``deploy``/``teardown`` at THIS module's lab, projects and suffix.
 
     A run on THIS module's lab is installed and the composition root is
@@ -144,7 +136,6 @@ def _deployment_config(monkeypatch, lab, projects, suffix):
     lookup returns ``None`` for both — it just reaches it through the same
     lazy bootstrap.
     """
-    monkeypatch.setenv("OTTO_COMPOSE_SUFFIX", suffix)
     with (
         active_context(lab),
         patch("otto.bootstrap.bootstrap", return_value=fake_bootstrap_result(projects)),
