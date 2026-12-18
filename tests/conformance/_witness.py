@@ -35,7 +35,7 @@ from otto.host.host import BaseHost
 from otto.utils import WaitTimeoutError, wait_for_async
 from tests._fixtures import witness_shell
 from tests.conformance._cells import RUNNER_LOCAL_KINDS
-from tests.conformance._entry import on_console, opened
+from tests.conformance._entry import issue, on_console, opened
 from tests.conformance._framing import clean_labelled
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
@@ -172,6 +172,19 @@ async def witness(
 
         async with _cleaned_up(clean_remote, path):
             yield Witness(path, cell_label(resolved), observe_remote)
+
+
+async def finished_reads_stopped(resolved: ResolvedCell, host: BaseHost, w: Witness) -> bool:
+    """Whether *w* reads stopped once a process that recorded itself in it has exited.
+
+    The witness's own check that it can see a process gone: an observer
+    that reads every process running fails it.
+    """
+    template = resolved.vocabulary.witness_finished_template
+    assert template is not None, f"{cell_label(resolved)}: no finished witness command"
+    finished = await issue(host, resolved, template.format(path=w.path))
+    assert finished.is_ok, f"{cell_label(resolved)}: {finished.status!r} {finished.output!r}"
+    return await w.state() == "stopped"
 
 
 def fake_witnesses(words: Vocabulary) -> witness_shell.FakeWitnesses:

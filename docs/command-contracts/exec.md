@@ -54,10 +54,15 @@ where its **Not checked** column says otherwise; the numbered notes below say wh
 | pass `expects=`, `sudo=` or `user=` to `run` or `exec`, alone or together, on a `ShellCommand` or inside `as_user()`, and get the same effect on every entry; where the device cannot honour an option, the call raises `UnsupportedOptionError` naming it, and nothing is typed | not on BusyBox's applets run on the local machine (note 1); `expects=` on a Zephyr board (note 11); `sudo=` with `user=` on a device (note 12); `user=` and `as_user()` without a second user (note 13) | `exec-options` |
 | type a command holding punctuation, a TAB, UTF-8 text or an unquoted `!word`, or one ending in a `#` comment, and have the shell receive it byte for byte, the comment read as a comment; one holding a control character a terminal would act on reaches a session without a terminal intact, and on a session with one is refused with `UntypableCommandError` before anything is typed | not on BusyBox's applets run on the local machine (note 1); not on a Zephyr board (note 14) | `typed-input` |
 | pass `terminal=True` or `terminal=False` and have the command run with a terminal or without one, as asked, or see otto refuse the value by name | not on BusyBox's applets run on the local machine (note 1) | `terminal-switch` |
-| give a command a time budget and have a breach reported the same way on every host, with the process otto started stopped, the call returned once the budget and otto's bounded cleanup have passed, even when the command closed its output, and the session usable afterwards | not on BusyBox's applets run on the local machine (note 1); not on a Zephyr board (note 15) | `timeout` |
+| send a 4,000-character command through `exec` and get its own answer and exit code back, then the next command's own answer; on a BusyBox device reached over `ssh` otto refuses such a command today before sending it, with `UnsupportedOnUserlandError` (issue #1223) | not on BusyBox's applets run on the local machine (note 1); not on a GNU/Linux machine, a Zephyr board, a BusyBox device over `console` and a BusyBox device over `telnet` (note 15) | `failure-long-exec` |
+| time out or cancel an `exec` in a docker container and find its command stopped inside the container; today otto does not do this: the command keeps running inside the container after the call returns (issue #1200), and the container answers the next command | not on a GNU/Linux machine, a BusyBox device and a Zephyr board (note 16) | `failure-container-stop` |
+| give a command a time budget and have a breach reported the same way on every host, with the process otto started stopped, the call returned once the budget and otto's bounded cleanup have passed, even when the command closed its output, and the session usable afterwards | not on BusyBox's applets run on the local machine (note 1); not on a Zephyr board (note 17) | `timeout` |
 
 On some devices a promise above is narrower: see
 {ref}`Where a device gets a narrower promise <command-contracts-narrower>`.
+
+On some devices a promise above has a known gap: see
+{ref}`Known gaps <command-contract-exec-known-gaps>`.
 
 ## Where a promise is not checked
 
@@ -75,7 +80,9 @@ On some devices a promise above is narrower: see
 12. `sudo=` together with `user=` is not run on a device yet: the suite does not yet answer sudo's password for a second user, so only a stand-in `sudo` on the local machine checks it.
 13. `user=` and `as_user()` are checked only on hosts whose login has a second user to switch to.
 14. Not checked on a Zephyr board, so not promised there: no command of the Zephyr shell reads its own argument back as data, and its line editor takes a TAB as completion.
-15. Not checked on a Zephyr board, so not promised there: otto does not test what happens when a Zephyr command runs longer than its timeout, so it promises nothing about it. The Zephyr shell runs one command at a time, on its own thread, so a command made to outlive its budget would block the very shell the test then has to find still answering; and the bed firmware has no command that blocks for a chosen time (issue #1066).
+15. Not checked on a GNU/Linux machine, a Zephyr board, a BusyBox device over `console` and a BusyBox device over `telnet`, so not promised there: otto checks a long command on a BusyBox device reached over `ssh`, where otto refuses it today, and on the local machine, directly and over `ssh`, where it passes; it promises nothing about a long command anywhere else. otto refuses because the line it would type, the command with otto's own framing added, is longer than the 4095 characters a terminal delivers intact, and a longer line would be cut with no error ([run-command-line-length](../architecture/subsystems/busybox-support.md#run-command-line-length)).
+16. Not checked on a GNU/Linux machine, a BusyBox device and a Zephyr board, so not promised there: otto checks this only in two containers its tests start, an Alpine one and a CentOS one, each on a GNU/Linux machine; no other host is a container.
+17. Not checked on a Zephyr board, so not promised there: otto does not test what happens when a Zephyr command runs longer than its timeout, so it promises nothing about it. The Zephyr shell runs one command at a time, on its own thread, so a command made to outlive its budget would block the very shell the test then has to find still answering; and the bed firmware has no command that blocks for a chosen time (issue #1066).
 
 ## Declared exceptions and undefined behaviour
 
@@ -89,6 +96,11 @@ These declared exceptions apply to `exec`; each is described on
 
 What is never measured, so not promised, for `exec` as for every command:
 {ref}`Undefined <command-contracts-undefined>`.
+
+(command-contract-exec-known-gaps)=
+### Known gaps (not device limitations)
+
+- `failure-long-exec`: A line typed into a shell through a terminal is SILENTLY CUT past 4095 characters -- the kernel holds one typed line in a 4096-byte buffer, its newline included -- so a different, shorter command runs and its success is reported as the caller's ([`run-command-line-length`](../architecture/subsystems/busybox-support.md#run-command-line-length)).
 
 (command-contract-exec-host-forms)=
 ### Per-host forms

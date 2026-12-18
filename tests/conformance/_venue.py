@@ -19,13 +19,17 @@ HERMETIC = "hermetic"
 BED = "bed"
 
 #: The contract modules that run in the bed venue only. Each runs otto's command
-#: line against a host of the bed's lab, which no hermetic cell is in, so in the
+#: line against a host of the bed's lab, or draws only the bed's container cells
+#: (``tests/conformance/_container_cells.py``), which no hermetic cell is in, so in the
 #: hermetic venue ``tests/conformance/conftest.py`` does not collect it at all: an
 #: item there could only fail, and a domain excluding every hermetic cell would
 #: trip the conftest's empty-domain refusal, which stays as it is for every other
 #: module. ``scripts/gate_scope.py`` routes each to the bed lane alone, and
 #: ``tests/unit/scripts/test_gate_scope.py`` holds the two to each other.
-BED_ONLY_MODULES: "tuple[str, ...]" = ("test_frame_login_contract.py",)
+BED_ONLY_MODULES: "tuple[str, ...]" = (
+    "test_frame_login_contract.py",
+    "test_failure_container_stop_contract.py",
+)
 
 
 def current_venue() -> str:

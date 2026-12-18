@@ -208,9 +208,11 @@ console and the log files. Every other promise on these pages is
 covered through a proxied login by unit tests only.
 
 A docker container's `exec` is designed to follow its parent host's session
-({ref}`What a command's output holds <command-output-contract>`), but no
-host the conformance suite reaches is a container, so nothing on these
-pages is promised for one.
+({ref}`What a command's output holds <command-output-contract>`). otto's tests
+reach two containers, an Alpine one and a CentOS one, for one row only: a
+timed-out or cancelled `exec` there leaves its command running inside the
+container today (issue #1200). Nothing else on these pages is promised for a
+container.
 
 ## Declared exceptions
 
@@ -376,6 +378,8 @@ By promise id:
 - `exec-options`: `tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name`
 - `typed-input`: `tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte`
 - `terminal-switch`: `tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for`
+- `failure-long-exec`: `tests/conformance/test_failure_long_exec_contract.py::test_a_4000_character_exec_gives_its_own_result`
+- `failure-container-stop`: `tests/conformance/test_failure_container_stop_contract.py::test_a_stopped_container_exec_leaves_no_command_running`
 - `timeout`: `tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way`
 
 The suite also checks `exec` on an SSH host that declares a session-setup

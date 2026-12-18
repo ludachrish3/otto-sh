@@ -1004,6 +1004,54 @@ VOICE: "dict[str, Voice]" = {
             "kind's host with the most cells and the first cell of each other host."
         ),
     ),
+    "failure-long-exec": Voice(
+        short="long exec",
+        capability=(
+            "send a 4,000-character command through `exec` and get its own answer and exit "
+            "code back, then the next command's own answer; on a BusyBox device reached over "
+            "`ssh` otto refuses such a command today before sending it, with "
+            "`UnsupportedOnUserlandError` (issue #1223)"
+        ),
+        narrowed=(
+            "on the bed, only BusyBox reached over ssh, the one host whose long command has a "
+            "known break, by its `cell_label`"
+        ),
+        narrowed_detail=(
+            "Every other host's long command is asked by no contract here. In the hermetic "
+            "venue every cell shows the check passing a host that answers."
+        ),
+        reader_narrowed=(
+            "otto checks a long command on a BusyBox device reached over `ssh`, where otto "
+            "refuses it today, and on the local machine, directly and over `ssh`, where it passes; "
+            "it promises nothing about a long command anywhere else. otto refuses because "
+            "the line it would type, the command with otto's own framing added, is longer "
+            "than the 4095 characters a terminal delivers intact, and a longer line would be "
+            "cut with no error "
+            "([run-command-line-length](../architecture/subsystems/busybox-support.md"
+            "#run-command-line-length))"
+        ),
+        gaps=("run-command-line-length",),
+    ),
+    "failure-container-stop": Voice(
+        short="container stop",
+        capability=(
+            "time out or cancel an `exec` in a docker container and find its command stopped "
+            "inside the container; today otto does not do this: the command keeps running "
+            "inside the container after the call returns (issue #1200), and the container "
+            "answers the next command"
+        ),
+        narrowed=(
+            "only a `BED_CONTAINER` cell, by its `kind`: the two containers the suite starts, "
+            "an Alpine one and a CentOS one, on the bed only"
+        ),
+        narrowed_detail=(
+            "A container is in no profile column, so this surface draws no cell of the page."
+        ),
+        reader_narrowed=(
+            "otto checks this only in two containers its tests start, an Alpine one and a "
+            "CentOS one, each on a GNU/Linux machine; no other host is a container"
+        ),
+    ),
     "answer-follow-up": Voice(
         short="own answer",
         capability=(
@@ -4244,9 +4292,11 @@ def render_contracts_overview(
             ]
     lines += [
         "A docker container's `exec` is designed to follow its parent host's session",
-        "({ref}`What a command's output holds <command-output-contract>`), but no",
-        "host the conformance suite reaches is a container, so nothing on these",
-        "pages is promised for one.",
+        "({ref}`What a command's output holds <command-output-contract>`). otto's tests",
+        "reach two containers, an Alpine one and a CentOS one, for one row only: a",
+        "timed-out or cancelled `exec` there leaves its command running inside the",
+        "container today (issue #1200). Nothing else on these pages is promised for a",
+        "container.",
         "",
     ]
     lines += [

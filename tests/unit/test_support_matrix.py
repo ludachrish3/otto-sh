@@ -132,6 +132,8 @@ from tests.conformance import test_cancel_contract as _cancel_contract
 from tests.conformance import test_concurrency_contract as _concurrency_contract
 from tests.conformance import test_dry_run_contract as _dry_run_contract
 from tests.conformance import test_exec_contract as _exec_contract
+from tests.conformance import test_failure_container_stop_contract as _container_stop_contract
+from tests.conformance import test_failure_long_exec_contract as _long_exec_contract
 from tests.conformance import test_frame_app_shell_contract as _frame_app_shell_contract
 from tests.conformance import test_frame_contract as _frame_contract
 from tests.conformance import test_frame_identity_contract as _frame_identity_contract
@@ -150,6 +152,7 @@ from tests.conformance import test_terminal_contract as _terminal_contract
 from tests.conformance import test_timeout_contract as _timeout_contract
 from tests.conformance import test_transfer_contract as _transfer_contract
 from tests.conformance._bed import bed_space
+from tests.conformance._container_cells import CONTAINER_CELLS
 from tests.conformance._controls import (
     CONTROL_MARK,
     discover_controls,
@@ -2689,6 +2692,8 @@ class _FakeHost:
         sudo=False,
     ):
         commands = [command] if isinstance(command, (str, ShellCommand)) else list(command)
+        for one in commands:
+            await self._stop_if_witnessed(one, timeout)
         return Results.collect(
             items=[
                 self._logged(
@@ -2714,6 +2719,7 @@ class _FakeHost:
     ) -> CommandResult:
         if isinstance(command, ShellCommand) and command.log is not None:
             log = command.log
+        command = _without_padding(command)
         if (who := self._who(command, user, sudo)) is not None:
             return self._logged(who, log)
         if (read := self._terminal_read(command, terminal, default=True)) is not None:
@@ -2724,6 +2730,7 @@ class _FakeHost:
         witnessed = self._witnesses.long_running_path(_outside_subshell(command))
         if witnessed is not None and timeout is None:
             await self._run_until_cancelled(witnessed)
+        await self._stop_if_witnessed(command, timeout)
         return self._logged(self._answer(command, timeout, dict(self._state)), log)
 
     @staticmethod
@@ -2860,13 +2867,40 @@ class _FakeHost:
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
-
-            def stopped() -> None:
-                self._witnesses.record(witnessed, STOPPED)
-
-            await ShellSession._stop_interrupted_command(_FakeShell(stopped), restore=None)
-            self.session += 1
+            await self._stop_through_the_seam(witnessed)
             raise
+
+    async def _stop_if_witnessed(self, command, timeout) -> None:
+        """A witnessed command under a budget outlives it: stop it (:meth:`_stopped_at_budget`)."""
+        if timeout is None or not isinstance(command, str):
+            return
+        witnessed = self._witnesses.long_running_path(_outside_subshell(command))
+        if witnessed is not None:
+            await self._stopped_at_budget(witnessed)
+
+    async def _stopped_at_budget(self, witnessed: str) -> None:
+        """A witnessed command that outlives its budget: stopped through the seam.
+
+        The same seam a cancel takes (:meth:`_run_until_cancelled`), so a control
+        that disables it sees the command running after the timeout too.
+        """
+        self._witnesses.record(witnessed, RUNNING)
+        await self._stop_through_the_seam(witnessed)
+
+    async def _stop_through_the_seam(self, witnessed: str) -> None:
+        """Stop *witnessed* as a pooled ``exec``'s session is stopped, then close that session.
+
+        ``ShellSession``'s stop, read at call time, on a session the pool
+        disposes of; it records the witnessed process stopped when it runs.
+        """
+
+        def stopped() -> None:
+            self._witnesses.record(witnessed, STOPPED)
+
+        await ShellSession._stop_interrupted_command(
+            _FakeShell(stopped), restore=None, disposable=True
+        )
+        self.session += 1
 
     def _answer(self, command: str, timeout, state: "dict[str, str]") -> CommandResult:
         # A real session frames the command with markers it minted; the framing
@@ -2880,12 +2914,9 @@ class _FakeHost:
                 retcode=-1,
                 timed_out=True,
             )
-        witnessed = self._witnesses.long_running_path(command)
-        if witnessed is not None and timeout is not None:
-            self._witnesses.record(witnessed, STOPPED)
         if timeout is not None and (
             command in {POSIX.long_running_command, POSIX.detached_long_running_command}
-            or witnessed is not None
+            or self._witnesses.long_running_path(_outside_subshell(command)) is not None
         ):
             return CommandResult(
                 status=Status.Error,
@@ -2897,6 +2928,8 @@ class _FakeHost:
         if (printed := self._witnesses.answer(command)) is not None:
             if printed and "every-process-reads-stopped" in self._twists:
                 printed = STOPPED
+            if printed == STOPPED and "every-process-reads-running" in self._twists:
+                printed = RUNNING
             return CommandResult(status=Status.Success, output=printed, command=command, retcode=0)
         if "one-exit-code" in self._twists:
             return CommandResult(status=Status.Failed, output="", command=command, retcode=7)
@@ -3488,6 +3521,17 @@ def _outside_subshell(command: str) -> str:
     return command
 
 
+_PADDING = re.compile(r": a+; (?P<rest>.+)", re.DOTALL)
+"""A no-op padded command (the long ``exec`` contract's): what it runs after the padding."""
+
+
+def _without_padding(command):
+    """*command* without a leading padded no-op, which a shell runs as nothing."""
+    if isinstance(command, str) and (padded := _PADDING.fullmatch(command)) is not None:
+        return padded.group("rest")
+    return command
+
+
 class _FakeShell:
     """What ``ShellSession._stop_interrupted_command`` reads of a session: its recovery."""
 
@@ -3656,6 +3700,10 @@ CONTROLS = {
         _timeout_contract.test_control_a_command_inside_its_budget_is_not_reported_as_timed_out
     ),
     "answer-follow-up": _answer_contract.test_control_an_earlier_answer_is_refused,
+    "failure-long-exec": _long_exec_contract.test_control_a_lost_connection_is_refused,
+    "failure-container-stop": (
+        _container_stop_contract.test_control_with_the_stop_disabled_the_command_is_seen_running
+    ),
     "answer-traced-prior": (
         _answer_traced_contract.test_control_a_wrong_code_a_missing_token_or_a_frame_line_is_refused
     ),
@@ -3931,6 +3979,35 @@ HOST_CASES = [
         "a canary is never seen",
         "transfer-path-semicolon",
         ("every-name-reads-absent",),
+        True,
+        False,
+    ),
+    ("the long-exec judges refuse each planted fault", "failure-long-exec", (), True, True),
+    (
+        "the long-exec host answers the previous call",
+        "failure-long-exec",
+        ("answers-the-previous-call",),
+        True,
+        False,
+    ),
+    (
+        "a container stop disabled leaves the command running",
+        "failure-container-stop",
+        (),
+        True,
+        True,
+    ),
+    (
+        "every container process reads stopped",
+        "failure-container-stop",
+        ("every-process-reads-stopped",),
+        True,
+        False,
+    ),
+    (
+        "every container process reads running",
+        "failure-container-stop",
+        ("every-process-reads-running",),
         True,
         False,
     ),
@@ -7708,6 +7785,8 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "answer-traced-at-open",
         "answer-first-expect",
         "answer-backreference",
+        "failure-long-exec",
+        "failure-container-stop",
     }
     assert set(with_rules) == narrowing, (
         f"the set of narrowing surfaces moved: {sorted(with_rules)}. That is not a "
@@ -8157,7 +8236,7 @@ def test_a_surface_with_one_observable_still_promises_it(committed):
     """
     page = _page(committed)
     unbranched = [surface.id for surface in SURFACES if not VOICE[surface.id].branches]
-    assert len(unbranched) == 32, f"the tree's branching surfaces have changed: {unbranched}"
+    assert len(unbranched) == 34, f"the tree's branching surfaces have changed: {unbranched}"
     for surface_id in unbranched:
         cell = committed["cells"][surface_id]["gnu"]
         assert promise_of(surface_id, cell).capability == VOICE[surface_id].capability
@@ -9619,15 +9698,21 @@ def test_the_timed_out_fields_on_the_overview_come_from_the_one_builder(monkeypa
     assert "`retcode` `-7`" in _overview()
 
 
-def test_the_overview_says_no_container_is_covered():
-    """No conformance cell is a container, so the page says nothing is promised for one.
+def test_the_overview_names_the_containers_it_covers_and_their_break():
+    """The page names each container the suite starts, and the known break checked there.
 
-    The sentence is printed unconditionally (``scripts/render_support_matrix.py``):
-    nothing in a cell says "container" (``tests/conformance/_entry.py`` builds a
-    cell's host as a unix, embedded or local one), so no fact here can trip
-    when a container cell arrives. Whoever adds one rewords the sentence.
+    The sentence is written by hand (``scripts/render_support_matrix.py``), so
+    this holds it to the containers the suite declares
+    (``tests/conformance/_container_cells.py``): one added or dropped reddens
+    here until the sentence is reworded.
     """
-    assert "no\nhost the conformance suite reaches is a container" in _overview()
+    text = " ".join(_overview().split())
+    for cell in CONTAINER_CELLS:
+        distro = cell.image.partition(":")[0]
+        assert distro in text.lower(), f"the overview does not name the {cell.image} container"
+    assert "reach two containers" in text
+    assert len(CONTAINER_CELLS) == 2
+    assert "leaves its command running inside the container today (issue #1200)" in text
 
 
 def test_an_exception_section_does_not_repeat_its_table_summary():
@@ -9661,9 +9746,10 @@ def test_a_known_gap_is_published_on_its_command_page_only():
     from scripts.render_support_matrix import KNOWN_GAPS, known_gaps_label
 
     pages = render_command_contracts()
-    # A page carries the section only when it has a gap to list: `exec`'s only
-    # gap was a registry record, removed with its fix (#1321).
-    assert "### Known gaps" not in pages["exec.md"]
+    # A page carries the section only when it has a gap to list: `exec`'s is the
+    # line-length record its long-command row is checked against.
+    assert "### Known gaps" in pages["exec.md"]
+    assert "run-command-line-length" in pages["exec.md"].split("### Known gaps", 1)[1]
     for command in KNOWN_GAPS:
         tail = pages[f"{command}.md"].split("## Declared exceptions and undefined", 1)[1]
         assert f"({known_gaps_label(command)})=" in tail
@@ -9732,6 +9818,24 @@ def test_a_host_every_entry_withholds_is_not_merged_into_the_domain_note():
         note.entry == EXEC and artifact in note.text and ENTRY_REASON[EXEC] in note.text
         for note in notes
     ), notes
+
+
+def test_the_long_exec_is_not_promised_on_the_bed_hosts_it_does_not_run_on(monkeypatch):
+    """The long-``exec`` promise names the bed hosts outside its one bed cell, in either venue.
+
+    Its domain is read off each cell, so the note is the same whether or not
+    the bed is the venue of the process that renders the page.
+    """
+    surface = next(s for s in SURFACES if s.id == "failure-long-exec")
+    named = []
+    for bed in ("", "1"):
+        monkeypatch.setenv("OTTO_CONFORMANCE_BED", bed)
+        notes = not_checked_notes(
+            surface.id, surface.contract, _suite_cells(), applies=_domain_of(surface.contract)
+        )
+        named.append({kind for note in notes if note.entry is None for kind, _ in note.hosts})
+    assert named[0] == named[1]
+    assert {"bed-unix", "bed-zephyr", "bed-busybox"} <= named[0], named[0]
 
 
 def test_every_part_of_a_promise_no_device_proves_is_a_note_in_every_entry_s_table():

@@ -369,6 +369,22 @@ SURFACES: "tuple[Surface, ...]" = (
         ),
     ),
     Surface(
+        id="failure-long-exec",
+        title="exec: a 4,000-character command gives its own result",
+        contract=(
+            "tests/conformance/test_failure_long_exec_contract.py"
+            "::test_a_4000_character_exec_gives_its_own_result"
+        ),
+    ),
+    Surface(
+        id="failure-container-stop",
+        title="exec: a timed-out or cancelled command in a container is stopped",
+        contract=(
+            "tests/conformance/test_failure_container_stop_contract.py"
+            "::test_a_stopped_container_exec_leaves_no_command_running"
+        ),
+    ),
+    Surface(
         id="answer-follow-up",
         title="command: a follow-up call returns only its own answer",
         contract=(
