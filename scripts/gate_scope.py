@@ -426,6 +426,7 @@ WORKFLOW_READERS = [
     "tests/unit/scripts/test_ci_apt_install.py",
     "tests/unit/scripts/test_ci_breaking_marks_checkout.py",
     "tests/unit/scripts/test_ci_failure_report.py",
+    "tests/unit/scripts/test_ci_local.py",
     "tests/unit/scripts/test_owner_approval.py",
     "tests/unit/scripts/test_prune_actions_caches.py",
     "tests/unit/test_changed_repeat_lanes.py",
