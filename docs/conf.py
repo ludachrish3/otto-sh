@@ -7,7 +7,12 @@ import typing
 
 from pydantic import BaseModel
 from sphinx.errors import PycodeError
-from sphinx.ext.autodoc import AttributeDocumenter, DataDocumenter, ModuleDocumenter
+from sphinx.ext.autodoc import (
+    AttributeDocumenter,
+    ClassDocumenter,
+    DataDocumenter,
+    ModuleDocumenter,
+)
 from sphinx.pycode import ModuleAnalyzer
 from sphinx.util import inspect as sphinx_inspect
 from typing_extensions import override
@@ -155,6 +160,12 @@ autodoc_default_options = {
     "exclude-members": "model_config",
 }
 autodoc_typehints = "signature"
+# Sphinx 9 rewrote autodoc without documenter classes and keeps the class-based
+# one behind this switch. This file's documenters (``_DOCUMENTERS``) do what no
+# autodoc event can: leave a value out, document a re-exported constant, take
+# annotations back out. So the build keeps the class-based autodoc on every
+# Sphinx the dev group allows; Sphinx 8 has only that one and ignores the name.
+autodoc_use_legacy_class_based = True
 
 # Sphinx 7.3+ auto-generates py:param cross-references; for TypeVar-typed
 # parameters (T in do_for_all_hosts, TypeVar in is_literal) these
@@ -455,6 +466,10 @@ _EXTERNAL_DOC_LINKS = {
     "annotated_types.Ge": "https://github.com/annotated-types/annotated-types#gt-ge-lt-le",
     "annotated_types.Le": "https://github.com/annotated-types/annotated-types#gt-ge-lt-le",
     "annotated_types.Gt": "https://github.com/annotated-types/annotated-types#gt-ge-lt-le",
+    # A ``Field(pattern=...)`` (UserLabSourceSpec.name, models/settings.py) has no
+    # annotated-types class, so pydantic renders it as its own private metadata
+    # class, which no inventory serves; the pattern is documented with the field.
+    "_PydanticGeneralMetadata": "https://docs.pydantic.dev/latest/concepts/fields/#string-constraints",
     # A ``Field(ge=0)`` inside a module-level ``Annotated`` alias (models/monitor.py's
     # WireCount) is stringified bare, as ``Ge``, on the fields that use the alias.
     "Ge": "https://github.com/annotated-types/annotated-types#gt-ge-lt-le",
@@ -572,17 +587,21 @@ def _drop_cli_metadata(
     """Render ``Annotated[T, <CLI metadata>]`` as ``T`` in a signature and its return annotation.
 
     ``otto.utils.Arg``, ``Opt`` and ``Exclude`` tell the CLI how to expose a
-    verb parameter; a Python caller passes a plain ``T``. Autodoc would print
-    each one's repr: ``Exclude``'s names a private class and a memory address
-    that changes every build, and an ``Arg``/``Opt`` prints its help text
-    unquoted, which is not Python, so Sphinx cannot parse the signature and
-    shows it as raw text (``docs_api_reference.drop_annotated_markers``).
+    verb parameter, and so do Typer's own ``typer.Option(...)`` and
+    ``typer.Argument(...)`` on an options class field or a command function; a
+    Python caller passes a plain ``T``. Autodoc would print each one's repr:
+    ``Exclude``'s and Typer's name a class and a memory address that changes
+    every build, and an ``Arg``/``Opt`` prints its help text unquoted. Neither
+    is Python, so Sphinx cannot parse the signature and shows it as raw text
+    (``docs_api_reference.drop_annotated_markers``).
     A ``None``-defaulted ``Annotated[T | None, Opt(...)]`` gains an outer
     ``Optional`` on Python 3.10 (``get_type_hints``), as it does everywhere
     when the source spells ``| None`` out, so dropping the metadata leaves
     ``T | None | None``: the repeated ``None`` is shown once
     (``docs_api_reference.single_none``).
     """
+    from typer.models import ArgumentInfo, OptionInfo
+
     from otto.utils import Arg, Exclude, Opt
 
     markers = [repr(Exclude)]
@@ -593,7 +612,7 @@ def _drop_cli_metadata(
     if sig is not None:
         annotations = [p.annotation for p in sig.parameters.values()] + [sig.return_annotation]
         for meta in docs_api_reference.annotated_metadata(annotations):
-            if meta is Exclude or isinstance(meta, (Arg, Opt)):
+            if meta is Exclude or isinstance(meta, (Arg, Opt, ArgumentInfo, OptionInfo)):
                 markers.extend(docs_api_reference.annotated_metadata_text(meta))
     rewritten = (
         docs_api_reference.single_none_in_signature(
@@ -856,6 +875,23 @@ class _DataDocumenter(DataDocumenter):
         )
 
 
+class _ClassDocumenter(ClassDocumenter):
+    """Render a class with its own signature, whatever the build read before it.
+
+    It replaces the stock ``ClassDocumenter``. A pydantic class that defers its
+    build shows an inherited signature until something uses it, so the page
+    would depend on the order the documents are read in, and on the worker that
+    reads them under ``-j`` (``docs_api_reference.complete_deferred_build``).
+    """
+
+    @override
+    def import_object(self, raiseerror: bool = False) -> bool:
+        imported = super().import_object(raiseerror)
+        if imported:
+            docs_api_reference.complete_deferred_build(self.object)
+        return imported
+
+
 def _pydantic_source_annotations(model: type) -> set[str]:
     """Return the names the pydantic classes *model* derives from annotate in their source."""
     names: set[str] = set()
@@ -978,10 +1014,30 @@ def _drop_private_bases(
     bases[:] = [b for base in bases for b in public(base)]
 
 
+#: The documenters this build uses in place of autodoc's, and the one it adds.
+_DOCUMENTERS = (_ClassDocumenter, _DataDocumenter, _AttributeDocumenter, _ReexportedDataDocumenter)
+
+
+def _add_documenters(app, config):  # noqa: ARG001 — Sphinx config-inited event signature
+    """Put :data:`_DOCUMENTERS` in autodoc's registry over the stock ones of the same type."""
+    for documenter in _DOCUMENTERS:
+        app.add_autodocumenter(documenter, override=True)
+
+
+def register_documenters(app):
+    """Have *app* document with :data:`_DOCUMENTERS` once autodoc has registered its own.
+
+    Sphinx 9's autodoc registers its documenters at ``config-inited``, after
+    every ``setup()`` has run, and one registered then replaces a documenter of
+    the same type registered here. So these go in at the end of that event
+    (autodoc's listener has the default priority, 500); on Sphinx 8, whose
+    autodoc registers in its own ``setup()``, that is after autodoc too.
+    """
+    app.connect("config-inited", _add_documenters, priority=900)
+
+
 def setup(app):
-    app.add_autodocumenter(_DataDocumenter, override=True)
-    app.add_autodocumenter(_AttributeDocumenter, override=True)
-    app.add_autodocumenter(_ReexportedDataDocumenter)
+    register_documenters(app)
     app.connect("source-read", _substitute_version_token)
     app.connect("builder-inited", _generate_docs_media)
     app.connect("builder-inited", _generate_rendered_pages)
@@ -996,6 +1052,19 @@ def setup(app):
     app.connect("autodoc-process-bases", _drop_private_bases)
     render_release_notes.sphinx_setup(app)
     docs_search.sphinx_setup(app)
+    # Safe to read and write in several processes (``sphinx-build -j``, the Makefile's
+    # DOCS_JOBS). No hook above, in scripts/docs_search.py or in
+    # scripts/render_release_notes.py keeps anything on the environment, so there is
+    # nothing for ``env-merge-info`` or ``env-purge-doc`` to carry. The builder-inited
+    # hooks run once, before Sphinx forks; the missing-reference hooks run in the one
+    # process that resolves; the source-read, autodoc and html-page-context hooks run
+    # in the workers and compute from the document, the imported object and the
+    # declaration files alone. The documenters change imported classes (a pydantic
+    # build, an annotation taken back out) to a state that does not depend on what
+    # was read before. Sphinx 8 does not read this declaration from conf.py (it
+    # checks loaded extensions only), so it records the audit; a hook that starts to
+    # keep data on the environment must add the two events and say so here.
+    return {"parallel_read_safe": True, "parallel_write_safe": True}
 
 
 # -- napoleon -----------------------------------------------------------------

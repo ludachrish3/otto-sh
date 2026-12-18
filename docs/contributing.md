@@ -2088,6 +2088,13 @@ make docs-html     # HTML only (warnings are errors)
 `>>>` examples in `src/otto` run in `make doctest-src` (and the nox `docs`
 session), which pass `--doctest-modules`; the flag is not in pytest's `addopts`.
 
+`scripts/build_docs_html.py` spells the HTML build once: `make docs-html`, the
+nox `docs` session, the release workflow and Read the Docs all run it. It builds
+with two Sphinx processes (`sphinx-build -j 2`), or one on a single-CPU machine,
+which takes about a quarter less time than a serial build and writes the same
+site. `make docs-html DOCS_JOBS=1` builds serially; keep the count at 2 or lower
+on a machine that also runs gates.
+
 The HTML build needs two system tools the dev environment provides:
 `graphviz` (renders the architecture diagrams; provisioned on the dev VM
 by the Vagrantfile) and headless Chromium (installed by `make dev` via

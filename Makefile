@@ -2260,6 +2260,7 @@ SPHINX_SRCS :=  docs/conf.py                        \
                 $(shell find docs/_templates -type f) \
                 docs/_static/custom.css             \
                 scripts/build_example_archives.py   \
+                scripts/build_docs_html.py          \
                 api/public.toml                     \
 
 docs: docs-lint docs-html doctest doctest-src ## (Docs) Build HTML docs + Sphinx & src doctests (sub-targets: docs-lint, docs-html, doctest, doctest-src, docs-inventories)
@@ -2304,21 +2305,23 @@ docs-inventories:
 	@curl -sSL --retry 3 -o docs/_inventories/telnetlib3.inv https://telnetlib3.readthedocs.io/en/latest/objects.inv
 	@curl -sSL --retry 3 -o docs/_inventories/requests.inv   https://requests.readthedocs.io/en/latest/objects.inv
 
-# -E (fresh env, no stale doctrees) + -a (write all) make a local build match
-# CI's clean build, so incremental state can't mask or invent a warning. The
-# output tree is removed first: -a rewrites every page but deletes none, and a
-# page left behind by a moved or deleted .rst would be read by
-# scripts/check_docs_api_marks.py, which checks every page of the built site.
+# The command itself (a clean, strict, parallel sphinx-build that removes the
+# output tree first) is scripts/build_docs_html.py: this rule, the nox `docs`
+# session, the release workflow and Read the Docs all run that one script, and
+# it decides the job count (2, or 1 on a single-CPU machine). `make docs-html
+# DOCS_JOBS=1` is the serial build; keep the count at 2 or lower on a machine
+# that also runs gates. A command-line DOCS_JOBS is passed on, one in the
+# environment is not.
 #
 # The dist prerequisites are load-bearing, not decorative: docs/conf.py runs
 # scripts/capture_docs_media.py, which serves the built dist and photographs
 # the REAL frontend through headless Chromium, so without these the docs build
 # happily photographs whatever stale bundle is lying around — or, on a fresh
 # worktree, none at all.
+DOCS_JOBS_FLAG := $(if $(filter command line,$(origin DOCS_JOBS)),--jobs $(DOCS_JOBS))
 docs/_build/html/index.html: $(SPHINX_SRCS) $(DASHBOARD_DIST) $(COVAPP_DIST)
 	@$(SAY) "sphinx-build html (clean rebuild, warnings are errors)"
-	@rm -rf docs/_build/html
-	@uv run sphinx-build -E -a -W -b html docs/ docs/_build/html
+	@uv run python scripts/build_docs_html.py $(DOCS_JOBS_FLAG)
 
 # The tag state the release-notes pages depend on, as the renderer itself spells it
 # (--print-tag-state; never re-spell the git query here). The rule runs on every make
