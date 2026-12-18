@@ -10,11 +10,19 @@ abandoned, held by another client) that otto must then refuse.
 Every helper here releases the line on every path: a console is
 single-client, and a leaked connection makes the next test's otto see
 ``busy``.
+
+Every connection here PROVES it holds the line before it is handed out
+(:func:`_hold`): it types a CR and needs an answer. A console server that
+refuses a second client (ser2net's ``max-connections: 1``) closes the
+connection at once, which looks like a held line until something is read,
+so a refused connection is retried within a bound and then fails HERE,
+naming the line, never letting a test act on a line it does not hold
+(#2124).
 """
 
 import asyncio
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -24,10 +32,15 @@ import telnetlib3
 from pydantic import SecretStr
 
 from otto.host.login_proxy import Cred
-from otto.utils import strip_escape_sequences
+from otto.utils import WaitTimeoutError, strip_escape_sequences, wait_for_async
 from tests._fixtures.labdata import host_data
 
 _CONNECT_TIMEOUT = 20.0
+_HOLD_TIMEOUT = 45.0
+"""How long :func:`_hold` keeps retrying a connection the line does not answer."""
+_ANSWER_TIMEOUT = 12.0
+"""How long one connection waits for the line's answer to its CR (a ``login``
+still in its failed-attempt delay answers only after it)."""
 _SHELL_PROMPT = re.compile(rb"[$#] ?$")
 
 
@@ -42,15 +55,59 @@ def strip_ansi_bytes(out: bytes) -> bytes:
 
 @dataclass
 class RawLine:
-    """One raw telnet connection to a console port."""
+    """One raw telnet connection to a console port, proven to hold the line.
+
+    *answer* is what the line answered the CR that proved it (see
+    :func:`_hold`), read as :func:`nudge` reads it: the line's state when
+    it was taken.
+    """
 
     reader: Any
     writer: Any
+    answer: bytes = b""
 
 
 def server_cred(server: str) -> Cred:
     """The cred the raw helper tunnels into console server *server* as (its first)."""
     return Cred(**host_data(server)["creds"][0])
+
+
+async def _hold(where: str, connect: Callable[[], Awaitable[tuple[Any, Any]]]) -> RawLine:
+    """Open a telnet connection with *connect* and prove it holds the line at *where*.
+
+    A connection holds the line once the line answers a CR with any byte.
+    One the console server closes (a single-client line still held by
+    someone else, or only just released) or never answers is dropped and
+    opened again, until :data:`_HOLD_TIMEOUT`; then this fails, naming
+    *where* and what the last attempt saw.
+    """
+    held: list[RawLine] = []
+    last = "no attempt finished"
+
+    async def attempt() -> bool:
+        nonlocal last
+        reader, writer = await connect()
+        line = RawLine(reader, writer)
+        try:
+            line.answer = await nudge(line, _ANSWER_TIMEOUT)
+        except BaseException:
+            writer.close()
+            raise
+        if line.answer:
+            held.append(line)
+            return True
+        writer.close()
+        last = "closed at once" if reader.at_eof() else f"silent for {_ANSWER_TIMEOUT:g}s"
+        return False
+
+    try:
+        await wait_for_async(attempt, _HOLD_TIMEOUT, interval=1.0, on_timeout=lambda: last)
+    except WaitTimeoutError as exc:
+        raise AssertionError(
+            f"the raw holder never held the console at {where} within {_HOLD_TIMEOUT:g}s: "
+            f"every connection was closed or went unanswered (last: {exc})"
+        ) from exc
+    return held[0]
 
 
 @asynccontextmanager
@@ -59,9 +116,10 @@ async def raw_console(
 ) -> AsyncIterator[RawLine]:
     """Telnet to ``localhost:<port>`` INSIDE *server_ip* through an SSH local forward.
 
-    On exit the telnet connection is dropped WITHOUT logging out (a serial
-    line keeps whatever shell it has), then the forward and the SSH
-    connection close.
+    Yields only once the connection holds the line (:func:`_hold`). On exit
+    the telnet connection is dropped WITHOUT logging out (a serial line
+    keeps whatever shell it has), then the forward and the SSH connection
+    close.
     """
     conn = await asyncssh.connect(
         server_ip,
@@ -73,16 +131,19 @@ async def raw_console(
     try:
         listener = await conn.forward_local_port("127.0.0.1", 0, "localhost", port)
         try:
-            reader, writer = await telnetlib3.open_connection(
-                "127.0.0.1",
-                listener.get_port(),
-                encoding=False,
-                connect_timeout=_CONNECT_TIMEOUT,
+            line = await _hold(
+                f"{server_ip} (localhost:{port})",
+                lambda: telnetlib3.open_connection(
+                    "127.0.0.1",
+                    listener.get_port(),
+                    encoding=False,
+                    connect_timeout=_CONNECT_TIMEOUT,
+                ),
             )
             try:
-                yield RawLine(reader, writer)
+                yield line
             finally:
-                writer.close()
+                line.writer.close()
         finally:
             listener.close()
     finally:
@@ -92,14 +153,20 @@ async def raw_console(
 
 @asynccontextmanager
 async def raw_direct(ip: str, port: int) -> AsyncIterator[RawLine]:
-    """Telnet straight to ``ip:port``: the ``dial: direct`` path, with no tunnel."""
-    reader, writer = await telnetlib3.open_connection(
-        ip, port, encoding=False, connect_timeout=_CONNECT_TIMEOUT
+    """Telnet straight to ``ip:port``: the ``dial: direct`` path, with no tunnel.
+
+    Yields only once the connection holds the line (:func:`_hold`).
+    """
+    line = await _hold(
+        f"{ip}:{port}",
+        lambda: telnetlib3.open_connection(
+            ip, port, encoding=False, connect_timeout=_CONNECT_TIMEOUT
+        ),
     )
     try:
-        yield RawLine(reader, writer)
+        yield line
     finally:
-        writer.close()
+        line.writer.close()
 
 
 async def collect(
@@ -153,13 +220,15 @@ def _ends_at_a_prompt(out: bytes) -> bool:
 async def console_answer(server: str, port: int, timeout: float = 12.0) -> bytes:
     """What the console on *server*:*port* answers a CR with.
 
-    Reads until the answer ends at a login or password prompt, or *timeout*
-    (a ``login`` still in its failed-attempt delay answers only after it).
+    The answer to the CR that proved the hold (:attr:`RawLine.answer`), read
+    on until it ends at a login or password prompt, or for *timeout* more (a
+    ``login`` still in its failed-attempt delay answers only after it).
     """
     cred = server_cred(server)
     async with raw_console(host_data(server)["ip"], cred.login, cred.password, port) as line:
-        line.writer.write(b"\r")
-        return await collect(line, timeout, _ends_at_a_prompt)
+        if _ends_at_a_prompt(line.answer):
+            return line.answer
+        return line.answer + await collect(line, timeout, _ends_at_a_prompt)
 
 
 async def login_and_abandon(
@@ -174,7 +243,7 @@ async def login_and_abandon(
     """
     cred = server_cred(server)
     async with raw_console(host_data(server)["ip"], cred.login, cred.password, port) as line:
-        out = await nudge(line)
+        out = line.answer
         assert b"login:" in out, f"{server}:{port}: no login prompt before the setup login: {out!r}"
         line.writer.write(login.encode() + b"\r")
         out = await collect(line, 10.0, lambda b: b"assword:" in b)
