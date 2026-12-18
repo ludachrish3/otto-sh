@@ -23,16 +23,92 @@ failure instead of the old shape's silent feed-into-the-void (whose eventual
 symptom was an unrelated-looking read timeout or hang).
 """
 
+import asyncio
 import re
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
+from otto.cancel_safe import _cancel_and_join, result_within
 from otto.utils import wait_for_async
+from tests._fixtures.clock import LONG_DEADLINE, stepped_loop_clock
 from tests._fixtures.fake_shell import end_record_for, parse_bash_frame, probe_marker
 
 if TYPE_CHECKING:
     from otto.host.command_frame import CommandFrame, SessionMarkers
+    from otto.host.session import ShellSession
+    from otto.result import CommandResult
     from tests.unit.host.test_session import MockSession
+
+
+async def run_cmd_expired_after(
+    session: "ShellSession", *reached: Awaitable[object], cmd: str, **kwargs: Any
+) -> "CommandResult":
+    """Run *cmd* on *session* and time it out once every *reached* await has finished.
+
+    A timed-out command whose test asserts what arrived BEFORE the timeout
+    (a line its sink logged, the partial its result carries, a trap armed for
+    the next write) cannot hand ``run_cmd`` a short real timeout: a feeder the
+    loop runs late loses that race to the deadline, and the test fails with
+    nothing wrong in otto. Here the command's timeout is
+    :data:`~tests._fixtures.clock.LONG_DEADLINE`, so it never expires on its
+    own; once every *reached* await has finished (a feeder task, an event's
+    wait) the loop clock is advanced past it
+    (:func:`~tests._fixtures.clock.stepped_loop_clock`), so the timeout lands
+    after that state on every machine. What follows it (the interrupt, the
+    recovery) runs on the advanced clock under its own deadlines, and the
+    result names the long one: ``f"Command timed out after {LONG_DEADLINE}s"``.
+
+    A *reached* await that orders on the command's write must be created
+    before this call (``feed_after_write`` captures its baseline then), and
+    none may hold a timer past the advance: it would come due with the
+    command's.
+    """
+    with stepped_loop_clock() as clock:
+        command = session.run_cmd(cmd=cmd, timeout=LONG_DEADLINE, **kwargs)
+        async with running_at(command, *reached, cmd=cmd) as run:
+            clock.advance()
+            return await result_within(run, LONG_DEADLINE)
+
+
+@asynccontextmanager
+async def running_at(
+    command: Awaitable[Any], *reached: Awaitable[object], cmd: str
+) -> AsyncGenerator[asyncio.Future[Any], None]:
+    """Yield the still-running operation at its milestones and drain all tasks on exit."""
+    run = asyncio.ensure_future(command)
+    milestones: list[asyncio.Future[Any]] = [asyncio.ensure_future(state) for state in reached]
+    try:
+        await wait_for_milestones(run, milestones, cmd)
+        yield run
+    finally:
+        await _cancel_and_join([run, *milestones])
+
+
+async def wait_for_milestones(
+    run: asyncio.Future[Any],
+    milestones: list[asyncio.Future[Any]],
+    cmd: str,
+    *,
+    event: asyncio.Event | None = None,
+) -> None:
+    """Fail promptly when the operation ends before a required milestone."""
+    pending = set(milestones)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + LONG_DEADLINE / 2
+    while pending:
+        done, _ = await asyncio.wait(
+            [run, *pending],
+            timeout=deadline - loop.time(),
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if event is not None and event.is_set():
+            return
+        assert done, f"{cmd!r} did not reach its timeout milestones"
+        assert run not in done, f"{cmd!r} ended before its milestones: {run.result()!r}"
+        for state in done:
+            state.result()
+        pending.difference_update(done)
 
 
 class FeedAfterWriteMixin:

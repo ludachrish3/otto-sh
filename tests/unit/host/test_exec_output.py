@@ -13,7 +13,8 @@ import pytest
 from otto.host.command_frame import ZephyrFrame, command_value
 from otto.host.session import ExecOutput, timed_out_result
 from otto.utils import Status
-from tests.unit.host._session_feed import onlcr_session
+from tests._fixtures.clock import LONG_DEADLINE
+from tests.unit.host._session_feed import onlcr_session, run_cmd_expired_after
 from tests.unit.host.test_session import MockSession
 
 PARTIALS = [
@@ -70,19 +71,18 @@ def test_a_timed_out_result_reaches_the_command_line(capsys):
 async def test_a_shell_partial_is_folded_like_a_finished_command():
     s = await onlcr_session()
     # Armed BEFORE the write: feed_after_write captures its baseline synchronously.
+    # The timeout is expired once the partial has arrived, never before it.
     feeder = asyncio.create_task(s.feed_after_write(f"{s.markers.begin}\r\n", "a\r\nhalf"))
-    r = await s.run_cmd(cmd="c", timeout=0.05)  # never sends END
-    await feeder
-    assert r.output == "Command timed out after 0.05s\na\nhalf"  # not "a\r" (M11)
+    r = await run_cmd_expired_after(s, feeder, cmd="c")  # never sends END
+    assert r.output == f"Command timed out after {LONG_DEADLINE}s\na\nhalf"  # not "a\r" (M11)
 
 
 @pytest.mark.asyncio
 async def test_what_the_shell_prints_after_the_interrupt_is_not_the_commands():
     s = await onlcr_session(after_interrupt="^C\r\nfake$ ")
     feeder = asyncio.create_task(s.feed_after_write(f"{s.markers.begin}\r\n", "a\r\nhalf"))
-    r = await s.run_cmd(cmd="c", timeout=0.05)
-    await feeder
-    assert r.output == "Command timed out after 0.05s\na\nhalf"
+    r = await run_cmd_expired_after(s, feeder, cmd="c")
+    assert r.output == f"Command timed out after {LONG_DEADLINE}s\na\nhalf"
     m = s.markers
     feeder = asyncio.create_task(s.feed_after_write(f"{m.begin}\r\nok\r\n{m.end_prefix}0__\r\n"))
     nxt = await s.run_cmd(cmd="echo ok")

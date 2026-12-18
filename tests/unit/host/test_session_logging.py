@@ -21,9 +21,16 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from otto.cancel_safe import result_within
 from otto.host.element import Element
 from otto.host.session import ShellSession
-from tests.unit.host._session_feed import FeedAfterWriteMixin, identity_handshake_reply
+from tests._fixtures.clock import LONG_DEADLINE
+from tests.unit.host._session_feed import (
+    FeedAfterWriteMixin,
+    identity_handshake_reply,
+    run_cmd_expired_after,
+    running_at,
+)
 from tests.unit.host._sessions import host_session, proxy_io, session_manager
 
 
@@ -743,22 +750,23 @@ async def test_a_sink_failing_on_the_held_line_never_replaces_a_shell_command_s_
     monkeypatch.setattr(s, "_stop_under_bound", stop)
     # A blank first line is held: it may be the whole of an empty value.
     s.starved.clear()
-    run = asyncio.create_task(
-        s.run_cmd(cmd="hang", timeout=0.2 if how == "timeout" else 60, on_output=_failing_sink)
-    )
-    await wait_for_async(
-        lambda: len(s.written) > 0, 5, interval=0.005, on_timeout="the command was never written"
-    )
-    s.starved.clear()
-    s.feed(f"{s._begin_marker}\r\n\r\n")
-    await asyncio.wait_for(s.starved.wait(), 5)
+
+    feed = s.feed_after_write(f"{s._begin_marker}\r\n\r\n", then=s.starved.clear)
+
+    async def held() -> None:
+        await feed
+        await asyncio.wait_for(s.starved.wait(), 5)
+
     if how == "timeout":
-        result = await run
+        # Expired only once the line is held, however late the loop runs this test.
+        result = await run_cmd_expired_after(s, held(), cmd="hang", on_output=_failing_sink)
         assert result.timed_out
     else:
-        run.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await run
+        command = s.run_cmd(cmd="hang", timeout=LONG_DEADLINE, on_output=_failing_sink)
+        async with running_at(command, held(), cmd="hang") as run:
+            run.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await result_within(run, LONG_DEADLINE)
     assert stopped == [how]
 
 
@@ -847,8 +855,7 @@ async def test_a_timed_out_shell_command_logs_the_complete_lines_it_held(
     feed_task = asyncio.create_task(
         s.feed_after_write(f"{s._begin_marker}\r\none\r\ntwo\r\nunfini")
     )
-    result = await s.run_cmd(cmd="long", timeout=0.1, on_output=logged.append)
-    await feed_task
+    result = await run_cmd_expired_after(s, feed_task, cmd="long", on_output=logged.append)
     assert result.timed_out
     assert logged == ["one\r", "two\r"]
 
