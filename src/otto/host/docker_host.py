@@ -1577,7 +1577,12 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         # /bin/sh is universal in Linux containers; users can override by
         # running `docker exec` directly if they want bash.
         cmd = f"docker exec -it{u} {shlex.quote(self.container_id)} /bin/sh"
-        await run_ssh_login(conn=conn, host_name=self.name, command=cmd)
+        await run_ssh_login(
+            conn=conn,
+            host_name=self.name,
+            command=cmd,
+            open_deadline=self._live_session_mgr()._readiness_deadline(),  # noqa: SLF001 — intra-package: the host's own manager resolves it
+        )
 
     ####################
     #  File transfer

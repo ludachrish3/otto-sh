@@ -850,7 +850,11 @@ hold.
 out for the default, 10. The clock starts once the connection is up: over ssh
 when the channel opens, over telnet when the password has been sent, so on a
 telnet host it has to cover the login itself, the MOTD and the shell's startup
-files. Raise it for a host whose login is slow, or for a lab where the machine
+files. Over ssh, opening the channel gets the same deadline before that: a
+server that never opens it (its `sshd` stopped, wedged or starved of CPU)
+fails the open with `the SSH server did not open a session channel within
+10s`, retried as any failed open is, rather than leaving the command waiting.
+`otto login` opens its shell under the same deadline. Raise it for a host whose login is slow, or for a lab where the machine
 running otto is heavily loaded. When it is the machine running otto that is
 slow, so every host needs the same room, set `OTTO_INIT_TIMEOUT` (seconds) in
 the environment instead: it replaces the default, 10 s here and 15 s on an

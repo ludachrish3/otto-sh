@@ -318,6 +318,42 @@ def resolve_init_timeout(
     return value
 
 
+def readiness_seconds(explicit: float | None, family_default: float | None = None) -> float:
+    """Return the readiness deadline in seconds: the resolved one, else the class default.
+
+    The concrete number a wait is bounded by, where :func:`resolve_init_timeout`
+    leaves ``None`` for "the class default" (``ShellSession._init_timeout``,
+    read at call time so the seam tests' patch applies).
+    """
+    resolved = resolve_init_timeout(explicit, family_default)
+    return ShellSession._init_timeout if resolved is None else resolved  # noqa: SLF001 — the class default every session without an override uses
+
+
+async def open_ssh_process(conn: Any, *args: Any, deadline: float, what: str, **kwargs: Any) -> Any:
+    """Open a session channel on the SSH connection *conn*, within *deadline* seconds.
+
+    ``conn.create_process(*args, **kwargs)``, which waits for the server to
+    confirm the channel and its shell or command with no bound of its own: a
+    server that is up but not answering (an sshd stopped, or starved on a
+    loaded host) holds it forever, and with it every exec that needed a fresh
+    session (#2036). Every shell otto opens over ssh opens here: the
+    sessions' :meth:`SshSession.open_transport` and the interactive login
+    (:func:`otto.host.interact.run_ssh_login`). *deadline* is the session's
+    readiness deadline, the bound its handshake already gets.
+
+    Raises:
+        ConnectionError: The server did not open the channel in time, named
+            for *what*. A session open treats it as a failed open.
+    """
+    try:
+        return await result_within(conn.create_process(*args, **kwargs), deadline)
+    except asyncio.TimeoutError:
+        raise ConnectionError(
+            f"{what}: the SSH server did not open a session channel within {deadline:g}s "
+            f"(its sshd is stopped, wedged or starved of CPU)"
+        ) from None
+
+
 # Default pause between a failed first readiness handshake and the single retry
 # in ``SessionManager._open_confirmed``. Chosen for a device that does not free
 # its line the instant the previous connection's FIN lands. A telnet line that
@@ -4585,8 +4621,14 @@ class SshSession(_PatternReaderTransport, ShellSession):
         # server (marked_shell_command). Merging stderr here still carries
         # what the server's first shell prints before it execs that one, and
         # a terminal session's single stream.
-        self._process = await self._conn.create_process(
-            *args, **pty, stderr=asyncssh.STDOUT, encoding=None
+        self._process = await open_ssh_process(
+            self._conn,
+            *args,
+            **pty,
+            stderr=asyncssh.STDOUT,
+            encoding=None,
+            deadline=self._init_timeout,
+            what=self._log_tag,
         )
         stdout = self._process.stdout
 
@@ -7746,9 +7788,7 @@ class SessionManager:
         # Resolved as every session this manager builds resolves it; with
         # neither override, the class attribute rather than the module
         # constant: it is what such a session waits, and the seam tests patch.
-        resolved = self._readiness_deadline()
-        default = ShellSession._init_timeout  # noqa: SLF001 — the class default every session without an override uses
-        deadline = default if resolved is None else resolved
+        deadline = readiness_seconds(self._init_timeout, self._default_init_timeout)
         conns = self._connections
         connect = 0.0 if conns is None else conns.connect_allowance(term=term)
         release = 0.0 if conns is None else conns.release_allowance(term=term)
