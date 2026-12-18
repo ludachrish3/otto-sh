@@ -1003,3 +1003,223 @@ def test_user_jsonnet_imports_resolve_under_the_anchor_and_escape_is_refused(tmp
     with pytest.raises(LabRepositoryError, match=r"refused \(outside the import roots\)") as caught:
         read_lab_document(bad, render=inputs.render_inputs(view))
     assert "s3cret" not in str(caught.value)
+
+
+def test_duplicate_check_and_addressing_diagnostics(tmp_path, caplog):
+    from otto.labs.documents import read_source
+    from otto.labs.drops import collecting_drops
+    from otto.labs.json_repository import _addressing
+    from otto.labs.jsonnet_source import _duplicate_ids
+
+    path = _entry(
+        tmp_path,
+        "function(otto) "
+        + json.dumps(
+            {
+                "elements": [
+                    {
+                        "name": "sw",
+                        "labs": ["bench"],
+                        "hosts": [
+                            {"ip": "10.0.0.1"},
+                            {"ip": "10.0.0.2"},
+                            {"inventory": "missing:key"},
+                            {"ip": "10.0.0.3", "os_type": "nonexistent"},
+                        ],
+                    },
+                ]
+            }
+        ),
+    )
+    inputs = _source_inputs(tmp_path)
+    view = catalogued_view(inventories={})
+    docs = read_source(
+        [path], read=lambda p: read_lab_document(p, render=inputs.render_inputs(view))
+    ).documents
+    identities = {}
+    with collecting_drops() as drops:
+        refused = _duplicate_ids(docs, view=view, inputs=inputs, identities=identities)
+    with caplog.at_level(logging.DEBUG, logger="otto.labs.json_repository"):
+        records = _addressing(docs, view=view, profiles=inputs.env.profiles, identities=identities)
+    assert refused[path].where == str(path)
+    assert refused[path].reason == (
+        f"Lab file '{path}': element 'sw' (labs 'bench') hosts[1] composes host id 'sw', "
+        f"which element 'sw' (labs 'bench') hosts[0] in '{path}' already composes; "
+        "one source, one host per id"
+    )
+    missing = (
+        "references inventory key 'missing:key' but no inventory is configured; "
+        "declare [inventory] in ~/.otto/settings.toml or in the project's .otto/settings.toml"
+    )
+    invalid = (
+        "Unknown os_type profile 'nonexistent'. Registered: unix, embedded, zephyr, busybox. "
+        "Custom entries can be added via otto.host.os_profile.register_os_profile()."
+    )
+    assert [(d.where, d.reason) for d in drops] == [
+        (f"{path}: element 'sw' hosts[2]", missing),
+        (f"{path}: element 'sw' hosts[3]", invalid),
+    ]
+    assert [r.reason for r in records.skipped] == [missing, invalid]
+    assert records.addressing["sw"].ip == "10.0.0.1"
+    assert caplog.messages == [
+        (
+            "Duplicate host id 'sw' across lab files with differing addressing; keeping the "
+            "first. Differentiate the element name, or set board/slot."
+        ),
+        f"Skipping unresolvable host record (a table with keys 'inventory'): {missing}",
+        f"Skipping unresolvable host record (a table with keys 'ip', 'os_type'): {invalid}",
+    ]
+
+
+def test_one_identity_per_entry_for_duplicate_check_and_addressing(tmp_path, monkeypatch):
+    from otto.host import factory
+
+    _entry(
+        tmp_path,
+        'function(otto) {elements: [{name: "sw", labs: ["bench"], hosts: ['
+        '{ip: "10.0.0.1"}, {ip: "10.0.0.2", os_type: "nonexistent"}]}]}',
+    )
+    repository = _JsonnetLabRepository(_source_inputs(tmp_path))
+    view = catalogued_view(inventories={})
+    calls = []
+    real = factory._pipeline
+
+    def count(data, **kwargs):
+        calls.append(data["ip"])
+        return real(data, **kwargs)
+
+    monkeypatch.setattr(factory, "_pipeline", count)
+    links = repository.load_contribution("other", view=view).links
+    assert list(links.addressing()) == ["sw"]
+    assert [s.id for s in repository.list_host_summaries_in_view(view=view)] == ["sw"]
+    assert calls == ["10.0.0.1", "10.0.0.2"]
+
+
+def test_summary_reports_one_drop_on_both_cold_and_warm_reads(tmp_path):
+    from otto.labs.drops import collecting_drops
+
+    _entry(
+        tmp_path,
+        'function(otto) {elements: [{name: "sw", labs: ["bench"], hosts: ['
+        '{ip: "10.0.0.1", os_type: "nonexistent"}]}]}',
+    )
+    repository = _JsonnetLabRepository(_source_inputs(tmp_path))
+    view = catalogued_view(inventories={})
+    with collecting_drops() as cold:
+        assert repository.list_host_summaries_in_view(view=view) == []
+    with collecting_drops() as warm:
+        assert repository.list_host_summaries_in_view(view=view) == []
+    assert cold == warm
+    assert len(cold) == 1
+    assert "nonexistent" in cold[0].reason
+
+
+def test_duplicate_document_keeps_invalid_host_diagnostics(tmp_path):
+    from otto.labs.drops import collecting_drops
+
+    _entry(
+        tmp_path,
+        'function(otto) {elements: [{name: "sw", labs: ["bench"], hosts: ['
+        '{ip:"10.0.0.1"}, {ip:"10.0.0.2"}, {ip:"10.0.0.3", os_type:"nonexistent"}]}]}',
+    )
+    repository = _JsonnetLabRepository(_source_inputs(tmp_path))
+    view = catalogued_view(inventories={})
+    for _ in range(2):
+        with collecting_drops() as drops:
+            assert repository.list_host_summaries_in_view(view=view) == []
+        assert len(drops) == 2
+        assert "already composes" in drops[0].reason
+        assert "hosts[2]" in drops[1].where
+        assert "nonexistent" in drops[1].reason
+
+
+def test_link_inputs_do_not_reuse_an_incompatible_view_or_profile(tmp_path):
+    from otto.labs.json_repository import link_inputs_of
+
+    _entry(
+        tmp_path,
+        'function(otto) {elements: [{name: "sw", labs: ["bench"], hosts: [{ip:"10.0.0.1"}]}]}',
+    )
+    repository = _JsonnetLabRepository(_source_inputs(tmp_path))
+    view = catalogued_view(inventories={})
+    read = repository._read_source(best_effort=False, view=view)
+    with pytest.raises(ValueError, match="context"):
+        link_inputs_of(read, view=catalogued_view(inventories={}), profiles=repository.profiles)
+    with pytest.raises(ValueError, match="context"):
+        link_inputs_of(read, view=view, profiles=object())
+
+
+def test_construction_uses_validated_entry(tmp_path, monkeypatch):
+    from otto.inventory import resolve
+
+    _entry(
+        tmp_path,
+        'function(otto) {elements: [{name: "sw", labs: ["bench"], hosts: [{ip:"10.0.0.1"}]}]}',
+    )
+    repository = _JsonnetLabRepository(_source_inputs(tmp_path))
+    view = catalogued_view(inventories={})
+    real = resolve.resolve_view_entry
+    calls = []
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(resolve, "resolve_view_entry", counted)
+    contribution = repository.load_contribution("bench", view=view)
+    assert contribution.links.addressing()["sw"].ip == "10.0.0.1"
+    assert len(calls) == 1
+
+
+def test_shared_deferred_catalog_is_not_enumerated_on_memo_hit(tmp_path):
+    from collections.abc import Mapping
+
+    class Deferred(Mapping):
+        def __iter__(self):
+            return iter(["unused"])
+
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, key):
+            raise AssertionError("unused inventory built")
+
+    _entry(
+        tmp_path,
+        'function(otto) {elements: [{name: "sw", labs: ["bench"], hosts: [{ip:"10.0.0.1"}]}]}',
+    )
+    repository = _JsonnetLabRepository(_source_inputs(tmp_path))
+    view = catalogued_view(inventories=Deferred())
+    for _ in range(2):
+        summaries = repository.list_host_summaries_in_view(view=view.for_project(root=tmp_path))
+        assert [s.id for s in summaries] == ["sw"]
+
+
+def test_cached_inventory_metadata_is_private_to_each_reader(tmp_path):
+    _entry(tmp_path, _one_host_entry('{ip:"10.0.0.1"}', element="sw"))
+    repository = _JsonnetLabRepository(_source_inputs(tmp_path))
+    view = catalogued_view(inventories={})
+    first = repository.load_contribution("bench", view=view).lab
+    assert first is not None
+    first.hosts["sw"].inventory_ref.extra["caller"] = True
+    summary = repository.list_host_summaries_in_view(view=view)[0]
+    assert "caller" not in summary.inventory_ref.extra
+    summary.inventory_ref.extra["summary"] = True
+    second = repository.load_contribution("bench", view=view).lab
+    assert second is not None
+    assert second.hosts["sw"].inventory_ref.extra == {}
+
+
+def test_replacing_a_code_profile_invalidates_validated_entries(tmp_path):
+    from otto.host.os_profile import OS_PROFILES, register_os_profile
+
+    _entry(tmp_path, _one_host_entry('{ip:"10.0.0.1", os_type:"memo-os"}', element="sw"))
+    repository = _JsonnetLabRepository(_source_inputs(tmp_path))
+    view = catalogued_view(inventories={})
+    register_os_profile("memo-os", "unix")
+    try:
+        first = repository._read_source(best_effort=False, view=view)
+        register_os_profile("memo-os", "unix", login_prompt="changed", overwrite=True)
+        assert repository._read_source(best_effort=False, view=view) is not first
+    finally:
+        OS_PROFILES.unregister(name="memo-os")

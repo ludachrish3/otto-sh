@@ -80,13 +80,18 @@ def addressing_from_dict(
     resolves through, as in :func:`~otto.host.factory.host_identity`.
     """
     host_id = host_identity(host_data, element=element, profiles=profiles).id
+    return host_id, _record_addressing(host_data)
+
+
+def _record_addressing(host_data: dict[str, Any]) -> HostAddressing:
+    """Read the addresses of an already identified record."""
     raw = host_data.get("interfaces", {})
     interfaces = {
         name: (entry if isinstance(entry, str) else entry.get("ip", ""))
         for name, entry in raw.items()
         if not name.startswith("_")
     }
-    return host_id, HostAddressing(ip=host_data.get("ip", ""), interfaces=interfaces)
+    return HostAddressing(ip=host_data.get("ip", ""), interfaces=interfaces)
 
 
 def addressing_of_host(host: object) -> HostAddressing:

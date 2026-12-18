@@ -24,7 +24,7 @@ when a function runs.
 
 import logging
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from ..inventory.view import InventoryView
     from ..templating.memo import RenderKey, RenderOutcome
     from .drops import Diagnostic
-    from .json_repository import LabDocument
+    from .json_repository import EntryIdentities, LabDocument
     from .sources import LabFileRule
 
 logger = logging.getLogger(__name__)
@@ -103,6 +103,13 @@ class SourceRead:
     :attr:`~otto.labs.drops.Diagnostic.where` is the file and
     :attr:`~otto.labs.drops.Diagnostic.reason` the error, which names the file
     too.
+    """
+
+    identities: "EntryIdentities | None" = field(default=None, repr=False, compare=False)
+    """Generated sources retain each identified entry or its failure reason for this view.
+
+    Element names are unique within a read. The index distinguishes even two
+    entries that compose the same host id. Never retain exception tracebacks.
     """
 
 

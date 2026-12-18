@@ -1,10 +1,11 @@
 """Built-in ``"json"`` ``LabRepository`` backend: loads labs from ``lab.json`` files."""
 
 import abc
+import copy
 import functools
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -43,7 +44,8 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
     from ..host.element import Element
-    from ..host.inventory_ref import MachineIdentity
+    from ..host.inventory_ref import InventoryRef, MachineIdentity
+    from ..host.provenance import FieldWinner
     from ..inventory.protocol import Inventory
     from ..inventory.resolve import ResolvedEntry
     from ..inventory.view import InventoryView
@@ -425,7 +427,17 @@ class _DocumentLabRepository(abc.ABC):
         for element, doc in members:
             runtime = element.to_element()
             for idx, host_data in enumerate(element.hosts):
-                _add_host(lab, host_data, runtime, idx, doc, preferences, view, self.profiles)
+                _add_host(
+                    lab,
+                    host_data,
+                    runtime,
+                    idx,
+                    doc,
+                    preferences,
+                    view,
+                    self.profiles,
+                    read.identities,
+                )
         logger.debug(f"Loaded lab '{name}' with {len(lab.hosts)} hosts")
         return LabContribution(lab=lab, not_found=None, links=links)
 
@@ -505,6 +517,7 @@ class _DocumentLabRepository(abc.ABC):
         declarations, is the honest answer at load.
         """
         from ..host.inventory_ref import MachineIdentity  # lazy: see the note above
+        from .documents import accepted_documents
         from .drops import record_drop
 
         by_id: dict[str, HostSummary] = {}
@@ -512,7 +525,8 @@ class _DocumentLabRepository(abc.ABC):
         folded: dict[str, list[_Declared]] = {}
 
         try:
-            docs = self._load_documents(best_effort=True, view=view)
+            read = self._read_source(best_effort=True, view=view)
+            docs = accepted_documents(read, best_effort=True)
         except FileNotFoundError:
             return []
 
@@ -520,7 +534,16 @@ class _DocumentLabRepository(abc.ABC):
         # Membership once per ELEMENT: its entries arrive together, in order.
         matched: ElementSpec | None = None
         labs: list[str] = []
-        for found in _identified_entries(docs, view=view, profiles=self.profiles):
+        snapshot = read.identities
+        accepted = {doc.path for doc in docs}
+        for found in _identified_entries(
+            list(snapshot.documents) if snapshot else docs,
+            view=view,
+            profiles=self.profiles,
+            identities=snapshot.checked(view, self.profiles) if snapshot else None,
+        ):
+            if found.origin not in accepted:
+                continue
             element, identity, resolved = found.element, found.identity, found.resolved
             if element is not matched:
                 matched, labs = element, [n for n in declared if element.matches(n)]
@@ -559,7 +582,7 @@ class _DocumentLabRepository(abc.ABC):
                 docker_priority=identity.docker_priority,
                 os_type=str(resolved.host_data.get("os_type", "unix")),
                 logins=logins_of_host_data(resolved.host_data),
-                inventory_ref=resolved.ref,
+                inventory_ref=_private_ref(resolved.ref),
             )
 
         return sorted(by_id.values(), key=lambda s: s.id)
@@ -826,13 +849,111 @@ class IdentifiedEntry:
     identity: "HostIdentity"
     """The host's identity (:func:`~otto.host.factory.host_identity`), its id among it."""
 
+    join_notes: "tuple[FieldWinner, ...]" = ()
+    """Credential origins from the inventory join, without credential values."""
+
     def where(self) -> str:
         """Return how a drop names this entry: its document, element and index."""
         return _entry_where(origin=self.origin, element=self.element, index=self.index)
 
 
+EntryMap = Mapping[tuple[str, int], IdentifiedEntry | str]
+
+
+def _private_ref(ref: "InventoryRef") -> "InventoryRef":
+    """Keep nested caller metadata out of the memo, including on summary reads."""
+    return replace(ref, extra=copy.deepcopy(ref.extra)) if ref.extra else replace(ref)
+
+
+def _entry_key(element: "ElementSpec | Element", index: int) -> tuple[str, int]:
+    """Element names are unique across a source read."""
+    return element.name, index
+
+
+@dataclass(frozen=True, repr=False)
+class EntryIdentities:
+    """The immutable identification pass, including documents refused for duplicates."""
+
+    view: "InventoryView"
+    profiles: ProfileContext
+    entries: EntryMap
+    documents: tuple[LabDocument, ...]
+
+    def checked(self, view: "InventoryView", profiles: ProfileContext) -> EntryMap:
+        """Refuse addressing or construction under a different resolution context."""
+        if self.profiles != profiles or (
+            self.view is not view
+            and (
+                self.view.render_memo is not view.render_memo
+                or self.view.inventories is not view.inventories
+                or self.view.project_root != view.project_root
+                or self.view.bare_refused_by is not view.bare_refused_by
+                or self.view.default_only != view.default_only
+                or self.view.keys is not view.keys
+            )
+        ):
+            raise ValueError("incompatible host identity context")
+        return self.entries
+
+    def resolved(self, element: "Element", index: int) -> "ResolvedEntry":
+        """Use the entry validated for this read or report its sanitized failure."""
+        found = self.entries[_entry_key(element, index)]
+        if isinstance(found, str):
+            raise LabRepositoryError(found)
+        if found.join_notes and recording_fields():
+            from ..host import provenance
+
+            for winner in found.join_notes:
+                provenance.note(field=winner.field, layer=winner.layer, scope=winner.detail)
+        return found.resolved
+
+
+def _identify_entry(
+    *,
+    doc: LabDocument,
+    element: ElementSpec,
+    runtime: "Element",
+    index: int,
+    view: "InventoryView",
+    profiles: ProfileContext,
+    identities: EntryMap | None,
+) -> IdentifiedEntry | str:
+    """Reuse a generated source's duplicate check, including failures, within this read."""
+    from ..inventory.resolve import resolve_view_entry
+
+    if identities is not None:
+        return identities[_entry_key(element, index)]
+    recorded = recording_fields()
+    recorder = NOT_RECORDING
+    if recorded:
+        from ..host import provenance
+
+        recorder = provenance.recording()
+
+    with (
+        recorder as trace,
+        _entry_scope(doc=doc, element=runtime, index=index) if recorded else NOT_RECORDING,
+    ):
+        resolved = resolve_view_entry(element.hosts[index], view=view, element=runtime)
+    notes = tuple(trace.entries[0].winners) if trace is not None else ()
+    identity = host_identity(resolved.host_data, element=runtime, profiles=profiles)
+    return IdentifiedEntry(
+        origin=doc.path,
+        element=element,
+        index=index,
+        resolved=resolved,
+        identity=identity,
+        join_notes=notes,
+    )
+
+
 def _identified_entries(
-    docs: "list[LabDocument]", *, view: "InventoryView", profiles: ProfileContext
+    docs: "list[LabDocument]",
+    *,
+    view: "InventoryView",
+    profiles: ProfileContext,
+    identities: EntryMap | None = None,
+    capture: dict[tuple[str, int], IdentifiedEntry | str] | None = None,
 ) -> "Iterator[IdentifiedEntry]":
     """Resolve and identify every host entry of *docs* through *view*, in declaration order.
 
@@ -847,7 +968,6 @@ def _identified_entries(
     reference the view refuses records its own.
     """
     from ..inventory.errors import InventoryError  # lazy: see the note above
-    from ..inventory.resolve import resolve_view_entry
     from .drops import record_drop, skip_failure
 
     for doc in docs:
@@ -860,29 +980,33 @@ def _identified_entries(
                 # skipped and SAID, never raised into the shell.
                 record_drop(f"{doc.path}: element {element.name!r}", str(e))
                 continue
-            for index, entry in enumerate(element.hosts):
+            for index in range(len(element.hosts)):
                 try:
-                    resolved = resolve_view_entry(entry, view=view, element=runtime)
-                    identity = host_identity(resolved.host_data, element=runtime, profiles=profiles)
+                    found = _identify_entry(
+                        doc=doc,
+                        element=element,
+                        runtime=runtime,
+                        index=index,
+                        view=view,
+                        profiles=profiles,
+                        identities=identities,
+                    )
                 except (ValueError, TypeError, InventoryError) as e:
-                    # Skipped, never raised — but SAID: this is the one
-                    # place a referenced entry silently fell out of
-                    # completion (see otto.labs.drops). A ValidationError is
-                    # rendered without its input, as the loader renders it.
-                    # A refused bare reference already recorded its drop.
+                    reason = failure_reason(e)
                     skip_failure(
                         where=_entry_where(origin=doc.path, element=element, index=index),
                         error=e,
-                        reason=failure_reason(e),
+                        reason=reason,
                     )
+                    if capture is not None:
+                        capture[_entry_key(element, index)] = reason
                     continue
-                yield IdentifiedEntry(
-                    origin=doc.path,
-                    element=element,
-                    index=index,
-                    resolved=resolved,
-                    identity=identity,
-                )
+                if isinstance(found, str):
+                    record_drop(_entry_where(origin=doc.path, element=element, index=index), found)
+                    continue
+                if capture is not None:
+                    capture[_entry_key(element, index)] = found
+                yield found
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -897,14 +1021,18 @@ class _RecordsRead:
 
 
 def _addressing(
-    docs: "list[LabDocument]", *, view: "InventoryView", profiles: ProfileContext
+    docs: "list[LabDocument]",
+    *,
+    view: "InventoryView",
+    profiles: ProfileContext,
+    identities: EntryMap | None = None,
 ) -> _RecordsRead:
     """Return the addressing of every host record of *docs*, by host id, without building a host.
 
     The map declared links resolve their endpoints against, so it spans every
     document, including entries of other labs that were never validated.
     Each record is joined on its inventory record through *view*, and its id
-    comes from :func:`~otto.link.derive.addressing_from_dict` under
+    comes from :func:`~otto.host.factory.host_identity` under
     *profiles* (the source's). A record that cannot produce an id is skipped
     (logged at debug): it may belong to an unrelated lab, whose typo must not
     break this one. It is returned with its reason, so a link that names it
@@ -912,51 +1040,51 @@ def _addressing(
     records with one id the first is kept; a warning says so when their
     addressing differs.
     """
-    from ..inventory.resolve import resolve_view_entry  # lazy: see the note above
-    from ..link.derive import addressing_from_dict
+    from ..link.derive import _record_addressing
 
     addressing: dict[str, HostAddressing] = {}
     skipped: list[SkippedHostRecord] = []
-    # ``to_element()`` once per ELEMENT, not once per host: one runtime
-    # element is shared by its hosts everywhere else, and rebuilding it per
-    # entry here would be the only place that is not true.
-    all_entries: list[tuple[Path, Element, dict[str, Any]]] = []
-    for doc in docs:
-        for el in doc.elements:
-            runtime = el.to_element()
-            all_entries.extend((doc.path, runtime, h) for h in el.hosts)
-    for origin, runtime, h in all_entries:
-        try:
-            # Resolved inside the per-item try: a referenced entry has no
-            # address of its own, so a link naming one is only derivable
-            # once the record is joined on — and an entry belonging to
-            # ANOTHER lab (whose key this process's inventories may not
-            # hold) is skipped here exactly like any other unresolvable
-            # record, rather than failing this lab's load.
-            host_id, host_addressing = addressing_from_dict(
-                resolve_view_entry(h, view=view, element=runtime).host_data,
-                runtime,
-                profiles=profiles,
-            )
-        except Exception as e:  # noqa: BLE001 — per-item resilience, see the docstring
-            # Log the reason: this now also fires for a WELL-FORMED record
-            # whose os_profile / command_frame is registered by init modules
-            # this process never loaded, and the downstream symptom is a
-            # confusing "unknown host" for a host that is right there.
-            reason = failure_reason(e)
-            logger.debug(f"Skipping unresolvable host record ({describe_refused(h)}): {reason}")
-            skipped.append(SkippedHostRecord(element=runtime.name, origin=origin, reason=reason))
-            continue
-        held = addressing.get(host_id)
-        if held is not None:
-            if held != host_addressing:
-                logger.warning(
-                    "Duplicate host id %r across lab files with differing addressing; "
-                    "keeping the first. Differentiate the element name, or set board/slot.",
-                    host_id,
+    elements = [(doc, el, el.to_element()) for doc in docs for el in doc.elements]
+    for doc, element, runtime in elements:
+        origin = doc.path
+        for index, entry in enumerate(element.hosts):
+            try:
+                found = _identify_entry(
+                    doc=doc,
+                    element=element,
+                    runtime=runtime,
+                    index=index,
+                    view=view,
+                    profiles=profiles,
+                    identities=identities,
                 )
-            continue
-        addressing[host_id] = host_addressing
+                result = (
+                    found
+                    if isinstance(found, str)
+                    else (found.identity.id, _record_addressing(found.resolved.host_data))
+                )
+            except Exception as e:  # noqa: BLE001 — per-item resilience, see the docstring
+                result = failure_reason(e)
+            if isinstance(result, str):
+                reason = result
+                logger.debug(
+                    f"Skipping unresolvable host record ({describe_refused(entry)}): {reason}"
+                )
+                skipped.append(
+                    SkippedHostRecord(element=runtime.name, origin=origin, reason=reason)
+                )
+                continue
+            host_id, host_addressing = result
+            held = addressing.get(host_id)
+            if held is not None:
+                if held != host_addressing:
+                    logger.warning(
+                        "Duplicate host id %r across lab files with differing addressing; "
+                        "keeping the first. Differentiate the element name, or set board/slot.",
+                        host_id,
+                    )
+                continue
+            addressing[host_id] = host_addressing
     return _RecordsRead(addressing=addressing, skipped=skipped)
 
 
@@ -989,7 +1117,13 @@ def link_inputs_of(
     link never makes the pass.
     """
     records = functools.cache(
-        functools.partial(_addressing, read.documents, view=view, profiles=profiles)
+        functools.partial(
+            _addressing,
+            read.documents,
+            view=view,
+            profiles=profiles,
+            identities=read.identities.checked(view, profiles) if read.identities else None,
+        )
     )
     return DeclaredLinkInputs(
         entries=declared_link_entries(read),
@@ -1046,6 +1180,7 @@ def _add_host(
     preferences: dict[str, dict[str, Any]] | None,
     view: "InventoryView",
     profiles: ProfileContext,
+    snapshot: EntryIdentities | None = None,
 ) -> None:
     """Build one host entry of *element*, from the lab file *doc*, and add it to *lab*.
 
@@ -1083,7 +1218,10 @@ def _add_host(
     recorded = recording_fields()
     try:
         with _entry_scope(doc=doc, element=element, index=idx) if recorded else NOT_RECORDING:
-            entry = resolve_view_entry(host_data, view=view, element=element)
+            if snapshot is None:
+                entry = resolve_view_entry(host_data, view=view, element=element)
+            else:
+                entry = snapshot.resolved(element, idx)
             if recorded:
                 _joined(supplied=entry.supplied)
             host = create_host_from_dict(
@@ -1091,7 +1229,7 @@ def _add_host(
                 preferences=preferences,
                 lab_name=lab.name,
                 element=element,
-                inventory_ref=entry.ref,
+                inventory_ref=_private_ref(entry.ref),
                 profiles=profiles,
             )
             if recorded:
