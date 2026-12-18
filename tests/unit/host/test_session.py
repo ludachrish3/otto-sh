@@ -20,6 +20,7 @@ import pytest
 import pytest_asyncio
 from pydantic import SecretStr
 
+from otto.cancel_safe import result_within
 from otto.errors import OttoError
 from otto.host import login_proxy
 from otto.host.command_frame import (
@@ -47,13 +48,16 @@ from otto.host.session import (
 from otto.testing import EXACT_OUTPUT_CASES, OutputCase
 from otto.utils import Status, wait_for_async
 from tests._ambient_env import AMBIENT_OPT_INS
-from tests._fixtures.clock import stepped_loop_clock
+from tests._fixtures.clock import LONG_DEADLINE, stepped_loop_clock
 from tests._fixtures.fake_shell import ShellModel, probe_marker
 from tests._fixtures.loopback_servers import DEVICE_PASSWORD, telnet_host
 from tests.unit.host._session_feed import (
     FeedAfterWriteMixin,
     handshake_reply,
     identity_handshake_reply,
+    run_cmd_expired_after,
+    running_at,
+    scripted_shell,
     zephyr_handshake_reply,
 )
 from tests.unit.host._sessions import host_session, session_manager
@@ -367,45 +371,34 @@ class TestExpects:
 
 class TestTimeout:
     @pytest.mark.asyncio
-    async def test_timeout_returns_error_status(self, session: MockSession):
-        # Feed only the BEGIN marker, never the END one — the command hangs.
-        simulate_task = asyncio.create_task(session.feed_after_write(f"{session._begin_marker}\n"))
+    async def test_early_command_exit_interrupts_pending_milestone(self):
+        session = await scripted_shell(replies={"done": ("ok", 0)})
+        pending = asyncio.create_task(asyncio.Event().wait())
+        with pytest.raises(AssertionError, match="ended before its milestones"):
+            await result_within(run_cmd_expired_after(session, pending, cmd="done"), LONG_DEADLINE)
+        assert pending.cancelled()
 
-        # After timeout, recovery sends Ctrl+C + recovery sentinel
-        # We need to feed the recovery marker (RECOVER digit form). This one
-        # is timed against the RECOVERY window (a second write, past the
-        # command's), not the command write, so it keeps its wall-clock wait.
-        async def feed_recovery():
-            await asyncio.sleep(0.15)
-            session.feed(f"{session._recover_marker}0__\n")
+    @pytest.mark.asyncio
+    async def test_timeout_returns_error_status(self):
+        # BEGIN lands, never END — the command hangs. The shell answers the
+        # recovery probe once it is written (after the Ctrl+C), so the answer
+        # can never arrive before the timeout and be taken as the command's.
+        session = await scripted_shell(hang=frozenset({"sleep 999"}))
 
-        recovery_task = asyncio.create_task(feed_recovery())
-
-        result = await session.run_cmd(cmd="sleep 999", timeout=0.1)
-        await simulate_task
-        await recovery_task
+        result = await run_cmd_expired_after(session, session.began.wait(), cmd="sleep 999")
 
         assert result.status == Status.Error
         assert result.retcode == -1
         assert "timed out" in result.output
 
     @pytest.mark.asyncio
-    async def test_session_stays_alive_after_recovered_timeout(self, session: MockSession):
-        # Simulate timeout + successful recovery: BEGIN lands, then nothing.
-        simulate_task = asyncio.create_task(session.feed_after_write(f"{session._begin_marker}\n"))
+    async def test_session_stays_alive_after_recovered_timeout(self):
+        # Timeout + successful recovery: BEGIN lands, then nothing until the probe.
+        session = await scripted_shell(hang=frozenset({"sleep 999"}))
 
-        # Recovery-window timing, not command-write timing — see above.
-        async def feed_recovery():
-            await asyncio.sleep(0.15)
-            session.feed(f"{session._recover_marker}0__\n")
+        await run_cmd_expired_after(session, session.began.wait(), cmd="sleep 999")
 
-        recovery_task = asyncio.create_task(feed_recovery())
-
-        await session.run_cmd(cmd="sleep 999", timeout=0.1)
-        await simulate_task
-        await recovery_task
-
-        # Session should still be alive
+        assert session.probe_sent.is_set()
         assert session.alive
 
     @pytest.mark.asyncio
@@ -478,8 +471,9 @@ class TestTimeout:
             )
         )
 
-        result = await session.run_cmd(cmd="sleep 999", timeout=0.1)
-        await simulate_task
+        # The timeout is expired only once the trap is armed, so the entry
+        # write is the one that breaks however late the loop runs the feeder.
+        result = await run_cmd_expired_after(session, simulate_task, cmd="sleep 999")
 
         assert result.status == Status.Error
         assert result.retcode == -1
@@ -640,23 +634,14 @@ class TestZephyrRecovery:
         """A hung command is interrupted; the shell answers the probe with the bare
         ``{recover}`` token (Zephyr rejects it as an unknown command and echoes it
         back as OUTPUT) — recovery confirms and the session stays alive."""
-        session = await self._init_session(frame_cls)
+        # The shell answers the probe once it is written, after the Ctrl+C,
+        # so the answer can never land before the timeout.
+        session = await scripted_shell(frame=frame_cls(), hang=frozenset({"some-cmd"}))
 
-        feed_task = asyncio.create_task(session.feed_after_write(f"{session._begin_marker}\n"))
-
-        # Recovery-window timing (a second write, past the command's), so this
-        # one keeps its wall-clock wait.
-        async def feed_recovery() -> None:
-            await asyncio.sleep(0.15)
-            session.feed(f"{session._recover_marker}\n")
-
-        recovery_task = asyncio.create_task(feed_recovery())
-
-        result = await session.run_cmd(cmd="some-cmd", timeout=0.1)
-        await feed_task
-        await recovery_task
+        result = await run_cmd_expired_after(session, session.began.wait(), cmd="some-cmd")
 
         assert result.status == Status.Error  # the command itself timed out
+        assert session.probe_sent.is_set()
         assert session.alive  # ...but the shell recovered via the bare-token probe
 
     @pytest.mark.parametrize("frame_cls", [ZephyrFrame, ZephyrSerialFrame])
@@ -1133,9 +1118,18 @@ class TestCommandLogging:
     ):
         """Lines received before a timeout are still delivered to _on_output."""
         logged: list[str] = []
-        session._on_output = logged.append
+        received = asyncio.Event()
 
-        # Never send the end sentinel — the command will time out.
+        def sink(line: str) -> None:
+            logged.append(line)
+            if line == "early line":
+                received.set()
+
+        session._on_output = sink
+
+        # Never send the end sentinel — the command will time out, but only
+        # once the line has been read: the deadline is expired on cue, so a
+        # loop that runs the feeder late cannot time the command out first.
         feed_task = asyncio.create_task(
             session.feed_after_write(f"{session._begin_marker}\nearly line\n")
         )
@@ -1145,11 +1139,14 @@ class TestCommandLogging:
         import otto.host.session as session_mod
 
         monkeypatch.setattr(session_mod, "_RECOVERY_TIMEOUT", 0.05)
-        result = await session.run_cmd(cmd="long_running_cmd", timeout=0.1)
-        await feed_task
+        result = await run_cmd_expired_after(
+            session, feed_task, received.wait(), cmd="long_running_cmd"
+        )
 
+        assert result.timed_out
         assert result.status == Status.Error
-        assert "early line" in logged
+        # Delivered once: the timeout neither drops nor repeats a line it already logged.
+        assert logged.count("early line") == 1
 
     @pytest.mark.asyncio
     async def test_final_output_unchanged(self, session: MockSession):
@@ -3598,3 +3595,44 @@ class TestAControlCharacterPasswordIsNeverQuoted:
         assert not leaked, "the message shows the password"
         assert quoted, "an ordinary password's failure is no longer quoted"
         assert masked, "the echoed password is not shown as its mask"
+
+
+@pytest.mark.asyncio
+async def test_early_exit_drains_a_milestone_that_loses_one_cancel():
+    started = asyncio.Event()
+    drained = asyncio.Event()
+
+    async def milestone():
+        started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            try:
+                await asyncio.Future()
+            finally:
+                drained.set()
+
+    async def early_exit():
+        await started.wait()
+
+    async def exercise():
+        async with running_at(early_exit(), milestone(), cmd="early"):
+            pytest.fail("command already ended")
+
+    with pytest.raises(AssertionError, match="ended before"):
+        await result_within(exercise(), LONG_DEADLINE)
+    assert drained.is_set()
+
+
+@pytest.mark.asyncio
+async def test_a_command_stuck_after_clock_advance_is_drained(monkeypatch):
+    from types import SimpleNamespace
+
+    from tests.unit.host import _session_feed
+
+    pending = asyncio.Future()
+    session = SimpleNamespace(run_cmd=lambda **kwargs: pending)
+    monkeypatch.setattr(_session_feed, "LONG_DEADLINE", 0)
+    with pytest.raises(asyncio.TimeoutError):
+        await _session_feed.run_cmd_expired_after(session, cmd="stuck")
+    assert pending.cancelled()

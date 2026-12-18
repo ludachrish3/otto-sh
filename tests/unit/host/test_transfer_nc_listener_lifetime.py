@@ -360,3 +360,28 @@ async def test_an_abandoned_reap_is_named_by_the_label_it_was_given(
     assert any(f"{label} (port {_PORT})" in r.message for r in caplog.records), [
         r.message for r in caplog.records
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_until_drains_listener_on_failure(monkeypatch, cancel):
+    from tests.unit.host import _session_feed
+
+    running = asyncio.Future()
+    if not cancel:
+        monkeypatch.setattr(_session_feed, "LONG_DEADLINE", 0)
+    waiting = asyncio.create_task(until(asyncio.Event(), running))
+    if cancel:
+        asyncio.get_running_loop().call_soon(waiting.cancel)
+    with pytest.raises(asyncio.CancelledError if cancel else AssertionError):
+        await waiting
+    assert running.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_until_accepts_event_at_listener_exit():
+    event = asyncio.Event()
+    event.set()
+    running = asyncio.Future()
+    running.set_result(None)
+    await until(event, running)

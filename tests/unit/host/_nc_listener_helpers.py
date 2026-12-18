@@ -4,7 +4,9 @@ import asyncio
 from typing import Any
 from unittest.mock import MagicMock
 
+from otto.cancel_safe import _cancel_and_join, cancel_until_done
 from otto.host.userland import Userland
+from tests.unit.host._session_feed import wait_for_milestones
 
 
 def userland(style: str) -> Userland:
@@ -17,11 +19,13 @@ def userland(style: str) -> Userland:
 async def until(event: asyncio.Event, running: "asyncio.Future[Any]") -> None:
     """Wait for *event*; fail at once if *running* ends first, rather than hang."""
     waiter = asyncio.ensure_future(event.wait())
-    await asyncio.wait({waiter, running}, return_when=asyncio.FIRST_COMPLETED)
-    if not event.is_set():
-        waiter.cancel()
-        running.result()  # raises what ended it
-        raise AssertionError("the code under test ended before the awaited point")
+    try:
+        await wait_for_milestones(running, [waiter], "listener", event=event)
+    except BaseException:
+        await _cancel_and_join([waiter, running])
+        raise
+    else:
+        await cancel_until_done(waiter)
 
 
 class ReapRecorder:
