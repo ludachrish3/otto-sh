@@ -249,10 +249,14 @@ def test_only_the_one_switch_calls_cache_enabled():
             isinstance(fn, ast.Attribute) and fn.attr == "cache_enabled"
         )
 
+    from tests._fixtures.source_scan import spells_any
+
     callers = {
         rel
         for rel, f in _src_files()
-        if any(isinstance(n, ast.Call) and called(n) for n in ast.walk(ast.parse(f.read_text())))
+        for text in (f.read_text(),)
+        if spells_any(text, ["cache_enabled"])
+        and any(isinstance(n, ast.Call) and called(n) for n in ast.walk(ast.parse(text)))
     }
     assert "config/completion_cache.py" in callers  # the guard sees the one switch
     assert callers <= _CACHE_ENABLED_CALLERS
