@@ -722,7 +722,9 @@ CURRENT_LANDING = "P9b"
 # otto._agent_skills (the bundled agent skills' install and check, a foundation
 # leaf over otto.errors) makes it 84. otto.cancel_safe (the bounded awaits and the
 # cancelling gather, a stdlib-only foundation leaf that otto.host, otto.monitor and
-# otto.result's Results.gather share) makes it 85.
+# otto.result's Results.gather share) makes it 85. otto.fan_out (the one helper every
+# fan-out awaits through, a foundation leaf over otto.invocation and otto.cancel_safe)
+# makes it 86.
 LAYERED_AT = {
     "P1a": 19,
     "P1b": 35,
@@ -734,7 +736,7 @@ LAYERED_AT = {
     "P7": 55,
     "P8": 56,
     "P9a": 62,
-    "P9b": 85,
+    "P9b": 86,
 }
 CYCLE_AT = {
     "P1a": 22,
@@ -766,6 +768,7 @@ STRING_EDGES: list[tuple[str, str, str]] = [
     ("otto/__init__.py", "otto.fleet:get_lab", FACADE_BINDING),
     ("otto/__init__.py", "otto.labs.loader:load_lab", FACADE_BINDING),
     ("otto/__init__.py", "otto.fleet:run_on_all_hosts", FACADE_BINDING),
+    ("otto/__init__.py", "otto.fan_out:gather", FACADE_BINDING),
     ("otto/__init__.py", "otto.context:OttoContext", FACADE_BINDING),
     ("otto/__init__.py", "otto.context:get_context", FACADE_BINDING),
     ("otto/__init__.py", "otto.context:open_context", FACADE_BINDING),
@@ -1242,10 +1245,10 @@ def test_the_landing_anchor_allows_a_landing_in_progress_only() -> None:
     assert landing_problems(43, 13, "P4") == []
     assert "bump CURRENT_LANDING to P5" in landing_problems(48, 11, "P3")[0]
     assert landing_problems(70, 0, "P9a") == []
-    assert "bump CURRENT_LANDING to P9b" in landing_problems(85, 0, "P9a")[0]
-    assert landing_problems(85, 0, "P9b") == []
-    for counts in [[84, 0], [86, 0], [85, 1]]:
-        assert "the last landing, has exactly [85, 0]" in landing_problems(*counts, "P9b")[0]
+    assert "bump CURRENT_LANDING to P9b" in landing_problems(86, 0, "P9a")[0]
+    assert landing_problems(86, 0, "P9b") == []
+    for counts in [[85, 0], [87, 0], [86, 1]]:
+        assert "the last landing, has exactly [86, 0]" in landing_problems(*counts, "P9b")[0]
     assert "'P0' is not one of LANDINGS" in landing_problems(19, 22, "P0")[0]
 
 

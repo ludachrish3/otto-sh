@@ -1464,7 +1464,9 @@ class TestShellPutPerFileFailure:
         )
         ft = _make_ft(exec_cmd)
 
-        per_file = await ft.run_put([src1, src2], dest_dir, progress_factory=None, concurrent=False)
+        per_file = await ft.run_put(
+            [src1, src2], dest_dir, progress_factory=None, concurrency=False
+        )
 
         assert per_file[src1].status is Status.Error
         assert per_file[src2].is_ok, "the second file must still be attempted after the first fails"
@@ -2904,7 +2906,9 @@ class TestShellGetPerFileFailure:
         )
         ft = _make_ft(exec_cmd)
 
-        per_file = await ft.run_get([src1, src2], dest_dir, progress_factory=None, concurrent=False)
+        per_file = await ft.run_get(
+            [src1, src2], dest_dir, progress_factory=None, concurrency=False
+        )
 
         assert per_file[src1].status is Status.Error
         assert per_file[src2].is_ok, "the second file must still be attempted after the first fails"

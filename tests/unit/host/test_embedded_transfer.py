@@ -1481,7 +1481,7 @@ def test_console_transfer_is_one_file_at_a_time() -> None:
     down is that a future override fails HERE, beside the promise. The
     families table in ``docs/api/host/transfer.rst`` and both
     ``Host.put``/``Host.get`` docstrings name this backend as one that runs
-    one file at a time whatever ``concurrent`` says, and nothing else checks
+    one file at a time whatever ``concurrency`` says, and nothing else checks
     that claim against the class.
     """
     xfer = _console_transfer(FakeZephyrFs())

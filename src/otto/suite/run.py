@@ -411,16 +411,16 @@ def lab_less_context(
     from .. import bootstrap
 
     del bootstrap
+    from ..config.project import fill_discovered
     from ..labs.loader import Lab
     from ..run_context import (
         LIBRARY_LAB_NAME,
         OttoContext,
-        fill_teardown_deadline,
         prepared_policy,
     )
 
     policy = prepared_policy(output_dir=output_dir)
-    fill_teardown_deadline(policy)
+    fill_discovered(policy)
     return OttoContext(
         lab=Lab(name=LIBRARY_LAB_NAME),
         policy=policy,

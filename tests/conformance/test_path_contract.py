@@ -613,7 +613,7 @@ async def test_two_sources_with_one_name_do_not_replace_each_other(
                 )
             for arm in put_arms:
                 put = await host.put(
-                    list(put_sources[arm]), remote_scratch, concurrent=arm.endswith("concurrent")
+                    list(put_sources[arm]), remote_scratch, concurrency=arm.endswith("concurrent")
                 )
                 await _judge_arm(
                     parts,
@@ -627,7 +627,7 @@ async def test_two_sources_with_one_name_do_not_replace_each_other(
             for arm in get_arms:
                 sources = (dirs[0] / names[arm], dirs[1] / names[arm])
                 got = await host.get(
-                    list(sources), locals_[arm], concurrent=arm.endswith("concurrent")
+                    list(sources), locals_[arm], concurrency=arm.endswith("concurrent")
                 )
                 with parts.part(f"{arm}-entries"):
                     assert_holds_only(locals_[arm], [names[arm]], f"{label}: {arm}")
