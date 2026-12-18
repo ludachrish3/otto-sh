@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -2605,9 +2606,8 @@ class TestInterrupt:
 
     @pytest.mark.timeout(60)
     def test_a_real_lane_is_interrupted_through_the_shared_core(self, tmp_path, monkeypatch):
-        """Ctrl-C mid-lane: the lane's grandchild is gone before the reap runs, and 130."""
-        from otto.utils import wait_for
-        from tests.unit.scripts.test_process_group import _SPAWNER, _gone
+        """A cancel mid-lane: the lane's grandchild is gone before the reap runs, and 130."""
+        from tests.unit.scripts.test_process_group import _SPAWNER, _gone, interrupt_polls
 
         repo = _repo(tmp_path)
         pid_file = tmp_path / "grandchild.pid"
@@ -2617,18 +2617,8 @@ class TestInterrupt:
             lambda cell, pid: order.append(_gone(int(pid_file.read_text()))) or 0,
         )
         lane = f"{sys.executable} -c {json.dumps(_SPAWNER)} {pid_file}"
-        real_wait = subprocess.Popen.wait
-        raised = []
-
-        def wait_then_interrupt(self, timeout=None):
-            # Only the lane's own wait is the Ctrl-C: the run's other subprocesses wait too.
-            if not raised and self.args == lane:
-                raised.append(self.pid)
-                wait_for(pid_file.exists, 10.0, interval=0.02, on_timeout="no grandchild pid")
-                raise KeyboardInterrupt
-            return real_wait(self, timeout)
-
-        monkeypatch.setattr(subprocess.Popen, "wait", wait_then_interrupt)
+        # A labq cancel's two SIGTERMs, sent while the lane runs: one interrupt.
+        interrupt_polls(monkeypatch, pid_file, (signal.SIGTERM, signal.SIGTERM))
         _oracle(monkeypatch, repo, [LANE])
 
         def runner(cmd, cwd, env):
