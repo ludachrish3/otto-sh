@@ -612,6 +612,18 @@ class _SftpClient:
         self.channel = channel
         self.exited = False
 
+    @property
+    def limits(self) -> Any:
+        """``SFTPClient.limits``: what OpenSSH's sftp-server answers ``limits@openssh.com``.
+
+        256 KiB packets and 255 KiB reads and writes (``SFTP_MAX_MSG_LENGTH`` and
+        ``SFTP_MAX_READ_LENGTH``, sftp-common.h / sftp-server.c, 8.6 and later).
+        Answer not verified: the open-handle count, which a transfer never reads.
+        """
+        from otto.host._asyncssh import asyncssh
+
+        return asyncssh.SFTPLimits(262144, 261120, 261120, 0)
+
     def _options(self, kwargs: dict[str, Any]) -> Any:
         unknown = sorted(set(kwargs) - SFTP_OPTIONS)
         if unknown:

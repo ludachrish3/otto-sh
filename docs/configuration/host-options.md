@@ -796,10 +796,13 @@ SSH session each. ``null`` derives a bound that fits a default sshd — see
 {ref}`transfer-channel-budget` below.
 
 Each of these backends reports transfer progress at a fixed stride — the most
-the bar may advance between two ticks: 16 KiB for ``sftp`` and ``scp``, 8 KiB
-for ``ftp`` and ``nc``.  Only ``scp``'s follows your configuration: whatever
-``block_size`` reaches ``asyncssh`` becomes the stride, and the field above
-is the only way to set it.
+the bar may advance between two ticks: 64 KiB for ``sftp``, 16 KiB for ``scp``,
+8 KiB for ``ftp`` and ``nc``.  ``sftp`` reads and writes in blocks of that
+size, or of the server's own limit when it states a smaller one; a server that
+states no limit (it does not answer ``limits@openssh.com``) gets 16 KiB blocks.
+Only ``scp``'s stride follows your configuration: whatever ``block_size``
+reaches ``asyncssh`` becomes the stride, and the field above is the only way
+to set it.
 {ref}`The support-matrix page <matrix-progress-promises>` lists every backend's
 promise and how a run measures it.
 

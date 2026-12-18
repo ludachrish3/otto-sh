@@ -286,15 +286,24 @@ class TestEmbeddedTransferRegistration:
         assert isinstance(ft, ConsoleFileTransfer)
 
 
-@pytest.mark.asyncio
-async def test_sftp_hands_its_declared_stride_to_asyncssh(tmp_path: Path, monkeypatch):
-    """The declaration is true by construction: asyncssh reads in blocks of exactly it."""
+async def _sftp_block_sizes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, max_read_len: int, max_write_len: int
+) -> "tuple[int, int]":
+    """The ``block_size`` a put and a get hand asyncssh, on a server with these limits.
+
+    *max_read_len* / *max_write_len* are what the server's SFTP session reports
+    through asyncssh's public ``SFTPClient.limits``: the server's own
+    ``limits@openssh.com`` answer, or asyncssh's 16 KiB safe default for a server
+    that sends none.
+    """
+    from asyncssh import SFTPLimits
+
     from otto.host.transfer import sftp as sftp_mod
-    from otto.host.transfer.sftp import SftpFileTransfer
 
     conn = MagicMock()
     conn.get = AsyncMock(return_value=None)
     conn.put = AsyncMock(return_value=None)
+    conn.limits = SFTPLimits(0, max_read_len, max_write_len, 0)
 
     async def fake_open(*a, **kw):
         return conn
@@ -305,9 +314,121 @@ async def test_sftp_hands_its_declared_stride_to_asyncssh(tmp_path: Path, monkey
     src.write_bytes(b"z" * 10)
     await backend.run_put([src], Path("/remote"), progress_factory=None)
     await backend.run_get([Path("/remote/f.bin")], tmp_path, progress_factory=None)
+    return conn.put.await_args.kwargs["block_size"], conn.get.await_args.kwargs["block_size"]
+
+
+@pytest.mark.asyncio
+async def test_sftp_hands_its_declared_stride_to_asyncssh(tmp_path: Path, monkeypatch):
+    """A server that takes the declared stride gets exactly it, in both directions.
+
+    255 KiB is what OpenSSH's sftp-server (8.6 and later) answers to
+    ``limits@openssh.com`` for both reads and writes.
+    """
+    put, get = await _sftp_block_sizes(
+        tmp_path, monkeypatch, max_read_len=261120, max_write_len=261120
+    )
     g = SftpFileTransfer.progress_granularity
-    assert conn.put.await_args.kwargs["block_size"] == g.put == 16384
-    assert conn.get.await_args.kwargs["block_size"] == g.get == 16384
+    assert put == g.put == 65536
+    assert get == g.get == 65536
+
+
+@pytest.mark.asyncio
+async def test_sftp_keeps_asyncssh_safe_size_for_a_server_that_states_no_limits(
+    tmp_path: Path, monkeypatch
+):
+    """No ``limits@openssh.com``: asyncssh assumes 16 KiB, and so does the transfer.
+
+    16 KiB is asyncssh's ``SAFE_SFTP_READ_LEN`` / ``SAFE_SFTP_WRITE_LEN``, the
+    size it trusts any server with; nothing larger is sent to a server that has
+    not said it takes it. Still within the declared stride, so the promise holds.
+    """
+    put, get = await _sftp_block_sizes(
+        tmp_path, monkeypatch, max_read_len=16384, max_write_len=16384
+    )
+    g = SftpFileTransfer.progress_granularity
+    assert put == get == 16384
+    assert g.put is not None
+    assert g.get is not None
+    assert put <= g.put
+    assert get <= g.get
+
+
+@pytest.mark.asyncio
+async def test_sftp_each_direction_honours_the_servers_own_limit(tmp_path: Path, monkeypatch):
+    """A read limit bounds the get and a write limit bounds the put, each on its own."""
+    put, get = await _sftp_block_sizes(
+        tmp_path, monkeypatch, max_read_len=32768, max_write_len=20000
+    )
+    assert (put, get) == (20000, 32768)
+
+
+@pytest.mark.asyncio
+async def test_sftp_progress_over_a_real_sftp_server_keeps_the_declared_promise(
+    tmp_path: Path, monkeypatch
+):
+    """A real put and get over a loopback asyncssh SFTP server, progress pinned to the declaration.
+
+    The payload is ``3*G + 17`` bytes, the conformance surface's size: four
+    events at the declared stride, the last one partial. The bytes must land
+    identical both ways.
+    """
+    import asyncssh
+
+    from otto.host.transfer import sftp as sftp_mod
+    from tests._fixtures.progress import assert_progress_invariants, capture_progress
+
+    class _Server(asyncssh.SSHServer):
+        def begin_auth(self, username: str) -> bool:
+            return False
+
+    server = await asyncssh.create_server(
+        _Server,
+        "127.0.0.1",
+        0,
+        server_host_keys=[asyncssh.generate_private_key("ssh-ed25519")],
+        sftp_factory=True,
+    )
+    port = server.sockets[0].getsockname()[1]
+    g = SftpFileTransfer.progress_granularity
+    assert g.put is not None
+    assert g.get is not None
+    total = 3 * g.put + 17
+    src = tmp_path / "up.bin"
+    src.write_bytes(bytes(range(256)) * (total // 256) + b"x" * (total % 256))
+    remote = tmp_path / "remote"
+    back = tmp_path / "back"
+    remote.mkdir()
+    back.mkdir()
+    try:
+        async with (
+            asyncssh.connect(
+                "127.0.0.1", port=port, username="u", known_hosts=None, client_keys=None
+            ) as ssh,
+            ssh.start_sftp_client() as sftp,
+        ):
+
+            async def real_open(*a, **kw):
+                return sftp
+
+            monkeypatch.setattr(sftp_mod, "open_sftp_or_attribute", real_open)
+            backend = SftpFileTransfer.create(_ctx())
+            events, spy = capture_progress()
+            put = await backend.run_put([src], remote, progress_factory=spy(None, "h1"))
+            assert put[src].is_ok, put[src].msg
+            assert_progress_invariants(events, src=str(src), total=total, granularity=g.put)
+            assert len(events) == 4, [e.done for e in events]
+
+            events.clear()
+            landed = remote / src.name
+            got = await backend.run_get([landed], back, progress_factory=spy(None, "h1"))
+            assert got[landed].is_ok, got[landed].msg
+            assert_progress_invariants(events, src=str(landed), total=total, granularity=g.get)
+            assert len(events) == 4, [e.done for e in events]
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert landed.read_bytes() == src.read_bytes()
+    assert (back / src.name).read_bytes() == src.read_bytes()
 
 
 def test_scp_effective_granularity_is_its_configured_block_size():
