@@ -116,11 +116,16 @@ async def fetch_from_hosts(
     past it is logged and recorded under :data:`ALL_PRODUCTS`.
     """
     from ...fleet import do_for_all_hosts
+    from ...host.product import sharing_scans
 
     staging_root.mkdir(parents=True, exist_ok=True)
-    per_host = await do_for_all_hosts(
-        fetch_host, staging_root, failures, pattern=pattern, include_containers=True
-    )
+    # Each per-host task is born inside the block, so a product the fleet
+    # shares is read once for this fan-out (:func:`list_products`), not once
+    # per host that carries it.
+    with sharing_scans():
+        per_host = await do_for_all_hosts(
+            fetch_host, staging_root, failures, pattern=pattern, include_containers=True
+        )
     staged: dict[ProductKey, Path] = {}
     for host_id, value in per_host.items():
         if isinstance(value, BaseException):

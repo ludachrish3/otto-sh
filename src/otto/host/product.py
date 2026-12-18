@@ -32,7 +32,7 @@ import posixpath
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Generator, Iterable, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -1042,6 +1042,37 @@ def instrumented_products(host: Any, products: Iterable[Product] | None = None) 
     return [p for p in (host.products if products is None else products) if is_instrumented(p)]
 
 
+def instrumented_by_host(hosts: Iterable[Any]) -> "list[tuple[Any, list[Product]]]":
+    """Each of *hosts* with its :func:`instrumented_products`, in one walk.
+
+    Every host builds its own instance of a product the fleet shares, so the
+    walk runs inside one :func:`sharing_scans` block: an artifact is read
+    once for the walk, not once per host that carries it. The block is the
+    walk's alone, so the next call reads again and sees a rebuilt artifact.
+    """
+    with sharing_scans():
+        return [(host, instrumented_products(host)) for host in hosts]
+
+
+def any_instrumented(hosts: Iterable[Any]) -> bool:
+    """Whether any product of any of *hosts* :func:`is_instrumented`, in one walk.
+
+    :func:`instrumented_by_host`'s walk and reads, stopping at the first yes.
+    """
+    with sharing_scans():
+        return any(is_instrumented(p) for host in hosts for p in host.products)
+
+
+def product_verdicts(hosts: Iterable[Any]) -> "list[tuple[Any, Product, bool | None]]":
+    """Every product of every one of *hosts* with its ``instrumented()`` verdict, in one walk.
+
+    Host then declaration order, the verdict as the product gives it
+    (``None`` included). :func:`instrumented_by_host`'s walk and reads.
+    """
+    with sharing_scans():
+        return [(host, p, p.instrumented()) for host in hosts for p in host.products]
+
+
 def cov_dir_products(host: Any, products: Iterable[Product]) -> list[Product]:
     """Those of *products* that have a ``cov_dir`` on *host* for coverage to probe or sweep.
 
@@ -1618,36 +1649,84 @@ def _scan_file(path: Path) -> bool | None:
 _ScanKey = tuple[str, int, int, int, int, int]
 """A file and the state its bytes were read in: path, device, inode, size, mtime and ctime (ns)."""
 
-_shared_scans: ContextVar["dict[_ScanKey, bool] | None"] = ContextVar(
-    "otto_shared_scans", default=None
-)
-"""The answers of the :func:`sharing_scans` in progress, or ``None`` outside one."""
+
+class _ScanShare:
+    """The answers of one :func:`sharing_scans` block, and whether it has ended.
+
+    The context variable holds the holder, not the answers: a task created
+    inside the block copies the context and so keeps a reference after the
+    block ends. The block's exit marks the holder ended and empties it, so
+    that reference neither serves nor stores an answer.
+    """
+
+    __slots__ = ("answers", "ended")
+
+    def __init__(self) -> None:
+        self.answers: dict[_ScanKey, bool] = {}
+        self.ended = False
+
+    def end(self) -> None:
+        """End the block: serve and store nothing from now on."""
+        self.ended = True
+        self.answers.clear()
+
+
+_shared_scans: ContextVar["_ScanShare | None"] = ContextVar("otto_shared_scans", default=None)
+"""The holder of the :func:`sharing_scans` block this context runs in, or ``None``."""
+
+
+def _open_share() -> "_ScanShare | None":
+    """Return the holder of the block open here: ``None`` outside one or under an ended one."""
+    share = _shared_scans.get()
+    return None if share is None or share.ended else share
 
 
 @contextmanager
 def sharing_scans() -> Generator[None]:
     """Read each file once for every :func:`scan_for_instrumentation` inside the block.
 
-    For a caller that asks one question of many items at one moment
-    (:func:`otto.coverage.instrumentation.detect`: every product of every
-    coverage host). Each host builds its own instance of a shared product, so
-    without this an artifact is read once per host that carries it.
+    For one walk that asks one question of many items
+    (:func:`product_verdicts`, :func:`instrumented_by_host`,
+    :func:`any_instrumented`, or a per-host fan-out opened inside the
+    block). Each host builds its own instance of a shared product, so
+    without this an artifact is read once per host that carries it. Scope a
+    block to one walk, never to a run: a product rebuilt between two walks
+    must be read again.
 
-    An answer is shared only for the state the file was read in: every scan
-    still stats the file, and a different size, mtime, ctime, inode or device
-    reads it again. An unreadable file is not an answer and is tried again.
-    Nothing outlives the block, so a later call sees a rebuilt artifact, and a
-    scan outside any block reads as it always did. A nested block joins the
-    outer one.
+    What is shared is exactly this: a file's answer, for the state ``stat``
+    reported when it was read — path, device, inode, size, mtime and ctime.
+    Every scan still stats the file, and a different value of any of them
+    reads it again. A change ``stat`` does not report is not seen: bytes
+    written through a shared ``mmap`` after the page's first write fault
+    (the kernel stamps the times once per dirtying, not once per write), and
+    a same-size rewrite, or a delete and recreate that reuses the inode,
+    within one tick of the timestamp clock (a coarse-timestamp filesystem
+    such as NFS or FAT, or a kernel that stamps times from its coarse clock
+    without multigrain timestamps). Such a file answers, for the rest of
+    the block, as it did at its first read: the answer one read at that
+    moment gives, not the one a read at the later moment would. An
+    unreadable file is not an answer and is tried again. A nested block
+    joins the open one.
+
+    Nothing outlives the block. A task created inside it inherits the block
+    while it is open; once the block ends, a scan in that task reads as it
+    would outside any block, and a block the task opens is a fresh one.
+    Leaving the block never raises, even from a context other than the one
+    it was entered in (a block held across a ``yield``).
     """
-    if _shared_scans.get() is not None:
+    if _open_share() is not None:
         yield
         return
-    token = _shared_scans.set({})
+    share = _ScanShare()
+    token = _shared_scans.set(share)
     try:
         yield
     finally:
-        _shared_scans.reset(token)
+        share.end()
+        # Left from another context the token cannot be reset; the holder is
+        # already ended, so what that context still references is inert.
+        with suppress(ValueError):
+            _shared_scans.reset(token)
 
 
 def _regular_file_state(path: Path) -> "os.stat_result | bool":
@@ -1670,9 +1749,10 @@ def _scan_regular_file(path: Path, state: "os.stat_result | bool") -> bool | Non
 
     *state* is :func:`_regular_file_state`'s yes for *path*.
     """
-    shared = _shared_scans.get()
-    if shared is None or isinstance(state, bool):
+    share = _open_share()
+    if share is None or isinstance(state, bool):
         return _scan_file(path)
+    shared = share.answers
     key = (
         os.fspath(path),
         state.st_dev,
@@ -1701,8 +1781,11 @@ def scan_for_instrumentation(path: Path) -> bool | None:
     directory is unknown, not clean.
     A missing path is ``None``.
 
-    Inside a :func:`sharing_scans` block a file already read in its present
-    state is not read again; the answer is the same either way.
+    Inside a :func:`sharing_scans` block a file ``stat`` reports unchanged
+    since it was read in the block is not read again, and answers as at that
+    read. A change ``stat`` cannot see (a write through a shared ``mmap``, a
+    same-size rewrite within one timestamp tick) is therefore not seen until
+    the block ends: :func:`sharing_scans` states the limit exactly.
     """
     state = _regular_file_state(path)
     if state is not False:
