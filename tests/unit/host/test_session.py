@@ -186,6 +186,23 @@ def _probes_recovery(session: ShellSession, written: str) -> bool:
     return probe_marker(written) == session._recover_marker
 
 
+async def _answer_recovery(session: MockSession, answer: str) -> None:
+    """Feed *answer* once the session has written its recovery probe, in either dialect.
+
+    Ordered on the probe, never on the clock: an answer fed after a fixed
+    sleep reached a command whose timeout the loop had not served yet, was
+    read as that command's output, and left the probe unanswered.
+    """
+    probe = session._frame.recover(session._markers)
+    await wait_for_async(
+        lambda: probe in session.written,
+        5.0,
+        interval=0.005,
+        on_timeout=f"session never wrote its recovery probe; written={session.written!r}",
+    )
+    session.feed(answer)
+
+
 # ---------------------------------------------------------------------------
 # Basic run_cmd
 # ---------------------------------------------------------------------------
@@ -372,14 +389,10 @@ class TestTimeout:
         simulate_task = asyncio.create_task(session.feed_after_write(f"{session._begin_marker}\n"))
 
         # After timeout, recovery sends Ctrl+C + recovery sentinel
-        # We need to feed the recovery marker (RECOVER digit form). This one
-        # is timed against the RECOVERY window (a second write, past the
-        # command's), not the command write, so it keeps its wall-clock wait.
-        async def feed_recovery():
-            await asyncio.sleep(0.15)
-            session.feed(f"{session._recover_marker}0__\n")
-
-        recovery_task = asyncio.create_task(feed_recovery())
+        # We need to feed the recovery marker (RECOVER digit form).
+        recovery_task = asyncio.create_task(
+            _answer_recovery(session, f"{session._recover_marker}0__\n")
+        )
 
         result = await session.run_cmd(cmd="sleep 999", timeout=0.1)
         await simulate_task
@@ -394,12 +407,9 @@ class TestTimeout:
         # Simulate timeout + successful recovery: BEGIN lands, then nothing.
         simulate_task = asyncio.create_task(session.feed_after_write(f"{session._begin_marker}\n"))
 
-        # Recovery-window timing, not command-write timing — see above.
-        async def feed_recovery():
-            await asyncio.sleep(0.15)
-            session.feed(f"{session._recover_marker}0__\n")
-
-        recovery_task = asyncio.create_task(feed_recovery())
+        recovery_task = asyncio.create_task(
+            _answer_recovery(session, f"{session._recover_marker}0__\n")
+        )
 
         await session.run_cmd(cmd="sleep 999", timeout=0.1)
         await simulate_task
@@ -644,13 +654,9 @@ class TestZephyrRecovery:
 
         feed_task = asyncio.create_task(session.feed_after_write(f"{session._begin_marker}\n"))
 
-        # Recovery-window timing (a second write, past the command's), so this
-        # one keeps its wall-clock wait.
-        async def feed_recovery() -> None:
-            await asyncio.sleep(0.15)
-            session.feed(f"{session._recover_marker}\n")
-
-        recovery_task = asyncio.create_task(feed_recovery())
+        recovery_task = asyncio.create_task(
+            _answer_recovery(session, f"{session._recover_marker}\n")
+        )
 
         result = await session.run_cmd(cmd="some-cmd", timeout=0.1)
         await feed_task

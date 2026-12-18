@@ -573,6 +573,11 @@ For `run` and `exec` the frame then parses the output and the return code;
 a launch that met its END record is a failed launch; a `cmd()` that met it
 is an application that exited.
 
+Once the output has begun, with no `expects` and no prompt to look for, one
+read takes every complete line that has arrived, up to a line that holds the
+session's marker prefix. A command that prints a lot costs a read per chunk,
+not one per line.
+
 Every Unix shell otto opens also suppresses its own shell history
 ({ref}`per-host-shell-history`), so automation traffic does not bury a human's
 history on a shared lab box. otto neutralizes `HISTFILE` rather than clearing
