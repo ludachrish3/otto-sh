@@ -209,6 +209,8 @@ def test_templated_lab_lists_renders_explains_and_fails_scoped(project: _Templat
 
 
 @pytest.mark.integration
+# Bench needs test2. Schedule with its console users so repeated leases cannot starve it.
+@pytest.mark.xdist_group("console_e2e")
 def test_templated_lab_dispatches_and_a_failed_source_spares_bench(
     project: _TemplatedProject,
 ) -> None:
