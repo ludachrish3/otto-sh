@@ -48,6 +48,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._collection import items_under
 from tests.conformance import _container_cells, _controls, _entry, _ftp_jail_cell
 from tests.conformance._cells import resolve_space
 from tests.conformance._console_safety import (
@@ -503,9 +504,8 @@ def pytest_collection_modifyitems(config, items):
     Idempotent and additive: an item that already declares the marker is
     unharmed, and any other marker it carries survives.
     """
-    for item in items:
-        if _CONFORMANCE_ROOT in item.path.parents:
-            item.add_marker("conformance")
+    for item in items_under(items, _CONFORMANCE_ROOT):
+        item.add_marker("conformance")
 
 
 def pytest_collection_finish(session):
