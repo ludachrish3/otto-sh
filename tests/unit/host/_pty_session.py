@@ -44,6 +44,21 @@ from tests._fixtures.interactive_shell import (
 PTY_SHELLS: list[str] = [name for name, _argv in SHELLS]
 """The matrix shells installed here, the required ones first."""
 
+ARMED = "armed"
+"""What a command prints once a Ctrl+C is sure to stop it."""
+
+PRINT_ARMED = 'echo arm""ed'
+"""Print :data:`ARMED`, a word this text does not carry: an echo of the typed line cannot match."""
+
+BLOCK_ARMED = f"sh -c '{PRINT_ARMED}; exec sleep 30'"
+"""Print :data:`ARMED`, then block until interrupted.
+
+The process that prints is the process that blocks. Printed by the shell
+itself, the word comes out before the shell has started the ``sleep``, and
+bash loses a Ctrl+C that lands in between: the ``sleep`` runs on, and the
+session is given up for dead.
+"""
+
 
 class PtySession(_PatternReaderTransport, ShellSession):
     """A :class:`ShellSession` whose transport is the controller of an interactive shell's pty."""

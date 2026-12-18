@@ -501,12 +501,14 @@ FAILED: "dict[str, Driver]" = {
 
 
 @pytest.mark.parametrize("site", list(CANCELLED))
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_failing_cleanup_never_replaces_the_bodys_cancellation(site, monkeypatch, tmp_path):
     left = await CANCELLED[site](monkeypatch, tmp_path)
     assert isinstance(left, asyncio.CancelledError), f"{site}: {left!r} left, not the cancellation"
 
 
 @pytest.mark.parametrize("site", list(FAILED))
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_failing_cleanup_still_replaces_a_non_cancellation_body_error(
     site, monkeypatch, tmp_path
 ):

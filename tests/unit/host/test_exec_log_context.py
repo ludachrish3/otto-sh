@@ -22,6 +22,7 @@ from otto.host.session import resolve_exec_log
 from otto.host.unix_host import UnixHost
 from otto.logger.mode import ExecLogContext, LogMode
 from otto.utils import wait_for_async
+from tests._fixtures.clock import LONG_DEADLINE, expired_once
 from tests.conformance._log import output_record, records_containing, watching_records
 from tests.unit.host._exec_log import (
     SU_LOGIN,
@@ -442,12 +443,16 @@ async def test_a_pooled_retry_logs_on_the_container_what_an_ordinary_call_logs()
     assert not [t for t in _trace(records, parent) if t[2] == "OUT"]
 
 
-_BOUND = 2.0
-"""The timed-out call's bound: its command prints its two lines at once, then never ends.
-
-The session is warm, so the bound times the command alone, and is long
-beside the two lines' relay.
-"""
+async def _logged(records, host, line: str) -> None:
+    """Return once *line* is among *host*'s output in *records*."""
+    await wait_for_async(
+        lambda: any(
+            o.text == line for r in records_of(records, host) if (o := output_record(r, host))
+        ),
+        LONG_DEADLINE,
+        interval=0.01,
+        on_timeout=f"{line!r} was never logged",
+    )
 
 
 @pytest.mark.asyncio
@@ -460,13 +465,20 @@ async def test_a_timed_out_call_logs_its_lines_once_on_the_container_as_an_ordin
     container = LocalHost()
     ctx = _recording_ctx(container, LogMode.NORMAL)
     try:
-        # Each session is opened first, so the bound below times the command alone.
+        # Each command prints its two lines, then never ends: its call expires once
+        # the second is logged.
         await ordinary.exec("true", log=LogMode.NEVER)
         await parent.exec("true", log=LogMode.NEVER)
         with all_records() as records:
-            plain = await ordinary._exec_one("wire-t", _BOUND, exec_input=ExecInput(stdin_eof=True))
-            result = await parent._exec_one(
-                "wire-t", _BOUND, exec_input=ExecInput(stdin_eof=True, exec_log=ctx)
+            plain = await expired_once(
+                _logged(records, ordinary, "tl-2"),
+                ordinary._exec_one("wire-t", LONG_DEADLINE, exec_input=ExecInput(stdin_eof=True)),
+            )
+            result = await expired_once(
+                _logged(records, container, "tl-2"),
+                parent._exec_one(
+                    "wire-t", LONG_DEADLINE, exec_input=ExecInput(stdin_eof=True, exec_log=ctx)
+                ),
             )
     finally:
         await close_ssh_parent(ordinary, ordinary_dial)

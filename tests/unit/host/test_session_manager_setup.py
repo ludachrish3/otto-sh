@@ -665,6 +665,7 @@ def _resyncs_in(shell: DialectShell) -> list[str]:
 
 @pytest.mark.parametrize("where", ["hook", "named"])
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_switch_after_a_raw_landing_tells_the_new_shell_the_bash_prefix(where):
     """The prefix is the frame the session is IN when it switches, not its landing frame (#1346).
 

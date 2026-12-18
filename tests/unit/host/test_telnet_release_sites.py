@@ -215,6 +215,7 @@ _SITES = {
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_every_async_release_site_runs_the_same_sequence(events):
     """The call-point guard: every async release site records the one release sequence.
 
@@ -276,6 +277,7 @@ class _Hop:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("first", ["session", "manager"])
+@pytest.mark.usefixtures("virtual_clock")
 async def test_default_session_and_manager_close_drain_once_hop_last(events, first):
     """The normal teardown of every Zephyr bed host, with the real session and manager.
 

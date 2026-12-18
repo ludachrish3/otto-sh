@@ -43,12 +43,17 @@ from otto.host.exit_status import subshell_status_of
 from otto.host.output_codec import PatternReader
 from otto.host.terminal_mapping import establish_exec_state
 from otto.logger.mode import LogMode
+from otto.utils import wait_for_async
 from tests._fixtures import exec_frame_payloads
+from tests._fixtures.clock import LONG_DEADLINE, expired_once
 from tests._fixtures.fake_shell import end_record, parse_bash_frame
 from tests._fixtures.interactive_shell import RC_EDITING
 from tests._fixtures.paths import ensure_custom_hosts_on_path
 from tests.conformance._vocabulary import POSIX
 from tests.unit.host._pty_session import (
+    ARMED,
+    BLOCK_ARMED,
+    PRINT_ARMED,
     PTY_SHELLS,
     PtySession,
     pty_session,
@@ -152,9 +157,6 @@ async def test_control_without_the_post_recovery_line_the_parent_keeps_set_plus_
 _CANCEL_SHELLS = [n for n in ("bash", "dash", "busybox-sh") if n in PTY_SHELLS]
 """The shells a cancelled exec's recovery is pinned on: each skips the frame's tail on ``^C``."""
 
-ARMED = "armed"
-"""What the cancelled exec prints once its terminal change is made."""
-
 
 def test_the_cancel_pins_have_a_shell_to_run_on():
     assert _CANCEL_SHELLS, "none of bash, dash, busybox sh is installed: the pins run nowhere"
@@ -175,9 +177,8 @@ async def _cancel_once_armed(run_one, cmd):
         await task
 
 
-_DAMAGE = f"{POSIX.terminal_change_command}; echo arm''ed; sleep 30"
-"""An exec that changes the terminal, prints :data:`ARMED` (a word its own text does not
-carry, so an echo of the typed line cannot match), then blocks until it is interrupted."""
+_DAMAGE = f"{POSIX.terminal_change_command}; {BLOCK_ARMED}"
+"""An exec that changes the terminal, prints :data:`ARMED`, then blocks until interrupted."""
 
 
 class _WatchedPty(PtySession):
@@ -287,11 +288,14 @@ async def _stop_pooled(mgr, made, how):
     assert first.retcode == 0
     (kept,) = _idle_names(mgr)
     (session,) = made
-    cmd = f"echo {_PARTIAL}; echo arm''ed; sleep 30"
+    cmd = f"echo {_PARTIAL}; {BLOCK_ARMED}"
     written = len(session.writes)
     result = None
     if how == "timeout":
-        result = await _exec(mgr, cmd=cmd, timeout=3, exec_input=exec_input)
+        result = await expired_once(
+            session.armed.wait(),
+            _exec(mgr, cmd=cmd, timeout=LONG_DEADLINE, exec_input=exec_input),
+        )
         assert session.armed.is_set(), "the command never started within its budget"
     else:
         task = asyncio.ensure_future(_exec(mgr, cmd=cmd, timeout=40, exec_input=exec_input))
@@ -456,10 +460,14 @@ def _long_running(start, *, trap: bool) -> str:
 
     With *trap* its INT trap sleeps first, so it dies a moment after the
     interrupt and only a stop that waits for the shell to come back sees it
-    gone. Without, it dies on the interrupt.
+    gone. Without, it is one process from the word on, and dies on the interrupt.
     """
-    handler = 'trap "sleep 1; exit 0" INT; ' if trap else ""
-    return f"sh -c '{handler}echo $$ > {start}; echo arm\"\"ed; while :; do sleep 0.1; done'"
+    if trap:
+        blocked = "while :; do sleep 0.1; done"
+        handler = 'trap "sleep 1; exit 0" INT; '
+    else:
+        blocked, handler = "exec sleep 30", ""
+    return f"sh -c '{handler}echo $$ > {start}; {PRINT_ARMED}; {blocked}'"
 
 
 _STOPPED = [
@@ -473,6 +481,16 @@ The owned INT-trap command is bash's alone
 (:func:`test_an_owned_int_trapping_exec_is_gone_once_stopped_on_bash`)."""
 
 
+async def _first_armed(made: "list[_WatchedPty]") -> None:
+    """Return once the first session a manager makes into *made* has read :data:`ARMED`."""
+    await wait_for_async(
+        lambda: bool(made) and made[0].armed.is_set(),
+        LONG_DEADLINE,
+        interval=0.01,
+        on_timeout="the command never started",
+    )
+
+
 async def _stop_pooled_witnessed(name, start, *, trap: bool, owned: bool) -> None:
     """Time out one pooled exec of :func:`_long_running`; its command is gone by the close."""
     mgr = _mgr()
@@ -484,12 +502,15 @@ async def _stop_pooled_witnessed(name, start, *, trap: bool, owned: bool) -> Non
 
     mgr._session_factory = factory
     try:
-        result = await _exec(
-            mgr,
-            cmd=_long_running(start, trap=trap),
-            timeout=3,
-            exec_input=ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE),
-            owned=owned,
+        result = await expired_once(
+            _first_armed(made),
+            _exec(
+                mgr,
+                cmd=_long_running(start, trap=trap),
+                timeout=LONG_DEADLINE,
+                exec_input=ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE),
+                owned=owned,
+            ),
         )
         assert result.timed_out
         (session,) = made
@@ -519,11 +540,14 @@ async def _stop_on_the_shared_terminal(name, start, *, trap: bool, owned: bool) 
 
     mgr._session_factory = factory
     try:
-        result = await mgr.run_cmd(
-            cmd=_long_running(start, trap=trap),
-            timeout=3,
-            exec_input=ExecInput(stdin_eof=True, restore=ExecRestore.START),
-            **({"owned": True} if owned else {}),
+        result = await expired_once(
+            _first_armed(made),
+            mgr.run_cmd(
+                cmd=_long_running(start, trap=trap),
+                timeout=LONG_DEADLINE,
+                exec_input=ExecInput(stdin_eof=True, restore=ExecRestore.START),
+                **({"owned": True} if owned else {}),
+            ),
         )
         assert result.timed_out
         (session,) = made
@@ -595,12 +619,12 @@ async def test_a_stopped_exec_on_a_session_of_its_own_is_still_recovered(how):
         await s._ensure_initialized()
         written = len(s.writes)
         if how == "timeout":
-            r = await s.exec_("echo arm''ed; sleep 30", timeout=3)
+            r = await expired_once(s.armed.wait(), s.exec_(BLOCK_ARMED, timeout=LONG_DEADLINE))
             assert r.timed_out
         else:
             await _cancel_once_armed(
                 lambda cmd, sink: s.exec_(cmd, timeout=40, on_output=sink),
-                "echo arm''ed; sleep 30",
+                BLOCK_ARMED,
             )
         assert len(s.writes[written:]) > 2, "recovered: a probe and a restore after the ^C"
         assert s.alive

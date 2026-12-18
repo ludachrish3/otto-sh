@@ -4365,6 +4365,7 @@ class _ScriptedLine:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_logout_with_the_real_client_resets_a_logged_in_line_without_the_password(
     monkeypatch,
 ):

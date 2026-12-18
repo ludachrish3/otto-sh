@@ -503,6 +503,7 @@ class TestTimeout:
         assert not session.alive
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_recovery_fails_when_parked_in_repl(self, session: MockSession):
         """A session parked in a REPL echoes the probe's literal `$?`, never the
         digit form — recovery must report failure (I-3), not a false positive."""
@@ -661,6 +662,7 @@ class TestZephyrRecovery:
 
     @pytest.mark.parametrize("frame_cls", [ZephyrFrame, ZephyrSerialFrame])
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_recovery_marks_dead_when_unanswered(
         self, frame_cls: type[CommandFrame], monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1440,6 +1442,7 @@ async def test_host_session_switch_user_elevates_and_stamps():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_host_session_as_user_restores_previous():
     from otto.host.login_proxy import Cred
 
@@ -1461,6 +1464,7 @@ async def test_host_session_as_user_restores_previous():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_host_session_as_user_undo_survives_cancellation():
     """The named-session twin of PosixPrivilege.as_user's shielded undo: a
     cancellation landing while the undo chain runs must still restore the
@@ -1625,6 +1629,7 @@ async def test_named_session_elevation_does_not_touch_default():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_host_session_as_user_nested_restores_each_level():
     """Nested as_user blocks restore the prior user at each level."""
     from otto.host.login_proxy import Cred
@@ -1650,6 +1655,7 @@ async def test_host_session_as_user_nested_restores_each_level():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_host_session_as_user_undo_via_ordering_observable():
     """HostSession path (its own separate undo loop): a proxy with a CUSTOM
 
@@ -1913,6 +1919,7 @@ class TestLoginProxyAtSessionEstablishment:
         assert ("Password:", LogMode.NORMAL) in logged_out
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_ensure_session_multi_hop_via_chain_ordering(self):
         """Each hop after the first receives the PREVIOUS hop's login as `via`.
 
@@ -2603,6 +2610,7 @@ class TestConsoleHandshakeFailure:
     """A console handshake that never confirms names the console, and a refused login as such."""
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_output_ending_at_the_login_prompt_says_the_login_was_refused(self, monkeypatch):
         client = _console_client(b"Password: \r\n\r\nLogin incorrect\r\n\x1b[0mtest2 login: ")
         monkeypatch.setattr(client, "logout", AsyncMock())
@@ -2617,6 +2625,7 @@ class TestConsoleHandshakeFailure:
         assert session.alive is False
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_output_ending_elsewhere_keeps_the_generic_message_with_the_console_named(
         self, monkeypatch
     ):
@@ -2635,6 +2644,7 @@ class TestConsoleHandshakeFailure:
         assert "s3cret" not in message
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_output_parked_at_the_password_prompt_says_the_login_was_refused(
         self, monkeypatch
     ):
@@ -2653,6 +2663,7 @@ class TestConsoleHandshakeFailure:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_failed_handshake_releases_the_console_exactly_once(self, monkeypatch):
         """Teardown runs the client's close once, even through the manager.
 
@@ -2687,6 +2698,7 @@ class TestConsoleHandshakeRetry:
     """A generic handshake failure is retried once — unless otto typed a password to get there."""
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_logged_in_console_is_not_retried(self, monkeypatch):
         """A retry re-runs the login: the password would be typed into the line a second time."""
         conn = _dialling_console_connections(lambda: _console_client(b"welcome to test2\r\n"))
@@ -2723,6 +2735,7 @@ class TestConsoleHandshakeRetry:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_an_echoed_password_never_reaches_the_handshake_message(monkeypatch):
     client = _console_client(b"s3cret\r\nbash: s3cret: command not found\r\n$ ")
     monkeypatch.setattr(client, "logout", AsyncMock())
@@ -3500,6 +3513,7 @@ class TestAControlCharacterPasswordIsNeverQuoted:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("password", _CONTROL_PASSWORDS)
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_a_console_failure_quotes_nothing(self, monkeypatch, password):
         """The console client's quote of the line follows the same rule."""
         from otto.host.console import strip_ansi

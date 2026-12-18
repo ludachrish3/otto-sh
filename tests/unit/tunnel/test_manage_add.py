@@ -932,6 +932,7 @@ class TestRollback:
         assert any(cmd.startswith("kill ") for _h, cmd in calls[scan_idx:])
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_cancel_during_rollback_still_reaps(self) -> None:
         """A cancellation landing DURING the rollback reap must not tear it
         (lifecycle.compensate shield): the kill still reaches the host that

@@ -1363,6 +1363,7 @@ class TestReplayProxyHops:
         assert sent == []
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_multi_hop_sends_each_hop_in_order(self):
         sent: list[bytes] = []
         replies = [b"Password:", b"Password:"]
@@ -1392,6 +1393,7 @@ class TestReplayProxyHops:
         assert _drop_resync_probes(sent) == [b"su - mysql\n", b"pw1\n", b"su - app\n", b"pw2\n"]
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_each_hop_waits_for_its_own_fresh_prompt(self):
         """Regression: the shared _BridgeProxyIO must consume matched bytes so
         hop 2 waits for a NEWLY read prompt instead of re-matching hop 1's
@@ -1437,6 +1439,7 @@ class TestReplayProxyHops:
         assert read_calls == 5
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_via_is_sourced_from_the_previous_hops_login(self):
         """Mirrors SessionManager._apply_login_proxy: hop N's `via` is hop
         N-1's login, not the original transport login repeated for every hop."""

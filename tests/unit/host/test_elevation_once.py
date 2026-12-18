@@ -215,6 +215,7 @@ async def test_a_refusal_whose_probe_fails_discards_the_session(host, monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_cancel_during_recovery_leaves_no_wedged_session(host):
     """A cancellation landing while the refused command is being interrupted marks recovery due.
 

@@ -62,6 +62,7 @@ class _StartingLogin:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_the_first_hop_is_typed_only_once_the_landing_shell_answers(monkeypatch) -> None:
     """The switch lands in the shell, so the hop's proof is answered by ``mysql``.
 
