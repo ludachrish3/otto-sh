@@ -466,11 +466,14 @@ _STOPPED = [
     pytest.param(False, False, id="plain"),
     pytest.param(False, True, id="plain-owned"),
     pytest.param(True, False, id="int-trap"),
+    pytest.param(True, True, id="int-trap-owned"),
 ]
 """``(trap, owned)``: what every shell stops cleanly, on either session shape.
 
-The owned INT-trap command is bash's alone
-(:func:`test_an_owned_int_trapping_exec_is_gone_once_stopped_on_bash`)."""
+On dash and BusyBox sh an owned command's parent is the own-command
+wrapper's subshell, not the shell; the wrapper's INT rearm
+(:data:`~otto.host.command_frame.OWN_INT_REARM`) keeps that subshell until
+the command is gone, so the stop still waits for it (#1717)."""
 
 
 async def _stop_pooled_witnessed(name, start, *, trap: bool, owned: bool) -> None:
@@ -554,7 +557,7 @@ async def test_a_timed_out_pooled_exec_returns_once_its_command_is_gone(
     An INT-trapping command takes a moment to die on the interrupt, so only a
     stop that waits for the shell to come back sees it gone. An *owned*
     command is typed one subshell deeper (the own-command wrapper); the
-    interrupt still reaches it.
+    interrupt still reaches it, and the wrapper waits for it.
     """
     await _stop_pooled_witnessed(name, tmp_path / "pid", trap=trap, owned=owned)
 
@@ -567,22 +570,6 @@ async def test_a_timed_out_exec_on_the_shared_terminal_is_gone_before_the_next(
 ):
     """The shared terminal's shape (``ExecRestore.START``): recovered, its command gone first."""
     await _stop_on_the_shared_terminal(name, tmp_path / "pid", trap=trap, owned=owned)
-
-
-@pytest.mark.skipif("bash" not in _CANCEL_SHELLS, reason="bash is not installed")
-@pytest.mark.parametrize("shape", ["pooled", "shared"])
-@pytest.mark.asyncio
-async def test_an_owned_int_trapping_exec_is_gone_once_stopped_on_bash(shape, tmp_path):
-    """An owned command that traps INT is gone once stopped, on bash: a documented limit elsewhere.
-
-    dash and BusyBox sh are left out. There, ``\\eval`` keeps the
-    own-command wrapper's subshell as the command's parent: the subshell dies
-    on the interrupt at once, the shell comes back, and a command that traps
-    INT can outlive the stop. bash waits for a child that handles the
-    interrupt before acting on it, so the stop still waits for the command.
-    """
-    stop = _stop_pooled_witnessed if shape == "pooled" else _stop_on_the_shared_terminal
-    await stop("bash", tmp_path / "pid", trap=True, owned=True)
 
 
 @pytest.mark.parametrize("how", ["timeout", "cancel"])

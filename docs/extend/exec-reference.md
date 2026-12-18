@@ -228,11 +228,15 @@ reach otto's own commands, or still change them:
 - **Caught signal handlers are reset** when otto runs one of its commands
   with `run()`. A handler that the shell set with `trap` goes back to the
   signal's default in the subshell, and an ignored signal stays ignored.
-- **A command that catches Ctrl-C can outlive otto's stop on dash and
-  BusyBox ash.** There, a command of otto's that traps INT and is slow to
-  exit can still be running for a moment after otto stops it, and briefly
-  overlap the next command. Only a power or parser command of yours that
-  traps INT can do this.
+- **On dash and BusyBox ash, the subshell has an INT trap of otto's.** That
+  is how otto's stop waits there for a command that catches Ctrl-C, as bash,
+  zsh and mksh do without one: the subshell outlasts its command and only
+  then dies by the signal. `trap` in your command lists it. If your command
+  replaces it with an INT trap of its own, the subshell runs your handler
+  rather than dying when its command ends, so set such a trap in a child
+  process (`sh -c '...'`), not in the command itself. A command that catches
+  Ctrl-C and keeps running holds the session until otto's recovery gives
+  up, on every shell.
 - **otto's session lines are not covered.** These are the lines that open,
   recover and close a session and switch user with `su`, and the words otto
   puts around each command: the BEGIN and END `echo`, `case`, `set`, `unset`

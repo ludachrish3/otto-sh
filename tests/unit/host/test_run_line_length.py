@@ -1449,22 +1449,22 @@ def _ash_mgr():
 class TestOwnedLinesAreMeasuredRendered:
     @pytest.mark.parametrize("frame", [BashFrame(), AshFrame()])
     @pytest.mark.parametrize(
-        ("xi", "today", "owned"), [(None, 52, 87), ("BASE", 165, 200), ("START", 215, 250)]
+        ("xi", "today", "owned"), [(None, 52, 218), ("BASE", 165, 331), ("START", 215, 381)]
     )
     def test_the_spec_bytes_for_test_e_are_pinned(self, frame, xi, today, owned):
         assert _command_line_length(frame, "test -e /tmp/x", exec_input=XI[xi]) == today
         assert _command_line_length(frame, "test -e /tmp/x", exec_input=XI[xi], owned=True) == owned
 
     @pytest.mark.parametrize("xi", [None, "BASE", "START"])
-    def test_an_empty_owned_command_costs_35_on_either_shape(self, xi):
+    def test_an_empty_owned_command_costs_166_on_either_shape(self, xi):
         def first(owned):
             return len(_synthetic_lines(AshFrame(), "", exec_input=XI[xi], owned=owned)[0])
 
-        assert first(True) - first(False) == 35
+        assert first(True) - first(False) == 166
 
-    def test_the_unquoted_chunk_line_is_276_owned(self):
+    def test_the_unquoted_chunk_line_is_407_owned(self):
         t = "printf %s  | base64 -d >> /tmp/.otto.abc"
-        assert _command_line_length(AshFrame(), t, exec_input=_START, owned=True) == 276
+        assert _command_line_length(AshFrame(), t, exec_input=_START, owned=True) == 407
 
     @pytest.mark.parametrize(("echoes", "ceiling"), [(True, 1022), (False, 4095)])
     @pytest.mark.parametrize("xi", [None, "BASE", "START", "GUARDED", "CREDENTIAL"])
@@ -1490,7 +1490,7 @@ class TestOwnedLinesAreMeasuredRendered:
         with pytest.raises(UnsupportedOnUserlandError) as err:
             refuse_if_typed_line_would_be_cut(AshFrame(), cmd, echoes=True, owned=True)
         framing = _longest(AshFrame(), cmd, None, True) - len(cmd)
-        assert framing == 35 + 3 * 2 + 38
+        assert framing == 166 + 3 * 2 + 38
         assert f"framing ({framing} characters)" in str(err.value)
         assert f"{1022 - framing} characters is the most" in str(err.value)
 
@@ -1563,10 +1563,10 @@ class TestOwnedChunksFit:
     @pytest.mark.parametrize(
         ("echoes", "xi", "n", "chunks"),
         [
-            (True, _START, 558, 118),
-            (True, _BASE, 597, 110),
-            (False, _START, 2862, 23),
-            (False, _BASE, 2901, 23),
+            (True, _START, 459, 143),
+            (True, _BASE, 498, 132),
+            (False, _START, 2766, 24),
+            (False, _BASE, 2802, 24),
         ],
         ids=["echo-START", "echo-BASELINE", "quiet-START", "quiet-BASELINE"],
     )

@@ -15,7 +15,7 @@ import re
 
 import pytest
 
-from otto.host.command_frame import AshFrame, BashFrame, RawFrame, ZephyrFrame
+from otto.host.command_frame import OWN_INT_REARM, AshFrame, BashFrame, RawFrame, ZephyrFrame
 from otto.host.session import render_payload
 from tests.unit.host.test_frame_shell_portability import FRAME_EDGE_CASES
 from tests.unit.host.test_own_body import _EXEC, _NAMES, M, _frame_for, _piped, _result
@@ -43,7 +43,10 @@ def test_the_default_quoted_body_is_the_identity(frame):
 def test_the_own_body_is_the_quoted_body_with_the_aliases_cleared():
     f = BashFrame()
     for cmd in ("ls", "echo 'a'", ""):
-        assert f.own_body(cmd=cmd) == f"( \\unalias -a 2>&- || :; {f.quoted_body(cmd=cmd)} )"
+        assert (
+            f.own_body(cmd=cmd)
+            == f"( \\unalias -a 2>&- || :; {OWN_INT_REARM}{f.quoted_body(cmd=cmd)} )"
+        )
 
 
 @pytest.mark.parametrize("exec_input", [None, _EXEC], ids=["run", "exec"])
