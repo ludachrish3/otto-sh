@@ -121,6 +121,13 @@ service. The guest stays up and answers ping, but accepts no telnet
 connection until its unit is restarted. On the bed that happened once
 (2026-11-23, `zephyr37_fat`) and turned every later test on the guest red.
 
+This patch treated the symptom. The cause was found when the console died
+again with this patch live (2026-12-14): the failed send had run on the
+system work queue, which deadlocked, so the backend never told the socket
+service that the client socket was gone, and the closed socket stayed in the
+poll set. See `v3_7-shell-telnet-workqueue-deadlock.patch` below. This patch
+stays as a second guard.
+
 The patch makes two changes:
 
 - an event for a descriptor that is neither listening socket nor the
@@ -148,4 +155,89 @@ So the patch is verified by reading the code against the journal of the one
 occurrence, and by the patched guests behaving as the stock ones did in
 every case above. The patch applies cleanly to the `v3.7.2` tree both
 provisioners use, on top of the other `v3_7-` patches, and passes the
+reverse-check path.
+
+## `v3_7-shell-telnet-workqueue-deadlock.patch`
+
+Keeps Zephyr 3.7's telnet shell backend
+(`subsys/shell/backends/shell_telnet.c`) from deadlocking the system work
+queue when the client's connection is already gone as the backend flushes its
+output (otto issue 1283, second occurrence).
+
+The backend sends output in two ways. A full line goes out at once from the
+thread that writes it, the shell thread. What is left, such as the prompt,
+goes out 100 ms later from a delayed work item on the system work queue. When
+that deferred send fails, the work item ends the client connection itself.
+Ending a connection cancels the work item and waits until it has finished,
+so here the work item waits for itself and never returns:
+
+- the system work queue is blocked for good;
+- the socket service is never told that the client socket is closed;
+- the next client is accepted, but its shell output waits for the same work
+  item, so it never gets a prompt;
+- once the next client has filled the 512-byte receive buffer, the backend
+  stops reading it and never sees it close. Every later client is refused
+  with `Telnet client already connected`.
+
+Without the `v3_7-shell-telnet-stale-client-event.patch` the closed socket's
+error event restarts the server instead, which is how the first occurrence
+looked (`-112`).
+
+How to tell it from a harmless failed send in the guest's journal: when the
+shell thread's own send fails, `telnet_write` logs a second line,
+`Network disconnected, shutting down` or `Error N, shutting down`, and the
+console survives. A `Failed to send N, shutting down` line with no second
+line came from the deferred send. Both bed occurrences, 2026-11-23 and
+2026-12-14 (`zephyr37_fat`), show the lone line.
+
+With the patch, ending the connection from the system work queue cancels the
+work item without waiting. On that thread the work item is either the running
+call or not running at all, so there is nothing to wait for. Every other
+caller still waits. Zephyr 4.4 has the same code. Its guest is left stock
+because the failure has not been seen there.
+
+Verification (2026-12-14, on the dev host, not on the bed: the
+`v3_7_fat_ram` image with all the `v3_7-` patches, its addresses changed for
+QEMU user networking, run under the SDK's `qemu-system-i386` with a gdb stub).
+gdb stops the first deferred flush and points the client descriptor at one
+that is not open, so that one send fails. Then one client sends 700 bytes and
+leaves, and four new clients connect one after another:
+
+| | Without this patch | With it |
+|---|---|---|
+| Guest log | `Failed to send 9, shutting down`, then `Telnet client already connected` for each new client | `Failed to send 9, shutting down`, then the 700-byte client's reset |
+| The four new clients | no prompt | prompt |
+| Client slot afterwards | held (descriptor 8) | free (-1) |
+| System work queue thread | waiting on the backend's own cancel semaphore | idle |
+
+The gdb script that makes the one send fail:
+
+```text
+target remote 127.0.0.1:<gdb port>
+break telnet_send_prematurely
+continue
+set var sh_telnet->fds[2].fd = 30
+delete
+detach
+```
+
+It also happens without gdb, rarely. A client sends a newline, waits for it
+to be echoed back, and resets its connection 115–132 ms later (1 ms steps),
+just before the prompt's deferred flush. 16 more clients connect 12 ms before
+each reset, so the socket service is busy refusing them when the reset
+arrives. A fresh client then checks for a prompt. On the same image as above:
+
+| | Without this patch | With it |
+|---|---|---|
+| Rounds | 211, then the console was dead | 400, the console survived every round |
+| Failed deferred sends | 1, in round 210: that one killed the console | 2 |
+| Failed sends of the shell thread itself | several, all survived | 12, all survived |
+
+The failed deferred send in round 210 came while the socket service was ending
+the same connection, and the server then restarted (`Cannot bind … (-112)`
+until a retry of the other patch bound the port). After that every client
+was refused with `Telnet client already connected`. On the bed, where the
+guest has less CPU time, the window is wider.
+The patch applies cleanly to the `v3.7.2` tree both
+provisioners use, before or after the other `v3_7-` patches, and passes the
 reverse-check path.

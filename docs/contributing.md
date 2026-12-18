@@ -1761,10 +1761,11 @@ console about 5 s for its uptime, so about 16 s for the three; and that lists,
 below its table, every guest unit systemd has restarted, with the last crash
 lines of its journal: [a guest that restarted](#bed-guest-restarts)), and put a
 console that a run left logged in back at its login prompt with
-`make console-logout`. The 3.7
-guests wedge by design of two upstream Zephyr bugs that are deliberately left in
-place — see "Known guest defects" in `tests/firmware/zephyr/README.md` for the
-mechanism, the tell, and why silence from a console is not evidence.
+`make console-logout`. Stock Zephyr 3.7
+has two telnet-console bugs: the bed patches the one that kills the console and
+keeps the other on purpose. See "Known guest defects" in
+`tests/firmware/zephyr/README.md` for the mechanism, the tell, and why silence
+from a console is not evidence.
 
 #### Adding a harness environment knob
 
