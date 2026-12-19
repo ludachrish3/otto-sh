@@ -93,6 +93,11 @@
       "contract": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name"
     },
     {
+      "id": "identity-command",
+      "title": "identity: a command runs as the user it names, and only as them",
+      "contract": "tests/conformance/test_identity_command_contract.py::test_a_command_runs_as_the_user_it_names"
+    },
+    {
       "id": "typed-input",
       "title": "typed input: a command reaches the shell byte for byte, or is refused whole",
       "contract": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte"
@@ -3388,7 +3393,7 @@
       "busybox-1.16.1": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-18",
         "probed": "tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1161:telnet:shell:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1161:telnet:shell:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3404,7 +3409,7 @@
       "busybox-1.21.1": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-18",
         "probed": "tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1211:telnet:shell:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1211:telnet:shell:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3420,7 +3425,7 @@
       "busybox-1.28.1": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-18",
         "probed": "tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1281:telnet:shell:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1281:telnet:shell:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3436,7 +3441,7 @@
       "busybox-1.31.0": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-18",
         "probed": "tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1310:telnet:shell:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1310:telnet:shell:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3452,7 +3457,7 @@
       "busybox-1.35.0": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-18",
         "probed": "tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox-hooked[bb1350:ssh:shell:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1350:console:shell:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1350:console:shell:run]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1350:ssh:shell:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1350:ssh:shell:run]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1350:telnet:shell:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-busybox[bb1350:telnet:shell:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3469,7 +3474,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_frame_identity_contract.py::test_each_way_in_keeps_the_frame_hidden",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-18",
         "observed_on": [
           "test1",
           "test2",
@@ -3483,7 +3488,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo; the leg's login 'test' with no user named",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo; the leg's login 'test' with no user named",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test1:ssh:scp:exec]]"
           },
@@ -3493,7 +3498,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test1:ssh:scp:run]]"
           },
@@ -3503,7 +3508,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo; the leg's login 'test' with no user named",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo; the leg's login 'test' with no user named",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test1:telnet:scp:exec]]"
           },
@@ -3513,7 +3518,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test1:telnet:scp:run]]"
           },
@@ -3523,7 +3528,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix-hooked[test1:ssh:scp:exec]]"
           },
@@ -3533,7 +3538,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test1:ssh:scp:exec]]"
           },
@@ -3543,7 +3548,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test1:ssh:scp:run]]"
           },
@@ -3553,7 +3558,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test1:telnet:scp:exec]]"
           },
@@ -3563,7 +3568,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test1:telnet:scp:run]]"
           },
@@ -3573,7 +3578,7 @@
             "term": "ssh",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo; the leg's login 'test' with no user named",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo; the leg's login 'test' with no user named",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test2:ssh:nc:exec]]"
           },
@@ -3583,7 +3588,7 @@
             "term": "ssh",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test2:ssh:nc:run]]"
           },
@@ -3593,7 +3598,7 @@
             "term": "telnet",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo; the leg's login 'test' with no user named",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo; the leg's login 'test' with no user named",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test2:telnet:nc:exec]]"
           },
@@ -3603,7 +3608,7 @@
             "term": "telnet",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test2:telnet:nc:run]]"
           },
@@ -3613,7 +3618,7 @@
             "term": "ssh",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix-hooked[test2:ssh:nc:exec]]"
           },
@@ -3623,7 +3628,7 @@
             "term": "console",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test2:console:scp:exec]]"
           },
@@ -3633,7 +3638,7 @@
             "term": "console",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test2:console:scp:run]]"
           },
@@ -3643,7 +3648,7 @@
             "term": "ssh",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test2:ssh:nc:exec]]"
           },
@@ -3653,7 +3658,7 @@
             "term": "ssh",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test2:ssh:nc:run]]"
           },
@@ -3663,7 +3668,7 @@
             "term": "telnet",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test2:telnet:nc:exec]]"
           },
@@ -3673,7 +3678,7 @@
             "term": "telnet",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test2:telnet:nc:run]]"
           },
@@ -3683,7 +3688,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo; the leg's login 'test' with no user named",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo; the leg's login 'test' with no user named",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test3:ssh:scp:exec]]"
           },
@@ -3693,7 +3698,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test3:ssh:scp:run]]"
           },
@@ -3703,7 +3708,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo; the leg's login 'test' with no user named",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo; the leg's login 'test' with no user named",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test3:telnet:scp:exec]]"
           },
@@ -3713,7 +3718,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test3:telnet:scp:run]]"
           },
@@ -3723,7 +3728,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix-hooked[test3:ssh:scp:exec]]"
           },
@@ -3733,7 +3738,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test3:ssh:scp:exec]]"
           },
@@ -3743,7 +3748,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test3:ssh:scp:run]]"
           },
@@ -3753,7 +3758,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo",
             "entry": "exec",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test3:telnet:scp:exec]]"
           },
@@ -3763,7 +3768,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644",
+            "observable": "the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644",
             "entry": "run",
             "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix[test3:telnet:scp:run]]"
           },
@@ -3859,13 +3864,13 @@
           }
         ],
         "not_observable": [],
-        "observable": "the user reached down user, as_user, sudo (on test4) | the user reached down user, as_user, sudo, switch_user on a named handle (on test4) | the user reached down user, as_user, sudo, switch_user on a named handle; the leg's login 'test' with no user named (on test4) | the user reached down user, as_user, sudo; the leg's login 'test' with no user named (on test4) | the user reached down user, as_user, user=mysql, sudo (on test1, test2, test3) | the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644 (on test1, test2, test3) | the user reached down user, as_user, user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644 (on test1, test2, test3) | the user reached down user, as_user, user=mysql, sudo; mysql refused a mode-600 file and let read it at 644 (on test2) | the user reached down user, as_user, user=mysql, sudo; the leg's login 'test' with no user named (on test1, test2, test3)",
+        "observable": "the user reached down user, as_user, sudo (on test4) | the user reached down user, as_user, sudo, switch_user on a named handle (on test4) | the user reached down user, as_user, sudo, switch_user on a named handle; the leg's login 'test' with no user named (on test4) | the user reached down user, as_user, sudo; the leg's login 'test' with no user named (on test4) | the user reached down user, as_user, user=mysql, as_user=mysql, sudo (on test1, test2, test3) | the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; mysql refused a mode-600 file and let read it at 644 (on test1, test2, test3) | the user reached down user, as_user, user=mysql, as_user=mysql, sudo, switch_user on a named handle; the leg's login 'test' with no user named; mysql refused a mode-600 file and let read it at 644 (on test1, test2, test3) | the user reached down user, as_user, user=mysql, as_user=mysql, sudo; mysql refused a mode-600 file and let read it at 644 (on test2) | the user reached down user, as_user, user=mysql, as_user=mysql, sudo; the leg's login 'test' with no user named (on test1, test2, test3)",
         "positive_control": "tests/conformance/test_frame_identity_contract.py::test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink[bed-unix+proxied[test1:ssh:scp:exec]]"
       },
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-18",
         "probed": "tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3881,7 +3886,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-18",
         "probed": "tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:run]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:run]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:run]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3912,7 +3917,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-18",
         "probed": "tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:run]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec]); tests/conformance/test_frame_identity_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -8557,7 +8562,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-19",
         "observed_on": [
           "bb1161"
         ],
@@ -8591,7 +8596,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-19",
         "observed_on": [
           "bb1211"
         ],
@@ -8625,7 +8630,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-19",
         "observed_on": [
           "bb1281"
         ],
@@ -8659,7 +8664,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-19",
         "observed_on": [
           "bb1310"
         ],
@@ -8693,7 +8698,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-19",
         "observed_on": [
           "bb1350"
         ],
@@ -8777,7 +8782,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-19",
         "observed_on": [
           "test1",
           "test2",
@@ -8791,7 +8796,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may sudo here, but the suite does not yet answer sudo's password for a second user, so sudo+user is not run on this device",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix-hooked[test1:ssh:scp:exec]]"
           },
@@ -8801,7 +8806,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may sudo here, but the suite does not yet answer sudo's password for a second user, so sudo+user is not run on this device",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test1:ssh:scp:exec]]"
           },
@@ -8811,7 +8816,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may sudo here, but the suite does not yet answer sudo's password for a second user, so sudo+user is not run on this device",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user",
             "entry": "run",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test1:ssh:scp:run]]"
           },
@@ -8821,7 +8826,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may sudo here, but the suite does not yet answer sudo's password for a second user, so sudo+user is not run on this device",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test1:telnet:scp:exec]]"
           },
@@ -8831,7 +8836,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may sudo here, but the suite does not yet answer sudo's password for a second user, so sudo+user is not run on this device",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user",
             "entry": "run",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test1:telnet:scp:run]]"
           },
@@ -8841,7 +8846,7 @@
             "term": "ssh",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix-hooked[test2:ssh:nc:exec]]"
           },
@@ -8851,7 +8856,7 @@
             "term": "console",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test2:console:scp:exec]]"
           },
@@ -8861,7 +8866,7 @@
             "term": "console",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal",
             "entry": "run",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test2:console:scp:run]]"
           },
@@ -8871,7 +8876,7 @@
             "term": "ssh",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test2:ssh:nc:exec]]"
           },
@@ -8881,7 +8886,7 @@
             "term": "ssh",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal",
             "entry": "run",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test2:ssh:nc:run]]"
           },
@@ -8891,7 +8896,7 @@
             "term": "telnet",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test2:telnet:nc:exec]]"
           },
@@ -8901,7 +8906,7 @@
             "term": "telnet",
             "transfer": "nc",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal",
             "entry": "run",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test2:telnet:nc:run]]"
           },
@@ -8911,7 +8916,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may sudo here, but the suite does not yet answer sudo's password for a second user, so sudo+user is not run on this device",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix-hooked[test3:ssh:scp:exec]]"
           },
@@ -8921,7 +8926,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may sudo here, but the suite does not yet answer sudo's password for a second user, so sudo+user is not run on this device",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test3:ssh:scp:exec]]"
           },
@@ -8931,7 +8936,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may sudo here, but the suite does not yet answer sudo's password for a second user, so sudo+user is not run on this device",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user",
             "entry": "run",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test3:ssh:scp:run]]"
           },
@@ -8941,7 +8946,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may sudo here, but the suite does not yet answer sudo's password for a second user, so sudo+user is not run on this device",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test3:telnet:scp:exec]]"
           },
@@ -8951,7 +8956,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may sudo here, but the suite does not yet answer sudo's password for a second user, so sudo+user is not run on this device",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user",
             "entry": "run",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test3:telnet:scp:run]]"
           },
@@ -8961,7 +8966,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix-hooked[test4:ssh:scp:exec]]"
           },
@@ -8971,7 +8976,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test4:ssh:scp:exec]]"
           },
@@ -8981,7 +8986,7 @@
             "term": "ssh",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal",
             "entry": "run",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test4:ssh:scp:run]]"
           },
@@ -8991,7 +8996,7 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal",
             "entry": "exec",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test4:telnet:scp:exec]]"
           },
@@ -9001,20 +9006,20 @@
             "term": "telnet",
             "transfer": "scp",
             "outcome": "passed",
-            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run",
+            "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal",
             "entry": "run",
             "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix[test4:telnet:scp:run]]"
           }
         ],
         "not_observable": [],
-        "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may not run sudo here, so sudo+user is not run (on test2, test4) | arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user; the second user may sudo here, but the suite does not yet answer sudo's password for a second user, so sudo+user is not run on this device (on test1, test3)",
+        "observable": "arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user (on test1, test3) | arms run: expects, ShellCommand, sudo, expects+sudo, user, as_user, as_user+user, after as_user, sudo+user; the second user may not run sudo here, so sudo+user owes sudo's refusal (on test2, test4)",
         "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-unix-hooked[test1:ssh:scp:exec]]"
       },
       "zephyr-2.7": {
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-19",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -9048,7 +9053,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-19",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -9145,7 +9150,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-14",
+        "as_of": "2026-12-19",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -9195,6 +9200,694 @@
         "not_observable": [],
         "observable": "arms run: sudo, user, sudo+user; expects= is honoured but this userland has no command that prompts and reads a line, so it is asserted by the unit tests, not here",
         "positive_control": "tests/conformance/test_options_contract.py::test_control_an_answer_otto_did_not_type_is_refused[bed-zephyr[zephyr44_lfs:telnet:console:exec]]"
+      }
+    },
+    "identity-command": {
+      "busybox-1.16.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_identity_command_contract.py::test_a_command_runs_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "observed_on": [
+          "bb1161"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1161:telnet:shell:exec]",
+            "element": "bb1161",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1161:telnet:shell:exec]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1161:telnet:shell:run]",
+            "element": "bb1161",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1161:telnet:shell:run]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+        "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1161:telnet:shell:exec]]"
+      },
+      "busybox-1.21.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_identity_command_contract.py::test_a_command_runs_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "observed_on": [
+          "bb1211"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1211:telnet:shell:exec]",
+            "element": "bb1211",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1211:telnet:shell:exec]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1211:telnet:shell:run]",
+            "element": "bb1211",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1211:telnet:shell:run]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+        "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1211:telnet:shell:exec]]"
+      },
+      "busybox-1.28.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_identity_command_contract.py::test_a_command_runs_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "observed_on": [
+          "bb1281"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1281:telnet:shell:exec]",
+            "element": "bb1281",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1281:telnet:shell:exec]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1281:telnet:shell:run]",
+            "element": "bb1281",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1281:telnet:shell:run]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+        "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1281:telnet:shell:exec]]"
+      },
+      "busybox-1.31.0": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_identity_command_contract.py::test_a_command_runs_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "observed_on": [
+          "bb1310"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1310:telnet:shell:exec]",
+            "element": "bb1310",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1310:telnet:shell:exec]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1310:telnet:shell:run]",
+            "element": "bb1310",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1310:telnet:shell:run]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+        "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1310:telnet:shell:exec]]"
+      },
+      "busybox-1.35.0": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_identity_command_contract.py::test_a_command_runs_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-18",
+        "observed_on": [
+          "bb1350"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox-hooked[bb1350:ssh:shell:exec]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox-hooked[bb1350:ssh:shell:exec]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:console:shell:exec]",
+            "element": "bb1350",
+            "term": "console",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1350:console:shell:exec]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:console:shell:run]",
+            "element": "bb1350",
+            "term": "console",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1350:console:shell:run]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:shell:exec]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1350:ssh:shell:exec]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:shell:run]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1350:ssh:shell:run]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:shell:exec]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1350:telnet:shell:exec]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:shell:run]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox[bb1350:telnet:shell:run]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "no user to reach from the login: only a call naming no user is asked, and it answers the login",
+        "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-busybox-hooked[bb1350:ssh:shell:exec]]"
+      },
+      "gnu": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_identity_command_contract.py::test_a_command_runs_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "observed_on": [
+          "test1",
+          "test2",
+          "test3",
+          "test4"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-unix+proxied[test1:ssh:scp:exec]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test1:ssh:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test1:ssh:scp:run]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test1:ssh:scp:run]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test1:telnet:scp:exec]",
+            "element": "test1",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test1:telnet:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test1:telnet:scp:run]",
+            "element": "test1",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test1:telnet:scp:run]]"
+          },
+          {
+            "cell_label": "bed-unix-hooked[test1:ssh:scp:exec]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix-hooked[test1:ssh:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:ssh:scp:exec]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test1:ssh:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:ssh:scp:run]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test1:ssh:scp:run]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:telnet:scp:exec]",
+            "element": "test1",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test1:telnet:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:telnet:scp:run]",
+            "element": "test1",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test1:telnet:scp:run]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test2:ssh:nc:exec]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test2:ssh:nc:exec]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test2:ssh:nc:run]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test2:ssh:nc:run]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test2:telnet:nc:exec]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test2:telnet:nc:exec]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test2:telnet:nc:run]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test2:telnet:nc:run]]"
+          },
+          {
+            "cell_label": "bed-unix-hooked[test2:ssh:nc:exec]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix-hooked[test2:ssh:nc:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:scp:exec]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test2:console:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:scp:run]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test2:console:scp:run]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:nc:exec]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test2:ssh:nc:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:nc:run]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test2:ssh:nc:run]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:nc:exec]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test2:telnet:nc:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:nc:run]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test2:telnet:nc:run]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test3:ssh:scp:exec]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test3:ssh:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test3:ssh:scp:run]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test3:ssh:scp:run]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test3:telnet:scp:exec]",
+            "element": "test3",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test3:telnet:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test3:telnet:scp:run]",
+            "element": "test3",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test3:telnet:scp:run]]"
+          },
+          {
+            "cell_label": "bed-unix-hooked[test3:ssh:scp:exec]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix-hooked[test3:ssh:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:scp:exec]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test3:ssh:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:scp:run]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test3:ssh:scp:run]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:telnet:scp:exec]",
+            "element": "test3",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test3:telnet:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:telnet:scp:run]",
+            "element": "test3",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test3:telnet:scp:run]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test4:ssh:scp:exec]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test4:ssh:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test4:ssh:scp:run]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test4:ssh:scp:run]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test4:telnet:scp:exec]",
+            "element": "test4",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test4:telnet:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix+proxied[test4:telnet:scp:run]",
+            "element": "test4",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test4:telnet:scp:run]]"
+          },
+          {
+            "cell_label": "bed-unix-hooked[test4:ssh:scp:exec]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix-hooked[test4:ssh:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:scp:exec]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test4:ssh:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:scp:run]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test4:ssh:scp:run]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:telnet:scp:exec]",
+            "element": "test4",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "exec",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test4:telnet:scp:exec]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:telnet:scp:run]",
+            "element": "test4",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+            "entry": "run",
+            "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix[test4:telnet:scp:run]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "for each user the cell can reach and each way of naming them (user=, inside as_user(), and on run, except over a one-client console, a named handle after switch_user): the who-am-I command answers exactly that user, and, where file permissions are real, a mode-600 file of the login's is refused to them and read once it is 644; where the login may sudo, root reached with sudo=True and, where file permissions are real, a file only root may read read that way, else sudo's refusal naming the login and nothing of root; where the login may sudo and the cell declares a password for root, root reached by name the same way, and where the login may sudo and it declares none, otto's refusal of user='root' and a call naming no user then answering the login; where the second user's sudo is known, sudo=True with their name runs as root (with them as SUDO_USER where file permissions are real), or is refused naming them; on the proxied leg and a root login, a call naming no user answers the login. On the runner, identity only",
+        "positive_control": "tests/conformance/test_identity_command_contract.py::test_control_a_wrong_user_or_a_readable_file_is_refused[bed-unix+proxied[test1:ssh:scp:exec]]",
+        "failure_summary": "bed-unix+proxied[test1:ssh:scp:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix+proxied[test1:telnet:scp:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix+proxied[test3:ssh:scp:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix+proxied[test3:telnet:scp:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix[test1:ssh:scp:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix[test1:telnet:scp:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix[test2:console:scp:exec]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix[test2:console:scp:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix[test2:ssh:nc:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix[test2:telnet:nc:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix[test3:ssh:scp:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix[test3:telnet:scp:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix[test4:ssh:scp:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211); bed-unix[test4:telnet:scp:run]: call: expected failure -- after otto refuses user='root', the session it ran on is left at su's password prompt and the next call times out (#2211)"
+      },
+      "zephyr-2.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "probed": "tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec]); tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:run])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr27_fat",
+            "probed": "tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-3.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "probed": "tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:run]); tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:run]); tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:run]); tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec]); tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:run])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr37_fat",
+            "probed": "tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_lfs",
+            "probed": "tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-4.4": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "probed": "tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:run]); tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec]); tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:run])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr44_lfs",
+            "probed": "tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
       }
     },
     "typed-input": {

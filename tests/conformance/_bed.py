@@ -80,6 +80,7 @@ from tests.conformance._entry import (
     proxied_cell,
     proxied_on,
     proxy_users_on,
+    root_cred_on,
     switch_user_on,
 )
 from tests.conformance._lab_context import bed_lab_context
@@ -150,15 +151,6 @@ BED_SUDO: "dict[tuple[str, str], SudoFact]" = {
         for element in ("test1", "test2", "test3", "test4")
     },
 }
-
-# Why a bed base cell does not run `exec-options`' sudo+user arm where its
-# second user may sudo (test1 and test3): there sudo asks that user its
-# password, which the arm does not answer, and the arm has never run on the
-# bed. It is left out by name rather than by a false fact about the device.
-BED_SUDO_USER_OMISSION = (
-    "the second user may sudo here, but the suite does not yet answer sudo's password "
-    "for a second user, so sudo+user is not run on this device"
-)
 
 # The hosts the netcat contract reaches outside `BED_LABS`, and only it: every
 # other contract runs over `bed_topology()`, which they are not in.
@@ -842,9 +834,10 @@ def bed_space() -> "list[ResolvedCell]":
             switch_user=switch_user,
             proxy_users=proxy_users_on(entry, cell.term, family=family_of(host)),
             switch_user_direct=switch_user is not None,
-            switch_user_may_sudo=sudo.switch_user_may_sudo,
-            sudo_user_omission=(BED_SUDO_USER_OMISSION if sudo.switch_user_may_sudo else None),
+            switch_user_sudo=sudo.switch_user_sudo,
+            login=login,
             login_sudo=sudo.login_sudo,
+            root_by_name=root_cred_on(entry, cell.term, family=family_of(host)),
             open_shell_host=(
                 hooked(partial(_hooked_open, cell)) if cell.term == "ssh" and not proxied else None
             ),
@@ -856,5 +849,9 @@ def bed_space() -> "list[ResolvedCell]":
             open_host_for=partial(_transformed_opener, cell),
             sudo=BED_SUDO,
         )
+        if leg is not None:
+            # Files are placed and removed as root through the base login,
+            # which may sudo on every guest where the leg's login may not.
+            leg = dataclasses.replace(leg, open_setup_host=base.open_host, setup_login=base.login)
         resolved.append(dataclasses.replace(base, proxied=leg))
     return resolved

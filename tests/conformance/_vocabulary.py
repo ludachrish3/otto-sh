@@ -477,6 +477,11 @@ class Vocabulary:
     ``tests/measurements/zephyr_privilege/``).
     """
 
+    forget_sudo_command: str | None
+    """Makes sudo forget the password the account running it answered, so its next elevated
+    call asks again (``sudo -k``; it asks no password itself). ``None`` where the userland
+    has no sudo (Zephyr)."""
+
     signal_kill_command: str | None
     """Dies of SIGTERM in a child, for ``run``; never kills the session's shell (M1)."""
 
@@ -692,6 +697,7 @@ POSIX = Vocabulary(
         r"(?:\A|[\r\n])(?:\x1b\[[0-9;?]*[A-Za-z])*(?:[\w.-]+@[\w.-]+:)?[~/][^\s$#]* ?[$#] \Z"
     ),
     whoami_command="id -un",
+    forget_sudo_command="sudo -k",
     signal_kill_command="sh -c 'kill -TERM $$'",
     exec_signal_kill_command="exec sh -c 'kill -TERM $$'",
     signal_exit_code=143,
@@ -815,6 +821,7 @@ _ZEPHYR_BASE = Vocabulary(
     expects_offered_twice_command=None,
     shell_prompt_pattern=r"\x1b\[1;32m(?:uart:)?~\$ (?:\x1b\[m)?\Z",
     whoami_command=None,
+    forget_sudo_command=None,
     signal_kill_command=None,
     exec_signal_kill_command=None,
     signal_exit_code=None,

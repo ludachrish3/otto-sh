@@ -37,7 +37,6 @@ from tests.conformance._answer import (
     assert_codes,
     assert_own_answer,
     assert_own_value,
-    completed,
     follow_up,
     traced_case,
 )
@@ -45,7 +44,7 @@ from tests.conformance._cells import RUNNER_LOCAL_KINDS
 from tests.conformance._entry import issue, opened
 from tests.conformance._halves import refuses
 from tests.conformance._known_failure import KnownFailure
-from tests.conformance._options import fresh_token
+from tests.conformance._options import completed, fresh_token
 from tests.conformance._parts import Parts, parts_failed
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label

@@ -22,14 +22,16 @@ from tests.conformance._vocabulary import OutputArm, Vocabulary
 
 
 def mismatches(got: "list[CommandResult]", cases: "list[OutputCase]") -> "list[str]":
-    """One line per case whose result's ``(output, retcode)`` is not the case's."""
+    """One line per case whose result's ``(output, retcode)`` is not the case's, or that did
+    not complete: a result that ran out of time is never a case's value, whatever it holds."""
     if len(got) != len(cases):
         return [f"{len(got)} results for {len(cases)} cases"]
     return [
-        f"{case.id}: got ({result.output!r}, {result.retcode}), "
+        f"{case.id}: got ({result.output!r}, {result.retcode})"
+        f"{', timed out' if result.timed_out else ''}, "
         f"expected ({case.value!r}, {case.retcode})"
         for result, case in zip(got, cases, strict=True)
-        if (result.output, result.retcode) != (case.value, case.retcode)
+        if result.timed_out or (result.output, result.retcode) != (case.value, case.retcode)
     ]
 
 

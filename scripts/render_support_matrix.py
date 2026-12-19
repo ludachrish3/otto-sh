@@ -7,7 +7,7 @@ provenance second -- the shape
 ``docs/architecture/subsystems/busybox-support.md`` already uses for the gap registry,
 whose third column is "What it means for you".
 
-Run from the repo root::
+Run from the checkout root::
 
     uv run python -m scripts.render_support_matrix           # write the page
     uv run python -m scripts.render_support_matrix --check   # report only, write nothing
@@ -64,6 +64,7 @@ from tests._fixtures.support_matrix import (
     discover_profiles,
 )
 from tests.conformance._entry import entries_declared
+from tests.conformance._known_failure import ROOT_REFUSAL_ISSUE
 
 if TYPE_CHECKING:
     # The product is reached at RUNTIME only from inside the two functions that
@@ -202,6 +203,21 @@ class Unproven:
 
 
 @dataclass(frozen=True)
+class Defect:
+    """One filed defect that breaks a surface's promise on some device, in a reader's words.
+
+    For a break that is a bug in otto and not a limit of the device's userland:
+    it has an issue and no :data:`~otto.host.userland.GAPS` record.
+    """
+
+    issue: int
+    """The issue the break is filed as; the contract's expected failure names the same one."""
+
+    text: str
+    """What a caller sees and where, as one sentence with no final full stop."""
+
+
+@dataclass(frozen=True)
 class Voice:
     """How to talk about ONE SURFACE to someone holding a device.
 
@@ -274,10 +290,14 @@ class Voice:
     """The :data:`~otto.host.userland.GAPS` records (by ``surface``) that break this
     promise on some device. Each is a known gap on the page of every entry the row
     is checked through, in the record's own words (:func:`_registry_gap_lines`)."""
+    defects: "tuple[Defect, ...]" = ()
+    """The filed defects that break this promise on some device. Each is a known gap
+    on the page of every entry the row is checked through (:func:`_defect_lines`)."""
     branches: "tuple[Branch, ...]" = ()
     """The observables this surface can offer, when it offers more than one.
 
-    Empty for a surface with a single observable, which is thirty-two of the thirty-eight today.
+    Empty for a surface with a single observable, which is most of them
+    (``tests/unit/test_support_matrix.py`` pins how many).
     Non-empty means :attr:`capability` is never used for a MEASURED cell: the cell's
     own stored ``observable`` decides which arm ran, and an observable matching no arm
     -- or more than one -- publishes NO promise and fails the docs build.
@@ -295,6 +315,31 @@ class Voice:
     (:func:`unpaged_entry_paragraphs`), in a reader's words: what the hosts the
     suite reaches cannot show, beside the hosts it does check, which are read from
     the suite. Each sentence names the reason and, where one is filed, its issue."""
+
+
+_IDENTITY_CAPABILITY = (
+    "send a command as another user -- with `user=`, inside `as_user()`, on a named "
+    "session after `switch_user`, or as root with `sudo=True` -- and have it run as "
+    "that user: asking who it runs as answers that user, a file only the login may "
+    "read is refused to that user and read once anyone may read it, and a file only "
+    "root may read is read as root; `sudo=True` with a second user's name runs as root "
+    "with that user as `SUDO_USER`, or is refused where sudo refuses that user. "
+    '`user="root"` runs '
+    "as root where the host declares a password for root; where it declares none, otto "
+    "refuses the call with `LoginProxyError` rather than answer the password prompt "
+    "itself, and the next command answers as the login"
+)
+"""What the identity contract lets a page say where the host has another user to reach."""
+
+
+_EMBEDDED_NO_USERS = (
+    "**Refused here.** An embedded board has no other user to run a command as: otto "
+    "refuses `user=` and `sudo=` on it with `UnsupportedOptionError`, "
+    'declaring "no user accounts on the device shell" and "no `sudo` or `su` on the '
+    'device shell", and entering `as_user()` on it raises `NotImplementedError`.'
+)
+"""What a Zephyr row of a surface about other users says: otto's own refusal, never
+"otto refuses nothing here"."""
 
 
 #: surface id -> how to say it in plain language. Keyed by the ids
@@ -387,6 +432,11 @@ VOICE: "dict[str, Voice]" = {
     ),
     "frame-identity": Voice(
         short="identity frame hidden",
+        not_observable_here={
+            # The words otto declares: tests/unit/test_support_matrix.py holds them to
+            # otto.host.embedded_host's own limitations.
+            "zephyr-": _EMBEDDED_NO_USERS,
+        },
         capability=(
             "run a command as another user -- with `user=`, inside `as_user()`, on a named "
             "session after `switch_user`, with `sudo=True`, or as a user reached through a "
@@ -678,21 +728,90 @@ VOICE: "dict[str, Voice]" = {
                 kinds=["bed-zephyr"],
             ),
             Unproven(
-                short="`sudo=` with `user=` on a device",
+                short="switching user without a second user",
                 text=(
-                    "`sudo=` together with `user=` is not run on a device yet: the suite does "
-                    "not yet answer sudo's password for a second user, so only a stand-in "
-                    "`sudo` on the local machine checks it."
-                ),
-            ),
-            Unproven(
-                short="`user=` and `as_user()` without a second user",
-                text=(
-                    "`user=` and `as_user()` are checked only on hosts whose login has a "
-                    "second user to switch to."
+                    "Switching to another user with `user=` and `as_user()` is checked only "
+                    "on hosts whose login has a second user to switch to. Where a host "
+                    "refuses `user=`, the refusal is checked on its own: the call raises "
+                    "`UnsupportedOptionError` naming the option, and nothing is typed."
                 ),
             ),
         ],
+    ),
+    "identity-command": Voice(
+        short="runs as the user",
+        not_observable_here={
+            # The words otto declares: tests/unit/test_support_matrix.py holds them to
+            # otto.host.embedded_host's own limitations.
+            "zephyr-": _EMBEDDED_NO_USERS,
+        },
+        capability=_IDENTITY_CAPABILITY,
+        branches=(
+            Branch(marker="for each user the cell can reach", capability=_IDENTITY_CAPABILITY),
+            Branch(
+                marker="no user to reach from the login",
+                capability=(
+                    "send a command naming no user and have it run as the login, root on "
+                    "these devices (they log in as root and declare no other user, so "
+                    "running a command as another user is not checked on them)"
+                ),
+                kinds=("bed-busybox",),
+            ),
+        ),
+        narrowed=(
+            "the contract declares a host with no user to reach (`targets`) and no "
+            "`ROOT_LOGIN` login, or no `whoami_command`, or no `remote_scratch`, outside its "
+            "own domain"
+        ),
+        narrowed_detail=(
+            "A host whose login has no other user to become, and is not root, has nothing "
+            "to ask. The file checks need a directory on the host to put the file in."
+        ),
+        reader_narrowed=(
+            "the host declares no other user to run a command as and its login is not root, "
+            "or it has no way to say which user a command runs as, or nowhere to put a file"
+        ),
+        unproven=[
+            Unproven(
+                short="file permissions on the local machine",
+                text=(
+                    "On the local machine, directly and over `ssh`, only which user a command "
+                    "runs as is checked: the second user and root there are stand-ins that "
+                    "change the answer to that question alone, so no file permission and no "
+                    "`SUDO_USER` is checked."
+                ),
+            ),
+            Unproven(
+                short='`user="root"` with a password for root',
+                text=(
+                    '`user="root"` running as root where the host declares a password for '
+                    "root is checked on no device: the GNU/Linux machines in the lab declare "
+                    "none, the BusyBox devices log in as root, and on the local machine root "
+                    "is a stand-in. Where none is declared and the login may become root "
+                    "with `sudo`, otto's refusal of the call is checked; where the login "
+                    "may not, its `sudo` refusal is checked instead."
+                ),
+            ),
+            Unproven(
+                short="a named session over a serial console",
+                text=(
+                    "A named session after `switch_user` is checked only through its `run`, "
+                    "and not over a serial console that serves one client, where a named "
+                    "session would be a second client."
+                ),
+            ),
+        ],
+        defects=(
+            Defect(
+                issue=ROOT_REFUSAL_ISSUE,
+                text=(
+                    "After otto refuses `user=` for a user the host declares no password "
+                    "for, a `run`, or an `exec` over a serial console, leaves its session at "
+                    "`su`'s password prompt: the next command on that session times out, and "
+                    "a serial console stays logged in until it is logged out"
+                ),
+            ),
+        ),
     ),
     "typed-input": Voice(
         short="typed input",
@@ -1329,11 +1448,12 @@ HOST_OPTION_FORMS: "dict[str, list[str]]" = {
 }
 
 #: How an ``observed_cells`` outcome reads to someone who does not run the suite.
-#: ``xfailed`` is a STRICT xfail: a failure the suite predicted because otto already has
-#: the defect registered, which is a different statement from a surprise.
+#: ``xfailed`` is a STRICT xfail: a failure the suite predicted, which is a different
+#: statement from a surprise. Whose failure it is (a registered gap, a filed defect, or
+#: neither) is :func:`_predicted_words`' to say, never this table's.
 OUTCOME_VOICE = {
     "passed": "passed",
-    "xfailed": "failed as the suite expected -- a defect otto already has registered",
+    "xfailed": "failed as the suite expected",
     "failed": "**FAILED, and nothing predicted it**",
 }
 
@@ -1385,11 +1505,11 @@ def _esc(text: str) -> str:
 class Split:
     """One cell's drawn cells, grouped by what they answered.
 
-    ★ THE FIELD THAT STOPS A SCALAR VERDICT LYING. ``busybox-1.16.1`` x
-    ``transfer-roundtrip`` is ``measured-broken`` -- and the roundtrip **works over
-    `shell`**; only `nc` fails. Rendered as a bare red cell that row tells a reader
-    transfer is broken on BusyBox 1.16.1, which is false. Every field here comes from
-    ``observed_cells``' own keys.
+    ★ THE FIELD THAT STOPS A SCALAR VERDICT LYING. One device can answer two
+    things: for example, a ``transfer-roundtrip`` cell whose roundtrip works over
+    `shell` and fails over `nc` would be ``measured-broken``, and rendered as a bare
+    red cell it would tell a reader transfer is broken on that device, which is false.
+    Every field here comes from ``observed_cells``' own keys.
     """
 
     entries: "list[dict]"
@@ -1424,6 +1544,11 @@ def split_of(cell: dict) -> Split:
     ``entry`` (how a command was issued: ``run``, ``exec``) is an
     axis only when EVERY drawn cell carries one, which is exactly a command
     contract's cell; a transfer cell carries none and splits as it always has.
+
+    Where one axis varies but does not tell the outcomes apart (two outcomes on
+    the same value of it, say a base and a proxied ``run``), no axis is named
+    and every route is named by its full cell label (:func:`_where`), so a
+    predicted and a surprising failure are never worded alike.
     """
     entries = list(cell.get("observed_cells", []))
     axes = list(_AXES)
@@ -1433,6 +1558,10 @@ def split_of(cell: dict) -> Split:
     by_outcome: "dict[str, list[dict]]" = {}
     for entry in entries:
         by_outcome.setdefault(entry["outcome"], []).append(entry)
+    if len(varying) == 1:
+        seen = [{entry[varying[0]] for entry in group} for group in by_outcome.values()]
+        if any(a & b for i, a in enumerate(seen) for b in seen[i + 1 :]):
+            varying = []
     return Split(entries=entries, varying=varying, by_outcome=by_outcome)
 
 
@@ -1727,6 +1856,57 @@ def _scope(coverage: CellCoverage) -> str:
     return f"on all {_devices(len(coverage.elements))} in this profile"
 
 
+def _predicted_words(voice: "Voice") -> str:
+    """Whose news a predicted failure of *voice*'s surface is, claiming no more than is known.
+
+    Three ways: a filed defect of otto's, named by its issue
+    (:func:`defect_mark`), where the surface carries a :class:`Defect`; a gap
+    in otto's userland registry, where it names one (:attr:`Voice.gaps`); and
+    otherwise neither, only that the contract predicts it and its expected
+    failure gives the reason. Attributed by surface, not by cell: a cell
+    records that its failure was predicted, not which declaration predicted
+    it, so a surface carrying both a :class:`Defect` and a registry gap would
+    attribute every predicted cell to the defect. No surface carries both.
+    """
+    if voice.defects:
+        marks = " ".join(defect_mark(defect) for defect in voice.defects)
+        return (
+            f"a failure the suite predicted, because it is a filed defect of otto's {marks}, "
+            "named on the command pages"
+        )
+    if voice.gaps:
+        return (
+            "a failure the suite predicted, because otto already carries this as a "
+            "registered gap ({doc}`subsystems/busybox-support`)"
+        )
+    return (
+        "a failure the suite predicted: its contract declares it expected, and the reason "
+        "is on that expected failure"
+    )
+
+
+_UNPREDICTED = "**a failure nothing predicted**: no contract declares it expected"
+
+
+def _failure_words(voice: "Voice", broken: "list[dict]", varying: "list[str]") -> str:
+    """Whose news the failing drawn cells *broken* are, grouped by outcome.
+
+    All predicted: :func:`_predicted_words`. All surprises: that nothing
+    predicted them. Both: each group named where it was seen, so one surprise
+    never relabels a failure a contract declares expected.
+    """
+    surprise = [entry for entry in broken if entry["outcome"] == "failed"]
+    expected = [entry for entry in broken if entry["outcome"] != "failed"]
+    if not surprise:
+        return _predicted_words(voice)
+    if not expected:
+        return _UNPREDICTED
+    return (
+        f"{_UNPREDICTED} {_where(surprise, varying)}; {_where(expected, varying)}, "
+        f"{_predicted_words(voice)}"
+    )
+
+
 def meaning(surface_id: str, cell: dict, coverage: CellCoverage, *, profile_id: str = "") -> str:
     """Compose the "What it means for you" column from the cell's own fields.
 
@@ -1772,21 +1952,15 @@ def meaning(surface_id: str, cell: dict, coverage: CellCoverage, *, profile_id: 
         if outcome != "passed"
         for entry in group
     ]
-    unexpected = any(entry["outcome"] == "failed" for entry in broken)
-    predicted = (
-        # NAMED AS SOMEBODY ELSE'S NEWS, at the point of use. A strict xfail means otto
-        # already has the defect registered and documented; a row that did not say so
-        # would read as though this page had discovered it.
-        "a failure the suite predicted, because otto already carries this as a "
-        "registered gap ({doc}`subsystems/busybox-support`)"
-        if not unexpected
-        else "**a failure nothing predicted**, so it is not a registered gap"
-    )
+    # NAMED AS SOMEBODY ELSE'S NEWS, at the point of use, per failing route: a row
+    # that did not say whose a predicted failure is would read as though this page
+    # had discovered it, and one surprise must not relabel a predicted failure.
+    predicted = _failure_words(voice, broken, split.varying)
     if promise is _PER_CELL:
         # ★ A LIMITATION ON ONE TERM OR ONE ENTRY IS PUBLISHED WHERE IT APPLIES. The
         # drawn cells ran different arms, so no one sentence is true of the whole
         # cell; each arm gets its own, naming the drawn cells it covers.
-        lines = [_arm_sentence(arm, split.varying, predicted) for arm in arms_of(surface_id, cell)]
+        lines = [_arm_sentence(arm, split.varying, voice) for arm in arms_of(surface_id, cell)]
         return f"**{promise.headline}** " + " ".join(lines) + tail
     if not promise.capability:
         # ★ THIS CELL'S CONTRACT WATCHED SOMETHING THAT IS NOT THE PROMISE, so no
@@ -1855,7 +2029,7 @@ def meaning(surface_id: str, cell: dict, coverage: CellCoverage, *, profile_id: 
     )
 
 
-def _arm_sentence(arm: Arm, varying: "list[str]", predicted: str) -> str:
+def _arm_sentence(arm: Arm, varying: "list[str]", voice: "Voice") -> str:
     """Say what ONE arm of a per-cell cell means, for the drawn cells it covers.
 
     The same rules as :func:`meaning`'s whole-cell sentences, one arm wide: a
@@ -1865,6 +2039,7 @@ def _arm_sentence(arm: Arm, varying: "list[str]", predicted: str) -> str:
     where = _capitalise(_where(arm.cells, varying))
     passed = [entry for entry in arm.cells if entry["outcome"] == "passed"]
     broken = [entry for entry in arm.cells if entry["outcome"] != "passed"]
+    predicted = _failure_words(voice, broken, varying)
     promise = arm.promise
     if not promise.capability:
         if not broken:
@@ -2412,8 +2587,9 @@ def _states_section() -> "list[str]":
         "",
         "1. **A verdict is scalar; the measurement is not.** The bed measures an",
         "   `(device, console, transfer backend)` cell, and one device can answer two",
-        "   different things -- BusyBox file transfer **works over `shell` and fails over",
-        "   `nc`**. So every cell whose drawn cells disagreed says which ones did what,",
+        "   different things -- for example, file transfer that works over `shell` and",
+        "   fails over `nc` on one device. So every cell whose drawn cells disagreed says",
+        "   which ones did what,",
         "   read from the artifact's own per-cell fields rather than recovered from prose.",
         "2. **A profile is not capability-uniform.** A verdict may rest on some of a",
         "   profile's devices and not others, and there are two different reasons a device",
@@ -2598,8 +2774,9 @@ def _registered_gaps_section(matrix: dict) -> "list[str]":
 
     RENDERED AT ZERO BROKEN CELLS TOO, with a zero-state rather than by dropping
     the heading. The section's real subject is not the cells: it is the RULE that
-    a red cell here is a re-measurement of something otto's own gap registry
-    already knows, and the division of labour that keeps this page and
+    a predicted red cell here is a re-measurement of something otto already
+    knows (a registered gap, a filed defect, or a failure its contract declares
+    expected), and the division of labour that keeps this page and
     {doc}`subsystems/busybox-support` from restating each other. A page that
     stopped naming its registry the day everything passed would invite exactly
     the drift that note exists to prevent, and it would take the rule out of the
@@ -2626,9 +2803,11 @@ def _registered_gaps_section(matrix: dict) -> "list[str]":
         opening = [
             f"{len(broken)} of these cells read `measured-broken`, and **{len(predicted)} of them",
             "failed in a way the suite predicted** -- a strict `xfail`, which the lane treats as a",
-            "hard error if it ever *passes*. A predicted failure means otto already carries the",
-            "defect in its own registry ({data}`~otto.host.userland.GAPS`), already documents it,",
-            "and already refuses or adapts at the call sites that consult it.",
+            "hard error if it ever *passes*. A predicted failure is either a gap of the device's",
+            "userland that otto registers ({data}`~otto.host.userland.GAPS`), documents, and",
+            "refuses or adapts to at the call sites that consult it; a filed defect of otto's",
+            "own, named with its issue on the command pages; or a failure its contract declares",
+            "expected, for the reason that declaration gives. Each row says which.",
             "",
             "**So this page did not discover them.** It re-measures them, independently and",
             "with a date, from the opposite end: the registry is what otto *knows*, and these",
@@ -2645,10 +2824,13 @@ def _registered_gaps_section(matrix: dict) -> "list[str]":
             "",
             "**That day, this page will not have discovered the defect.** A red cell here is",
             "normally a strict `xfail` -- a failure the suite predicted, which the lane treats",
-            "as a hard error if it ever *passes* -- and a prediction means otto already carries",
-            "the defect in its own registry ({data}`~otto.host.userland.GAPS`), already",
-            "documents it, and already refuses or adapts at the call sites that consult it. This",
-            "page would be re-measuring it, independently and with a date, from the opposite",
+            "as a hard error if it ever *passes* -- and a prediction means otto already knows",
+            "the failure: either a gap of the device's userland in its own registry",
+            "({data}`~otto.host.userland.GAPS`), documented and refused or adapted to at the",
+            "call sites that consult it; a filed defect of otto's own, named with its issue",
+            "on the command pages; or a failure its contract declares expected, for the reason",
+            "that declaration gives. This page would be re-measuring it, independently and with",
+            "a date, from the opposite",
             "end: the registry is what otto *knows*, a cell is what a run *saw*. A matrix that",
             "quietly omitted a surface otto knows is broken would be lying by omission, so such",
             "a cell is published here too -- but it is somebody else's news, and the row says",
@@ -4446,7 +4628,7 @@ def _entry_table(entry: str, rows: "list[ContractRow]", notes: "list[str]") -> "
             "On some devices a promise above is narrower: see",
             "{ref}`Where a device gets a narrower promise <command-contracts-narrower>`.",
         ]
-    if any(VOICE[row.surface_id].gaps for row in own):
+    if any(VOICE[row.surface_id].gaps or VOICE[row.surface_id].defects for row in own):
         label = known_gaps_label(ENTRY_VOICE[entry].page)
         lines += [
             "",
@@ -4532,7 +4714,11 @@ def render_command_page(
         "{ref}`Undefined <command-contracts-undefined>`.",
         "",
     ]
-    gaps = [*KNOWN_GAPS.get(command, []), *_registry_gap_lines(entries, rows)]
+    gaps = [
+        *KNOWN_GAPS.get(command, []),
+        *_registry_gap_lines(entries, rows),
+        *_defect_lines(entries, rows),
+    ]
     if gaps:
         lines += [f"({known_gaps_label(command)})=", "### Known gaps (not device limitations)", ""]
         lines += [f"- {gap}" for gap in gaps]
@@ -4569,6 +4755,21 @@ def _registry_gap_lines(entries: "list[str]", rows: "list[ContractRow]") -> "lis
                 f"`{row.surface_id}`: {sentence} ([`{surface}`]({_GAP_REGISTRY_PAGE}#{surface}))."
             )
     return lines
+
+
+def defect_mark(defect: Defect) -> str:
+    """Name *defect*'s issue the way a known-gap line ends, which is how a reader finds it."""
+    return f"(issue #{defect.issue})"
+
+
+def _defect_lines(entries: "list[str]", rows: "list[ContractRow]") -> "list[str]":
+    """One known-gap line per :attr:`Voice.defects` record of a row checked through *entries*."""
+    return [
+        f"`{row.surface_id}`: {defect.text} {defect_mark(defect)}."
+        for row in rows
+        if set(entries) & set(row.entries)
+        for defect in VOICE[row.surface_id].defects
+    ]
 
 
 def host_option_forms_label(command: str) -> str:

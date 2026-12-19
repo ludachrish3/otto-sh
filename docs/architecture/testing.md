@@ -667,9 +667,11 @@ controls landed beside them — and
 them `xfail(strict=True)`: not a suppression but an *assertion* of the
 failure, so the lane's green kept meaning something and the day the product
 was fixed the strict marker reddened the lane until the declaration was
-repaid. That is what happened. The declaration and its pins are gone, the
-cells assert the contract outright, and the hook the conftest reads
-(`_XFAIL_HOOK`) is still wired for the next one.
+repaid. That is what happened. The declaration and its pins are gone, and
+the cells assert the contract outright. A known failure is declared on one
+item and the exception it raises (`expected_item_failure`), never on a whole
+cell, so a control drawn on the same cell is never
+marked with it.
 
 It was never an undiscovered otto bug. `src/otto/host/userland.py` carried a
 `nc-transfer` gap record whose `GapPath` for `NcFileTransfer._put_files_nc`

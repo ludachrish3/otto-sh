@@ -124,7 +124,7 @@ def _opener(spec: FtpJailCell) -> "Callable[[], AbstractAsyncContextManager[Base
 
 
 def _resolved(spec: FtpJailCell) -> ResolvedCell:
-    """*spec* as a cell: its parent's vocabulary and family, the jail's scratch directory."""
+    """*spec* as a cell: its parent's vocabulary, family and login, the jail's scratch directory."""
     return ResolvedCell(
         cell=Cell(spec.element, _TERM, _TRANSFER),
         kind=BED_FTP_JAIL,
@@ -132,6 +132,7 @@ def _resolved(spec: FtpJailCell) -> ResolvedCell:
         remote_scratch=_scratch_for(_host_dir(spec)),
         vocabulary=bed_vocabulary(spec.parent),
         family=family_of(_unpinned_bed_host(spec.parent)),
+        login=_jail_login(spec.parent),
     )
 
 
