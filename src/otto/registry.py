@@ -484,7 +484,9 @@ _STEPS: "dict[_Op, frozenset[_Step]]" = {
             _S.BUMP_GENERATION,
         }
     ),
-    _Op.UNREGISTER: frozenset({_S.NESTED_WRITE_GUARD, _S.BUMP_REVISION, _S.BUMP_GENERATION}),
+    _Op.UNREGISTER: frozenset(
+        {_S.NESTED_WRITE_GUARD, _S.VALIDATE, _S.BUMP_REVISION, _S.BUMP_GENERATION}
+    ),
     _Op.RESTORE: frozenset({_S.BUMP_REVISION, _S.BUMP_GENERATION}),
     _Op.PUBLISH: frozenset({_S.RECORD, _S.CHECK_RESOLVED}),
     _Op.SUBSCRIBE: frozenset({_S.REFUSE_DURING_TEST_LOAD, _S.NESTED_WRITE_GUARD, _S.BUMP_REVISION}),
@@ -887,6 +889,12 @@ class Proposed(Mapping[str, E]):
 EntryCheck = Callable[[str, E, Proposed[E]], None]
 """A registry's ``validate`` hook: ``(name, entry, proposed)``, run at registration."""
 
+UnregisterCheck = Callable[[str, E, "str | None"], None]
+"""A registry's ``validate_unregister`` hook: ``(name, stored entry, owner)``, run at unregister.
+
+*owner* is the project the unregistering code runs for, ``None`` for otto's
+own modules and for code outside a project's init import."""
+
 ResolvedCheck = Callable[[str, E], None]
 """A registry's ``check_resolved`` hook: ``(name, resolved entry)``, run at the first ``get``."""
 
@@ -934,6 +942,7 @@ class Registry(Generic[E]):
         validate: "EntryCheck[E] | None" = None,
         check_resolved: "ResolvedCheck[E] | None" = None,
         capabilities: "Sequence[Justified[Capability]]" = (),
+        validate_unregister: "UnregisterCheck[E] | None" = None,
         _owned: bool = False,
     ) -> None:
         """Create a registry of *kind* entries (e.g. ``"term backend"``).
@@ -950,6 +959,9 @@ class Registry(Generic[E]):
         :class:`Ref`, after its top-level ``Ref`` fields are imported (a
         nested ``Ref`` stays unresolved). A registry with no
         *check_resolved* refuses a record holding a :class:`Ref`.
+        *validate_unregister* runs at :meth:`unregister` with the name, the
+        stored record (never resolved) and the project the unregistering code
+        runs for; *validate* never runs there.
 
         *capabilities* declares the registry's deviations from the default,
         each with its reason (:class:`Justified`).
@@ -981,6 +993,7 @@ class Registry(Generic[E]):
         self._entry = entry
         self._register_hint = register_hint
         self._validate = validate
+        self._validate_unregister = validate_unregister
         self._check_resolved = check_resolved
         self._capabilities: list[Justified[Capability]] = list(capabilities)
         self._entries: dict[str, _Stored] = {}
@@ -1209,11 +1222,22 @@ class Registry(Generic[E]):
     def unregister(self, *, name: str) -> None:
         """Remove the entry registered under *name*, without resolving a :class:`Ref`.
 
+        The registry's *validate_unregister* hook, when it has one, judges
+        the removal first.
+
         Raises:
             RegistrationRefused: If a registry check is running (whatever the
                 name).
             ValueError: If *name* is unknown (same rich error as :meth:`get`).
         """
+        origin = _attributed_module()
+
+        def validate() -> None:
+            if self._validate_unregister is None:
+                return
+            self._ensure_known(name)
+            stored = cast("E", self._entries[name].value)
+            self._validate_unregister(name, stored, _registration_owner(origin))
 
         def write(bump_generation: bool) -> None:
             # The name is looked up here, after the nested-write guard, so a write
@@ -1228,9 +1252,10 @@ class Registry(Generic[E]):
                 _Op.UNREGISTER,
                 self._kind,
                 [name],
-                _attributed_module(),
+                origin,
                 write=write,
                 bump_revision=self._bump,
+                validate=validate,
             )
         )
 

@@ -88,7 +88,7 @@ COMPUTED_SITES: list[tuple[str, str, str]] = [
     ("otto/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/_webassets/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/bootstrap.py", "__getattr__", FACADE_RESOLVER),
-    ("otto/bootstrap.py", "bootstrap", USER_SUPPLIED),
+    ("otto/bootstrap.py", "_register", USER_SUPPLIED),
     ("otto/check/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/cli/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/cli/main.py", "_OttoGroup._real", CLI_COMMAND_TABLE),

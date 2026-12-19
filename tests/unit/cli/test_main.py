@@ -648,9 +648,9 @@ class TestEarlyConsoleHandler:
 
         real_gate = invoke_mod.fail_loud_on_bootstrap_errors
 
-        def _warning_gate(ctx=None):
+        def _warning_gate(selection=None, spec=None):
             logging.getLogger("pre_session_gate").warning("a gate spoke before the session")
-            real_gate(ctx)
+            real_gate(selection, spec)
 
         monkeypatch.setattr(invoke_mod, "fail_loud_on_bootstrap_errors", _warning_gate)
 

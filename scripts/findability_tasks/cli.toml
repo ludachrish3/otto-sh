@@ -8,6 +8,12 @@ answers = ["cli/projects"]
 source = "#594"
 
 [[task]]
+id = "install-what-the-project-imports"
+ask = "otto stops because my project imports a package that is not installed. Which otto command installs what the project needs, and will it run while the project is in that state?"
+answers = ["cli/env/index", "cli/env/sync"]
+source = "#455"
+
+[[task]]
 id = "first-container-deploy"
 ask = "First time: build an image and bring up a compose service on a lab host. What are the steps?"
 answers = ["cli/docker/first-deploy", "setup/tracks/docker"]

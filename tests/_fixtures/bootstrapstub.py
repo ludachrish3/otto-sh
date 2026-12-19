@@ -40,4 +40,7 @@ def bootstrap_stub(
         errors=list(errors),
         warnings=list(warnings),
         ordered_projects=[] if ordered is None else list(ordered),
+        # None, as on a result built by hand: an init-free command is then
+        # judged by ``errors`` (otto.bootstrap's discovery-only view).
+        discovery_errors=None,
     )

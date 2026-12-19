@@ -495,7 +495,9 @@ no project carries is reported before the command's flags are built, so a
 typo in `-I` is named rather than turning into `No such option`.
 Likewise, when `--lab` names a lab that no lab source declares and the
 command line fails with `No such option`, otto reports the unknown lab
-instead.
+if it can check the lab with the available sources. For example, `otto env show`
+does not load project init modules. If a lab needs a backend registered by
+one of those modules, the original option error remains.
 
 With no lab selected and no `-E`, every project takes part.
 

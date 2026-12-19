@@ -2,7 +2,8 @@
 
 Spec ``docs/superpowers/specs/2026-10-06-repo-and-scope-inputs-design.md``
 §2 and §2.1, and appendix F of the 2026-10-04 manifest spec: twelve names
-are declared; ``discover`` and ``DiscoveryResult`` stay phase-1 plumbing; the
+are declared, and ``discover_only`` joined them with init-free commands
+(#455); ``discover`` and ``DiscoveryResult`` stay phase-1 plumbing; the
 accessors keep their semantics. ``get_completion_names`` is defined in
 ``otto.registry``, which holds the CLI's completion-cache snapshot below the
 root, and re-exported here; its writer, ``set_completion_names``, is the CLI's
@@ -24,6 +25,7 @@ APPENDIX_F = [
     "DependencyError",
     "ProjectScopeError",
     "bootstrap",
+    "discover_only",
     "get_completion_names",
     "get_env",
     "get_ordered_projects",

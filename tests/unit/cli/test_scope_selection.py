@@ -219,7 +219,9 @@ def test_both_preamble_gates_read_the_selection_the_root_parsed_not_the_record(m
     checked = []
     validate = invoke.validate_project_switches
     monkeypatch.setattr(
-        invoke, "validate_project_switches", lambda sel: checked.append(sel) or validate(sel)
+        invoke,
+        "validate_project_switches",
+        lambda sel, spec=None: checked.append(sel) or validate(sel, spec),
     )
     monkeypatch.setattr(invoke, "settle_options", lambda: None)
     monkeypatch.setattr(invoke, "stop_at_dry_run_seam", lambda ctx, spec: None)

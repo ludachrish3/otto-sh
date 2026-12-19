@@ -42,6 +42,10 @@ def register_builtin_commands() -> None:
         "otto.cli.env:env_app",
         help="Create and maintain this workspace's orchestration environment.",
         lab_free=True,
+        # Init-free: every verb reads the discovered projects' settings, never
+        # what their init modules register, and the environment is what makes
+        # those modules importable in the first place.
+        init_free=True,
         output_dir=False,
         gate=False,
         # Unscoped: the environment serves every project in the workspace.
@@ -216,6 +220,8 @@ def register_builtin_commands() -> None:
         # The console entry answers `otto skill` before any project loads
         # (otto._shim); this registration is what lists it in `otto --help`.
         lab_free=True,
+        # Init-free: it reads no project's configuration, and registers nothing.
+        init_free=True,
         output_dir=False,
         gate=False,
         # Unscoped: it reads no project's configuration at all.

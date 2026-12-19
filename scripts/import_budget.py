@@ -722,6 +722,19 @@ SURFACES: list[Surface] = [
         project_dirs_count=5,
         real_entry=True,
     ),
+    # `bootstrap_project`'s INIT-FREE COUNTERPART: a real command whose
+    # registration declares it needs nothing a project's init modules register
+    # (`CommandSpec.init_free`, #455). The real entry reads that before it
+    # composes, so the same generated project costs its settings and the
+    # dependency pass here, never its init tree; a change that puts the init
+    # tree back on `otto env` grows this surface by that tree.
+    Surface(
+        "env_project",
+        ["otto", "env", "show"],
+        project_files=50,
+        project_dirs_count=5,
+        real_entry=True,
+    ),
     # THE COMMON CASE: a real command, dispatched through the real entry with
     # a warm cache. Every other real-entry surface above is `--version`,
     # help or a TAB, so until this existed nothing measured what `otto run Y`

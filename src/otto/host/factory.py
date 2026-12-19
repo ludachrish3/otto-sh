@@ -1,6 +1,8 @@
 """Host-dict factory: build and validate ``RemoteHost`` instances from raw config dicts."""
 
 import itertools
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -42,7 +44,7 @@ from .product import (
 from .remote_host import RemoteHost, make_host_id
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Generator, Sequence
 
     from .specs import HostSpec
 
@@ -309,6 +311,8 @@ def _pipeline(
 ) -> HostSpecInContext:
     """Resolve, merge, validate structurally, identify and select preferences."""
     reject_unresolved_reference(host_data)
+    # A custom OS profile or host class is needed before the first lookup.
+    _resume_host_registration()
     selector = host_data.get("os_type", "unix")
     profile = resolve_os_profile(name=selector, data=_data(profiles))
     entry = HOST_CLASSES.get(profile.base)
@@ -495,6 +499,27 @@ def create_host_from_dict(
     return host
 
 
+_diagnostic_only = ContextVar("diagnostic_only", default=False)
+
+
+@contextmanager
+def _lab_name_probe() -> "Generator[None, None, None]":
+    """Look up a lab for a parse diagnostic without configuring its temporary hosts."""
+    token = _diagnostic_only.set(True)
+    try:
+        yield
+    finally:
+        _diagnostic_only.reset(token)
+
+
+def _resume_host_registration() -> None:
+    """Resume a discovered workspace for real hosts, never start a cold one."""
+    if not _diagnostic_only.get():
+        from ..declared import resume_registration
+
+        resume_registration()
+
+
 def apply_providers(host: "RemoteHost | Any") -> None:
     """Attach declared + provider products and dev tools, then finish each product.
 
@@ -509,6 +534,9 @@ def apply_providers(host: "RemoteHost | Any") -> None:
     ``create_host_from_dict`` and by the compose module for container hosts,
     so both families get the same products.
     """
+    if _diagnostic_only.get():
+        return
+    _resume_host_registration()
     apply_declared_products(host)
     apply_product_providers(host)
     apply_declared_dev_tools(host)
