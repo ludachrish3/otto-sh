@@ -444,7 +444,7 @@ def _repeat_runs() -> "list[str]":
     ]
 
 
-_REPEAT_TIMEOUT_MINUTES = 120
+_REPEAT_TIMEOUT_MINUTES = 240
 """Every changed-test repeat job's ``timeout-minutes`` in ci.yml (its comment says why)."""
 
 
@@ -457,7 +457,8 @@ def test_a_hostless_repeat_is_a_job_of_its_own_that_runs_only_on_a_pull_request(
     A job, not a step after the lane, so the lane and the repeat each have a full
     budget (#1252): as a step, a slow changed file timed out a green lane. The
     repeat's budget is its own and not below its lane's: it grows with the diff
-    (#1615's 250 changed unit files hit the lane's 60 minutes at 83%).
+    (#1615's 250 changed unit files hit the lane's 60 minutes at 83%, and
+    #2241's 105 changed test files hit 120 minutes at 67%).
     """
     job, lane = _CI["jobs"][job_id], _CI["jobs"][_REPEAT_JOBS[job_id]]
     assert job["if"] == _ON_A_PULL_REQUEST

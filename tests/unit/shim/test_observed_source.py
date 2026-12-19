@@ -3,6 +3,7 @@
 import pytest
 
 from otto import _shim_complete as sc
+from otto import subcache
 from otto.config import completion_cache as cc
 
 NOW = 1_800_000_000.0
@@ -39,6 +40,11 @@ NAMES = {
 }
 
 
+def _payloads(names, observed):
+    """The payloads a TAB reads: *names*, with *observed* as its ``docker_observed`` key."""
+    return sc.Payloads({**names, subcache.DOCKER_OBSERVED_KEY: observed})
+
+
 def _res(option_values=None, positional_words=None):
     res = sc.Resolution({"name": "logs", "group": False, "params": [], "commands": {}})
     res.option_values = dict(option_values or {})
@@ -47,7 +53,7 @@ def _res(option_values=None, positional_words=None):
 
 
 def test_constants_match_the_python_side():
-    assert sc.DOCKER_OBSERVED_KEY == cc.DOCKER_OBSERVED_KEY
+    assert subcache.DOCKER_OBSERVED_KEY == cc.DOCKER_OBSERVED_KEY
     assert sc.DOCKER_OBSERVED_SCHEMA == cc.DOCKER_OBSERVED_SCHEMA_VERSION
     assert sc.DOCKER_OBSERVED_CONTAINERS_TTL_SECONDS == cc.DOCKER_OBSERVED_CONTAINERS_TTL_SECONDS
     assert sc.DOCKER_OBSERVED_IMAGES_TTL_SECONDS == cc.DOCKER_OBSERVED_IMAGES_TTL_SECONDS
@@ -58,7 +64,7 @@ def test_without_parent_the_default_parents_names_are_offered():
         "name": "container",
         "source": {"kind": "observed", "key": "containers", "by_option": "parent"},
     }
-    payloads = sc.Payloads(NAMES, None, _observed())
+    payloads = _payloads(NAMES, _observed())
     assert sc._source_values(containers, "", ["east"], payloads, _res(), now=NOW) == [
         "east-i-api-1",
         "3f9a",
@@ -77,7 +83,7 @@ def test_with_parent_that_hosts_names_are_offered_whatever_the_default():
         "name": "container",
         "source": {"kind": "observed", "key": "containers", "by_option": "parent"},
     }
-    payloads = sc.Payloads(NAMES, None, _observed())
+    payloads = _payloads(NAMES, _observed())
     assert sc._source_values(
         containers, "", ["east"], payloads, _res({"parent": "dut9"}), now=NOW
     ) == ["other-1", "aaaa"]
@@ -144,12 +150,12 @@ def test_an_expired_containers_entry_is_dropped_while_the_images_entry_lives():
         "source": {"kind": "observed", "key": "containers", "by_option": "parent"},
     }
     tag = {"name": "tag", "source": {"kind": "observed", "key": "images", "by_option": "parent"}}
-    payloads = sc.Payloads(NAMES, None, _observed(containers_age=16 * 60, images_age=2 * 3600))
+    payloads = _payloads(NAMES, _observed(containers_age=16 * 60, images_age=2 * 3600))
     assert sc._source_values(containers, "", [], payloads, _res({"parent": "dut1"}), now=NOW) == []
     assert sc._source_values(tag, "", [], payloads, _res({"parent": "dut1"}), now=NOW) == [
         "api:latest"
     ]
-    payloads = sc.Payloads(NAMES, None, _observed(images_age=25 * 3600))
+    payloads = _payloads(NAMES, _observed(images_age=25 * 3600))
     assert sc._source_values(tag, "", [], payloads, _res({"parent": "dut1"}), now=NOW) == []
 
 
@@ -164,7 +170,7 @@ def test_the_ttl_boundary_mirrors_the_python_reader():
     res = _res({"parent": "dut1"})
 
     def names(age):
-        payloads = sc.Payloads(NAMES, None, _observed(containers_age=age))
+        payloads = _payloads(NAMES, _observed(containers_age=age))
         return sc._source_values(containers, "", [], payloads, res, now=NOW)
 
     assert names(ttl) == ["east-i-api-1", "3f9a"]
@@ -175,9 +181,7 @@ def test_the_ttl_boundary_mirrors_the_python_reader():
 def test_tags_without_a_parent_or_a_default_are_empty():
     tag = {"name": "tag", "source": {"kind": "observed", "key": "images", "by_option": "parent"}}
     bare = {"hosts": ["dut1"]}
-    assert (
-        sc._source_values(tag, "", [], sc.Payloads(bare, None, _observed()), _res(), now=NOW) == []
-    )
+    assert sc._source_values(tag, "", [], _payloads(bare, _observed()), _res(), now=NOW) == []
 
 
 def test_a_declared_key_offers_the_declared_names_first_each_once():
@@ -191,7 +195,7 @@ def test_a_declared_key_offers_the_declared_names_first_each_once():
         },
     }
     names = {**NAMES, "docker_images": ["db", "api:latest"]}
-    payloads = sc.Payloads(names, None, _observed())
+    payloads = _payloads(names, _observed())
     # dut1 observed api:latest too: offered once, in the declared half.
     assert sc._source_values(image, "", ["east"], payloads, _res(), now=NOW) == [
         "api:latest",
@@ -256,7 +260,7 @@ _FLEET_OBSERVED = {
 def test_a_fleet_key_offers_the_union_of_the_selected_docker_hosts_refs(
     labs, option_values, expected
 ):
-    payloads = sc.Payloads(_FLEET_NAMES, None, _FLEET_OBSERVED)
+    payloads = _payloads(_FLEET_NAMES, _FLEET_OBSERVED)
     res = _res(option_values=option_values)
     assert sc._source_values(_FLEET_IMAGE, "", labs, payloads, res, now=NOW) == expected
 
@@ -267,7 +271,7 @@ def test_a_missing_or_malformed_namespace_answers_nothing():
         "source": {"kind": "observed", "key": "containers", "by_option": "parent"},
     }
     for observed in (None, "junk", {"schema_version": 99, "hosts": {}}):
-        payloads = sc.Payloads(NAMES, None, observed)
+        payloads = _payloads(NAMES, observed)
         assert sc._source_values(param, "", ["east"], payloads, _res(), now=NOW) == []
 
 
@@ -292,9 +296,9 @@ def test_services_scope_by_the_use_case_positional():
     }
     res = sc.Resolution(node)
     res.positional_words = ["integration"]
-    assert sc._source_values(param, "d", [], sc.Payloads(NAMES, None, None), res) == ["db"]
+    assert sc._source_values(param, "d", [], _payloads(NAMES, None), res) == ["db"]
     res.positional_words = []
-    assert sc._source_values(param, "", [], sc.Payloads(NAMES, None, None), res) == []
+    assert sc._source_values(param, "", [], _payloads(NAMES, None), res) == []
 
 
 def test_resolve_records_option_values_and_positional_words():

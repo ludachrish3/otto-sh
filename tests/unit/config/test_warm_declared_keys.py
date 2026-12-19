@@ -1,21 +1,17 @@
-"""The names cache entry is stale once a declared list file, or a file it imports, changes.
+"""The ``registered`` sub-cache is due a rebuild once a declared list, or a file it imports, moves.
 
-A list that fails to load drops its project, and every name it registers, from
-the ``names`` payload, so each list keys it. The key set has two halves. The static half, recomputed
-on every warm read, is cheap: the file each seam's list is read from. A
-reader has just discovered its projects, and discovery's one listing of
-``.otto/`` makes every default list file present a source or refuses its
-project, so a new, deleted or competing file changes the key set with no stat
-of ``.otto/``. Only the shim, which never discovers, stats ``.otto/`` (its
-mtime moves when a list file appears or goes).
-The writer half is every file a ``.jsonnet`` list's render may read — the
-project's ``.otto/lib`` and the ``[declared]`` import paths, walked — computed
-once by the cache writer and stored beside the entry, so a warm read stats it
-and never walks. The rest of ``.otto/`` is not walked: what otto writes into
-the coverage store never makes the entry stale.
+A list that fails to load drops its project, and every name it registers, so
+each list is one of ``registered``'s inputs
+(:func:`otto.config.subcache_builders.registered_input_paths`): the file each
+seam's list is read from, each project's ``.otto/`` (its mtime moves when a
+default list file appears or goes), and every file a ``.jsonnet`` list's
+render may read — the project's ``.otto/lib`` and the ``[declared]`` import
+paths, walked, so a file added under a root moves its directory's mtime.
+``.otto/`` itself is not an import root, so the coverage store is never
+walked, and a write there moves no input.
 
-Every test drives the real stale check (:func:`completion_cache.read_sections`)
-against an entry the real writer stored (#2118).
+Every test records the inputs as the builder does (their stat triples) and
+asks the refresher's own check (:func:`otto.subcache.moved_input`) (#2118).
 """
 
 import os
@@ -23,12 +19,11 @@ from pathlib import Path
 
 import pytest
 
-import otto.config.completion_cache as cc
-from otto.config.cache_sections import write_section
+from otto.config.completion_tree import stat_triple
 from otto.config.project import Project
+from otto.config.subcache_builders import registered_input_paths
+from otto.subcache import moved_input
 from tests._fixtures.project_scaffold import make_project
-
-_PAYLOAD = {"instructions": [], "hosts": ["dut"]}
 
 _PRODUCTS = (
     "local boards = import 'boards.libsonnet';\n"
@@ -66,15 +61,48 @@ def _rewrite(path: Path, text: str) -> None:
     os.utime(path, ns=(before + 2_000_000_000, before + 2_000_000_000))
 
 
+_STORED: "dict[Path, list]" = {}
+"""Each project root's recorded inputs, as the builder recorded them."""
+
+
 def _written(root: Path) -> None:
-    """Store a fresh names entry for the project at *root*, and prove it is served."""
-    write_section([Project(root=root)], "names", _PAYLOAD)
-    assert cc.read_sections([Project(root=root)], ["names"]) == {"names": _PAYLOAD}
+    """Record ``registered``'s inputs for the project at *root*, and prove none moved yet."""
+    _STORED[root] = [stat_triple(path) for path in registered_input_paths([Project(root=root)])]
+    assert moved_input(_STORED[root]) is None
 
 
-def _is_stale(root: Path, project: "Project | None" = None) -> bool:
-    """Whether the real stale check refuses the stored entry, for a fresh process's project."""
-    return cc.read_sections([project or Project(root=root)], ["names"]) is None
+def _is_stale(root: Path) -> bool:
+    """Whether the refresher's check finds a recorded input moved."""
+    return moved_input(_STORED.pop(root)) is not None
+
+
+def test_the_inputs_hold_the_declared_files_and_dot_otto_and_nothing_in_the_store(tmp_path):
+    root = _project_root(tmp_path)
+    store = root / ".otto" / "coverage" / "manual"
+    store.mkdir(parents=True)
+    (store / "capture.gcda").write_bytes(b"gcda")
+    inputs = set(registered_input_paths([Project(root=root)]))
+    otto_dir = root / ".otto"
+    assert {
+        otto_dir,
+        otto_dir / "products.jsonnet",
+        otto_dir / "lib",
+        otto_dir / "lib" / "boards.libsonnet",
+        root / "jsonnet",
+        root / "jsonnet" / "tag.libsonnet",
+    } <= inputs
+    assert not [path for path in inputs if path.is_relative_to(otto_dir / "coverage")]
+
+
+def test_a_competing_products_json_moves_dot_otto(tmp_path):
+    """Two declarations refuse the project; the new file moves ``.otto/``'s mtime."""
+    root = _project_root(tmp_path)
+    _written(root)
+    otto_dir = root / ".otto"
+    before = otto_dir.stat().st_mtime_ns
+    (otto_dir / "products.json").write_text("[]\n")
+    os.utime(otto_dir, ns=(before + 2_000_000_000, before + 2_000_000_000))
+    assert _is_stale(root)
 
 
 def test_editing_the_products_list_makes_the_entry_stale(tmp_path):
@@ -149,32 +177,6 @@ def test_deleting_the_products_list_makes_the_entry_stale(tmp_path):
     assert _is_stale(root)
 
 
-def test_a_competing_products_json_makes_the_entry_stale(tmp_path, monkeypatch):
-    """Two declarations refuse the project: a fresh discovery drops it, so the entry is not served.
-
-    Written and read through the real discovery, as a fresh process reads it:
-    the reader needs no stat of ``.otto/`` to see the competing file.
-    """
-    from otto import bootstrap
-    from otto.config.project import discover
-
-    root = _project_root(tmp_path)
-    monkeypatch.setenv("OTTOPATH", str(root))
-    bootstrap.invalidate()
-    write_section(discover().projects, "names", _PAYLOAD)
-    bootstrap.invalidate()
-    assert cc.read_sections(discover().projects, ["names"]) == {"names": _PAYLOAD}
-    (root / ".otto" / "products.json").write_text("[]\n")
-    bootstrap.invalidate()
-    try:
-        discovered = discover()
-        assert discovered.projects == []
-        assert "declared in both" in str(discovered.errors[0].__cause__)
-        assert cc.read_sections(discovered.projects, ["names"]) is None
-    finally:
-        bootstrap.invalidate()
-
-
 def test_an_override_list_keys_the_entry(tmp_path):
     """A ``[declared]`` override path is a static key: editing it makes the entry stale."""
     root = tmp_path / "sut"
@@ -186,62 +188,6 @@ def test_an_override_list_keys_the_entry(tmp_path):
     _written(root)
     _rewrite(root / "lists" / "tools.json", '[{"name": "gdb", "kind": "shell"}]\n')
     assert _is_stale(root)
-
-
-def test_the_shim_keys_add_dot_otto_to_the_writer_key_paths(tmp_path):
-    """The names writer key set holds the declared files; the shim alone adds ``.otto/``.
-
-    ``.otto/`` is a shim key (stat'ed, never walked) because the shim never
-    discovers; the ``names`` digest leaves it out. Nothing in the coverage
-    store keys either.
-    """
-    from otto.config.cache_sections import section_by_name, shim_only_key_paths, writer_key_paths
-
-    root = _project_root(tmp_path)
-    store = root / ".otto" / "coverage" / "manual"
-    store.mkdir(parents=True)
-    (store / "capture.gcda").write_bytes(b"gcda")
-    project = Project(root=root)
-    keys = set(writer_key_paths(section_by_name("names"), [project]))
-    otto_dir = root / ".otto"
-    assert {
-        otto_dir / "products.jsonnet",
-        otto_dir / "lib",
-        otto_dir / "lib" / "boards.libsonnet",
-        root / "jsonnet",
-        root / "jsonnet" / "tag.libsonnet",
-    } <= keys
-    assert otto_dir not in keys
-    assert shim_only_key_paths([project]) == [otto_dir]
-    assert not [key for key in keys if key.is_relative_to(otto_dir / "coverage")]
-
-
-def test_a_warm_read_never_stats_dot_otto(tmp_path, monkeypatch):
-    """The reader's digest stats the list file, never the directory discovery already listed."""
-    root = _project_root(tmp_path)
-    _written(root)
-    real = cc.hash_file
-    hashed: list[Path] = []
-
-    def counted(h, path):
-        hashed.append(path)
-        real(h, path)
-
-    monkeypatch.setattr(cc, "hash_file", counted)
-    assert cc.read_sections([Project(root=root)], ["names"]) == {"names": _PAYLOAD}
-    assert root / ".otto" / "products.jsonnet" in hashed
-    assert root / ".otto" not in hashed
-
-
-def test_warm_read_does_not_walk(tmp_path, monkeypatch):
-    root = _project_root(tmp_path)
-    _written(root)
-
-    def boom(*args, **kwargs):
-        raise AssertionError("a warm read walked a directory")
-
-    monkeypatch.setattr(os, "walk", boom)
-    assert cc.read_sections([Project(root=root)], ["names"]) == {"names": _PAYLOAD}
 
 
 def test_two_jsonnet_lists_walk_the_import_roots_once(tmp_path, monkeypatch):
@@ -264,3 +210,41 @@ def test_two_jsonnet_lists_walk_the_import_roots_once(tmp_path, monkeypatch):
     assert walked == [lists]
     assert paths[:2] == lists
     assert root / ".otto" / "lib" / "boards.libsonnet" in paths
+
+
+@pytest.mark.parametrize("builder", ["build_projects", "build_docker_decl", "build_labs_hosts"])
+def test_every_record_over_the_loaded_projects_observes_what_decides_them(
+    tmp_path, monkeypatch, builder
+):
+    """A list edited in place to fail drops its project: each such record must see the edit,
+    and the ``.otto/`` directory whose entries decide a default list (#2171)."""
+    from types import SimpleNamespace
+
+    from otto.config import subcache_builders
+
+    root = _project_root(tmp_path)
+    project = Project(root=root)
+    observed: list[Path] = []
+    monkeypatch.setattr(
+        subcache_builders, "_observed", lambda _ctx, paths: observed.extend(paths) or []
+    )
+    ctx = SimpleNamespace(projects=[project], errors=[])
+
+    getattr(subcache_builders, builder)(ctx)
+
+    assert set(subcache_builders.discovery_paths([project])) <= set(observed)
+    assert {root / ".otto", root / ".otto" / "products.jsonnet"} <= set(observed)
+
+
+def test_a_failed_list_names_the_settings_that_select_it(tmp_path):
+    from types import SimpleNamespace
+
+    from otto.config.subcache_builders import failure_inputs
+
+    root = _project_root(tmp_path)
+    error = SimpleNamespace(root=str(root), source=".otto/products.jsonnet")
+    ctx = SimpleNamespace(projects=[Project(root=root)], errors=[error])
+    assert set(failure_inputs(ctx)) == {
+        root / ".otto" / "products.jsonnet",
+        root / ".otto" / "settings.toml",
+    }

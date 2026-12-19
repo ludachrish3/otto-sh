@@ -325,18 +325,21 @@ every lab. Two paths feed this:
   {data}`~otto.cli.registry.CLI_COMMANDS` registry has every command from
   every loaded `init` module, first- and third-party alike.
 - **Fast path** (shell completion, `otto <TAB>`): bootstrap is *skipped*
-  entirely — completion never executes arbitrary user code. A cache file
-  records each third-party command's name, help text, `lab_free` flag and
+  entirely — completion never executes arbitrary user code. The completion
+  cache records each third-party command's name, help text, `lab_free` flag and
   owning project from the most recent cache rebuild — plus, for a group, its subcommand tree
   (names, helps, option schemas), so `otto <your-group> <TAB>` completes
   children without importing your code.
   Built-in commands aren't cached — they re-register on every real
   invocation. On the fast path, otto serves stubs assembled purely from that
   cached data; a name only the live registry knows about is invisible until
-  the cache is rebuilt. That normally happens on its own: adding the command
-  edits an init module the cache is keyed on, so the next TAB or root
-  `otto --help` rebuilds it. Ordinary commands never do
-  ({doc}`../architecture/subsystems/completion-cache`).
+  the cache is rebuilt. That happens on its own: adding the command edits a
+  file the init modules loaded, which the cache tracks, so the first TAB
+  more than a minute after the cache's last check has it rebuilt in the
+  background, and
+  the TABs after that offer the command
+  ({doc}`../architecture/subsystems/completion-cache`). `otto cache clear`
+  makes the next TAB rebuild it at once.
 
   One cost note for lazy `"pkg.mod:attr"` group loaders: serializing the
   subcommand tree imports that module during a cache rebuild (never when

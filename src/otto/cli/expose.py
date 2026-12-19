@@ -235,23 +235,21 @@ def cached_host_class_name(host_id: str) -> str | None:
     The lookup half of :func:`cached_host_class_for_id`, which documents the
     map, its cold-cache fallback and the process memo.
     """
-    global _discovered_host_classes  # noqa: PLW0603 — process-lifetime memo, see cached_host_class_for_id
-    from ..registry import get_completion_names
+    from .completers import cached_names_value
 
-    cached = get_completion_names()
-    mapping = cached.get("host_classes_by_id") if cached is not None else None
-    if not isinstance(mapping, dict):
-        if _discovered_host_classes is not None:
-            mapping = _discovered_host_classes
-        else:
+    def discovered() -> "dict[str, str]":
+        global _discovered_host_classes  # noqa: PLW0603 — process-lifetime memo, see cached_host_class_for_id
+        if _discovered_host_classes is None:
             try:
                 from ..config.completion_cache import collect_host_classes_by_id
                 from ..config.project import discover
 
-                mapping = collect_host_classes_by_id(discover().projects)
+                _discovered_host_classes = collect_host_classes_by_id(discover().projects)
             except Exception:  # noqa: BLE001 — completion never crashes the shell
-                return None
-            _discovered_host_classes = mapping
+                return {}
+        return _discovered_host_classes
+
+    mapping = cached_names_value("host_classes_by_id", discovered)
     name = mapping.get(host_id)
     return name if isinstance(name, str) else None
 

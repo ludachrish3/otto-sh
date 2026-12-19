@@ -7,8 +7,6 @@ import pytest
 from otto.pre_lab_scope import (
     ADMIT_OWNER,
     ADMIT_WALK,
-    NESTED_OWNER_KEYS,
-    OWNED_PAYLOAD_KEYS,
     OfferScope,
     admits_lab,
     admitted,
@@ -25,6 +23,10 @@ from otto.pre_lab_scope import (
     pre_lab_reason,
     required_by,
     split_project_list,
+)
+from otto.subcache import (
+    NESTED_OWNER_KEYS,
+    OWNED_PAYLOAD_KEYS,
     valid_entry_scope,
     valid_owner_map,
     valid_owners,
@@ -261,9 +263,9 @@ def test_a_scope_decision_loads_the_leaf() -> None:
     assert proc.returncode == 0, proc.stderr
 
 
-def test_every_non_shim_name_list_check_is_the_leafs(monkeypatch):
-    """The cache's validators, the live child's output and the test tables ask one predicate."""
-    import otto.pre_lab_scope as leaf
+def test_every_name_list_check_is_the_sub_caches(monkeypatch):
+    """The test tables and the live child's output ask the one predicate the sub-caches' do."""
+    from otto import subcache
     from otto.config import collected_tests as ct
     from otto.config import completion_cache as cc
 
@@ -273,7 +275,8 @@ def test_every_non_shim_name_list_check_is_the_leafs(monkeypatch):
         asked.append(obj)
         return True
 
-    monkeypatch.setattr(leaf, "valid_str_list", spy)
+    monkeypatch.setattr(subcache, "valid_str_list", spy)
     assert ct._is_str_list([1])
-    assert cc._valid_str_list([2])
+    monkeypatch.setenv(cc.COLLECT_ROOTS_ENV_VAR, "[2]")
+    assert cc.live_collect_roots() == [2]
     assert asked == [[1], [2]]

@@ -7,7 +7,7 @@
 # an added line is a new clone, not a baseline update.
 # The shim mirrors the completion cache on purpose: otto._shim_complete may
 # import only the stdlib modules tests/unit/test_shim.py names, so its copies of
-# _fresh_lists and spawn_collect_child cannot call the cache's. Change both or
+# _fresh_lists cannot call the cache's. Change both or
 # neither; tests/unit/shim/test_differential.py is the net.
 otto._shim_complete otto.config.completion_cache
 # otto.context re-exports otto.run_context's names, and

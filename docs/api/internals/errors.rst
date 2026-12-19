@@ -12,3 +12,5 @@ and the reference can link them. The public names are on :doc:`/api/errors`.
 .. autofunction:: otto.errors.is_containable
 
 .. autoexception:: otto.errors.FieldError
+
+.. autoexception:: otto.errors.RefreshTimeout

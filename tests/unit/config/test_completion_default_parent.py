@@ -1,14 +1,11 @@
 """The cache carries the parent each lab defaults to, by the one rule."""
 
-import json
-from unittest.mock import MagicMock
-
 import pytest
 
 from otto.config import completion_cache as cc
 from otto.labs.protocol import HostSummary
 from tests._fixtures.labdata import write_lab_json
-from tests._fixtures.project_scaffold import make_project, touch_settings
+from tests._fixtures.project_scaffold import make_project
 
 CREDS = [{"login": "u", "password": "p"}]
 HOSTS = [
@@ -124,36 +121,17 @@ def test_the_flat_collector_agrees_with_the_per_lab_one(projects_two_labs):
     }
 
 
-def test_the_key_rides_the_names_section_and_read_cache_serves_it(projects_two_labs):
+def test_the_key_rides_the_labs_hosts_subcache(projects_two_labs):
     from otto.cli.main import _completion_collectors
-    from otto.config.cache_sections import _collect_names
+    from otto.config.refresher import BuildContext
+    from otto.config.subcache_builders import build_labs_hosts
 
-    payload = _collect_names(projects_two_labs, _completion_collectors(projects_two_labs))
+    cli = _completion_collectors(projects_two_labs)
+    payload = build_labs_hosts(BuildContext.ready(projects_two_labs, [], cli)).payload
     assert payload["docker_default_parent_by_lab"] == {"east": "test3"}
-    cc.write_cache(
-        projects_two_labs,
-        payload["instructions"],
-        payload["hosts"],
-        docker_default_parent_by_lab=payload["docker_default_parent_by_lab"],
-    )
-    view = cc.read_cache(projects_two_labs)
-    assert view is not None
-    assert view["docker_default_parent_by_lab"] == {"east": "test3"}
+    assert cc.names_key_valid(payload, "docker_default_parent_by_lab")
 
 
-def test_read_cache_rejects_a_malformed_default_parent_map(tmp_path, monkeypatch):
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    mock_project = MagicMock()
-    mock_project.name = "sut"  # a scope record stores the name
-    mock_project.root = tmp_path / "sut"
-    mock_project.root.mkdir()
-    touch_settings(mock_project.root)
-    mock_project.init = []
-    mock_project.libs = []
-    mock_project.tests = []
-    mock_project.settings = {}
-    cc.write_cache([mock_project], instructions=[], hosts=[])
-    data = json.loads(cc._cache_path().read_text())
-    data["sections"]["names"]["payload"]["docker_default_parent_by_lab"] = ["not", "a", "dict"]
-    cc._cache_path().write_text(json.dumps(data))
-    assert cc.read_cache([mock_project]) is None
+def test_a_malformed_default_parent_map_fails_its_check():
+    key = "docker_default_parent_by_lab"
+    assert not cc.names_key_valid({key: ["not", "a", "dict"]}, key)

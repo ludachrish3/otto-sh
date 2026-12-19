@@ -958,12 +958,13 @@ flags and the exit codes `diff` uses are in {doc}`../cli/inventory/index`.
 
 ## Completion
 
-Otto's shell-completion cache stores the host ids it offers, and re-reads them
-when its fingerprint changes. The inventory contributes to that fingerprint:
+Otto's shell-completion cache stores the host ids it offers, and its
+background refresher rebuilds them when the inventory's fingerprint changes:
 the file's path, mtime and size for a `json` inventory, the snapshot's content
 hash for a cached remote one. So NetBox-backed completion caches exactly as a
 file-backed one does, and no TAB keystroke depends on the inventory service
-being reachable.
+being reachable. An inventory that cannot report a fingerprint keeps its
+host ids for five minutes at a time instead of a day.
 
 Completion resolves the inventories **once per process**, the way commands do:
 `default` and every [named inventory](#named-inventories), each from the

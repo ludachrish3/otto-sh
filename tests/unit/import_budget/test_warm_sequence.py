@@ -9,14 +9,13 @@ measured interpreter, since what they print is the contract under test.
 
 import difflib
 import json
-import os
-import time
+from dataclasses import replace
 from pathlib import Path
 from typing import ClassVar
 
 import pytest
 
-from otto import _shim_complete
+from otto import subcache
 from tests._fixtures.budget_harness import load_harness
 
 harness = load_harness()
@@ -34,23 +33,17 @@ _PATHS: "dict[tuple[str, str], object]" = {}
 
 
 def _paths(env: dict[str, str]):
-    """The cache and sidecar otto resolves in *env* (``harness.warm_paths``), once per home."""
+    """The records and sidecar otto resolves in *env* (``harness.warm_paths``), once per home."""
     key = (env["OTTOPATH"], env["OTTO_HOME"])
     if key not in _PATHS:
         _PATHS[key] = harness.warm_paths(env)
     return _PATHS[key]
 
 
-def _cache(env: dict[str, str]) -> Path:
-    return Path(_paths(env).cache)
-
-
-_MARKER_PATH = _shim_complete.marker_path
-"""Held here, so a test may take ``marker_path`` off the shim and still find the marker."""
-
-
-def _marker(env: dict[str, str], which: str = "names") -> Path:
-    return Path(_MARKER_PATH(str(_cache(env).parent), which))
+def _records(env: dict[str, str]) -> Path:
+    records = _paths(env).records
+    assert records is not None
+    return Path(records)
 
 
 def _measured_result() -> dict:
@@ -62,9 +55,10 @@ def _measured_result() -> dict:
 def world(tmp_path, monkeypatch):
     """A surface env under *tmp_path* and a ``measure`` stub that records each call's env.
 
-    The seed (the first call) writes the cache and the ``names`` marker, as a
-    real seed TAB does; the measured run does whatever ``world.on_measured``
-    says, which by default is the stat leg's marker touch.
+    The seed (the first call) writes a sub-cache record, as a real seed TAB has
+    the refresher do; the measured run does whatever ``world.on_measured``
+    says, by default nothing: the window leg writes nothing. The refresher's
+    priming is stubbed: no refresher runs.
     """
     project = tmp_path / "project"
     project.mkdir()
@@ -84,15 +78,13 @@ def world(tmp_path, monkeypatch):
 
         @staticmethod
         def on_measured(env):
-            os.utime(_marker(env), None)
+            pass
 
     def measure(argv, *, env=None, **_kw):
         World.envs.append(dict(env))
         if len(World.envs) == 1:
-            cache = _cache(env)
-            cache.parent.mkdir(parents=True)
-            cache.write_text("{}")
-            _marker(env).write_text("")
+            _records(env).mkdir(parents=True)
+            (_records(env) / "builtin.json").write_text("{}")
             World.on_seed(env)
         else:
             World.on_measured(env)
@@ -101,6 +93,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(harness, "_warm_bytecode", lambda: None)
     monkeypatch.setattr(harness, "surface_env", surface_env)
     monkeypatch.setattr(harness, "measure", measure)
+    monkeypatch.setattr(harness, "prime_subcaches", lambda env: None)
     return World
 
 
@@ -145,11 +138,11 @@ def test_post_seed_failure_is_an_ending_not_a_crash(world, monkeypatch):
 
 
 def test_a_post_seed_writer_runs_in_the_surface_env_after_the_seed(world, monkeypatch):
-    """It sees the surface's home and the seed's cache, and what it read back passes."""
+    """It sees the surface's home and the seed's records, and what it read back passes."""
     body = (
         "import json, os\n"
-        "from otto import _shim_complete as sc\n"
-        "print(json.dumps({'wrote': int(os.path.exists(sc.locate_cache(dict(os.environ))))}))\n"
+        "from otto.config.completion_cache import subcache_dir\n"
+        "print(json.dumps({'wrote': int((subcache_dir() / 'builtin.json').exists())}))\n"
     )
     monkeypatch.setitem(harness.POST_SEED_WRITERS, "x", body)
     result = harness.measure_surface(_surface(post_seed="x"))
@@ -164,7 +157,6 @@ def test_the_seeded_listing_age_is_recorded_from_the_writer_to_the_runs_end(worl
     monkeypatch.setattr(harness.time, "monotonic", lambda: clock[0])
 
     def measured(env):
-        os.utime(_marker(env), None)
         clock[0] = 107.5
 
     world.on_measured = staticmethod(measured)
@@ -257,12 +249,13 @@ def test_an_unknown_post_seed_writer_is_refused():
         harness._run_post_seed(_surface(post_seed="nope"), {})
 
 
-def test_changed_cache_is_an_ending(world):
-    def rewrite(env):
-        os.utime(_marker(env), None)
-        _cache(env).write_text('{"rebuilt": true}')
-
-    world.on_measured = staticmethod(rewrite)
+def test_a_changed_one_file_cache_is_an_ending(world, monkeypatch, tmp_path):
+    """An otto from before the sub-caches (a base under the delta) keeps its one-file cache."""
+    cache = tmp_path / "completion_cache.json"
+    cache.write_text("{}")
+    real = harness.warm_paths
+    monkeypatch.setattr(harness, "warm_paths", lambda env: replace(real(env), cache=str(cache)))
+    world.on_measured = staticmethod(lambda env: cache.write_text('{"rebuilt": true}'))
     surface = _surface(cache_unchanged=True)
     result = harness.measure_surface(surface)
     assert "completion_cache.json changed" in result["ending"], result["ending"]
@@ -275,7 +268,7 @@ def _sidecar(env: dict[str, str]) -> Path:
 
 
 def test_warm_paths_are_the_ones_otto_and_the_shim_resolve(tmp_path):
-    """The resolver's cache is the shim's; its sidecar is ``remote_completion_cache._path``'s."""
+    """The records are the ones the shim reads; the sidecar is in the workspace beside them."""
     project = tmp_path / "project"
     project.mkdir()
     env = {
@@ -284,9 +277,12 @@ def test_warm_paths_are_the_ones_otto_and_the_shim_resolve(tmp_path):
         "OTTO_HOME": str(tmp_path / "home"),
     }
     paths = harness.warm_paths(env)
-    assert paths.cache == _shim_complete.locate_cache(env)
-    assert Path(paths.sidecar).parent == Path(paths.cache).parent
-    assert Path(paths.sidecar).name != Path(paths.cache).name
+    workspace = subcache.locate_workspace_dir(env)
+    assert paths.records == subcache.schema_dir(workspace)
+    assert paths.cache is None, "this otto keeps no one-file cache"
+    assert Path(paths.sidecar).parent == Path(workspace)
+    assert paths.state is not None
+    assert Path(paths.state).parent == Path(paths.records)
 
 
 def test_warm_paths_refuse_a_cache_that_is_off(monkeypatch):
@@ -298,11 +294,7 @@ def test_warm_paths_refuse_a_cache_that_is_off(monkeypatch):
 
 def _with_binding(monkeypatch, jsonnet: bool) -> None:
     real = harness.warm_paths
-    monkeypatch.setattr(
-        harness,
-        "warm_paths",
-        lambda env: harness.WarmPaths(real(env).cache, real(env).sidecar, jsonnet=jsonnet),
-    )
+    monkeypatch.setattr(harness, "warm_paths", lambda env: replace(real(env), jsonnet=jsonnet))
 
 
 def _templated_surface():
@@ -357,7 +349,10 @@ def test_only_the_host_tab_expects_a_templated_answer():
     templated = {
         s.key: s.expect_answer_templated for s in harness.SURFACES if s.expect_answer_templated
     }
-    assert templated == {"completion_host_warm": ("tmpl-0",)}
+    assert templated == {
+        "completion_host_warm": ("tmpl-0",),
+        "completion_host_cold": ("tmpl-0",),
+    }
     assert all(s.templated_lab for s in harness.SURFACES if s.expect_answer_templated)
 
 
@@ -369,11 +364,12 @@ def test_the_proofs_watch_the_sidecar_otto_resolves(world, monkeypatch, tmp_path
     monkeypatch.setattr(
         harness,
         "warm_paths",
-        lambda env: harness.WarmPaths(cache=real(env).cache, sidecar=str(elsewhere)),
+        lambda env: harness.WarmPaths(
+            cache=real(env).cache, sidecar=str(elsewhere), records=real(env).records
+        ),
     )
 
     def write_it(env):
-        os.utime(_marker(env), None)
         elsewhere.write_text("{}")
 
     world.on_measured = staticmethod(write_it)
@@ -385,7 +381,6 @@ def test_changed_remote_sidecar_is_an_ending(world):
     """A remote hit that re-listed and rewrote the sidecar measured a miss, not the hit."""
 
     def rewrite(env):
-        os.utime(_marker(env), None)
         _sidecar(env).write_text('{"relisted": true}')
 
     world.on_seed = staticmethod(lambda env: _sidecar(env).write_text("{}"))
@@ -399,7 +394,6 @@ def test_a_remote_sidecar_the_run_created_is_an_ending(world):
     """No sidecar before the run and one after: the run listed live, which is a miss."""
 
     def create(env):
-        os.utime(_marker(env), None)
         _sidecar(env).write_text("{}")
 
     world.on_measured = staticmethod(create)
@@ -408,100 +402,92 @@ def test_a_remote_sidecar_the_run_created_is_an_ending(world):
 
 
 def test_an_unchanged_cache_passes(world):
-    result = harness.measure_surface(_surface(cache_unchanged=True, stat_leg=True))
+    result = harness.measure_surface(_surface(cache_unchanged=True, window_leg=True))
     assert "ending" not in result, result.get("ending")
 
 
-def test_untouched_marker_is_an_ending(world):
-    world.on_measured = staticmethod(lambda env: None)
-    surface = _surface(stat_leg=True)
-    result = harness.measure_surface(surface)
-    assert "names marker" in result["ending"], result["ending"]
-    assert harness.check_exit(surface, result)
-
-
-def test_the_stat_leg_backdates_names_and_keeps_tests_fresh(world):
-    """The measured run finds the ``names`` marker out of its window and ``tests`` in its own."""
-    seen = {}
-
-    def seed(env):
-        tests = _marker(env, "tests")
-        tests.write_text("")
-        old = time.time() - 2 * _shim_complete.CHECK_WINDOW_SECONDS
-        os.utime(tests, (old, old))
-
-    def measured(env):
-        now = time.time()
-        seen["names"] = now - _marker(env).stat().st_mtime
-        seen["tests"] = now - _marker(env, "tests").stat().st_mtime
-        os.utime(_marker(env), None)
-
-    world.on_seed = staticmethod(seed)
-    world.on_measured = staticmethod(measured)
-    result = harness.measure_surface(_surface(stat_leg=True))
-    assert "ending" not in result, result.get("ending")
-    assert seen["names"] >= _shim_complete.WINDOW_SECONDS
-    assert seen["tests"] < _shim_complete.CHECK_WINDOW_SECONDS
-
-
-def test_the_stat_leg_creates_no_tests_marker(world):
-    """A surface whose seed wrote no ``tests`` marker gets none: it never reads the tables."""
-    harness.measure_surface(_surface(stat_leg=True))
-    assert not _marker(world.envs[0], "tests").exists()
-
-
-def test_a_seed_that_left_no_names_marker_is_proven_by_the_run_creating_it(world):
-    """A cold seed TAB writes no marker: the run takes the stat leg on its absence, creating it."""
-    world.on_seed = staticmethod(lambda env: _marker(env).unlink())
-    world.on_measured = staticmethod(lambda env: _marker(env).write_text(""))
-    result = harness.measure_surface(_surface(stat_leg=True))
-    assert "ending" not in result, result.get("ending")
-
-
-def test_a_run_that_never_created_the_missing_marker_is_an_ending(world):
-    world.on_seed = staticmethod(lambda env: _marker(env).unlink())
-    world.on_measured = staticmethod(lambda env: None)
-    result = harness.measure_surface(_surface(stat_leg=True))
-    assert "names marker" in result["ending"], result["ending"]
-
-
-def test_a_seed_that_left_no_cache_is_an_ending(world):
-    world.on_seed = staticmethod(lambda env: _cache(env).unlink())
+def test_a_seed_that_left_no_record_is_an_ending(world):
+    world.on_seed = staticmethod(lambda env: (_records(env) / "builtin.json").unlink())
     result = harness.measure_surface(_surface(cache_unchanged=True))
-    assert "no completion_cache.json" in result["ending"], result["ending"]
+    assert "no sub-cache record" in result["ending"], result["ending"]
     assert len(world.envs) == 1
 
 
-def test_a_cache_only_surface_needs_no_marker_path(world, monkeypatch):
-    """An otto from before ``marker_path`` (a base tag under the delta) still proves the cache."""
-    monkeypatch.delattr(_shim_complete, "marker_path")
-    result = harness.measure_surface(_surface(cache_unchanged=True))
-    assert "ending" not in result, result.get("ending")
-    assert "proofs_skipped" not in result
-    assert len(world.envs) == 2
-
-
-def test_a_stat_leg_without_marker_path_is_measured_with_the_proof_skipped(world, monkeypatch):
-    """No fallback join: the stat-leg proof is skipped and named, and the run still counts."""
-    monkeypatch.delattr(_shim_complete, "marker_path")
-    world.on_measured = staticmethod(lambda env: None)
-    surface = _surface(cache_unchanged=True, stat_leg=True)
+def test_an_otto_with_no_subcaches_is_measured_with_the_staging_skipped(world, monkeypatch):
+    """A base under the delta has nothing to stage: named in ``proofs_skipped``, still counted."""
+    monkeypatch.setattr(harness, "stage_subcaches", lambda env, state: None)
+    surface = _surface(cache_unchanged=True, window_leg=True)
     result = harness.measure_surface(surface)
     assert "ending" not in result, result.get("ending")
-    assert result["proofs_skipped"] == [harness.SKIPPED_STAT_LEG]
+    assert result["proofs_skipped"] == [harness.SKIPPED_SUBCACHE_STATE]
     assert result["file_ops"]["total"] == 7, "the measured run's counts"
     assert harness.check_exit(surface, result) == []
     row = harness.report_row(surface, result)
-    assert row["proofs_skipped"] == ["stat_leg: marker_path unavailable at base"]
-    assert row["ending"] == []
+    assert row["proofs_skipped"] == ["subcache_state: no sub-caches at base"]
 
 
-def test_marker_path_is_the_shim_s_one_join(tmp_path):
-    assert _shim_complete.marker_path(str(tmp_path), "names") == str(
-        tmp_path / _shim_complete.MARKER_FILENAMES["names"]
+def test_a_publication_lock_the_run_left_is_an_ending(world):
+    """A TAB that wrote a record holds its ``<id>.publishing`` lock: not the window leg."""
+    world.on_measured = staticmethod(lambda env: (_records(env) / "registered.publishing").mkdir())
+    result = harness.measure_surface(_surface(cache_unchanged=True, window_leg=True))
+    assert "sub-cache record changed" in result["ending"], result["ending"]
+
+
+def test_a_missing_surface_that_wrote_no_refresher_state_is_an_ending(world):
+    """A cold TAB proves the refresher built what it found missing: it wrote ``refresher.json``."""
+    surface = _surface(subcache_state="missing")
+    result = harness.measure_surface(surface)
+    assert "wrote no refresher.json" in result["ending"], result["ending"]
+    world.on_measured = staticmethod(
+        lambda env: (_records(env) / "refresher.json").write_text('{"pid": 1}')
     )
-    with pytest.raises(KeyError):
-        _shim_complete.marker_path(str(tmp_path), "other")
+    # Written, but by no process the run started: no refresher's count was split off.
+    assert "started no refresher" in harness.measure_surface(surface)["ending"]
+
+
+def test_a_changed_record_is_an_ending(world):
+    """A TAB that queued a due sub-cache has the refresher rewrite its record: not the warm leg."""
+
+    def seed(env):
+        (_records(env) / "registered.json").write_text("{}")
+
+    world.on_seed = staticmethod(seed)
+    world.on_measured = staticmethod(
+        lambda env: (_records(env) / "registered.json").write_text('{"checked": 1}')
+    )
+    surface = _surface(cache_unchanged=True)
+    result = harness.measure_surface(surface)
+    assert "sub-cache record changed" in result["ending"], result["ending"]
+    assert harness.check_exit(surface, result)
+
+
+def test_a_record_the_run_created_is_an_ending(world):
+    """A TAB that built a missing sub-cache measured the bounded build, not the warm leg."""
+    world.on_measured = staticmethod(lambda env: (_records(env) / "labs_hosts.json").write_text(""))
+    result = harness.measure_surface(_surface(cache_unchanged=True))
+    assert "sub-cache record changed" in result["ending"], result["ending"]
+
+
+def test_the_measured_run_waits_for_the_seeds_refresher(world, monkeypatch):
+    """A TAB surface's sub-caches are built and its refresher waited out before any stamp."""
+    order: list[str] = []
+    monkeypatch.setattr(harness, "prime_subcaches", lambda env: order.append("primed"))
+    real = harness._prepare_proofs
+    monkeypatch.setattr(
+        harness, "_prepare_proofs", lambda *a: (order.append("stamped"), real(*a))[1]
+    )
+    harness.measure_surface(_surface(cache_unchanged=True))
+    assert order == ["primed", "stamped"]
+
+
+def test_a_refresher_that_never_lets_go_is_an_ending(world, monkeypatch):
+    def stuck(env):
+        raise harness.WarmProofError("a refresher still holds the lock")
+
+    monkeypatch.setattr(harness, "prime_subcaches", stuck)
+    result = harness.measure_surface(_surface(cache_unchanged=True))
+    assert "a refresher still holds" in result["ending"], result["ending"]
+    assert len(world.envs) == 1, "never measured"
 
 
 # --- The keys-scoped update (--only) -----------------------------------------

@@ -5,8 +5,10 @@ the completion shim and the full CLI both know early: the ``-I``/``-E``
 switches, the ``-l`` lab selection, and each project's declared
 ``lab_patterns``. This module is the ONE home of that rule: name
 normalisation, ``-I``/``-E`` splitting, lab-pattern admission, the pre-lab
-verdict, the required-dependency closure, and the metadata validators the
-cache and the shim read through. Every other module delegates here.
+verdict and the required-dependency closure. Every other module delegates
+here. The checks of the cached scope metadata (``admission``, ``owners``,
+the records) are the completion sub-caches' (:data:`otto.subcache.PAYLOAD_CHECKS`),
+with every other value a TAB reads.
 
 It imports only :mod:`re` and :mod:`typing` at runtime, because the
 completion shim reaches it on every TAB and must not pay for anything
@@ -15,7 +17,7 @@ annotations). It imports no ``otto`` module and uses no dataclass.
 """
 
 import re
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeGuard
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -29,7 +31,9 @@ undeclared, ``[]`` = applies to no lab, else regex source strings) and
 """
 
 ADMIT_WALK = "walk"
-"""The admission kind for a walked row, which is in when one of its owners is kept."""
+"""The admission kind for a walked row, which is in when one of its owners is kept.
+
+With :data:`ADMIT_OWNER`, pinned equal to ``otto.subcache.ADMISSION_KINDS``."""
 
 ADMIT_OWNER = "owner"
 """The admission kind for an owner reference, where a kept project's required owners count too."""
@@ -302,103 +306,3 @@ def lab_universe_offered(include: "Iterable[str]") -> bool:
     selection play no part.
     """
     return bool(split_project_list(include))
-
-
-def _is_name_list(obj: object) -> bool:
-    return isinstance(obj, list) and all(x is None or isinstance(x, str) for x in obj)
-
-
-def _compiles(pattern: str) -> bool:
-    try:
-        re.compile(pattern)
-    except re.error:
-        return False
-    return True
-
-
-def valid_records(obj: object) -> bool:
-    """Report whether *obj* is a list of usable :data:`ScopeRecord` (every pattern compiles)."""
-    if not isinstance(obj, list):
-        return False
-    for record in obj:
-        if not isinstance(record, dict):
-            return False
-        if not isinstance(record.get("name"), str) or not isinstance(record.get("root"), str):
-            return False
-        patterns = record.get("lab_patterns", ...)
-        if patterns is not None and not (
-            valid_str_list(patterns) and all(map(_compiles, patterns))
-        ):
-            return False
-        if not valid_str_list(record.get("requires")):
-            return False
-    return True
-
-
-def valid_str_list(obj: object) -> TypeGuard[list[str]]:
-    """Report whether *obj* is a list of str, element by element: THE check of a name list.
-
-    A lab or marker list, a record's patterns and requires, a test table's
-    strings, the live collect child's printed names: every non-shim reader
-    asks this one (the shim keeps a pinned mirror).
-    """
-    return isinstance(obj, list) and all(isinstance(x, str) for x in obj)
-
-
-def valid_owner_map(obj: object, *, nested: bool = False) -> bool:
-    """Report whether *obj* maps names to owner lists, one level deeper when *nested*."""
-    if not isinstance(obj, dict):
-        return False
-    for value in obj.values():
-        if nested:
-            if not isinstance(value, dict) or not all(_is_name_list(v) for v in value.values()):
-                return False
-        elif not _is_name_list(value):
-            return False
-    return True
-
-
-OWNED_PAYLOAD_KEYS: "tuple[str, ...]" = (
-    "docker_use_cases",
-    "docker_images",
-    "docker_services_by_use_case",
-    "active_projects",
-    "inventory_names",
-    "hosts",
-)
-"""The ``names`` payload keys whose values projects own, in the order the cache writes them.
-
-The keys of the cache's ``owners``, every one of them (:func:`valid_owners`);
-a TAB filters these payloads' values by the run's projects, and no other.
-``otto.config.completion_cache.PAYLOAD_OWNERS`` holds each one's attributed
-enumeration, pinned to this tuple by a test.
-"""
-
-NESTED_OWNER_KEYS: "frozenset[str]" = frozenset({"docker_services_by_use_case"})
-"""The :data:`OWNED_PAYLOAD_KEYS` whose owner map is nested one level (by use-case)."""
-
-
-def valid_owners(obj: object) -> TypeGuard[dict[str, Any]]:
-    """Report whether *obj* is a usable ``owners`` value: an owner map for every owned key.
-
-    Exactly the :data:`OWNED_PAYLOAD_KEYS`, none missing and none other, each
-    passing :func:`valid_owner_map` (nested for a :data:`NESTED_OWNER_KEYS`
-    key). A map missing a key is refused, not read as owning nothing there:
-    its readers could not tell an unowned value from an unrecorded one.
-    """
-    if not isinstance(obj, dict) or set(obj) != set(OWNED_PAYLOAD_KEYS):
-        return False
-    return all(valid_owner_map(obj[key], nested=key in NESTED_OWNER_KEYS) for key in obj)
-
-
-def valid_entry_scope(obj: "Mapping[str, object]") -> bool:
-    """Report whether a row's or node's optional scope fields are usable.
-
-    ``admission`` is one of the two kinds, ``owners`` a list of str/``None``,
-    and ``scoped`` a bool.
-    """
-    if "admission" in obj and obj["admission"] not in (ADMIT_WALK, ADMIT_OWNER):
-        return False
-    if "owners" in obj and not _is_name_list(obj["owners"]):
-        return False
-    return not ("scoped" in obj and not isinstance(obj["scoped"], bool))

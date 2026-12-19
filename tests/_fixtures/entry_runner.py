@@ -126,7 +126,6 @@ def run_entry(
     argv: "list[str]",
     *,
     env: "Mapping[str, str | None] | None" = None,
-    cache_stale: bool = False,
 ) -> "Result":
     """Run ``otto <argv>`` through the console script's ``entry()``; return the runner's result.
 
@@ -134,9 +133,8 @@ def run_entry(
     needs the runner's whole result (its ``exception`` too). ``sys.argv`` is
     set as the console script sees it, the run starts in a fresh
     ``contextvars.Context`` as a new process does, *env* is that one run's
-    environment (``None`` unsets a variable), and *cache_stale* is
-    ``entry()``'s own keyword. The capture reads as a terminal would
-    (:func:`in_shell_order`).
+    environment (``None`` unsets a variable). The capture reads as a terminal
+    would (:func:`in_shell_order`).
     """
     wrapper = typer.Typer()
 
@@ -144,7 +142,7 @@ def run_entry(
     def otto_entry() -> None:
         from otto.cli.main import entry
 
-        in_shell_order(monkeypatch, lambda: entry(cache_stale=cache_stale))
+        in_shell_order(monkeypatch, entry)
 
     monkeypatch.setattr("sys.argv", ["otto", *argv])
     return contextvars.Context().run(CliRunner().invoke, wrapper, [], env=env or None)

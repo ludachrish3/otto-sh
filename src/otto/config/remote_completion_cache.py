@@ -1,8 +1,8 @@
 """Sidecar cache for remote-path tab completion.
 
-Separate file from ``completion_cache.json`` because that cache is a
-fingerprinted snapshot rewritten only by the slow path, while this one takes
-a small write on every live remote listing.  Same directory, same
+Separate file from the completion sub-caches (``completion/``) because those
+are rebuilt only by the background refresher and the commands that fill
+them, while this one takes a small write on every live remote listing.  Same directory, same
 ``otto cache clear`` escape hatch, same "corrupt file = empty cache"
 degradation.
 
@@ -64,18 +64,16 @@ class ListingEntry:
 
 
 def _path() -> "Path | None":
-    """Sidecar path beside the main completion cache, or None when the cache is off.
+    """Sidecar path in the workspace cache home, or None when the cache is off.
 
-    Derived from :func:`otto.config.completion_cache._cache_path` rather than
-    re-deriving the location here, so the cache-off decision stays in one
+    Derived from :func:`otto.config.completion_cache.workspace_cache_home` rather
+    than re-deriving the location here, so the cache-off decision stays in one
     place: ``None`` from there means the cache is off.
     """
-    from .completion_cache import _cache_path
+    from .completion_cache import workspace_cache_home
 
-    main = _cache_path()
-    if main is None:
-        return None
-    return main.with_name(REMOTE_CACHE_FILENAME)
+    home = workspace_cache_home()
+    return None if home is None else home / REMOTE_CACHE_FILENAME
 
 
 def _empty() -> dict[str, Any]:

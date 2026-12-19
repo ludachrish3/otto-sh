@@ -298,7 +298,7 @@ def gate_env(monkeypatch, tmp_path):
     """Point the sidecar cache at tmp_path and stub the gate's local inputs."""
     main = tmp_path / ".otto" / "completion_cache.json"
     main.parent.mkdir(parents=True)
-    monkeypatch.setattr("otto.config.completion_cache._cache_path", lambda: main)
+    monkeypatch.setattr("otto.config.completion_cache.workspace_cache_home", lambda: main.parent)
     monkeypatch.setattr(
         "otto.declared.get_projects",
         lambda: [fake_project(settings={"reservations": {"backend": "json"}})],
@@ -893,7 +893,7 @@ def real_listing_cache(monkeypatch, tmp_path):
     """
     main = tmp_path / ".otto" / "completion_cache.json"
     main.parent.mkdir(parents=True)
-    monkeypatch.setattr("otto.config.completion_cache._cache_path", lambda: main)
+    monkeypatch.setattr("otto.config.completion_cache.workspace_cache_home", lambda: main.parent)
     monkeypatch.setattr(rc, "_reservation_allows", lambda chain: True)
     monkeypatch.setattr(rc, "_release_context", lambda token: None)
     return main

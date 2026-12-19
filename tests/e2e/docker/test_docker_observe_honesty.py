@@ -6,7 +6,6 @@ with the docker verbs, and compares. The verbs' output parsers are pinned
 hostless in tests/unit/docker/test_honesty_parsers.py.
 """
 
-import json
 import uuid
 
 import pytest
@@ -339,9 +338,17 @@ def _daemon_pairs(host: str, command: str, xdir) -> "list[list[str]]":
 
 
 def _observed_entry(xdir, host: str, kind: str) -> dict:
-    """The sub-entry the subprocess wrote; its OTTO_HOME is ``xdir / "otto-home"``."""
-    (cache,) = list((xdir / "otto-home").rglob("completion_cache.json"))
-    return json.loads(cache.read_text())["__docker_observed__"]["hosts"][host][kind]
+    """The sub-entry the subprocess wrote to the ``docker_observed`` sub-cache.
+
+    Its OTTO_HOME is ``xdir / "otto-home"``, which holds this test's one workspace.
+    """
+    from otto.config.completion_cache import DOCKER_OBSERVED_KEY
+    from otto.subcache import read_record
+
+    (path,) = list((xdir / "otto-home").rglob("docker_observed.json"))
+    record = read_record(str(path))
+    assert record is not None, f"{path} is not a readable record"
+    return record.payload[DOCKER_OBSERVED_KEY]["hosts"][host][kind]
 
 
 def test_ps_records_exactly_the_containers_the_daemon_lists(

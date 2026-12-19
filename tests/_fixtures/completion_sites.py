@@ -18,6 +18,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from otto.subcache import full_row
+
 
 @dataclass(frozen=True)
 class CompletionNode:
@@ -141,7 +143,7 @@ def completion_sites(tree: dict[str, Any]) -> list[CompletionSite]:
             shape=_shape(param),
         )
         for entry in completion_nodes(tree)
-        for param in entry.node["params"]
+        for param in map(full_row, entry.node["params"])
         if param["takes_value"]
     ]
 

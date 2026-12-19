@@ -22,42 +22,54 @@ def _run(argv, *, home, xdir, roots=PROJECT1):
     )
 
 
-def _run_root_help(*, home, xdir, roots=PROJECT1):
-    """Seed/refresh the cache through root ``--help``, one of the two readers.
+def _run_tab(*, home, xdir, roots=PROJECT1):
+    """Have a TAB build the workspace's sub-caches, and wait for the refresher to let go.
 
-    Migrated off ``run --list-instructions`` (spec §4.2): ordinary dispatch no
-    longer performs any completion-cache I/O, so an invocation that seeds the
-    cache must go through a reader — completion or root help. Root help needs
-    the bare ``["--help"]`` argv tail (``ROOT_HELP_ARGV`` is an exact-match
-    check against ``sys.argv[1:]``), so this skips ``_run``'s ``-R`` prefix,
-    which the reservation gate that root help never reaches doesn't need
-    anyway.
+    A TAB is the reader that builds what it misses (ordinary dispatch performs
+    no completion-cache I/O at all, spec §4.2). Its bounded build is given room,
+    so the records are there when it answers.
     """
-    return run_otto(
-        ["--help"],
+    from otto.subcache import BUILD_TIMEOUT_ENV_VAR
+    from tests._fixtures.recorded_tab import settle
+
+    env = {"OTTOPATH": str(roots), "OTTO_HOME": str(home)}
+    result = run_otto(
+        [],
         xdir=xdir,
         roots=None,
-        extra_env={"OTTOPATH": str(roots), "OTTO_HOME": str(home)},
+        extra_env={
+            **env,
+            "_OTTO_COMPLETE": "complete_bash",
+            "COMP_WORDS": "otto ",
+            "COMP_CWORD": "1",
+            BUILD_TIMEOUT_ENV_VAR: "60",
+        },
     )
+    settle(env)
+    return result
+
+
+def _workspaces(home):
+    """Each workspace home under *home* that holds a ``registered`` record."""
+    return sorted({p.parents[2] for p in home.rglob("registered.json")})
 
 
 class TestCacheLandsInTheWorkspaceHome:
     def test_a_cache_warm_writes_under_the_home_and_leaves_the_xdir_clean(self, tmp_path):
-        """Migrated off ``run --list-instructions`` to root ``--help`` (spec §4.2).
+        """A TAB has its sub-caches built under the workspace home (spec §4.2).
 
         The original premise -- an ordinary subcommand writes the cache -- no
         longer holds: ordinary dispatch performs no completion-cache I/O at
-        all. Root help is one of the two remaining readers/writers, so it
-        seeds the cache here instead.
+        all. A TAB is the reader that builds what it misses, so it seeds here.
         """
         home, xdir = tmp_path / "home", tmp_path / "xdir"
         xdir.mkdir()
-        result = _run_root_help(home=home, xdir=xdir)
+        result = _run_tab(home=home, xdir=xdir)
         assert result.returncode == 0, result.stderr
 
-        caches = list(home.rglob("completion_cache.json"))
-        assert caches, f"no cache written under {home}; tree: {list(home.rglob('*'))}"
-        assert caches[0].parent.parent == home, caches[0]
+        workspaces = _workspaces(home)
+        assert workspaces, f"no sub-cache written under {home}; tree: {list(home.rglob('*'))}"
+        assert workspaces[0].parent == home, workspaces[0]
 
         assert not (xdir / ".otto").exists(), (
             f"the xdir must stay clean of caches; found {list(xdir.rglob('*'))}"
@@ -67,7 +79,7 @@ class TestCacheLandsInTheWorkspaceHome:
         """The deduplication the relocation buys, and could not be tested before.
 
         The cache's content was always a pure function of the workspace --
-        the names digest hashes each project's settings, init modules and lab
+        each record's inputs are each project's settings, init modules and lab
         files and nothing else -- but its LOCATION was the xdir, so invoking otto from N
         directories against the same projects maintained N byte-identical caches.
         Keyed by the workspace instead, two xdirs share one cache.
@@ -75,9 +87,8 @@ class TestCacheLandsInTheWorkspaceHome:
         Not a restatement of the unit tests: those pin the key as a pure
         function, this pins that the running binary actually stores by it.
 
-        Migrated off ``run --list-instructions`` to root ``--help`` (spec
-        §4.2): ordinary dispatch no longer writes the cache, so seeding it
-        from each xdir now goes through root help, one of the two readers.
+        Seeded from each xdir by a TAB (spec §4.2): ordinary dispatch does not
+        write the caches.
         """
         home = tmp_path / "home"
         first, second = tmp_path / "x1", tmp_path / "x2"
@@ -85,10 +96,10 @@ class TestCacheLandsInTheWorkspaceHome:
         second.mkdir()
 
         for xdir in (first, second):
-            result = _run_root_help(home=home, xdir=xdir)
+            result = _run_tab(home=home, xdir=xdir)
             assert result.returncode == 0, result.stderr
 
-        caches = sorted(home.rglob("completion_cache.json"))
-        assert len(caches) == 1, f"expected one cache for one workspace, got {caches}"
+        workspaces = _workspaces(home)
+        assert len(workspaces) == 1, f"expected one cache for one workspace, got {workspaces}"
         for xdir in (first, second):
             assert not (xdir / ".otto").exists(), f"{xdir} still holds a cache"

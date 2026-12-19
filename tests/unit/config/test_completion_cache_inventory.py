@@ -1,4 +1,9 @@
-"""The completion digest tracks the process inventory, and the enumeration uses it (spec §11).
+"""The completion caches track the process inventory, and the enumeration uses it (spec §11).
+
+The inventory is decided once (:func:`otto.config.completion_cache.inventory_decision`):
+its line, which every remaining digest folds in (the lab-source and tunnel
+records), whether it is cacheable, and the files a ``labs_hosts`` record
+records as its inputs.
 
 ``OTTO_HOME`` is relocated INSIDE every test: ``build_inventory`` falls back
 to ``~/.otto/settings.toml``, so a dev machine that declares an inventory
@@ -49,10 +54,18 @@ def _project(
 
 
 def _digest(projects) -> str:
-    """The ``names`` section's digest: every section ends with the inventory's line."""
-    from otto.config.cache_sections import section_by_name, section_digest
+    """The inventory's line, which every digest folds in."""
+    return cc.inventory_decision(projects).text
 
-    return section_digest(section_by_name("names"), projects)
+
+def _inventory_block(projects) -> dict:
+    """The inventory's freshness as a ``labs_hosts`` record's inputs check it (spec §3.2)."""
+    from otto.config.completion_tree import stat_triple
+
+    kind, paths = cc.inventory_decision(projects).files()
+    if kind != "stat":
+        return {"kind": kind}
+    return {"kind": "stat", "files": [stat_triple(p) for p in paths]}
 
 
 def _with_inventory(project, inventory_settings: dict):
@@ -199,7 +212,7 @@ def test_an_undeclared_workspace_keeps_the_stable_line(tmp_path, monkeypatch):
             _write_user_settings(home, user)
         project = _named(tmp_path, f"sut-{index}", settings=settings)
 
-        digest = cc._inventory_fingerprint([project])
+        digest = cc.inventory_decision([project])
         assert (digest.text, digest.cacheable) == ("none", True), case
         assert digest.text == _through_the_builder([project]), case
 
@@ -237,7 +250,7 @@ def test_each_declaration_form_moves_the_line_off_none(tmp_path, monkeypatch):
             _write_user_settings(home, user)
         project = _named(tmp_path, "sut", settings=settings)
 
-        digest = cc._inventory_fingerprint([project])
+        digest = cc.inventory_decision([project])
         assert digest.cacheable is True, case
         assert digest.text not in ("none", "None"), case
         assert digest.text == _through_the_builder([project]), case
@@ -247,7 +260,7 @@ def test_a_backend_change_moves_the_line(tmp_path, monkeypatch):
     """One project, one settings file, two backends: the line follows the backend."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _named(tmp_path, "sut", settings={"inventory": _json_inventory(tmp_path, _RECORD)})
-    json_line = cc.inventory_digest_text([project])
+    json_line = _digest([project])
 
     class _Fixed(_Uncacheable):
         def fingerprint(self):
@@ -255,8 +268,8 @@ def test_a_backend_change_moves_the_line(tmp_path, monkeypatch):
 
     with _registered("fixed-test", _Fixed) as table:
         other = _resettled(project, {"inventory": table})
-        assert cc.inventory_digest_text([other]) == "fixed:1"
-        assert cc.inventory_digest_text([other]) != json_line
+        assert _digest([other]) == "fixed:1"
+        assert _digest([other]) != json_line
     assert json_line not in ("none", "fixed:1")
 
 
@@ -285,7 +298,7 @@ def test_a_refused_or_unreadable_declaration_keeps_its_error_line(tmp_path, monk
             _write_user_settings(home, user)
         project = _named(tmp_path, f"sut-{index}", settings=settings)
 
-        digest = cc._inventory_fingerprint([project])
+        digest = cc.inventory_decision([project])
         assert digest.cacheable is False, case
         assert digest.text.startswith("error:Inventory"), case
         assert digest.text == _through_the_builder([project]), case
@@ -341,34 +354,37 @@ def test_an_uncacheable_backend_never_matches_its_own_entry(tmp_path, monkeypatc
         assert _digest([project]) != _digest([project])
 
 
+def _tunnel_entries() -> dict:
+    """The entries of the workspace's ``tunnels`` sub-cache, ``{}`` when it holds none."""
+    from otto.subcache import TUNNELS_KEY, read_record, record_path
+
+    directory = cc.subcache_dir()
+    assert directory is not None
+    record = read_record(record_path(str(directory), "tunnels"))
+    return {} if record is None else record.payload.get(TUNNELS_KEY, {}).get("entries", {})
+
+
 def test_an_uncacheable_inventory_writes_nothing_at_all(tmp_path, monkeypatch):
-    """The other half of the clock-stamped digest: the WRITERS must stand down.
+    """The other half of the clock-stamped digest: the digest-keyed writer must stand down.
 
     A digest that never matches is correct on the read side and catastrophic
-    on the write side — every writer merges into the existing file and none
-    prunes, so each otto invocation would append one dead entry, forever, to
-    a file every TAB parses whole. Both digest-keyed writers are checked,
-    not just the largest: the payloads differ, the growth does not.
+    on the write side — the writer merges into the existing file and nothing
+    prunes, so each otto invocation would append one dead entry, forever.
     """
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     with _registered("uncacheable-write-test", _Uncacheable) as table:
         project = _project(tmp_path, table)
-        cache_path = cc._cache_path()
-        assert cache_path is not None
-
         for _ in range(2):
-            cc.write_cache([project], [], ["dut"])
             cc.record_tunnel_ids([project], ["tun-abc123def456-22"])
 
-        entries = json.loads(cache_path.read_text()) if cache_path.is_file() else {}
+        entries = _tunnel_entries()
         assert entries == {}, f"an uncacheable inventory must leave no entry behind, got {entries}"
 
     # Positive control, same project shape with a CACHEABLE inventory: the
-    # writers are not simply broken. Without this a `return` at the top of
-    # write_cache would pass the assertion above.
+    # writer is not simply broken.
     cacheable = _project(tmp_path, _json_inventory(tmp_path, _RECORD))
-    cc.write_cache([cacheable], [], ["dut"])
-    assert cc.read_cache([cacheable]) is not None
+    cc.record_tunnel_ids([cacheable], ["tun-abc123def456-22"])
+    assert cc.read_tunnel_ids([cacheable]) == ["tun-abc123def456-22"]
 
 
 def test_a_backend_whose_freshness_probe_raises_does_not_crash_the_command(tmp_path, monkeypatch):
@@ -376,17 +392,18 @@ def test_a_backend_whose_freshness_probe_raises_does_not_crash_the_command(tmp_p
 
     ``construct_inventory`` wraps only ``TypeError``/``ValueError`` from a
     third-party CONSTRUCTOR, so a probe raising ``RuntimeError`` reaches
-    the section digest — which runs inside ``write_cache``, past
-    ``otto.cli.main``'s ``suppress(OSError)``, and would traceback an
-    otherwise-successful command after its real work was already done.
+    the decision — which runs inside a ``labs_hosts`` build and the tunnel
+    writer, and would traceback an otherwise-successful command after its
+    real work was already done.
     """
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     with _registered("exploding-test", _Exploding) as table:
         project = _project(tmp_path, table)
-        digest = _digest([project])
-        assert isinstance(digest, str)
-        assert len(digest) == 64  # sha256 hex — a real digest, not a swallowed None
-        cc.write_cache([project], [], ["dut"])  # must not raise
+        decided = cc.inventory_decision([project])
+        assert decided.failed
+        assert decided.text, "the error text is the state, not a swallowed None"
+        assert decided.files().kind == "opaque"
+        cc.record_tunnel_ids([project], ["tun-abc123def456-22"])  # must not raise
 
 
 def test_an_erroring_probe_writes_nothing_either(tmp_path, monkeypatch):
@@ -405,22 +422,17 @@ def test_an_erroring_probe_writes_nothing_either(tmp_path, monkeypatch):
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     with _registered("exploding-write-test", _Exploding) as table:
         project = _project(tmp_path, table)
-        cache_path = cc._cache_path()
-        assert cache_path is not None
-
         for _ in range(2):
-            cc.write_cache([project], [], ["dut"])
             cc.record_tunnel_ids([project], ["tun-abc123def456-22"])
 
-        entries = json.loads(cache_path.read_text()) if cache_path.is_file() else {}
+        entries = _tunnel_entries()
         assert entries == {}, f"a failed probe must leave no entry behind, got {entries}"
 
-    # Positive control, same shape with a WORKING inventory: the writers are
-    # not simply broken. Without it a bare `return` in write_cache would
-    # satisfy the assertion above.
+    # Positive control, same shape with a WORKING inventory: the writer is not
+    # simply broken.
     working = _project(tmp_path, _json_inventory(tmp_path, _RECORD))
-    cc.write_cache([working], [], ["dut"])
-    assert cc.read_cache([working]) is not None
+    cc.record_tunnel_ids([working], ["tun-abc123def456-22"])
+    assert cc.read_tunnel_ids([working]) == ["tun-abc123def456-22"]
 
 
 def test_a_referenced_host_completes_only_with_the_inventory(tmp_path, monkeypatch):
@@ -621,17 +633,14 @@ def _example_backend(name: str):
         LAB_REPOSITORIES.unregister(name=name)
 
 
-def test_a_named_inventory_change_moves_the_digest_and_the_shim(tmp_path, monkeypatch):
+def test_a_named_inventory_change_moves_the_digest_and_an_input(tmp_path, monkeypatch):
     """Review Focus 2: a NON-default inventory's file change invalidates completion.
 
     ``virtual`` is rewritten with a different size (an mtime-only change can
-    land inside one timestamp tick). The digest moves, and the real shim's
-    inventory pass hands over on the block written before the change.
+    land inside one timestamp tick). The digest moves, and the refresher's
+    input check (``moved_input``) sees it on the triples written before it.
     """
-    import pytest
-
-    from otto import _shim_complete as sc
-    from otto.config.completion_tree import inventory_block
+    from otto.subcache import moved_input
 
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     virtual = tmp_path / "sut" / "virtual.json"
@@ -644,15 +653,14 @@ def test_a_named_inventory_change_moves_the_digest_and_the_shim(tmp_path, monkey
         },
     )
     before = _digest([project])
-    block = inventory_block([project])
+    block = _inventory_block([project])
     assert block["kind"] == "stat"
-    sc._inventory_pass(block)  # nothing changed yet: the shim answers
+    assert moved_input(block["files"]) is None  # nothing changed yet
 
     virtual.write_text(json.dumps({"k": {"ip": "10.0.2.1"}, "k2": {"ip": "10.0.2.2"}}))
 
     assert _digest([project]) != before
-    with pytest.raises(sc.Handover):
-        sc._inventory_pass(block)
+    assert moved_input(block["files"]) == f"{virtual} changed"
 
 
 def test_a_default_only_workspace_keeps_its_block_and_digest(tmp_path, monkeypatch):
@@ -662,15 +670,15 @@ def test_a_default_only_workspace_keeps_its_block_and_digest(tmp_path, monkeypat
     inventory line is the json backend's own fingerprint, the shim block is
     its one file, and ``otto cache info`` names its label.
     """
-    from otto.config.completion_tree import inventory_block, stat_triple
+    from otto.config.completion_tree import stat_triple
     from otto.inventory.json_backend import JsonInventory
 
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, _json_inventory(tmp_path, _RECORD))
     alone = JsonInventory(path=(tmp_path / "sut" / "inventory.json").resolve())
 
-    assert cc.inventory_digest_text([project]) == alone.fingerprint()
-    assert inventory_block([project]) == {"kind": "stat", "files": [stat_triple(alone.path)]}
+    assert _digest([project]) == alone.fingerprint()
+    assert _inventory_block([project]) == {"kind": "stat", "files": [stat_triple(alone.path)]}
     assert cc.describe_inventory([project]) == cc.InventoryDescription(text=alone.label)
 
 
@@ -955,7 +963,6 @@ def test_a_status_call_never_runs_outside_the_deadline(tmp_path, monkeypatch):
 
 def test_an_opaque_named_inventory_makes_the_block_opaque(tmp_path, monkeypatch):
     """A named inventory that names no freshness files makes the whole block opaque."""
-    from otto.config.completion_tree import inventory_block
     from tests._fixtures.named_inventory import register_lookup_counting
 
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
@@ -968,7 +975,7 @@ def test_an_opaque_named_inventory_makes_the_block_opaque(tmp_path, monkeypatch)
             "inventories": [{"name": "lab2", "backend": "fake:opaque"}],
         },
     )
-    assert inventory_block([project]) == {"kind": "opaque"}
+    assert _inventory_block([project]) == {"kind": "opaque"}
 
 
 def test_a_broken_named_inventory_empties_completion_and_warns_once(tmp_path, monkeypatch, caplog):
@@ -1053,20 +1060,15 @@ def test_the_names_payload_carries_every_declared_inventory_name(tmp_path, monke
         names = cc.collect_inventory_names([project])
     assert names == ["default", "physical"]
 
-    cc.write_cache([project], [], ["local"], inventory_names=names)
-    assert cc.read_cache([project])["inventory_names"] == ["default", "physical"]
-
 
 def test_the_shim_answers_the_inventory_option_from_the_cache(tmp_path, monkeypatch):
     """A warm ``otto inventory list --inventory <TAB>`` never starts Python."""
     import os
 
-    import otto.config.project as config_project
     from otto import _shim_complete as sc
     from otto import bootstrap
-    from otto.cli.main import PENDING_SUBCMD_ARGS_KEY, app
-    from otto.config.completion_tree import build_shim_payload
     from tests._fixtures.project_scaffold import make_project
+    from tests._fixtures.subcache_records import build_subcaches
 
     data = tmp_path / "data"
     default = _records_file(data / "default.json", {"k": {"ip": "10.0.0.1"}})
@@ -1080,14 +1082,7 @@ def test_the_shim_answers_the_inventory_option_from_the_cache(tmp_path, monkeypa
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     bootstrap.invalidate()
     try:
-        projects = config_project.discover().projects
-        cc.write_cache(
-            projects,
-            [],
-            ["local"],
-            inventory_names=cc.collect_inventory_names(projects),
-            shim=build_shim_payload(projects, app=app, pending_key=PENDING_SUBCMD_ARGS_KEY),
-        )
+        build_subcaches(bootstrap.bootstrap().projects)
         environ = {
             **os.environ,
             "_OTTO_COMPLETE": "complete_bash",

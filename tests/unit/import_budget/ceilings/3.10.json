@@ -69,8 +69,8 @@
     "completion_docker_observed_warm": {
       "by_bucket": {
         "fd": 22,
-        "other": 103,
-        "otto:*": 6,
+        "other": 100,
+        "otto:*": 7,
         "otto:__init__": 2,
         "otto:__init__.abi3.so": 1,
         "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
@@ -82,22 +82,127 @@
         "otto:_shim_complete.cpython-310.pyc": 1,
         "otto:home_root": 2,
         "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
         "site:*": 9,
         "site:otto_sh": 4,
-        "stdlib": 209,
-        "workspace": 10
+        "stdlib": 205,
+        "workspace": 6
       },
       "by_process": {
-        "python": 378
+        "python": 371
       },
-      "file_ops": 378,
-      "workspace": 10
+      "cache_io_calls": 6,
+      "cache_read_bytes": 54445,
+      "file_ops": 371,
+      "workspace": 6
+    },
+    "completion_host_cold": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 101,
+        "otto:*": 9,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:atomic_file": 2,
+        "otto:atomic_file.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "otto:subcache_refresh": 2,
+        "otto:subcache_refresh.cpython-310.pyc": 1,
+        "site:*": 10,
+        "site:otto_sh": 4,
+        "stdlib": 219,
+        "workspace": 50
+      },
+      "by_process": {
+        "python": 439
+      },
+      "cache_io_calls": 16,
+      "cache_read_bytes": 56723,
+      "file_ops": 439,
+      "workspace": 50
+    },
+    "completion_host_verbs_cold": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 101,
+        "otto:*": 9,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:atomic_file": 2,
+        "otto:atomic_file.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "otto:subcache_refresh": 2,
+        "otto:subcache_refresh.cpython-310.pyc": 1,
+        "site:*": 10,
+        "site:otto_sh": 4,
+        "stdlib": 219,
+        "workspace": 43
+      },
+      "by_process": {
+        "python": 432
+      },
+      "cache_io_calls": 14,
+      "cache_read_bytes": 103538,
+      "file_ops": 432,
+      "workspace": 43
+    },
+    "completion_host_verbs_warm": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 100,
+        "otto:*": 7,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "site:*": 9,
+        "site:otto_sh": 4,
+        "stdlib": 205,
+        "workspace": 7
+      },
+      "by_process": {
+        "python": 372
+      },
+      "cache_io_calls": 8,
+      "cache_read_bytes": 103357,
+      "file_ops": 372,
+      "workspace": 7
     },
     "completion_host_warm": {
       "by_bucket": {
         "fd": 22,
-        "other": 103,
-        "otto:*": 6,
+        "other": 100,
+        "otto:*": 7,
         "otto:__init__": 2,
         "otto:__init__.abi3.so": 1,
         "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
@@ -109,23 +214,26 @@
         "otto:_shim_complete.cpython-310.pyc": 1,
         "otto:home_root": 2,
         "otto:home_root.cpython-310.pyc": 1,
-        "otto:templating": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
         "site:*": 9,
         "site:otto_sh": 4,
-        "stdlib": 209,
-        "workspace": 15
+        "stdlib": 205,
+        "workspace": 7
       },
       "by_process": {
-        "python": 384
+        "python": 372
       },
-      "file_ops": 384,
-      "workspace": 15
+      "cache_io_calls": 8,
+      "cache_read_bytes": 56447,
+      "file_ops": 372,
+      "workspace": 7
     },
     "completion_hosts_past_sep_handover": {
       "by_bucket": {
-        "fd": 98,
-        "other": 213,
-        "otto:*": 31,
+        "fd": 100,
+        "other": 169,
+        "otto:*": 34,
         "otto:__init__": 2,
         "otto:__init__.abi3.so": 1,
         "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
@@ -139,8 +247,10 @@
         "otto:_terminal.cpython-310.pyc": 1,
         "otto:bootstrap": 2,
         "otto:bootstrap.cpython-310.pyc": 1,
+        "otto:cancel_safe": 2,
+        "otto:cancel_safe.cpython-310.pyc": 1,
         "otto:cli": 33,
-        "otto:config": 53,
+        "otto:config": 49,
         "otto:console": 2,
         "otto:console.cpython-310.pyc": 1,
         "otto:declared": 2,
@@ -149,12 +259,12 @@
         "otto:errors.cpython-310.pyc": 1,
         "otto:home_root": 2,
         "otto:home_root.cpython-310.pyc": 1,
-        "otto:host": 231,
+        "otto:host": 227,
         "otto:instruction_catalog": 2,
         "otto:instruction_catalog.cpython-310.pyc": 1,
         "otto:instructions": 2,
         "otto:instructions.cpython-310.pyc": 1,
-        "otto:inventory": 37,
+        "otto:inventory": 41,
         "otto:labs": 53,
         "otto:layout": 2,
         "otto:layout.cpython-310.pyc": 1,
@@ -164,11 +274,15 @@
         "otto:monitor": 17,
         "otto:params": 2,
         "otto:params.cpython-310.pyc": 1,
-        "otto:project": 29,
+        "otto:pre_lab_scope": 2,
+        "otto:pre_lab_scope.cpython-310.pyc": 1,
+        "otto:project": 25,
         "otto:registry": 2,
         "otto:registry.cpython-310.pyc": 1,
         "otto:result": 2,
         "otto:result.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
         "otto:templating": 17,
         "otto:tunnel": 33,
         "otto:utils": 2,
@@ -190,22 +304,358 @@
         "site:typing_extensions": 3,
         "site:typing_inspection": 17,
         "stdlib": 741,
-        "workspace": 33
+        "workspace": 24
       },
       "by_process": {
-        "python": 2566
+        "python": 2519
       },
-      "file_ops": 2566,
-      "workspace": 33
+      "cache_io_calls": 6,
+      "cache_read_bytes": 55456,
+      "file_ops": 2519,
+      "workspace": 24
+    },
+    "completion_instruction_options_cold": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 101,
+        "otto:*": 9,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:atomic_file": 2,
+        "otto:atomic_file.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "otto:subcache_refresh": 2,
+        "otto:subcache_refresh.cpython-310.pyc": 1,
+        "site:*": 10,
+        "site:otto_sh": 4,
+        "stdlib": 219,
+        "workspace": 35
+      },
+      "by_process": {
+        "python": 424
+      },
+      "cache_io_calls": 8,
+      "cache_read_bytes": 54146,
+      "file_ops": 424,
+      "workspace": 35
+    },
+    "completion_instruction_options_warm": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 100,
+        "otto:*": 7,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "site:*": 9,
+        "site:otto_sh": 4,
+        "stdlib": 205,
+        "workspace": 5
+      },
+      "by_process": {
+        "python": 370
+      },
+      "cache_io_calls": 4,
+      "cache_read_bytes": 54055,
+      "file_ops": 370,
+      "workspace": 5
+    },
+    "completion_instructions_cold": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 101,
+        "otto:*": 9,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:atomic_file": 2,
+        "otto:atomic_file.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "otto:subcache_refresh": 2,
+        "otto:subcache_refresh.cpython-310.pyc": 1,
+        "site:*": 10,
+        "site:otto_sh": 4,
+        "stdlib": 219,
+        "workspace": 35
+      },
+      "by_process": {
+        "python": 424
+      },
+      "cache_io_calls": 8,
+      "cache_read_bytes": 54141,
+      "file_ops": 424,
+      "workspace": 35
+    },
+    "completion_instructions_warm": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 100,
+        "otto:*": 7,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "site:*": 9,
+        "site:otto_sh": 4,
+        "stdlib": 205,
+        "workspace": 5
+      },
+      "by_process": {
+        "python": 370
+      },
+      "cache_io_calls": 4,
+      "cache_read_bytes": 54059,
+      "file_ops": 370,
+      "workspace": 5
+    },
+    "completion_labs_cold": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 101,
+        "otto:*": 9,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:atomic_file": 2,
+        "otto:atomic_file.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "otto:subcache_refresh": 2,
+        "otto:subcache_refresh.cpython-310.pyc": 1,
+        "site:*": 10,
+        "site:otto_sh": 4,
+        "stdlib": 219,
+        "workspace": 42
+      },
+      "by_process": {
+        "python": 431
+      },
+      "cache_io_calls": 12,
+      "cache_read_bytes": 55632,
+      "file_ops": 431,
+      "workspace": 42
+    },
+    "completion_labs_warm": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 100,
+        "otto:*": 7,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "site:*": 9,
+        "site:otto_sh": 4,
+        "stdlib": 205,
+        "workspace": 6
+      },
+      "by_process": {
+        "python": 371
+      },
+      "cache_io_calls": 6,
+      "cache_read_bytes": 55455,
+      "file_ops": 371,
+      "workspace": 6
+    },
+    "completion_options_cold": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 101,
+        "otto:*": 9,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:atomic_file": 2,
+        "otto:atomic_file.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "otto:subcache_refresh": 2,
+        "otto:subcache_refresh.cpython-310.pyc": 1,
+        "site:*": 10,
+        "site:otto_sh": 4,
+        "stdlib": 219,
+        "workspace": 37
+      },
+      "by_process": {
+        "python": 426
+      },
+      "cache_io_calls": 8,
+      "cache_read_bytes": 54150,
+      "file_ops": 426,
+      "workspace": 37
+    },
+    "completion_options_warm": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 100,
+        "otto:*": 7,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "site:*": 9,
+        "site:otto_sh": 4,
+        "stdlib": 205,
+        "workspace": 5
+      },
+      "by_process": {
+        "python": 370
+      },
+      "cache_io_calls": 4,
+      "cache_read_bytes": 54057,
+      "file_ops": 370,
+      "workspace": 5
+    },
+    "completion_project_cold": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 101,
+        "otto:*": 9,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:atomic_file": 2,
+        "otto:atomic_file.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "otto:subcache_refresh": 2,
+        "otto:subcache_refresh.cpython-310.pyc": 1,
+        "site:*": 10,
+        "site:otto_sh": 4,
+        "stdlib": 219,
+        "workspace": 35
+      },
+      "by_process": {
+        "python": 424
+      },
+      "cache_io_calls": 8,
+      "cache_read_bytes": 54147,
+      "file_ops": 424,
+      "workspace": 35
+    },
+    "completion_project_due": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 101,
+        "otto:*": 9,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:atomic_file": 2,
+        "otto:atomic_file.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "otto:subcache_refresh": 2,
+        "otto:subcache_refresh.cpython-310.pyc": 1,
+        "site:*": 10,
+        "site:otto_sh": 4,
+        "stdlib": 219,
+        "workspace": 19
+      },
+      "by_process": {
+        "python": 408
+      },
+      "cache_io_calls": 10,
+      "cache_read_bytes": 80270,
+      "file_ops": 408,
+      "workspace": 19
     },
     "completion_project_handover": {
       "by_bucket": {
         "fd": 92,
-        "other": 169,
+        "other": 161,
         "otto:*": 30,
         "otto:__init__": 2,
         "otto:__init__.abi3.so": 1,
-        "otto:__init__.cpython-310-x86_64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
         "otto:__init__.cpython-310.pyc": 1,
         "otto:__init__.so": 1,
         "otto:_shim": 2,
@@ -231,7 +681,6 @@
         "otto:instruction_catalog.cpython-310.pyc": 1,
         "otto:instructions": 2,
         "otto:instructions.cpython-310.pyc": 1,
-        "otto:inventory": 17,
         "otto:labs": 13,
         "otto:layout": 2,
         "otto:layout.cpython-310.pyc": 1,
@@ -247,6 +696,8 @@
         "otto:registry.cpython-310.pyc": 1,
         "otto:result": 2,
         "otto:result.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
         "otto:tunnel": 33,
         "otto:utils": 2,
         "otto:utils.cpython-310.pyc": 1,
@@ -267,19 +718,21 @@
         "site:typing_extensions": 3,
         "site:typing_inspection": 17,
         "stdlib": 727,
-        "workspace": 35
+        "workspace": 25
       },
       "by_process": {
-        "python": 2033
+        "python": 2001
       },
-      "file_ops": 2033,
-      "workspace": 35
+      "cache_io_calls": 4,
+      "cache_read_bytes": 54055,
+      "file_ops": 2001,
+      "workspace": 25
     },
     "completion_project_warm": {
       "by_bucket": {
         "fd": 22,
-        "other": 103,
-        "otto:*": 6,
+        "other": 100,
+        "otto:*": 7,
         "otto:__init__": 2,
         "otto:__init__.abi3.so": 1,
         "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
@@ -291,22 +744,26 @@
         "otto:_shim_complete.cpython-310.pyc": 1,
         "otto:home_root": 2,
         "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
         "site:*": 9,
         "site:otto_sh": 4,
-        "stdlib": 209,
-        "workspace": 10
+        "stdlib": 205,
+        "workspace": 5
       },
       "by_process": {
-        "python": 378
+        "python": 370
       },
-      "file_ops": 378,
-      "workspace": 10
+      "cache_io_calls": 4,
+      "cache_read_bytes": 54060,
+      "file_ops": 370,
+      "workspace": 5
     },
     "completion_remote_path_hit": {
       "by_bucket": {
-        "fd": 100,
-        "other": 195,
-        "otto:*": 35,
+        "fd": 102,
+        "other": 170,
+        "otto:*": 39,
         "otto:__init__": 2,
         "otto:__init__.abi3.so": 1,
         "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
@@ -320,8 +777,10 @@
         "otto:_terminal.cpython-310.pyc": 1,
         "otto:bootstrap": 2,
         "otto:bootstrap.cpython-310.pyc": 1,
+        "otto:cancel_safe": 2,
+        "otto:cancel_safe.cpython-310.pyc": 1,
         "otto:cli": 49,
-        "otto:config": 57,
+        "otto:config": 53,
         "otto:console": 2,
         "otto:console.cpython-310.pyc": 1,
         "otto:declared": 2,
@@ -333,14 +792,16 @@
         "otto:fleet.cpython-310.pyc": 1,
         "otto:home_root": 2,
         "otto:home_root.cpython-310.pyc": 1,
-        "otto:host": 275,
+        "otto:host": 271,
         "otto:instruction_catalog": 2,
         "otto:instruction_catalog.cpython-310.pyc": 1,
         "otto:instructions": 2,
         "otto:instructions.cpython-310.pyc": 1,
-        "otto:inventory": 37,
+        "otto:inventory": 41,
         "otto:invocation": 2,
         "otto:invocation.cpython-310.pyc": 1,
+        "otto:lab_view": 2,
+        "otto:lab_view.cpython-310.pyc": 1,
         "otto:labs": 53,
         "otto:layout": 2,
         "otto:layout.cpython-310.pyc": 1,
@@ -350,7 +811,9 @@
         "otto:monitor": 17,
         "otto:params": 2,
         "otto:params.cpython-310.pyc": 1,
-        "otto:project": 29,
+        "otto:pre_lab_scope": 2,
+        "otto:pre_lab_scope.cpython-310.pyc": 1,
+        "otto:project": 25,
         "otto:registry": 2,
         "otto:registry.cpython-310.pyc": 1,
         "otto:reservations": 29,
@@ -358,7 +821,9 @@
         "otto:result.cpython-310.pyc": 1,
         "otto:run_context": 2,
         "otto:run_context.cpython-310.pyc": 1,
-        "otto:session": 17,
+        "otto:session": 21,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
         "otto:utils": 2,
         "otto:utils.cpython-310.pyc": 1,
         "otto:version": 2,
@@ -378,19 +843,21 @@
         "site:typing_extensions": 3,
         "site:typing_inspection": 17,
         "stdlib": 741,
-        "workspace": 53
+        "workspace": 33
       },
       "by_process": {
-        "python": 2656
+        "python": 2625
       },
-      "file_ops": 2656,
-      "workspace": 53
+      "cache_io_calls": 12,
+      "cache_read_bytes": 104326,
+      "file_ops": 2625,
+      "workspace": 33
     },
     "completion_remote_path_hit_reserved": {
       "by_bucket": {
-        "fd": 100,
-        "other": 223,
-        "otto:*": 35,
+        "fd": 102,
+        "other": 176,
+        "otto:*": 39,
         "otto:__init__": 2,
         "otto:__init__.abi3.so": 1,
         "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
@@ -404,8 +871,10 @@
         "otto:_terminal.cpython-310.pyc": 1,
         "otto:bootstrap": 2,
         "otto:bootstrap.cpython-310.pyc": 1,
+        "otto:cancel_safe": 2,
+        "otto:cancel_safe.cpython-310.pyc": 1,
         "otto:cli": 49,
-        "otto:config": 57,
+        "otto:config": 53,
         "otto:console": 2,
         "otto:console.cpython-310.pyc": 1,
         "otto:declared": 2,
@@ -417,14 +886,16 @@
         "otto:fleet.cpython-310.pyc": 1,
         "otto:home_root": 2,
         "otto:home_root.cpython-310.pyc": 1,
-        "otto:host": 275,
+        "otto:host": 271,
         "otto:instruction_catalog": 2,
         "otto:instruction_catalog.cpython-310.pyc": 1,
         "otto:instructions": 2,
         "otto:instructions.cpython-310.pyc": 1,
-        "otto:inventory": 37,
+        "otto:inventory": 41,
         "otto:invocation": 2,
         "otto:invocation.cpython-310.pyc": 1,
+        "otto:lab_view": 2,
+        "otto:lab_view.cpython-310.pyc": 1,
         "otto:labs": 53,
         "otto:layout": 2,
         "otto:layout.cpython-310.pyc": 1,
@@ -434,7 +905,9 @@
         "otto:monitor": 17,
         "otto:params": 2,
         "otto:params.cpython-310.pyc": 1,
-        "otto:project": 29,
+        "otto:pre_lab_scope": 2,
+        "otto:pre_lab_scope.cpython-310.pyc": 1,
+        "otto:project": 25,
         "otto:registry": 2,
         "otto:registry.cpython-310.pyc": 1,
         "otto:reservations": 33,
@@ -443,6 +916,8 @@
         "otto:run_context": 2,
         "otto:run_context.cpython-310.pyc": 1,
         "otto:session": 21,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
         "otto:utils": 2,
         "otto:utils.cpython-310.pyc": 1,
         "otto:version": 2,
@@ -462,19 +937,56 @@
         "site:typing_extensions": 3,
         "site:typing_inspection": 17,
         "stdlib": 741,
-        "workspace": 69
+        "workspace": 39
       },
       "by_process": {
-        "python": 2708
+        "python": 2641
       },
-      "file_ops": 2708,
-      "workspace": 69
+      "cache_io_calls": 14,
+      "cache_read_bytes": 105344,
+      "file_ops": 2641,
+      "workspace": 39
+    },
+    "completion_test_cold": {
+      "by_bucket": {
+        "fd": 22,
+        "other": 101,
+        "otto:*": 9,
+        "otto:__init__": 2,
+        "otto:__init__.abi3.so": 1,
+        "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
+        "otto:__init__.cpython-310.pyc": 1,
+        "otto:__init__.so": 1,
+        "otto:_shim": 2,
+        "otto:_shim.cpython-310.pyc": 1,
+        "otto:_shim_complete": 2,
+        "otto:_shim_complete.cpython-310.pyc": 1,
+        "otto:atomic_file": 2,
+        "otto:atomic_file.cpython-310.pyc": 1,
+        "otto:home_root": 2,
+        "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
+        "otto:subcache_refresh": 2,
+        "otto:subcache_refresh.cpython-310.pyc": 1,
+        "site:*": 11,
+        "site:otto_sh": 4,
+        "stdlib": 219,
+        "workspace": 53
+      },
+      "by_process": {
+        "python": 443
+      },
+      "cache_io_calls": 16,
+      "cache_read_bytes": 67861,
+      "file_ops": 443,
+      "workspace": 53
     },
     "completion_test_warm": {
       "by_bucket": {
         "fd": 22,
-        "other": 103,
-        "otto:*": 6,
+        "other": 100,
+        "otto:*": 7,
         "otto:__init__": 2,
         "otto:__init__.abi3.so": 1,
         "otto:__init__.cpython-310-aarch64-linux-gnu.so": 1,
@@ -486,16 +998,20 @@
         "otto:_shim_complete.cpython-310.pyc": 1,
         "otto:home_root": 2,
         "otto:home_root.cpython-310.pyc": 1,
+        "otto:subcache": 2,
+        "otto:subcache.cpython-310.pyc": 1,
         "site:*": 10,
         "site:otto_sh": 4,
-        "stdlib": 209,
-        "workspace": 19
+        "stdlib": 205,
+        "workspace": 8
       },
       "by_process": {
-        "python": 388
+        "python": 374
       },
-      "file_ops": 388,
-      "workspace": 19
+      "cache_io_calls": 8,
+      "cache_read_bytes": 67588,
+      "file_ops": 374,
+      "workspace": 8
     },
     "cov": {
       "by_bucket": {

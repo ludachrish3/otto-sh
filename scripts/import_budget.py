@@ -93,7 +93,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -197,10 +197,11 @@ class Surface:
     never reads or writes the cache.
 
     ``None`` means ``argv`` seeds itself: root help and completion are cache
-    readers, so their own first run already takes the miss → full bootstrap →
-    collect → write path and leaves a valid cache for the second, measured run
-    to find. An ordinary dispatch is not a reader (``entry()``'s
-    ``reads_cache`` is only ever true for those two), so seeding a dispatch
+    readers, so their own first run takes the miss path; the sub-caches the
+    second, measured run finds are then built by the refresher
+    (:func:`prime_subcaches`, after every warm seed). An ordinary dispatch is
+    not a reader (``entry()``'s ``reads_cache`` is only ever true for those
+    two), so seeding a dispatch
     with its own argv leaves ``OTTO_HOME`` empty both runs, and a measured run
     that ignores the cache would do so for the wrong reason: there is nothing
     to open, not that dispatch declines to open it. Seeding with root
@@ -302,24 +303,48 @@ class Surface:
     cache_unchanged: bool = False
     """``completion_cache.json`` under the surface's home must keep its mtime and size
     across the measured run, and so must its remote sidecar
-    (``remote_completion_cache.json``), present or absent.
+    (``remote_completion_cache.json``) and every sub-cache record a TAB reads,
+    each present or absent.
 
     A warm TAB that found the cache stale and rebuilt it would otherwise be
-    measured, and baselined, as the warm path; a remote-path TAB that missed
-    its cached listing and listed live writes the sidecar. A changed cache is
-    the result's ``ending``."""
+    measured, and baselined, as the warm path; a TAB that queued a due
+    sub-cache has the refresher rewrite its record; a remote-path TAB that
+    missed its cached listing and listed live writes the sidecar. A changed
+    cache is the result's ``ending``. An otto whose TAB reads sub-caches
+    need not have written ``completion_cache.json`` at all."""
 
-    stat_leg: bool = False
-    """The measured run must take the shim's ``names`` stat leg, not the marker window's skip.
+    subcache_state: str = "window"
+    """The state the sub-caches are in when the measured run starts: one of :data:`SUBCACHE_STATES`.
 
-    The harness backdates the ``names`` marker after the seed (and the
-    writer), and the run must touch it: only the stat pass does. A seed that
-    left none (a cold seed TAB is answered by the full CLI, which writes no
-    marker) leaves the run to take the stat leg on the missing marker, and
-    the run must create it. A ``tests`` marker the seed left is touched
-    instead, so a TAB that reads the test tables finds no refresh due and
-    starts no collect child. A run that did not touch the ``names`` marker is
-    the result's ``ending``."""
+    ``window``: a warm surface's records are restamped as checked just before
+    the run (``otto.config.subcache_store.mark_checked``), so a seed slower
+    than a check window still leaves every record inside it. ``due``: the
+    same, then ``registered`` is stamped past its check window, so the TAB
+    answers and queues it for the refresher. ``missing``: no seed and no
+    records, so the TAB has the refresher build what it reads while it
+    waits (the bounded build), with its deadline lifted
+    (:data:`TAB_BUILD_TIMEOUT`) so the answer is the built one. A
+    ``missing`` surface proves the refresher ran (``refresher.json`` written
+    by the run), a ``due`` one that the run started it."""
+
+    window_leg: bool = False
+    """The measured run must take the window leg: it reads records inside their windows only.
+
+    Every record and publication lock under the schema directory keeps its
+    stamp across the run (each present or absent), so a TAB that built,
+    checked or queued a sub-cache is not measured as this leg; and the
+    surface denies :data:`WINDOW_DENY`, which only a TAB that started the
+    refresher imports. Staged by :attr:`subcache_state` ``window``."""
+
+    counts_refresher: bool = False
+    """Report the refresher the run started, not the run: ``tracked_refresher_due``'s count.
+
+    The measured run is :func:`measure`'s ``refresher_file_ops`` split; a run
+    that started none is the result's ``ending``."""
+
+    init_modules: int = 1
+    """How many init files the generated project's init module loads: itself and
+    ``init_modules - 1`` library modules it imports (``generate_project``)."""
 
     ssh_lab: bool = False
     """Generate the project with a second lab source holding one SSH host on a closed port.
@@ -497,6 +522,24 @@ click, so denying ``typer`` covers click, and ``click`` itself would prove
 nothing. ``tests/unit/test_shim.py`` pins the shim's whole warm module set in
 process; this list is what the measured surfaces enforce from outside."""
 
+WINDOW_DENY: tuple[str, ...] = (*SHIM_DENY, "subprocess", "otto.subcache_refresh")
+""":data:`SHIM_DENY` and what only a TAB that started the refresher imports: a window
+surface's ``expect_not_loaded`` (:attr:`Surface.window_leg`).
+
+``otto.subcache_refresh`` is imported by a TAB that found a sub-cache missing
+(the bounded build) or due (the queue behind the answer), and ``subprocess``
+by the spawn; a TAB inside every window imports neither."""
+
+TAB_BUILD_TIMEOUT: tuple[str, str] = ("OTTO_COMPLETION_BUILD_TIMEOUT", "300")
+"""A ``missing`` TAB surface's ``env_extra`` entry lifting the bounded build's deadline to 300 s.
+
+The variable is ``otto.subcache.BUILD_TIMEOUT_ENV_VAR`` (a test pins the
+name). Under strace the refresher's bootstrap outlasts the 2 s default, and a
+TAB past its deadline answers with what is there: nothing, on a cold home. The
+TAB waits on the refresher's readiness pipe, not a poll, so the lifted
+deadline costs no file operation; the count is the bounded build that
+finished."""
+
 TAB_HOST_TIMEOUT: tuple[str, str] = ("OTTO_COMPLETION_HOST_TIMEOUT", "300")
 """Every TAB surface's ``env_extra`` entry lifting the host-enumeration deadline to 300 s.
 
@@ -625,6 +668,99 @@ surface measuring a miss. The body runs in the measured venv with the
 surface's env (:func:`_run_post_seed`), so it resolves the same home and
 projects the measured run does."""
 
+
+def _tab_surface(  # noqa: PLR0913 - one keyword per way a TAB surface varies
+    key: str,
+    words: str,
+    *,
+    state: str = "window",
+    answer: tuple[str, ...] = (),
+    answer_templated: tuple[str, ...] = (),
+    templated_lab: bool = False,
+    post_seed: str | None = None,
+    deny: tuple[str, ...] = (),
+    tracked: bool = False,
+    counts_refresher: bool = False,
+    init_modules: int = 1,
+    project_files: int = 50,
+) -> Surface:
+    """Build a TAB the shim answers: ``COMP_WORDS`` *words*, the cursor on their last word.
+
+    Every shim TAB shares one shape: the generated project, the bash protocol
+    in the env, :data:`TAB_HOST_TIMEOUT`, the answer it must print, and its
+    sub-caches in *state* (:attr:`Surface.subcache_state`). A ``window`` TAB
+    is warm (seeded with its own TAB, the sub-caches primed and restamped),
+    keeps every record (:attr:`Surface.cache_unchanged`) and denies
+    :data:`WINDOW_DENY`; a ``due`` one is warm too and may start the
+    refresher; a ``missing`` one runs once on a fresh home with the build's
+    deadline lifted (:data:`TAB_BUILD_TIMEOUT`).
+    """
+    window = state == "window"
+    env = [
+        ("_OTTO_COMPLETE", "complete_bash"),
+        TAB_HOST_TIMEOUT,
+        ("COMP_WORDS", words),
+        ("COMP_CWORD", str(len(words.split(" ")) - 1)),
+    ]
+    if state == "missing":
+        env.append(TAB_BUILD_TIMEOUT)
+    return Surface(
+        key,
+        ["otto"],
+        project_files=project_files,
+        project_dirs_count=5,
+        real_entry=True,
+        warm=state != "missing",
+        templated_lab=templated_lab,
+        env_extra=tuple(env),
+        post_seed=post_seed,
+        expect_not_loaded=(*(WINDOW_DENY if window else SHIM_DENY), *deny),
+        expect_answer=answer,
+        expect_answer_templated=answer_templated,
+        cache_unchanged=window,
+        window_leg=window,
+        subcache_state=state,
+        tracked=tracked,
+        counts_refresher=counts_refresher,
+        init_modules=init_modules,
+    )
+
+
+TAB_KINDS: dict[str, dict] = {
+    # `otto <TAB>`: the command names, from `builtin` and `registered`.
+    "project": {"words": "otto ", "answer": ("run",)},
+    # `otto -l <TAB>`: the lab names, from `labs_hosts`.
+    "labs": {"words": "otto -l ", "answer": ("unix",)},
+    # `otto -l unix+templated host <TAB>`: the host ids, a json host and a
+    # rendered one; the selection filters the payload in memory.
+    "host": {
+        "words": "otto -l unix+templated host ",
+        "answer": ("test1",),
+        "answer_templated": ("tmpl-0",),
+        "templated_lab": True,
+    },
+    # `otto host test1 <TAB>`: a host's verbs, from its class's view in `host_views`.
+    "host_verbs": {"words": "otto host test1 ", "answer": ("exec",)},
+    # `otto run <TAB>`: the project's instructions, from `registered`.
+    "instructions": {"words": "otto run ", "answer": ("noop",)},
+    # `otto test --<TAB>`: a verb's options, from the command tree alone.
+    "options": {"words": "otto test --", "answer": ("--help",)},
+    # `otto run with-option --<TAB>`: an instruction's own option, from `registered`.
+    "instruction_options": {"words": "otto run with-option --", "answer": ("--count",)},
+    # `otto test T<TAB>`: the test names, from the project's test table.
+    "test": {"words": "otto test T", "answer": ("TestTop0",)},
+}
+"""Each kind of TAB the shim answers, by the sub-caches its words read: its
+``completion_<kind>_warm`` surface (the window leg) and its ``completion_<kind>_cold``
+one (the bounded build). ``docker_observed`` is window-only: no refresher builds it."""
+
+
+def _tab_kind(kind: str, state: str, **extra: bool) -> Surface:
+    """Return the :data:`TAB_KINDS` surface of *kind* with its sub-caches in *state*."""
+    suffix = {"window": "warm", "missing": "cold"}.get(state, state)
+    return _tab_surface(f"completion_{kind}_{suffix}", state=state, **TAB_KINDS[kind], **extra)
+
+
 SURFACES: list[Surface] = [
     Surface("import_otto", ["python"]),  # bare `import otto`: the lazy package init
     # The `--help` surfaces resolve their dispatch target through the root
@@ -685,8 +821,16 @@ SURFACES: list[Surface] = [
     # one home, i.e. the cached path: root help resolves the command list
     # from the `names` section and never walks the corpus. The scaling test
     # keys on this one.
+    # Cold root help loads live and queues the refresher for the records it could
+    # not answer from (maintainer, 2026-12-18): `missing`, so the refresher it
+    # starts is counted apart from the screen and the run must have started it.
     Surface(
-        "help_project", ["otto", "--help"], project_files=50, project_dirs_count=5, real_entry=True
+        "help_project",
+        ["otto", "--help"],
+        project_files=50,
+        project_dirs_count=5,
+        real_entry=True,
+        subcache_state="missing",
     ),
     Surface(
         "help_project_warm",
@@ -751,31 +895,33 @@ SURFACES: list[Surface] = [
     # protocol in the environment (see `Surface.env_extra`), which is why no
     # `argv`-only surface could reach it.
     #
-    # WARM, like `help_project_warm` and for the same reason: a cold cache means
-    # a miss, and a miss is a full bootstrap by design — completion never
-    # degrades to a wrong answer. The seed run leaves the `shim` section, and
-    # the measured run is the shim's stat pass plus one JSON read: `otto._shim`
-    # answers the TAB from the cache without ever importing `otto.cli`,
-    # `otto.config`, typer, click, or rich. `expect_not_loaded` enforces that
-    # (`SHIM_DENY`), and `expect_answer` that the answer is the command names.
-    Surface(
-        "completion_project_warm",
-        ["otto"],
-        project_files=50,
-        project_dirs_count=5,
-        real_entry=True,
-        warm=True,
-        env_extra=(
-            ("_OTTO_COMPLETE", "complete_bash"),
-            TAB_HOST_TIMEOUT,
-            ("COMP_WORDS", "otto "),
-            ("COMP_CWORD", "1"),
-        ),
-        expect_not_loaded=SHIM_DENY,
-        expect_answer=("run",),
-        cache_unchanged=True,
-        stat_leg=True,
+    # THREE STATES PER KIND OF TAB (`TAB_KINDS`, `Surface.subcache_state`).
+    # WINDOW (`completion_<kind>_warm`): the seed leaves the sub-caches, they
+    # are restamped inside their check windows, and the measured run opens
+    # only the records its words need and stats no input: `otto._shim` answers
+    # without importing `otto.cli`, `otto.config`, typer, click or rich, and
+    # without starting the refresher (`WINDOW_DENY`), and every record keeps
+    # its stamp. DUE (`completion_project_due`): the same TAB with `registered`
+    # past its window answers, then queues it; the TAB's count is gated and
+    # the refresher it started is `tracked_refresher_due`. MISSING
+    # (`completion_<kind>_cold`): a fresh home, so the TAB has the refresher
+    # build what it reads and waits for it; the TAB's count is gated, the
+    # refresher's printed beside it.
+    _tab_kind("project", "window"),
+    _tab_kind("project", "due"),
+    _tab_surface(
+        "tracked_refresher_due",
+        **TAB_KINDS["project"],
+        state="due",
+        tracked=True,
+        counts_refresher=True,
     ),
+    *(_tab_kind(kind, "missing") for kind in TAB_KINDS),
+    _tab_kind("labs", "window"),
+    _tab_kind("host_verbs", "window"),
+    _tab_kind("instructions", "window"),
+    _tab_kind("options", "window"),
+    _tab_kind("instruction_options", "window"),
     # THE FALLBACK'S TAB COST. `otto tunnel remove <TAB>` (COMP_CWORD=3) is a
     # `live` site: the resolver hands over rather than answering, and the shim
     # falls through to the unchanged full CLI path. This is a DIFFERENT site
@@ -786,8 +932,8 @@ SURFACES: list[Surface] = [
     # `otto.tunnel`, `otto.project`, `otto.instruction_catalog`, `otto.host.daemon`,
     # and `otto.fleet`, `otto.labs.loader`, `otto.config.dependencies` — modules the top-level
     # site never touches. So "as cheap as the warm path" was never the bar
-    # here; the shim's own part is a cache read, the stat pass, and a marker
-    # touch, which always happen before it can decide to hand over.
+    # here; the shim's own part is the records its walk opens, which always
+    # happen before it can decide to hand over.
     Surface(
         "completion_project_handover",
         ["otto"],
@@ -808,82 +954,30 @@ SURFACES: list[Surface] = [
     ),
     # A HOST TAB IN A TEMPLATED PROJECT: `otto -l unix+templated host <TAB>`,
     # with a jsonnet lab source beside the json one. The shim answers the host
-    # ids from the `names` payload after the stat pass over its key paths,
-    # which here include the jsonnet entry, its import root and what is under
-    # it, and the inventory file: it evaluates nothing and reads no template,
-    # library or inventory. `-l` names both labs so the answer holds a json
-    # host (`test1`) and a rendered one (`tmpl-0`); the selection filters the
-    # payload in memory and leaves the stat pass as it is. It stands for every
+    # ids from the `labs_hosts` record: it evaluates nothing and reads no
+    # template, library or inventory. `-l` names both labs so the answer holds
+    # a json host (`test1`) and a rendered one (`tmpl-0`); the selection
+    # filters the payload in memory. It stands for every
     # `payload`, `static` and `none` site (the sub-variant test covers the
     # rest).
-    Surface(
-        "completion_host_warm",
-        ["otto"],
-        project_files=50,
-        project_dirs_count=5,
-        real_entry=True,
-        warm=True,
-        templated_lab=True,
-        env_extra=(
-            ("_OTTO_COMPLETE", "complete_bash"),
-            TAB_HOST_TIMEOUT,
-            ("COMP_WORDS", "otto -l unix+templated host "),
-            ("COMP_CWORD", "4"),
-        ),
-        expect_not_loaded=SHIM_DENY,
-        expect_answer=("test1",),
-        expect_answer_templated=("tmpl-0",),
-        cache_unchanged=True,
-        stat_leg=True,
-    ),
+    _tab_kind("host", "window"),
     # A TEST-NAME TAB: `otto test T<TAB>`, answered by the shim from the
-    # collected-tests tables (`table_view`) after the `names` stat pass. The
-    # seed is the same TAB on a cold home: it hands over, and the full path
-    # waits once for the collect child's whole-tree table, which leaves the
-    # `tests` marker. `stat_leg` keeps that marker fresh, so the measured run
-    # finds no check due and starts no collect child: `subprocess`, which only
-    # starting one imports (`spawn_refresh`), is denied to prove it.
-    Surface(
-        "completion_test_warm",
-        ["otto"],
-        project_files=50,
-        project_dirs_count=5,
-        real_entry=True,
-        warm=True,
-        env_extra=(
-            ("_OTTO_COMPLETE", "complete_bash"),
-            TAB_HOST_TIMEOUT,
-            ("COMP_WORDS", "otto test T"),
-            ("COMP_CWORD", "2"),
-        ),
-        expect_not_loaded=(*SHIM_DENY, "subprocess"),
-        expect_answer=("TestTop0",),
-        cache_unchanged=True,
-        stat_leg=True,
-    ),
+    # project's test table (`table_view`). The seed is the same TAB on a cold
+    # home: it has the refresher build the table and waits for it. The table
+    # is restamped inside its check window, so the measured run queues no
+    # check: `subprocess`, which only starting the refresher imports, is
+    # denied to prove it (`WINDOW_DENY`).
+    _tab_kind("test", "window"),
     # AN OBSERVED-STATE TAB: `otto docker logs --parent test1 <TAB>`, answered
-    # by the shim from `__docker_observed__` after the `names` stat pass. No
+    # by the shim from the `docker_observed` record. No
     # seed can fill that namespace (only a docker verb that asked a daemon
     # does), so the `docker_containers` writer records one container through
     # otto's own writer after the seed.
-    Surface(
+    _tab_surface(
         "completion_docker_observed_warm",
-        ["otto"],
-        project_files=50,
-        project_dirs_count=5,
-        real_entry=True,
-        warm=True,
-        env_extra=(
-            ("_OTTO_COMPLETE", "complete_bash"),
-            TAB_HOST_TIMEOUT,
-            ("COMP_WORDS", f"otto docker logs --parent {OBSERVED_PARENT} "),
-            ("COMP_CWORD", "5"),
-        ),
+        f"otto docker logs --parent {OBSERVED_PARENT} ",
         post_seed="docker_containers",
-        expect_not_loaded=SHIM_DENY,
-        expect_answer=(OBSERVED_CONTAINER,),
-        cache_unchanged=True,
-        stat_leg=True,
+        answer=(OBSERVED_CONTAINER,),
     ),
     # PAST THE SEPARATOR: `otto tunnel add --hosts test1,<TAB>`. The `hosts`
     # payload is `live_past_sep`, so the shim hands over once a host is typed,
@@ -1076,9 +1170,24 @@ A scoped verb's path omits the host id: ``("host", "get")``."""
 VARIANT_SURFACES: dict[str, str] = {
     # The same remote-path sites as the hit, under cached reservations.
     "completion_remote_path_hit_reserved": "completion_remote_path_hit",
-    # The command and option menus, not a value site: the same warm shim pass
-    # as the `names` profile.
+    # The command, instruction, option and host-verb menus and the lab names:
+    # the shim's window leg over the records their words read, as the `payload`
+    # profile's is.
     "completion_project_warm": "completion_host_warm",
+    "completion_labs_warm": "completion_host_warm",
+    "completion_host_verbs_warm": "completion_host_warm",
+    "completion_instructions_warm": "completion_host_warm",
+    "completion_options_warm": "completion_host_warm",
+    "completion_instruction_options_warm": "completion_host_warm",
+    # The same TAB with `registered` past its window: the answer, then the queue.
+    "completion_project_due": "completion_host_warm",
+    # Each kind's TAB on a cold home: the bounded build of what it reads.
+    **{
+        f"completion_{kind}_cold": "completion_test_warm"
+        if kind == "test"
+        else "completion_host_warm"
+        for kind in TAB_KINDS
+    },
 }
 """A measured completion surface no site maps to, to the mapped surface it varies."""
 
@@ -1603,6 +1712,12 @@ def _sync(minor: str, tree: Path, venv: Path) -> None:
 
 
 _STRACE_CALL = re.compile(r"^(\d+)\s+([a-z_0-9]+)\((.*)$")
+_STRACE_RESUMED = re.compile(r"^(\d+)\s+<\.\.\. ([a-z_0-9]+) resumed>(.*)$")
+"""The second half of a call strace split across two lines: tid, call, the rest."""
+_RETURNED = re.compile(r".*\)\s+=\s+(-?\d+)(?:<[^>]*>)?(?:\s+[A-Z(][^=]*)?$")
+"""A call line's return value at its end: ``= 512``, ``= 3</path>``, ``= -1 ENOENT (...)``."""
+_FD_PATH = re.compile(r"^\d+<([^>]*)>")
+"""The path ``strace -y`` prints for a call's first argument, a descriptor: ``3</path>``."""
 _BYTECODE = re.compile(r"(?:__pycache__/)?([^/]+)\.cpython-3\d+(?:\.opt-\d+)?\.pyc$")
 """A ``.pyc`` name (in or out of ``__pycache__``): group 1 is its source module's stem."""
 
@@ -1737,7 +1852,29 @@ takes an fd, not a name. :func:`parse_file_ops` counts EVERY call line the
 trace holds rather than filtering on this set, so a syscall a newer strace
 adds to the class is counted before anyone lists it here: a ceiling must
 never undercount. The set is the names a reader of a breakdown can expect.
+The filter also names :data:`IO_CALLS` and :data:`PROCESS_CALLS`, which are
+the only lines it leaves out of a file-op count (:data:`STRACE_FILTER`).
 """
+
+IO_CALLS = frozenset({"read", "write", "pread64", "pwrite64"})
+"""The calls that move bytes through an open descriptor: no file operation, counted apart.
+
+A read names no path, so a ``%file`` trace never saw one, and the bytes a TAB
+reads from the completion cache were invisible: a TAB that parsed a whole
+200 KB file cost one ``openat``. With ``strace -y`` each call names its
+descriptor's path, and the calls on a descriptor under ``OTTO_HOME`` are
+:attr:`FileOps.cache_io_calls` and their bytes read :attr:`FileOps.cache_read_bytes`."""
+
+PROCESS_CALLS = frozenset({"clone", "clone3", "fork", "vfork"})
+"""The calls that start a process or thread: no file operation, traced for the tree they draw.
+
+Each one's return is the new tid and its line's tid the parent, so a run's
+process tree is known (:func:`process_parents`), and the refresher a TAB
+started, with everything it started, is counted apart from the TAB
+(:func:`measure`)."""
+
+STRACE_FILTER = "trace=%file,getdents64," + ",".join(sorted(IO_CALLS | PROCESS_CALLS))
+"""The one strace filter every measured child runs under (:func:`_run_child`)."""
 
 EXCLUDED_ROOTS: list[str] = ["/proc/", "/sys/", "/dev/"]
 """The kernel's virtual filesystems, the only paths a file-op count leaves out.
@@ -1861,10 +1998,72 @@ class FileOps:
     whole path under ``other``; ``""`` for the root itself), or ``fd`` for a
     call that names no path. Bytecode-mirror paths are charged to the source
     they mirror. Report-only: no ceiling stores it."""
+    cache_read_bytes: int = 0
+    """Bytes read through descriptors on files under ``OTTO_HOME``: what parsing the cache cost.
+
+    A TAB's opens are file operations; what it then reads of each record is
+    not, and a record that grows costs every TAB that opens it (:data:`IO_CALLS`)."""
+    cache_io_calls: int = 0
+    """Read and write calls on descriptors on files under ``OTTO_HOME``."""
+    cache_read_by_path: dict[str, int] = field(default_factory=dict)
+    """:attr:`cache_read_bytes` per path, keyed as :attr:`by_path`. Report-only."""
+
+
+def process_parents(text: str) -> "dict[str, str]":
+    """Return each tid a traced run started, mapped to the tid that started it.
+
+    From the :data:`PROCESS_CALLS` lines, whose return value is the new tid, a
+    call strace split across two lines read from its resumed half.
+    """
+    parents: dict[str, str] = {}
+    for line in text.splitlines():
+        m = _STRACE_CALL.match(line) or _STRACE_RESUMED.match(line)
+        if m is None or m.group(2) not in PROCESS_CALLS:
+            continue
+        returned = _RETURNED.search(m.group(3))
+        if returned is not None and int(returned.group(1)) > 0:
+            parents[returned.group(1)] = m.group(1)
+    return parents
+
+
+def started_tree(parents: "dict[str, str]", main_tid: str, pid: str) -> "frozenset[str]":
+    """Return the tids of what *main_tid*'s process started that led to *pid*, with all it started.
+
+    The root is *pid*'s ancestor whose parent is *main_tid*, so a refresher
+    that handed on to a successor is counted from the first one *main_tid*
+    started. Empty when *pid* is not *main_tid*'s descendant (another run's).
+    """
+    root = pid
+    while parents.get(root) not in (None, main_tid):
+        root = parents[root]
+    if parents.get(root) != main_tid:
+        return frozenset()
+    tree = {root}
+    grew = True
+    while grew:
+        added = {child for child, parent in parents.items() if parent in tree} - tree
+        tree |= added
+        grew = bool(added)
+    return frozenset(tree)
+
+
+def _first_tid(text: str) -> "str | None":
+    for line in text.splitlines():
+        m = _STRACE_CALL.match(line)
+        if m is not None:
+            return m.group(1)
+    return None
 
 
 def parse_file_ops(
-    text: str, *, workspace_prefixes: list[str], buckets: PathBuckets, bytecode_prefix: str = ""
+    text: str,
+    *,
+    workspace_prefixes: list[str],
+    buckets: PathBuckets,
+    bytecode_prefix: str = "",
+    cache_prefixes: "list[str] | None" = None,
+    only: "frozenset[str] | None" = None,
+    excluding: "frozenset[str]" = frozenset(),
 ) -> FileOps:
     """Count every file operation in strace ``-f -o`` output, over the WHOLE process tree.
 
@@ -1892,17 +2091,48 @@ def parse_file_ops(
       ``rich`` module's ``.pyc`` read is ``site:rich``'s cost, and a fixture
       module's ``.pyc`` probe is the workspace's, exactly as they are when
       the cache sits beside the source.
+    - :data:`IO_CALLS` and :data:`PROCESS_CALLS` lines are no file operation.
+      An I/O call on a descriptor under *cache_prefixes* (``OTTO_HOME``,
+      named by ``strace -y``) counts in :attr:`FileOps.cache_io_calls`, and a
+      read's return in :attr:`FileOps.cache_read_bytes`, from the resumed half
+      of a split call.
+    - *only* counts just those tids, and *excluding* leaves those out: a
+      TAB's own count and the refresher it started (:func:`started_tree`).
     """
     ops = FileOps()
     excluded = tuple(EXCLUDED_ROOTS)
     program: dict[str, str] = {}
     main_tid: str | None = None
+    split_io: dict[str, str] = {}
+    """tid -> the cache path of its I/O call strace split, until the resumed half returns."""
     for line in text.splitlines():
         m = _STRACE_CALL.match(line)
         if m is None:
+            resumed = _STRACE_RESUMED.match(line)
+            if resumed is not None and resumed.group(1) in split_io:
+                path = split_io.pop(resumed.group(1))
+                _count_cache_read(ops, resumed.group(2), resumed.group(3), path, buckets)
             continue
         tid, call, rest = m.groups()
         main_tid = main_tid or tid
+        if (only is not None and tid not in only) or tid in excluding:
+            if call == "execve" and tid != main_tid:
+                quoted = _FIRST_QUOTED.search(rest)
+                if quoted:
+                    program[tid] = Path(quoted.group(1)).name
+            continue
+        if call in PROCESS_CALLS:
+            continue
+        if call in IO_CALLS:
+            fd_path = _FD_PATH.match(rest)
+            if fd_path is None or _root_of(fd_path.group(1), cache_prefixes or []) is None:
+                continue
+            ops.cache_io_calls += 1
+            if rest.endswith("<unfinished ...>"):
+                split_io[tid] = fd_path.group(1)
+            else:
+                _count_cache_read(ops, call, rest, fd_path.group(1), buckets)
+            continue
         quoted = _FIRST_QUOTED.search(rest)
         path = quoted.group(1) if quoted else ""
         if bytecode_prefix and path.startswith(bytecode_prefix + "/"):
@@ -1921,6 +2151,20 @@ def parse_file_ops(
         name = program.get(tid, "python")
         ops.by_process[name] = ops.by_process.get(name, 0) + 1
     return ops
+
+
+def _count_cache_read(ops: FileOps, call: str, rest: str, path: str, buckets: PathBuckets) -> None:
+    """Add a read call's returned bytes on cache file *path* to *ops*; a write adds none."""
+    if call not in ("read", "pread64"):
+        return
+    returned = _RETURNED.search(rest)
+    if returned is None or int(returned.group(1)) <= 0:
+        return
+    size = int(returned.group(1))
+    ops.cache_read_bytes += size
+    bucket, below = buckets.relative(path)
+    key = f"{bucket}:{below}"
+    ops.cache_read_by_path[key] = ops.cache_read_by_path.get(key, 0) + size
 
 
 def _workspace_prefixes(env: dict[str, str] | None) -> list[str]:
@@ -2000,8 +2244,9 @@ def _run_child(
                 "-f",
                 "-qq",
                 "--seccomp-bpf",
+                "-y",
                 "-e",
-                "trace=%file,getdents64",
+                STRACE_FILTER,
                 "-o",
                 str(trace_to),
                 *argv,
@@ -2143,6 +2388,7 @@ def _generated_repo_for(
     ssh_lab_port: int | None = None,
     templated_lab: bool = False,
     reservations: bool = False,
+    init_modules: int = 1,
 ) -> Path:
     """Build (once per surface) a generated project and return its path.
 
@@ -2169,6 +2415,7 @@ def _generated_repo_for(
         ssh_lab_port=ssh_lab_port,
         templated_lab=templated_lab,
         reservations=reservations,
+        init_modules=init_modules,
     )
 
 
@@ -2213,6 +2460,7 @@ def _surface_repo(surface: Surface) -> Path:
         port,
         surface.templated_lab,
         surface.reservations,
+        surface.init_modules,
     )
 
 
@@ -2569,6 +2817,7 @@ def measure(
     real_entry: bool = False,
     env: dict[str, str] | None = None,
     pty_input: str | None = None,
+    refresher_state: str | None = None,
 ) -> dict:
     """Import otto in a fresh subprocess for *argv*; return its module inventory.
 
@@ -2582,6 +2831,12 @@ def measure(
     ``result["file_ops"]`` is :func:`parse_file_ops` over the same trace, as a
     dict, and the result also carries the interpreter paths it was bucketed
     by (:func:`measured_facts`).
+
+    *refresher_state* is the measured otto's ``refresher.json``. When the run
+    rewrote it (its stamp moved) and the pid it names is one the run started
+    (:func:`started_tree`), that process and everything it started are left
+    out of ``file_ops`` and counted in ``result["refresher_file_ops"]``: a
+    TAB's own cost and the background build it queued are two numbers.
 
     The measured venv's lock is held shared throughout
     (:func:`_measurement_lock`), so no :func:`build_env` re-syncs it mid-run.
@@ -2597,23 +2852,28 @@ def measure(
         tempfile.TemporaryDirectory(prefix="otto-budget-strace-") as tmp,
     ):
         trace = Path(tmp) / "trace"
+        state_before = _cache_stamp(refresher_state) if refresher_state else None
         result = json.loads(_run_child(code, env, trace_to=trace, pty_input=pty_input))
         text = trace.read_text(errors="replace")
         paths = measured_facts()
         result.update({key: paths[key] for key in ("site_packages", "stdlib", "otto_src")})
-        result["file_ops"] = asdict(
-            parse_file_ops(
-                text,
-                workspace_prefixes=_workspace_prefixes(env),
-                bytecode_prefix=(env or {}).get("PYTHONPYCACHEPREFIX", ""),
-                buckets=PathBuckets(
-                    site_packages=_dir_prefixes(paths["site_packages"]),
-                    stdlib=_dir_prefixes(paths["stdlib"]),
-                    otto_src=os.path.realpath(paths["otto_src"]).rstrip(os.sep) + os.sep,
-                    workspace=_workspace_prefixes(env),
-                ),
-            )
+        count = functools.partial(
+            parse_file_ops,
+            text,
+            workspace_prefixes=_workspace_prefixes(env),
+            bytecode_prefix=(env or {}).get("PYTHONPYCACHEPREFIX", ""),
+            cache_prefixes=_dir_prefixes([env["OTTO_HOME"]]) if env and "OTTO_HOME" in env else [],
+            buckets=PathBuckets(
+                site_packages=_dir_prefixes(paths["site_packages"]),
+                stdlib=_dir_prefixes(paths["stdlib"]),
+                otto_src=os.path.realpath(paths["otto_src"]).rstrip(os.sep) + os.sep,
+                workspace=_workspace_prefixes(env),
+            ),
         )
+        refresher = _refresher_tree(text, refresher_state, state_before)
+        result["file_ops"] = asdict(count(excluding=refresher))
+        if refresher:
+            result["refresher_file_ops"] = asdict(count(only=refresher))
     baseline = baseline_modules()
     result["non_stdlib_modules"] = [
         m
@@ -2621,6 +2881,26 @@ def measure(
         if m not in baseline and not _is_measurement_artifact(m)
     ]
     return result
+
+
+def _refresher_tree(
+    text: str, state: "str | None", before: "_CacheStamp | None"
+) -> "frozenset[str]":
+    """Return the tids of the refresher a traced run started (:func:`started_tree`), or none.
+
+    Named by the pid in *state* (``refresher.json``), when the run rewrote it:
+    a stamp unchanged from *before* is an earlier run's refresher.
+    """
+    if state is None or _cache_stamp(state) in (None, before):
+        return frozenset()
+    try:
+        pid = json.loads(Path(state).read_text())["pid"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return frozenset()
+    main_tid = _first_tid(text)
+    if main_tid is None or not isinstance(pid, int):
+        return frozenset()
+    return started_tree(process_parents(text), main_tid, str(pid))
 
 
 class PostSeedError(RuntimeError):
@@ -2674,84 +2954,171 @@ def _cache_stamp(path: str) -> "_CacheStamp | None":
     return _CacheStamp(st.st_mtime_ns, st.st_size)
 
 
-def _mtime_ns(path: str) -> "int | None":
+def _records_stamp(directory: str) -> "dict[str, _CacheStamp]":
+    """Each record file and publication lock in *directory* by name, with its stamp.
+
+    ``{}`` when there are none. A record a TAB built or the refresher rewrote
+    moves its file's stamp; a write under way holds its ``<id>.publishing``
+    lock.
+    """
     try:
-        return Path(path).stat().st_mtime_ns
-    except FileNotFoundError:
-        return None
-
-
-@dataclass(frozen=True)
-class StatLegStamp:
-    """The ``names`` marker a warm TAB must touch, and its mtime before (:func:`stage_stat_leg`)."""
-
-    marker: str
-    before_ns: int | None
-    """``None`` when there was no marker: a cold seed writes none, and the TAB creates it."""
-
-
-def stage_stat_leg(cache_dir: str) -> StatLegStamp:
-    """Stage the warm TAB's stat leg in *cache_dir*, the cache's directory, and stamp it.
-
-    The ``names`` marker is backdated past its window, so the TAB runs the stat
-    pass instead of trusting it; the ``tests`` marker is freshened, so a TAB
-    that reads the test tables finds no check due and starts no collect child.
-    Each only if it exists, never created: a seed that wrote no ``tests``
-    marker has a TAB that never reads the tables. The paths come from the
-    shim's own ``marker_path``, so the caller's otto must have it.
-    :func:`stat_leg_ending` checks the stamp after the TAB. The one staging:
-    :func:`_prepare_proofs` and ``tests/_fixtures/recorded_tab.py`` share it.
-    """
-    from otto import _shim_complete as shim
-
-    marker = shim.marker_path(cache_dir, "names")
-    # A cold seed answers from the full CLI and writes no marker; the
-    # measured run then finds none, takes the stat leg, and creates it.
-    if Path(marker).exists():
-        old = time.time() - 10 * shim.WINDOW_SECONDS
-        os.utime(marker, (old, old))
-    stamp = StatLegStamp(marker, _mtime_ns(marker))
-    # Fresh, so a TAB that reads the test tables finds no refresh due; never
-    # created, since a surface whose seed wrote none never reads them.
-    tests = shim.marker_path(cache_dir, "tests")
-    if Path(tests).exists():
-        os.utime(tests, None)
-    return stamp
-
-
-def stat_leg_ending(stamp: StatLegStamp) -> "str | None":
-    """Why the TAB after :func:`stage_stat_leg` skipped the stat pass; ``None`` when it took it.
-
-    It took it when it created the ``names`` marker or touched it.
-    """
-    if _mtime_ns(stamp.marker) in (None, stamp.before_ns):
-        return (
-            f"the measured run did not touch the names marker ({stamp.marker}), "
-            f"so it skipped the stat pass the surface measures"
+        names = sorted(
+            p.name for pattern in ("*.json", "*.publishing") for p in Path(directory).glob(pattern)
         )
-    return None
+    except OSError:
+        return {}
+    stamps = {name: _cache_stamp(str(Path(directory) / name)) for name in names}
+    return {name: stamp for name, stamp in stamps.items() if stamp is not None}
+
+
+_CHILD_PRIME = """
+import json, os, time
+try:  # an otto from before the sub-caches (a base tag) has none to build
+    from otto import subcache, subcache_refresh
+except ImportError:
+    print(json.dumps({{"primed": None}}))
+    raise SystemExit(0)
+ids = {ids!r} or [spec.id for spec in subcache.SPECS if spec.refreshable]
+workspace = subcache.locate_workspace_dir(os.environ)
+subcache_refresh.await_build(workspace, ids, dict(os.environ), time.monotonic() + {seconds!r})
+print(json.dumps({{"primed": ids}}))
+"""
+"""Have the measured otto's refresher build *ids* (default: every one it builds), each only when
+missing, and wait for them (:func:`prime_subcaches`)."""
+
+
+def prime_subcaches(
+    env: dict[str, str],
+    ids: Iterable[str] | None = None,
+    seconds: float = 120.0,
+    *,
+    run: "Callable[[str, dict[str, str]], str] | None" = None,
+) -> None:
+    """Have the refresher build the sub-caches a TAB in *env* reads, and wait it out.
+
+    *ids* default to every sub-cache the refresher builds (``otto.subcache.SPECS``'
+    refreshable ones), each only when missing, as a TAB's bounded build asks for
+    them; then :func:`settle_refresher`. A warm completion surface whose seed is
+    not its own TAB (root help, so the TAB lists nothing live) would otherwise
+    measure that build. Asked of the measured otto, in a child of the measured
+    interpreter, so the records are the measured tree's own build (a test table
+    records the venv that built it, and a TAB of another venv refuses it). An
+    otto from before the sub-caches has none to build. *run* runs the child
+    code in *env* and returns its JSON line: by default :func:`_run_child`, the
+    measured interpreter; a unit test's fixture passes its own interpreter's.
+    """
+    code = _CHILD_PRIME.format(ids=list(ids or []), seconds=seconds)
+    try:
+        json.loads((run or _run_child)(code, env))
+    except (subprocess.CalledProcessError, RuntimeError, ValueError) as e:
+        raise WarmProofError(f"the measured otto did not build its sub-caches: {e}") from e
+    settle_refresher(env, seconds)
+
+
+def settle_refresher(env: dict[str, str], seconds: float = 120.0) -> None:
+    """Wait until no refresher holds the lock of the workspace a TAB in *env* reads.
+
+    A warm surface's seed TAB has the refresher build the sub-caches it found
+    missing, and a build past the TAB's deadline finishes behind it; the
+    measured run must find them written, and no refresher racing it. An otto
+    from before the sub-caches (a base tag) has no refresher: nothing to wait
+    for. Raises :class:`WarmProofError` when one still holds the lock.
+    """
+    try:
+        from otto import subcache, subcache_refresh
+    except ImportError:
+        return
+    lock = subcache_refresh.workspace_lock(subcache.locate_workspace_dir(env))
+    if not subcache.poll(lambda: lock.owner() is None, seconds):
+        raise WarmProofError(f"a refresher still holds {lock.path} after {seconds}s")
+
+
+SUBCACHE_STATES = ("window", "due", "missing")
+"""The values of :attr:`Surface.subcache_state`."""
+
+DUE_ID = "registered"
+"""The sub-cache a ``due`` surface stamps past its check window: the one every TAB's walk reads."""
+
+
+_CHILD_STAGE = """
+import json, os, time
+from pathlib import Path
+try:  # an otto from before the sub-caches (a base tag) has no records to stage
+    from otto import subcache
+    from otto.config.subcache_store import mark_checked
+except ImportError:
+    print(json.dumps({{"staged": None}}))
+    raise SystemExit(0)
+directory = subcache.schema_dir(subcache.locate_workspace_dir(os.environ))
+now = time.time()
+staged = []
+for sub_id in subcache.record_ids(directory):
+    record = subcache.read_record(subcache.record_path(directory, sub_id))
+    if record is None:
+        continue
+    at = now
+    if {state!r} == "due" and sub_id == {due!r}:
+        at = now - (subcache.spec_of(sub_id).window_seconds or 0) - 60
+    if mark_checked(Path(directory), sub_id, record, at):
+        staged.append(sub_id)
+print(json.dumps({{"staged": staged}}))
+"""
+"""Restamp every record as checked now, and :data:`DUE_ID` a window and a minute ago for
+``due``, through the measured otto's own writer (:func:`stage_subcaches`)."""
+
+
+def stage_subcaches(env: dict[str, str], state: str) -> "list[str] | None":
+    """Put the sub-caches a TAB in *env* reads into *state*; return the ids restamped.
+
+    ``window``: every record is stamped checked now
+    (``otto.config.subcache_store.mark_checked``, the refresher's own write), so
+    none has lapsed by the measured run however slow the seed was. ``due``:
+    the same, then :data:`DUE_ID` is stamped checked one check window and a
+    minute ago, so it is past its window and inside its TTL. ``missing`` has
+    nothing to stage. Written by the measured otto, in a child of the
+    measured interpreter, so a record keeps the measured tree's format.
+    ``None`` for an otto from before the sub-caches, which has no records to
+    stage (``proofs_skipped`` names it).
+    """
+    if state not in SUBCACHE_STATES:
+        raise ValueError(f"no sub-cache state {state!r}; one of {', '.join(SUBCACHE_STATES)}")
+    if state == "missing":
+        return []
+    try:
+        staged = json.loads(_run_child(_CHILD_STAGE.format(state=state, due=DUE_ID), env))["staged"]
+    except (subprocess.CalledProcessError, RuntimeError, ValueError, KeyError) as e:
+        raise WarmProofError(f"the measured otto did not stage its sub-caches: {e}") from e
+    if state == "due" and staged is not None and DUE_ID not in staged:
+        raise WarmProofError(f"the seed left no {DUE_ID} record to stamp past its window")
+    return staged
 
 
 @dataclass(frozen=True)
 class _WarmProofs:
     """What :func:`_prepare_proofs` recorded before the measured run, for :meth:`ending`."""
 
-    cache: str
+    cache: str | None
     cache_before: _CacheStamp | None
-    stat_leg: StatLegStamp | None
-    """The staged stat leg (:func:`stage_stat_leg`), ``None`` when the surface checks none."""
     skipped: list[str] = field(default_factory=list)
     """Each proof the measured tree's otto cannot support, with why: the result's
     ``proofs_skipped``. The counts are still measured and compared."""
 
     sidecar: str | None = None
-    """The remote sidecar beside :attr:`cache`, kept with it (:attr:`Surface.cache_unchanged`)."""
+    """The remote sidecar, kept with the records (:attr:`Surface.cache_unchanged`)."""
     sidecar_before: _CacheStamp | None = None
     """Its stamp before the run, ``None`` when there was none: it must stay absent too."""
+    records: str | None = None
+    """The sub-cache records directory, kept with :attr:`cache`; ``None`` when not kept."""
+    records_before: dict[str, _CacheStamp] = field(default_factory=dict)
+    """Each record's and publication lock's stamp before the run (:func:`_records_stamp`)."""
+    state: str | None = None
+    """``refresher.json``, for a ``missing`` surface: the run must write it."""
+    state_before: _CacheStamp | None = None
 
     def ending(self) -> "str | None":
-        """Why the measured run is not the surface's warm leg; ``None`` when it is."""
-        if self.cache_before is not None and _cache_stamp(self.cache) != self.cache_before:
+        """Why the measured run is not the surface's leg; ``None`` when it is."""
+        kept = self.cache_before is not None or self.records is not None
+        if kept and self.cache is not None and _cache_stamp(self.cache) != self.cache_before:
             return (
                 f"completion_cache.json changed across the measured run ({self.cache}), "
                 f"so the TAB rebuilt a cache it found stale instead of serving it"
@@ -2762,17 +3129,38 @@ class _WarmProofs:
                 f"({self.sidecar}), so the TAB listed or queried live instead of "
                 f"answering from it"
             )
-        if self.stat_leg is not None:
-            return stat_leg_ending(self.stat_leg)
+        if self.records is not None and _records_stamp(self.records) != self.records_before:
+            return (
+                f"a sub-cache record changed across the measured run ({self.records}), "
+                f"so the TAB built or refreshed one instead of serving it"
+            )
+        if self.state is not None and _cache_stamp(self.state) in (None, self.state_before):
+            return (
+                f"the measured run wrote no {Path(self.state).name} ({self.state}), "
+                f"so no refresher built the sub-caches the TAB found missing"
+            )
         return None
 
 
 _CHILD_WARM_PATHS = """
 import json
-from otto.config.completion_cache import _cache_path
+try:  # an otto from before the sub-caches (a base tag) keeps the one-file cache
+    from otto.config.completion_cache import _cache_path
+
+    cache = _cache_path()
+except ImportError:
+    cache = None
 from otto.config.remote_completion_cache import _path
 
-cache, sidecar = _cache_path(), _path()
+sidecar = _path()
+try:  # an otto from before the sub-caches (a base tag) has no records directory
+    from otto.config.completion_cache import subcache_dir
+    from otto.subcache_refresh import STATE_FILENAME
+
+    records = subcache_dir()
+    state = records and records / STATE_FILENAME
+except ImportError:
+    records = state = None
 try:  # an otto from before the module (a base tag) renders no templated lab either
     from otto.templating.binding import load_binding
 
@@ -2781,9 +3169,11 @@ try:  # an otto from before the module (a base tag) renders no templated lab eit
 except Exception:
     jsonnet = False
 print(json.dumps({"cache": cache and str(cache), "sidecar": sidecar and str(sidecar),
+                  "records": records and str(records), "state": state and str(state),
                   "jsonnet": jsonnet}))
 """
-"""Print the cache and the remote sidecar as otto itself resolves them, and whether it
+"""Print the cache (an otto from before the sub-caches), the remote sidecar, the sub-cache
+records directory and its ``refresher.json`` as otto itself resolves them, and whether it
 loads a jsonnet binding (:func:`warm_paths`)."""
 
 
@@ -2791,73 +3181,118 @@ loads a jsonnet binding (:func:`warm_paths`)."""
 class WarmPaths:
     """Where the measured otto keeps the completion cache and its remote sidecar."""
 
-    cache: str
+    cache: str | None
+    """The one-file cache of an otto from before the sub-caches; ``None`` for one with them."""
     sidecar: str
     jsonnet: bool = True
     """Whether the measured interpreter loads a jsonnet binding, so a templated lab renders."""
+    records: str | None = None
+    """The sub-cache records directory a TAB reads, ``None`` for an otto from before them."""
+    state: str | None = None
+    """The refresher's ``refresher.json`` in :attr:`records`, ``None`` with them."""
 
 
 def warm_paths(env: dict[str, str]) -> WarmPaths:
     """Ask the measured otto, in *env*, where its completion cache and remote sidecar live.
 
     One child of the measured interpreter, outside the measured run, printing
-    ``completion_cache._cache_path()`` and ``remote_completion_cache._path()``:
-    the harness never restates either location, and the answer is the
-    measured tree's, not the harness interpreter's. Raises
-    :class:`WarmProofError` when otto says the cache is off, or the child fails.
+    the paths otto resolves (``remote_completion_cache._path()`` and the
+    sub-cache directory, or an older otto's ``completion_cache._cache_path()``):
+    the harness never restates a location, and the answer is the measured
+    tree's, not the harness interpreter's. Raises :class:`WarmProofError`
+    when otto says the cache is off, or the child fails.
     """
     try:
         report = json.loads(_run_child(_CHILD_WARM_PATHS, env))
     except (subprocess.CalledProcessError, RuntimeError, ValueError) as e:
         raise WarmProofError(f"the measured otto did not name its cache paths: {e}") from e
-    if not report.get("cache") or not report.get("sidecar"):
+    if not (report.get("cache") or report.get("records")) or not report.get("sidecar"):
         raise WarmProofError("the completion cache is off in the surface's env: nothing to keep")
-    return WarmPaths(report["cache"], report["sidecar"], jsonnet=report.get("jsonnet") is True)
+    return WarmPaths(
+        report.get("cache"),
+        report["sidecar"],
+        jsonnet=report.get("jsonnet") is True,
+        records=report.get("records"),
+        state=report.get("state"),
+    )
 
 
-SKIPPED_STAT_LEG = "stat_leg: marker_path unavailable at base"
-"""The ``proofs_skipped`` note of a stat-leg proof whose measured otto has no ``marker_path``."""
+SKIPPED_SUBCACHE_STATE = "subcache_state: no sub-caches at base"
+"""The ``proofs_skipped`` note of a staging whose measured otto has no sub-caches."""
 
 SKIPPED_TEMPLATED_ANSWER = "templated answer: no jsonnet binding on this interpreter"
 """The ``proofs_skipped`` note of :attr:`Surface.expect_answer_templated` lines dropped from
 the verdict, because the measured interpreter loads no jsonnet binding."""
 
 
-def _prepare_proofs(surface: Surface, env: dict[str, str]) -> "_WarmProofs | None":
-    """Backdate and snapshot what *surface*'s warm proofs check, after the seed and the writer.
+def _prepare_proofs(
+    surface: Surface, env: dict[str, str], paths: "WarmPaths | None" = None
+) -> "_WarmProofs | None":
+    """Stage *surface*'s sub-caches and snapshot what its proofs check, after the seed and writer.
 
-    The cache and sidecar paths are the measured otto's own (:func:`warm_paths`,
-    one child in the surface's env). The markers' come from the shim's
-    ``marker_path``, imported from the harness interpreter's otto, which is
-    the measured tree's under the delta and ``make import-snapshot``. An otto
-    with no ``marker_path`` (a release from before it, under the delta) skips
-    the stat-leg proof, noted in ``skipped``, and is still measured; the
-    harness never restates the join itself. Raises :class:`WarmProofError`
-    when the seed left no cache to keep.
+    The paths are the measured otto's own (:func:`warm_paths`, one child in
+    the surface's env), passed in when the caller already asked. The staging
+    is :func:`stage_subcaches` for a warm surface; an otto with no sub-caches
+    (a release from before them, under the delta) skips it, noted in
+    ``skipped``, and is still measured. Raises :class:`WarmProofError` when
+    the seed left no cache to keep.
     """
-    if not (surface.cache_unchanged or surface.stat_leg or surface.expect_answer_templated):
-        return None
-    from otto import _shim_complete as shim
-
-    paths = warm_paths(env)
-    cache = paths.cache
+    skipped: list[str] = []
+    tab = surface.warm and surface.real_entry and _is_tab(surface)
+    if tab and stage_subcaches(env, surface.subcache_state) is None:
+        skipped.append(SKIPPED_SUBCACHE_STATE)
+    missing = surface.subcache_state == "missing"
+    if not (
+        surface.cache_unchanged or surface.window_leg or missing or surface.expect_answer_templated
+    ):
+        return _WarmProofs(None, None, skipped) if skipped else None
+    paths = paths or warm_paths(env)
     cache_before = None
     sidecar = sidecar_before = None
+    records = None
+    records_before: dict[str, _CacheStamp] = {}
+    if surface.cache_unchanged or surface.window_leg:
+        cache_before = _cache_stamp(paths.cache) if paths.cache else None
+        records = paths.records
+        if records is not None:
+            records_before = _records_stamp(records)
+        if cache_before is None and not records_before:
+            raise WarmProofError(f"the seed left no sub-cache record in {records or paths.cache}")
     if surface.cache_unchanged:
-        cache_before = _cache_stamp(cache)
-        if cache_before is None:
-            raise WarmProofError(f"the seed left no completion_cache.json at {cache}")
         sidecar = paths.sidecar
         sidecar_before = _cache_stamp(sidecar)
-    stat_leg = None
-    skipped: list[str] = []
     if surface.expect_answer_templated and not paths.jsonnet:
         skipped.append(SKIPPED_TEMPLATED_ANSWER)
-    if surface.stat_leg and not hasattr(shim, "marker_path"):
-        skipped.append(SKIPPED_STAT_LEG)
-    elif surface.stat_leg:
-        stat_leg = stage_stat_leg(str(Path(cache).parent))
-    return _WarmProofs(cache, cache_before, stat_leg, skipped, sidecar, sidecar_before)
+    state = paths.state if missing else None
+    return _WarmProofs(
+        paths.cache,
+        cache_before,
+        skipped,
+        sidecar,
+        sidecar_before,
+        records,
+        records_before,
+        state,
+        _cache_stamp(state) if state else None,
+    )
+
+
+def _is_tab(surface: Surface) -> bool:
+    """Whether *surface* measures a TAB: the shell's completion request is in its env."""
+    return "_OTTO_COMPLETE" in dict(surface.env_extra)
+
+
+def _hands_off(surface: Surface) -> bool:
+    """Whether *surface*'s run may start the refresher, counted apart from the run's own cost.
+
+    THE decision :func:`measure_surface` asks: a TAB (:func:`_is_tab`), or a
+    surface whose sub-caches are ``missing`` when it runs (cold root help,
+    which queues the refresher for what it could not answer from). Its
+    ``refresher.json`` names the refresher the run started, so
+    :func:`measure` leaves it out of the run's count, and a ``missing`` or
+    ``due`` surface that started none ends unmeasured.
+    """
+    return _is_tab(surface) or surface.subcache_state == "missing"
 
 
 def _ended_before_measuring(why: str) -> dict:
@@ -2926,11 +3361,20 @@ def measure_surface(surface: Surface) -> dict:
     if surface.ssh_lab:
         _prove_port_closed(_budget_ssh_port())
     seeded_at = None
+    paths = None
     try:
+        if surface.warm:
+            # Every record a TAB or root help reads is written, and nothing races:
+            # neither the seed's full load nor a dispatch writes them.
+            prime_subcaches(env)
         if surface.post_seed is not None:
             _run_post_seed(surface, env)
             seeded_at = time.monotonic()
-        proofs = _prepare_proofs(surface, env)
+        if _hands_off(surface):
+            # The run may start the refresher: its refresher.json names it, so the
+            # run's count leaves it out (:func:`measure`).
+            paths = warm_paths(env)
+        proofs = _prepare_proofs(surface, env, paths)
     except (PostSeedError, WarmProofError) as e:
         return _ended_before_measuring(str(e))
     result = measure(
@@ -2939,16 +3383,26 @@ def measure_surface(surface: Surface) -> dict:
         real_entry=surface.real_entry,
         env=env,
         pty_input=surface.pty_input,
+        refresher_state=paths.state if paths is not None else None,
     )
     if seeded_at is not None:
         # What the cached state aged by before the run finished reading it:
         # :func:`check_exit` names an expired listing (:func:`_listing_expiry`).
         result["seeded_age_seconds"] = time.monotonic() - seeded_at
     ending = proofs.ending() if proofs is not None else None
+    started = "refresher_file_ops" in result
+    has_subcaches = paths is not None and paths.records is not None
+    if ending is None and has_subcaches and surface.subcache_state != "window" and not started:
+        ending = (
+            f"the measured run started no refresher, so the TAB found nothing "
+            f"{surface.subcache_state} to build"
+        )
     if ending is not None:
         result["ending"] = ending
     if proofs is not None and proofs.skipped:
         result["proofs_skipped"] = proofs.skipped
+    if surface.counts_refresher:
+        result["file_ops"] = result.get("refresher_file_ops", asdict(FileOps()))
     return result
 
 
@@ -3036,8 +3490,10 @@ def read_ceilings() -> dict[str, dict]:
             f"{data.get('interpreter')!r}, not {tag!r}; regenerate it with {SNAPSHOT_HOW}"
         )
     surfaces = data["surfaces"]
+    known = {surface.key: surface for surface in SURFACES}
     for key, baseline in surfaces.items():
-        missing = [name for name in CEILING_COUNTERS if name not in baseline]
+        counters = counters_of(known[key]) if key in known else CEILING_COUNTERS
+        missing = [name for name in counters if name not in baseline]
         if missing:
             raise ValueError(
                 f"import_budget: the baseline for `{key}` in {_display_path(path)} has no "
@@ -3133,8 +3589,7 @@ def _ceilings_text(
     surfaces = dict(kept or {})
     surfaces |= {
         key: {
-            "file_ops": ops.total,
-            "workspace": ops.workspace,
+            **{name: getattr(ops, attr) for name, attr in counters_of(surface_by_key(key)).items()},
             "by_bucket": ops.by_bucket,
             "by_process": ops.by_process,
         }
@@ -3146,7 +3601,23 @@ def _ceilings_text(
 
 
 CEILING_COUNTERS: dict[str, str] = {"file_ops": "total", "workspace": "workspace"}
-"""The gated counters: each baseline key, and the :class:`FileOps` field it bounds."""
+"""The gated counters of every surface: each baseline key, and the :class:`FileOps` field."""
+
+CACHE_COUNTERS: dict[str, str] = {
+    "cache_read_bytes": "cache_read_bytes",
+    "cache_io_calls": "cache_io_calls",
+}
+"""The gated counters a TAB surface adds (:func:`counters_of`): what it reads of the cache.
+
+A TAB's file operations count each record it opens once, whatever its size;
+these count the bytes it then reads and the calls that read them, so a TAB
+that opens a record it does not need, or a record that grows, is caught."""
+
+
+def counters_of(surface: Surface) -> "dict[str, str]":
+    """Return *surface*'s gated counters: :data:`CEILING_COUNTERS`, and a TAB's cache counters."""
+    return {**CEILING_COUNTERS, **CACHE_COUNTERS} if _is_tab(surface) else CEILING_COUNTERS
+
 
 BREAKDOWN_LINES = 12
 """The most lines :func:`breakdown_diff` prints; ``--report-json`` has every group."""
@@ -3358,7 +3829,7 @@ def check_surface(
         )
         return violations + ratio_violations
     breaches = []
-    for name, attr in CEILING_COUNTERS.items():
+    for name, attr in counters_of(surface).items():
         value, base = getattr(measured, attr), baseline[name]
         limit = ceiling(base, surface.headroom)
         if value > limit:
@@ -3422,7 +3893,7 @@ def advisories(surface: Surface, result: dict) -> list[str]:
         return []
     measured = FileOps(**result["file_ops"])
     notes = []
-    for name, attr in CEILING_COUNTERS.items():
+    for name, attr in counters_of(surface).items():
         value, base = getattr(measured, attr), baseline[name]
         limit = ceiling(base, surface.headroom)
         if value < STALE_RATIO * limit and value < base - MIN_SLACK:
@@ -3472,6 +3943,10 @@ def report_row(surface: Surface, result: dict) -> dict:
         "by_bucket": ops["by_bucket"],
         "by_process": ops["by_process"],
         "by_path": ops["by_path"],
+        "cache_read_bytes": ops.get("cache_read_bytes", 0),
+        "cache_io_calls": ops.get("cache_io_calls", 0),
+        "cache_read_by_path": ops.get("cache_read_by_path", {}),
+        "refresher_file_ops": (result.get("refresher_file_ops") or {}).get("total"),
     }
 
 
@@ -3481,7 +3956,7 @@ REPORT_TOP_BUCKETS = 5
 
 REPORT_HEADER = (
     f"{'surface':26} {'tier':7} {'file_ops':>8} {'workspace':>9} {'exit':>4}"
-    f"  top buckets | child processes"
+    f"  top buckets | child processes | cache read (bytes/calls) | refresher"
 )
 
 
@@ -3490,8 +3965,10 @@ def format_report_row(row: dict) -> str:
 
     The top buckets say where a surface's file operations go; the child
     processes (every program but ``python``, the measured interpreter) say
-    what it started. Buckets are cut to fit a line; ``--report-json`` keeps
-    the full breakdowns.
+    what it started; the cache read is what it read of ``OTTO_HOME``
+    (:data:`IO_CALLS`), and the refresher the file operations of the one it
+    started, counted apart (tracked). Buckets are cut to fit a line;
+    ``--report-json`` keeps the full breakdowns.
     """
     ranked = sorted(row["by_bucket"].items(), key=lambda kv: (-kv[1], kv[0]))
     top = " ".join(f"{name}={n}" for name, n in ranked[:REPORT_TOP_BUCKETS])
@@ -3501,7 +3978,9 @@ def format_report_row(row: dict) -> str:
     exit_code = "-" if row["exit"] is None else str(row["exit"])
     return (
         f"{row['surface']:26} {row['tier']:7} {row['file_ops']:8d} {row['workspace']:9d} "
-        f"{exit_code:>4}  {top} | {children or '-'}"
+        f"{exit_code:>4}  {top} | {children or '-'} | "
+        f"{row.get('cache_read_bytes', 0)}/{row.get('cache_io_calls', 0)} | "
+        f"{'-' if row.get('refresher_file_ops') is None else row['refresher_file_ops']}"
     )
 
 

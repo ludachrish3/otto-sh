@@ -33,12 +33,13 @@ from otto.instructions import instruction
 from otto.params import Registration, options_key, options_params, register_options
 from otto.project import ProjectActions, register_project_actions
 from otto.registry import registering_project
+from otto.subcache import full_row
 from tests._fixtures import plugin_commands
 from tests._fixtures.bootstrap_seam import fake_bootstrap_result, install_composed
-from tests._fixtures.entry_runner import bash_tab
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.paths import TESTS_ROOT
 from tests._fixtures.scope_worlds import B_FLAGS
+from tests._fixtures.subcache_records import built_names
 from tests._fixtures.warm_tab import INSTALLERS
 
 
@@ -339,7 +340,8 @@ def _block_a_shapes() -> "dict[str, Any]":
     [instruction_row] = [r for r in _cli().instructions() if r["name"] == "provision"]
     shapes = json.dumps(
         {
-            "rows": {key: found["rows"][key] for key in keys},
+            # As a reader sees each row: its default fields put back (otto.subcache.full_row).
+            "rows": {key: list(map(full_row, found["rows"][key])) for key in keys},
             "uses": [u for u in found["uses"] if u["key"] in keys],
             "nodes": nodes,
             "instruction": {"accepts_options": instruction_row["accepts_options"]},
@@ -358,12 +360,11 @@ def test_option_candidate_shapes_unchanged(plugins):
 
 
 def test_the_writer_reads_no_selection(scope_world, otto_cli, monkeypatch):
-    """The writer records every project's entries, whatever the refreshing line selects.
+    """The builders record every project's entries, whatever lab the refresher runs under.
 
-    ``a``'s standalone ``a-tool`` is registered as ``a`` registers it. A root
-    help under ``OTTO_LAB=alpha1`` still records ``b``'s flags, and a TAB
-    rebuild under ``OTTO_LAB=beta1`` with ``-E a`` still records ``a``'s
-    instruction row, its tree node and its test table's root.
+    ``a``'s standalone ``a-tool`` is registered as ``a`` registers it. Built
+    under ``OTTO_LAB=alpha1`` or ``beta1``, the records still hold ``b``'s
+    flags, ``a``'s instruction row and every project's scope record.
     """
     from otto.instructions import instruction
     from otto.registry import registering_project
@@ -373,39 +374,22 @@ def test_the_writer_reads_no_selection(scope_world, otto_cli, monkeypatch):
         @instruction("a-tool")
         async def a_tool() -> None: ...  # pragma: no cover — never run
 
-    stored: "list[dict[str, Any]]" = []
-    monkeypatch.setattr("otto.cli.main._cache_is_writable", lambda projects: True)
-    monkeypatch.setattr("otto.config.completion_cache.cache_is_stale", lambda *a, **k: True)
-    monkeypatch.setattr(
-        "otto.config.completion_cache.write_sections",
-        lambda projects, payloads, **k: stored.append(payloads),
-    )
-
     # Control: under this selection the live path drops project b's flags.
     live = otto_cli(["flash", "erase", "--help"], OTTO_LAB="alpha1")
     assert live.code == 0, live
     assert "--a-level" in live.text
     assert "--b-level" not in live.text
-    # Root help is the rebuild; its lab selection comes from OTTO_LAB, the -l option's variable.
-    run = otto_cli(["--help"], OTTO_LAB="alpha1")
-    assert run.code == 0, run
-    assert stored, "root help did not rebuild the cache"
-    assert ("b", ["flash"]) in [
-        (u["project"], u["entries"])
-        for u in stored[-1]["names"]["option_candidates"]["uses"]
-        if u["key"] == B_FLAGS
-    ]
-
-    stored.clear()
-    otto_cli([], OTTO_LAB="beta1", **bash_tab("otto -E a run "))
-    assert stored, "the TAB did not rebuild the cache"
-    names, shim = stored[-1]["names"], stored[-1]["shim"]
-    [row] = [r for r in names["instructions"] if r["name"] == "a-tool"]
-    assert (row["admission"], row["owners"]) == ("owner", ["a"])
-    node = shim["tree"]["commands"]["run"]["commands"]["a-tool"]
-    assert (node["admission"], node["owners"]) == ("owner", ["a"])
-    assert str(scope_world.a.root) in shim["tables"]
-    assert [r["name"] for r in names["project_scopes"]] == ["a", "b", "lib"]
+    for lab in ("alpha1", "beta1"):
+        monkeypatch.setenv("OTTO_LAB", lab)
+        names = built_names(scope_world.projects)  # as the refresher builds, under that lab
+        assert ("b", ["flash"]) in [
+            (u["project"], u["entries"])
+            for u in names["option_candidates"]["uses"]
+            if u["key"] == B_FLAGS
+        ], lab
+        [row] = [r for r in names["instructions"] if r["name"] == "a-tool"]
+        assert (row["admission"], row["owners"]) == ("owner", ["a"]), lab
+        assert [r["name"] for r in names["project_scopes"]] == ["a", "b", "lib"], lab
 
 
 # --- the stub records ------------------------------------------------------------------
@@ -556,6 +540,27 @@ def test_a_built_parameters_spellings_are_read_once_for_the_tree_and_the_offer()
     rows = param_rows(command.params)
     assert rows["loud"]["flags"] == built_spellings(loud)
     assert rows["target"]["flags"] == []
+
+
+@pytest.mark.parametrize("names", [["-h", "--help"], ["--help", "-h"]])
+def test_the_help_option_is_spelled_in_its_declared_order(names):
+    """The vendored click builds the help option from a set of its names: hash order, per process.
+
+    otto builds it in the order ``help_option_names`` declares, so two builds
+    of one tree (the refresher's, a command's fill) write the same record and
+    a live TAB offers what the record offers.
+    """
+    from otto.config._typer import Context, built_spellings
+
+    holder = typer.Typer(add_completion=False, context_settings={"help_option_names": names})
+
+    @holder.command()
+    def cmd() -> None:
+        """A command."""
+
+    command = typer.main.get_command(holder)
+    ctx = Context(command, **command.context_settings)
+    assert built_spellings(command.get_help_option(ctx)) == names
 
 
 def test_a_body_use_names_the_command_its_instruction_is_hung_under():

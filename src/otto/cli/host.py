@@ -44,15 +44,14 @@ def _term_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # noqa: 
     per-project backends complete without re-running user code);
     falls back to the live registry, where otto's built-ins are always present.
     """
-    from ..registry import get_completion_names
+    from .completers import cached_names_value
 
-    cached = get_completion_names()
-    if cached is not None and isinstance(cached.get("term_backends"), list):
-        names = cached["term_backends"]
-    else:
+    def live() -> list[str]:
         from ..host.connections import TERM_BACKENDS
 
-        names = TERM_BACKENDS.names()
+        return TERM_BACKENDS.names()
+
+    names = cached_names_value("term_backends", live)
     return sorted(n for n in names if n.startswith(incomplete))
 
 
@@ -66,12 +65,12 @@ def _transfer_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # no
     Cached entries are ``{"name": str, "host_families": [...]}``.
     """
     from ..registry import get_completion_names
+    from .completers import cached_names_value
 
-    cached = get_completion_names()
-    if cached is not None and isinstance(cached.get("transfer_backends"), list):
+    if get_completion_names() is not None:
         names = [
             e["name"]
-            for e in cached["transfer_backends"]
+            for e in cached_names_value("transfer_backends", list)
             if isinstance(e, dict) and "unix" in e.get("host_families", [])
         ]
     else:

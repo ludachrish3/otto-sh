@@ -17,14 +17,16 @@ import pytest
 
 from otto import _shim_complete as sc
 from otto import bootstrap as bs
-from otto import registry
+from otto import registry, subcache, subcache_refresh
 from otto.cli import expose
-from otto.cli.main import write_completion_cache
 from otto.config import completion_cache as cc
+from otto.config.completion_cache import subcache_dir
 from otto.config.project import PYTEST_CONFIG_NAMES
 from tests._fixtures.completion_sites import completion_nodes
 from tests._fixtures.entry_runner import bash_tab
 from tests._fixtures.shim_project import make_shim_project
+from tests._fixtures.subcache_records import build_subcaches
+from tests._fixtures.subcache_records import rewrite_record as _rewrite_record
 
 EXPECTED_HANDOVER_REASONS = {
     "live",  # a completer that must run product code (a live source)
@@ -82,14 +84,38 @@ def _seed_observed(projects) -> None:
     )
     # west's dut3 (no default parent: dut2 ties it) holds an image only a fleet union offers.
     cc.record_docker_images(projects, "dut3", refs=["west:1"], ids=["sha-w"])
-    path = cc._cache_path()
-    raw = json.loads(path.read_text())
-    hosts = raw[cc.DOCKER_OBSERVED_KEY]["hosts"]
-    hosts["dut2"] = {
-        "images": {"observed_at": time.time() - 25 * 3600, "refs": ["stale:1"], "ids": ["old"]},
-        "containers": {"observed_at": time.time() - 16 * 60, "names": ["stale-1"], "ids": ["dead"]},
-    }
-    path.write_text(json.dumps(raw))
+
+    def expire_dut2(payload: dict) -> None:
+        payload[cc.DOCKER_OBSERVED_KEY]["hosts"]["dut2"] = {
+            "images": {"observed_at": time.time() - 25 * 3600, "refs": ["stale:1"], "ids": ["old"]},
+            "containers": {
+                "observed_at": time.time() - 16 * 60,
+                "names": ["stale-1"],
+                "ids": ["dead"],
+            },
+        }
+
+    _rewrite_record("docker_observed", expire_dut2)
+
+
+def _schema_dir() -> str:
+    """This workspace's sub-cache directory (``OTTOPATH``, ``OTTO_HOME`` as the world set)."""
+    directory = subcache_dir()
+    assert directory is not None
+    return str(directory)
+
+
+def _names_view() -> subcache.NamesView:
+    """A reader over this workspace's records, as a TAB now would open them."""
+    return subcache.NamesView(_schema_dir(), time.time())
+
+
+_awaited: list[list[str]] = []
+"""The ids each bounded build waited for while a world is up (``_bootstrapped`` starts none).
+
+A cold TAB's one build also carries the absent records its next words may need; those
+are built, never waited for, so they are not listed here.
+"""
 
 
 def _seed_matching_tables(projects) -> None:
@@ -156,9 +182,11 @@ def _write_table(project, files: dict, *, markers: list, dirs: list) -> None:
     assert ct.classify(project, table).is_current
 
 
-_TYPER_DEFAULT_PARENTS: dict[str, str] | None = None
-"""The stored ``docker_default_parent_by_lab`` map, as the real collector wrote it — the ONE
-warm key Typer's TAB sees (see ``_typer``); ``None`` outside a ``world``."""
+def _labs_hosts_payload() -> "dict":
+    """The ``labs_hosts`` record's payload, as the real builder wrote it for this workspace."""
+    record = subcache.read_record(subcache.record_path(_schema_dir(), "labs_hosts"))
+    assert record is not None
+    return record.payload
 
 
 @contextlib.contextmanager
@@ -167,11 +195,13 @@ def _bootstrapped(monkeypatch, ottopath: str, home: Path, seed):
     and Typer's command tree.
 
     The Typer side runs BOOTSTRAPPED and COLD (``set_completion_names(None)``),
-    plus ONE warm key on docker lines: ``docker_default_parent_by_lab``, the
-    stored fact a TAB reads without bootstrapping (see ``_typer``). Only that
-    key, because a fuller warm snapshot takes ``_OttoGroup._real``'s fast path,
-    which attaches ``run``'s cached instruction stubs in place of the live
-    commands. Spec §1 decision 7 makes bootstrapped Typer the equality target,
+    except on docker lines, which read the sub-caches the builders wrote, as
+    their TAB does: ``docker_default_parent_by_lab`` is a stored fact a TAB
+    reads without bootstrapping (see ``_typer``). Only docker lines, because a
+    warm view takes ``_OttoGroup._real``'s fast path, which attaches ``run``'s
+    cached instruction stubs in place of the live commands (the warm path is
+    held equal to the shim in ``tests/unit/cli/test_subcache_typer_path.py``).
+    Spec §1 decision 7 makes bootstrapped Typer the equality target,
     and the warm-stub path (``_OttoGroup._real`` attaching cached stubs) is
     explicitly NOT it — a warm-side difference would be a stub defect, not a
     shim one.
@@ -197,22 +227,24 @@ def _bootstrapped(monkeypatch, ottopath: str, home: Path, seed):
             result = bs.bootstrap()
         assert not result.errors, result.errors
         projects = result.projects
-        write_completion_cache(projects)  # the write entry() makes
+        build_subcaches(projects)  # what the refresher builds, which both readers read
         seed(projects)
-
-        def _no_child():
-            raise AssertionError("every table is warm; the collect child must not run")
-
-        monkeypatch.setattr(cc, "run_collect_child", _no_child)
-        monkeypatch.setattr(cc, "spawn_collect_child", _no_child)
-        registry.set_completion_names(None)
-        stored = cc.read_cache(projects)
-        assert stored is not None
+        # A missing sub-cache would start a real refresher from this process: record the
+        # ids instead, so a test that removes one sees what the TAB asked for.
+        _awaited.clear()
         monkeypatch.setattr(
-            sys.modules[__name__],
-            "_TYPER_DEFAULT_PARENTS",
-            stored["docker_default_parent_by_lab"],
+            subcache_refresh,
+            "await_build",
+            lambda _ws, ids, _environ, _deadline_at, **wait: _awaited.append(
+                list(wait.get("wait_for", ids))
+            ),
         )
+
+        def _no_child(*_args):
+            raise AssertionError("the cache is on: the live collect child must not run")
+
+        monkeypatch.setattr(cc, "run_live_collect_child", _no_child)
+        registry.set_completion_names(None)
         import typer
 
         from otto.cli.main import app
@@ -280,14 +312,14 @@ def _typer(cli, words: str, cword: int, env: dict[str, str], monkeypatch) -> str
     monkeypatch.setenv("COMP_CWORD", str(cword))
     completer = get_completion_class("bash")(cli, {}, "otto", "_OTTO_COMPLETE")
     # The default parent is a stored-cache fact (a TAB never bootstraps to rank hosts), so
-    # Typer reads it from the names snapshot — the one key made warm here, read from the
-    # cache the real collector wrote; every docker completer sees a miss on any other key
-    # and answers live. Only docker lines get it: a warm snapshot also turns ``otto test``'s
-    # option stubs from live to cached (the project's own options vanish), which is the warm-stub
-    # path this differential deliberately does not compare.
+    # on docker lines Typer reads the sub-caches the real builders wrote, as its TAB does:
+    # the whole view, since with a view installed no completer answers live. Only docker
+    # lines get it: a warm view also turns ``otto test``'s option stubs from live to cached
+    # (the project's own options vanish), which is the warm-stub path this differential
+    # deliberately does not compare.
     saved = registry.get_completion_names()
-    if _TYPER_DEFAULT_PARENTS is not None and _subcommand_word(words) == "docker":
-        registry.set_completion_names({"docker_default_parent_by_lab": _TYPER_DEFAULT_PARENTS})
+    if _subcommand_word(words) == "docker":
+        registry.set_completion_names(subcache.NamesView(_schema_dir(), time.time()))
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             return completer.complete()
@@ -308,7 +340,7 @@ def _node_cases(add, path: list[str], node: dict, candidates: dict | None) -> No
     A command's parameters are the shim's: its own, then the candidate rows its
     node names (``sc._params``).
     """
-    params = sc._params(node, sc.Resolution(node, candidates=candidates))
+    params = sc._params(node, sc.Resolution(node, candidates=lambda: candidates))
     for frag in ("", "-", "--", "="):
         add(path, frag)
     for name in node["commands"]:
@@ -539,45 +571,50 @@ ENVS = [{}, {"OTTO_LAB": "east"}, {"OTTO_LAB": "west east"}, {"OTTO_LAB": ""}]
 
 
 def _generated_corpus(world) -> list[tuple[str, int]]:
-    data = json.loads(cc._cache_path().read_text())
-    tree = data["sections"]["shim"]["payload"]["tree"]
-    names = data["sections"]["names"]["payload"]
+    names = _names_view()
+    tree = names.tree()
+    assert tree is not None
+    # Every class view, to walk: the TAB's tree reads them one host id at a time.
+    tree["host_classes"] = names["host_class_views"]
     return _corpus(tree, names["host_classes_by_id"], names["option_candidates"])
 
 
 class _DecodeOnce:
-    """Stands in for ``sc._load_cache`` while a corpus is compared: every TAB still
-    reads the cache file, but each distinct text is decoded once.
+    """Stands in for ``otto.subcache.read_record`` while a corpus is compared: every TAB
+    still reads each record file it opens, but each distinct text is decoded once.
 
-    A real TAB is one process that reads the cache once; the corpus is tens of
+    A real TAB is one process that reads each record once; the corpus is tens of
     thousands of TABs in one process over the same bytes, and decoding them again
-    was a quarter of each slice's time. The read is the shim's own (same open,
+    was a quarter of each slice's time. The read is the reader's own (same open,
     same text), and the key is the TEXT, never the file's mtime or size, so a
-    rewritten cache is always decoded afresh. Every case still runs the real
+    rewritten record is always decoded afresh. Every case still runs the real
     ``answer_or_reason`` against Typer; only re-decoding identical text goes.
     """
 
     def __init__(self) -> None:
-        self.decoded: dict[str, dict] = {}
+        self.decoded: dict[str, subcache.Record | None] = {}
         self.decodes = 0
 
-    def load(self, cache_path: str) -> dict:
-        text = Path(cache_path).read_text(encoding="utf-8")
-        data = self.decoded.get(text)
-        if data is None:
-            data = self.decoded[text] = json.loads(text)
+    def load(self, path: str) -> "subcache.Record | None":
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except OSError:
+            return None
+        if text not in self.decoded:
+            self.decoded[text] = subcache.record_from_json(json.loads(text))
             self.decodes += 1
-        return data
+        return self.decoded[text]
 
     def assert_unmutated(self) -> None:
-        """Every TAB got the same decoded object; one that wrote to it would leak into the next.
+        """Every TAB got the same decoded record; one that wrote to it would leak into the next.
 
         Compared serialized, never by equality: ``1 == True`` and dicts compare
         without their order, and a TAB can change either.
         """
-        for text, data in self.decoded.items():
-            assert json.dumps(data) == json.dumps(json.loads(text)), (
-                "a TAB mutated the decoded cache it was handed"
+        for text, record in self.decoded.items():
+            seen = None if record is None else record.to_json()
+            assert json.dumps(seen) == json.dumps(json.loads(text)), (
+                "a TAB mutated the decoded record it was handed"
             )
 
 
@@ -586,7 +623,7 @@ def _compare(cli, cases, monkeypatch, envs=ENVS) -> tuple[int, dict[str, int]]:
 
     Returns how many cases actually COMPARED and the hand-over reasons bucketed by
     class, for the caller to hold against its own floor and expected classes.
-    The shim decodes each distinct cache text once (:class:`_DecodeOnce`).
+    The shim decodes each distinct record text once (:class:`_DecodeOnce`).
     """
     from otto.cli import expose
 
@@ -594,7 +631,7 @@ def _compare(cli, cases, monkeypatch, envs=ENVS) -> tuple[int, dict[str, int]]:
     menu = list(real_iter_exposed_verbs())
     monkeypatch.setattr(expose, "iter_exposed_verbs", lambda: list(menu))
     memo = _DecodeOnce()
-    monkeypatch.setattr(sc, "_load_cache", memo.load)
+    monkeypatch.setattr(subcache, "read_record", memo.load)
     answered = 0
     reasons: dict[str, int] = {}
     mismatches: list[str] = []
@@ -616,30 +653,44 @@ def _compare(cli, cases, monkeypatch, envs=ENVS) -> tuple[int, dict[str, int]]:
     # A TAB that wrote to its cache can be what made later cases mismatch: say so first.
     memo.assert_unmutated()
     assert not mismatches, "\n".join(mismatches[:40]) + f"\n… {len(mismatches)} mismatches"
-    assert memo.decodes > 0, "the shim never read its cache through sc._load_cache"
+    assert memo.decodes > 0, "the shim never read a record through subcache.read_record"
     return answered, reasons
+
+
+def _record_text(payload: dict) -> str:
+    """The text of a record file holding *payload*, as a refresher writes one."""
+    record = subcache.Record(
+        payload=payload,
+        generation="g",
+        built_at=0.0,
+        build_seconds=0.0,
+        ttl_seconds=1,
+        checked_at=0.0,
+    )
+    return json.dumps(record.to_json())
 
 
 def test_the_decode_memo_sees_a_rewrite_that_keeps_the_size_and_the_mtime(tmp_path):
     """The rewrite keeps the byte count and is stamped back to the first write's mtime:
     exactly what a key on ``(mtime, size)`` cannot tell apart."""
     memo = _DecodeOnce()
-    path = tmp_path / "cache.json"
-    path.write_text('{"k": 1}', encoding="utf-8")
+    path = tmp_path / "registered.json"
+    path.write_text(_record_text({"k": 1}), encoding="utf-8")
     first = path.stat()
-    assert memo.load(str(path)) == {"k": 1}
-    path.write_text('{"k": 2}', encoding="utf-8")
+    assert memo.load(str(path)).payload == {"k": 1}
+    path.write_text(_record_text({"k": 2}), encoding="utf-8")
     os.utime(path, ns=(first.st_atime_ns, first.st_mtime_ns))
     assert (path.stat().st_size, path.stat().st_mtime_ns) == (first.st_size, first.st_mtime_ns)
-    assert memo.load(str(path)) == {"k": 2}
+    assert memo.load(str(path)).payload == {"k": 2}
 
 
 def test_the_decode_memo_decodes_identical_text_once(tmp_path):
     memo = _DecodeOnce()
-    path = tmp_path / "cache.json"
-    path.write_text('{"k": 1}', encoding="utf-8")
+    path = tmp_path / "registered.json"
+    path.write_text(_record_text({"k": 1}), encoding="utf-8")
     assert memo.load(str(path)) is memo.load(str(path))
     assert memo.decodes == 1
+    assert memo.load(str(tmp_path / "absent.json")) is None
 
 
 def _set_true(data: dict) -> None:
@@ -662,9 +713,9 @@ def _reorder(data: dict) -> None:
 )
 def test_the_decode_memo_refuses_a_tab_that_mutates_what_it_was_handed(tmp_path, mutate):
     memo = _DecodeOnce()
-    path = tmp_path / "cache.json"
-    path.write_text('{"a": 0, "k": 1}', encoding="utf-8")
-    mutate(memo.load(str(path)))
+    path = tmp_path / "registered.json"
+    path.write_text(_record_text({"a": 0, "k": 1}), encoding="utf-8")
+    mutate(memo.load(str(path)).payload)
     with pytest.raises(AssertionError, match="mutated"):
         memo.assert_unmutated()
 
@@ -744,14 +795,37 @@ def _answers_like_typer(cli, monkeypatch) -> list["sc.Outcome"]:
     return outcomes
 
 
-def _check_marker():
-    return cc._cache_path().parent / sc.MARKER_FILENAMES["tests"]
+def _typer_asked(cli, words: str, cword: int, monkeypatch) -> bool:
+    """Whether Typer's answer to *words* found a test table due a check.
+
+    Typer's test-name completers read each table through the shim's own reader
+    (``otto.config.collected_tests.completion_view`` → ``table_view``); the view
+    they read it from notes the table due, and the entry queues it after the
+    answer. The view is caught on its way in.
+    """
+    seen: list = []
+    real = sc.table_view
+
+    def spy(names, roots):
+        seen.append(names)
+        return real(names, roots)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(sc, "table_view", spy)
+        _typer(cli, words, cword, {}, monkeypatch)
+    return any(i.startswith(subcache.TABLE_PREFIX) for view in seen for i in view.due)
+
+
+def _table_ids() -> list[str]:
+    """The id of every test-table record in this workspace."""
+    return [i for i in subcache.record_ids(_schema_dir()) if i.startswith(subcache.TABLE_PREFIX)]
 
 
 def _age_the_check(seconds: float) -> None:
-    """Date the last check (the check marker) *seconds* ago."""
+    """Date the last check of every table *seconds* ago: each record's."""
     then = time.time() - seconds
-    os.utime(_check_marker(), (then, then))
+    for sub_id in _table_ids():
+        _rewrite_record(sub_id, checked_at=then)
 
 
 def test_a_current_table_answers_every_tests_site_and_asks_for_no_check(world, monkeypatch):
@@ -766,15 +840,15 @@ def test_a_current_table_answers_every_tests_site_and_asks_for_no_check(world, m
 def test_the_tab_answers_last_known_names_and_never_stats_the_test_tree(world, monkeypatch):
     """Edited, added and deleted files do not change a TAB's answer; the check does.
 
-    The TAB reads the table and the ``env`` (the pytest configs, settings and
-    site-packages: a handful of stats, whatever the corpus size) and nothing
-    the table tracks, so a deleted file's names are offered until the
+    The TAB reads the table and the identity half of its ``env`` (the
+    settings and site-packages: a handful of stats, whatever the corpus
+    size) and nothing the table tracks, the pytest configs included, so a
+    deleted file's names are offered until the
     background check drops its record, and a new file's names are not
     offered until a collection has seen them. Typer's completer (zsh, fish,
     a handed-over bash TAB) answers the same, the same way.
     """
     project, cli = world
-    monkeypatch.setattr(cc, "_collect_refresh_requested", False)
     before = _outcome("otto test ", 2).items
     suite = project / "tests" / "test_shim_suite.py"
     suite.write_text(suite.read_text() + "\n\ndef test_three():\n    pass\n")
@@ -789,71 +863,52 @@ def test_the_tab_answers_last_known_names_and_never_stats_the_test_tree(world, m
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(sc.os, "stat", spy)
-    _check_marker().unlink()  # whatever the check window says
+    _age_the_check(subcache.TABLE_CHECK_WINDOW_SECONDS + 1)  # whatever the check window says
     after = _outcome("otto test ", 2)
     assert after.items == before
-    assert after.refresh is not None, "with no check recorded, the child checks"
+    assert after.refresh == dict.fromkeys(_table_ids(), "check window lapsed"), (
+        "with the window lapsed, the refresher checks"
+    )
     assert "\n".join(after.items) == _typer(cli, "otto test ", 2, {}, monkeypatch)
-    assert cc._collect_refresh_requested, "and so does Typer's"
+    assert _typer_asked(cli, "otto test ", 2, monkeypatch), "and so does Typer's"
     tests_dir = str(project / "tests")
     assert not [p for p in stats if p == tests_dir or p.startswith(tests_dir + os.sep)]
+    configs = {str(project / name) for name in PYTEST_CONFIG_NAMES}
+    assert not configs & set(stats), "the pytest configs are the refresher's to check"
 
 
 def test_writing_the_table_starts_the_check_window(world):
-    """Whoever writes the table has just classified it (a run, a listing, the child),
-    so a TAB right after it starts no check."""
-    assert _check_marker().is_file()
-    assert _outcome("otto test ", 2).refresh is None
+    """Whoever writes the table has just classified it (a run, a listing, the refresher),
+    so a TAB right after it queues no check."""
+    assert _table_ids()
+    assert _outcome("otto test ", 2).refresh == {}
 
 
-@pytest.mark.parametrize("lapse", ["aged", "missing"])
-def test_a_lapsed_check_window_starts_one_check_and_restarts_the_window(world, monkeypatch, lapse):
-    """Past ``CHECK_WINDOW_SECONDS`` since the table was last checked (or with no
-    record of a check), the answer asks for the collect child; starting it touches
-    the check marker, so the TABs after it ask for nothing until the window lapses
-    again."""
-    started: list[list[str]] = []
-
-    class _Popen:
-        def __init__(self, argv, **_kwargs):
-            started.append(argv)
-
-    monkeypatch.setattr("subprocess.Popen", _Popen)
-    monkeypatch.setattr(sc, "_started", [])
-
-    _age_the_check(sc.CHECK_WINDOW_SECONDS - 30)
-    assert _outcome("otto test ", 2).refresh is None, "inside the window"
-
-    if lapse == "aged":
-        _age_the_check(sc.CHECK_WINDOW_SECONDS + 1)
-    else:
-        _check_marker().unlink()
+def test_a_lapsed_check_window_queues_the_table_and_nothing_else(world):
+    """Past ``TABLE_CHECK_WINDOW_SECONDS`` since the table was last checked, the answer is
+    served and the table queued for the refresher; inside it, nothing is."""
+    _age_the_check(subcache.TABLE_CHECK_WINDOW_SECONDS - 30)
+    assert _outcome("otto test ", 2).refresh == {}, "inside the window"
+    _age_the_check(subcache.TABLE_CHECK_WINDOW_SECONDS + 1)
     due = _outcome("otto test ", 2)
     assert due.items
-    assert due.refresh == str(cc._cache_path().parent)
-    assert sc.spawn_refresh(due.refresh, dict(os.environ)) is True
-    assert len(started) == 1
-    assert time.time() - _check_marker().stat().st_mtime < 5, "the window restarts"
-
-    for words, cword in TESTS_SITE_LINES:
-        assert _outcome(words, cword).refresh is None, words
-    assert len(started) == 1
+    assert due.refresh == dict.fromkeys(_table_ids(), "check window lapsed")
+    assert _outcome("otto host ", 2).refresh == {}, "a names site reads no table"
 
 
 def _rewrite_table(mutate) -> None:
-    data = json.loads(cc._cache_path().read_text())
-    [key] = data[cc.COLLECTED_TESTS_KEY]
-    mutate(data[cc.COLLECTED_TESTS_KEY], key)
-    cc._cache_path().write_text(json.dumps(data))
+    """Apply *mutate* to the one test table this workspace holds (its record's ``table``)."""
+    [sub_id] = _table_ids()
+    _rewrite_record(sub_id, lambda payload: mutate(payload["table"]))
 
 
 def _rewrite_env(field: str, value: str) -> None:
-    _rewrite_table(lambda ns, key: ns[key]["env"].__setitem__(field, value))
+    _rewrite_table(lambda table: table["env"].__setitem__(field, value))
 
 
 def _rewrite_site_packages() -> None:
-    def move(ns, key):
-        sites = ns[key]["env"]["site_packages"]
+    def move(table):
+        sites = table["env"]["site_packages"]
         assert sites, "the table records where pytest and otto are installed"
         for site in sites:
             sites[site] = [0, 0]
@@ -861,49 +916,48 @@ def _rewrite_site_packages() -> None:
     _rewrite_table(move)
 
 
-@pytest.mark.parametrize(
-    ("cold", "reason"),
-    [
-        (lambda project: _rewrite_table(lambda ns, key: ns.pop(key)), "no test-names cache for "),
-        (
-            lambda project: _rewrite_table(lambda ns, key: ns[key].__setitem__("generated_at", 0)),
-            "test-names cache expired",
-        ),
-        (lambda project: _bump(project / "pyproject.toml"), "test-names cache env moved: "),
-        (
-            lambda project: (project / "pytest.ini").write_text("[pytest]\n"),
-            "test-names cache env moved: ",
-        ),
-        (lambda project: _rewrite_env("python", "0.0.0"), "test-names cache env moved: python"),
-        (
-            lambda project: _rewrite_env("prefix", "/another/venv"),
-            "test-names cache env moved: prefix",
-        ),
-        (lambda project: _rewrite_site_packages(), "test-names cache env moved: "),
-    ],
-    ids=[
-        "missing",
-        "past-its-ttl",
-        "config-edited",
-        "config-added",
-        "another-python",
-        "another-venv",
-        "site-packages-moved",
-    ],
-)
-def test_a_cold_table_hands_over_stale_on_tests_sites_only(world, monkeypatch, cold, reason):
-    """No table, one past its TTL, or one another interpreter, venv, installation or pytest
-    config wrote: the full path seeds."""
+def _remove_table() -> None:
+    [sub_id] = _table_ids()
+    Path(subcache.record_path(_schema_dir(), sub_id)).unlink()
+
+
+COLD_TABLES = {
+    "missing": lambda project: _remove_table(),
+    "another-schema": lambda project: _rewrite_table(lambda t: t.__setitem__("schema_version", 0)),
+    "another-python": lambda project: _rewrite_env("python", "0.0.0"),
+    "another-venv": lambda project: _rewrite_env("prefix", "/another/venv"),
+    "site-packages-moved": lambda project: _rewrite_site_packages(),
+}
+
+
+@pytest.mark.parametrize("cold", list(COLD_TABLES.values()), ids=list(COLD_TABLES))
+def test_a_cold_table_is_built_not_served_on_tests_sites_only(world, monkeypatch, cold):
+    """No table, or one another schema, interpreter, venv or installation wrote: it
+    vouches for nothing, so the TAB asks the refresher to build it within its
+    deadline and offers none of its names; a names site never reads it."""
     project, cli = world
+    [table] = _table_ids()
     cold(project)
     for words, cword in TESTS_SITE_LINES:
+        _awaited.clear()
         out = _outcome(words, cword)
-        assert out.items is None, words
-        assert out.reason.startswith(reason), out.reason
-        assert out.stale is True
-        assert out.refresh is None
+        assert out.items is not None, out.reason
+        assert not set(out.items) & {"TestShim", "test_deep", "slow", "smoke"}, (words, out.items)
+        assert _awaited == [[table]], words
+        assert out.refresh == {}
+    _awaited.clear()
     got, _ = _shim("otto host ", 2, {})
     assert got == _typer(cli, "otto host ", 2, {}, monkeypatch), "a names site is untouched"
+    assert _awaited == []
+
+
+def test_a_table_past_its_collection_ttl_is_served_until_its_check(world):
+    """A table whose whole-tree collection is old is still a current record: served, and the
+    refresher's check (``classify``) rebuilds it once its window lapses."""
+    _rewrite_table(lambda table: table.__setitem__("generated_at", 0))
+    out = _outcome("otto test ", 2)
+    assert "TestShim" in (out.items or [])
+    assert _awaited == []
 
 
 def test_pytest_config_names_are_pytests_own():
@@ -924,14 +978,23 @@ def test_pytest_config_names_are_pytests_own():
 
 
 @pytest.mark.parametrize("name", PYTEST_CONFIG_NAMES)
-def test_every_pytest_config_name_sends_the_table_back_to_a_whole_tree(world, name):
-    """Adding (or, for one the project already has, editing) any of pytest's config
-    files makes ``classify`` want a whole-tree collection and the shim hand a
-    tests site over as stale: either may change what pytest collects."""
+def test_every_pytest_config_name_is_an_input_the_tables_check_finds_moved(world, name):
+    """Adding (or, for one the project already has, editing) any of pytest's config files
+    makes ``classify`` want a whole-tree collection, and moves an input of the table's
+    record (its sidecar), which the refresher's check finds at the table's check window.
+    The TAB, which stats no config, still serves the table until then: a config edit is
+    seen one check later, as a test file's is."""
     from otto.config import collected_tests as ct
     from otto.config.project import Project
 
     project, _cli = world
+    [table] = _table_ids()
+    record = subcache.read_record(subcache.record_path(_schema_dir(), table))
+    assert record is not None
+    inputs = subcache.read_inputs(_schema_dir(), table, record)
+    assert inputs is not None
+    assert str(project / name) in {path for path, *_ in inputs}, "every config is an input"
+    assert subcache.moved_input(inputs) is None, "control: nothing moved yet"
     path = project / name
     if path.exists():
         _bump(path)
@@ -939,20 +1002,20 @@ def test_every_pytest_config_name_sends_the_table_back_to_a_whole_tree(world, na
         path.write_text("")
     live = Project(root=project)
     assert ct.classify(live, ct.read_table(live)).whole_tree, name
+    assert str(path) in (subcache.moved_input(inputs) or ""), name
+    _awaited.clear()
     out = _outcome("otto test ", 2)
-    assert out.items is None, name
-    assert out.reason == f"test-names cache env moved: {path}", out.reason
-    assert out.stale is True
+    assert "TestShim" in (out.items or []), name
+    assert _awaited == [], name
+    assert out.refresh == {}, "inside its window the TAB queues no check"
 
 
 def test_the_real_collector_wrote_the_default_parents_the_pins_rely_on(world):
     """east defaults to dut1 (priority 10); west ties dut2/dut3 so the rule leaves it absent."""
     project, _cli = world
-    from otto.config.project import Project
 
-    names = cc.read_cache([Project(root=project)])
-    assert names is not None
-    assert names["docker_default_parent_by_lab"] == {"east": "dut1"}
+    del project
+    assert _labs_hosts_payload()["docker_default_parent_by_lab"] == {"east": "dut1"}
 
 
 @pytest.mark.parametrize(
@@ -1016,9 +1079,9 @@ def _settings_path_in(tmp_path: Path, case: str) -> Path:
 
 
 @pytest.mark.parametrize("case", ["absent", "under a file", "self loop", "unsearchable parent"])
-def test_the_shim_and_the_settings_load_agree_on_what_is_absent(tmp_path, case):
-    """``_stat_pass`` mirrors ``user_settings._stat_file``: a key stored as missing stays
-    valid exactly when the settings load would call the file absent."""
+def test_the_input_check_and_the_settings_load_agree_on_what_is_absent(tmp_path, case):
+    """``moved_input`` mirrors ``user_settings._stat_file``: an input stored as missing stays
+    unchanged exactly when the settings load would call the file absent."""
     from otto.config.user_settings import _stat_file
 
     path = _settings_path_in(tmp_path, case)
@@ -1027,18 +1090,14 @@ def test_the_shim_and_the_settings_load_agree_on_what_is_absent(tmp_path, case):
             absent = _stat_file(path) is None
         except ValueError:
             absent = False
-        try:
-            sc._stat_pass([[str(path), None, None]])
-            shim_absent = True
-        except sc.Handover:
-            shim_absent = False
+        shim_absent = subcache.moved_input([[str(path), None, None]]) is None
     finally:
         if (tmp_path / "locked").exists():
             (tmp_path / "locked").chmod(0o700)
     assert shim_absent == absent
 
 
-# ── one stat classification: the writer's triple and digest vs the shim's stat pass ──
+# ── one stat classification: the writer's triple and digest vs the refresher's check ──
 
 _KEY_STATES = ["absent", "under a file", "loop", "unsearchable", "regular", "changed"]
 
@@ -1080,12 +1139,12 @@ def _digest(key: Path) -> str:
 
 @pytest.mark.parametrize("after", _KEY_STATES)
 @pytest.mark.parametrize("before", _KEY_STATES)
-def test_the_shim_and_the_digest_see_the_same_key_changes(tmp_path, before, after):
-    """For an arbitrary key, the shim's stat pass passes exactly when the writer's digest holds.
+def test_the_input_check_and_the_digest_see_the_same_key_changes(tmp_path, before, after):
+    """For an arbitrary input, ``moved_input`` passes exactly when the writer's digest holds.
 
-    Whatever the shim hands over on, the full path's stale check must see too, and the
-    other way round: a key the shim calls changed while the digest calls it the same is
-    a TAB that hands over forever, and the converse a TAB served from a stale cache.
+    Whatever the refresher's check rebuilds on, the full path's stale check must see too,
+    and the other way round: an input the check calls changed while the digest calls it
+    the same is a sub-cache rebuilt at every window, and the converse one served stale.
     """
     from otto.config.completion_tree import stat_triple
 
@@ -1096,11 +1155,7 @@ def test_the_shim_and_the_digest_see_the_same_key_changes(tmp_path, before, afte
         triple, digest = stat_triple(key), _digest(key)
         key = _put_key_in(tmp_path, after)
         writer_same = _digest(key) == digest
-        try:
-            sc._stat_pass([triple])
-            shim_same = True
-        except sc.Handover:
-            shim_same = False
+        shim_same = subcache.moved_input([triple]) is None
     finally:
         if (tmp_path / "x").is_dir():
             (tmp_path / "x").chmod(0o700)
@@ -1117,13 +1172,6 @@ def test_the_shim_and_the_digest_see_the_same_key_changes(tmp_path, before, afte
         and {before, after} != {"loop", "unsearchable"}
     ):
         assert not shim_same, "a change of class is a change"
-
-
-def test_the_shim_mirrors_the_writers_stat_constants():
-    from otto.config.completion_tree import UNREADABLE_SIZE
-
-    assert sc.UNREADABLE_SIZE == UNREADABLE_SIZE
-    assert sc.DUMP_TESTS_STORED == cc.DUMP_TESTS_STORED
 
 
 def _json_inventory(path: Path):
@@ -1221,13 +1269,13 @@ def _classes_with_stat_paths() -> set[str]:
         found |= grown
 
 
-def test_every_stat_paths_class_is_held_to_the_shim():
-    """A class that names its freshness files is in the shim/fingerprint differential below.
+def test_every_stat_paths_class_is_held_to_the_input_check():
+    """A class that names its freshness files is in the check/fingerprint differential below.
 
-    The shim stats those files and the digest mixes in the fingerprint; a
-    source whose fingerprint sorts a stat error differently hands every TAB
-    over while the digest never moves. Listing the sources by hand let one
-    go unchecked; this finds them all.
+    The refresher stats those files (``labs_hosts``' inputs) and the digest
+    mixes in the fingerprint; a source whose fingerprint sorts a stat error
+    differently rebuilds at every window while the digest never moves. Listing the
+    sources by hand let one go unchecked; this finds them all.
     """
     found = _classes_with_stat_paths()
     assert found - set(_NOT_SOURCES) == set(_STAT_SOURCES), (
@@ -1238,15 +1286,15 @@ def test_every_stat_paths_class_is_held_to_the_shim():
 @pytest.mark.parametrize("source", list(_STAT_SOURCES.values()), ids=list(_STAT_SOURCES))
 @pytest.mark.parametrize("after", _KEY_STATES)
 @pytest.mark.parametrize("before", _KEY_STATES)
-def test_the_shim_and_the_inventory_fingerprint_see_the_same_file_changes(
+def test_the_input_check_and_the_inventory_fingerprint_see_the_same_file_changes(
     tmp_path, before, after, source
 ):
     """The same pairs, for a file-backed inventory or creds store.
 
-    The shim stats the source's ``stat_paths()`` (the payload's inventory block)
+    The refresher stats the source's ``stat_paths()`` (stored as stat triples)
     while the digest mixes in its ``fingerprint()``. Both must sort a stat error
     into the same three classes, or a file whose parent turns unsearchable is a
-    TAB that hands over forever while the digest never moves.
+    sub-cache rebuilt at every window while the digest never moves.
     """
     from otto.config.completion_tree import stat_triple
 
@@ -1255,15 +1303,11 @@ def test_the_shim_and_the_inventory_fingerprint_see_the_same_file_changes(
     try:
         key = _put_key_in(tmp_path, before)
         src = source(key)
-        block = {"kind": "stat", "files": [stat_triple(p) for p in src.stat_paths()]}
+        triples = [stat_triple(p) for p in src.stat_paths()]
         fingerprint = src.fingerprint()
         _put_key_in(tmp_path, after)
         writer_same = source(key).fingerprint() == fingerprint
-        try:
-            sc._inventory_pass(block)
-            shim_same = True
-        except sc.Handover:
-            shim_same = False
+        shim_same = subcache.moved_input(triples) is None
     finally:
         if (tmp_path / "x").is_dir():
             (tmp_path / "x").chmod(0o700)
@@ -1274,7 +1318,7 @@ def test_the_shim_and_the_inventory_fingerprint_see_the_same_file_changes(
 def test_the_inventory_fingerprint_and_its_stored_triple_share_one_stat(
     tmp_path, monkeypatch, source
 ):
-    """Within a rebuild, the digest's fingerprint and the shim's triple are one observation.
+    """Within a rebuild, the digest's fingerprint and the stored triple are one observation.
 
     Two stats of the same file could straddle an edit and store a triple the digest
     never saw; one stat makes them agree whatever the order of the calls.
@@ -1378,8 +1422,7 @@ def test_two_classes_that_share_a_spelling_offer_it_once(world, monkeypatch):
 def test_a_class_that_cannot_be_imported_costs_the_tab_nothing(world, monkeypatch):
     """A registration whose class does not import is left out; every other flag completes."""
     _project, cli = world
-    data = json.loads(cc._cache_path().read_text())
-    recorded = data["sections"]["names"]["payload"]["option_candidates"]
+    recorded = _names_view()["option_candidates"]
     assert not any(use["key"].startswith("shimsut_gone") for use in recorded["uses"])
     flags = _both(cli, "otto plug nest leaf --", monkeypatch).split()
     assert {"--debug", "--size", "--mode", "--clash-only"} <= set(flags)
@@ -1471,10 +1514,7 @@ def test_no_declared_scope_imports_no_leaf(world):
         items, reason, loaded = _leaf_loaded_after_a_tab(words)
         assert items is not None, reason
         assert not loaded, words
-    path = cc._cache_path()
-    raw = json.loads(path.read_text())
-    raw["sections"]["names"]["payload"]["project_scopes"][0]["lab_patterns"] = []
-    path.write_text(json.dumps(raw))
+    _rewrite_record("projects", lambda p: p["project_scopes"][0].__setitem__("lab_patterns", []))
     for words in ("otto host ", "otto -l ", "otto test te"):
         items, reason, loaded = _leaf_loaded_after_a_tab(words)
         assert items is not None, reason
@@ -1775,67 +1815,115 @@ def test_zero_kept_tables_keep_builtin_markers(scoped_world, monkeypatch):
     assert "amark" in _both(scoped_world, "otto -l alpha1 test -m ", monkeypatch).split()
 
 
-@pytest.mark.parametrize("when", ["missing", "expired"])
 @pytest.mark.parametrize("line", ["test ", "test -m "])
-def test_no_kept_project_asks_neither_reader_for_a_check(scoped_world, monkeypatch, when, line):
-    """No project takes part: with the check due, neither reader asks the collect child for it.
+def test_no_kept_project_asks_neither_reader_for_a_check(scoped_world, monkeypatch, line):
+    """No project takes part: with the check due, neither reader asks for it.
 
-    No table could contribute to the answer. The same line with a project
-    taking part is the positive control: both readers ask.
+    No table could contribute to the answer, so none is read. The same line
+    with a project taking part is the positive control: both readers ask.
     """
-    if when == "missing":
-        _check_marker().unlink()
-    else:
-        _age_the_check(sc.CHECK_WINDOW_SECONDS + 60)
+    _age_the_check(subcache.TABLE_CHECK_WINDOW_SECONDS + 60)
 
     def asked(words: str) -> "tuple[bool, bool]":
-        monkeypatch.setattr(cc, "_collect_refresh_requested", False)
         _both(scoped_world, words, monkeypatch)
-        shim = _outcome(words, int(bash_tab(words)["COMP_CWORD"])).refresh is not None
-        return shim, cc._collect_refresh_requested
+        cword = int(bash_tab(words)["COMP_CWORD"])
+        shim = bool(_outcome(words, cword).refresh)
+        return shim, _typer_asked(scoped_world, words, cword, monkeypatch)
 
     assert asked(f"otto -l delta1 {line}") == (False, False)
     assert asked(f"otto -l alpha1 {line}") == (True, True)
 
 
-@pytest.mark.parametrize("drop", ["hosts", "docker_use_cases"])
-def test_an_owner_map_missing_a_key_is_refused_by_both_readers(scoped_world, drop):
-    """The same incomplete ``owners``: Python does not install the cache, the shim hands over.
+@pytest.mark.parametrize(
+    ("drop", "holder", "words"),
+    [
+        ("hosts", "labs_hosts", "otto -l alpha1 host "),
+        ("docker_use_cases", "docker_decl", "otto -l alpha1 docker compose up "),
+    ],
+)
+def test_an_owner_map_missing_makes_its_record_unreadable_for_the_shim_and_typer(
+    scoped_world, drop, holder, words
+):
+    """A missing owner map: its record vouches for nothing, for every reader and the refresher.
 
-    Only on a filtered line: with nothing filtered the shim reads no owner and
-    skips the check on purpose (``otto._shim_complete._offered_values``), so an
-    unfiltered TAB answers the same words Python's full load does.
+    The records hold each owned key with its owner map
+    (``otto.subcache.unreadable_key``), so a record holding the values without
+    the map is one no reader can filter by. The view the shim and the Typer
+    path both read through refuses it as it reads the map, and marks the
+    record for the build as an absent one (the shim answers, it does not hand
+    over); the Typer path's completers read it as owning nothing, so the
+    values are offered unfiltered, never a traceback.
     """
-    from otto.cli.main import _cached_names_payload
-    from otto.declared import get_projects
+    from otto.cli.completers import _payload_owners
 
-    projects = get_projects()
-    assert _cached_names_payload(projects) is not None, "positive control"
-    path = cc._cache_path()
-    raw = json.loads(path.read_text())
-    del raw["sections"]["names"]["payload"]["owners"][drop]
-    path.write_text(json.dumps(raw))
-    assert _cached_names_payload(projects) is None
-    assert cc.read_cache(projects) is None
-    words = "otto -l alpha1 docker compose up "
+    view = subcache.NamesView(_schema_dir(), time.time())
+    assert view.get("owners").get(drop) is not None, "positive control: the map is recorded"
+    _rewrite_record(holder, lambda payload: payload.pop(f"owners.{drop}"))
+    record = subcache.read_record(subcache.record_path(_schema_dir(), holder))
+    assert record is not None
+    assert subcache.unreadable_key(record.payload) == f"owners.{drop}"
+    refused = subcache.NamesView(_schema_dir(), time.time())
+    assert refused.get("owners").get(drop) is None
+    assert refused.missing == [holder]
+    registry.set_completion_names(subcache.NamesView(_schema_dir(), time.time()))
+    try:
+        assert _payload_owners(drop, None, None) == {}
+    finally:
+        registry.set_completion_names(None)
     got, reason = _shim(words, int(bash_tab(words)["COMP_CWORD"]), {})
-    assert got is None
-    assert reason == "malformed scope metadata: owners"
+    assert got is not None, f"answered, the record built as absent; no hand-over: {reason}"
 
 
-def test_dropped_cold_table_answers_without_handover(scoped_world, monkeypatch):
-    """A dropped project's missing table is never read: no hand-over, no wait, no child."""
-    path = cc._cache_path()
-    raw = json.loads(path.read_text())
-    tables = raw[sc.TABLES_KEY]
-    [b_root] = [root for root in tables if root.endswith(f"{os.sep}b")]
-    del tables[b_root]
-    path.write_text(json.dumps(raw))
-    assert _both(scoped_world, "otto -l alpha1 test ", monkeypatch).split() == ["test_in_a"]
-    assert _both(scoped_world, "otto -E b test ", monkeypatch).split() == [
-        "test_in_a",
-        "test_in_lib",
+def test_a_dropped_projects_missing_table_is_never_waited_for(scoped_world, monkeypatch):
+    """A dropped project's missing table is never read: no wait, no build asked for."""
+    [b_table] = [
+        sub_id
+        for sub_id in _table_ids()
+        if sub_id == subcache.table_id(next(r for r in _roots() if r.endswith(f"{os.sep}b")))
     ]
-    got, reason = _shim("otto test ", 2, {})
-    assert got is None
-    assert reason.startswith("no test-names cache for ")
+    Path(subcache.record_path(_schema_dir(), b_table)).unlink()
+    _awaited.clear()
+
+    def answer(words: str) -> "list[str]":
+        got, reason = _shim(words, int(bash_tab(words)["COMP_CWORD"]), {})
+        assert got is not None, reason
+        return got.split()
+
+    assert answer("otto -l alpha1 test ") == ["test_in_a"]
+    assert answer("otto -E b test ") == ["test_in_a", "test_in_lib"]
+    assert _awaited == []
+    assert answer("otto test ") == ["test_in_a", "test_in_lib"], (
+        "what is present, past the deadline"
+    )
+    assert _awaited == [[b_table]]
+
+
+def test_a_cold_test_site_builds_only_the_tables_the_answer_reads(scoped_world, monkeypatch):
+    """The tables built with a missing one are the run's projects', never an excluded one's.
+
+    Both tables are missing; ``-E b`` keeps ``a`` and ``lib``: the one build is
+    handed their tables, and ``b``'s, which the answer never reads, is not
+    collected for it.
+    """
+    roots = _roots()
+    a, b = (next(r for r in roots if r.endswith(f"{os.sep}{name}")) for name in ("a", "b"))
+    for root in (a, b):
+        Path(subcache.record_path(_schema_dir(), subcache.table_id(root))).unlink()
+    handed: list[list[str]] = []
+    monkeypatch.setattr(
+        subcache_refresh,
+        "await_build",
+        lambda _ws, ids, _environ, _deadline_at, **_wait: handed.append(list(ids)),
+    )
+
+    words = "otto -E b test "
+    _shim(words, int(bash_tab(words)["COMP_CWORD"]), {})
+
+    asked = {sub_id for ids in handed for sub_id in ids}
+    assert subcache.table_id(a) in asked
+    assert subcache.table_id(b) not in asked
+
+
+def _roots() -> list[str]:
+    """Every project root of the workspace, as the ``projects`` record lists them."""
+    return [record["root"] for record in _names_view()["project_scopes"]]

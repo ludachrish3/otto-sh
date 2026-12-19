@@ -26,6 +26,7 @@ from otto.cli.registry import CLI_COMMANDS, register_cli_command
 from otto.registry import registering_project, set_completion_names
 from tests._fixtures.entry_runner import bash_tab, complete
 from tests._fixtures.scope_worlds import ENV
+from tests._fixtures.subcache_records import built_names
 
 PROJECTS = ("a", "b", "lib")
 
@@ -94,32 +95,14 @@ def ran(scope_world, monkeypatch) -> "list[str]":
     """The world's entries registered, the completion cache neither read nor written."""
     calls: "list[str]" = []
     _contribute(calls)
-    monkeypatch.setattr("otto.cli.main._cached_names_payload", lambda projects: None)
-    monkeypatch.setattr("otto.cli.main._cache_is_writable", lambda projects: False)
+    monkeypatch.setattr("otto.cli.main._cached_names_payload", lambda **_: None)
     return calls
 
 
-@pytest.fixture
-def run_app_restored():
-    """Undo the cached instruction stubs a warm ``otto run`` attaches to the shared ``run_app``."""
-    from otto.cli.run import run_app
-
-    before = list(run_app.registered_groups)
-    yield
-    run_app.registered_groups[:] = before
-
-
 def _names(projects: "list[Any]", monkeypatch) -> "dict[str, Any]":
-    """Return the ``names`` payload a cache rebuild over *projects* writes."""
-    from otto.cli.main import write_completion_cache
-
-    stored: "list[dict[str, Any]]" = []
-    monkeypatch.setattr(
-        "otto.config.completion_cache.write_sections",
-        lambda projects, payloads, **k: stored.append(payloads),
-    )
-    write_completion_cache(projects)
-    return stored[-1]["names"]
+    """Return every completion payload key the sub-caches over *projects* hold."""
+    del monkeypatch
+    return built_names(projects)
 
 
 def _forget_live_entries(*, verbs: "tuple[str, ...]" = ()) -> None:
@@ -150,9 +133,7 @@ def _install_warm(monkeypatch, names: "dict[str, Any]") -> None:
     """Make ``entry()``'s cache read serve *names*, as a warm cache does."""
     from otto.cli.main import CachedNames
 
-    monkeypatch.setattr(
-        "otto.cli.main._cached_names_payload", lambda projects: CachedNames(names, None)
-    )
+    monkeypatch.setattr("otto.cli.main._cached_names_payload", lambda **_: CachedNames(names, ""))
     monkeypatch.setattr(
         "otto.config.project.discover", lambda *a, **k: SimpleNamespace(projects=[])
     )
@@ -343,7 +324,7 @@ def test_run_typo_suggestion_from_offered(ran, otto_cli):
 
 
 @pytest.mark.parametrize("lab", ["beta1", "alpha1"])
-def test_warm_tab_equals_live_tab(lab, ran, scope_world, monkeypatch, run_app_restored):
+def test_warm_tab_equals_live_tab(lab, ran, scope_world, monkeypatch):
     lines = (f"otto -l {lab} ", f"otto -l {lab} run ", f"otto -E b -l {lab} run ")
     live = {line: complete(line, ENV) for line in lines}
     assert ("b-tool" in live[f"otto -l {lab} run "]) == (lab == "beta1")
@@ -415,9 +396,7 @@ def _scoping_at(line: "list[str]") -> bool:
     return scoping_applies(ctx)
 
 
-def test_unscoped_plugin_verb_and_leaf_warm_and_live(
-    unscoped, scope_world, monkeypatch, run_app_restored
-):
+def test_unscoped_plugin_verb_and_leaf_warm_and_live(unscoped, scope_world, monkeypatch):
     """An owned payload completes unfiltered under an unscoped verb or leaf, live and warm."""
     switches = ["-E", "a,b,lib"]
     assert complete("otto -E a,b,lib wide x ", ENV) == ["all"]

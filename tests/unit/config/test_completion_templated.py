@@ -28,17 +28,20 @@ from typing import Any
 import pytest
 
 import otto.config.completion_cache as cc
-from otto import _shim_complete
-from otto.config.cache_sections import read_section, write_section
+from otto import _shim_complete, subcache
+from otto.config.cache_sections import entry_key_paths
+from otto.config.completion_tree import stat_triple
 from otto.config.project import Project
+from otto.home_root import DISABLED_SENTINEL
 from otto.inventory.registry import register_inventory_backend
 from otto.models.base import OttoModel
 from otto.session import build_lab
+from otto.subcache import moved_input
 from otto.templating.memo import RenderMemo, cancellation
 from tests._fixtures.completion_deadline import expire_when
 from tests._fixtures.named_inventory import FakeDiscoveryInventory
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests._fixtures.recorded_tab import record_cold_tab, record_warm_tab, tab_marker
+from tests._fixtures.recorded_tab import record_cold_tab, record_warm_tab
 from tests.unit.templating import conftest as _templating
 from tests.unit.templating._doctor_project import SITES, entry_path, records, templated
 from tests.unit.templating._lab_project import CREDS, inventory, jsonnet_source, project, table
@@ -68,8 +71,17 @@ def _fresh_enumeration(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(cc.HOST_SUMMARY_DEADLINE_ENV_VAR, str(WAIT))
 
 
+_RECORDED: "list[list[Any]]" = []
+"""The lab inputs the last :func:`_rebuild` recorded, as the ``labs_hosts`` builder records them."""
+
+
+def _fresh() -> bool:
+    """Whether the refresher's check finds none of the recorded lab inputs moved."""
+    return moved_input(_RECORDED) is None
+
+
 def _rebuild(projects: "list[Project]") -> dict[str, Any]:
-    """Collect the lab half of the ``names`` payload as one rebuild does, and write it."""
+    """Collect the ``labs_hosts`` payload's lab half as one build does, and record its inputs."""
     cc._SUMMARY_MEMO.clear()
     payload = {
         "hosts": cc.collect_host_ids(projects),
@@ -78,7 +90,7 @@ def _rebuild(projects: "list[Project]") -> dict[str, Any]:
         "links": cc.collect_links(projects),
         "host_drops": cc.collect_host_drops(projects),
     }
-    write_section(projects, "names", payload)
+    _RECORDED[:] = [stat_triple(path) for path in entry_key_paths(projects)]
     return payload
 
 
@@ -578,7 +590,7 @@ def test_cold_link_completion_builds_no_host(monkeypatch, tmp_path, otto_home):
 
 
 # --------------------------------------------------------------------------- #
-# Warm: the shim stats stored key paths, and nothing else.
+# Warm: the shim reads its records and stats nothing they track.
 # --------------------------------------------------------------------------- #
 
 _CLI = "otto.cli.main"
@@ -591,18 +603,20 @@ def _tab_env(sut: Project, home: Path) -> dict[str, str]:
         "OTTOPATH": str(sut.root),
         "OTTO_HOME": str(home),
         cc.HOST_SUMMARY_DEADLINE_ENV_VAR: str(WAIT),
+        subcache.BUILD_TIMEOUT_ENV_VAR: "60",
         "_OTTO_COMPLETE": "complete_bash",
         "COMP_WORDS": "otto host ",
         "COMP_CWORD": "2",
     }
 
 
-def test_warm_tab_is_stat_only(tmp_path, otto_home):
+def test_warm_tab_reads_its_records_and_stats_nothing_they_track(tmp_path, otto_home):
     sut = templated(tmp_path / "sut", sites=("east", "west"), entry=_linked(TRUNK))
     write_file(sut.root / "lab_data" / "lib" / "unused.libsonnet", "{}\n")
     env = _tab_env(sut, otto_home)
     cold = record_cold_tab(tmp_path, env, "cold")
-    assert _CLI in cold.modules, "control: the cold TAB took the full path and rebuilt the cache"
+    assert "otto.subcache_refresh" in cold.modules, "control: the cold TAB built its sub-caches"
+    assert _CLI not in cold.modules, "the cold TAB waited for the refresher, never loading the CLI"
     assert "east-dut0" in cold.stdout.split()
     warm = record_warm_tab(tmp_path, env, "warm")
     assert _CLI not in warm.modules, "the warm TAB handed over"
@@ -611,11 +625,12 @@ def test_warm_tab_is_stat_only(tmp_path, otto_home):
     assert templating == [], "a warm TAB imports no templating code, so it evaluates nothing"
     assert warm.listdirs == []
     assert warm.sockets == []
-    # The shim's own cache read and its marker touch; no inventory, template or library read.
-    cache = _shim_complete.locate_cache(env)
-    marker = str(tab_marker(env, "names"))
-    assert [p for p in warm.opens if p not in (cache, marker)] == []
-    assert str(entry_path(sut.root)) in warm.stats, "the stat pass ran over the stored keys"
+    # The records its words need; no inventory, template or library read.
+    directory = subcache.schema_dir(subcache.locate_workspace_dir(env))
+    records = {subcache.record_path(directory, i) for i in ("builtin", "registered", "labs_hosts")}
+    assert sorted(warm.opens) == sorted(records)
+    # The cache's on/off switch, and nothing the lab tracks: its inputs are the refresher's.
+    assert warm.stats == [str(Path(otto_home) / DISABLED_SENTINEL)]
 
 
 def _patched_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -635,10 +650,11 @@ def _upgrade(library: Path) -> None:
     library.write_text(library.read_text() + "\n// a newer otto\n")
 
 
-def test_a_warm_tab_hands_over_when_the_library_changes_under_no_import_root(
-    tmp_path, otto_home, monkeypatch
-):
-    """``import_paths = []`` still keys the source on ``otto.libsonnet``, which it may import."""
+def test_a_library_change_under_no_import_root_moves_an_input(tmp_path, otto_home, monkeypatch):
+    """``import_paths = []`` still keys the source on ``otto.libsonnet``, which it may import.
+
+    The refresher's check (``moved_input``) sees the upgrade and rebuilds the sub-cache.
+    """
     from otto.config.cache_sections import lab_key_paths
     from otto.config.completion_tree import stat_triple
 
@@ -647,29 +663,26 @@ def test_a_warm_tab_hands_over_when_the_library_changes_under_no_import_root(
     keys = lab_key_paths([sut])
     assert library in keys
     triples = [stat_triple(p) for p in keys]
-    _shim_complete._stat_pass(triples)  # control: unchanged, the shim serves
+    assert subcache.moved_input(triples) is None  # control: unchanged, nothing to rebuild
     _upgrade(library)
-    with pytest.raises(_shim_complete.Handover, match="changed"):
-        _shim_complete._stat_pass(triples)
+    assert subcache.moved_input(triples) == f"{library} changed"
 
 
-def test_a_warm_tab_hands_over_when_a_jsonnet_inventorys_library_changes(
-    tmp_path, otto_home, monkeypatch
-):
-    """A ``.jsonnet`` inventory's ``stat_paths()`` hold the library too, so the shim sees it."""
-    from otto.config.completion_tree import inventory_block
+def test_a_jsonnet_inventorys_library_change_moves_an_input(tmp_path, otto_home, monkeypatch):
+    """A ``.jsonnet`` inventory's ``stat_paths()`` hold the library too, so the check sees it."""
+    from otto.config.completion_tree import stat_triple
 
     library = _patched_library(tmp_path, monkeypatch)
     root = tmp_path / "sut"
     fleet = write_file(root / "lab_data" / "virtual.jsonnet", "{ k: { ip: '10.0.0.1' } }\n")
     sut = project(root, table("[[inventories]]", name="virtual", backend="json", path=str(fleet)))
-    block = inventory_block([sut])
-    assert block["kind"] == "stat", block
-    assert str(library) in [triple[0] for triple in block["files"]]
-    _shim_complete._inventory_pass(block)  # control: unchanged, the shim serves
+    kind, paths = cc.inventory_decision([sut]).files()  # what a labs_hosts build records
+    assert kind == "stat", kind
+    files = [stat_triple(p) for p in paths]
+    assert str(library) in [triple[0] for triple in files]
+    assert subcache.moved_input(files) is None  # control: unchanged
     _upgrade(library)
-    with pytest.raises(_shim_complete.Handover, match="changed"):
-        _shim_complete._inventory_pass(block)
+    assert subcache.moved_input(files) == f"{library} changed"
 
 
 _FLEET = """
@@ -761,13 +774,13 @@ def test_editing_an_entry_or_library_re_evaluates_once(edited, tmp_path, otto_ho
     evaluations = count_evaluations(monkeypatch)
     assert _rebuild([sut])["labs"] == ["site-east"]
     assert evaluations() == 1
-    assert read_section([sut], "names") is not None
+    assert _fresh()
     assert evaluations() == 1, "a fresh read evaluates nothing"
     if edited == "entry":
         _touch(entry_path(sut.root), _WITH_LIBRARY.replace("helpers.prefix + ", "'rig-' + "))
     else:
         _touch(library, "{ prefix: 'rig-' }\n")
-    assert read_section([sut], "names") is None, f"an edited {edited} left the cache fresh"
+    assert not _fresh(), f"an edited {edited} left the cache fresh"
     assert _rebuild([sut])["labs"] == ["rig-east"]
     assert evaluations() == 2, "the rebuild evaluated the entry once"
 
@@ -777,9 +790,9 @@ def test_creating_a_file_under_an_import_root_invalidates(tmp_path, otto_home):
     lib = sut.root / "lab_data" / "lib"
     write_file(lib / "existing.libsonnet", "{}\n")
     _rebuild([sut])
-    assert read_section([sut], "names") is not None
+    assert _fresh()
     _touch(lib / "new.libsonnet", "{}\n")
-    assert read_section([sut], "names") is None
+    assert not _fresh()
 
 
 # --------------------------------------------------------------------------- #
@@ -1021,6 +1034,17 @@ finally:
 
 
 def test_deadline_during_the_only_inventory_never_evaluates(tmp_path, otto_home):
+    """A live TAB (the cache off: its enumeration runs in its own process) gives up on time.
+
+    With the cache on, the enumeration is the refresher's, in a process of its
+    own; the deadline it runs under is the same one.
+    """
+    from otto.home_root import USER_SETTINGS_FILENAME, write_cache_disabled
+
+    settings_file = Path(otto_home) / USER_SETTINGS_FILENAME
+    settings_file.write_text("[cache]\nenabled = false\n")
+    st = settings_file.stat()
+    write_cache_disabled(str(otto_home), st.st_mtime_ns, st.st_size)
     root = tmp_path / "sut"
     write_file(entry_path(root), "function(otto) { labs: { bench: {} } }\n")
     settings = table("[[inventories]]", name="slow", backend="fake:slow") + jsonnet_source(

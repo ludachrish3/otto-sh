@@ -1,131 +1,45 @@
-"""Shell-completion cache (Phase B).
+"""The completion data otto collects, and what the commands observe, for the completion sub-caches.
 
 Tab completion invokes ``otto`` just far enough to walk the Typer command
-tree. The expensive step during that walk is not parsing CLI args — it's the
-user code that populates dynamic subcommands:
+tree. The expensive step during that walk is the user code that populates
+dynamic subcommands: bootstrap imports every project's ``init`` modules so
+``@instruction()`` decorators and options classes register. For completion all
+that is needed is the *names* those registrations produce and the *option
+schemas* to complete against, so they are collected once and stored in the
+completion sub-caches (:mod:`otto.subcache`: one record per sub-cache under
+``<workspace home>/completion/v<SCHEMA>-<hash>/``, built by the background refresher,
+:mod:`otto.config.refresher`, from the builders in
+:mod:`otto.config.subcache_builders`). A TAB, and the root help screen, read
+the records and run no user code.
 
-- bootstrap imports every project's ``init`` modules so ``@instruction()``
-  decorators can register into ``INSTRUCTIONS``, and options classes register
-  for the ``run`` and ``test`` verbs.
+This module holds:
 
-That executes arbitrary user code. Test files are never imported for
-completion's cache: test names come only from pytest's collections, which
-write each project's per-file table (:mod:`otto.config.collected_tests`) apart
-from any rebuild.
+- the collectors each builder calls (``collect_*``, and the payload functions
+  :func:`registered_names`, :func:`projects_payload`, :func:`labs_hosts_payload`
+  and :func:`docker_decl_payload`), with the inventory decision they share
+  (:func:`inventory_decision`) and the option serialisation
+  (:func:`serialize_options`);
+- :data:`NAMES_KEYS`, every completion payload key with its validator, which
+  the readers check each key by as they read it
+  (``otto.cli.completers.cached_names_value``);
+- the observed state only commands write: the dynamic tunnel ids
+  (:func:`record_tunnel_ids`) and what the docker daemons last said
+  (:func:`record_docker_images`, :func:`record_docker_containers`);
+- where the sub-caches live (:func:`workspace_cache_home`, :func:`subcache_dir`),
+  ``None`` when the ``[cache] enabled`` setting is off;
+- the live collect child a test-name completer waits for while the cache is
+  off (:func:`run_live_collect_child`).
 
-For completion all we actually need is the *names* those decorators would
-register and the *option schemas* the user can tab-complete against. This
-module captures both in a small JSON file and, when the cache is valid, lets
-the caller skip the user code entirely.
+Test files are never imported for this: test names come only from pytest's
+collections, which write each project's test table
+(:mod:`otto.config.collected_tests`). :doc:`/architecture/subsystems/completion-cache`
+is the design page.
 
-Only completion and the root help screen read this cache, and only they
-validate and rebuild it (:func:`otto.cli.main.entry`); an ordinary command
-never touches it. So "slow path" in this module means a cache REBUILD — a TAB
-or root help that missed — not every real invocation, as it once did.
-:doc:`/architecture/subsystems/completion-cache` is the design page:
-sections, freshness, taint, who reads and who rebuilds.
-
-Cache location
---------------
-
-``<workspace home>/completion_cache.json`` -- see :mod:`otto.config.home`.
 The workspace home is keyed by the normalized ``OTTOPATH`` set under
 ``~/.otto`` (relocatable with ``OTTO_HOME``), so caching needs no ``OTTO_XDIR``
 and one workspace has exactly one cache however many directories otto is
-invoked from.
-
-Cache schema
-------------
-
-One top-level ``"schema"`` stamp and one ``"sections"`` map — see
-:mod:`otto.config.cache_sections` for the registry defining the sections and
-their key sets. Each section carries its OWN stat-digest, the wall-clock time
-it was generated, and a taint flag::
-
-    {
-        "schema": 31,
-        "sections": {
-            "names": {
-                "fingerprint": "<sha256 hex>",
-                "generated_at": 1745000000,
-                "tainted": false,
-                "payload": {
-                    "instructions": [{"name": "install", "options": [...],
-                                      "accepts_options": true}, ...],
-                    "hosts": ["test1", "test2", ...],
-                    "hosts_by_lab": {"unix": ["test1", "test2"], ...},
-                    "host_drops": [{"project": "sut", "where": "...", "reason": "...",
-                                    "timed_out": false}],
-                    "docker_hosts": ["test1", ...],
-                    "docker_use_cases": ["integration", ...],
-                    "docker_images": ["api", ...],
-                    "docker_services_by_use_case": {"integration": ["api", "db"], ...},
-                    "active_projects": ["sut", ...],
-                    "term_backends": ["ssh", "telnet", ...],
-                    "transfer_backends": [
-                        {"name": "scp", "host_families": ["unix"]}, ...
-                    ],
-                    "usernames": ["alice", ...],
-                    "commands": [
-                        {"name": "flash", "help": "...", "lab_free": false},
-                        ...
-                    ],
-                    "labs": ["tech1", "tech2", ...],
-                    "inventory_names": ["default", "physical", ...]
-                }
-            },
-            "shim": {...}
-        }
-    }
-
-Each ``options`` entry is a ``{"name", "flags", "kind", "default", "help"}``
-dict built by ``serialize_options``; a third-party GROUP entry under
-``commands`` also carries recursive ``"commands"`` child metadata, and a
-flattening single-command app carries ``"options"`` instead (both keys
-omitted when empty). A tainted section — written while bootstrap reported
-errors — is stored but never served, so a broken project forces the full load
-instead of silently serving partial names forever (the broken file's stats
-are stable until edited, so no digest would ever move). A file from an older
-schema keeps only its reserved ``__*__`` namespaces on the first new write:
-its entries can never be served again and are dropped rather than being
-parsed by every TAB forever.
-
-Collected test-name namespace
------------------------------
-
-Alongside the sections, the reserved key ``"__collected_tests__"`` holds each
-project's per-file test table, keyed by its ``root``
-(:mod:`otto.config.collected_tests` documents the shape). Only a pytest
-collection writes it — a run, a listing, or the collect child a test-name
-TAB starts — never the rebuild, which runs no collection. Keeping it in its
-own key means the two writers touch disjoint data and can't clobber. A table
-validates itself (one ``stat`` per path it tracks), so no section digest
-keys it.
-
-Digests
--------
-
-Each section's digest (:mod:`otto.config.cache_sections`) is a sha256 over
-``(path, mtime_ns, size)`` triples for every file in its key set
-(:func:`hash_file`): each project's ``settings.toml``, every ``.py`` file under
-any ``init`` module, and the lab key paths: the files each prepared lab
-source says it reads, plus the directories their enumeration entered. The
-writer computes the lab key paths and stores them with the entry; a reader
-re-stats the stored ones and never prepares a source. File contents are
-never read, so a digest is cheap to compute. No test file keys a section: a
-test file cannot register anything.
-
-A stale digest is always safe: the fast path is skipped, the slow path
-runs as normal and rewrites the cache afterward.
-
-A *constant* digest is the failure mode worth knowing about. A lab source
-that is not file-backed (or whose backend is not registered, or whose
-options do not prepare), or a configured ``[reservations]`` backend, keeps
-its data somewhere no stat can see — so edits to it never move the digest.
-When any project has one, the writer stores the short TTL
-(``UNFINGERPRINTED_CACHE_TTL_SECONDS``) with the entry rather than the usual
-day; it is the only staleness bound available without querying the backend
-on the completion fast path.
+invoked from. ``completion_cache.json``, the one-file cache of schemas up to
+39, is no longer read or written; ``otto cache prune`` and ``clear`` remove it.
 """
 
 import contextlib
@@ -134,7 +48,6 @@ import inspect
 import json
 import logging
 import os
-import stat as stat_module
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -146,7 +59,6 @@ if TYPE_CHECKING:
     import subprocess
     import threading
     from collections.abc import Callable, Collection, Hashable, Mapping, Sequence
-    from typing import TypeGuard
 
     from ..host.os_profile import ProfileContext
     from ..inventory.config import ProtectedPaths
@@ -156,12 +68,13 @@ if TYPE_CHECKING:
     from ..labs.protocol import HostSummary, LabScope
     from ..labs.sources import DeclaredLabSource, LabSourceState, PendingLabSource
     from ..link.derive import DeclaredLinkEntry
-    from .cache_sections import Section
+    from ..reservations.protocol import SupportsUsernameCompletion
+    from ..subcache import NamesView
+    from .cache_sections import CliCollectors
     from .project import Project
 
 
 COMPLETION_ENV_VAR = "_OTTO_COMPLETE"
-CACHE_FILENAME = "completion_cache.json"
 
 # Bump when the on-disk schema changes in a way older readers can't parse.
 # v9: added "labs" and "tests" (sources for --lab / --tests completion).
@@ -175,7 +88,7 @@ CACHE_FILENAME = "completion_cache.json"
 #      host-inventory §11); the digest now includes the inventory fingerprint.
 # v14: added "docker_use_cases" (source for `otto docker compose
 #      build|up|down <TAB>`).
-#      The bump is REQUIRED, not cosmetic: `read_cache` defaults the key with
+#      The bump is REQUIRED, not cosmetic: the reader of the day defaulted the key with
 #      `.get("docker_use_cases", [])`, so a surviving v13 entry would validate
 #      as an empty list, `_use_case_completer`'s `isinstance(..., list)` guard
 #      would take the CACHE branch, and every tab-complete would offer nothing
@@ -327,64 +240,42 @@ CACHE_FILENAME = "completion_cache.json"
 #      entry's ``keys`` lack them, so it would keep answering after a list
 #      file or one of its imports changed, until another key moved or the TTL
 #      ran out: it is dropped.
-SCHEMA_VERSION = 39
+# v40: the TAB reads the sub-caches (``otto.subcache``: one record file per
+#      sub-cache under ``completion/<store>/``, ``otto.home_root.store_name``),
+#      not this file: the shim's ``sections`` read and its markers are gone,
+#      and the test tables, the dynamic tunnels and the docker observed state
+#      moved to records of their own. Nothing of a v39 file is read or
+#      carried over (maintainer ruling, 2026-12-16); ``otto.subcache.SCHEMA``
+#      is pinned equal.
+SCHEMA_VERSION = 40
 
 # A conftest holds no test of its own, but pytest loads it before collecting
 # anything under its directory, so the per-file tables watch every one.
 CONFTEST_FILENAME = "conftest.py"
 
-# Cache entries older than this (seconds) are treated as a miss. Forces the
-# slow path to run periodically so annotation / option changes that don't
-# move any tracked file's mtime still eventually refresh.
+# The TTL a test table's record is written with (``otto.config.collected_tests.write_tables``):
+# past it the refresher rebuilds the table whatever its inputs say, so changes
+# that move no tracked file's mtime still eventually refresh.
 CACHE_TTL_SECONDS = 24 * 60 * 60
 
-# The TTL that applies when a project's completion data comes from somewhere the
-# fingerprint cannot stat: a [lab] host source that is not file-backed (or
-# whose backend is not registered), or any [reservations]
-# backend (the built-in json one supplies no usernames, so that field is
-# always custom-backend data). Such a source contributes real completion data
-# but NO invalidation signal — the digest never moves however much the
-# inventory changes — so the TTL is the only staleness floor, and a day is far
-# too long for live inventory.
-#
-# Deliberately NOT a backend-supplied revision token: the section digests
-# run on the completion fast path, and querying a possibly-networked backend
-# there is exactly the cost this cache exists to avoid — it would make every
-# TAB keystroke depend on the inventory service being reachable.
-#
-# `write_sections` also caps an entry's TTL at this tier when its payload holds
-# a host source that missed its deadline (`_payload_hit_a_deadline`).
-UNFINGERPRINTED_CACHE_TTL_SECONDS = 5 * 60
-
-
-# --- Collected (pytest-accurate) test names, for NAMES completion -----------
-#
-# The reserved ``__collected_tests__`` namespace holds each project's per-file
-# table (``otto.config.collected_tests``), keyed by the project's ``root``:
-# what pytest collected from every test file, validated by one stat per path.
-# Only a pytest collection writes it (a run, a listing, the collect child a
-# completer spawns); the cache rebuild never does, and never runs a collection.
-# Completion reads it directly: the console-script shim for a bash TAB, the
-# completers on the full path.
-COLLECTED_TESTS_KEY = "__collected_tests__"
-
-# Env var that flips ``otto`` into the collect child: the process a completer
-# spawns to seed or refresh the per-file test tables
-# (:func:`otto.config.collected_tests.collect_child_main`). Handled as an early
-# exit in :func:`otto.cli.main.entry`, before the normal CLI runs. The child
-# prints nothing: its parent, if it waits at all, reads the tables it wrote.
+# Env var that flips ``otto`` into the live collect child: the process a
+# test-name completer starts, and waits for, while the cache is off
+# (:func:`run_live_collect_child`). Handled as an early exit in
+# :func:`otto.cli.main.entry`, before the normal CLI runs.
 DUMP_TESTS_ENV_VAR = "_OTTO_DUMP_TEST_NAMES"
 
-# The value of DUMP_TESTS_ENV_VAR that starts the child in its live mode, for a
-# completer with the cache off: it collects, stores nothing and prints one JSON
-# object, ``{"names": [...], "markers": [...]}``, which the waiting parent reads
-# (:func:`otto.config.collected_tests.live_collect_main`). Any other value is
-# the stored-tables mode.
-DUMP_TESTS_LIVE = "live"
+# Env var that flips ``otto`` into the completion refresher
+# (:func:`otto.config.refresher.refresher_main`), handled beside the collect
+# child in :func:`otto.cli.main.entry`. ``otto.subcache_refresh.REFRESH_ENV_VAR``,
+# restated here so a command reads it without loading that module; change both
+# (tests/unit/subcache/test_refresh_lock.py pins them equal).
+REFRESH_ENV_VAR = "_OTTO_REFRESH"
 
-# The value of DUMP_TESTS_ENV_VAR for the stored-tables mode, which seeds or
-# refreshes the tables. Mirrored by otto._shim_complete.DUMP_TESTS_STORED.
-DUMP_TESTS_STORED = "1"
+# The value of DUMP_TESTS_ENV_VAR the live collect child is started with: it
+# collects, stores nothing and prints one JSON object,
+# ``{"names": [...], "markers": [...]}``, which the waiting parent reads
+# (:func:`otto.config.collected_tests.live_collect_main`).
+DUMP_TESTS_LIVE = "live"
 
 # Env var carrying the live-mode child the roots of the projects to collect, a
 # JSON list of strings (the projects a scoped TAB offers tests of): set only
@@ -392,29 +283,11 @@ DUMP_TESTS_STORED = "1"
 # Absent, the child collects every project.
 COLLECT_ROOTS_ENV_VAR = "_OTTO_COLLECT_ROOTS"
 
-# Hard cap on the collect child: a cold ``otto test`` TAB blocks at most this
-# long (the child stops itself; the waiting parent allows a little more before
-# it kills it). "Slow on the first attempt is better than no completion" — but
-# bounded, never a wedged shell.
+# Hard cap on the live collect child: a test-name TAB with the cache off blocks
+# at most this long (the child stops itself; the waiting parent allows a little
+# more before it kills it).
 COLLECT_TIMEOUT_SECONDS = 15
 _COLLECT_KILL_GRACE_SECONDS = 2
-
-# After a failed / timed-out collect child, no TAB waits on or spawns another
-# for this long. Keeps a project that can't collect within the timeout from
-# costing a slow TAB on *every* keystroke — at most one per cooldown window.
-COLLECT_COOLDOWN_SECONDS = 60
-COLLECT_COOLDOWN_FILENAME = ".completion_collect.failed"
-"""Stamped (mtime = when, content = why) by a collect child that failed or timed out."""
-
-COLLECT_LOCK_FILENAME = ".completion_collect.lock"
-# Who holds the lock: the token a waiting TAB hands its child, written into
-# the lock, so the TAB frees the lock after killing its child only when that
-# child took it (never another process's).
-COLLECT_OWNER_ENV_VAR = "_OTTO_COLLECT_OWNER"
-# A lock older than this is treated as orphaned (its holder died) and stolen,
-# so a crashed collector can't block warming forever.
-COLLECT_LOCK_STALE_SECONDS = COLLECT_TIMEOUT_SECONDS + 30
-
 
 # Python type <-> serialized kind. Kept intentionally small: these are the
 # only types whose tab-completion shape (value vs. flag, how many args) a kind
@@ -438,124 +311,63 @@ def is_completion_mode() -> bool:
     return bool(os.environ.get(COMPLETION_ENV_VAR))
 
 
-def _cache_path(home: Path | None = None) -> Path | None:
-    """Return the cache file path, or ``None`` when the cache is off.
+def workspace_cache_home(home: "Path | None" = None) -> "Path | None":
+    """Return the workspace home the completion caches live under; ``None`` when the cache is off.
 
-    This is the one switch for every cache file: ``None`` means
-    :func:`otto.config.user_settings.cache_enabled` says off, and every caller
-    already branches on it (the remote sidecar derives from this path, and
-    ``otto test``'s tables go through it too). It is the only place that
-    decision is made at a cache site.
+    ``None`` exactly when :func:`otto.config.user_settings.cache_enabled`
+    resolves the ``[cache] enabled`` setting off: the setting is the one
+    switch, and resolving it mirrors it into the sentinel the TAB path reads
+    (:func:`otto.home_root.cache_disabled`) when it is off. *home* is the
+    workspace home when the caller already has it (looking it up resolves
+    every project root).
 
-    The workspace home (:mod:`otto.config.home`) is a stable per-user location
-    derived from the project-root set alone, so this does not depend on
-    ``OTTO_XDIR``. *home* is that workspace home when the caller already has
-    it: looking it up resolves every project root.
-
-    It also DEDUPLICATES. The cache's content was always a pure function of the
-    workspace -- the section digests hash each project's settings, init modules
-    and lab files and nothing else -- so the xdir was a storage location, never
-    a semantic key, and invoking otto from N directories against the same projects
-    used to maintain N byte-identical caches.
-
-    The directory is NOT created here -- writers create it, so a read that
-    misses leaves nothing behind.
+    The workspace home is keyed by the project-root set alone, never by the
+    xdir, so running otto from N directories against the same projects shares
+    one cache instead of keeping N identical ones.
     """
     # Function-local imports: this module is loaded early during config
-    # bootstrap, so defer them to call time (home reads a fresh
-    # OttoEnvSettings, which tests monkeypatch).
+    # bootstrap (home reads a fresh OttoEnvSettings, which tests monkeypatch).
     from .home import workspace_home
     from .user_settings import cache_enabled
 
     if not cache_enabled().on:
         return None
-    return (home if home is not None else workspace_home()) / CACHE_FILENAME
+    return home if home is not None else workspace_home()
 
 
-def resolved_init_paths(project: "Project") -> list[Path]:
-    """Every ``.py`` file one of *project*'s ``init`` names resolves to under ``libs``.
+def subcache_dir(home: "Path | None" = None) -> "Path | None":
+    """Return this installation's records directory for the workspace; ``None`` when off.
 
-    THE enumeration of the init trees: the ``names`` section's key set
-    (:mod:`otto.config.cache_sections`) hashes exactly this list, and
-    :func:`unresolved_init_modules` shares its rule, so the digest can never
-    disagree with itself about which files make up a registered
-    instruction's source. Resolution rule: a
-    package directory contributes its whole ``*.py`` tree, a plain
-    ``<mod>.py`` contributes itself; a name may resolve under several
-    ``libs`` entries and every match counts.
-
-    Direct attribute access on ``init``/``libs``, deliberately: this is the
-    DIGEST path, and a malformed project double missing a pinned attribute must
-    fail by name, not silently hash "nothing declared". The TTL path keeps
-    its own ``getattr`` tolerance — see :func:`_has_unresolved_init_module`.
+    The one derivation of it on the otto side. *home* is the workspace home
+    when the caller already has it (as for
+    :func:`~otto.config.completion_cache.workspace_cache_home`).
     """
-    found: list[Path] = []
-    for init_mod in project.init:
-        mod_base = init_mod.split(".")[0]
-        for lib in project.libs:
-            mod_dir = lib / mod_base
-            mod_file = lib / f"{mod_base}.py"
-            if mod_dir.is_dir():
-                found.extend(sorted(mod_dir.rglob("*.py")))
-            elif mod_file.is_file():
-                found.append(mod_file)
-    return found
+    from ..home_root import schema_dir
+
+    workspace = workspace_cache_home(home)
+    return None if workspace is None else Path(schema_dir(str(workspace)))
 
 
-def unresolved_init_modules(project: "Project") -> list[str]:
-    """*project*'s ``init`` names that resolve under none of ``libs``, in declaration order.
+def fill_due(directory: Path, sub_id: str, now: float) -> "str | None":
+    """Return why a command that computed *sub_id* should write it at *now*, else ``None``.
 
-    The complement of :func:`resolved_init_paths`, sharing its resolution
-    rule and its direct-access rationale. Each name contributes the literal
-    ``unresolved:<name>`` to the digests instead of file stats — a
-    pip-installed plugin whose init module lives outside ``libs`` hashes as
-    that constant string, which an upgrade never moves, so any entry here
-    also shortens the TTL (:func:`_has_unresolved_init_module`).
+    The gate of a command's fill (``otto.config.subcache_store.fill_if_due``):
+    ``"missing"`` when the schema *directory* holds no record of *sub_id*,
+    ``"expired"`` when its file was last written at least
+    :data:`~otto.home_root.DAY_TTL_SECONDS` ago (every write of a record
+    follows its build, so its build is at least as old). One ``stat``, and
+    nothing is read: a record the refresher checked inside the day is the
+    refresher's, whatever its payload, and an ordinary command pays only this
+    stat for it. Here, beside :func:`subcache_dir`, because every command
+    already loads this module and must not load :mod:`otto.subcache` to ask.
     """
-    unresolved: list[str] = []
-    for init_mod in project.init:
-        mod_base = init_mod.split(".")[0]
-        resolved = any(
-            (lib / mod_base).is_dir() or (lib / f"{mod_base}.py").is_file() for lib in project.libs
-        )
-        if not resolved:
-            unresolved.append(init_mod)
-    return unresolved
+    from ..home_root import day_old, record_path
 
-
-def _has_unresolved_init_module(project: "Project") -> bool:
-    """Whether any of *project*'s ``init`` names fails to resolve under its ``libs``.
-
-    The yes/no view of :func:`unresolved_init_modules`' resolution rule, for
-    the TTL decision: an unresolvable init module's digest contribution is a
-    constant, so the short TTL is the only staleness bound such a project has.
-
-    NOT a delegation, although the rule is the same: this is the TTL path,
-    where ``getattr(..., [])`` tolerance is load-bearing — a test double
-    built with ``MagicMock(spec=[...])`` that omits ``init``/``libs`` must
-    read as "nothing declared", not raise — while the digest enumerators
-    above deliberately fail by name on such a double.
-
-    Its stats go through :func:`~otto.config.corpus_snapshot.stat`, so inside
-    the rebuild's scope a repeated ask is free.
-    """
-    libs = getattr(project, "libs", [])
-    for init_mod in getattr(project, "init", []):
-        mod_base = init_mod.split(".")[0]
-        resolved = any(_is_dir(lib / mod_base) or _is_file(lib / f"{mod_base}.py") for lib in libs)
-        if not resolved:
-            return True
-    return False
-
-
-def _is_dir(path: Path) -> bool:
-    st = corpus_snapshot.stat(path)
-    return st is not None and stat_module.S_ISDIR(st.st_mode)
-
-
-def _is_file(path: Path) -> bool:
-    st = corpus_snapshot.stat(path)
-    return st is not None and stat_module.S_ISREG(st.st_mode)
+    try:
+        written = Path(record_path(str(directory), sub_id)).stat().st_mtime
+    except OSError:
+        return "missing"
+    return "expired" if day_old(written, now) else None
 
 
 def _profiles(projects: "Sequence[Project]") -> "ProfileContext":
@@ -569,74 +381,35 @@ def _profiles(projects: "Sequence[Project]") -> "ProfileContext":
     return ProfileContext.from_projects(projects=projects)
 
 
-def _has_unfingerprinted_source(projects: list["Project"]) -> bool:
-    """Report whether any project's completion data comes from outside the digest.
+def _lab_sources_unfingerprinted(project: "Project", profiles: "ProfileContext") -> bool:
+    """Whether a lab source of *project* is unknown, does not prepare or is not file-backed.
 
-    For the cache WRITER only, after init: it prepares the lab sources, and
-    the writer stores the answer with the entry as its TTL class
-    (``ttl_seconds``), so a warm reader never asks again. Three such sources:
-
-    - any ``[[lab.sources]]`` entry whose backend is not registered, whose
-      options do not prepare, or that is not file-backed (hosts, lab names) —
-      decided by the prepared source, never by the backend's name, so a
-      replacement registered over ``json`` is judged by what it reads.
-    - any ``[reservations]`` backend (``--holder`` names). The built-in json
-      reservation backend does not implement username completion at all, so
-      that field is populated *exclusively* by custom, typically networked
-      backends — the same constant-digest problem, one field over.
-    - any ``init`` name that does not resolve under ``libs``
-      (:func:`_has_unresolved_init_module`). Every section digest hashes
-      that as the literal string ``"unresolved:<name>"``, which a plugin
-      upgrade never moves — the same constant-digest problem the two bullets
-      above have, from a source that is not a backend choice at all.
-
-    Switching either backend rewrites ``settings.toml``, whose mtime IS in the
-    digest, so a project can never inherit a cache entry written under a
-    different backend choice. That invariant is what makes an entry-wide (not
-    per-project) TTL correct.
+    Decided by the prepared source, never by the backend's name, so a
+    replacement registered over ``json`` is judged by what it reads. A
+    project double with no ``lab_sources`` declares no source.
     """
     from ..labs.errors import LabRepositoryError
     from ..labs.sources import prepared_lab_sources
 
-    profiles = _profiles(projects)
-    for project in projects:
-        try:
-            # A project double with no `lab_sources` declares no source.
-            states = (
-                prepared_lab_sources(project, profiles=profiles)
-                if getattr(project, "lab_sources", None)
-                else []
-            )
-        except LabRepositoryError:
-            return True
-        if any(not state.is_known() or not state.is_file_backed() for state in states):
-            return True
-        # `isinstance(..., dict)`: a test double's auto-attribute is truthy but
-        # is not settings.
-        reservations = getattr(project, "reservation_settings", None)
-        if isinstance(reservations, dict) and reservations:
-            return True
-        if _has_unresolved_init_module(project):
-            return True
-    return False
+    if not getattr(project, "lab_sources", None):
+        return False
+    try:
+        states = prepared_lab_sources(project, profiles=profiles)
+    except LabRepositoryError:
+        return True
+    return any(not state.is_known() or not state.is_file_backed() for state in states)
 
 
-def _cache_ttl_seconds(projects: list["Project"]) -> int:
-    """Effective completion-cache TTL for *projects*: the TTL class the writer stores.
+def lab_sources_unfingerprinted(projects: list["Project"]) -> bool:
+    """Whether any of *projects*' lab sources reads hosts from somewhere no stat can see.
 
-    Shortened when any project's completion data comes from a source the
-    fingerprint cannot see — see :data:`UNFINGERPRINTED_CACHE_TTL_SECONDS`.
-    Writer-only: a reader uses the class stored with the entry.
-    :func:`write_sections` can cap the result further for a payload that hit a
-    deadline (:func:`_payload_hit_a_deadline`).
-
-    Applies to the sections only. The per-file test tables keep the long
-    TTL (:data:`CACHE_TTL_SECONDS`): each validates itself by one ``stat`` per
-    path it tracks (:mod:`otto.config.collected_tests`).
+    A source whose backend is unknown, does not prepare, or is not
+    file-backed: no input moves when its hosts do, so the ``labs_hosts``
+    sub-cache's TTL (``otto.config.subcache_builders.labs_hosts_ttl_seconds``)
+    is the live one.
     """
-    if _has_unfingerprinted_source(projects):
-        return UNFINGERPRINTED_CACHE_TTL_SECONDS
-    return CACHE_TTL_SECONDS
+    profiles = _profiles(projects)
+    return any(_lab_sources_unfingerprinted(project, profiles) for project in projects)
 
 
 def ancestor_conftests(test_dir: Path, root: Path) -> list[Path]:
@@ -666,9 +439,9 @@ def hash_file(h: "hashlib._Hash", path: Path) -> None:
     digest moves when the file APPEARS — and one that cannot be stat'ed for
     another reason as ``unreadable:<path>``, so the digest also moves when a
     path changes class (:func:`otto.config.corpus_snapshot.classify`, the
-    rule the shim's stat pass mirrors). Contents are never read. The shared
-    primitive under :func:`otto.config.cache_sections.section_digest` and the
-    tunnel ids' lab digest (:func:`_lab_paths_digest`).
+    rule the shim's stat pass mirrors). Contents are never read. Under the
+    tunnel ids' lab digest (:func:`_lab_paths_digest`) and their scope key
+    (:func:`_tunnel_scope_key`).
     """
     st = corpus_snapshot.observe(path)
     if st is None:
@@ -722,7 +495,7 @@ def _tunnel_scope_key(projects: list["Project"]) -> str:
         from .user_settings import user_settings_identity
 
         h.update(f"user_settings:{user_settings_identity()}\n".encode())
-    h.update(f"inventory:{_inventory_fingerprint(projects).text}\n".encode())
+    h.update(f"inventory:{inventory_decision(projects).text}\n".encode())
     return h.hexdigest()
 
 
@@ -750,18 +523,87 @@ def _resolved_or_declared(declared: "Sequence[DeclaredLabSource]") -> "list[Pend
         return [source for source in declared if isinstance(source, PendingLabSource)]
 
 
+def process_inventory_view(projects: "Sequence[Project]") -> "InventoryView | None":
+    """Return the process inventory view, or ``None`` when it holds no inventory.
+
+    THE steps that build it: nothing declared is answered without building
+    (#2060: :func:`~otto.inventory.declarations.nothing_declared` reads the
+    settings through the builder's own readers and imports none of what
+    building needs, and raises what the builder would have raised first);
+    otherwise the view is built (:func:`~otto.inventory.config.build_inventory_view`),
+    and one that names nothing is none. :func:`inventory_decision` is its
+    one caller. Raises what building raises.
+    """
+    from ..inventory.declarations import nothing_declared
+
+    if nothing_declared(projects=projects):
+        return None
+    from ..inventory.config import build_inventory_view
+
+    view = build_inventory_view(projects=list(projects))
+    return view if view.names() else None
+
+
+class InventoryFiles(NamedTuple):
+    """The process inventory's freshness kind, and the files that carry it."""
+
+    kind: str
+    """``"none"``, ``"stat"`` or ``"opaque"``."""
+    paths: "list[Path]"
+    """The files a ``"stat"`` inventory names; empty otherwise."""
+
+
 @dataclass(frozen=True)
-class _InventoryDigest:
-    """The inventory's contribution to the fingerprint, and whether it may be STORED."""
+class InventoryDecision:
+    """What the process inventory is, decided once: its digest line, and the view it came from."""
 
     text: str
     """What every digest mixes in."""
 
     cacheable: bool
-    """``False`` when *text* is a one-shot value no later read can ever match."""
+    """``False`` when *text* is a one-shot value no later read can ever match (ephemeral)."""
+
+    view: Any = None
+    """The view, when there is one and building it and its fingerprint succeeded."""
+
+    failed: bool = False
+    """Building the view, or its fingerprint, raised."""
+
+    _files: "list[InventoryFiles]" = field(default_factory=list, compare=False, repr=False)
+    """:meth:`files`' one answer, once asked: a provider asked twice may answer twice."""
+
+    def files(self) -> InventoryFiles:
+        """Return the inventory's freshness kind and files (spec §3.2), asked of :attr:`view` once.
+
+        ``none`` without an inventory; ``stat`` with the view's
+        ``stat_paths()`` (every named inventory's files, ``default``'s alone
+        in a view holding only it); ``opaque`` when any inventory names no
+        files, or resolving, fingerprinting or ``stat_paths()`` failed. The
+        view is asked once per decision, so the record's inputs and its TTL
+        (``otto.config.subcache_builders.build_labs_hosts``) read one answer.
+        """
+        if not self._files:
+            self._files.append(self._ask_files())
+        return self._files[0]
+
+    def _ask_files(self) -> InventoryFiles:
+        from ..inventory.protocol import SupportsStatPaths
+
+        if self.failed:
+            return InventoryFiles("opaque", [])
+        if self.view is None:
+            return InventoryFiles("none", [])
+        try:
+            # A third-party stat_paths() that raises may never abort a cache write.
+            paths = self.view.stat_paths() if isinstance(self.view, SupportsStatPaths) else None
+        except Exception:  # noqa: BLE001 — be safe regardless of what failed
+            return InventoryFiles("opaque", [])
+        return (
+            InventoryFiles("opaque", []) if paths is None else InventoryFiles("stat", list(paths))
+        )
 
 
-def _inventory_fingerprint(projects: list["Project"]) -> "_InventoryDigest":
+def inventory_decision(projects: list["Project"]) -> InventoryDecision:
     """Return the process inventory view's freshness signal (spec 2026-08-28 host-inventory §11).
 
     ``none`` without an inventory; the view's ``fingerprint()`` otherwise
@@ -780,10 +622,8 @@ def _inventory_fingerprint(projects: list["Project"]) -> "_InventoryDigest":
     the shell. ``construct_inventory`` reports a failing third-party factory
     as an ``InventoryConstructionError``, but a third-party ``fingerprint()`` —
     local state only, by the protocol, but nothing makes it correct — can
-    still raise anything at all (an unreadable file, a plain bug), and
-    this runs inside ``write_sections``, past ``otto.cli.main``'s
-    ``suppress(OSError)``, which would traceback an otherwise-successful
-    command AFTER its real work was done.
+    still raise anything at all (an unreadable file, a plain bug), and a
+    sub-cache build or a command's observed-state write must not fail over it.
 
     A FAILURE IS EPHEMERAL TOO (R18), for the same reason a missing
     fingerprint is: an inventory whose freshness probe failed has no stable
@@ -796,36 +636,33 @@ def _inventory_fingerprint(projects: list["Project"]) -> "_InventoryDigest":
     which is the growth :func:`_fingerprint_is_ephemeral` exists to stop.
 
     NOTHING DECLARED IS ANSWERED WITHOUT BUILDING. Most projects declare no
-    inventory, and this runs on every command that reads a section, root
-    help included. :func:`~otto.inventory.declarations.nothing_declared`
-    reads the settings through the readers the builder itself uses and
-    imports none of what building needs, so that case costs no import of
-    :mod:`otto.inventory.config` (records, host specifications, the backend
-    models). It is INSIDE the guard as well: it raises what the builder
-    would have raised first, for a settings file that cannot be read.
+    inventory: :func:`process_inventory_view` answers that case with no
+    import of :mod:`otto.inventory.config` (records, host specifications,
+    the backend models). It is INSIDE the guard as well: it raises what the
+    builder would have raised first, for a settings file that cannot be read.
+
+    The one decision of what the inventory is: the tunnel ids' guard and the
+    ``labs_hosts`` sub-cache's inputs and TTL
+    (``otto.config.subcache_builders``) all read one :class:`InventoryDecision`
+    (:meth:`InventoryDecision.files` for the files).
     """
-    from ..inventory.declarations import nothing_declared
-
     try:
-        if nothing_declared(projects=projects):
-            return _InventoryDigest(text="none", cacheable=True)
-        from ..inventory.config import build_inventory_view
-
-        view = build_inventory_view(projects=projects)
-        if not view.names():
-            return _InventoryDigest(text="none", cacheable=True)
+        view = process_inventory_view(projects)
+        if view is None:
+            return InventoryDecision(text="none", cacheable=True)
         fp = view.fingerprint()
     except Exception as e:  # noqa: BLE001 — completion never crashes the shell
-        return _InventoryDigest(text=f"error:{type(e).__name__}:{e}", cacheable=False)
+        text = f"error:{type(e).__name__}:{e}"
+        return InventoryDecision(text=text, cacheable=False, failed=True)
     if fp is None:
-        return _InventoryDigest(text=f"uncacheable:{time.time_ns()}", cacheable=False)
-    return _InventoryDigest(text=fp, cacheable=True)
+        return InventoryDecision(text=f"uncacheable:{time.time_ns()}", cacheable=False, view=view)
+    return InventoryDecision(text=fp, cacheable=True, view=view)
 
 
 def _fingerprint_is_ephemeral(projects: list["Project"]) -> bool:
     """Whether an entry written NOW could never be RELIABLY read back (spec §11).
 
-    Two cases, both from :func:`_inventory_fingerprint`: an inventory that
+    Two cases, both from :func:`inventory_decision`: an inventory that
     cannot report freshness gets a clock-stamped digest, which is a miss the
     instant it is written; and one whose freshness probe RAISED has no stable
     identity at all, so whether its digest repeats is a third party's error
@@ -843,18 +680,7 @@ def _fingerprint_is_ephemeral(projects: list["Project"]) -> bool:
     backend's own ``fingerprint()`` — which the digest was going to call
     anyway.
     """
-    return not _inventory_fingerprint(projects).cacheable
-
-
-def inventory_digest_text(projects: list["Project"]) -> str:
-    """Return the inventory's digest line — the public seam for the section registry.
-
-    Every section digest ends with this text
-    (:mod:`otto.config.cache_sections`): the process has exactly ONE
-    inventory, resolved across every active project plus the user file, and a
-    change in that resolution must invalidate what was cached under it.
-    """
-    return _inventory_fingerprint(projects).text
+    return not inventory_decision(projects).cacheable
 
 
 # ---------------------------------------------------------------------------
@@ -1012,250 +838,61 @@ def _built_rows(
 # ---------------------------------------------------------------------------
 
 
-def _section_payload_if_fresh(
-    entry: Any, digest: str, *, ttl: int, now: float
-) -> dict[str, Any] | None:
-    """Return one section's payload iff its stored entry is servable, else ``None``.
-
-    Servable: a dict, NOT tainted, carrying a numeric ``generated_at``
-    inside *ttl* of *now*, a ``fingerprint`` equal to the freshly computed
-    *digest*, and a dict ``payload``.
-    """
-    if not isinstance(entry, dict) or entry.get("tainted"):
-        return None
-    generated_at = entry.get("generated_at")
-    if not isinstance(generated_at, (int, float)) or now - generated_at > ttl:
-        return None
-    if entry.get("fingerprint") != digest:
-        return None
-    payload = entry.get("payload")
-    return payload if isinstance(payload, dict) else None
-
-
-def read_sections(
-    projects: list["Project"],
-    names: "Collection[str]",
-    *,
-    digests: dict[str, str] | None = None,
-    optional: "Collection[str]" = (),
-) -> dict[str, dict[str, Any]] | None:
-    """Return the validated payload per requested section, or ``None``.
-
-    *names* is REQUIRED, and deliberately has no "all registered sections"
-    default: reading every section is what makes a reader pay for corpora it
-    does not consume, and an implicit default would silently re-enlist every
-    existing caller into each new :class:`~otto.config.cache_sections.Section`.
-    An unknown name raises ``KeyError``
-    rather than reading as a miss. ``None`` means at least one requested
-    section cannot be served — file missing or corrupt, top-level schema
-    mismatch, section absent, TAINTED, digest mismatch, or TTL expired — and
-    the caller should fall back to loading. All-or-nothing across the
-    REQUESTED sections only.
-
-    One file, ONE open per read — the network-filesystem optimum, preserved
-    deliberately across the section split.
-
-    *digests*, when given, is both a memo and a return channel: section
-    digests already present in it are trusted (not recomputed), and every
-    digest computed here is recorded back. Threading that dict from
-    :func:`cache_rebuild_is_worthwhile` into :func:`write_sections` is what
-    keeps each section's key set stat-hashed AT MOST ONCE per invocation.
-
-    Each section is judged against what its writer stored: its lab key
-    paths (statted, never recomputed) and its TTL class (``ttl_seconds``,
-    enforced against its own ``generated_at``), so a read never prepares a
-    lab source or globs. An entry without them is a miss.
-
-    *optional* names further sections served from the SAME open when they
-    are servable and simply left out of the result when they are not: they
-    never turn the read into a miss. A derived section's digest is composed
-    from its children's, so an optional section derived from a requested one
-    costs no file operation.
-    """
-    from .cache_sections import (
-        _StoredKeysMissingError,
-        section_by_name,
-        section_digests,
-        stored_ttl_seconds,
-    )
-
-    # Resolve names FIRST: an unknown section is a caller bug and must raise
-    # even when the cache file is absent, not read as a miss.
-    chosen = [section_by_name(name) for name in names]
-    extra = [section_by_name(name) for name in optional if name not in names]
-    if not projects:
-        return None
-    cache_path = _cache_path()
-    if cache_path is None or not cache_path.is_file():
-        return None
-    try:
-        data = json.loads(cache_path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(data, dict) or data.get("schema") != SCHEMA_VERSION:
-        return None
-    stored = data.get("sections")
-    if not isinstance(stored, dict):
-        return None
-
-    try:
-        fresh = section_digests(projects, [*chosen, *extra], known=digests, stored=stored)
-    except _StoredKeysMissingError:
-        return None
-    if digests is not None:
-        digests.update(fresh)
-
-    now = time.time()
-
-    def servable(name: str) -> "dict[str, Any] | None":
-        entry = stored.get(name)
-        ttl = stored_ttl_seconds(entry)
-        if ttl is None:
-            return None
-        return _section_payload_if_fresh(entry, fresh[name], ttl=ttl, now=now)
-
-    payloads: dict[str, dict[str, Any]] = {}
-    for section in chosen:
-        payload = servable(section.name)
-        if payload is None:
-            return None
-        payloads[section.name] = payload
-    for section in extra:
-        payload = servable(section.name)
-        if payload is not None:
-            payloads[section.name] = payload
-    return payloads
-
-
 class NamesKey(NamedTuple):
-    """One ``names`` payload key: what an absent value reads as, and what a usable one is."""
+    """One ``names`` payload key: what an absent or unusable value reads as."""
 
     default: "Callable[[], Any] | None"
     """A fresh default for an absent value; ``None`` when the key is required."""
 
-    valid: "Callable[[object], bool]"
-    """Whether a stored value is usable. A cache holding an unusable one is not installed."""
-
-
-def _is_list(obj: object) -> bool:
-    return isinstance(obj, list)
-
-
-def _is_dict(obj: object) -> bool:
-    return isinstance(obj, dict)
-
-
-def valid_entry_rows(obj: object) -> bool:
-    """Report whether *obj* is a list of cached rows, children included, with usable scope fields.
-
-    Each row is a mapping whose scope fields pass
-    :func:`~otto.pre_lab_scope.valid_entry_scope`; a row's ``commands``, when
-    present, is a list of rows by the same rule. Instruction rows and command
-    rows both.
-    """
-    from ..pre_lab_scope import valid_entry_scope
-
-    if not isinstance(obj, list):
-        return False
-    for row in obj:
-        if not isinstance(row, dict) or not valid_entry_scope(row):
-            return False
-        if "commands" in row and not valid_entry_rows(row["commands"]):
-            return False
-    return True
-
-
-def valid_tree_node(obj: object) -> bool:
-    """Report whether *obj* is a shim tree node whose scope fields, children's too, are usable.
-
-    The tree's own shape is the shim's to judge (it hands over on a missing
-    key); this reads only the scope fields, through
-    :func:`~otto.pre_lab_scope.valid_entry_scope`, recursively through
-    ``commands`` and the root's ``host_classes`` views.
-    """
-    from ..pre_lab_scope import valid_entry_scope
-
-    if not isinstance(obj, dict) or not valid_entry_scope(obj):
-        return False
-    children = obj.get("commands", {})
-    views = obj.get("host_classes", {})
-    if not isinstance(children, dict) or not isinstance(views, dict):
-        return False
-    if not all(isinstance(view, dict) for view in views.values()):
-        return False
-    verbs = [verb for view in views.values() for verb in view.values()]
-    return all(valid_tree_node(child) for child in [*children.values(), *verbs])
-
-
-def _valid_records(obj: object) -> bool:
-    from ..pre_lab_scope import valid_records
-
-    return valid_records(obj)
-
-
-def _valid_str_list(obj: object) -> "TypeGuard[list[str]]":
-    """Report whether *obj* is a list of str: :func:`~otto.pre_lab_scope.valid_str_list`."""
-    from ..pre_lab_scope import valid_str_list
-
-    return valid_str_list(obj)
-
-
-def valid_payload_owners(obj: object) -> bool:
-    """Report whether *obj* is a usable ``owners`` value: :func:`~otto.pre_lab_scope.valid_owners`.
-
-    Every owned payload key's owner map, none missing: a cache whose
-    ``owners`` lacks one is not installed, and the shim hands it over.
-    """
-    from ..pre_lab_scope import valid_owners
-
-    return valid_owners(obj)
-
 
 NAMES_KEYS: "dict[str, NamesKey]" = {
-    "instructions": NamesKey(None, valid_entry_rows),
-    "hosts": NamesKey(None, _is_list),
-    "hosts_by_lab": NamesKey(dict, _is_dict),
-    "host_drops": NamesKey(list, _is_list),
-    "docker_hosts": NamesKey(list, _is_list),
-    "docker_use_cases": NamesKey(list, _is_list),
-    "docker_images": NamesKey(list, _is_list),
-    "docker_services_by_use_case": NamesKey(dict, _is_dict),
-    "active_projects": NamesKey(list, _is_list),
-    "term_backends": NamesKey(list, _is_list),
-    "transfer_backends": NamesKey(list, _is_list),
-    "usernames": NamesKey(list, _is_list),
-    "commands": NamesKey(list, valid_entry_rows),
-    "labs": NamesKey(list, _valid_str_list),
-    "host_classes_by_id": NamesKey(dict, _is_dict),
-    "projects": NamesKey(list, _is_list),
-    "links": NamesKey(list, _is_list),
-    "logins_by_host": NamesKey(dict, _is_dict),
-    "docker_default_parent_by_lab": NamesKey(dict, _is_dict),
-    "inventory_names": NamesKey(list, _is_list),
-    "option_candidates": NamesKey(lambda: {"rows": {}, "uses": []}, _is_dict),
-    "project_scopes": NamesKey(None, _valid_records),
-    "owners": NamesKey(None, valid_payload_owners),
-    "offered_labs": NamesKey(list, _valid_str_list),
-    "builtin_markers": NamesKey(list, _valid_str_list),
+    "instructions": NamesKey(list),
+    "hosts": NamesKey(list),
+    "hosts_by_lab": NamesKey(dict),
+    "host_drops": NamesKey(list),
+    "docker_hosts": NamesKey(list),
+    "docker_use_cases": NamesKey(list),
+    "docker_images": NamesKey(list),
+    "docker_services_by_use_case": NamesKey(dict),
+    "active_projects": NamesKey(list),
+    "term_backends": NamesKey(list),
+    "transfer_backends": NamesKey(list),
+    "usernames": NamesKey(list),
+    "commands": NamesKey(list),
+    "labs": NamesKey(list),
+    "host_classes_by_id": NamesKey(dict),
+    "projects": NamesKey(list),
+    "links": NamesKey(list),
+    "logins_by_host": NamesKey(dict),
+    "docker_default_parent_by_lab": NamesKey(dict),
+    "inventory_names": NamesKey(list),
+    "option_candidates": NamesKey(lambda: {"rows": {}, "uses": []}),
+    "project_scopes": NamesKey(list),
+    "owners": NamesKey(None),
+    "offered_labs": NamesKey(list),
+    "builtin_markers": NamesKey(list),
 }
-"""Every ``names`` payload key, in the order the collector writes them: THE key list.
+"""Every completion payload key, in the order the sub-caches together hold them: THE key list.
 
-``otto.config.cache_sections._collect_names`` writes exactly these keys,
-:func:`write_cache` takes one keyword per key and stores a key's default for
-one it is not given, :func:`read_cache` serves exactly these (an absent
-optional key as its default, an absent required one as a miss, an unusable
-value as a miss), and ``otto.cli.main``'s ``RAW_ITERATED_NAMES_KEYS`` and
-``DELEGATED_NAMES_KEYS`` split them. A new key is one entry here and its line
-in each of those; ``tests/unit/config/test_cache_sections.py`` names the
-site that lacks it. The scope metadata's validators are
-:mod:`otto.pre_lab_scope`'s, the ones the shim reads through.
+Each key is held by one sub-cache (:data:`otto.subcache.SPECS`; ``owners``
+split per owned key). What a usable value is, is the sub-caches' one table
+(:data:`otto.subcache.PAYLOAD_CHECKS`, asked through
+:func:`otto.subcache.key_readable`); a reader reads an absent or unusable
+value as its default here (``otto.cli.completers.cached_names_value``);
+``owners`` is read per owned key (``otto.cli.completers.offered_values``)
+and has no default. ``otto.cli.main``'s ``RAW_ITERATED_NAMES_KEYS`` and
+``DELEGATED_NAMES_KEYS`` split them. A new key is one entry here, its check
+there and its line in each of those; ``tests/unit/subcache/test_builders.py``
+names the site that lacks it.
 """
 
 
-def names_value(payload: "Mapping[str, Any]", key: str) -> Any:
+def names_value(payload: "Mapping[str, Any] | NamesView", key: str) -> Any:
     """Return *payload*'s value for ``names`` key *key*: its default when absent, else as stored.
 
-    ``None`` for an absent required key, which no validator accepts.
+    *payload* is a mapping or the view of the sub-caches a fast path installed.
+
+    ``None`` for an absent ``owners``, which has no default.
     """
     spec = NAMES_KEYS[key]
     if key in payload:
@@ -1263,382 +900,30 @@ def names_value(payload: "Mapping[str, Any]", key: str) -> Any:
     return None if spec.default is None else spec.default()
 
 
-def names_key_valid(payload: "Mapping[str, Any]", key: str) -> bool:
-    """Report whether *payload*'s ``names`` key *key* is usable (:data:`NAMES_KEYS`' validator)."""
-    return NAMES_KEYS[key].valid(names_value(payload, key))
+def names_key_valid(payload: "Mapping[str, Any] | NamesView", key: str) -> bool:
+    """Report whether *payload*'s key *key* is usable (:func:`otto.subcache.key_readable`)."""
+    from ..subcache import key_readable
+
+    return key_readable(key, names_value(payload, key))
 
 
-def read_cache(
-    loaded_projects: list["Project"],
-    *,
-    digests: dict[str, str] | None = None,
-    require: "Collection[str]" = (),
-) -> dict[str, Any] | None:
-    """Return the ``names`` section's payload, checked key by key, or ``None``.
+def host_drops_timed_out(drops: object) -> bool:
+    """Whether a ``host_drops`` value holds an enumeration that missed its deadline (#744).
 
-    Valid iff the ``names`` section validates — present, untainted, its digest
-    matching, inside the TTL (:func:`read_sections`). ``None`` also covers:
-    empty projects (would produce the empty-tree digests any shell without
-    ``OTTOPATH`` computes, poisoning the cache for other shells), cache
-    file missing or corrupt, and schema mismatch. In every case the caller
-    should fall back to the slow path.
-
-    *require* names further sections that must ALSO validate — read in the
-    SAME :func:`read_sections` call (the single open stays single) but never
-    merged into the returned view: they widen validation only, never the
-    payload. :func:`cache_rebuild_is_worthwhile` passes ``require=("shim",)``
-    so a lost or stale ``shim`` section makes a rebuild worthwhile even while
-    ``names`` still validates on its own.
-
-    On success returns one flat dict holding exactly the :data:`NAMES_KEYS`
-    keys, each checked by its validator. ``instructions``, ``hosts``,
-    ``project_scopes`` and ``owners`` are required; the rest read as their
-    defaults when a payload omits them. When the ``shim`` section is required too, its tree's
-    nodes must carry usable scope fields (:func:`valid_tree_node`).
-
-    *digests*, when given, collects the per-section digests computed here
-    for reuse by a subsequent :func:`write_sections` — see
-    :func:`read_sections`.
+    Read off each drop's ``timed_out`` marker, never the reason text: the
+    ``labs_hosts`` sub-cache's TTL
+    (``otto.config.subcache_builders.labs_hosts_ttl_seconds``) asks it.
     """
-    from .cache_sections import SHIM_SECTION
-
-    payloads = read_sections(loaded_projects, ["names", *require], digests=digests)
-    if payloads is None:
-        return None
-    merged = payloads["names"]
-    if not all(names_key_valid(merged, key) for key in NAMES_KEYS):
-        return None
-    # The tree's own shape is the shim's to judge; the wall reads its scope fields.
-    tree = payloads.get(SHIM_SECTION, {}).get("tree")
-    if tree is not None and not valid_tree_node(tree):
-        return None
-    return {key: names_value(merged, key) for key in NAMES_KEYS}
-
-
-def cache_rebuild_is_worthwhile(
-    projects: list["Project"], *, digests: dict[str, str] | None = None
-) -> bool:
-    """Whether collecting and writing a fresh entry would do any good.
-
-    False when write_sections would drop the result (empty projects, no cache
-    path, ephemeral fingerprint) or when every on-disk section is already
-    valid — in every False case the caller should skip the collect, which
-    runs the projects' init modules and enumerates their hosts. ``not projects`` is
-    checked FIRST: the ephemeral probe resolves the process inventory, which
-    may be a networked backend, and an empty-projects caller must not pay that
-    for an answer that is always
-    False.
-
-    *digests* is filled with the per-section digests the validity check
-    computes, for the caller to hand straight to :func:`write_sections` on a
-    miss — never compute a digest twice (:func:`read_sections`).
-
-    Also requires the ``shim`` section to validate (:func:`read_cache`'s
-    *require*): a lost or stale ``shim`` entry is a miss for the WRITER, so a
-    deleted or hand-edited entry is rebuilt by the next TAB or root help that
-    checks, instead of handing over forever — without a second open of the cache
-    file, since the digest it needs is computed in the same
-    :func:`read_sections` call as the ``names`` check above.
-    """
-    return cache_is_writable(projects) and cache_is_stale(projects, digests=digests)
-
-
-def cache_is_writable(projects: list["Project"]) -> bool:
-    """Whether :func:`write_sections` would keep an entry for *projects* at all.
-
-    The cheap half of :func:`cache_rebuild_is_worthwhile`: no key-set stats,
-    so a caller can ask it before paying for anything a rebuild needs. False
-    with no projects, no cache path (the cache is off), or an inventory whose
-    fingerprint is ephemeral; ``not projects`` first, for the reason
-    :func:`cache_rebuild_is_worthwhile` gives.
-    """
-    return bool(projects) and _cache_path() is not None and not _fingerprint_is_ephemeral(projects)
-
-
-def cache_is_stale(projects: list["Project"], *, digests: dict[str, str] | None = None) -> bool:
-    """Whether any on-disk section, ``shim`` included, fails to validate for *projects*.
-
-    The key-set half of :func:`cache_rebuild_is_worthwhile`, for a caller that
-    has already established :func:`cache_is_writable`. *digests* is filled as
-    :func:`cache_rebuild_is_worthwhile` documents.
-    """
-    from .cache_sections import SHIM_SECTION
-
-    return read_cache(projects, digests=digests, require=(SHIM_SECTION,)) is None
-
-
-def write_cache(  # noqa: PLR0913 — one keyword arg per cached name-set, by design
-    loaded_projects: list["Project"],
-    instructions: list[dict[str, Any]],
-    hosts: list[str],
-    *,
-    docker_hosts: list[str] | None = None,
-    docker_use_cases: list[str] | None = None,
-    docker_images: list[str] | None = None,
-    docker_services_by_use_case: dict[str, list[str]] | None = None,
-    active_projects: list[str] | None = None,
-    term_backends: list[str] | None = None,
-    transfer_backends: list[dict[str, Any]] | None = None,
-    usernames: list[str] | None = None,
-    commands: list[dict[str, Any]] | None = None,
-    labs: list[str] | None = None,
-    hosts_by_lab: dict[str, list[str]] | None = None,
-    host_drops: list[dict[str, Any]] | None = None,
-    host_classes_by_id: dict[str, str] | None = None,
-    projects: list[str] | None = None,
-    links: list[dict[str, Any]] | None = None,
-    logins_by_host: dict[str, list[dict[str, Any]]] | None = None,
-    docker_default_parent_by_lab: dict[str, str] | None = None,
-    inventory_names: list[str] | None = None,
-    option_candidates: dict[str, Any] | None = None,
-    project_scopes: list[dict[str, Any]] | None = None,
-    owners: dict[str, Any] | None = None,
-    offered_labs: list[str] | None = None,
-    builtin_markers: list[str] | None = None,
-    shim: dict[str, Any] | None = None,
-    digests: dict[str, str] | None = None,
-    tainted: bool = False,
-) -> None:
-    """Write every section from the slow path's collected name sets.
-
-    The compatibility writer over :func:`write_sections`: one keyword per
-    :data:`NAMES_KEYS` key, every one of them ``names`` payload, and a key
-    not given is stored as the table's default. ``project_scopes`` not given
-    is *loaded_projects*' records (:func:`collect_project_scopes`), and
-    ``owners`` not given is an empty owner map for every owned key: nothing
-    given, nothing owned. A NEW cached item
-    should be a ``Section`` registration written through
-    :func:`otto.config.cache_sections.write_section`, not another keyword.
-
-    ``entry()`` does not call it: its writer
-    (``otto.cli.main.write_completion_cache``) collects every registered
-    section with that section's own collector and writes them through
-    :func:`write_sections`. *shim* is the other registered section, written
-    here in the same atomic update as ``names`` when given; a caller that
-    omits it leaves the stored entry with a stale digest, so every later
-    invocation reads as a miss and re-collects — pass ``shim=`` or write it
-    through :func:`otto.config.cache_sections.write_section`.
-
-    Skipped silently when projects is empty — an empty-project digest is what any
-    shell without ``OTTOPATH`` would also compute, and that would
-    wrongly override a real entry's meaning. Also skipped when the process
-    inventory cannot report freshness — see
-    :func:`_fingerprint_is_ephemeral`; this is the write with the largest
-    payload, so it is where the unbounded growth would have hurt most.
-
-    Atomic via ``tempfile`` + ``os.replace`` so a concurrent otto
-    invocation can't observe a half-written file.
-
-    *digests*: hand it the dict a preceding
-    :func:`cache_rebuild_is_worthwhile` filled, so the digests its validity
-    check computed are stored rather than recomputed
-    (:func:`write_sections`).
-
-    *tainted* marks every written section unservable — pass
-    ``bool(result.errors)`` from the composition root, so a partial workspace
-    is stored (it still records what the digests were) but never served. A
-    *host_drops* entry marked ``timed_out`` shortens the write's TTL to
-    :data:`UNFINGERPRINTED_CACHE_TTL_SECONDS`. See :func:`write_sections`.
-    """
-    # First, so it holds exactly the parameters (one per NAMES_KEYS key, and the
-    # rest); a copy, as a tracer reading the frame's locals may refresh the original.
-    given = dict(locals())
-    if project_scopes is None:
-        given["project_scopes"] = collect_project_scopes(loaded_projects)
-    if owners is None:
-        given["owners"] = {key: {} for key in PAYLOAD_OWNERS}
-    names = {key: names_value({}, key) if given[key] is None else given[key] for key in NAMES_KEYS}
-    payloads: dict[str, dict[str, Any]] = {"names": names}
-    if shim is not None:
-        payloads["shim"] = shim
-    write_sections(
-        loaded_projects,
-        payloads,
-        tainted=tainted,
-        digests=digests,
-    )
-
-
-def _payload_hit_a_deadline(payloads: dict[str, dict[str, Any]]) -> bool:
-    """Whether the ``names`` payload's host enumeration missed its deadline (#744).
-
-    A deadline is no full answer: the source may be fine and merely slow (a
-    cold start under a slow tracer was enough). Stored for the normal TTL, its
-    ``hosts: ["local"]`` left ``otto host <TAB>`` offering only ``local`` for a
-    day; :func:`write_sections` therefore caps such a write's TTL at
-    :data:`UNFINGERPRINTED_CACHE_TTL_SECONDS`. Read off the payload's
-    ``host_drops`` (their ``timed_out`` marker, never the reason text), so
-    every writer reaches the same decision.
-    """
-    drops = payloads.get("names", {}).get("host_drops") or []
+    if not isinstance(drops, list):
+        return False
     return any(isinstance(drop, dict) and drop.get("timed_out") is True for drop in drops)
-
-
-def _tainted_entry_is_already_current(
-    stored: dict[str, Any], sections: "list[Section]", fresh: dict[str, str]
-) -> bool:
-    """Whether re-writing these sections as tainted would change nothing.
-
-    True iff EVERY section about to be written already sits on disk marked
-    tainted with the identical digest. A tainted section is never served, so
-    such a write is pure cost — and it is not a one-off: the entry it would
-    replace is byte-for-byte the entry it just refused to serve, so a broken
-    workspace would rewrite the cache on every single invocation, forever.
-    That defeats the already-valid-entry write skip, on that skip's own
-    rationale (a write on a network filesystem needs a commit and invalidates
-    client cache), at exactly the moment a user is TABbing repeatedly to work
-    out what broke.
-
-    Both halves are load-bearing. An UNTAINTED stored entry with a matching
-    digest must still be overwritten — it would otherwise keep being SERVED
-    for a workspace that no longer loads. A MOVED digest must still be
-    written: that is the user editing the broken file, and the fix has to be
-    able to land.
-    """
-    for section in sections:
-        entry = stored.get(section.name)
-        if not isinstance(entry, dict) or not entry.get("tainted"):
-            return False
-        if entry.get("fingerprint") != fresh[section.name]:
-            return False
-    return True
-
-
-def write_sections(
-    projects: list["Project"],
-    payloads: dict[str, dict[str, Any]],
-    *,
-    tainted: bool = False,
-    digests: dict[str, str] | None = None,
-) -> None:
-    """Write (or update) the named sections' payloads in ONE atomic file update.
-
-    ``KeyError`` for a payload keyed on an unregistered section name, raised
-    before any I/O. Skipped silently for empty projects and for an ephemeral
-    inventory digest, for the reasons :func:`write_cache` documents — this
-    is the single writer under ``entry()``'s
-    (``otto.cli.main.write_completion_cache``), the keyword writer
-    :func:`write_cache` and :func:`otto.config.cache_sections.write_section`.
-
-    Sections not named in *payloads* are left as they are. Reserved
-    ``__*__`` namespaces (collected tests, tunnel ids) are carried forward
-    untouched. A file from an OLDER schema contributes only those
-    namespaces: its entries can never be served again, so they are dropped
-    here rather than being parsed by every TAB forever.
-
-    *tainted* marks every section this call writes; a tainted section is
-    stored but never served (see :func:`read_sections`). A wholly tainted
-    write whose entries are ALREADY on disk, tainted, with matching digests
-    is skipped — see :func:`_tainted_entry_is_already_current`.
-
-    *digests*: per-section digests to trust instead of recomputing —
-    :func:`cache_rebuild_is_worthwhile` fills it on the miss that triggered
-    this write, so no key set is hashed twice. The stored digest then
-    describes the tree AS THE VALIDITY CHECK SAW IT; anything user code
-    moved in between simply makes the next read a miss, which is the safe
-    direction. A lab-keyed digest is trusted only while the entry on disk
-    stored the same lab key paths this write computes: the check digested
-    the stored ones.
-
-    Each written entry stores its TTL class (``ttl_seconds``) and, for a
-    lab-keyed section, its lab key paths (``lab_key_paths``), computed here
-    from the prepared lab sources and the declared lists' import roots
-    (:func:`~otto.config.cache_sections.entry_key_paths`), so a warm reader
-    recomputes neither and never walks. This
-    is the one place the TTL is decided: :func:`_cache_ttl_seconds`, capped at
-    :data:`UNFINGERPRINTED_CACHE_TTL_SECONDS` for every section of a write
-    whose ``names`` payload holds a host enumeration that missed its deadline
-    (:func:`_payload_hit_a_deadline`). The shim enforces the same stored
-    value, so the two cannot disagree.
-    """
-    from .cache_sections import (
-        SECTIONS,
-        entry_key_paths,
-        needs_lab_keys,
-        section_by_name,
-        section_digests,
-    )
-
-    chosen = [section_by_name(name) for name in payloads]
-    if not projects or _fingerprint_is_ephemeral(projects):
-        return
-
-    cache_path = _cache_path()
-    if cache_path is None:
-        return
-
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-
-    existing: dict[str, Any] = {}
-    if cache_path.is_file():
-        try:
-            loaded = json.loads(cache_path.read_text())
-            if isinstance(loaded, dict):
-                existing = loaded
-        except (OSError, json.JSONDecodeError):
-            pass
-
-    top: dict[str, Any] = {
-        key: value
-        for key, value in existing.items()
-        if isinstance(key, str) and key.startswith("__") and key.endswith("__")
-    }
-    stored = existing.get("sections")
-    sections_map: dict[str, Any] = (
-        dict(stored)
-        if existing.get("schema") == SCHEMA_VERSION and isinstance(stored, dict)
-        else {}
-    )
-    lab_keyed = [section for section in SECTIONS if section.lab_keyed]
-    lab = (
-        [str(path) for path in entry_key_paths(projects)]
-        if any(needs_lab_keys(section) for section in chosen)
-        else []
-    )
-    trusted = dict(digests or {})
-    stale = [
-        section.name
-        for section in lab_keyed
-        if section.name in trusted
-        and (sections_map.get(section.name) or {}).get("lab_key_paths") != lab
-    ]
-    if stale:
-        for name in stale:
-            del trusted[name]
-        for section in SECTIONS:
-            if section.derived_from:
-                trusted.pop(section.name, None)
-    keys = {section.name: {"lab_key_paths": lab} for section in lab_keyed}
-    fresh = section_digests(projects, chosen, known=trusted, stored=keys)
-    if tainted and _tainted_entry_is_already_current(sections_map, chosen, fresh):
-        return
-    now = int(time.time())
-    ttl = _cache_ttl_seconds(projects)
-    if _payload_hit_a_deadline(payloads):
-        ttl = min(ttl, UNFINGERPRINTED_CACHE_TTL_SECONDS)
-    for section in chosen:
-        entry: dict[str, Any] = {
-            "fingerprint": fresh[section.name],
-            "generated_at": now,
-            "tainted": bool(tainted),
-            "ttl_seconds": ttl,
-            "payload": payloads[section.name],
-        }
-        if section.lab_keyed:
-            entry["lab_key_paths"] = lab
-        sections_map[section.name] = entry
-    top["schema"] = SCHEMA_VERSION
-    top["sections"] = sections_map
-    _atomic_write_json(cache_path, top)
 
 
 def _atomic_write_json(cache_path: Path, obj: dict[str, Any]) -> None:
     """Write *obj* as JSON to *cache_path* through :func:`otto.utils.atomic_write_bytes`.
 
     A concurrent reader always sees either the old file or the complete new
-    one, never a half-written mix. The temporary's name sits in
-    ``_own_temporary_files`` while it exists, so a collect child that leaves
-    by ``os._exit`` mid-write can remove it first.
+    one, never a half-written mix.
 
     The parent is created by the CALLERS (four sites in this module already do
     it, and did before the cache moved to the workspace home), so this function
@@ -1647,19 +932,10 @@ def _atomic_write_json(cache_path: Path, obj: dict[str, Any]) -> None:
     """
     from ..utils import atomic_write_bytes  # function-local, like this module's other utils use
 
-    atomic_write_bytes(cache_path, json.dumps(obj).encode(), pending=_own_temporary_files)
-
-
-_own_temporary_files: set[str] = set()
-"""The temporary files this process's cache writes have open, until each is moved into place."""
-
-
-def discard_own_temporary_files() -> None:
-    """Remove this process's unfinished cache writes, before it exits without unwinding."""
-    for name in list(_own_temporary_files):
-        with contextlib.suppress(OSError):
-            Path(name).unlink()
-    _own_temporary_files.clear()
+    # Compact: every TAB reads whole records, and the spaces after ',' and ':' were
+    # a tenth of their bytes.
+    text = json.dumps(obj, separators=(",", ":"))
+    atomic_write_bytes(cache_path, text.encode())
 
 
 # ---------------------------------------------------------------------------
@@ -1688,15 +964,16 @@ def collect_backend_names() -> dict[str, Any]:
     }
 
 
-def collect_reservation_usernames(projects: list["Project"]) -> list[str]:
-    """Best-effort usernames for ``--holder`` completion (cached).
+def username_backend(projects: list["Project"]) -> "SupportsUsernameCompletion | None":
+    """Return the reservation backend whose holders ``--holder`` completes, or ``None``.
 
-    Builds the selected reservation backend (first project with a
-    ``[reservations]`` section) and, when it implements
-    :class:`~otto.reservations.protocol.SupportsUsernameCompletion`, returns
-    ``list_usernames()`` sorted. Runs on the slow path; any failure (no backend
-    configured, build error, enumeration error, missing capability) yields
-    ``[]`` so completion degrades gracefully and never blocks real work.
+    THE decision whether holder names exist: the backend of the first project
+    with a ``[reservations]`` section, when it implements
+    :class:`~otto.reservations.protocol.SupportsUsernameCompletion`. ``None``
+    when no project has one, it does not build, or it lacks the capability
+    (the built-in json backend does). :func:`collect_reservation_usernames`
+    and the ``holders`` sub-cache (``otto.config.subcache_builders``) both ask
+    it.
     """
     from ..reservations.factory import build_backend
     from ..reservations.protocol import SupportsUsernameCompletion
@@ -1707,12 +984,31 @@ def collect_reservation_usernames(projects: list["Project"]) -> list[str]:
             continue
         try:
             backend = build_backend(settings=settings, project_root=project.root)
-            if isinstance(backend, SupportsUsernameCompletion):
-                return sorted(backend.list_usernames())
-        except Exception:  # noqa: BLE001 — completion fallback, best-effort username list; return empty on any error
-            return []
+        except Exception:  # noqa: BLE001 — completion fallback: a backend that cannot build offers no holders
+            return None
+        return backend if isinstance(backend, SupportsUsernameCompletion) else None
+    return None
+
+
+def reservation_usernames(backend: "SupportsUsernameCompletion | None") -> list[str]:
+    """Return *backend*'s usernames, sorted; ``[]`` without one or when listing fails."""
+    if backend is None:
         return []
-    return []
+    try:
+        return sorted(backend.list_usernames())
+    except Exception:  # noqa: BLE001 — completion fallback, best-effort username list; return empty on any error
+        return []
+
+
+def collect_reservation_usernames(projects: list["Project"]) -> list[str]:
+    """Best-effort usernames for ``--holder`` completion (cached).
+
+    The usernames of :func:`username_backend`'s backend, sorted. Runs on the
+    slow path; any failure (no backend configured, build error, enumeration
+    error, missing capability) yields ``[]`` so completion degrades
+    gracefully and never blocks real work.
+    """
+    return reservation_usernames(username_backend(projects))
 
 
 #: Default seconds completion will wait for a host source before giving up.
@@ -2326,8 +1622,8 @@ def collect_host_drops(projects: list["Project"]) -> list[dict[str, Any]]:
     cache. Read back by ``otto cache info``, which is the outlet: a TAB stays
     silent by contract, and this is where its silence gets explained.
     ``timed_out`` carries :attr:`~otto.labs.drops.HostDrop.timed_out` to the
-    writer, which stores a payload holding one on the short TTL
-    (:func:`_payload_hit_a_deadline`). Enumerates nothing of its own — it reads
+    builder, which stores a payload holding one on the short TTL
+    (:func:`host_drops_timed_out`). Enumerates nothing of its own — it reads
     the same memo the id collectors filled.
     """
     resolution = resolve_process_inventory(projects)
@@ -2973,10 +2269,10 @@ def collect_host_ids_by_lab(projects: list["Project"]) -> dict[str, list[str]]:
     ``lab_names``). Keeping buckets to true membership also means a bogus lab
     name resolves to exactly the built-ins on both the warm and cold paths.
 
-    Written by the slow-path cache writer only. Even so it enumerates ONCE and
+    Built by the ``labs_hosts`` builder only. Even so it enumerates ONCE and
     groups by membership rather than calling :func:`collect_host_ids` per lab:
     that shape was O(labs²) backend queries for a non-file host source, which
-    the short TTL for those sources (see :func:`_cache_ttl_seconds`) would
+    the live TTL for those sources (:func:`lab_sources_unfingerprinted`) would
     have made a recurring cost rather than a once-a-day one.
     """
     from ..host.builtin_hosts import builtin_host_ids
@@ -3078,11 +2374,11 @@ PAYLOAD_OWNERS: "dict[str, Callable[[Sequence[Project]], dict[str, Any]]]" = {
     "hosts": container_ids_by_owner,
 }
 """Each owned ``names`` payload key to its attributed enumeration, in
-:data:`~otto.pre_lab_scope.OWNED_PAYLOAD_KEYS`' order (the owned keys themselves).
+:data:`~otto.subcache.OWNED_PAYLOAD_KEYS`' order (the owned keys themselves).
 
 Each maps a value to its owners (raw project names; ``None`` for one no
 project owns), nested one level for ``docker_services_by_use_case``
-(:data:`~otto.pre_lab_scope.NESTED_OWNER_KEYS`), as that payload is. ``hosts`` names the
+(:data:`~otto.subcache.NESTED_OWNER_KEYS`), as that payload is. ``hosts`` names the
 declared container ids alone: a physical or built-in host is unowned, so
 absent, and the same map serves ``hosts_by_lab``'s buckets. The ``names``
 payload's ``owners`` holds every one (:func:`collect_payload_owners`); a
@@ -3109,227 +2405,120 @@ def collect_project_scopes(projects: "Sequence[Project]") -> list[dict[str, Any]
 
 
 # ---------------------------------------------------------------------------
-# The collect child: the process that seeds and refreshes the test tables
+# The completion sub-caches' payloads (otto.config.subcache_builders builds each
+# from its own), here beside the collectors they call.
 # ---------------------------------------------------------------------------
 
 
-def _acquire_collect_lock(lock: Path, *, owner: str = "") -> bool:
-    """Try to take the collect child's lock (atomic ``O_EXCL`` create), writing *owner* in it.
+def _owner_maps(projects: "list[Project]", keys: "Sequence[str]") -> dict[str, Any]:
+    """Return ``owners.<key>`` for each of *keys* that :data:`PAYLOAD_OWNERS` attributes.
 
-    Returns ``False`` when another process holds a fresh lock; steals and takes
-    a lock older than :data:`COLLECT_LOCK_STALE_SECONDS` (its holder died).
-    With no *owner*, the lock holds this process's id.
+    A sub-cache holds the owner map of each owned key it holds, under that
+    name; a reader reads ``owners`` per owned key (``otto.subcache.NamesView``).
     """
-    now = time.time()
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        try:
-            age = now - lock.stat().st_mtime
-        except OSError:
-            return False
-        if age <= COLLECT_LOCK_STALE_SECONDS:
-            return False
-        with contextlib.suppress(OSError):
-            lock.unlink()
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except OSError:
-            return False
-    except OSError:
-        return False
-    with contextlib.suppress(OSError):
-        os.write(fd, (owner or str(os.getpid())).encode())
-    os.close(fd)
-    return True
+    return {f"owners.{key}": PAYLOAD_OWNERS[key](projects) for key in keys if key in PAYLOAD_OWNERS}
 
 
-def _release_collect_lock_if_owned(lock: Path, owner: str) -> None:
-    """Free *lock* when *owner* holds it: a killed child could not free it itself."""
-    with contextlib.suppress(OSError):
-        if lock.read_text() == owner:
-            lock.unlink()
+def registered_names(cli: "CliCollectors") -> dict[str, Any]:
+    """Return the registries' names: instructions, commands, backends and the options classes."""
+    backends = collect_backend_names()
+    return {
+        "instructions": cli.instructions(cli.entry_scope),
+        "commands": cli.commands(cli.entry_scope),
+        "term_backends": backends["term_backends"],
+        "transfer_backends": backends["transfer_backends"],
+        "option_candidates": cli.option_candidates(),
+    }
 
 
-def _collect_file(name: str) -> Path | None:
-    """*name* beside the cache file (the lock, the cooldown stamp); ``None`` with no cache."""
-    cache_path = _cache_path()
-    return None if cache_path is None else cache_path.parent / name
+def projects_payload(projects: "list[Project]") -> dict[str, Any]:
+    """Return the ``projects`` sub-cache's payload."""
+    return {
+        "projects": collect_project_names(projects),
+        "active_projects": collect_active_project_names(projects),
+        "project_scopes": collect_project_scopes(projects),
+        **_owner_maps(projects, ["active_projects"]),
+    }
 
 
-def _younger_than(path: Path | None, seconds: float) -> bool:
-    """Whether *path* exists and was stamped less than *seconds* ago (one ``stat``)."""
-    if path is None:
-        return False
-    try:
-        return time.time() - path.stat().st_mtime <= seconds
-    except OSError:
-        return False
+def labs_hosts_payload(projects: "list[Project]") -> dict[str, Any]:
+    """Return the ``labs_hosts`` sub-cache's payload: labs, hosts and what is known of each."""
+    return {
+        "labs": collect_lab_names(projects),
+        "offered_labs": collect_offered_lab_names(projects),
+        "hosts": collect_host_ids(projects),
+        "hosts_by_lab": collect_host_ids_by_lab(projects),
+        "host_drops": collect_host_drops(projects),
+        "logins_by_host": collect_logins_by_host(projects),
+        "links": collect_links(projects),
+        "docker_hosts": collect_docker_capable_host_ids(projects),
+        "docker_default_parent_by_lab": collect_docker_default_parent_by_lab(projects),
+        "inventory_names": collect_inventory_names(projects),
+        "host_classes_by_id": collect_host_classes_by_id(projects),
+        **_owner_maps(projects, ["hosts", "inventory_names"]),
+    }
 
 
-def collect_cooldown_active() -> bool:
-    """Whether a collect child failed less than :data:`COLLECT_COOLDOWN_SECONDS` ago."""
-    return _younger_than(_collect_file(COLLECT_COOLDOWN_FILENAME), COLLECT_COOLDOWN_SECONDS)
+def docker_decl_payload(projects: "list[Project]") -> dict[str, Any]:
+    """Return the ``docker_decl`` sub-cache's payload: the declared use-cases, images, services."""
+    keys = ["docker_use_cases", "docker_images", "docker_services_by_use_case"]
+    return {
+        "docker_use_cases": collect_docker_use_case_names(projects),
+        "docker_images": collect_docker_image_names(projects),
+        "docker_services_by_use_case": collect_docker_services_by_use_case(projects),
+        **_owner_maps(projects, keys),
+    }
 
 
-def stamp_collect_cooldown(reason: str) -> None:
-    """Record that a collect child failed now, and why; never raises."""
-    stamp = _collect_file(COLLECT_COOLDOWN_FILENAME)
-    if stamp is None:
-        return
-    with contextlib.suppress(OSError):
-        stamp.parent.mkdir(parents=True, exist_ok=True)
-        stamp.write_text(reason + "\n")
-
-
-@dataclass(frozen=True)
-class CollectChildState:
-    """The collect child's lock and cooldown, as ``otto cache info`` reports them.
-
-    A detached child's failures are silent by design (no terminal to print
-    to), so these two files are the only trace it leaves.
-    """
-
-    lock_age: float | None
-    """Seconds since the lock was taken; ``None`` when no child holds it."""
-    cooldown_age: float | None
-    """Seconds since a child last failed; ``None`` when none has."""
-    cooldown_reason: str = ""
-    """Why it failed, as the child stamped it."""
-
-    @property
-    def lock_is_stale(self) -> bool:
-        """Whether the lock outlived any child (the next one takes it over)."""
-        return self.lock_age is not None and self.lock_age > COLLECT_LOCK_STALE_SECONDS
-
-    @property
-    def cooling_down(self) -> bool:
-        """Whether no child starts yet, after a failure."""
-        return self.cooldown_age is not None and self.cooldown_age <= COLLECT_COOLDOWN_SECONDS
-
-
-def collect_child_state() -> CollectChildState:
-    """Read the collect child's lock and cooldown stamp (two ``stat`` calls, one read)."""
-    now = time.time()
-
-    def age(name: str) -> float | None:
-        path = _collect_file(name)
-        try:
-            return None if path is None else now - path.stat().st_mtime
-        except OSError:
-            return None
-
-    cooldown_age = age(COLLECT_COOLDOWN_FILENAME)
-    reason = ""
-    stamp = _collect_file(COLLECT_COOLDOWN_FILENAME)
-    if cooldown_age is not None and stamp is not None:
-        with contextlib.suppress(OSError):
-            reason = stamp.read_text().strip()
-    return CollectChildState(
-        lock_age=age(COLLECT_LOCK_FILENAME), cooldown_age=cooldown_age, cooldown_reason=reason
-    )
+# ---------------------------------------------------------------------------
+# The live collect child: test names for a completer while the cache is off
+# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class _ChildCommand:
-    """How to start the collect child."""
+    """How to start the live collect child."""
 
     argv: list[str]
     env: dict[str, str]
     cwd: Path
-    owner: str
-    """The token the child writes into the lock it takes."""
 
 
 def _collect_child_command(
-    home: Path, *, mode: str = DUMP_TESTS_STORED, roots: "Sequence[str] | None" = None
+    home: Path, roots: "Sequence[str] | None" = None
 ) -> _ChildCommand | None:
-    """Return how to start the collect child, or ``None`` with no venv ``otto``.
+    """Return how to start the live collect child, or ``None`` with no venv ``otto``.
 
     The *venv* ``otto`` binary (so ``entry`` runs, unlike ``python -m otto``)
-    with the completion variables stripped, so the child collects instead of
-    answering another completion. It starts in *home* (created here): the
-    workspace home, or a scratch directory for the live mode, never the
-    shell's cwd, whatever a project holds. Its path variables are given the
-    kept spelling (``~`` expanded, a relative entry joined to this process's
-    cwd) and ``OTTOPATH``'s repeats collapsed first. *mode* is the value of
-    :data:`DUMP_TESTS_ENV_VAR`: :data:`DUMP_TESTS_STORED` (the value the
-    console-script shim also sets) or :data:`DUMP_TESTS_LIVE`. *roots*, when
-    given (the live mode's, :func:`run_live_collect_child`), go to the child
-    in :data:`COLLECT_ROOTS_ENV_VAR`.
+    in the environment every child gets (``otto.subcache_refresh.spawn_environ``:
+    the completion variables stripped, so the child collects instead of
+    answering another completion, and the path variables in their kept
+    spelling), with :data:`DUMP_TESTS_ENV_VAR` set to :data:`DUMP_TESTS_LIVE`.
+    It starts in *home* (created here), a scratch directory, never the
+    shell's cwd, whatever a project holds. *roots*, when given, go to the
+    child in :data:`COLLECT_ROOTS_ENV_VAR`.
     """
     import sys
 
-    from ..home_root import HOME_ENV_VAR
-    from ..utils import _PATH_LIST_SEP, collapse_path_list, kept_path_spelling
-    from .env import OTTOPATH_ENV_VAR, XDIR_ENV_VAR
+    from ..subcache_refresh import spawn_environ
 
     otto_bin = Path(sys.executable).parent / "otto"
     if not otto_bin.exists():
         return None
-    env = dict(os.environ)
-    for var in (COMPLETION_ENV_VAR, "COMP_WORDS", "COMP_CWORD"):
-        env.pop(var, None)
-    for var in (OTTOPATH_ENV_VAR, XDIR_ENV_VAR, HOME_ENV_VAR):
-        if env.get(var):
-            # os.path, not pathlib: the console-script shim (stdlib only, no
-            # pathlib) builds the same environment and must agree byte for byte.
-            paths = [kept_path_spelling(p) for p in _PATH_LIST_SEP.split(env[var]) if p]
-            if var == OTTOPATH_ENV_VAR:
-                paths = collapse_path_list(paths)
-            env[var] = os.pathsep.join(paths)
-    env[DUMP_TESTS_ENV_VAR] = mode
+    env = spawn_environ(os.environ)
+    env[DUMP_TESTS_ENV_VAR] = DUMP_TESTS_LIVE
     if roots is not None:
         env[COLLECT_ROOTS_ENV_VAR] = json.dumps(list(roots))
-    owner = f"{os.getpid()}-{time.monotonic_ns()}"
-    env[COLLECT_OWNER_ENV_VAR] = owner
     with contextlib.suppress(OSError):  # a cwd that is not there fails the start
         home.mkdir(parents=True, exist_ok=True)
-    return _ChildCommand(argv=[str(otto_bin)], env=env, cwd=home.absolute(), owner=owner)
+    return _ChildCommand(argv=[str(otto_bin)], env=env, cwd=home.absolute())
 
 
-def run_collect_child() -> bool:
-    """Run the collect child and wait for it, at most the cap; ``True`` when it succeeded.
+def _wait_for_child(command: _ChildCommand) -> "subprocess.CompletedProcess[str]":
+    """Run the live collect child *command* and wait for it, killed past the cap plus a grace.
 
-    For a cold table: the one TAB that blocks. Skipped (``False``) during the
-    cooldown after a failure, while another collect child holds the lock, or
-    with no cache. A timeout, a spawn failure or a non-zero exit stamps the
-    cooldown. The child writes the tables and prints nothing; the caller
-    reads them afterwards. Never raises: completion must never traceback into
-    the shell.
-    """
-    import subprocess
-
-    lock = _collect_file(COLLECT_LOCK_FILENAME)
-    if lock is None or collect_cooldown_active():
-        return False
-    if _younger_than(lock, COLLECT_LOCK_STALE_SECONDS):
-        return False
-    command = _collect_child_command(lock.parent)
-    if command is None:
-        return False
-    try:
-        proc = _wait_for_child(command, stdout=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        # The child was killed before it could stamp or unlock for itself.
-        stamp_collect_cooldown("timed out")
-        _release_collect_lock_if_owned(lock, command.owner)
-        return False
-    except (subprocess.SubprocessError, OSError) as exc:
-        stamp_collect_cooldown(f"{type(exc).__name__}: {exc}")
-        return False
-    if proc.returncode != 0:
-        stamp_collect_cooldown(f"exit {proc.returncode}")
-        return False
-    return True
-
-
-def _wait_for_child(command: _ChildCommand, *, stdout: int) -> "subprocess.CompletedProcess[str]":
-    """Run the collect child *command* and wait for it, killed past the cap plus a grace.
-
-    The one waited-for start of both modes; *stdout* is ``DEVNULL`` for the
-    stored-tables mode, ``PIPE`` for the live one. Raises what
-    ``subprocess.run`` raises; each caller decides what a failure means.
+    Its stdout is read: the child prints its answer there. Raises what
+    ``subprocess.run`` raises; the caller decides what a failure means.
     """
     import subprocess
 
@@ -3338,7 +2527,7 @@ def _wait_for_child(command: _ChildCommand, *, stdout: int) -> "subprocess.Compl
         env=command.env,
         cwd=command.cwd,
         stdin=subprocess.DEVNULL,
-        stdout=stdout,
+        stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         timeout=COLLECT_TIMEOUT_SECONDS + _COLLECT_KILL_GRACE_SECONDS,
         check=False,
@@ -3355,8 +2544,8 @@ def run_live_collect_child(roots: "Sequence[str] | None" = None) -> "dict[str, l
     For a completer with the cache off: nothing is read or written for the
     cache (no lock, no cooldown, no marker, no table). The child starts in a
     scratch directory removed afterwards (one that will not go is left, the
-    answer kept), is bounded by the same cap as the
-    stored-tables mode, and prints ``{"names": [...], "markers": [...]}``,
+    answer kept), is bounded by :data:`COLLECT_TIMEOUT_SECONDS`, the cap
+    a test table's collection has too, and prints ``{"names": [...], "markers": [...]}``,
     each a list of strings, a project it could not collect contributing
     none. With no cooldown, a collection that runs past the cap costs it on
     every such TAB. A spawn failure, a timeout, a non-zero exit or anything
@@ -3372,17 +2561,19 @@ def run_live_collect_child(roots: "Sequence[str] | None" = None) -> "dict[str, l
         with tempfile.TemporaryDirectory(
             prefix="otto-collect-", ignore_cleanup_errors=True
         ) as scratch:
-            command = _collect_child_command(Path(scratch), mode=DUMP_TESTS_LIVE, roots=roots)
+            command = _collect_child_command(Path(scratch), roots)
             if command is None:
                 return None
-            proc = _wait_for_child(command, stdout=subprocess.PIPE)
+            proc = _wait_for_child(command)
         printed = json.loads(proc.stdout) if proc.returncode == 0 else None
     except (subprocess.SubprocessError, OSError, ValueError):
         return None
     if not isinstance(printed, dict):
         return None
+    from ..subcache import valid_str_list
+
     names, markers = printed.get("names"), printed.get("markers")
-    if not (_valid_str_list(names) and _valid_str_list(markers)):
+    if not (valid_str_list(names) and valid_str_list(markers)):
         return None
     return {"names": names, "markers": markers}
 
@@ -3400,110 +2591,24 @@ def live_collect_roots() -> "list[str] | None":
         roots = json.loads(raw)
     except ValueError:
         return None
-    return roots if _valid_str_list(roots) else None
+    from ..subcache import valid_str_list
 
-
-def spawn_collect_child() -> bool:
-    """Start the collect child detached, and do not wait for it; ``True`` when one started.
-
-    Mirrored by ``otto._shim_complete.spawn_refresh``, which may not import
-    this module: change both or neither (tests/unit/shim/test_differential.py).
-
-    The check behind a TAB whose tables are due one: the child re-reads what
-    moved while the shell has its answer. It gets its own session
-    (``start_new_session``), ``/dev/null`` for every stream and no inherited
-    descriptors, so nothing it does reaches the shell. Skipped when a collect
-    child holds a fresh lock (one ``stat``: a burst of TABs starts one child)
-    and during the cooldown after a failure. Starting it touches the
-    ``tests`` marker, as the console-script shim's start does, so the TABs
-    of a burst ask for no other; a marker that cannot be touched starts no
-    child at all. Never raises.
-    """
-    from .collected_tests import mark_tables_checked
-
-    lock = _collect_file(COLLECT_LOCK_FILENAME)
-    if lock is None or _younger_than(lock, COLLECT_LOCK_STALE_SECONDS):
-        return False
-    if collect_cooldown_active():
-        return False
-    command = _collect_child_command(lock.parent)
-    if command is None:
-        return False
-    if not mark_tables_checked(lock.parent):
-        # With no record of this check, every TAB past the window would start one.
-        return False
-    import subprocess
-
-    try:
-        child = subprocess.Popen(  # noqa: S603 — venv otto binary, fixed argv, no shell
-            command.argv,
-            env=command.env,
-            cwd=command.cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
-        )
-    except (subprocess.SubprocessError, OSError):
-        return False
-    _detached_children[:] = [c for c in _detached_children if c.poll() is None]
-    _detached_children.append(child)
-    return True
-
-
-_detached_children: list[Any] = []
-"""Every detached collect child this process started, never waited on.
-
-Held so that dropping the handle while the child still runs, which is the
-point, is not reported as a leak: the child outlives this process.
-"""
-
-
-_collect_refresh_requested = False
-"""Set by a completer that answered from a table with moved files; see below."""
-
-
-def request_collect_refresh() -> None:
-    """Ask for a detached collect child once this completion's answer is written.
-
-    A completer returns its candidates to click, which prints them; the spawn
-    waits for that (:func:`spawn_requested_refresh`, called by
-    :func:`otto.cli.main.entry` after the command), so the child never delays
-    the answer.
-    """
-    global _collect_refresh_requested  # noqa: PLW0603 — one request per process, read once at exit
-    _collect_refresh_requested = True
-
-
-def discard_collect_refresh_request() -> None:
-    """Forget a request made before this completion began; only its own completers count."""
-    global _collect_refresh_requested  # noqa: PLW0603 — see request_collect_refresh
-    _collect_refresh_requested = False
-
-
-def spawn_requested_refresh() -> None:
-    """Start the detached collect child if a completer asked for one; clear the request."""
-    global _collect_refresh_requested  # noqa: PLW0603 — see request_collect_refresh
-    if not _collect_refresh_requested:
-        return
-    _collect_refresh_requested = False
-    with contextlib.suppress(Exception):
-        spawn_collect_child()
+    return roots if valid_str_list(roots) else None
 
 
 # ---------------------------------------------------------------------------
 # Dynamic tunnel-id namespace, for `otto tunnel remove <id>` completion
 # ---------------------------------------------------------------------------
 #
-# Like COLLECTED_TESTS_KEY above, this lives under its own reserved top-level
-# key rather than inside a fingerprint entry: live tunnel state is discovered
-# by process/argv inspection, not by anything the fingerprint's file-mtime
-# hashing tracks, and it must never clobber (or be clobbered by) the main
-# fingerprint entries. The TTL is intentionally short — tunnels come and go
-# independently of otto invocations, so a stale id list is wrong far sooner
-# than the main cache's config-derived data would be.
+# A sub-cache of its own (``tunnels``, :data:`otto.subcache.SPECS`), whose one
+# payload key holds this namespace: live tunnel state is discovered by
+# process/argv inspection, not by anything an input stat tracks, so no
+# refresher builds it and only `otto tunnel list` / `remove` write it. The TTL
+# is intentionally short — tunnels come and go independently of otto
+# invocations, so a stale id list is wrong far sooner than config-derived
+# data would be.
 DYNAMIC_TUNNELS_KEY = "__dynamic_tunnels__"
+"""``otto.subcache.TUNNELS_KEY``, pinned equal by tests/unit/subcache."""
 DYNAMIC_TUNNELS_SCHEMA_VERSION = 3
 """Bumped 1 → 2 when tunnel ids stopped keying by the whole-corpus digest
 (spec §4.2), and 2 → 3 when the lab files left the key: an entry now stores
@@ -3511,6 +2616,50 @@ its lab key paths and their digest, which a reader re-stats instead of
 preparing the lab sources. An older entry is never matched again — it
 expires on its own short TTL either way."""
 DYNAMIC_TUNNELS_TTL_SECONDS = 120  # tunnel state is volatile; short TTL (spec §11.2)
+
+
+def _read_observed_namespace(sub_id: str, key: str) -> Any:
+    """Return payload *key* of the observed-state sub-cache *sub_id*; ``None`` when there is none.
+
+    ``None`` too when the cache is off. The one reader of ``tunnels`` and
+    ``docker_observed``, which only the commands that observe them write
+    (:func:`_write_observed_namespace`).
+    """
+    from ..subcache import read_record, record_path
+
+    directory = subcache_dir()
+    if directory is None:
+        return None
+    record = read_record(record_path(str(directory), sub_id))
+    return None if record is None else record.payload.get(key)
+
+
+def _write_observed_namespace(sub_id: str, key: str, update: "Callable[[Any], Any]") -> None:
+    """Publish ``update(namespace)`` as payload *key* of the observed-state sub-cache *sub_id*.
+
+    *update* is handed the namespace on disk (``None`` when there is none),
+    read under the record's publication lock, so two commands observing at
+    once each keep the other's change. Built and checked now, with no inputs
+    (no refresher checks it) and its spec's TTL. Nothing is written when the
+    cache is off.
+    """
+    from ..subcache import spec_of
+    from .subcache_store import write_record
+
+    directory = subcache_dir()
+    if directory is None:
+        return
+    write_record(
+        directory,
+        sub_id,
+        lambda payload: {key: update(None if payload is None else payload.get(key))},
+        inputs=[],
+        ttl_seconds=spec_of(sub_id).ttl_seconds,
+        build_seconds=0.0,
+        reason=None,
+        previous=None,
+        now=time.time(),
+    )
 
 
 def record_tunnel_ids(projects: list["Project"], ids: list[str]) -> None:
@@ -3528,31 +2677,20 @@ def record_tunnel_ids(projects: list["Project"], ids: list[str]) -> None:
 
     if not projects or _fingerprint_is_ephemeral(projects):
         return
-    cache_path = _cache_path()
-    if cache_path is None:
-        return
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    existing: dict[str, Any] = {}
-    if cache_path.is_file():
-        try:
-            loaded = json.loads(cache_path.read_text())
-            if isinstance(loaded, dict):
-                existing = loaded
-        except (OSError, json.JSONDecodeError):
-            pass
-    namespace = existing.get(DYNAMIC_TUNNELS_KEY)
-    if not isinstance(namespace, dict):
-        namespace = {}
     lab = lab_key_paths(projects)
-    namespace[_tunnel_scope_key(projects)] = {
+    entry = {
         "schema_version": DYNAMIC_TUNNELS_SCHEMA_VERSION,
         "generated_at": int(time.time()),
         "lab_key_paths": [str(path) for path in lab],
         "lab_digest": _lab_paths_digest(lab),
         "ids": list(ids),
     }
-    existing[DYNAMIC_TUNNELS_KEY] = namespace
-    _atomic_write_json(cache_path, existing)
+    scope = _tunnel_scope_key(projects)
+
+    def update(namespace: Any) -> dict[str, Any]:
+        return {**(namespace if isinstance(namespace, dict) else {}), scope: entry}
+
+    _write_observed_namespace("tunnels", DYNAMIC_TUNNELS_KEY, update)
 
 
 def read_tunnel_ids(projects: list["Project"]) -> list[str] | None:
@@ -3567,14 +2705,7 @@ def read_tunnel_ids(projects: list["Project"]) -> list[str] | None:
 
     if not projects:
         return None
-    cache_path = _cache_path()
-    if cache_path is None or not cache_path.is_file():
-        return None
-    try:
-        data = json.loads(cache_path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return None
-    namespace = data.get(DYNAMIC_TUNNELS_KEY) if isinstance(data, dict) else None
+    namespace = _read_observed_namespace("tunnels", DYNAMIC_TUNNELS_KEY)
     entry = namespace.get(_tunnel_scope_key(projects)) if isinstance(namespace, dict) else None
     if not isinstance(entry, dict) or entry.get("schema_version") != DYNAMIC_TUNNELS_SCHEMA_VERSION:
         return None
@@ -3594,15 +2725,16 @@ def read_tunnel_ids(projects: list["Project"]) -> list[str] | None:
 # What the daemon last said: `__docker_observed__`, for the docker completers
 # ---------------------------------------------------------------------------
 #
-# Beside DYNAMIC_TUNNELS_KEY, by the same pattern: a reserved top-level key,
-# never inside a fingerprint entry, because docker state is the daemon's and
-# changes with no file otto tracks. Two independently stamped sub-entries
+# Beside DYNAMIC_TUNNELS_KEY, by the same pattern: a sub-cache of its own
+# (``docker_observed``), never built by the refresher, because docker state is
+# the daemon's and changes with no file otto tracks. Two independently stamped sub-entries
 # per host — a verb that asked about images knows nothing about containers —
 # each judged against its own TTL: containers come and go, so 15 minutes; an
 # image reference is a hint still worth offering a day later. A TAB reads
 # this and writes nothing; an expired sub-entry is absent from the read,
 # never deleted here.
 DOCKER_OBSERVED_KEY = "__docker_observed__"
+"""``otto.subcache.DOCKER_OBSERVED_KEY``, pinned equal by tests/unit/subcache."""
 DOCKER_OBSERVED_SCHEMA_VERSION = 1
 DOCKER_OBSERVED_CONTAINERS_TTL_SECONDS = 15 * 60
 DOCKER_OBSERVED_IMAGES_TTL_SECONDS = 24 * 60 * 60
@@ -3630,37 +2762,28 @@ def _record_docker_sub_entry(
     """Replace *host_id*'s *kind* sub-entry (``"images"`` / ``"containers"``) whole."""
     if not projects or _fingerprint_is_ephemeral(projects):
         return
-    cache_path = _cache_path()
-    if cache_path is None:
-        return
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    existing: dict[str, Any] = {}
-    if cache_path.is_file():
-        try:
-            loaded = json.loads(cache_path.read_text())
-            if isinstance(loaded, dict):
-                existing = loaded
-        except (OSError, json.JSONDecodeError):
-            pass
-    namespace = existing.get(DOCKER_OBSERVED_KEY)
-    hosts = namespace.get("hosts") if isinstance(namespace, dict) else None
-    if (
-        not isinstance(namespace, dict)
-        or namespace.get("schema_version") != DOCKER_OBSERVED_SCHEMA_VERSION
-        or not isinstance(hosts, dict)
-    ):
-        hosts = {}
-        namespace = {"schema_version": DOCKER_OBSERVED_SCHEMA_VERSION, "hosts": hosts}
-    host_entry = hosts.get(host_id)
-    if not isinstance(host_entry, dict):
-        host_entry = {}
-    host_entry[kind] = {
+    sub_entry = {
         "observed_at": int(time.time()),
         **{key: list(values)[:DOCKER_OBSERVED_CAP] for key, values in payload.items()},
     }
-    hosts[host_id] = host_entry
-    existing[DOCKER_OBSERVED_KEY] = namespace
-    _atomic_write_json(cache_path, existing)
+
+    def update(namespace: Any) -> dict[str, Any]:
+        hosts = namespace.get("hosts") if isinstance(namespace, dict) else None
+        if (
+            not isinstance(namespace, dict)
+            or namespace.get("schema_version") != DOCKER_OBSERVED_SCHEMA_VERSION
+            or not isinstance(hosts, dict)
+        ):
+            hosts = {}
+        host_entry = hosts.get(host_id)
+        if not isinstance(host_entry, dict):
+            host_entry = {}
+        return {
+            "schema_version": DOCKER_OBSERVED_SCHEMA_VERSION,
+            "hosts": {**hosts, host_id: {**host_entry, kind: sub_entry}},
+        }
+
+    _write_observed_namespace("docker_observed", DOCKER_OBSERVED_KEY, update)
 
 
 def record_docker_images(
@@ -3681,14 +2804,7 @@ def _load_docker_observed_hosts(projects: list["Project"]) -> dict[str, Any]:
     """Return the ``hosts`` map of a well-formed namespace, else ``{}``; never raises."""
     if not projects:
         return {}
-    cache_path = _cache_path()
-    if cache_path is None or not cache_path.is_file():
-        return {}
-    try:
-        data = json.loads(cache_path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
-    namespace = data.get(DOCKER_OBSERVED_KEY) if isinstance(data, dict) else None
+    namespace = _read_observed_namespace("docker_observed", DOCKER_OBSERVED_KEY)
     if (
         not isinstance(namespace, dict)
         or namespace.get("schema_version") != DOCKER_OBSERVED_SCHEMA_VERSION
@@ -3757,101 +2873,20 @@ def read_docker_observed_hosts(projects: list["Project"], *, now: float | None =
 
 
 @dataclass(frozen=True)
-class SectionStatus:
-    """How one cache section stands for THIS workspace — what ``otto cache info`` reports.
-
-    ``state`` is one of ``fresh`` (the fast path serves it), ``stale`` (a key
-    file changed since it was written), ``expired`` (older than the TTL),
-    ``tainted`` (written while bootstrap reported errors — never served),
-    ``outdated`` (an older schema), ``unreadable`` (a corrupt file or entry)
-    or ``missing``. ``payload`` is the stored payload whenever the entry has
-    one, servable or not: a stale entry still says what the LAST enumeration
-    offered and dropped, which is usually the answer being looked for.
-    """
-
-    state: str
-    generated_at: float | None = None
-    ttl: int = CACHE_TTL_SECONDS
-    payload: dict[str, Any] | None = None
-
-
-def inspect_section(projects: list["Project"], name: str) -> SectionStatus:
-    """Return section *name*'s standing for *projects*, judged as :func:`read_sections` judges it.
-
-    Same file, same schema check, same order of tests — taint, then TTL, then
-    digest — against the same stored lab key paths and TTL class, but a
-    verdict with a reason instead of ``None``, and the payload regardless of
-    the verdict. An entry without a usable TTL class or lab key paths is
-    ``unreadable``. ``KeyError`` for an unregistered *name*.
-    """
-    from .cache_sections import (
-        _StoredKeysMissingError,
-        section_by_name,
-        section_digests,
-        stored_ttl_seconds,
-    )
-
-    section = section_by_name(name)
-    cache_path = _cache_path()
-    if not projects or cache_path is None or not cache_path.is_file():
-        return SectionStatus(state="missing")
-    try:
-        data = json.loads(cache_path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return SectionStatus(state="unreadable")
-    if not isinstance(data, dict) or data.get("schema") != SCHEMA_VERSION:
-        return SectionStatus(state="outdated")
-    stored = data.get("sections")
-    entry = stored.get(name) if isinstance(stored, dict) else None
-    if not isinstance(entry, dict):
-        return SectionStatus(state="missing")
-    raw_payload = entry.get("payload")
-    payload = raw_payload if isinstance(raw_payload, dict) else None
-    raw_generated = entry.get("generated_at")
-    generated_at = float(raw_generated) if isinstance(raw_generated, (int, float)) else None
-    ttl = stored_ttl_seconds(entry)
-    if ttl is None:
-        return SectionStatus(state="unreadable", generated_at=generated_at, payload=payload)
-    try:
-        digest = section_digests(projects, [section], stored=stored)[name]
-    except _StoredKeysMissingError:
-        return SectionStatus(state="unreadable", generated_at=generated_at, payload=payload)
-    if entry.get("tainted"):
-        state = "tainted"
-    elif generated_at is None or time.time() - generated_at > ttl:
-        state = "expired"
-    elif entry.get("fingerprint") != digest:
-        state = "stale"
-    elif payload is None:
-        state = "unreadable"
-    else:
-        state = "fresh"
-    return SectionStatus(state=state, generated_at=generated_at, ttl=ttl, payload=payload)
-
-
-@dataclass(frozen=True)
 class InventoryDescription:
-    """The process inventory as ``otto cache info`` reports it.
-
-    ``blocker`` is ``None`` when an entry can be keyed on this inventory;
-    otherwise the clause saying why nothing is written for the workspace —
-    ``"is broken"`` for a declaration that failed to build, ``"cannot report
-    freshness"`` for a backend whose ``fingerprint()`` is ``None`` (both make
-    the digest ephemeral, R18) — so the section's standing can be worded
-    truthfully beside it instead of promising a rebuild that cannot happen.
-    """
+    """The process inventory as ``otto cache info`` reports it: one line of *text*."""
 
     text: str
-    blocker: str | None = None
 
 
 def describe_inventory(projects: list["Project"]) -> InventoryDescription:
     """Return the process inventory for ``otto cache info``, resolved as completion resolves it.
 
     :func:`resolve_process_inventory` without the warning — this line IS the
-    report — then classed the way the digest classes it: a broken declaration
-    and a view that cannot report freshness are both named, because each
-    is why nothing is ever written for the workspace and every TAB reloads.
+    report — then classed the way the ``labs_hosts`` TTL classes it
+    (:func:`otto.config.subcache_builders.labs_hosts_ttl_seconds`): a broken
+    declaration completes no host, and a view that cannot report freshness
+    keeps the hosts built from it for the live TTL only.
 
     A view holding only ``default`` is named by that inventory's label, as
     before named inventories; otherwise each name with its label,
@@ -3876,11 +2911,14 @@ def describe_inventory(projects: list["Project"]) -> InventoryDescription:
     except Exception as e:  # noqa: BLE001 — a broken declaration is the finding, not a crash
         return InventoryDescription(
             text=f"BROKEN — {type(e).__name__}: {e} (no host completes until it is fixed)",
-            blocker="is broken",
         )
     if fingerprint is None:
+        from ..subcache import LIVE_TTL_SECONDS
+
         return InventoryDescription(
-            text=f"{label} — cannot report freshness, so completion never caches",
-            blocker="cannot report freshness",
+            text=(
+                f"{label} — cannot report freshness, so completion rebuilds its hosts "
+                f"after {LIVE_TTL_SECONDS // 60}m"
+            ),
         )
     return InventoryDescription(text=label)

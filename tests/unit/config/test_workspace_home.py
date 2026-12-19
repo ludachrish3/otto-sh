@@ -142,17 +142,17 @@ def test_adjacent_paths_cannot_collide():
 class TestCacheRelocation:
     """Both caches live in the workspace home, and one function decides it."""
 
-    def test_the_main_cache_lands_in_the_workspace_home(self, monkeypatch, tmp_path):
-        from otto.config.completion_cache import _cache_path
+    def test_the_sub_caches_land_in_the_workspace_home(self, monkeypatch, tmp_path):
+        from otto.config.completion_cache import subcache_dir
 
         project = tmp_path / "proj"
         project.mkdir()
         monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
         monkeypatch.setenv("OTTOPATH", str(project))
-        assert _cache_path() == workspace_home([project]) / "completion_cache.json"
+        assert subcache_dir().parent.parent == workspace_home([project])
 
     def test_the_remote_cache_follows_without_its_own_derivation(self, monkeypatch, tmp_path):
-        """F2: the remote cache derives from _cache_path BY DESIGN. If this
+        """F2: the remote cache derives from workspace_cache_home BY DESIGN. If this
         passes while the main cache moved, the single-source rule held."""
         from otto.config.remote_completion_cache import _path
 
@@ -165,25 +165,25 @@ class TestCacheRelocation:
     def test_caching_now_works_without_an_xdir(self, monkeypatch, tmp_path):
         """F1: the behaviour change, pinned.
 
-        Before this task _cache_path() returned None with no xdir set, so a
+        Before this task the cache path was None with no xdir set, so a
         user who never set OTTO_XDIR had completion caching silently OFF. The
         workspace home is a stable per-user location, so there is no such case
         any more. This test is the only place that fact is written down.
         """
-        from otto.config.completion_cache import _cache_path
+        from otto.config.completion_cache import workspace_cache_home
 
         monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
         monkeypatch.delenv("OTTO_XDIR", raising=False)
-        path = _cache_path()
+        path = workspace_cache_home()
         assert path is not None, "no-xdir must no longer disable caching"
         assert tmp_path / "home" in path.parents
 
     def test_the_xdir_no_longer_appears_in_the_cache_path(self, monkeypatch, tmp_path):
-        from otto.config.completion_cache import _cache_path
+        from otto.config.completion_cache import workspace_cache_home
 
         xdir = tmp_path / "xdir"
         xdir.mkdir()
         monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
         monkeypatch.setenv("OTTO_XDIR", str(xdir))
         monkeypatch.delenv("OTTOPATH", raising=False)
-        assert xdir not in _cache_path().parents
+        assert xdir not in workspace_cache_home().parents

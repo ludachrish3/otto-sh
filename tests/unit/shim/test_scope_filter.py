@@ -210,7 +210,7 @@ NAMES["option_candidates"] = {
     },
 }
 """Four classes registered for ``run`` and ``wide``: one per project, and one no project owns."""
-TESTS = sc.TestNames(names=["test_a"], markers=["amark"], check_due=False)
+TESTS = sc.TestNames(names=["test_a"], markers=["amark"])
 
 
 def _answer(
@@ -228,13 +228,13 @@ def _answer(
     names = NAMES if names is None else names
     environ = env or {}
     run_scope = sc._RunScope(names, environ)
-    res = sc.resolve(tree, args, {}, names.get("option_candidates"), run_scope)
+    res = sc.resolve(tree, args, {}.get, lambda: names.get("option_candidates"), run_scope)
     scope = run_scope.of(res)  # as otto._shim_complete._answer_items asks it
     return sc.complete(tree, res, frag, environ, sc.Payloads(names, tests, scope=scope))
 
 
 def _offer(words: str, env: "dict[str, str] | None" = None) -> "sc.OfferScope | None":
-    res = sc.resolve(_tree(), sc.split_arg_string(words)[1:], {})
+    res = sc.resolve(_tree(), sc.split_arg_string(words)[1:], {}.get)
     return sc._offer_scope(NAMES, res, env or {})
 
 
@@ -315,7 +315,7 @@ def test_unscoped_subtree_unfiltered():
 
 def test_unscoped_verb_still_computes_the_scope():
     tree = _tree()
-    res = sc.resolve(tree, ["-E", "a", "wide", "--use-case"], {})
+    res = sc.resolve(tree, ["-E", "a", "wide", "--use-case"], {}.get)
     assert res.unscoped
     offer = sc._offer_scope(NAMES, res, {})
     assert offer is not None
@@ -342,7 +342,7 @@ def test_lab_tab_offers_the_writers_offered_labs_and_every_lab_under_an_include(
 
 def test_markers_keep_the_builtin_markers():
     assert _answer("otto test -m ") == ["amark", "otto_builtin"]
-    none_kept = sc.TestNames(names=[], markers=[], check_due=False)
+    none_kept = sc.TestNames(names=[], markers=[])
     assert _answer("otto -E a,b,lib test -m ", tests=none_kept) == ["otto_builtin"]
 
 
@@ -380,7 +380,6 @@ def test_a_dropped_projects_flag_on_the_line_hands_over_as_an_unknown_option():
     with pytest.raises(sc.Handover) as raised:
         _answer("otto -E b run install --b-level ")
     assert raised.value.reason == "unknown option '--b-level'"
-    assert not raised.value.stale
     # a kept value-taking flag still takes its value on the walk
     assert _answer("otto -E b run install --a-level 3 --") == ["--lib-level", "--free"]
 
@@ -398,7 +397,7 @@ def test_the_walk_and_the_answer_share_one_run_scope(monkeypatch):
     tree = _tree()
     run_scope = sc._RunScope(NAMES, {})
     args = ["-E", "b", "run", "install", "--a-level", "3", "--free"]
-    res = sc.resolve(tree, args, {}, NAMES["option_candidates"], run_scope)
+    res = sc.resolve(tree, args, {}.get, lambda: NAMES["option_candidates"], run_scope)
     payloads = sc.Payloads(NAMES, TESTS, scope=run_scope.of(res))
     assert sc.complete(tree, res, "--", {}, payloads) == ["--lib-level"]
     assert calls == ["install"]
@@ -420,7 +419,7 @@ def _leaf_loaded_after(words: str) -> bool:
         "from otto import _shim_complete as sc\n"
         "tree, names, args, frag = json.load(sys.stdin)\n"
         "run_scope = sc._RunScope(names, {})\n"
-        "res = sc.resolve(tree, args, {}, names['option_candidates'], run_scope)\n"
+        "res = sc.resolve(tree, args, {}.get, lambda: names['option_candidates'], run_scope)\n"
         "payloads = sc.Payloads(names, scope=run_scope.of(res))\n"
         "items = sc.complete(tree, res, frag, {}, payloads)\n"
         "print(json.dumps([items, 'otto.pre_lab_scope' in sys.modules]))\n"
@@ -452,12 +451,11 @@ def test_a_tab_with_nothing_to_drop_imports_no_leaf_for_candidates():
 
 @pytest.mark.parametrize("selection", ["", "-l alpha1 "])
 @pytest.mark.parametrize("project", [3, ["a"], {"a": 1}])
-def test_a_malformed_use_project_hands_over_stale(selection, project):
-    """A use's ``project`` is a name or ``None``; else the cache is stale, filtered or not."""
+def test_a_malformed_use_project_hands_over(selection, project):
+    """A use's ``project`` is a name or ``None``; else the record is malformed, filtered or not."""
     names = _with(("option_candidates", "uses", 0, "project"), project)
     with pytest.raises(sc.Handover) as raised:
         _answer(f"otto {selection}run install --", names=names)
-    assert raised.value.stale
     assert raised.value.reason == "malformed scope metadata: option_candidates"
 
 
@@ -481,26 +479,20 @@ _UNDECLARED = [{"name": "u", "root": "/u", "lab_patterns": None, "requires": []}
 def test_the_can_drop_mirror_is_the_leafs(records, words, env):
     from otto.pre_lab_scope import can_drop, declares_scope
 
-    res = sc.resolve(_tree(), sc.split_arg_string(words)[1:], {})
+    res = sc.resolve(_tree(), sc.split_arg_string(words)[1:], {}.get)
     labs = sc.selected_labs(res.root_lab_values, env)
     exclude = res.root_exclude or []
     leaf = can_drop(labs=labs, exclude=exclude, declared=lambda: declares_scope(records))
     assert sc._can_drop(records, labs, res) is leaf
 
 
-@pytest.mark.parametrize(
-    "value", [[], ["a", "b"], ["a", 3], [None], "ab", None, {"a": 1}, ("a",), [["a"]]]
-)
-def test_the_str_list_mirror_is_the_leafs(value):
-    from otto.pre_lab_scope import valid_str_list
+def test_the_element_checked_lists_are_the_sub_caches():
+    """The lists the shim offers as stored are those the one table checks element by element."""
+    from otto import subcache
 
-    assert sc.valid_str_list(value) is valid_str_list(value)
-
-
-def test_the_element_checked_lists_are_the_caches():
-    from otto.config import completion_cache as cc
-
-    checked = {k for k, spec in cc.NAMES_KEYS.items() if spec.valid is cc._valid_str_list}
+    checked = {
+        k for k, check in subcache.PAYLOAD_CHECKS.items() if check is subcache.valid_str_list
+    }
     assert checked == sc._CHECKED_LISTS
 
 
@@ -528,8 +520,13 @@ def _tree_with(path: "tuple[str, ...]", key: str, value: Any) -> "dict[str, Any]
 @pytest.mark.parametrize(
     ("words", "names", "tree"),
     [
-        pytest.param("otto run ", _with(("project_scopes",), {"a": 1}), None, id="scopes-not-list"),
-        pytest.param("otto run ", _with(("project_scopes",), ["a"]), None, id="scope-not-dict"),
+        # The records are read only when something can be dropped (an -E word, a lab).
+        pytest.param(
+            "otto -E a run ", _with(("project_scopes",), {"a": 1}), None, id="scopes-not-list"
+        ),
+        pytest.param(
+            "otto -l alpha1 run ", _with(("project_scopes",), ["a"]), None, id="scope-not-dict"
+        ),
         pytest.param(
             "otto -l alpha1 run ",
             _with(("project_scopes", 0, "lab_patterns"), ["("]),
@@ -555,17 +552,12 @@ def _tree_with(path: "tuple[str, ...]", key: str, value: Any) -> "dict[str, Any]
             id="nested-owner-map-flat",
         ),
         pytest.param("otto -l alpha1 host ", _with(("owners",), []), None, id="owners-not-dict"),
+        # Only the owner map of the offered key is read (a per-key view).
         pytest.param(
-            "otto -l alpha1 docker compose up ",
+            "otto -l alpha1 host ",
             _with(("owners",), {k: v for k, v in NAMES["owners"].items() if k != "hosts"}),
             None,
-            id="owners-missing-a-key",
-        ),
-        pytest.param(
-            "otto -l alpha1 docker compose up ",
-            _with(("owners", "no_such_payload"), {}),
-            None,
-            id="owners-unknown-key",
+            id="owners-missing-the-offered-key",
         ),
         pytest.param("otto -l ", _with(("offered_labs",), ["alpha1", 3]), None, id="offered-labs"),
         pytest.param("otto -I a -l ", _with(("labs",), ["alpha1", 3]), None, id="labs"),
@@ -574,7 +566,7 @@ def _tree_with(path: "tuple[str, ...]", key: str, value: Any) -> "dict[str, Any]
         ),
         # a candidate line: the walk works the scope out, ahead of everything else
         pytest.param(
-            "otto run install --free ",
+            "otto -E a run install --free ",
             _with(("project_scopes",), {"a": 1}),
             None,
             id="scopes-not-list-on-the-walk",
@@ -608,4 +600,25 @@ def _tree_with(path: "tuple[str, ...]", key: str, value: Any) -> "dict[str, Any]
 def test_malformed_scope_metadata_hands_over(words, names, tree):
     with pytest.raises(sc.Handover) as raised:
         _answer(words, names=names, tree=tree)
-    assert raised.value.stale, raised.value.reason
+    assert raised.value.reason.startswith("malformed scope metadata: "), raised.value.reason
+
+
+def test_records_nothing_can_drop_are_never_judged():
+    """With no ``-E`` word and no lab nothing can be dropped, so ``project_scopes`` is not read."""
+    assert _answer("otto run ", names=_with(("project_scopes",), {"a": 1}))
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        pytest.param(
+            _with(("owners",), {k: v for k, v in NAMES["owners"].items() if k != "hosts"}),
+            id="owners-missing-another-key",
+        ),
+        pytest.param(_with(("owners", "no_such_payload"), {}), id="owners-unknown-key"),
+    ],
+)
+def test_owner_maps_the_answer_never_reads_are_never_judged(names):
+    """A filtered line reads only its key's owner map (``owners`` is a per-key view)."""
+    words = "otto -l alpha1 docker compose up "
+    assert _answer(words, names=names) == _answer(words)

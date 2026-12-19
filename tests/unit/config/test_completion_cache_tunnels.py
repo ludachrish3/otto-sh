@@ -38,14 +38,14 @@ def _project_with_corpus_and_lab(tmp_path):
 
 
 def test_record_and_read_roundtrip(tmp_path, monkeypatch):
-    monkeypatch.setattr(cc, "_cache_path", lambda: tmp_path / ".otto" / "completion_cache.json")
+    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     projects = _projects(tmp_path)
     cc.record_tunnel_ids(projects, ["tun-abc123def456-161", "tun-def456abc123-53"])
     assert cc.read_tunnel_ids(projects) == ["tun-abc123def456-161", "tun-def456abc123-53"]
 
 
 def test_read_expired_returns_none(tmp_path, monkeypatch):
-    monkeypatch.setattr(cc, "_cache_path", lambda: tmp_path / ".otto" / "completion_cache.json")
+    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     projects = _projects(tmp_path)
     cc.record_tunnel_ids(projects, ["tun-abc123def456-161"])
     # Capture the frozen "future" timestamp before patching: cc.time is the
@@ -69,7 +69,7 @@ def test_record_and_read_never_hash_a_test_source(tmp_path, monkeypatch):
     ``tests`` dir proves the new tunnel-scope digest never walks it, whether
     or not a rebuild ever ran.
     """
-    monkeypatch.setattr(cc, "_cache_path", lambda: tmp_path / ".otto" / "completion_cache.json")
+    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project_with_corpus_and_lab(tmp_path)
 
     counts: Counter = Counter()
@@ -99,7 +99,7 @@ def test_editing_a_nested_test_file_does_not_invalidate_cached_tunnel_ids(tmp_pa
     move on this edit, while :func:`test_editing_a_lab_file_invalidates_cached_tunnel_ids`
     shows a lab edit still does.
     """
-    monkeypatch.setattr(cc, "_cache_path", lambda: tmp_path / ".otto" / "completion_cache.json")
+    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project_with_corpus_and_lab(tmp_path)
 
     cc.record_tunnel_ids([project], ["tun-abc123def456-161"])
@@ -111,7 +111,7 @@ def test_editing_a_nested_test_file_does_not_invalidate_cached_tunnel_ids(tmp_pa
 
 def test_editing_a_lab_file_invalidates_cached_tunnel_ids(tmp_path, monkeypatch):
     """The counterpart to the nested-test-edit test: lab files DO scope tunnel ids."""
-    monkeypatch.setattr(cc, "_cache_path", lambda: tmp_path / ".otto" / "completion_cache.json")
+    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project_with_corpus_and_lab(tmp_path)
 
     cc.record_tunnel_ids([project], ["tun-abc123def456-161"])

@@ -13,8 +13,27 @@ import os
 import time
 from pathlib import Path
 
+from otto.home_root import record_path, schema_dir, store_name
+
 OLD = 61 * 86400
 YOUNG = 59 * 86400
+
+SUBCACHES = Path("completion") / store_name()
+"""This installation's directory of sub-cache records, relative to a workspace."""
+
+RECORD_TEXT = "{}"
+"""What each fake sub-cache record holds (a record nothing reads; only its age matters)."""
+
+
+def _mk_subcaches(ws: Path, name: str, age: float, now: float) -> Path:
+    """Write the directory of records *name* under *ws*, last written *age* seconds ago."""
+    directory = Path(schema_dir(str(ws))).with_name(name)
+    directory.mkdir(parents=True)
+    record = Path(record_path(str(directory), "builtin"))
+    record.write_text(RECORD_TEXT)
+    for path in (record, directory):
+        os.utime(path, (now - age, now - age))
+    return directory
 
 
 def _mk_workspace(
@@ -22,18 +41,32 @@ def _mk_workspace(
     name: str,
     *,
     cache_age: float | None = OLD,
+    subcaches: "dict[int | str, float] | None" = None,
+    legacy: bool = False,
     sidecar: bool = False,
     sidecar_age: float | None = None,
     env: bool = False,
     session_dirs: bool = False,
 ) -> Path:
+    """Make workspace *name* under *home*.
+
+    *cache_age*: this installation's sub-caches, last written that many
+    seconds ago (``None``: none). *subcaches*: more directories of records,
+    to their age: an ``int`` *N* is the bare ``vN`` of an otto from before the
+    installation hash, a ``str`` the directory's name.
+    *legacy*: the one-file cache from before the sub-caches. *sidecar*: the
+    remote cache file, *sidecar_age* old.
+    """
     ws = home / name
     ws.mkdir(parents=True)
     now = time.time()
+    ages = {f"v{k}" if isinstance(k, int) else k: age for k, age in (subcaches or {}).items()}
     if cache_age is not None:
-        f = ws / "completion_cache.json"
-        f.write_text("{}")
-        os.utime(f, (now - cache_age, now - cache_age))
+        ages.setdefault(store_name(), cache_age)
+    for directory_name, age in ages.items():
+        _mk_subcaches(ws, directory_name, age, now)
+    if legacy:
+        (ws / "completion_cache.json").write_text("{}")
     if sidecar:
         s = ws / "remote_completion_cache.json"
         s.write_text("{}")

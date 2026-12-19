@@ -7,28 +7,41 @@ presentation over it.
 
 - ``otto cache info`` -- one table, one row per workspace under
   :func:`~otto.config.home.otto_home`, oldest cache first. Age and the
-  "over threshold" count are read off each workspace's OLDEST cache file
-  (:attr:`~otto.config.cache_maintenance.WorkspaceInfo.oldest_cache_mtime`),
-  not the newest -- ``prune`` decides per FILE, so a workspace with one stale
-  file and one fresh one is still something a prune would touch, and
-  reporting the newest file's age alone would hide that.
-- ``otto cache clear`` -- clears THIS workspace's cache files (the engine
+  "over threshold" count are read off each workspace's OLDEST cache (a file,
+  or an installation's directory of sub-caches;
+  :attr:`~otto.config.cache_maintenance.WorkspaceInfo.oldest_cache_mtime`),
+  not the newest -- ``prune`` decides per cache, so a workspace with one stale
+  cache and one fresh one is still something a prune would touch, and
+  reporting the newest one's age alone would hide that. Then THIS workspace:
+  which installation's records directory it reads, a line per completion
+  sub-cache (:func:`otto.subcache.describe`: present,
+  age, TTL, last check, last stale reason, build time, last failed build)
+  and whether its refresher runs, read from the records alone.
+- ``otto cache clear`` -- clears THIS workspace's caches (the engine
   is :func:`~otto.config.cache_maintenance.clear_workspace` on
-  :func:`~otto.config.home.workspace_home`) and the ``declared-lists/`` records
+  :func:`~otto.config.home.workspace_home`: its sub-caches, the one-file
+  cache's leftovers and the remote cache) and the ``declared-lists/`` records
   of its projects (:func:`~otto.config.cache_maintenance.clear_declared`);
   ``--all`` clears every
-  workspace's cache files regardless of age, and every record in the home's
+  workspace's caches regardless of age, and every record in the home's
   ``lab-names/`` (:data:`~otto.config.cache_maintenance.LAB_NAMES_DIRNAME`) and
   ``declared-lists/``,
   via :func:`~otto.config.cache_maintenance.prune` with ``age_blind=True``.
-  Either way, a workspace directory is removed only once emptying it of cache
-  files leaves nothing behind -- an ``env/`` virtualenv always survives.
-- ``otto cache prune`` -- removes cache files older than ``--age`` days
+  Either way, a running refresher's lock and requests stay, and a workspace
+  directory is removed only once emptying it of caches leaves nothing behind
+  -- an ``env/`` virtualenv always survives.
+- ``otto cache prune`` -- removes caches older than ``--age`` days
   (default :data:`~otto.config.cache_maintenance.DEFAULT_MAX_AGE_DAYS`,
   matching :func:`~otto.config.cache_maintenance.prune`'s own default) across
-  every workspace, each ``lab-names/`` record older than that, and each
-  ``declared-lists/`` record older than a day;
+  every workspace -- an installation's directory of sub-caches by when it was last
+  written, and the one-file cache's leftovers whatever their age -- each
+  ``lab-names/`` record older than that, and each ``declared-lists/`` record
+  older than a day;
   ``--dry-run`` reports what would happen without touching the filesystem.
+- ``otto cache enable`` / ``disable`` -- set ``[cache] enabled`` in the user
+  settings file (:func:`~otto.config.user_settings.set_cache_enabled`), which
+  writes or removes the home's switch-off sentinel the TAB reads
+  (:func:`otto.home_root.cache_disabled`); no cache is deleted.
 
 IMPORT DISCIPLINE: everything from ``otto.config.cache_maintenance`` and
 ``otto.config.home`` beyond the one small constant below is imported INSIDE
@@ -54,9 +67,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ..config.cache_maintenance import MaintenanceReport
-    from ..config.completion_cache import CollectChildState, InventoryDescription, SectionStatus
     from ..config.project import Project
     from ..config.user_settings import CacheSetting
+    from ..subcache import SubcacheStatus
 
 cache_app = typer.Typer(
     name="cache",
@@ -256,40 +269,73 @@ def info() -> None:
     _print_this_workspace()
 
 
-_SECTION_STATE_HEAD = {
-    "fresh": "fresh — TAB is served from it",
-    "stale": "stale — a key file changed since it was written",
-    "expired": "expired — older than its TTL",
-    "tainted": (
-        "tainted — written while startup reported errors, so it is never served: "
-        "every TAB runs the full load until the error is fixed"
-    ),
-    "outdated": "outdated — written by an older otto",
-    "unreadable": "unreadable — corrupt",
-    "missing": "missing — no entry yet",
-}
+def _who_acts(status: "SubcacheStatus", tab_does: str, commands_do: str) -> str:
+    """Word who acts on *status*'s sub-cache next, from the registry (``built_for_tab``).
 
-
-def _section_state_text(status: "SectionStatus", inventory: "InventoryDescription") -> str:
-    """Word the `completion names` line: the standing, and what happens next — truthfully.
-
-    "The next TAB rebuilds it" holds only while an entry CAN be written. A
-    broken declaration, or an inventory that cannot report freshness, makes
-    the digest ephemeral so nothing is stored (completion_cache R18): the
-    standing then stays whatever it is until the inventory is fixed, and the
-    line says so rather than promising a write that cannot happen.
+    A TAB that reads it (*tab_does*), when one builds it; nothing, while its
+    gate is closed; else only the commands that observe it (*commands_do*):
+    no TAB ever queues ``tunnels`` or ``docker_observed``.
     """
-    text = _SECTION_STATE_HEAD.get(status.state, status.state)
-    if status.state not in ("fresh", "tainted"):
-        if inventory.blocker is not None:
-            text += f"; nothing is written while the inventory {inventory.blocker}"
-        elif status.state == "missing":
-            text += "; any TAB or otto command writes one"
-        else:
-            text += "; the next TAB rebuilds it"
-    if status.generated_at is not None and status.state in ("fresh", "stale"):
-        text += f" (written {_fmt_age(time.time() - status.generated_at)} ago)"
-    return text
+    if status.built_for_tab:
+        return f"the next TAB that reads it {tab_does}"
+    if status.gate is not None:
+        return f"not built while nothing supplies it ({status.gate})"
+    return f"only the commands that observe it {commands_do}"
+
+
+def _subcache_line(status: "SubcacheStatus") -> str:
+    """Word one sub-cache's line: its standing, from its record (:func:`otto.subcache.describe`).
+
+    ``<id>: present, <age> old, ttl <ttl>, checked <ago> ago[, last stale:
+    <reason> <ago> ago], built in <seconds>s``, then why the refresher would
+    check or rebuild it now, when it would, and its last failed build. A
+    record is served whatever its age: one that is due is checked or rebuilt
+    behind the next TAB that reads it, unless no TAB builds it
+    (:func:`_who_acts`).
+    """
+    if status.present:
+        bits = [
+            "present",
+            f"{_fmt_age(status.age or 0.0)} old",
+            f"ttl {_fmt_age(status.ttl_seconds)}",
+            f"checked {_fmt_age(status.checked_ago or 0.0)} ago",
+        ]
+        if status.reason is not None:
+            when = "" if status.reason_ago is None else f" {_fmt_age(status.reason_ago)} ago"
+            bits.append(f"last stale: {status.reason}{when}")
+        bits.append(f"built in {status.build_seconds or 0.0:.1f}s")
+        if status.inputs is not None:
+            bits.append(f"{status.inputs} inputs tracked")
+        text = ", ".join(bits)
+        if status.due is not None:
+            text += f"; due ({status.due}): {_who_acts(status, 'has it checked', 'rewrite it')}"
+    elif status.on_disk:
+        text = f"unreadable; {_who_acts(status, 'rebuilds it', 'rewrite it')}"
+    else:
+        text = f"missing; {_who_acts(status, 'builds it', 'write it')}"
+    if status.failure is not None:
+        text += f"; last build failed {_fmt_age(status.failure_ago or 0.0)} ago: {status.failure}"
+    return f"{status.id}: {text}"
+
+
+def _installation() -> str:
+    """Word which installation the records directory belongs to: otto's version and location."""
+    from ..home_root import INSTALL_DIR, OTTO_VERSION
+
+    return f"otto {OTTO_VERSION} at {INSTALL_DIR}"
+
+
+def _refresher_line(workspace: "Path") -> str:
+    """Word whether this workspace's refresher runs (:func:`otto.subcache_refresh.running`)."""
+    from ..subcache_refresh import running
+
+    owner = running(str(workspace))
+    if owner is None:
+        return "refresher: not running"
+    text = f"refresher: running (pid {owner.pid} on {owner.host}, {owner.beat} build(s) started"
+    if owner.beat_at is not None:
+        text += f", last beat {_fmt_age(max(0.0, time.time() - owner.beat_at))} ago"
+    return text + ")"
 
 
 def _docker_observed_text(projects: "list[Project]") -> str:
@@ -307,80 +353,45 @@ def _docker_observed_text(projects: "list[Project]") -> str:
     return "; ".join(parts) if parts else "nothing observed"
 
 
-def _collect_child_text(state: "CollectChildState") -> str:
-    """Word the `collect child` line: whether one runs, and whether one may start."""
-    if state.lock_age is None:
-        text = "idle"
-    elif state.lock_is_stale:
-        text = (
-            f"none running; its lock is {_fmt_age(state.lock_age)} old, left by one that died, "
-            "and the next one takes it over"
-        )
-    else:
-        text = f"running (it took the lock {_fmt_age(state.lock_age)} ago)"
-    if state.cooling_down and state.cooldown_age is not None:
-        from ..config.completion_cache import COLLECT_COOLDOWN_SECONDS
-
-        left = max(COLLECT_COOLDOWN_SECONDS - state.cooldown_age, 0)
-        cooling = (
-            f"cooling down — the last one failed {_fmt_age(state.cooldown_age)} ago "
-            f"({state.cooldown_reason or 'no reason recorded'}); "
-            f"none starts for another {_fmt_age(left)}"
-        )
-        text = cooling if text == "idle" else f"{text}; {cooling}"
-    return text
-
-
 def _print_this_workspace() -> None:
     """Explain what completion offers for the CURRENT workspace, and what it left out.
 
     The outlet for completion's best-effort contract (``otto.labs.drops``): a
     TAB never warns, so this is where "why does my host not complete" gets
-    answered — the section's standing, the inventory as completion resolves
-    it, the lab files each source read, the hosts the cache offers and every
-    entry the enumeration dropped, with its reason. Reads the ``names``
-    entry whatever its standing: a stale entry still records the LAST
-    enumeration, which is what the question is about.
-
-    The ``shim`` line is the SAME validator the console script runs on a TAB,
-    so it says whether the next TAB is answered without loading otto and, if
-    not, the exact reason (a stale key file, an opaque inventory, an expired
-    or tainted entry). It touches the marker like a TAB does. The ``test
-    names`` line runs the checks a test-name TAB adds (each project's test
-    table and its ``env``, a few ``stat`` calls whatever the corpus size):
-    served, with when the tables were last checked and when the next check
-    is due, or handed over to a seed, and why. The ``collect child`` line is
-    that check's lock and cooldown: a detached child fails silently, and
-    this is where its failure shows.
+    answered — each sub-cache's standing (:func:`otto.subcache.describe`:
+    its age, TTL, last check, last stale reason and build time) and whether
+    the refresher runs, the inventory as completion resolves it, the lab
+    files each source read, the hosts the ``labs_hosts`` sub-cache offers and
+    every entry the enumeration dropped, with its reason. Reads the records
+    whatever their standing, and stats no input: a stale record still
+    records the LAST enumeration, which is what the question is about.
 
     Nothing to say without a workspace (no ``OTTOPATH``, no project): the
     home-wide listing above already covered the rest.
     """
-    from .._shim_complete import inspect_shim, inspect_tests
-    from ..config.completion_cache import (
-        _cache_path,
-        collect_child_state,
-        describe_inventory,
-        inspect_section,
-    )
+    from ..config.completion_cache import describe_inventory, subcache_dir, workspace_cache_home
     from ..config.home import workspace_key
     from ..config.project import discover
+    from ..subcache import describe, read_record, record_path
 
     projects = discover().projects
     if not projects:
         return
-    status = inspect_section(projects, "names")
-    inventory = describe_inventory(projects)
+    now = time.time()
+    workspace = workspace_cache_home()
+    directory = None if workspace is None else subcache_dir(workspace)
     typer.echo(f"this workspace: {workspace_key([r.root for r in projects])}")
-    typer.echo(f"  completion names: {_section_state_text(status, inventory)}")
-    cache_path = _cache_path()  # None only when the cache is off
-    shim_text = inspect_shim(cache_path) if cache_path is not None else "handing over — cache off"
-    typer.echo(f"  shim: {shim_text}")
-    tests_text = inspect_tests(cache_path) if cache_path is not None else "handing over — cache off"
-    typer.echo(f"  test names: {tests_text}")
-    typer.echo(f"  collect child: {_collect_child_text(collect_child_state())}")
+    if workspace is None or directory is None:
+        typer.echo("  sub-caches: off; completion runs live")
+        record = None
+    else:
+        typer.echo(f"  records: {directory.relative_to(workspace).as_posix()} ({_installation()})")
+        for status in describe(str(directory), now):
+            typer.echo(f"  {_subcache_line(status)}")
+        typer.echo(f"  {_refresher_line(workspace)}")
+        record = read_record(record_path(str(directory), "labs_hosts"))
     typer.echo(f"  docker observed: {_docker_observed_text(projects)}")
-    typer.echo(f"  inventory: {inventory.text}")
+    typer.echo(f"  inventory: {describe_inventory(projects).text}")
     from ..config.cache_sections import describe_lab_sources
     from ..host.os_profile import ProfileContext
 
@@ -388,10 +399,10 @@ def _print_this_workspace() -> None:
     for project in projects:
         for label, files in describe_lab_sources(project, profiles=profiles):
             typer.echo(f"  lab files ({label}): {files}")
-    payload = status.payload
-    if payload is None:
+    if record is None:
         typer.echo("  hosts offered: unknown — no entry to read")
         return
+    payload = record.payload
     raw_hosts = payload.get("hosts")
     hosts = [str(h) for h in raw_hosts] if isinstance(raw_hosts, list) else []
     offered = f"  hosts offered: {len(hosts)}"
@@ -406,12 +417,11 @@ def _print_this_workspace() -> None:
         if not isinstance(drop, dict):
             continue
         typer.echo(f"    [{drop.get('project')}] {drop.get('where')}: {drop.get('reason')}")
-        if drop.get("timed_out") is True and status.state == "fresh":
-            # The TTL the writer stored for this entry, capped because of this drop.
-            # Only a fresh entry is being served, so only it carries the promise.
+        if drop.get("timed_out") is True:
+            # The TTL the builder stored for this record, capped because of this drop.
             typer.echo(
-                f"      a deadline: this answer is served for at most {_fmt_age(status.ttl)}, "
-                "then a TAB asks again"
+                f"      a deadline: this answer is rebuilt after {_fmt_age(record.ttl_seconds)}, "
+                "behind the next TAB that reads it"
             )
 
 

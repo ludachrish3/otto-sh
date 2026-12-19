@@ -105,8 +105,13 @@ KNOWN_SURFACES = [
     "import_otto", "help", "run", "host", "reservation", "docker", "schema", "monitor", "test",
     "cov", "run_bootstrapped", "version_project", "help_project", "help_project_warm",
     "bootstrap_project", "run_help_project", "dispatch_project_warm", "completion_project_warm",
-    "completion_project_handover", "completion_host_warm", "completion_test_warm",
-    "completion_docker_observed_warm", "completion_hosts_past_sep_handover",
+    "completion_project_due", "tracked_refresher_due", "completion_project_cold",
+    "completion_labs_cold", "completion_host_cold", "completion_host_verbs_cold",
+    "completion_instructions_cold", "completion_options_cold",
+    "completion_instruction_options_cold", "completion_test_cold", "completion_labs_warm",
+    "completion_host_verbs_warm", "completion_instructions_warm", "completion_options_warm",
+    "completion_instruction_options_warm", "completion_project_handover", "completion_host_warm",
+    "completion_test_warm", "completion_docker_observed_warm", "completion_hosts_past_sep_handover",
     "completion_remote_path_hit", "completion_remote_path_hit_reserved", "test_project",
     "host_local_exec", "host_local_put", "host_local_get", "host_ssh_exec", "host_ssh_login",
     "dispatch_local_warm", "tracked_init", "tracked_env", "tracked_cache", "tracked_docker",
@@ -124,7 +129,12 @@ tests/unit/scripts/test_import_budget_delta.py pins it to import_budget.SURFACES
 
 REPO_SURFACES = [
     "version_project", "help_project", "help_project_warm", "bootstrap_project", "run_help_project",
-    "dispatch_project_warm", "completion_project_warm", "completion_project_handover",
+    "dispatch_project_warm", "completion_project_warm", "completion_project_due",
+    "tracked_refresher_due", "completion_project_cold", "completion_labs_cold",
+    "completion_host_cold", "completion_host_verbs_cold", "completion_instructions_cold",
+    "completion_options_cold", "completion_instruction_options_cold", "completion_test_cold",
+    "completion_labs_warm", "completion_host_verbs_warm", "completion_instructions_warm",
+    "completion_options_warm", "completion_instruction_options_warm", "completion_project_handover",
     "completion_host_warm", "completion_test_warm", "completion_docker_observed_warm",
     "completion_hosts_past_sep_handover", "completion_remote_path_hit",
     "completion_remote_path_hit_reserved", "test_project", "host_local_exec", "host_local_put",
@@ -208,7 +218,7 @@ class Record:
     """Calls per path key as scripts/import_budget.py records them; attribution only."""
     proofs_skipped: "list[str]" = field(default_factory=list)
     """Each warm proof the harness skipped because this side's otto cannot support it
-    (`stat_leg: marker_path unavailable at base`); the record is still judged."""
+    (`subcache_state: no sub-caches at base`); the record is still judged."""
 
 
 @dataclass(frozen=True)

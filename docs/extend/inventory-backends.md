@@ -213,9 +213,10 @@ default is `True`; the built-in `json` backend states `False`, the built-in
 `netbox` `True`.
 
 `fingerprint()` is otto's freshness question. Otto asks it whenever it
-validates or writes the shell-completion cache — on a TAB, on root
-`otto --help`, and in the commands that record into it — so it must answer from
-local state (a file's stat, a hash already on disk) and never fetch or probe the
+builds the shell-completion cache's hosts or records into it — in the
+cache's background refresher and in the commands that record observed
+state, never on a TAB answered from the cache — so it must answer from local state (a
+file's stat, a hash already on disk) and never fetch or probe the
 network. The answer decides whether a remote backend gets a snapshot cache for
 free:
 

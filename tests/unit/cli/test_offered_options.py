@@ -41,6 +41,7 @@ from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.entry_runner import CliRun, complete
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.plugin_commands import Acme
+from tests._fixtures.subcache_records import built_names
 
 runner = CliRunner()
 
@@ -439,7 +440,7 @@ def test_a_cold_tab_completes_where_the_live_command_would_stop(broken, plugins)
 def test_a_warm_tab_completes_where_the_live_command_would_stop(broken, plugins):
     _broken(broken)
     saved = get_completion_names()
-    set_completion_names({"commands": [], "instructions": []})
+    set_completion_names(built_names([]))  # the records the builders write, installed whole
     try:
         words = complete("otto flash erase --", ENV)
     finally:
@@ -449,9 +450,7 @@ def test_a_warm_tab_completes_where_the_live_command_would_stop(broken, plugins)
 
 
 @pytest.mark.parametrize("broken", BROKEN)
-def test_root_help_rebuilds_the_cache_where_the_live_command_would_stop(
-    broken, monkeypatch, plugins, otto_cli
-):
+def test_the_builders_walk_the_tree_where_the_live_command_would_stop(broken, monkeypatch, plugins):
     from otto.config import completion_tree
 
     walked: list[Any] = []
@@ -462,15 +461,9 @@ def test_root_help_rebuilds_the_cache_where_the_live_command_would_stop(
         return walked[-1]
 
     monkeypatch.setattr(completion_tree, "serialize_tree", watched)
-    # A stale cache this workspace may write: the rebuild runs, and its
-    # result is not stored (the fake projects have no workspace on disk).
-    monkeypatch.setattr("otto.cli.main._cache_is_writable", lambda projects: True)
-    monkeypatch.setattr("otto.config.completion_cache.cache_is_stale", lambda *a, **k: True)
-    monkeypatch.setattr("otto.config.completion_cache.write_sections", lambda *a, **k: None)
     _broken(broken)
-    run = otto_cli(["--help"])
-    assert run.code == 0, run
-    assert walked, "root help did not rebuild the cache: the walk was not reached"
+    built_names([])  # every builder, as the refresher runs them; nothing written
+    assert walked, "the builders did not walk the tree"
     erase = walked[-1].tree["commands"]["flash"]["commands"]["erase"]
     assert [p["name"] for p in erase["params"]] == ["help"]
 

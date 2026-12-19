@@ -225,21 +225,19 @@ def _names_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     ``Class::test`` pair (:func:`~otto.config.project.selectable_names`), as the
     last pytest collection of each file recorded them
     (:func:`otto.config.collected_tests.completion_view`). The first TAB with
-    no table waits once for a whole-tree collection in a bounded child
-    process; every later TAB answers at once with what each file held when
-    last collected, and a child started behind the answer, once the check
-    window has lapsed, brings the tables up to date. ``NAMES`` is variadic,
+    no table waits, bounded, for the refresher to collect the whole tree;
+    every later TAB answers at once with what each file held when last
+    collected, and the refresher, queued behind the answer once the table's
+    check window has lapsed, brings it up to date. ``NAMES`` is variadic,
     so each word completes one name, by plain prefix. Parametrizations
     collapse to their base (``test_x`` runs every ``test_x[...]``). With the
     cache off there are no tables: every TAB waits for a live collection in
-    the same bounded child, and stores nothing.
+    a bounded child, and stores nothing.
 
-    Reads the table itself rather than the ``names`` section every other
-    completer reads: test names are not in it, so ``otto ho<TAB>`` never
-    validates the test tree. Only the tables of the projects taking part
-    are read (:func:`~otto.cli.completers.offered_roots`): a dropped
-    project's names are not offered, and its table is never checked or
-    waited for.
+    Each project's test table is a sub-cache of its own, so ``otto ho<TAB>``
+    never reads one. Only the tables of the projects taking part are read
+    (:func:`~otto.cli.completers.offered_roots`): a dropped project's names
+    are not offered, and its table is never checked or waited for.
     """
     # The composition root: importing it installs the initiator that composes
     # the projects this reads (spec 2026-10-11 placement-and-phases §3.12).
@@ -247,10 +245,10 @@ def _names_completer(ctx: typer.Context, incomplete: str) -> list[str]:
 
     del bootstrap
     from ..config.collected_tests import completion_view
-    from ..declared import get_projects
+    from ..registry import get_completion_names
     from .completers import offered_roots
 
-    names = completion_view(get_projects(), roots=offered_roots(ctx)).names
+    names = completion_view(get_completion_names(), roots=offered_roots(ctx)).names
     return [name for name in names if name.startswith(incomplete)]
 
 
@@ -273,12 +271,13 @@ def _markers_completer(ctx: typer.Context, incomplete: str) -> list[str]:
 
     del bootstrap
     from ..config.collected_tests import completion_view
-    from ..declared import get_projects
+    from ..registry import get_completion_names
     from ..suite.markers import OTTO_MARKERS
     from ..utils import complete_marker_expression
     from .completers import offered_roots
 
-    markers = {*completion_view(get_projects(), roots=offered_roots(ctx)).markers, *OTTO_MARKERS}
+    view = completion_view(get_completion_names(), roots=offered_roots(ctx))
+    markers = {*view.markers, *OTTO_MARKERS}
     return complete_marker_expression(sorted(markers), incomplete)
 
 
