@@ -773,7 +773,8 @@ the last thing in a rebuild that read one. 26 added
   operations per test file it imports. A run's session imports every test
   file of its project: the tables are a hint, so they cannot narrow it
   ({doc}`execution`, #592). Only the collect child's refresh is narrowed,
-  to the files that changed.
+  to the files that changed, and a run whose words are all node ids, to
+  the files they name (#2003).
 - **Everything else** costs nothing: `otto --version` and ordinary commands
   do no completion-cache I/O.
 

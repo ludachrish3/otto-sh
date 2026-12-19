@@ -80,7 +80,11 @@ from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
 from otto.logger.mode import LogMode
 from otto.tunnel import add_tunnel, discover_tunnels, remove_tunnel
-from otto.tunnel.discovery import discover_observations
+from otto.tunnel.discovery import (
+    DISCOVERY_PS_COMMAND,
+    discover_observations,
+    parse_process_discovery,
+)
 from otto.tunnel.model import TunnelHop, make_tunnel_id
 from otto.utils import wait_for_async
 from tests._fixtures._host_pool import lease_unix_host
@@ -773,6 +777,13 @@ async def test_udp_datagrams_cross_three_hops_whole(tunnel_lab, reap_tunnels) ->
 _IDLE_S = 5
 
 
+async def _tunnel_process_count(host: UnixHost, tid: str) -> int:
+    """Count every tagged parent and child, excluding commands that only mention the ID."""
+    result = await exec_own(host, DISCOVERY_PS_COMMAND, timeout=15, log=LogMode.NORMAL)
+    assert result.is_ok, result.output
+    return sum(obs.parsed.tunnel.id == tid for obs in parse_process_discovery(result.output))
+
+
 @pytest.mark.asyncio
 async def test_udp_flow_resumes_after_an_opted_in_idle_timeout(tunnel_lab, reap_tunnels) -> None:
     """With idle_timeout, the relay hop's children exit, the parents stay, and the flow resumes."""
@@ -788,18 +799,16 @@ async def test_udp_flow_resumes_after_an_opted_in_idle_timeout(tunnel_lab, reap_
         idle_timeout=_IDLE_S,
     )
     reap_tunnels.append(added.tunnel.id)
-    # argv_pattern: the count never includes the shell running this pgrep.
     tid = added.tunnel.id
-    count = f"pgrep -fc {shlex.quote(argv_pattern(tid))} || true"
     try:
         await spawn_udp_echo(test3, port, tag=tag, lifetime=LISTEN_TIMEOUT + _IDLE_S + 10)
         ingress = (resolved_ip(_INGRESS), port)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as c:
             c.settimeout(5)
             assert _round_trip(c, ingress, b"before-idle") == b"before-idle"
-            busy = int((await exec_own(test2, count, timeout=15, log=LogMode.QUIET)).output or 0)
+            busy = await _tunnel_process_count(test2, tid)
             await asyncio.sleep(_IDLE_S + 10)
-            idle = int((await exec_own(test2, count, timeout=15, log=LogMode.QUIET)).output or 0)
+            idle = await _tunnel_process_count(test2, tid)
             # test2 (the relay hop) always holds the fwd and rev relay
             # PARENTS -- this test's traffic is one-directional (client to
             # echo and its reply both ride the fwd flow's own connected
@@ -844,13 +853,7 @@ async def test_tcp_idle_timeout_never_takes_down_the_listeners(tunnel_lab, reap_
         idle_timeout=_IDLE_S,
     )
     reap_tunnels.append(added.tunnel.id)
-    # argv_pattern: the count never includes the shell running this pgrep.
     tid = added.tunnel.id
-    count = f"pgrep -fc {shlex.quote(argv_pattern(tid))} || true"
-
-    async def _tunnel_process_count(host: UnixHost) -> int:
-        result = await exec_own(host, count, timeout=15, log=LogMode.QUIET)
-        return int(result.output or 0)
 
     # Both hosts are ENDPOINTS of this 2-hop tunnel (no relay hop in between),
     # so each always holds exactly 2 parents: test2 the fwd egress that
@@ -878,7 +881,7 @@ async def test_tcp_idle_timeout_never_takes_down_the_listeners(tunnel_lab, reap_
 
         async def _settled_at_baseline() -> bool:
             nonlocal after_close
-            after_close = await _tunnel_process_count(test2)
+            after_close = await _tunnel_process_count(test2, tid)
             return after_close == expected_parents
 
         settle_s = 5.0
@@ -891,11 +894,11 @@ async def test_tcp_idle_timeout_never_takes_down_the_listeners(tunnel_lab, reap_
 
         await asyncio.sleep(_IDLE_S + 10)
         for host in (test1, test2):
-            after_idle = await _tunnel_process_count(host)
+            after_idle = await _tunnel_process_count(host, tid)
             assert after_idle == expected_parents, (
                 f"expected the same {expected_parents} listening parents on {host.id} "
                 f"after an idle wait of {_IDLE_S + 10}s ({_IDLE_S}s idle_timeout + "
-                f"margin), got {after_idle} -- a listener was taken down by --idle-timeout"
+                f"margin), got {after_idle}"
             )
 
         # A brand-new connection still goes through the surviving listeners,

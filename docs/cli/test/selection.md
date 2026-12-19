@@ -2,8 +2,8 @@
 
 *Reference.*
 
-How `otto test` picks the tests to run from its names and `-m`, across every
-project in the run. For which projects take part, see {doc}`../projects`.
+How `otto test` picks the tests to run from its names, node ids and `-m`,
+across every project in the run. For which projects take part, see {doc}`../projects`.
 
 A project that does not take part in the run is not searched and not
 listed; [what the command says about it](../projects.md#tests-and-listings-search-only-the-active-projects)
@@ -42,7 +42,58 @@ otto test -m "not integration"          # every test the marker expression selec
   Invalid value for NAMES: no collected test matches: 'test_rebot' (did you mean: test_reboot?)
   ```
 
-File paths and full pytest test IDs are not names.
+## Node ids
+
+A word that names a test file, alone or followed by `::` and the nodes in it,
+is a node id, as in pytest:
+
+| Node id | Selects |
+| --- | --- |
+| `tests/test_device.py` | every test in that file |
+| `tests/test_device.py::TestDevice` | every test in that class of that file, nested classes included |
+| `tests/test_device.py::TestDevice::test_reboot` | that test, every parametrization of it |
+| `tests/test_device.py::test_up[eth0]` | that one parametrization |
+
+```bash
+otto test tests/router/test_basic.py               # one file
+otto test tests/test_device.py::TestDevice -m slow  # one class's slow tests
+otto test --list-tests tests/test_device.py         # what a file holds
+```
+
+- **A word is a node id when** the part before its first `::` ends in `.py`
+  or holds a `/`. A test or class name never does, so every name above
+  still means what it did.
+- **The path is the file's path from where you are**, relative or absolute.
+  TAB completes it as a file name: otto offers no test name for a path, so
+  bash's own file-name completion answers. The file must be in a test directory of a
+  project that takes part; that project runs it. A file in the test
+  directories of two projects runs in both, as it does by name.
+- **The file must be a test file of its project**, one a whole run collects.
+  Unlike `pytest tests/helpers.py`, naming a file doesn't make it one: a
+  `conftest.py`, a file whose name matches none of the project's
+  `python_files` patterns (`test_*.py` and `*_test.py` by default), or one a
+  conftest's `collect_ignore` names selects nothing. The error says so, and
+  no test runs:
+
+  ```text
+  Invalid value for NAMES: no collected test matches: 'tests/helpers.py' (pytest collects no test module from it: a conftest.py, a file whose name matches none of the project's python_files patterns (test_*.py and *_test.py unless configured), or one a conftest's collect_ignore names)
+  ```
+
+- **Each part after the file is the next node down**, starting at the
+  module, as in pytest: `tests/test_a.py::test_x` is the module-level
+  `test_x`, not a `test_x` inside a class.
+- **A node id nothing matches is an error**, with the file's own tests as
+  suggestions:
+
+  ```text
+  Invalid value for NAMES: no collected test matches: 'tests/test_a.py::test_rebot' (did you mean: tests/test_a.py::test_reboot?)
+  ```
+
+  So is a file that isn't there, a directory, a file outside every
+  participating project's test directories, or a node id with an empty part
+  (`tests/test_a.py::`, cut short at its `::`), before anything is collected.
+- **A named file that fails to import fails the run**: its node ids match
+  nothing, and the error names the file and why it didn't collect.
 
 ## Markers
 
@@ -70,8 +121,17 @@ any other.
 
 ## What a run collects
 
-Each project's pytest session both finds the names and runs what they select,
-and it collects the project's whole test tree, as `pytest -k` would: pytest,
+Each project's pytest session both finds the names and runs what they select.
+
+**When every word is a node id**, a project's session collects only the files
+its node ids name, as `pytest tests/test_a.py` would for a test file: the
+conftest files above them load, and no other test file is imported. A project none of them
+is in starts no session. `-m` beside them narrows what they select, as with
+names. pytest still decides what each named file holds; the cache below
+never does. With `-m` alone, or any name among the words, the session
+collects the whole tree.
+
+**Otherwise**, it collects the project's whole test tree, as `pytest -k` would: pytest,
 with your `python_files`, `collect_ignore` and conftests, decides which
 tests exist. So a run with names executes exactly the tests pytest
 collects for them, including tests that a JSON file, an environment
@@ -121,7 +181,8 @@ one of the names.
 Each project runs its own pytest session, and gets its own JUnit file and
 artifact directory ([Where a run's files go](index.md#where-a-runs-files-go)).
 A project in which no test is selected takes no part in the result. With names,
-every project's session runs, since any project may hold a name, in the configured
+every project's session runs, since any project may hold a name; with node ids only,
+just the projects their files are in. Either way in the configured
 order, after the one that looks for a name the cache places nowhere
 ([above](#what-a-run-collects)). Repeating
 (`--iterations`/`-i`, `--duration`/`-d`, `--threshold`), `--cov*`,
@@ -166,7 +227,8 @@ for; `-I` brings a project back ({ref}`project-scope-help`).
   next check collects that test file once more; its names are right either
   way.
 - **A run is never held back by completion.** Whatever completion shows, a
-  run collects every test file ([above](#what-a-run-collects)).
+  run collects every test file, or every file its node ids name
+  ([above](#what-a-run-collects)).
 
 With the cache off (see
 [Turning the cache off](../cache/index.md#turning-the-cache-off)), every
@@ -197,7 +259,7 @@ After such a change, TAB keeps offering the names the file had before until
 it is collected again: by the next `otto test` run with names, a
 `--list-tests`, or a dry run; by editing or `touch`ing the file; or by
 [`otto cache clear`](../cache/index.md#clear). A run is never affected: it
-collects every file.
+collects every file, or every file its node ids name.
 
 How the cache and the background process work is on
 {doc}`../../architecture/subsystems/completion-cache` ("The test-names cache").
