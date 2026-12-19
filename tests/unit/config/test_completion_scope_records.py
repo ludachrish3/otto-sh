@@ -21,11 +21,11 @@ import otto.config.project as config_project
 from otto import bootstrap
 from tests._fixtures.bootstrap_seam import fake_bootstrap_result, install_composed
 from tests._fixtures.entry_runner import (
-    bash_tab,
     otto_cli,  # noqa: F401 — fixture
 )
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.generated_project import generate_project
+from tests._fixtures.warm_tab import cli_env, typer_tab
 
 
 def _dependency(name: str, *, required: bool, status: str) -> Any:
@@ -51,15 +51,16 @@ def _scope(*patterns: str) -> Any:
 
 
 def _stored_records(monkeypatch, projects: "list[Any]") -> "list[dict[str, Any]]":
-    """What the ``names`` section collects as ``project_scopes``, through JSON and the wall."""
+    """What the ``projects`` sub-cache records as ``project_scopes``, through JSON and the wall."""
     from otto.cli.main import _completion_collectors
-    from otto.config.cache_sections import section_by_name
-    from otto.config.completion_cache import NAMES_KEYS
+    from otto.config.refresher import BuildContext
+    from otto.config.subcache_builders import build_projects
+    from otto.subcache import key_readable
 
     install_composed(monkeypatch, fake_bootstrap_result(projects))
-    names = section_by_name("names").collect(projects, _completion_collectors(projects))
-    records = json.loads(json.dumps(names["project_scopes"]))
-    assert NAMES_KEYS["project_scopes"].valid(records)
+    ctx = BuildContext.ready(projects, [], _completion_collectors(projects))
+    records = json.loads(json.dumps(build_projects(ctx).payload["project_scopes"]))
+    assert key_readable("project_scopes", records)
     return records
 
 
@@ -187,50 +188,58 @@ def test_unscoped_command_and_leaf_are_marked(unscoped_plugins):
     assert "owners" not in tree["commands"]["run"]
 
 
-# --- malformed metadata is not installed ----------------------------------------------
+# --- malformed metadata is not installed for help -------------------------------------
 
 
 @pytest.fixture
 def written(tmp_path, monkeypatch):
-    """A generated workspace with a valid cache written; returns its env and projects."""
-    from otto.config import completion_cache as cc
+    """A generated workspace with its sub-caches built; returns its env and projects."""
+    from tests._fixtures.subcache_records import build_subcaches
 
     project = generate_project(tmp_path, files=2, dirs=1)
     env = {"OTTOPATH": str(project), "OTTO_HOME": str(tmp_path / "home")}
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     bootstrap.invalidate()
+    build_subcaches(bootstrap.bootstrap().projects)
     discovered = config_project.discover().projects
-    cc.write_cache(discovered, [{"name": "zz-tool", "options": [], "owners": ["p"]}], [])
     yield env, discovered
     bootstrap.invalidate()
 
 
 def _corrupt(how: str) -> None:
-    from otto.config import completion_cache as cc
+    """Corrupt one record in place: its inputs still hold, so only the shape check can refuse it."""
+    from tests._fixtures.subcache_records import rewrite_record
 
-    path = cc._cache_path()
-    data = json.loads(path.read_text())
-    names = data["sections"]["names"]["payload"]
-    if how == "bad regex":
-        names["project_scopes"][0]["lab_patterns"] = ["("]
-    elif how == "missing key":
-        del names["project_scopes"][0]["requires"]
-    elif how == "non-list owners":
-        names["instructions"][0]["owners"] = "p"
-    path.write_text(json.dumps(data))
+    def scopes(payload: "dict[str, Any]") -> None:
+        if how == "bad regex":
+            payload["project_scopes"][0]["lab_patterns"] = ["("]
+        else:
+            del payload["project_scopes"][0]["requires"]
+
+    def instructions(payload: "dict[str, Any]") -> None:
+        payload["instructions"][0]["owners"] = "p"
+
+    if how == "non-list owners":
+        rewrite_record("registered", instructions)
+    else:
+        rewrite_record("projects", scopes)
 
 
 @pytest.mark.parametrize("how", ["bad regex", "missing key", "non-list owners"])
-def test_malformed_scope_metadata_is_not_installed(how, otto_cli, written, monkeypatch):  # noqa: F811
-    from otto.cli.main import _cached_names_payload
-    from otto.config import completion_cache as cc
+def test_malformed_scope_metadata_is_not_installed_for_help(how, otto_cli, written, monkeypatch):  # noqa: F811
+    """Root help checks the keys it reads up front and loads live; a TAB never loads.
 
-    env, discovered = written
-    assert _cached_names_payload(discovered) is not None, "the control cache is installed"
+    A TAB checks each key as it reads it, and one that fails offers nothing
+    (``otto.cli.completers.cached_names_value``): it answers, with no traceback
+    (``typer_tab`` fails on one).
+    """
+    from otto.cli.main import _cached_names_payload
+
+    env, _discovered = written
+    assert _cached_names_payload(for_help=True) is not None, "the control view is installed"
     _corrupt(how)
-    assert _cached_names_payload(discovered) is None
-    assert cc.read_cache(discovered) is None
+    assert _cached_names_payload(for_help=True) is None
 
     loads: "list[bool]" = []
     real = bootstrap.bootstrap
@@ -240,30 +249,9 @@ def test_malformed_scope_metadata_is_not_installed(how, otto_cli, written, monke
         return real(*args, **kwargs)
 
     monkeypatch.setattr(bootstrap, "bootstrap", counted)
-    monkeypatch.setattr("otto.config.completion_cache.write_sections", lambda *a, **k: None)
     helped = otto_cli(["--help"], **env)
     assert helped.code == 0, helped
-    assert loads, "root help installed a malformed cache instead of loading"
-    loads.clear()
-    otto_cli([], **env, **bash_tab("otto ho"))
-    assert loads, "a Python TAB installed a malformed cache instead of loading"
-
-
-def test_a_malformed_tree_node_makes_a_rebuild_worthwhile(written):
-    """The wall reads the shim tree's nodes too: a bad ``owners`` there is a stale cache."""
-    from otto.cli.main import PENDING_SUBCMD_ARGS_KEY, _completion_collectors, app
-    from otto.config import completion_cache as cc
-    from otto.config.completion_tree import build_shim_payload
-
-    _, discovered = written
-    cli = _completion_collectors(discovered)
-    shim = build_shim_payload(
-        discovered, app=app, pending_key=PENDING_SUBCMD_ARGS_KEY, entry_scope=cli.entry_scope
-    )
-    cc.write_cache(discovered, [], [], shim=shim)
-    assert cc.cache_is_stale(discovered) is False
-    path = cc._cache_path()
-    data = json.loads(path.read_text())
-    data["sections"]["shim"]["payload"]["tree"]["commands"]["run"]["admission"] = "sideways"
-    path.write_text(json.dumps(data))
-    assert cc.cache_is_stale(discovered) is True
+    assert loads, "root help installed a malformed view instead of loading"
+    # A TAB answers, through entry() in a process of its own (its words go out
+    # through a descriptor no in-process capture sees).
+    assert "host" in typer_tab(cli_env(env["OTTOPATH"], Path(env["OTTO_HOME"])), "otto ho")

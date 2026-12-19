@@ -16,13 +16,14 @@ raised".
 There is no one clause that catches everything, and it is worth being exact
 rather than offering a comforting near-miss:
 
-* ``except Exception`` catches all but five raises. Four are ``SystemExit``,
+* ``except Exception`` catches all but six raises. Four are ``SystemExit``,
   and two of THOSE are in public library API —
   :func:`otto.lifecycle.run_command` and :func:`otto.suite.run.run_tests`.
   A caller who wraps those and expects a broad guard to hold gets a process
   exit instead. The fifth is
   :class:`~otto.lifecycle.SyncPhaseInterrupt`, a ``KeyboardInterrupt`` on
-  purpose (see below).
+  purpose (see below). The sixth is :class:`otto.errors.RefreshTimeout`, the completion
+  refresher's build deadline, raised only inside the refresher process.
 * ``except (ValueError, RuntimeError)`` covers most of those raise sites,
   and 90 of the 158 named classes. Of the other 68, forty-four are rooted at
   plain ``Exception`` (the bootstrap, project-activation,
@@ -97,6 +98,21 @@ from typing_extensions import override
 
 __all__ = ["EnsureStateError", "OttoError"]
 
+
+class RefreshTimeout(BaseException):
+    """The completion refresher's build of one sub-cache ran past its deadline.
+
+    Raised from ``SIGALRM`` by the refresher (``otto.config.refresher``) when
+    one sub-cache's check and build outlive
+    ``otto.subcache_refresh.BUILD_TIMEOUT_SECONDS``, which may be in the
+    middle of an init module's import. A ``BaseException``, and in
+    :data:`UNCONTAINABLE`, so ``bootstrap()``'s containment seam re-raises it
+    instead of framing it as a broken init module, and no ``except
+    Exception`` in user code absorbs it; the refresher records the build as
+    failed and goes on with the next sub-cache.
+    """
+
+
 #: Exceptions a containment seam must re-raise rather than frame.
 #:
 #: These mean "this process or task is being torn down", not "this user file is
@@ -113,6 +129,10 @@ __all__ = ["EnsureStateError", "OttoError"]
 #: generator — with ``bootstrap()`` in its body. Swallowing a ``GeneratorExit``
 #: raised while that generator is being closed would risk ``RuntimeError:
 #: generator ignored GeneratorExit``.
+#:
+#: :class:`RefreshTimeout` is the completion refresher's per-build deadline: an
+#: init module still importing when it fires is not broken, it was cut off, and
+#: the refresher (not the seam) records that.
 #:
 #: ``asyncio.CancelledError`` is deliberately ABSENT, and the reason is NOT
 #: "no event loop is running" — ``open_context`` and
@@ -134,6 +154,7 @@ UNCONTAINABLE: tuple[type[BaseException], ...] = (
     KeyboardInterrupt,
     SystemExit,
     GeneratorExit,
+    RefreshTimeout,
 )
 
 

@@ -341,8 +341,8 @@ What is **not** bounded:
 - **A run's wait.** `--lab` and every other command wait for the template
   to finish, as they wait for a slow hand-written backend: a command has no
   time limit on a render.
-- **TAB's wait** is bounded: completion gives up on a project's
-  enumeration at its deadline, 2 seconds unless
+- **Completion's wait** is bounded: the completion cache's build gives up on
+  a project's enumeration at its deadline, 2 seconds unless
   `OTTO_COMPLETION_HOST_TIMEOUT` says otherwise
   ({doc}`../../extend/lab-source-backends`). The deadline bounds the whole
   enumeration of the project, every source in it together, not each source:
@@ -355,7 +355,8 @@ What is **not** bounded:
   starts ({func}`~otto.templating.memo.current_cancellation`), and the
   cancelled read surfaces as the source's timeout, raised from a
   {class}`~otto.templating.errors.RenderCancelled`. An evaluation already
-  running cannot be stopped: it keeps running until the TAB's process exits.
+  running cannot be stopped: it keeps running until the process that started it
+  exits (the cache's background refresher, or a TAB with the cache off).
 
 **`std.trace` prints to standard error, as Jsonnet writes it**, during TAB
 too, where it lands in your terminal. A trace can still print after
@@ -370,8 +371,9 @@ printed as it is.
 
 ## Performance notes for authors
 
-A template renders on every operation and on every TAB whose inputs changed,
-so its cost is felt in the shell. Measured with gojsonnet 0.22 on an aarch64
+A template renders on every operation, and in the completion cache's
+background rebuild once its inputs changed, so its cost is felt in every command
+and in how soon TAB catches up. Measured with gojsonnet 0.22 on an aarch64
 Linux VM:
 
 - **`%` and `std.format` cost about 0.3 ms a call** under gojsonnet, because

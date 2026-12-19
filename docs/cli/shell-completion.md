@@ -10,47 +10,64 @@ After `otto --install-completion`, tab completion covers the dynamic,
 otto-specific values a static shell script couldn't know: test and
 instruction names, host ids and their per-class verbs, transfer/term
 backends, reservation usernames, and `--lab` names, `+`-combined lists
-included.  It is served
-from a cache in [the workspace home](workspace-home.md), so a keystroke
-answered from the cache never runs your init modules or test code. A TAB that
-finds the cache missing or out of date runs them once, to rebuild it, and the
-TABs after it are fast again; ordinary commands never read or rebuild the
-cache ({doc}`../architecture/subsystems/completion-cache`).
+included. It is served from a cache in
+[the workspace home](workspace-home.md), so a keystroke the cache answers
+never runs your init modules or test code and never waits for the cache to be
+brought up to date:
+a TAB answers from what the cache holds, and a background process checks it
+and rebuilds what changed for the TABs after it
+({doc}`../architecture/subsystems/completion-cache`).
 
 Completion, like help, offers only what the projects taking part contribute,
 as `-l` (or `OTTO_LAB`), `-I` or `-E` decides them; what is left out, and how
 to bring it back, is in {ref}`project-scope-help`.
 
-When every file and directory the entry depends on still stats the same as
-when it was written, the `otto` console script answers straight from that
-cache, without loading otto's CLI.  Any TAB that check can't answer runs the
-full path instead.
+In bash, the `otto` console script answers straight from the cache, without
+loading otto's CLI. Any TAB it does not model runs the full path instead.
 The candidates are the same either way: the fast path is only faster, never
 a different or a shorter list.
 
 `otto test`'s test names complete one per word, by base name, from what
-pytest collected, dynamically generated tests included. The first test-name
-TAB in a workspace waits once for a bounded collection; after that a TAB
-answers at once from what pytest last collected, and changes to your test
-files are picked up by a background check at most every ten minutes, or at
-once by any `otto test` run or listing (see
-[Tab-completing names](test/selection.md#tab-completing-names)).
-[`otto cache clear`](cache/index.md) drops the cache if it ever goes stale.
+pytest collected, dynamically generated tests included
+([Tab-completing names](test/selection.md#tab-completing-names)).
 
-For every other value, after a successful check the script leaves a marker
-beside the cache and trusts it for sixty seconds, so a burst of TABs costs
-one check; an edit inside that minute can be missed by at most that minute.
-On NFS the client's attribute cache can delay a change by a few seconds more.  A couple of other
-small, known gaps between the shim's answer and the framework's are listed
-next to the window on
-{doc}`the architecture page <../architecture/subsystems/completion>`.
+What takes the full path: any shell but bash, tunnel ids, remote paths, a
+`tunnel add --hosts` list past its first comma, a value written onto a flag
+that takes none (`otto --debug=x <TAB>`), stacked short flags, and every
+TAB while [the cache is off](cache/index.md#turning-the-cache-off).
 
-What hands over: any shell but bash, tunnel ids, remote paths, a `tunnel add
---hosts` list past its first comma, a value written onto a flag that takes
-none (`otto --debug=x <TAB>`), an inventory backend that cannot report
-which files it read, a test name or marker for a project whose test-names cache must
-first be collected whole (the first time, for instance), and any entry
-[`otto cache info`](cache/index.md#info) reports as `handing over`.
+## How soon a change shows up
+
+A TAB answers from what the cache last recorded, and the cache notices a
+change only when it next checks:
+
+- **Commands, instructions, options, labs and hosts:** a change to a file
+  they come from (a `settings.toml`, an init module or anything it imports,
+  a lab file) shows up within about a minute, plus one TAB. The cache
+  checks at most once a minute, counted from its last check, not from your
+  edit: the first TAB after that minute still offers the old values and
+  starts a check in the background; the TABs after the check offer the new
+  ones.
+- **Test names and markers:** a test you add, edit or delete shows up within
+  about ten minutes, or at once after an `otto test` run or listing. An edit
+  to `pytest.ini`, `pyproject.toml` or another pytest config file is picked up
+  on the same ten-minute check.
+- **The first TAB in a new workspace** waits a couple of seconds while the
+  cache is built (up to 17 seconds for test names). If your init modules are
+  slow to import it can answer nothing; press TAB again.
+- **Hosts from a slow or networked source** are asked for again every five
+  minutes, in the background.
+- **Everything is rebuilt at least once a day**, whatever changed.
+
+[`otto cache info`](cache/index.md#info) shows, for each part of the cache,
+when it was last checked, what last made it rebuild, and any background
+build that failed. [`otto cache clear`](cache/index.md#clear) drops the
+cache; the next TABs build it again. The rare changes the cache cannot see
+until its daily rebuild, and why, are on
+{doc}`the cache's architecture page <../architecture/subsystems/completion-cache>`
+("What it can miss, and for how long").
+
+## Markers and host verbs
 
 `-m`/`--markers` completes marker names inside an expression (`smoke and not
 (sl<TAB>`), from the same collection test names use: every marker pytest

@@ -154,6 +154,26 @@ def test_a_version_gate_runs_only_the_branch_this_interpreter_takes(op, taken):
     assert found == (["import in_body"] if taken else ["import in_else"])
 
 
+def test_a_builtin_module_gate_runs_only_the_branch_this_interpreter_takes():
+    """``subcache`` picks SHA-256 by the built-in module: ``_sha2`` from 3.12, ``_sha256`` before.
+
+    The name the untaken branch imports is not a standard-library name on this
+    interpreter, so running it would fail the smoke on an import otto never makes.
+    """
+    found = _found(
+        """
+        import sys
+        if "no_such_builtin_2241" in sys.builtin_module_names:
+            import in_body
+        elif "sys" in sys.builtin_module_names:
+            import in_elif
+        else:
+            import in_else
+        """
+    )
+    assert found == ["import in_elif"]
+
+
 def test_a_gate_that_depends_on_more_than_the_version_is_not_judged():
     """Once the version part holds, the rest names otto's own state: the import runs."""
     assert _found(

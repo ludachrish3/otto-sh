@@ -4,22 +4,6 @@ import otto.config.completion_cache as cc
 from tests._fixtures.fake_project import fake_project
 
 
-def test_usernames_round_trip(tmp_path, monkeypatch):
-    cache_file = tmp_path / "cache.json"
-    monkeypatch.setattr(cc, "_cache_path", lambda: cache_file)
-    # The section digests enumerate real project attributes (root, init,
-    # libs, tests, lab_sources), and `_fingerprint_is_ephemeral` reads
-    # `settings` — absent, that raises, the digest is treated as
-    # ephemeral, and the write silently stands down. A real Project has them all.
-    projects = [fake_project(root=tmp_path / "sut")]
-
-    cc.write_cache(projects, [], [], usernames=["alice", "bob"])
-    result = cc.read_cache(projects)
-
-    assert result is not None
-    assert result["usernames"] == ["alice", "bob"]
-
-
 def test_collect_usernames_from_capable_backend(tmp_path):
     from otto.reservations import NoneReservationConfig, register_reservation_backend
 

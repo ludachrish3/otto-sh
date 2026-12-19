@@ -177,14 +177,14 @@ def _inventory_name_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     try:
         from ..config.completion_cache import collect_inventory_names
         from ..config.project import discover
-        from ..registry import get_completion_names
-        from .completers import offered_values
+        from .completers import cached_names_value, offered_values
 
-        cached = get_completion_names()
-        if cached is not None and isinstance(cached.get("inventory_names"), list):
-            names = [str(n) for n in cached["inventory_names"]]
-        else:
-            names = collect_inventory_names(discover().projects)
+        names = [
+            str(n)
+            for n in cached_names_value(
+                "inventory_names", lambda: collect_inventory_names(discover().projects)
+            )
+        ]
         names = offered_values(ctx, "inventory_names", names, projects=lambda: discover().projects)
     except Exception:  # noqa: BLE001 — completion must never crash the shell
         return []

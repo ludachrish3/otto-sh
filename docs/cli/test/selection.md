@@ -144,18 +144,23 @@ that take part are offered: under `-l` (or `OTTO_LAB`) or `-E`, a project left
 out offers no test name and no marker, and its cache is never read or waited
 for; `-I` brings a project back ({ref}`project-scope-help`).
 
-- **The first TAB waits once.** With no cache yet for a project, or one that
-  must be collected whole ([below](#what-the-cache-cant-follow)), the TAB waits
-  while pytest collects the whole test tree in a background process, capped
-  at 15 seconds, and then answers. If that collection fails or times out, the
-  TAB offers no names for that project, and no TAB tries again for a minute;
-  `otto test --list-tests` shows why the collection failed.
+- **The first TAB waits once.** With no cache yet for a project, or one
+  another Python or virtualenv wrote, the TAB waits while pytest collects
+  the whole test tree in a background process, up to 17 seconds, and then
+  answers. A collection that takes longer goes on in the background, and the
+  next TAB offers its names. If the collection fails, the TAB offers no
+  names for that project, and no TAB tries again for a minute;
+  [`otto cache info`](../cache/index.md#info) shows the failure on the
+  project's `tests-` line, and `otto test --list-tests` shows each file's
+  error. A collection in which every test file fails to import keeps the
+  names an earlier collection recorded, if there are any.
 - **After that, a TAB answers at once**, from the names pytest last
   recorded. It doesn't look at your test files at all, in any shell, so the
   files a TAB reads don't grow with the number of tests you have.
 - **A change shows up one check late.** Every ten minutes at most, a TAB
   starts a background check once it has answered: it looks for test files
-  that were added, edited or deleted, and collects the ones that changed.
+  that were added, edited or deleted, and for an edited pytest config file,
+  and collects what changed.
   The TABs after it offer the new names. So a test you add shows up in
   completion up to ten minutes (and one TAB) after you save it, or at once
   after an `otto test` run, a `--list-tests` or a dry run that finished,
@@ -170,20 +175,20 @@ for; `-I` brings a project back ({ref}`project-scope-help`).
 
 With the cache off (see
 [Turning the cache off](../cache/index.md#turning-the-cache-off)), every
-test-name or `-m` TAB waits for that same capped collection, offers what it
-found and stores nothing, so none of the above applies.
+test-name or `-m` TAB waits for a collection capped at 15 seconds, offers
+what it found and stores nothing, so none of the above applies.
 
 ### What the cache can't follow
 
 The cache notices a change by a file's modification time and size, and
 remembers which other files each test file takes its tests from: a base
 class in another module, a library, a module it imports whole. The whole
-test tree is collected again on the first TAB in a project; after you add or
-edit a pytest config file at the project's root (`pyproject.toml`,
-`pytest.ini` and the like) or edit its `.otto/settings.toml`; after a
-package is installed, upgraded or removed; when you switch to another
-Python or virtualenv; and a day or more after the last whole-tree
-collection. Some changes add or remove a test without touching any file the
+test tree is collected again on the first TAB in a project; at the next
+check after you add or edit a pytest config file at the project's root
+(`pyproject.toml`, `pytest.ini` and the like), so within about ten minutes;
+after you edit its `.otto/settings.toml`, or a package is installed,
+upgraded or removed; when you switch to another Python or virtualenv; and a
+day or more after the last whole-tree collection. Some changes add or remove a test without touching any file the
 cache watches:
 
 - a test whose existence depends on non-Python data (a module that loops
@@ -199,7 +204,7 @@ it is collected again: by the next `otto test` run with names, a
 [`otto cache clear`](../cache/index.md#clear). A run is never affected: it
 collects every file.
 
-How the cache and the background process work is on
+How the cache and its background refresher work is on
 {doc}`../../architecture/subsystems/completion-cache` ("The test-names cache").
 For the exact, fully expanded list of what a selection runs,
 `otto test --list-tests` prints every collected test.

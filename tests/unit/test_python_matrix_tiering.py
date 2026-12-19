@@ -848,7 +848,7 @@ def test_the_isolation_repeat_deselects_the_marker_and_ignores_the_differential(
 
 def test_the_shim_tests_are_not_in_the_family() -> None:
     """Both results depend on the interpreter — the opposite of the marker's meaning."""
-    for rel in (_DIFFERENTIAL, "tests/unit/shim/test_refresh_spawn.py"):
+    for rel in (_DIFFERENTIAL, "tests/unit/shim/test_subcache_tab.py"):
         names = _module_pytestmark_names(ast.parse((CHECKOUT_ROOT / rel).read_text()))
         assert _MARKER not in names, f"{rel} carries `{_MARKER}` again"
 

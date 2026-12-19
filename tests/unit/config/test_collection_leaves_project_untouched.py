@@ -1,13 +1,12 @@
 """Collecting a project's tests writes nothing into the project (#456).
 
-An ``otto test`` TAB seeds or refreshes the collected-tests table by running
-a pytest collection in a child process. On a project with no pytest config of its
+An ``otto test`` TAB has the refresher build or refresh the project's test
+table, a pytest collection in a process of its own. On a project with no pytest config of its
 own, that collection used to leave ``.pytest_cache/`` and ``__pycache__/`` behind in the user's
 project, from nothing more than pressing TAB, and the new directories moved the
 mtime of a directory the completion cache keys on.
 """
 
-import json
 import os
 import subprocess
 import sys
@@ -15,8 +14,8 @@ from pathlib import Path
 
 from _pytest.assertion.rewrite import PYC_TAIL
 
-from otto.config.completion_cache import COLLECTED_TESTS_KEY, DUMP_TESTS_ENV_VAR
 from otto.config.env import is_otto_env_var
+from otto.subcache import read_record, table_id
 from tests._fixtures.generated_project import generate_project
 
 _CHILD = """
@@ -51,10 +50,20 @@ def writing_bytecode(**kwargs):
 
 
 run._outside_the_project_root = writing_bytecode
-sys.argv = ["otto"]
-from otto.cli.main import entry
 
-entry()
+# The refresher's table build, as its process runs it after its bootstrap.
+import time
+
+from otto import bootstrap
+from otto.cli.main import _completion_collectors
+from otto.config.completion_cache import subcache_dir
+from otto.config.refresher import BuildContext, check_and_build
+from otto.subcache import table_id
+
+projects = bootstrap.bootstrap().projects
+ctx = BuildContext.ready(projects, [], _completion_collectors(projects))
+outcome = check_and_build(subcache_dir(), table_id(sys.argv[1]), ctx, time.time())
+assert outcome == "rebuilt", outcome
 """
 
 
@@ -74,7 +83,6 @@ def test_the_tab_time_collection_leaves_the_project_file_set_unchanged(tmp_path)
         if not is_otto_env_var(k) and k != "PYTHONDONTWRITEBYTECODE"
     }
     env.update(OTTOPATH=str(project), OTTO_HOME=str(tmp_path / "home"))
-    env[DUMP_TESTS_ENV_VAR] = "1"
 
     child = subprocess.run(
         [sys.executable, "-c", _CHILD, str(project)],
@@ -87,8 +95,10 @@ def test_the_tab_time_collection_leaves_the_project_file_set_unchanged(tmp_path)
 
     assert child.returncode == 0, child.stderr
     assert child.stdout == ""
-    [cache] = (tmp_path / "home").rglob("completion_cache.json")
-    table = json.loads(cache.read_text())[COLLECTED_TESTS_KEY][str(project)]
+    [path] = (tmp_path / "home").rglob(f"{table_id(str(project))}.json")
+    record = read_record(str(path))
+    assert record is not None
+    table = record.payload["table"]
     names = {name for record in table["files"].values() for _classes, name in record["tests"]}
     assert "test_x" in names, "the child collected nothing, so it proves nothing"
     assert _files(project) == before

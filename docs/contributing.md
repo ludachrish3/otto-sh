@@ -1960,10 +1960,12 @@ its session (`tests_changed_repeat_unit-3.12`). As a step after the lane, it
 shared the lane's budget, and a pull request that touched a slow test file timed
 out a leg whose every test had passed
 ([#1252](https://github.com/ludachrish3/otto-sh/issues/1252)). Its budget is its
-own, 120 minutes to the lane's 60, because its time grows with the diff: a pull
+own, 240 minutes to the lane's 60, because its time grows with the diff: a pull
 request that changed about 250 unit test files reached the lane's 60 minutes at
 83% with no test failed
-([#1615](https://github.com/ludachrish3/otto-sh/pull/1615)). The
+([#1615](https://github.com/ludachrish3/otto-sh/pull/1615)), and one that changed
+105 test files, some of them long, reached 120 minutes at 67%
+([#2241](https://github.com/ludachrish3/otto-sh/pull/2241)). The
 required `tests_hostless-<python>` context needs both jobs, so the required
 checks are unchanged and each still covers the repeat. The browser repeat stays
 a step after each engine's run in its `dashboard-e2e` job: it needs the
@@ -3083,7 +3085,8 @@ make import-snapshot ONLY=help_project_warm   # rewrite only these surfaces' ent
 - **A regeneration locks in declines; a raise needs a reason.** `make
   import-snapshot` writes every surface as measured. Before committing,
   restore the committed entry of each surface where any gated counter
-  (`file_ops` or `workspace`) rose, unless the commit message says which
+  (`file_ops`, `workspace`, and a TAB's `cache_read_bytes` and
+  `cache_io_calls`) rose, unless the commit message says which
   surface grew, by how much, and why the verb needs it; the failure's
   breakdown names what grew. The decision is per gated counter, and an
   entry is kept or taken whole. The same holds for raising a

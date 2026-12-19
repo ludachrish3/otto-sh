@@ -24,7 +24,6 @@ from pathlib import Path
 import pytest
 from _pytest._io import TerminalWriter
 
-from otto.config import completion_cache as cc
 from otto.config.collected_tests import classify, read_table, write_tables
 from otto.suite import NoTestsMatchedError, RunOptions, UnknownSelectionError, run_tests
 from tests._fixtures.import_log_project import ImportLogProject, logged_lines, logged_test
@@ -980,6 +979,16 @@ def test_a_changed_project_whose_conftest_raises_is_logged_by_name(
     assert "RuntimeError: boom conftest" in error
 
 
+def _table_record(project_) -> Path:
+    """The file of *project_*'s test-table record in this process's workspace."""
+    from otto import subcache
+    from otto.config.completion_cache import subcache_dir
+
+    directory = subcache_dir()
+    assert directory is not None
+    return Path(subcache.record_path(str(directory), subcache.table_id(str(project_.root))))
+
+
 def test_a_run_that_learns_nothing_new_leaves_the_cache_file_alone(project, tmp_path, sessions):
     """Not even to date what it read again: the table was written a minute ago."""
 
@@ -990,8 +999,7 @@ def test_a_run_that_learns_nothing_new_leaves_the_cache_file_alone(project, tmp_
         k: dataclasses.replace(r, collected_at=r.collected_at - 60) for k, r in table.files.items()
     }
     write_tables([dataclasses.replace(table, files=earlier)])
-    cache = cc._cache_path()
-    assert cache is not None
+    cache = _table_record(_the_project())
     before = cache.stat()
 
     assert run_tests(names=["TestA"], output_dir=tmp_path / "out").exit_code == 0

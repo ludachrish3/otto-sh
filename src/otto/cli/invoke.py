@@ -3717,15 +3717,15 @@ def _scope_records() -> "list[ScopeRecord]":
     record (``otto.config.scope.scope_records``), from memory alone: no lab
     source is read.
     """
-    from ..registry import get_completion_names
+    from .completers import cached_names_value
 
-    cached = (get_completion_names() or {}).get("project_scopes")
-    if isinstance(cached, list):
-        return cached
-    from ..config.scope import scope_records
-    from ..declared import get_projects
+    def live() -> "list[dict[str, Any]]":
+        from ..config.scope import scope_records
+        from ..declared import get_projects
 
-    return scope_records(get_projects())
+        return scope_records(get_projects())
+
+    return cached_names_value("project_scopes", live)
 
 
 def offered_scope(ctx: typer.Context) -> "OfferScope":
@@ -4015,11 +4015,10 @@ def completion_candidates(
     the kept projects' and those of the uses no project owns (``None``
     keeps every project).
     """
-    from ..registry import get_completion_names
+    from .completers import cached_names_value
 
-    names = get_completion_names()
-    recorded = names.get("option_candidates") if names is not None else None
-    if isinstance(recorded, dict):
+    recorded = cached_names_value("option_candidates", lambda: None)
+    if recorded is not None:
         return _cached_candidates(path, recorded, own, covered=covered, kept=kept)
     return live_candidates(path, own, covered=covered, kept=kept)
 

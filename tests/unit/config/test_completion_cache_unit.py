@@ -16,7 +16,6 @@ import json
 import time
 from pathlib import Path
 from typing import Annotated
-from unittest import mock
 from unittest.mock import MagicMock
 
 import pytest
@@ -31,134 +30,6 @@ from otto.registry import FrozenMap
 from tests._fixtures.completion_deadline import expire_when
 from tests._fixtures.labdata import json_lab_sources, write_lab_json
 from tests._fixtures.project_scaffold import touch_settings
-from tests.unit.config.test_completion_cache_inventory import (
-    _project as _inventory_project,
-)
-from tests.unit.config.test_completion_cache_inventory import (
-    _registered,
-    _Uncacheable,
-)
-
-
-def _sections_file(
-    projects: list,
-    *,
-    generated_at: int | None = None,
-    names_payload: dict | None = None,
-) -> dict:
-    """An on-disk sections file with REAL digests for *projects*.
-
-    The hand-built counterpart of ``write_cache``, for tests that need to
-    plant an entry with a doctored timestamp/schema/payload and then watch
-    the reader's verdict. Each entry stores what the writer stores: the TTL
-    class and, for a lab-keyed section, the lab key paths.
-    """
-    from otto.config.cache_sections import SECTIONS, lab_key_paths, section_digest
-
-    lab = [str(path) for path in lab_key_paths(projects)]
-
-    at = int(time.time()) if generated_at is None else generated_at
-    payloads = {
-        "names": (
-            {
-                "instructions": [],
-                "hosts": [],
-                "project_scopes": cc.collect_project_scopes(projects),
-                "owners": {key: {} for key in cc.PAYLOAD_OWNERS},
-            }
-            if names_payload is None
-            else names_payload
-        ),
-    }
-    return {
-        "schema": cc.SCHEMA_VERSION,
-        "sections": {
-            s.name: {
-                "fingerprint": section_digest(s, projects),
-                "generated_at": at,
-                "tainted": False,
-                "ttl_seconds": cc._cache_ttl_seconds(projects),
-                **({"lab_key_paths": lab} if s.lab_keyed else {}),
-                "payload": payloads.get(s.name, {}),
-            }
-            for s in SECTIONS
-        },
-    }
-
-
-def _names_digest(projects: list) -> str:
-    """The ``names`` section's digest: what a lab-file or init edit must move."""
-    from otto.config.cache_sections import section_by_name, section_digest
-
-    return section_digest(section_by_name("names"), projects)
-
-
-def test_read_cache_returns_none_for_empty_projects(tmp_path: Path, monkeypatch) -> None:
-    """Empty-project digests poison the cache if allowed; read must skip them."""
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    # Plant a fully valid-shaped sections file computed FOR empty projects.
-    cache_file = cc._cache_path()
-    assert cache_file is not None
-    cache_file.parent.mkdir(parents=True, exist_ok=True)
-    poisoned = _sections_file(
-        [],
-        names_payload={
-            "instructions": [{"name": "poisoned", "options": []}],
-            "hosts": [],
-        },
-    )
-    cache_file.write_text(json.dumps(poisoned))
-
-    assert cc.read_cache([]) is None
-
-
-# ── cache_rebuild_is_worthwhile: skip a collect that write_cache would drop ──
-
-
-def test_cache_rebuild_is_worthwhile_is_false_for_empty_projects(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """Empty projects must never start the collect-and-write dance at all.
-
-    write_cache refuses an empty-projects fingerprint (it would poison the cache
-    with the shared empty-sha256 key), so a caller that only checked
-    read_cache would collect on EVERY invocation with no projects configured
-    and throw the result away every time.
-    """
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    assert cc.cache_rebuild_is_worthwhile([]) is False
-
-
-def test_cache_rebuild_is_worthwhile_is_false_for_an_ephemeral_fingerprint(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """An uncacheable inventory must refuse the collect even with a fresh-looking entry on disk.
-
-    ``write_cache`` never persists an entry keyed on an ephemeral fingerprint
-    (see ``test_completion_cache_inventory.test_an_uncacheable_inventory_writes_nothing_at_all``),
-    and the clock text baked into that fingerprint means an entry keyed on
-    "the fingerprint a moment ago" can never be read back as a hit either —
-    the very next digest computation produces a different key.
-    ``cache_rebuild_is_worthwhile`` must refuse the O(corpus) collect for this
-    class BEFORE it ever asks ``read_cache``, because whatever it computed
-    would be thrown away by ``write_cache`` regardless.
-    """
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    with _registered("unit-ephemeral-worthwhile", _Uncacheable) as table:
-        project = _inventory_project(tmp_path, table)
-        cache_file = cc._cache_path()
-        assert cache_file is not None
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-
-        # As close to "a matching entry on disk" as an ephemeral digest can
-        # ever get: sections stamped with THIS moment's digests, which the
-        # clock text guarantees the next computation will not reproduce.
-        cache_file.write_text(json.dumps(_sections_file([project])))
-
-        assert cc.cache_rebuild_is_worthwhile([project]) is False, (
-            "an ephemeral fingerprint must never be judged worth an O(corpus) collect"
-        )
-
 
 # ── Effective TTL: a non-file host source has no invalidation signal ─────────
 
@@ -193,203 +64,46 @@ def _ttl_project(tmp_path: Path, backend: str | None = None) -> MagicMock:
 
 
 def test_json_backends_keep_the_long_ttl(tmp_path: Path) -> None:
-    """No source at all, or an explicit json one, means a lab.json fingerprint."""
-    assert cc._cache_ttl_seconds([]) == cc.CACHE_TTL_SECONDS
-    assert cc._cache_ttl_seconds([_ttl_project(tmp_path)]) == cc.CACHE_TTL_SECONDS
-    assert cc._cache_ttl_seconds([_ttl_project(tmp_path, "json")]) == cc.CACHE_TTL_SECONDS
-
-
-def test_a_reservation_backend_also_shortens_the_ttl(tmp_path: Path) -> None:
-    """The `usernames` field has the identical constant-digest problem.
-
-    The built-in json reservation backend implements no username completion,
-    so that field is populated exclusively by custom — typically networked —
-    backends, and the fingerprint tracks only settings.toml for them.
-    """
-    project = _ttl_project(tmp_path)
-    project.reservation_settings = {"backend": "acme"}
-    assert cc._cache_ttl_seconds([project]) == cc.UNFINGERPRINTED_CACHE_TTL_SECONDS
+    """No source at all, or an explicit json one, means lab files a stat can see."""
+    assert not cc.lab_sources_unfingerprinted([])
+    assert not cc.lab_sources_unfingerprinted([_ttl_project(tmp_path)])
+    assert not cc.lab_sources_unfingerprinted([_ttl_project(tmp_path, "json")])
 
 
 def test_a_custom_backend_shortens_the_ttl(tmp_path: Path) -> None:
-    """A non-file host source's digest never moves, so the TTL is the only bound."""
-    projects = [_ttl_project(tmp_path, "cmdb")]
-    assert cc._cache_ttl_seconds(projects) == cc.UNFINGERPRINTED_CACHE_TTL_SECONDS
-    assert cc.UNFINGERPRINTED_CACHE_TTL_SECONDS < cc.CACHE_TTL_SECONDS
+    """A non-file host source moves no input, so the TTL is the only bound.
 
-    # One custom project among json ones is enough — the cache entry is shared.
+    ``labs_hosts`` takes the live TTL then
+    (``otto.config.subcache_builders.labs_hosts_ttl_seconds``).
+    """
+    assert cc.lab_sources_unfingerprinted([_ttl_project(tmp_path, "cmdb")])
+
+    # One custom project among json ones is enough — the record is shared.
     mixed = [_ttl_project(tmp_path), _ttl_project(tmp_path, "cmdb")]
-    assert cc._cache_ttl_seconds(mixed) == cc.UNFINGERPRINTED_CACHE_TTL_SECONDS
+    assert cc.lab_sources_unfingerprinted(mixed)
 
 
 def test_a_project_double_without_lab_sources_reads_as_json(tmp_path: Path) -> None:
     """A double that declares no source must not be mistaken for a custom backend.
 
-    Guards the getattr(...) default and the reservations isinstance(...) check in
-    _has_unfingerprinted_source: without them, every mock-based project double in
-    the suite would silently take the short TTL.
+    Guards the getattr(...) default in ``lab_sources_unfingerprinted``: without
+    it, every mock-based project double in the suite would silently take the
+    short TTL.
     """
     # Each double pins `os_profiles`, which every project has: the profile
     # context reads it unguarded.
     bare = MagicMock(spec=["root", "os_profiles"])
     bare.os_profiles = {}
-    assert cc._cache_ttl_seconds([bare]) == cc.CACHE_TTL_SECONDS
+    assert not cc.lab_sources_unfingerprinted([bare])
 
     automocked = MagicMock()  # .lab_sources iterates empty; .reservation_settings is a Mock
 
     automocked.name = "sut"  # a scope record stores the name
     automocked.os_profiles = {}
-    assert cc._cache_ttl_seconds([automocked]) == cc.CACHE_TTL_SECONDS
-
-
-def test_read_cache_applies_the_short_ttl_to_a_custom_backend(tmp_path: Path, monkeypatch) -> None:
-    """An entry inside the long TTL but past the short one is served or not, by its stored class.
-
-    The writer decides the TTL class from the prepared sources and stores it
-    with the entry; the reader enforces the stored class and never asks again.
-    """
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    json_project = _ttl_project(tmp_path)
-    cache_file = cc._cache_path()
-    assert cache_file is not None
-    cache_file.parent.mkdir(parents=True, exist_ok=True)
-
-    six_hours_ago = int(time.time()) - 6 * 60 * 60
-    cache_file.write_text(json.dumps(_sections_file([json_project], generated_at=six_hours_ago)))
-    assert cc.read_cache([json_project]) is not None, "6h is well inside the 24h TTL"
-
-    custom = _ttl_project(tmp_path, "cmdb")
-    from otto.config.cache_sections import SECTIONS, section_digest
-
-    assert [section_digest(s, [custom]) for s in SECTIONS] == [
-        section_digest(s, [json_project]) for s in SECTIONS
-    ], "positive control: the digests are identical — only the TTL differs"
-    cache_file.write_text(json.dumps(_sections_file([custom], generated_at=six_hours_ago)))
-    assert cc.read_cache([custom]) is None, "6h is past the short TTL"
-
-    # ...and a FRESH entry is still served to that same custom project, so the
-    # short TTL bounds staleness rather than disabling the cache (which would
-    # put a full bootstrap behind every TAB).
-    cache_file.write_text(json.dumps(_sections_file([custom], generated_at=int(time.time()) - 60)))
-    assert cc.read_cache([custom]) is not None, "a 1-minute-old entry must still serve"
+    assert not cc.lab_sources_unfingerprinted([automocked])
 
 
 # ── Fingerprint coverage of the [[lab.sources]] host data ────────────────────
-
-
-@pytest.mark.parametrize(
-    ("spelling", "path_of"),
-    [
-        pytest.param("directory", lambda lab_dir: lab_dir, id="directory"),
-        pytest.param("json file", lambda lab_dir: lab_dir / "lab.json", id="json-file"),
-    ],
-)
-def test_fingerprint_moves_when_a_source_lab_file_is_edited(
-    tmp_path: Path, spelling: str, path_of
-) -> None:
-    """Editing a json source's lab file must move the digest.
-
-    The host ids behind ``otto host <TAB>`` come from these files, so a digest
-    that ignores them serves a stale host list until the 24h TTL expires — the
-    exact staleness the file-backed source is entitled to escape (a backend
-    with no file signal falls back to the short TTL instead).
-
-    Parametrized over BOTH ``paths`` spellings because the digest reads them
-    through the prepared source's ``lab_files()``: a digest
-    wired to the directory form alone would silently stop tracking a source
-    that names its ``.json`` file directly.
-    """
-    root = tmp_path / "sut"
-    root.mkdir(parents=True)
-    touch_settings(root)
-    lab_dir = tmp_path / "lab"
-    lab_dir.mkdir(parents=True)
-    lab_file = write_lab_json(lab_dir / "lab.json", [{"ip": "10.0.0.1", "element": "test1"}])
-
-    project = MagicMock()
-
-    project.name = "sut"  # a scope record stores the name
-    project.root = root
-    project.init = []
-    project.libs = []
-    project.tests = []
-    project.lab_sources = [_pending(f"fp/{spelling}", "json", root, paths=[str(path_of(lab_dir))])]
-
-    before = _names_digest([project])
-    write_lab_json(
-        lab_file,
-        [
-            {"ip": "10.0.0.1", "element": "test1"},
-            {"ip": "10.0.0.2", "element": "test2"},
-        ],
-    )
-
-    assert _names_digest([project]) != before, (
-        f"editing the lab file of a {spelling} source left the digest unchanged — "
-        "the cache cannot self-invalidate on host-data edits"
-    )
-
-
-def test_fingerprint_ignores_a_custom_source_with_no_files(tmp_path: Path) -> None:
-    """A source that reads no file contributes nothing — the TTL fallback covers it.
-
-    Pins the other half of the rule: an unregistered backend (unknown) and a
-    backend that is not file-backed contribute no lab key path, so the digest
-    is constant and ``_has_unfingerprinted_source`` is what shortens the TTL.
-    Hashing the project root here would give such a source a false invalidation
-    signal.
-    """
-    root = tmp_path / "sut"
-    root.mkdir(parents=True)
-    touch_settings(root)
-
-    project = MagicMock()
-
-    project.name = "sut"  # a scope record stores the name
-    project.root = root
-    project.init = []
-    project.libs = []
-    project.tests = []
-    project.lab_sources = [_pending("fp/cmdb#1", "cmdb", root)]
-
-    before = _names_digest([project])
-    (root / "anything.json").write_text("{}")
-    assert _names_digest([project]) == before
-    assert cc._has_unfingerprinted_source([project]) is True
-
-
-def test_write_cache_skips_empty_projects(tmp_path: Path, monkeypatch) -> None:
-    """Writing for empty projects must be a no-op — no file, no poisoned entry."""
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    cc.write_cache([], instructions=[{"name": "x", "options": []}], hosts=[])
-    assert not cc._cache_path().exists()  # type: ignore[union-attr]
-
-
-def test_read_cache_rejects_schema_mismatch(tmp_path: Path, monkeypatch) -> None:
-    """A cache whose top-level schema stamp is older is not consulted."""
-    from unittest.mock import MagicMock
-
-    fake_project = MagicMock()
-
-    fake_project.name = "sut"  # a scope record stores the name
-    fake_project.root = tmp_path / "sut"
-    fake_project.root.mkdir()
-    touch_settings(fake_project.root)
-    fake_project.init = []
-    fake_project.libs = []
-    fake_project.tests = []
-    # A MagicMock auto-attribute is not a table: bootstrap reads the inventory
-    # tables from the raw settings and refuses one, taking the cache write down.
-    fake_project.settings = {}
-
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    cache_file = cc._cache_path()
-    cache_file.parent.mkdir(parents=True, exist_ok=True)  # type: ignore[union-attr]
-    stale = _sections_file([fake_project])
-    stale["schema"] = cc.SCHEMA_VERSION - 1  # digests valid, stamp old
-    cache_file.write_text(json.dumps(stale))  # type: ignore[union-attr]
-
-    assert cc.read_cache([fake_project]) is None
 
 
 def test_serialize_options_handles_supported_kinds() -> None:
@@ -519,47 +233,9 @@ def test_a_counting_option_records_that_it_takes_no_value() -> None:
 
 
 def test_the_two_schema_constants_move_together() -> None:
-    import otto._shim_complete
+    import otto.subcache
 
-    assert otto._shim_complete.SCHEMA == cc.SCHEMA_VERSION == 39
-
-
-def test_an_older_cache_is_not_served(tmp_path: Path, monkeypatch) -> None:
-    """A version-33 file, whatever it holds, is a miss."""
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    project = MagicMock()
-    project.name = "sut"  # a scope record stores the name
-    project.root = tmp_path / "sut"
-    project.root.mkdir()
-    touch_settings(project.root)
-    project.init = []
-    project.libs = []
-    project.tests = []
-    project.settings = {}
-    cache_file = cc._cache_path()
-    cache_file.parent.mkdir(parents=True, exist_ok=True)  # type: ignore[union-attr]
-    current = _sections_file([project])
-    cache_file.write_text(json.dumps(current))  # type: ignore[union-attr]
-    assert cc.read_cache([project]) is not None
-    cache_file.write_text(json.dumps({**current, "schema": 33}))  # type: ignore[union-attr]
-    assert cc.read_cache([project]) is None
-
-
-def test_the_option_candidates_round_trip(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    project = MagicMock()
-    project.name = "sut"  # a scope record stores the name
-    project.root = tmp_path / "sut"
-    project.root.mkdir()
-    touch_settings(project.root)
-    project.init = []
-    project.libs = []
-    project.tests = []
-    project.settings = {}
-    found = {"rows": {"m:C": [{"name": "x"}]}, "uses": [{"key": "m:C", "project": "a",
-                                                          "entries": ["flash"]}]}  # fmt: skip
-    cc.write_cache([project], [], [], option_candidates=found)
-    assert (cc.read_cache([project]) or {})["option_candidates"] == found
+    assert otto.subcache.SCHEMA == cc.SCHEMA_VERSION == 40
 
 
 # ---------------------------------------------------------------------------
@@ -649,37 +325,6 @@ def test_collect_backend_names_includes_builtins():
     by_name = {e["name"]: e["host_families"] for e in snap["transfer_backends"]}
     assert by_name["scp"] == ["unix"]
     assert by_name["console"] == ["embedded"]
-
-
-def test_write_read_cache_round_trips_backend_names(tmp_path: Path, monkeypatch) -> None:
-    from unittest.mock import MagicMock
-
-    from otto.config import completion_cache as cc
-
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    fake_project = MagicMock()
-    fake_project.name = "sut"  # a scope record stores the name
-    fake_project.root = tmp_path / "sut"
-    fake_project.root.mkdir()
-    touch_settings(fake_project.root)
-    fake_project.init = []
-    fake_project.libs = []
-    fake_project.tests = []
-    # A MagicMock auto-attribute is not a table: bootstrap reads the inventory
-    # tables from the raw settings and refuses one, taking the cache write down.
-    fake_project.settings = {}
-
-    cc.write_cache(
-        [fake_project],
-        instructions=[],
-        hosts=[],
-        term_backends=["ssh", "telnet"],
-        transfer_backends=[{"name": "scp", "host_families": ["unix"]}],
-    )
-    out = cc.read_cache([fake_project])
-    assert out is not None
-    assert out["term_backends"] == ["ssh", "telnet"]
-    assert out["transfer_backends"] == [{"name": "scp", "host_families": ["unix"]}]
 
 
 # ---------------------------------------------------------------------------
@@ -1005,145 +650,6 @@ class TestCollectCliCommandChildren:
             CLI_COMMANDS.unregister(name="cbtool")
 
 
-def test_write_read_cache_round_trips_commands(tmp_path: Path, monkeypatch) -> None:
-    """write_cache/read_cache carry the 'commands' key through a round trip."""
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    fake_project = MagicMock()
-    fake_project.name = "sut"  # a scope record stores the name
-    fake_project.root = tmp_path / "sut"
-    fake_project.root.mkdir()
-    touch_settings(fake_project.root)
-    fake_project.init = []
-    fake_project.libs = []
-    fake_project.tests = []
-    # A MagicMock auto-attribute is not a table: bootstrap reads the inventory
-    # tables from the raw settings and refuses one, taking the cache write down.
-    fake_project.settings = {}
-
-    cc.write_cache(
-        [fake_project],
-        instructions=[],
-        hosts=[],
-        commands=[{"name": "e2etool", "help": "Tool.", "lab_free": False}],
-    )
-    out = cc.read_cache([fake_project])
-    assert out is not None
-    assert out["commands"] == [{"name": "e2etool", "help": "Tool.", "lab_free": False}]
-
-
-def test_read_cache_defaults_commands_to_empty_list(tmp_path: Path, monkeypatch) -> None:
-    """A cache entry written without 'commands' reads back as an empty list."""
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    fake_project = MagicMock()
-    fake_project.name = "sut"  # a scope record stores the name
-    fake_project.root = tmp_path / "sut"
-    fake_project.root.mkdir()
-    touch_settings(fake_project.root)
-    fake_project.init = []
-    fake_project.libs = []
-    fake_project.tests = []
-    # A MagicMock auto-attribute is not a table: bootstrap reads the inventory
-    # tables from the raw settings and refuses one, taking the cache write down.
-    fake_project.settings = {}
-
-    cc.write_cache([fake_project], instructions=[], hosts=[])
-    out = cc.read_cache([fake_project])
-    assert out is not None
-    assert out["commands"] == []
-
-
-def test_write_read_cache_round_trips_hosts_by_lab(tmp_path: Path, monkeypatch) -> None:
-    """write_cache/read_cache carry the 'hosts_by_lab' map through a round trip."""
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    fake_project = MagicMock()
-    fake_project.name = "sut"  # a scope record stores the name
-    fake_project.root = tmp_path / "sut"
-    fake_project.root.mkdir()
-    touch_settings(fake_project.root)
-    fake_project.init = []
-    fake_project.libs = []
-    fake_project.tests = []
-    # A MagicMock auto-attribute is not a table: bootstrap reads the inventory
-    # tables from the raw settings and refuses one, taking the cache write down.
-    fake_project.settings = {}
-
-    cc.write_cache(
-        [fake_project],
-        instructions=[],
-        hosts=["test1", "alt2"],
-        hosts_by_lab={"unix": ["test1"], "unix_alt": ["alt2"]},
-    )
-    out = cc.read_cache([fake_project])
-    assert out is not None
-    assert out["hosts_by_lab"] == {"unix": ["test1"], "unix_alt": ["alt2"]}
-
-
-def test_read_cache_defaults_hosts_by_lab_to_empty_dict(tmp_path: Path, monkeypatch) -> None:
-    """A cache entry written without 'hosts_by_lab' reads back as an empty dict."""
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    fake_project = MagicMock()
-    fake_project.name = "sut"  # a scope record stores the name
-    fake_project.root = tmp_path / "sut"
-    fake_project.root.mkdir()
-    touch_settings(fake_project.root)
-    fake_project.init = []
-    fake_project.libs = []
-    fake_project.tests = []
-    # A MagicMock auto-attribute is not a table: bootstrap reads the inventory
-    # tables from the raw settings and refuses one, taking the cache write down.
-    fake_project.settings = {}
-
-    cc.write_cache([fake_project], instructions=[], hosts=[])
-    out = cc.read_cache([fake_project])
-    assert out is not None
-    assert out["hosts_by_lab"] == {}
-
-
-def test_write_read_cache_round_trips_the_class_map_projects_and_links(tmp_path, monkeypatch):
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    fake_project = MagicMock()
-    fake_project.name = "sut"  # a scope record stores the name
-    fake_project.root = tmp_path / "sut"
-    fake_project.root.mkdir()
-    touch_settings(fake_project.root)
-    fake_project.init = []
-    fake_project.libs = []
-    fake_project.tests = []
-    fake_project.settings = {}
-    cc.write_cache(
-        [fake_project],
-        instructions=[],
-        hosts=["z1"],
-        host_classes_by_id={"z1": "zephyr"},
-        projects=["b", "a"],
-        links=[{"id": "l", "hosts": ["z1", "u1"]}],
-    )
-    out = cc.read_cache([fake_project])
-    assert out is not None
-    assert out["host_classes_by_id"] == {"z1": "zephyr"}
-    assert out["projects"] == ["b", "a"]
-    assert out["links"] == [{"id": "l", "hosts": ["z1", "u1"]}]
-
-
-def test_read_cache_rejects_a_malformed_class_map(tmp_path, monkeypatch):
-    """A dict is what every consumer indexes; anything else is a miss, not a crash."""
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    fake_project = MagicMock()
-    fake_project.name = "sut"  # a scope record stores the name
-    fake_project.root = tmp_path / "sut"
-    fake_project.root.mkdir()
-    touch_settings(fake_project.root)
-    fake_project.init = []
-    fake_project.libs = []
-    fake_project.tests = []
-    fake_project.settings = {}
-    cc.write_cache([fake_project], instructions=[], hosts=[])
-    data = json.loads(cc._cache_path().read_text())
-    data["sections"]["names"]["payload"]["host_classes_by_id"] = ["not", "a", "dict"]
-    cc._cache_path().write_text(json.dumps(data))
-    assert cc.read_cache([fake_project]) is None
-
-
 # ---------------------------------------------------------------------------
 # collect_docker_capable_host_ids — lab.json reading + docker_capable filter
 # ---------------------------------------------------------------------------
@@ -1243,128 +749,6 @@ def test_collect_skips_non_list_elements_section(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # The names digest — init-module resolution branches + determinism
 # ---------------------------------------------------------------------------
-
-
-def _make_fingerprint_project(
-    tmp_path: Path,
-    *,
-    init: list[str],
-    libs: list[Path],
-    labs: list[Path] | None = None,
-) -> MagicMock:
-    """Build a fake Project suitable for names-digest tests."""
-    fake_project = MagicMock()
-    fake_project.name = "sut"  # a scope record stores the name
-    fake_project.root = tmp_path / "sut"
-    fake_project.root.mkdir(parents=True, exist_ok=True)
-    touch_settings(fake_project.root)
-    fake_project.init = init
-    fake_project.libs = libs
-    fake_project.tests = []
-    # A MagicMock auto-attribute is not a table: bootstrap reads the inventory
-    # tables from the raw settings and refuses one, taking the cache write down.
-    fake_project.settings = {}
-    fake_project.lab_sources = json_lab_sources(fake_project.root, labs) if labs else []
-    return fake_project
-
-
-def test_fingerprint_resolves_single_py_module(tmp_path: Path) -> None:
-    """A single-file init module (lib/foo.py) is hashed via the resolved path."""
-    lib_dir = tmp_path / "lib"
-    lib_dir.mkdir()
-    (lib_dir / "mymod.py").write_text("# init module")
-
-    project = _make_fingerprint_project(
-        tmp_path,
-        init=["mymod"],
-        libs=[lib_dir],
-    )
-    d1 = _names_digest([project])
-    assert isinstance(d1, str)
-    assert len(d1) == 64  # sha256 hex
-
-
-def test_fingerprint_unresolved_module_token(tmp_path: Path) -> None:
-    """An unresolvable init token produces a DISTINCT fingerprint from the resolved case."""
-    lib_dir = tmp_path / "lib"
-    lib_dir.mkdir()
-    (lib_dir / "mymod.py").write_text("# init module")
-
-    project_resolved = _make_fingerprint_project(
-        tmp_path / "resolved",
-        init=["mymod"],
-        libs=[lib_dir],
-    )
-    project_unresolved = _make_fingerprint_project(
-        tmp_path / "unresolved",
-        init=["no_such_module.sub.path"],
-        libs=[lib_dir],
-    )
-
-    d_resolved = _names_digest([project_resolved])
-    d_unresolved = _names_digest([project_unresolved])
-
-    assert d_resolved != d_unresolved
-
-
-def test_an_unresolved_init_module_shortens_the_ttl(tmp_path: Path) -> None:
-    """An init name that never resolves under ``libs`` hashes as the literal
-    string ``unresolved:<name>`` (see ``test_fingerprint_unresolved_module_token``)
-    — a plugin upgrade neither moves that string nor invalidates the entry,
-    so a project declaring one needs the same short TTL the other
-    unfingerprinted sources get.
-    """
-    project = _make_fingerprint_project(tmp_path, init=["no_such_plugin"], libs=[])
-    assert cc._has_unfingerprinted_source([project]) is True
-    assert cc._cache_ttl_seconds([project]) == cc.UNFINGERPRINTED_CACHE_TTL_SECONDS
-
-
-def test_a_resolved_init_module_keeps_the_long_ttl(tmp_path: Path) -> None:
-    """The positive control: a module that DOES resolve must not be flagged."""
-    lib_dir = tmp_path / "lib"
-    lib_dir.mkdir()
-    (lib_dir / "myplugin.py").write_text("# init module")
-
-    project = _make_fingerprint_project(tmp_path, init=["myplugin"], libs=[lib_dir])
-    assert cc._has_unfingerprinted_source([project]) is False
-    assert cc._cache_ttl_seconds([project]) == cc.CACHE_TTL_SECONDS
-
-
-def test_fingerprint_resolves_package_dir_module(tmp_path: Path) -> None:
-    """A package-directory init module (lib/mypkg/__init__.py) is hashed via rglob."""
-    lib_dir = tmp_path / "lib"
-    lib_dir.mkdir()
-    pkg_dir = lib_dir / "mypkg"
-    pkg_dir.mkdir()
-    (pkg_dir / "__init__.py").write_text("# package init")
-    (pkg_dir / "helpers.py").write_text("# helper")
-
-    project = _make_fingerprint_project(
-        tmp_path,
-        init=["mypkg"],
-        libs=[lib_dir],
-    )
-    digest = _names_digest([project])
-    assert isinstance(digest, str)
-    assert len(digest) == 64  # sha256 hex
-
-
-def test_fingerprint_is_deterministic(tmp_path: Path) -> None:
-    """Digesting the same project set twice returns equal digests."""
-    lib_dir = tmp_path / "lib"
-    lib_dir.mkdir()
-    (lib_dir / "mymod.py").write_text("# init module")
-
-    project = _make_fingerprint_project(
-        tmp_path,
-        init=["mymod"],
-        libs=[lib_dir],
-    )
-
-    d1 = _names_digest([project])
-    d2 = _names_digest([project])
-
-    assert d1 == d2
 
 
 def test_collect_skips_corrupt_json(tmp_path: Path) -> None:
@@ -1632,10 +1016,8 @@ def test_declining_loader_module_does_not_escape_collect_cli_commands(monkeypatc
     ``collect_cli_commands`` imports each non-otto command's ``"pkg.mod:attr"``
     loader. A module-level ``pytest.importorskip`` there raises ``Skipped`` —
     rooted at ``BaseException``, so an ``except Exception`` seam misses it. It
-    escapes ``entry()`` from ``section.collect`` inside
-    ``write_completion_cache``, outside the ``suppress(OSError)``, and
-    tracebacks out of EVERY command including
-    ``otto --help``, and into the shell mid-TAB.
+    would escape a sub-cache build (the ``registered`` builder collects the
+    commands) and, on the full path, every command including ``otto --help``.
     """
     import sys
 
@@ -1666,11 +1048,11 @@ def test_declining_loader_module_does_not_escape_collect_cli_commands(monkeypatc
     assert "options" not in entry
 
 
-# ── docker use-case names: collect -> write -> read -> completer ─────────────
+# ── docker use-case names: collected across projects ─────────────────────────
 
 
 def _cache_project(tmp_path: Path, name: str = "sut") -> MagicMock:
-    """A project double `write_cache`/`read_cache` will actually key on.
+    """A project double the collectors will actually read.
 
     ``settings = {}`` is not decoration: bootstrap reads a project's
     inventory tables from its raw ``settings`` through
@@ -1707,97 +1089,22 @@ def test_collect_docker_use_case_names_dedupes_across_projects(tmp_path: Path) -
     assert cc.collect_docker_use_case_names([a, b]) == ["integration", "soak"]
 
 
-def test_write_read_cache_round_trips_docker_use_cases(tmp_path: Path, monkeypatch) -> None:
-    """The REAL write -> read path, unpatched, end to end.
+@pytest.mark.parametrize(
+    ("key", "bad"),
+    [("host_classes_by_id", ["not", "a", "dict"]), ("docker_use_cases", "integration")],
+)
+def test_a_malformed_value_fails_its_keys_check(key, bad):
+    """A value every consumer indexes or iterates: anything else reads as invalid, not a crash.
 
-    The completer tests in ``tests/unit/docker/test_cli.py`` hand
-    ``get_completion_names`` a dict they built themselves, so they stay green
-    against a ``write_cache`` that never writes the key at all. This is the
-    half that would notice: collect the names off a project, write them, read them
-    back off DISK, and then feed that exact payload to the completer the way
-    ``otto docker compose up <TAB>`` does.
+    ``docker_use_cases`` as a string would be iterated one character at a time.
     """
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    project = _cache_project(tmp_path)
-    project.docker_settings.use_cases = (_use_case("soak"), _use_case("integration"))
-
-    names = cc.collect_docker_use_case_names([project])
-    cc.write_cache([project], instructions=[], hosts=[], docker_use_cases=names)
-
-    out = cc.read_cache([project])
-    assert out is not None
-    assert out["docker_use_cases"] == ["integration", "soak"], (
-        "write_cache did not persist docker_use_cases, or read_cache did not return it"
-    )
-
-    # ...and the file on disk really carries the key, not just the reader's default.
-    data = json.loads(cc._cache_path().read_text())  # type: ignore[union-attr]
-    assert data["sections"]["names"]["payload"]["docker_use_cases"] == ["integration", "soak"]
-    assert data["schema"] == cc.SCHEMA_VERSION
-
-    # The consumer end: the completer serves exactly what came off disk.
-    from otto.cli.docker import _use_case_completer
-
-    with mock.patch("otto.registry.get_completion_names", return_value=out):
-        assert _use_case_completer(MagicMock(), "i") == ["integration"]
+    assert not cc.names_key_valid({key: bad}, key)
 
 
-def test_a_v13_entry_is_not_served_for_docker_use_cases(tmp_path: Path, monkeypatch) -> None:
-    """A surviving pre-v14 entry must never be served, as an executable claim.
-
-    ``read_cache`` defaults ``docker_use_cases`` to ``[]``, so an old entry
-    would validate as an EMPTY list rather than missing — the completer's
-    ``isinstance(..., list)`` guard would then take the cache branch and
-    offer nothing instead of falling back to a live scan. Under v14 the
-    per-entry schema stamp made it miss; under the v15 sections layout the
-    whole fingerprint-keyed file has no ``"schema"``/``"sections"`` keys
-    and misses structurally. The planted file stays byte-shaped as the
-    genuine artifact an upgrade finds on disk.
-    """
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    project = _cache_project(tmp_path)
-    cache_file = cc._cache_path()
-    cache_file.parent.mkdir(parents=True, exist_ok=True)  # type: ignore[union-attr]
-    entry = {
-        "schema_version": 13,  # the version that predates docker_use_cases
-        "generated_at": int(time.time()),
-        "instructions": [],
-        "suites": [],
-        "hosts": [],
-    }
-    cache_file.write_text(  # type: ignore[union-attr]
-        json.dumps({_names_digest([project]): entry})
-    )
-
-    assert cc.read_cache([project]) is None, (
-        "a pre-v14 entry was served, so it would answer `otto docker compose up <TAB>` "
-        "with an empty use-case list"
-    )
+def test_the_workspace_cache_home_is_none_when_the_cache_is_off(cache_off, tmp_path):
+    assert cc.workspace_cache_home() is None
+    assert cc.workspace_cache_home(tmp_path) is None
 
 
-def test_a_non_list_docker_use_cases_entry_is_rejected(tmp_path: Path, monkeypatch) -> None:
-    """The new validation arm: a corrupt value fails the whole entry, not the
-    reader. Without it the completer would iterate a string one char at a time."""
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    project = _cache_project(tmp_path)
-    cc.write_cache([project], instructions=[], hosts=[], docker_use_cases=["integration"])
-
-    cache_file = cc._cache_path()
-    data = json.loads(cache_file.read_text())  # type: ignore[union-attr]
-    payload = data["sections"]["names"]["payload"]
-    payload["docker_use_cases"] = "integration"  # a string, not a list
-    cache_file.write_text(json.dumps(data))  # type: ignore[union-attr]
-
-    assert cc.read_cache([project]) is None
-
-
-def test_cache_path_is_none_when_the_cache_is_off(cache_off):
-    assert cc._cache_path() is None
-
-
-def test_cache_path_with_a_home_is_none_when_the_cache_is_off(cache_off, tmp_path):
-    assert cc._cache_path(tmp_path) is None
-
-
-def test_cache_path_with_a_home_uses_it_when_on(tmp_path):
-    assert cc._cache_path(tmp_path) == tmp_path / cc.CACHE_FILENAME
+def test_the_workspace_cache_home_is_the_given_home_when_on(tmp_path):
+    assert cc.workspace_cache_home(tmp_path) == tmp_path

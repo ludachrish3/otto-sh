@@ -1,30 +1,27 @@
-"""The warm completion readers never prepare a lab source or glob its files.
+"""The lab key paths, and the readers that keep them, never prepare a lab source or glob.
 
-The cache writer runs after init: from each source's prepared facts it
-computes the lab key paths (the files, then the directories they were found
-in) and stores them, with the entry's TTL class, beside the entry. The warm
-readers (``read_sections``, ``read_tunnel_ids``, ``inspect_section``)
-validate against those stored values: they stat what was stored and never
-call ``prepared_lab_sources``, a config model or ``expand_lab_files``. A new
-file matching a glob still invalidates, because it moves its directory's
-mtime, and that directory is one of the stored key paths.
+A builder runs after init: from each source's prepared facts it computes the
+lab key paths (:func:`otto.config.cache_sections.lab_key_paths`: the files,
+then the directories they were found in) and records them as inputs. The
+dynamic tunnel ids store them with their entry and re-stat them
+(``read_tunnel_ids``), never calling ``prepared_lab_sources``, a config model
+or ``expand_lab_files``. A new file matching a glob still invalidates, because
+it moves its directory's mtime, and that directory is one of the stored key
+paths. ``otto cache info`` names each source's files (``describe_lab_sources``).
 """
 
-import json
 import os
-import time
 from pathlib import Path
 
 import pytest
 
 import otto.config.completion_cache as cc
-from otto.config.cache_sections import write_section
+from otto.config.cache_sections import lab_key_paths
 from otto.config.project import Project
 from otto.host.os_profile import ProfileContext
 from tests._fixtures.labdata import write_lab_json
 from tests._fixtures.project_scaffold import make_project
-
-_PAYLOAD = {"instructions": [], "hosts": ["dut"]}
+from tests._fixtures.subcache_records import rewrite_record
 
 
 @pytest.fixture(autouse=True)
@@ -62,69 +59,10 @@ def _new_match(project: Project) -> None:
     os.utime(labs, ns=(before + 2_000_000_000, before + 2_000_000_000))
 
 
-def _cache_data() -> dict:
-    path = cc._cache_path()
-    assert path is not None
-    return json.loads(path.read_text())
-
-
-def _rewrite(data: dict) -> None:
-    path = cc._cache_path()
-    assert path is not None
-    path.write_text(json.dumps(data))
-
-
-def test_the_warm_reader_never_prepares_or_globs(tmp_path, monkeypatch):
+def test_the_lab_key_paths_are_the_files_then_their_directories(tmp_path):
     project = _glob_project(tmp_path)
-    write_section([project], "names", _PAYLOAD)
-    _poison(monkeypatch)
-    payloads = cc.read_sections([project], ["names"])
-    assert payloads == {"names": _PAYLOAD}
-
-
-def test_the_writer_stores_the_lab_key_paths_and_the_ttl_class(tmp_path):
-    project = _glob_project(tmp_path)
-    write_section([project], "names", _PAYLOAD)
-    entry = _cache_data()["sections"]["names"]
     labs = project.root / "labs"
-    assert entry["lab_key_paths"] == [str(labs / "a.json"), str(labs)]
-    assert entry["ttl_seconds"] == cc.CACHE_TTL_SECONDS
-
-
-def test_a_new_glob_match_invalidates(tmp_path):
-    project = _glob_project(tmp_path)
-    write_section([project], "names", _PAYLOAD)
-    assert cc.read_sections([project], ["names"]) is not None
-    _new_match(project)
-    assert cc.read_sections([project], ["names"]) is None
-
-
-def test_a_not_file_backed_source_stores_its_ttl_class(tmp_path, monkeypatch):
-    from otto.labs.registry import register_lab_repository
-    from otto.models.base import OttoModel
-
-    class NoFilesConfig(OttoModel):
-        """A custom source's config: no prepared facts, so nothing to fingerprint."""
-
-    def no_files(c):
-        raise AssertionError("the cache never builds a source to judge it")
-
-    register_lab_repository("no-files", config=NoFilesConfig, factory=no_files)
-    root = tmp_path / "sut"
-    make_project(root, extra='[[lab.sources]]\nbackend = "no-files"\n')
-    project = Project(root=root)
-    write_section([project], "names", _PAYLOAD)
-    entry = _cache_data()["sections"]["names"]
-    assert entry["ttl_seconds"] == cc.UNFINGERPRINTED_CACHE_TTL_SECONDS
-    assert entry["lab_key_paths"] == []
-
-    _poison(monkeypatch)
-    monkeypatch.setattr(NoFilesConfig, "model_validate", classmethod(lambda *a, **k: 1 / 0))
-    assert cc.read_sections([project], ["names"]) == {"names": _PAYLOAD}
-    # Older than the short TTL, younger than the long one: the stored class decides.
-    stale = time.time() + cc.UNFINGERPRINTED_CACHE_TTL_SECONDS + 1
-    monkeypatch.setattr(cc.time, "time", lambda: stale)
-    assert cc.read_sections([project], ["names"]) is None
+    assert lab_key_paths([project]) == [labs / "a.json", labs]
 
 
 def test_cache_info_describes_each_source_by_what_it_reads(tmp_path):
@@ -170,13 +108,6 @@ def test_the_tunnel_id_reader_never_prepares_or_globs(tmp_path, monkeypatch):
     assert cc.read_tunnel_ids([project]) == ["tun-abc123def456-22"]
 
 
-def test_cache_info_never_prepares_or_globs(tmp_path, monkeypatch):
-    project = _glob_project(tmp_path)
-    write_section([project], "names", _PAYLOAD)
-    _poison(monkeypatch)
-    assert cc.inspect_section([project], "names").state == "fresh"
-
-
 def test_a_new_glob_match_invalidates_tunnel_ids(tmp_path):
     project = _glob_project(tmp_path)
     cc.record_tunnel_ids([project], ["tun-abc123def456-22"])
@@ -203,55 +134,27 @@ def test_registering_an_unknown_source_s_backend_moves_the_tunnel_key(tmp_path):
     assert cc.read_tunnel_ids([project]) is None
 
 
-@pytest.mark.parametrize("dropped", ["lab_key_paths", "ttl_seconds"])
-def test_an_entry_without_stored_lab_keys_is_a_miss(tmp_path, dropped):
-    """A cache written by the previous otto stores no lab keys: a miss, never a traceback."""
-    project = _glob_project(tmp_path)
-    write_section([project], "names", _PAYLOAD)
-    data = _cache_data()
-    del data["sections"]["names"][dropped]
-    _rewrite(data)
-    assert cc.read_sections([project], ["names"]) is None
-    assert cc.inspect_section([project], "names").state != "fresh"
-
-
-@pytest.mark.parametrize(
-    ("field", "value"), [("lab_key_paths", "labs"), ("lab_key_paths", [1]), ("ttl_seconds", "1")]
-)
-def test_an_entry_with_ill_typed_lab_keys_is_a_miss(tmp_path, field, value):
-    project = _glob_project(tmp_path)
-    write_section([project], "names", _PAYLOAD)
-    data = _cache_data()
-    data["sections"]["names"][field] = value
-    _rewrite(data)
-    assert cc.read_sections([project], ["names"]) is None
-
-
-def test_a_cache_at_the_previous_schema_is_a_miss(tmp_path):
-    project = _glob_project(tmp_path)
-    write_section([project], "names", _PAYLOAD)
-    data = _cache_data()
-    data["schema"] = cc.SCHEMA_VERSION - 1
-    _rewrite(data)
-    assert cc.read_sections([project], ["names"]) is None
-
-
 @pytest.mark.parametrize("dropped", ["lab_key_paths", "lab_digest"])
 def test_a_tunnel_entry_without_stored_lab_keys_is_a_miss(tmp_path, dropped):
     project = _glob_project(tmp_path)
     cc.record_tunnel_ids([project], ["tun-abc123def456-22"])
-    data = _cache_data()
-    (entry,) = data[cc.DYNAMIC_TUNNELS_KEY].values()
-    del entry[dropped]
-    _rewrite(data)
+    rewrite_record("tunnels", lambda p: _only_entry(p).pop(dropped))
     assert cc.read_tunnel_ids([project]) is None
 
 
 def test_a_tunnel_entry_at_the_previous_schema_is_a_miss(tmp_path):
     project = _glob_project(tmp_path)
     cc.record_tunnel_ids([project], ["tun-abc123def456-22"])
-    data = _cache_data()
-    (entry,) = data[cc.DYNAMIC_TUNNELS_KEY].values()
-    entry["schema_version"] = cc.DYNAMIC_TUNNELS_SCHEMA_VERSION - 1
-    _rewrite(data)
+    rewrite_record(
+        "tunnels",
+        lambda p: _only_entry(p).__setitem__(
+            "schema_version", cc.DYNAMIC_TUNNELS_SCHEMA_VERSION - 1
+        ),
+    )
     assert cc.read_tunnel_ids([project]) is None
+
+
+def _only_entry(payload: dict) -> dict:
+    """The one tunnel entry the ``tunnels`` record's namespace holds."""
+    (entry,) = payload[cc.DYNAMIC_TUNNELS_KEY].values()
+    return entry

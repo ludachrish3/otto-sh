@@ -173,17 +173,19 @@ jobs:
   # Depth 2: on a pull request the checkout is the merge commit, and the repeat
   # reads its diff against the first parent.
   #
-  # 120 minutes, the repeat's own limit, not its lane's 60: the repeat runs
+  # 240 minutes, the repeat's own limit, not its lane's 60: the repeat runs
   # each changed test file CHANGED_REPEAT_COUNT times (noxfile.py), so its time
   # grows with the diff, where a lane's does not. A pull request that changed
-  # about 250 unit test files (#1615) was cancelled at 60 minutes at 83%, with
-  # no test failed, on every Python. The limit still ends a stalled runner.
+  # about 250 unit test files (#1615) was cancelled at 60 minutes at 83%, and
+  # one that changed 105 test files, some of them long (#2241), at 120 minutes
+  # at 67%, each with no test failed, on every Python. The limit still ends a
+  # stalled runner.
   repeat-primary:
     needs: [gate-admission]
     if: github.event_name == 'pull_request'
     name: ${{ matrix.repeat }}-3.10
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     # The lane's env, for the same reason: a repeated template test asserts
     # the binding its lane asserts.
     env:
@@ -238,7 +240,7 @@ jobs:
     if: github.event_name == 'pull_request'
     name: ${{ matrix.repeat }}-3.15
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -289,7 +291,7 @@ jobs:
     if: github.event_name == 'pull_request'
     name: tests_changed_repeat_unit-${{ matrix.python }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:

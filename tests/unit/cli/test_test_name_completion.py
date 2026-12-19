@@ -1,21 +1,20 @@
-"""``otto test <TAB>`` offers what pytest collected: seeded once, checked behind the answer.
+"""``otto test <TAB>`` offers what pytest collected: built once, checked behind the answer.
 
-The first TAB with no table waits once for the collect child, which seeds the
-whole tree. Every later TAB answers at once with what each file held when
-last collected, stat'ing nothing the tables track, exactly as the
-console-script shim does; once the check window has lapsed it asks for the
-child, detached, once the answer is written, and the child re-collects
-exactly what moved. Design:
-``docs/superpowers/specs/2026-09-27-test-name-cache-design.md`` §9.1-§9.2 and §13.
+A test table is a sub-cache (``otto.subcache``, ``table:<root>``): the first
+TAB with none has the refresher build it, and every later TAB answers at once
+with what each file held when last collected, stat'ing nothing the table
+tracks, exactly as the console-script shim does (both read it through
+``otto._shim_complete.table_view``). Once its check window has lapsed the
+view notes it due, the answer is given, and the refresher's check
+(``otto.config.refresher.check_and_build`` with
+``otto.config.subcache_builders.check_table``) re-collects exactly what moved.
 
-The child's process boundary is replaced by a fake ``subprocess.run`` that
-runs :func:`~otto.config.collected_tests.collect_child_main` in this process,
-so every pytest session it starts is a real one over a generated project whose
+The refresher's check runs in this process here (:func:`_check_tables`), so
+every pytest session it starts is a real one over a generated project whose
 modules log their import. The end-to-end test at the bottom runs the real
-``otto`` console script, detached child included.
+``otto`` console script, detached refresher included.
 """
 
-import json
 import os
 import subprocess
 import sys
@@ -26,12 +25,23 @@ import pytest
 
 from otto.cli.test import _markers_completer, _names_completer
 from otto.config import collected_tests as tr
-from otto.config import completion_cache as cc
 from otto.config.env import is_otto_env_var
+from otto.subcache import (
+    BUILD_TIMEOUT_ENV_VAR,
+    NamesView,
+    locate_workspace_dir,
+    read_inputs,
+    read_record,
+    record_path,
+    schema_dir,
+    table_id,
+    workspace_roots,
+)
 from otto.suite import run_tests
-from otto.suite.run import _refresh_tables
 from tests._fixtures.clickctx import chain
 from tests._fixtures.import_log_project import ImportLogProject, logged_test
+from tests._fixtures.recorded_tab import settle
+from tests._fixtures.subcache_records import rewrite_record
 
 _A = "class TestA:\n" + logged_test("test_a1", "    ") + "\n" + logged_test("test_a2", "    ")
 _B = logged_test("test_b1")
@@ -49,15 +59,86 @@ def _projects():
     return get_projects()
 
 
-def _tab(incomplete: str = "") -> list[str]:
-    """``otto test <TAB>`` with no selection: every project's names."""
-    return _names_completer(chain("otto", "test", root_params={}), incomplete)
+_LAST_DUE: list[str] = []
+"""The ids the last :func:`_tab`'s view noted due: what ``entry()`` queues after the answer."""
+
+
+def _tab(incomplete: str = "", completer=None) -> list[str]:
+    """``otto test <TAB>`` with no selection, through a view of this workspace's sub-caches.
+
+    As ``entry()`` installs it for click; the ids it found due are kept in
+    :data:`_LAST_DUE`. The ``projects`` record, which names every project's
+    root, is built first if missing (the tables are what is under test).
+    """
+    from otto import registry
+    from otto.config.completion_cache import subcache_dir
+
+    directory = subcache_dir()
+    assert directory is not None
+    if read_record(record_path(str(directory), "projects")) is None:
+        _check(["projects"])
+    view = NamesView(str(directory), time.time())
+    registry.set_completion_names(view)
+    try:
+        found = (completer or _names_completer)(chain("otto", "test", root_params={}), incomplete)
+    finally:
+        registry.set_completion_names(None)
+    _LAST_DUE[:] = view.due
+    return found
+
+
+def _table_ids() -> list[str]:
+    return [table_id(str(p.root)) for p in _projects()]
+
+
+def _check_tables() -> list[str]:
+    """The refresher's check of every project's table, in this process: each outcome.
+
+    A missing table is built, one whose window lapsed is checked (and rebuilt
+    when what it tracks moved), one inside its window is left alone.
+    """
+    return _check(_table_ids())
+
+
+def _check(ids: "list[str]") -> list[str]:
+    """The refresher's check of each sub-cache in *ids*, in this process: each outcome."""
+    from otto.cli.main import _completion_collectors
+    from otto.config.completion_cache import subcache_dir
+    from otto.config.refresher import BuildContext, check_and_build
+
+    projects = _projects()
+    ctx = BuildContext.ready(projects, [], _completion_collectors(projects))
+    directory = subcache_dir()
+    assert directory is not None
+    return [check_and_build(directory, i, ctx, time.time()) for i in ids]
+
+
+def _age_the_check(seconds: float = 3600) -> None:
+    """Date every table's last check *seconds* ago, as that long without a TAB would."""
+    from otto.config.completion_cache import subcache_dir
+
+    directory = str(subcache_dir())
+    for sub_id in _table_ids():
+        if read_record(record_path(directory, sub_id)) is not None:
+            rewrite_record(sub_id, checked_at=time.time() - seconds)
 
 
 @pytest.fixture(autouse=True)
 def _own_home(tmp_path, monkeypatch):
-    """A home of this test's own: the collect lock and cooldown are per workspace home."""
+    """A home of this test's own: the sub-caches are per workspace home."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
+
+
+@pytest.fixture
+def one_project(one_project, monkeypatch):
+    """The shared fixture's project, also on ``OTTOPATH``: the refresher's check discovers it."""
+
+    def make(**kwargs):
+        root = one_project(**kwargs)
+        monkeypatch.setenv("OTTOPATH", str(root))
+        return root
+
+    return make
 
 
 @pytest.fixture
@@ -102,265 +183,14 @@ def sessions(monkeypatch) -> list:
     return seen
 
 
-@pytest.fixture
-def child(monkeypatch) -> list:
-    """The waited-for collect child, run in this process; each call's argv is recorded."""
-    calls: list = []
-
-    def run(argv, **kwargs):
-        calls.append({"argv": argv, **kwargs})
-        assert kwargs["env"][cc.DUMP_TESTS_ENV_VAR] == "1"
-        code = tr.collect_child_main(_projects, _refresh_tables)
-        return subprocess.CompletedProcess(argv, code)
-
-    monkeypatch.setattr(subprocess, "run", run)
-    monkeypatch.setattr(cc, "_collect_refresh_requested", False)
-    return calls
-
-
-@pytest.fixture
-def popen(monkeypatch) -> list:
-    """``subprocess.Popen`` spy: records each spawn and every method called on the process."""
-    spawned: list = []
-
-    class _Process:
-        def __init__(self, argv, **kwargs) -> None:
-            self.calls: list[str] = []
-            spawned.append({"argv": argv, "kwargs": kwargs, "process": self})
-
-        def __getattr__(self, name):
-            def record(*_a, **_k):
-                self.calls.append(name)
-
-            return record
-
-    monkeypatch.setattr(subprocess, "Popen", _Process)
-    return spawned
-
-
-# ── a cold table: the one TAB that waits ──────────────────────────────────────
-
-
-def test_a_cold_tab_seeds_the_whole_tree_once_and_answers(project, sessions, child, popen):
-    answer = _tab()
-
-    assert len(child) == 1, "one waited-for child"
-    assert child[0]["timeout"] == cc.COLLECT_TIMEOUT_SECONDS + cc._COLLECT_KILL_GRACE_SECONDS
-    assert sessions == [{"files": None, "dirs": [], "collect_only": True}]
-    assert project.imported() == ["test_a", "test_b", "test_c"]
-    assert project.ran_tests() == []
-    assert {"TestA", "TestA::test_a1", "test_a2", "test_b1", "test_c1"} <= set(answer)
-    assert _tab("test_b") == ["test_b1"]
-
-    project.next_run()
-    sessions.clear()
-    assert _tab() == answer
-    assert len(child) == 1, "a warm table never waits again"
-    assert sessions == []
-    assert not cc._collect_refresh_requested, "nothing moved: nothing to refresh"
-    cc.spawn_requested_refresh()
-    assert popen == []
-
-
-def test_a_child_that_times_out_leaves_an_empty_answer_and_a_cooldown(
-    project, sessions, monkeypatch
-):
-    calls: list = []
-
-    def run(argv, **kwargs):
-        calls.append(argv)
-        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
-
-    monkeypatch.setattr(subprocess, "run", run)
-
-    assert _tab() == []
-    assert cc.collect_cooldown_active()
-    assert "timed out" in (cc._cache_path().parent / cc.COLLECT_COOLDOWN_FILENAME).read_text()
-
-    assert _tab() == []
-    assert len(calls) == 1, "the cooldown keeps the next TAB from waiting again"
-    assert sessions == []
-
-
-def test_a_failing_child_stamps_the_cooldown(project, monkeypatch):
-    monkeypatch.setattr(subprocess, "run", lambda argv, **_k: subprocess.CompletedProcess(argv, 1))
-
-    assert _tab() == []
-    assert cc.collect_cooldown_active()
-
-
-def test_the_child_past_its_cap_stamps_the_cooldown_and_frees_the_lock(project, monkeypatch):
-    lock = cc._cache_path().parent / cc.COLLECT_LOCK_FILENAME
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    lock.write_text("held")
-
-    def exit_(code):
-        raise SystemExit(code)
-
-    monkeypatch.setattr(tr.os, "_exit", exit_)
-    with pytest.raises(SystemExit) as exited:
-        tr._expire_collect_child(lock)
-
-    assert exited.value.code == 1
-    assert not lock.exists()
-    assert cc.collect_cooldown_active()
-
-
-def _lock() -> Path:
-    """The collect lock's path, its directory made (the child makes it; these fakes stand in)."""
-    home = cc._cache_path().parent
-    home.mkdir(parents=True, exist_ok=True)
-    return home / cc.COLLECT_LOCK_FILENAME
-
-
-def _exit_raises(monkeypatch) -> None:
-    """``os._exit`` raises ``SystemExit`` instead, so an expiry ends only the test's call."""
-
-    def exit_(code):
-        raise SystemExit(code)
-
-    monkeypatch.setattr(tr.os, "_exit", exit_)
-
-
-def test_a_hanging_bootstrap_is_stopped_by_the_deadline(project, monkeypatch):
-    """The lock and the deadline come before the projects are loaded: an init module that hangs
-    is stopped like a collection that hangs, and the next TABs cool down."""
-    _exit_raises(monkeypatch)
-    monkeypatch.setattr(cc, "COLLECT_TIMEOUT_SECONDS", 0.2)
-    held: list[bool] = []
-
-    def hanging_bootstrap():
-        held.append(_lock().exists())
-        time.sleep(30)
-        return _projects()
-
-    started = time.monotonic()
-    with pytest.raises(SystemExit) as exited:
-        tr.collect_child_main(hanging_bootstrap, _refresh_tables)
-
-    assert time.monotonic() - started < 10
-    assert exited.value.code == 1
-    assert held == [True], "the lock was taken before the slow part"
-    assert not _lock().exists()
-    assert cc.collect_cooldown_active()
-
-
-def test_a_bootstrap_that_raises_in_the_child_stamps_the_cooldown(project, monkeypatch):
-    """``entry()``'s child branch: the lock is held while bootstrap runs; its failure cools down."""
-    import otto.bootstrap as bs
-    from otto.cli.main import entry
-
-    held: list[bool] = []
-
-    def broken_bootstrap():
-        held.append(_lock().exists())
-        raise RuntimeError("an init module is broken")
-
-    monkeypatch.setattr(bs, "bootstrap", broken_bootstrap)
-    monkeypatch.setenv(cc.DUMP_TESTS_ENV_VAR, "1")
-
-    with pytest.raises(SystemExit) as exited:
-        entry()
-
-    assert exited.value.code == 1
-    assert held == [True]
-    assert not _lock().exists()
-    assert cc.collect_cooldown_active()
-    assert "RuntimeError" in (cc._cache_path().parent / cc.COLLECT_COOLDOWN_FILENAME).read_text()
-
-
-def test_a_timed_out_child_leaves_a_lock_it_never_took_alone(project, monkeypatch):
-    """Another process took the lock while the child ran; the child's timeout is not its release."""
-
-    def run(argv, **kwargs):
-        _lock().write_text("another process")
-        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
-
-    monkeypatch.setattr(subprocess, "run", run)
-
-    assert _tab() == []
-    assert _lock().read_text() == "another process"
-    assert cc.collect_cooldown_active()
-
-
-def test_a_timed_out_child_that_held_the_lock_has_it_freed(project, monkeypatch):
-    """The child took the lock and was killed before it could free it: the waiting TAB frees it."""
-
-    def run(argv, **kwargs):
-        assert cc._acquire_collect_lock(_lock(), owner=kwargs["env"][cc.COLLECT_OWNER_ENV_VAR])
-        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
-
-    monkeypatch.setattr(subprocess, "run", run)
-
-    assert _tab() == []
-    assert not _lock().exists()
-
-
-def test_an_expiry_during_a_cache_write_leaves_no_temporary_file(project, monkeypatch):
-    home = cc._cache_path().parent
-    home.mkdir(parents=True, exist_ok=True)
-    # The expiry lands after the bytes are written, while the temporary exists
-    # and before it is renamed into place. A real ``os._exit`` unwinds nothing,
-    # so what counts is the directory AT the exit, before the test's stand-in
-    # SystemExit lets the writer's own cleanup run.
-    before: list[list[str]] = []
-    at_exit: list[list[str]] = []
-
-    def exit_(code):
-        at_exit.append([p.name for p in home.glob(".*.tmp")])
-        raise SystemExit(code)
-
-    def expire_mid_write(fd):
-        before.append([p.name for p in home.glob(".*.tmp")])
-        tr._expire_collect_child(_lock())
-
-    monkeypatch.setattr(tr.os, "_exit", exit_)
-    monkeypatch.setattr(os, "fsync", expire_mid_write)
-    with pytest.raises(SystemExit):
-        cc._atomic_write_json(home / "completion_cache.json", {"x": 1})
-
-    assert [len(names) for names in before] == [1], "the expiry must land mid-write"
-    assert at_exit == [[]]
-
-
-def test_a_table_another_env_wrote_offers_nothing_when_the_seed_fails(
-    project, tmp_path, sessions, monkeypatch
-):
-    """An outdated table is cold: its names may be wrong in every file, so none are offered."""
-    assert run_tests(names=["test_b1"], output_dir=tmp_path / "warm").exit_code == 0
-    project.write("pytest.ini", "[pytest]\n")
-    monkeypatch.setattr(subprocess, "run", lambda argv, **_k: subprocess.CompletedProcess(argv, 1))
-
-    assert _tab() == []
-    assert cc.collect_cooldown_active()
-    assert _tab() == [], "and during the cooldown"
-
-
-def test_a_refresh_that_leaves_the_table_behind_cools_down(
-    project, tmp_path, sessions, child, popen
-):
-    """A directory whose conftest breaks is still unlisted after the child: no respawn every TAB."""
-    _warm(project, tmp_path, sessions)
-    project.write("tests/new/conftest.py", "raise RuntimeError('broken conftest')\n")
-    project.write("tests/new/test_n.py", project.module("test_n", logged_test("test_n1")))
-    _bump(project.root / "tests")
-    _age(_check_marker(), 3600)
-
-    _tab()
-    assert tr.collect_child_main(_projects, _refresh_tables) == 1
-    assert cc.collect_cooldown_active()
-
-    _tab()
-    assert cc._collect_refresh_requested, "no check was recorded"
-    cc.spawn_requested_refresh()
-    assert popen == [], "the cooldown holds the next refresh back"
+# ── the build ────────────────────────────────────────────────────────────────
 
 
 def test_a_refresh_that_finds_a_new_dependency_succeeds(one_project, tmp_path, monkeypatch):
     """A record's first-seen dependency has no stat until the next read: that is not a failure.
 
-    The table is one refresh short of current by design; the child exits 0,
-    no cooldown is stamped, and the names are right.
+    The table is one refresh short of current by design; the check builds it,
+    and the names are right.
     """
     root = one_project(
         files={
@@ -369,7 +199,7 @@ def test_a_refresh_that_finds_a_new_dependency_succeeds(one_project, tmp_path, m
             "tests/test_d.py": "from base import Base\n\n\nclass TestD(Base):\n    pass\n",
         }
     )
-    assert tr.collect_child_main(_projects, _refresh_tables) == 0
+    assert _check_tables() == ["rebuilt"]
     test_d = root / "tests" / "test_d.py"
     test_d.write_text(
         "from base import Base\nfrom helper2 import Other\n\n\n"
@@ -379,118 +209,13 @@ def test_a_refresh_that_finds_a_new_dependency_succeeds(one_project, tmp_path, m
     for name in ["base", "helper2", "test_d"]:
         sys.modules.pop(name, None)
 
-    assert tr.collect_child_main(_projects, _refresh_tables) == 0
+    _age_the_check()
+    assert _check_tables() == ["rebuilt"]
 
-    assert not cc.collect_cooldown_active()
     [project] = _projects()
     table = tr.read_table(project)
     assert table is not None
     assert {"TestD::test_x", "TestE::test_z"} <= set(table.names)
-
-
-@pytest.mark.parametrize("start", ["run_collect_child", "spawn_collect_child"])
-def test_a_collect_child_starts_in_the_workspace_home_whatever_the_shell_cwd(
-    project, child, popen, tmp_path, monkeypatch, start
-):
-    """Never the shell's cwd: the child starts in the workspace home, its OTTO_* paths absolute."""
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("OTTOPATH", str(project.root.relative_to(tmp_path)))
-    monkeypatch.setenv("OTTO_HOME", "home")
-    cache_path = cc._cache_path()
-    assert cache_path is not None
-    home = cache_path.parent.absolute()
-
-    assert getattr(cc, start)()
-
-    [kwargs] = child or [spawn["kwargs"] for spawn in popen]
-    assert Path(kwargs["cwd"]) == home
-    assert home.is_dir()
-    assert kwargs["env"]["OTTOPATH"] == str(project.root)
-    assert kwargs["env"]["OTTO_HOME"] == str(tmp_path / "home")
-
-
-def test_a_check_that_cannot_be_recorded_starts_no_child(project, popen, monkeypatch):
-    """As in the shim: an unwritable check marker would start a child on every late TAB."""
-    cache_dir = cc._cache_path().parent
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    _check_marker().write_text("")
-
-    def refuse(*_args, **_kwargs):
-        raise PermissionError("read-only")
-
-    monkeypatch.setattr(os, "utime", refuse)
-    assert not cc.spawn_collect_child()
-    assert popen == []
-
-
-def test_a_spawn_lets_go_of_children_that_finished(project, popen, monkeypatch):
-    """The handles held for detached children do not pile up in a long-lived process."""
-
-    class _Finished:
-        def poll(self):
-            return 0
-
-    finished = _Finished()
-    monkeypatch.setattr(cc, "_detached_children", [finished])
-
-    assert cc.spawn_collect_child()
-
-    [spawn] = popen
-    assert cc._detached_children == [spawn["process"]]
-
-
-def test_two_detached_children_in_a_row_collect_once(tmp_path, monkeypatch):
-    """A burst of TABs: the first child takes the lock before it bootstraps; the next one leaves.
-
-    The first child is held inside its bootstrap (its init module waits for a
-    file this test writes), so the lock is certainly held when the second
-    child starts: it exits 0 without bootstrapping, and a TAB spawns none.
-    """
-    from tests._fixtures.generated_project import generate_project
-
-    project = generate_project(tmp_path, files=4, dirs=2)
-    loads = tmp_path / "bootstraps.log"
-    release = tmp_path / "release"
-    init = project / "pylib" / "genproject_instructions.py"
-    init.write_text(
-        init.read_text()
-        + "\nimport pathlib, time\n"
-        + f"with open({str(loads)!r}, 'a') as _f:\n    _f.write('x\\n')\n"
-        + "_until = time.monotonic() + 10\n"
-        + f"while not pathlib.Path({str(release)!r}).exists() and time.monotonic() < _until:\n"
-        + "    time.sleep(0.05)\n"
-    )
-    for key in [k for k in os.environ if is_otto_env_var(k)]:
-        monkeypatch.delenv(key)
-    monkeypatch.setenv("OTTOPATH", str(project))
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    for var in (cc.COMPLETION_ENV_VAR, "COMP_WORDS", "COMP_CWORD"):
-        monkeypatch.delenv(var, raising=False)
-    cache_dir = cc._cache_path().parent
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    lock = cache_dir / cc.COLLECT_LOCK_FILENAME
-
-    assert cc.spawn_collect_child()
-    _wait_for(loads.exists)  # the first child is in its bootstrap
-    assert lock.exists(), "the lock was taken before the bootstrap"
-
-    assert not cc.spawn_collect_child(), "a TAB sees the lock and spawns none"
-    command = cc._collect_child_command(cache_dir)
-    assert command is not None
-    second = subprocess.run(  # a child that started anyway, before the lock existed
-        command.argv, env=command.env, capture_output=True, text=True, timeout=60, check=False
-    )
-    assert second.returncode == 0
-    assert loads.read_text().split() == ["x"], "the second child never bootstrapped"
-
-    release.touch()
-    for spawned in cc._detached_children:  # the CLI exits; this test process reaps them
-        spawned.wait(timeout=60)
-    cc._detached_children.clear()
-    cache = cache_dir / "completion_cache.json"
-    assert str(project) in json.loads(cache.read_text())[cc.COLLECTED_TESTS_KEY]
-    assert loads.read_text().split() == ["x"]
-    assert not lock.exists()
 
 
 # ── a warm table: answer at once, refresh behind ──────────────────────────────
@@ -509,79 +234,61 @@ def _save(project: ImportLogProject, rel: str, source: str) -> Path:
     return path
 
 
-def test_a_tab_after_a_save_answers_at_once_and_checks_behind(
-    project, tmp_path, sessions, child, popen
-):
+def test_a_tab_after_a_save_answers_at_once_and_checks_behind(project, tmp_path, sessions):
     _warm(project, tmp_path, sessions)
     _save(
         project, "tests/test_b.py", project.module("test_b", _B + "\n\n" + logged_test("test_b2"))
     )
-    _age(_check_marker(), 3600)
+    _age_the_check()
 
     answer = _tab("test_b")
 
     assert answer == ["test_b1"], "the file's last-known names, at once"
-    assert child == [], "nothing waited on"
     assert sessions == [], "nothing collected before the answer"
-    assert popen == [], "nothing spawned before the answer is written"
-    assert cc._collect_refresh_requested
+    assert _table_ids() == _LAST_DUE, "the table is queued for its check, behind the answer"
 
-    cc.spawn_requested_refresh()
-
-    [spawn] = popen
-    assert spawn["kwargs"]["start_new_session"] is True
-    for stream in ("stdin", "stdout", "stderr"):
-        assert spawn["kwargs"][stream] is subprocess.DEVNULL
-    assert spawn["kwargs"]["close_fds"] is True
-    assert spawn["kwargs"]["env"][cc.DUMP_TESTS_ENV_VAR] == "1"
-    assert cc.COMPLETION_ENV_VAR not in spawn["kwargs"]["env"]
-    assert spawn["process"].calls == [], "never waited on"
-    assert not cc._collect_refresh_requested, "one request, one spawn"
-    assert not tr.tables_check_due(_check_marker().parent), "the spawn restarted the window"
-
-    # The child, as the detached process runs it: exactly the saved file.
-    assert tr.collect_child_main(_projects, _refresh_tables) == 0
+    # The refresher's check: exactly the saved file.
+    assert _check_tables() == ["rebuilt"]
     assert sessions == [{"files": ["test_b.py"], "dirs": [], "collect_only": True}]
     assert project.imported() == ["test_b"]
 
     assert _tab("test_b") == ["test_b1", "test_b2"]
-    assert not cc._collect_refresh_requested
+    assert _LAST_DUE == [], "the build started the window again"
 
 
-def test_a_new_file_is_found_by_its_directory(project, tmp_path, sessions, child, popen):
+def test_a_new_file_is_found_by_its_directory(project, tmp_path, sessions):
     _warm(project, tmp_path, sessions)
     project.write("tests/sub/test_d.py", project.module("test_d", logged_test("test_d1")))
     _bump(project.root / "tests" / "sub")
-    _age(_check_marker(), 3600)
+    _age_the_check()
 
     assert "test_d1" not in _tab(), "an omission until the refresh, never a phantom"
-    assert cc._collect_refresh_requested
-    assert tr.collect_child_main(_projects, _refresh_tables) == 0
+    assert _table_ids() == _LAST_DUE
+    assert _check_tables() == ["rebuilt"]
 
     assert sessions == [{"files": [], "dirs": ["sub"], "collect_only": True}]
     assert project.imported() == ["test_c", "test_d"]
     assert "test_d1" in _tab()
 
 
-def test_a_deleted_files_names_stay_until_the_check(project, tmp_path, sessions, child):
+def test_a_deleted_files_names_stay_until_the_check(project, tmp_path, sessions):
     """Last-known, like every other record: the TAB does not stat the file to find it gone."""
     _warm(project, tmp_path, sessions)
     (project.root / "tests" / "test_b.py").unlink()
     _bump(project.root / "tests")
 
     assert "test_b1" in _tab()
-    assert not cc._collect_refresh_requested, "inside the check window"
+    assert _LAST_DUE == [], "inside the check window"
 
-    _age(_check_marker(), 3600)
+    _age_the_check()
     assert "test_b1" in _tab()
-    assert cc._collect_refresh_requested
-    assert tr.collect_child_main(_projects, _refresh_tables) == 0
+    assert _table_ids() == _LAST_DUE
+    assert _check_tables() == ["rebuilt"]
 
     assert "test_b1" not in _tab()
-    assert child == []
 
 
-def test_a_warm_tab_stats_nothing_the_table_tracks(project, tmp_path, sessions, child, monkeypatch):
+def test_a_warm_tab_stats_nothing_the_table_tracks(project, tmp_path, sessions, monkeypatch):
     """O(1) in the corpus: the table's ``env`` paths are stat'ed, no test file or directory."""
     _warm(project, tmp_path, sessions)
     tests = str(project.root / "tests")
@@ -598,70 +305,18 @@ def test_a_warm_tab_stats_nothing_the_table_tracks(project, tmp_path, sessions, 
 
     assert stats, "the spy sees the TAB's stat calls"
     assert [p for p in stats if p == tests or p.startswith(tests + os.sep)] == []
-    assert child == []
 
 
-def test_a_held_lock_starts_no_child(project, tmp_path, sessions, child, popen):
-    _warm(project, tmp_path, sessions)
-    _save(
-        project, "tests/test_b.py", project.module("test_b", _B + "\n\n" + logged_test("test_b2"))
-    )
-    _age(_check_marker(), 3600)
-    lock = cc._cache_path().parent / cc.COLLECT_LOCK_FILENAME
-    lock.write_text(str(time.time()))
-
-    assert _tab("test_b") == ["test_b1"]
-    assert cc._collect_refresh_requested
-    cc.spawn_requested_refresh()
-
-    assert popen == [], "another collect child is at work"
-
-
-def test_a_request_left_from_before_a_completion_starts_no_child(
-    project, popen, monkeypatch, capfd
-):
-    """Only this completion's own completers ask for the child: an older request is dropped.
-
-    A completer called outside ``entry()`` (a library caller, an earlier test)
-    leaves its request behind; the next completion, one that asks for
-    nothing, must not act on it.
-    """
-    from otto.cli.main import entry
-
-    monkeypatch.setattr(cc, "_collect_refresh_requested", True)
-    monkeypatch.setattr(sys, "argv", ["otto"])
-    monkeypatch.setenv(cc.COMPLETION_ENV_VAR, "complete_bash")
-    monkeypatch.setenv("COMP_WORDS", "otto --vers")
-    monkeypatch.setenv("COMP_CWORD", "1")
-
-    with pytest.raises(SystemExit):
-        entry()
-
-    assert "--version" in capfd.readouterr().out
-    assert popen == []
-
-
-def test_a_cold_tab_while_the_lock_is_held_does_not_wait(project, sessions, child):
-    lock = cc._cache_path().parent / cc.COLLECT_LOCK_FILENAME
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    lock.write_text(str(time.time()))
-
-    assert _tab() == []
-    assert child == []
-
-
-def test_a_run_before_the_refresh_collects_the_saved_file_itself(
-    project, tmp_path, sessions, child, popen
-):
+def test_a_run_before_the_refresh_collects_the_saved_file_itself(project, tmp_path, sessions):
     _warm(project, tmp_path, sessions)
     _save(
         project,
         "tests/test_b.py",
         project.module("test_b", _B + "\n\n" + logged_test("test_b_new")),
     )
-    _age(_check_marker(), 3600)
+    _age_the_check()
     assert "test_b_new" not in _tab()
-    assert cc._collect_refresh_requested  # ...but the child has not run yet
+    assert _table_ids() == _LAST_DUE  # ...but the refresher has not checked it yet
 
     result = run_tests(names=["test_b_new"], output_dir=tmp_path / "out")
 
@@ -671,28 +326,32 @@ def test_a_run_before_the_refresh_collects_the_saved_file_itself(
     assert "test_b_new" in _tab()
 
 
-def _check_marker() -> Path:
-    from otto.config.cache_maintenance import MARKER_FILENAMES
+def _table_record_path(project_) -> str:
+    """The table record of *project_* in this process's workspace."""
+    from otto.config.completion_cache import subcache_dir
 
-    return cc._cache_path().parent / MARKER_FILENAMES["tests"]
+    directory = subcache_dir()
+    assert directory is not None
+    return record_path(str(directory), table_id(str(project_.root)))
 
 
-def _age(path: Path, seconds: float) -> None:
-    then = time.time() - seconds
-    os.utime(path, (then, then))
+def _table_record(project_):
+    record = read_record(_table_record_path(project_))
+    assert record is not None
+    return record
 
 
 def test_a_run_restarts_the_check_window_and_the_ttl(project, tmp_path, sessions):
     """A run classified the whole table before it wrote it, so the next TAB starts no
     check; and every named run collects the whole tree, so it dates the table too."""
     _warm(project, tmp_path, sessions)
-    cache = cc._cache_path()
-    data = json.loads(cache.read_text())
-    [key] = data[cc.COLLECTED_TESTS_KEY]
+    [project_] = _projects()
     dated = int(time.time()) - 3600
-    data[cc.COLLECTED_TESTS_KEY][key]["generated_at"] = dated
-    cache.write_text(json.dumps(data))
-    _age(_check_marker(), 3600)
+    rewrite_record(
+        table_id(str(project_.root)),
+        lambda p: p["table"].__setitem__("generated_at", dated),
+        checked_at=time.time() - 3600,
+    )
     _save(
         project, "tests/test_b.py", project.module("test_b", _B + "\n\n" + logged_test("test_b2"))
     )
@@ -700,21 +359,20 @@ def test_a_run_restarts_the_check_window_and_the_ttl(project, tmp_path, sessions
     assert run_tests(names=["test_b2"], output_dir=tmp_path / "out").exit_code == 0
 
     assert sessions == [{"files": None, "dirs": [], "collect_only": False}]
-    assert time.time() - _check_marker().stat().st_mtime < 60, "the window restarted"
-    [project_] = _projects()
+    assert time.time() - _table_record(project_).checked_at < 60, "the window restarted"
     table = tr.read_table(project_)
     assert table is not None
     assert table.generated_at > dated, "a run that collected the whole tree dates it"
 
 
-# ── the check behind a TAB: the collect child does the stat pass ──────────────
+# ── the check behind a TAB: the refresher does the stat pass ───────────────────
 
 _BASE = "class Base:\n    def test_x(self):\n        pass\n"
 
 
 @pytest.fixture
 def checked(one_project, tmp_path, sessions) -> Path:
-    """A project whose table is current, the check marker aged past its window, sessions cleared.
+    """A project whose table is current, its check window lapsed, sessions cleared.
 
     ``tests/test_d.py``'s tests come from ``tests/base.py``: a dependency.
     """
@@ -728,13 +386,14 @@ def checked(one_project, tmp_path, sessions) -> Path:
     )
     for _ in range(3):  # the seed, then the read that stamps the first-seen dependency
         _forget_test_modules()
-        assert tr.collect_child_main(_projects, _refresh_tables) == 0
+        _age_the_check()
+        _check_tables()
         [project_] = _projects()
         if tr.classify(project_, tr.read_table(project_)).is_current:
             break
     else:
         raise AssertionError("the table never became current")
-    _age(_check_marker(), 3600)
+    _age_the_check()
     _forget_test_modules()
     sessions.clear()
     return root
@@ -745,8 +404,8 @@ def _forget_test_modules() -> None:
         sys.modules.pop(name, None)
 
 
-def _check(sessions) -> tuple[list, "tr.ProjectTable"]:
-    assert tr.collect_child_main(_projects, _refresh_tables) == 0
+def _checked_table(sessions) -> tuple[list, "tr.ProjectTable"]:
+    _check_tables()
     [project_] = _projects()
     table = tr.read_table(project_)
     assert table is not None
@@ -755,14 +414,16 @@ def _check(sessions) -> tuple[list, "tr.ProjectTable"]:
 
 
 def test_a_check_of_a_current_table_collects_and_writes_nothing(checked, sessions):
-    cache = cc._cache_path()
-    before = cache.stat().st_mtime_ns
+    [project_] = _projects()
+    before = _table_record(project_)
 
-    found, _table = _check(sessions)
+    found, _table = _checked_table(sessions)
 
     assert found == []
-    assert cache.stat().st_mtime_ns == before, "the table is not rewritten"
-    assert time.time() - _check_marker().stat().st_mtime < 60, "but it was checked just now"
+    after = _table_record(project_)
+    assert after.built_at == before.built_at, "the table is not rebuilt"
+    assert after.payload == before.payload
+    assert time.time() - after.checked_at < 60, "but it was checked just now"
 
 
 def _edit(path: Path, text: str) -> None:
@@ -817,10 +478,10 @@ def _edit(path: Path, text: str) -> None:
     ids=["edited-file", "new-file", "deleted-file", "edited-dependency", "added-config"],
 )
 def test_a_check_refreshes_exactly_what_moved(checked, sessions, change, collected, offered, gone):
-    """Each change, on its own, makes the child re-read the right files, and nothing else."""
+    """Each change, on its own, makes the check re-read the right files, and nothing else."""
     change(checked)
 
-    found, table = _check(sessions)
+    found, table = _checked_table(sessions)
 
     if collected is not None:
         assert found == collected
@@ -829,28 +490,54 @@ def test_a_check_refreshes_exactly_what_moved(checked, sessions, change, collect
     if gone is not None:
         assert gone not in table.names
         assert not [k for k in table.files if k.endswith("test_c.py")], "its record is dropped"
-    assert time.time() - _check_marker().stat().st_mtime < 60
+    [project_] = _projects()
+    assert time.time() - _table_record(project_).checked_at < 60
+
+
+def test_an_edited_pytest_ini_makes_the_next_table_check_rebuild(checked, sessions):
+    """A pytest config is an input of the table's record: its edit is the check's reason.
+
+    The TAB stats no config; the refresher's check, once the window lapses,
+    finds the stored stat moved (``otto.subcache.moved_input``) and rebuilds
+    the table with a whole-tree collection.
+    """
+    from otto.config.completion_cache import subcache_dir
+
+    ini = checked / "pytest.ini"
+    ini.write_text("[pytest]\n")
+    assert _check_tables() == ["rebuilt"], "control: adding it is a moved input too"
+    _age_the_check()
+    sessions.clear()
+    _edit(ini, "[pytest]\nmarkers =\n    slow: a slow test\n")
+
+    assert _check_tables() == ["rebuilt"]
+
+    [project_] = _projects()
+    record = _table_record(project_)
+    assert str(ini) in record.reason, record.reason
+    assert sessions == [{"files": None, "dirs": [], "collect_only": True}]
+    inputs = read_inputs(str(subcache_dir()), table_id(str(project_.root)), record)
+    assert [str(ini), ini.stat().st_mtime_ns, ini.stat().st_size] in inputs
 
 
 # ── markers ──────────────────────────────────────────────────────────────────
 
 
-def test_the_markers_are_what_pytest_registered_and_applied(project, sessions, child):
+def test_the_markers_are_what_pytest_registered_and_applied(project, sessions):
     from otto.suite.markers import OTTO_MARKERS
 
-    offered = _markers_completer(chain("otto", "test", root_params={}), "")
+    assert _check_tables() == ["rebuilt"]
+    offered = _tab("", _markers_completer)
 
     assert "nested_mine" in offered, "registered by a nested conftest"
     assert "asyncio" in offered, "registered by a plugin"
     assert set(OTTO_MARKERS) <= set(offered)
-    assert _markers_completer(chain("otto", "test", root_params={}), "slow or nest") == [
-        "slow or nested_mine"
-    ]
-    assert len(child) == 1
+    assert _tab("slow or nest", _markers_completer) == ["slow or nested_mine"]
+    assert len(sessions) == 1, "one collection, for the build"
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnknownMarkWarning")
-def test_a_marker_only_applied_is_offered(project, sessions, child):
+def test_a_marker_only_applied_is_offered(project, sessions):
     project.write(
         "tests/test_e.py",
         project.module(
@@ -858,7 +545,8 @@ def test_a_marker_only_applied_is_offered(project, sessions, child):
         ),
     )
 
-    assert "applied_only" in _markers_completer(chain("otto", "test", root_params={}), "app")
+    assert _check_tables() == ["rebuilt"]
+    assert "applied_only" in _tab("app", _markers_completer)
 
 
 # ── the real console script ───────────────────────────────────────────────────
@@ -869,6 +557,7 @@ _OTTO = Path(sys.executable).with_name("otto")
 def _env(project: Path, home: Path) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not is_otto_env_var(k)}
     env.update(OTTOPATH=str(project), OTTO_HOME=str(home))
+    env[BUILD_TIMEOUT_ENV_VAR] = "60"  # a loaded machine must not turn the first TAB partial
     return env
 
 
@@ -893,7 +582,7 @@ def _real_tab(env: dict[str, str]) -> list[str]:
 def _wait_for(predicate, seconds: float = 60) -> None:
     deadline = time.monotonic() + seconds
     while not predicate():
-        assert time.monotonic() < deadline, "the detached child never finished"
+        assert time.monotonic() < deadline, "the detached refresher never finished"
         time.sleep(0.1)
 
 
@@ -902,31 +591,31 @@ def test_the_console_script_seeds_once_then_checks_behind_the_answer(tmp_path):
 
     project = generate_project(tmp_path, files=4, dirs=2)
     env = _env(project, tmp_path / "home")
-    cache = tmp_path / "home"
 
-    assert "test_x" in _real_tab(env), "the first TAB waited for the seed"
+    assert "test_x" in _real_tab(env), "the first TAB waited for the build"
 
+    settle(env)
     nested = next(project.rglob("sub*/test_*.py"))
     nested.write_text("def test_x():\n    pass\n\ndef test_saved():\n    pass\n")
     _bump(nested)
-    cache_file = next(cache.rglob("completion_cache.json"))
-    lock = cache_file.parent / cc.COLLECT_LOCK_FILENAME
-    from otto.config.cache_maintenance import MARKER_FILENAMES
+    [root] = workspace_roots(env)
+    table = table_id(root)
 
-    # The seed started the check window; let it lapse, as ten minutes would.
-    _age(cache_file.parent / MARKER_FILENAMES["tests"], 3600)
+    # The build started the check window; let it lapse, as ten minutes would.
+    directory = schema_dir(locate_workspace_dir(env))
+    rewrite_record(table, directory=directory, checked_at=time.time() - 3600)
     answer = _real_tab(env)
     assert "test_x" in answer
     assert "test_saved" not in answer, "last-known names: the check is behind the answer"
 
     def refreshed() -> bool:
-        if lock.exists():
-            return False
-        table = json.loads(cache_file.read_text())[cc.COLLECTED_TESTS_KEY].get(str(project), {})
+        settle(env)
+        record = read_record(record_path(directory, table))
+        files = (record.payload["table"] if record else {}).get("files", {})
         return any(
             name == "test_saved"
-            for record in table.get("files", {}).values()
-            for _classes, name in record.get("tests", [])
+            for rec in files.values()
+            for _classes, name in rec.get("tests", [])
         )
 
     _wait_for(refreshed)

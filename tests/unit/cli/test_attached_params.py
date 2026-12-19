@@ -145,8 +145,8 @@ def test_help_lists_an_attached_flag_after_the_commands_own_and_before_help(atta
     params = ctx.command.get_params(ctx)
     flags = _flags(params)
     assert flags.index("--force") < flags.index("--out") < flags.index("--debug-level")
-    # The help option is last. Its own spellings come in no fixed order: click
-    # builds them from a set (``Command.get_help_option_names``).
+    # The help option is last, its spellings in their declared order
+    # (``otto.config._typer`` replaces click's set-built ``get_help_option_names``).
     assert params[-1] is ctx.command.get_help_option(ctx)
 
     out = _ok(["flash", "image", "write", "--help"]).output

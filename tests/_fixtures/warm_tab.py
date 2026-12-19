@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from otto.config.env import is_otto_env_var
+from otto.subcache import BUILD_TIMEOUT_ENV_VAR
 from tests._fixtures.entry_runner import bash_tab
 
 if TYPE_CHECKING:
@@ -26,6 +27,9 @@ ENTRY = [sys.executable, "-c", "from otto._shim import main; main()"]
 
 TYPER_ENTRY = "import sys; sys.argv = ['otto']; from otto.cli.main import entry; entry()"
 """The Typer fast path's entry, without the shim in front of it."""
+
+BUILD_TIMEOUT_SECONDS = 60
+"""The first-build deadline a test's TAB waits up to (:func:`cli_env`)."""
 
 INSTALLERS = ("--install-completion", "--show-completion")
 """Typer's completion installers, which some paths offer on a ``run`` leaf and others do not.
@@ -40,11 +44,14 @@ def cli_env(ottopath: "Path | str", home: Path) -> "dict[str, str]":
     Every ``OTTO_*`` variable of this process is dropped; bytecode is never
     written into the fixture tree, which would make a second run differ from
     the first; ``COLUMNS`` pins the render width so two runs compare byte for
-    byte.
+    byte. A TAB that finds a sub-cache missing waits for its build up to
+    :data:`BUILD_TIMEOUT_SECONDS` rather than the user's two seconds, so a
+    loaded test machine cannot turn a first TAB's answer into a partial one.
     """
     env = {k: v for k, v in os.environ.items() if not is_otto_env_var(k)}
     env["OTTOPATH"] = str(ottopath)
     env["OTTO_HOME"] = str(home)
+    env[BUILD_TIMEOUT_ENV_VAR] = str(BUILD_TIMEOUT_SECONDS)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["COLUMNS"] = "100"
     return env

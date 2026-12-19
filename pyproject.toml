@@ -526,6 +526,14 @@ filename = "uv.lock"
 search = "name = \"otto-sh\"\nversion = \"{current_version}\""
 replace = "name = \"otto-sh\"\nversion = \"{new_version}\""
 
+# The completion cache names each installation's records by the version and the
+# install location (otto.home_root.store_name), off this stamp so a TAB reads no
+# distribution metadata; tests/unit/subcache/test_store_name.py pins it to `version`.
+[[tool.bumpversion.files]]
+filename = "src/otto/home_root.py"
+search = 'OTTO_VERSION = "{current_version}"'
+replace = 'OTTO_VERSION = "{new_version}"'
+
 # The bundled agent skills stamp the otto version they were generated with
 # (scripts/gen_agent_skills.py); bump it with the release so the drift guard
 # (tests/unit/skill/test_skill_guards.py) stays green.

@@ -20,13 +20,12 @@ Typer's own classes and every context comes from the command's own
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, runtime_checkable
 
 from typer.core import TyperArgument, TyperCommand, TyperGroup, TyperOption
 
 from ..errors import OttoError
 from ._typer import attached_position, built_spellings, own_params
-from .cache_sections import SHIM_SECTION as SHIM_SECTION  # noqa: PLC0414 — explicit re-export
 from .corpus_snapshot import Unreadable
 from .corpus_snapshot import observe as _snapshot_observe
 
@@ -36,7 +35,6 @@ if TYPE_CHECKING:
 
     from ._typer import Command, Context, Parameter
     from .cache_sections import EntryPath, EntryScope
-    from .project import Project
 
 _log = logging.getLogger(__name__)
 
@@ -142,18 +140,22 @@ def _param(
 ) -> dict[str, Any] | None:
     if getattr(param, "hidden", False):
         return None
+    from ..subcache import compact_row  # the record format's one writer of a row
+
     is_option = isinstance(param, TyperOption)  # a TyperArgument otherwise
     source = _source_for(param, ctx, f"{where}/{param.name}", unregistered)
-    return {
-        # A TyperArgument's `opts` holds its NAME (['host_id']), not a flag: no flags at all.
-        "flags": built_spellings(param),
-        "name": param.name,
-        "takes_value": not (param.is_flag or param.count) if is_option else True,
-        "multiple": bool(param.multiple),
-        "nargs": param.nargs,
-        "sep": source.get("sep"),
-        "source": source,
-    }
+    return compact_row(
+        {
+            # A TyperArgument's `opts` holds its NAME (['host_id']), not a flag: no flags at all.
+            "flags": built_spellings(param),
+            "name": param.name,
+            "takes_value": not (param.is_flag or param.count) if is_option else True,
+            "multiple": bool(param.multiple),
+            "nargs": param.nargs,
+            "sep": source.get("sep"),
+            "source": source,
+        }
+    )
 
 
 def param_rows(params: "Sequence[Parameter]") -> "dict[str, dict[str, Any]]":
@@ -369,8 +371,8 @@ UNREADABLE_SIZE = "unreadable"
 ``[path, None, "unreadable"]``, beside ``[path, None, None]`` for an absent
 path. A string where every real triple has an int, so it can never equal a
 size, and a ``None`` mtime, so a shim from before the split still reads it as
-"not there". Mirrored as ``otto._shim_complete.UNREADABLE_SIZE`` (pinned by
-tests/unit/shim/test_differential.py)."""
+"not there". Mirrored as ``otto.subcache.UNREADABLE_SIZE`` (pinned by
+tests/unit/subcache/test_records.py)."""
 
 
 def stat_triple(path: "Path") -> list[Any]:
@@ -393,90 +395,68 @@ def _triple_of(path: "Path", st: "os.stat_result | Unreadable | None") -> list[A
     return [str(path), st.st_mtime_ns, st.st_size]
 
 
-def _build_inventory(projects: "list[Project]") -> Any:
-    """Return the process inventory view, or ``None`` when it holds no inventory."""
-    from ..inventory.config import build_inventory_view
-
-    view = build_inventory_view(projects=projects)
-    return view if view.names() else None
+_CANDIDATE_KEYS = ("candidates", "candidates_at")
+"""A node's candidate fields: ``registered``'s ``node_candidates``, never ``builtin``'s tree."""
 
 
-def inventory_block(projects: "list[Project]") -> dict[str, Any]:
-    """Return the process inventory view's freshness as the shim can check it (spec §3.2).
+class SplitTree(NamedTuple):
+    """A serialised tree, split: ``builtin``'s tree and ``registered``'s parts of it."""
 
-    ``none`` without an inventory; ``stat`` with the view's ``stat_paths()``
-    (every named inventory's files, ``default``'s alone in a view holding
-    only it); ``opaque`` when any inventory names no files, or resolving or
-    stat-ing failed.
+    builtin: "dict[str, Any]"
+    """otto's own tree: no project node, no candidates, no host-class views."""
+    registered: "dict[str, Any]"
+    """``grafts``, ``node_candidates`` and ``host_class_views``."""
+
+
+def split_tree(tree: dict[str, Any]) -> SplitTree:
+    """Split a serialised tree into ``builtin``'s tree and ``registered``'s parts of it.
+
+    *tree* is :func:`serialize_tree`'s, of the bootstrapped app. The first
+    half is otto's own tree: every node but the project and plugin ones, no
+    candidates and no host-class views. The second is what a bootstrap adds:
+    ``grafts``, each owned node (one carrying ``admission``) and each verb of
+    a host-scoped group (``scoped_by``: its verbs are the host classes', which
+    init modules register) with its whole subtree, by its parent's path
+    (:func:`otto.subcache.tree_path_key`)
+    as ``{"order", "nodes"}`` (the parent's children in the tree's order, and
+    the grafted ones); ``node_candidates``, each other node's ``candidates``
+    and ``candidates_at`` by its path; and ``host_class_views``, the root's
+    ``host_classes``. :func:`otto.subcache.compose_tree` puts them back
+    together.
     """
-    from ..inventory.protocol import SupportsStatPaths
+    from ..subcache import tree_path_key
 
-    try:
-        inventory = _build_inventory(projects)
-        if inventory is None:
-            return {"kind": "none"}
-        # Also covers a third-party stat_paths() that raises: neither a broken
-        # declaration nor a broken backend may ever abort the cache write.
-        paths = inventory.stat_paths() if isinstance(inventory, SupportsStatPaths) else None
-    except Exception:  # noqa: BLE001 — be safe regardless of what failed above
-        return {"kind": "opaque"}
-    if paths is None:
-        return {"kind": "opaque"}
-    return {"kind": "stat", "files": [stat_triple(p) for p in paths]}
+    grafts: dict[str, Any] = {}
+    node_candidates: dict[str, Any] = {}
 
+    def strip(node: dict[str, Any], path: "tuple[str, ...]") -> dict[str, Any]:
+        key = tree_path_key(path)
+        out: dict[str, Any] = {}
+        for field, value in node.items():
+            if field in _CANDIDATE_KEYS or (field == "host_classes" and not path):
+                continue
+            if field != "commands":
+                out[field] = value
+                continue
+            kept: dict[str, Any] = {}
+            grafted: dict[str, Any] = {}
+            for name, child in value.items():
+                if "admission" in child or "scoped_by" in node:
+                    grafted[name] = child
+                else:
+                    kept[name] = strip(child, (*path, name))
+            if grafted:
+                grafts[key] = {"order": list(value), "nodes": grafted}
+            out[field] = kept
+        found = {field: node[field] for field in _CANDIDATE_KEYS if field in node}
+        if found:
+            node_candidates[key] = found
+        return out
 
-def build_shim_payload(
-    projects: "list[Project]",
-    *,
-    app: Any,
-    pending_key: str,
-    leaf_candidates: "LeafCandidates | None" = None,
-    entry_scope: "EntryScope | None" = None,
-) -> dict[str, Any]:
-    """Everything the shim needs to validate and answer, from the bootstrapped app (spec §3).
-
-    *app* is the root Typer app, *pending_key* the ``ctx.meta`` key its
-    dispatch reads, *leaf_candidates* what covers each leaf and
-    *entry_scope* each node's scope fields (:func:`serialize_tree`). The CLI
-    supplies all four
-    (``otto.cli.main._completion_collectors``), because ``otto.config`` never
-    imports the CLI. ``keys`` are the ``names``
-    section's key paths as stat triples, its lab key paths included (computed
-    here, after init), plus the shim-only keys: each project's ``.otto/``
-    (:func:`~otto.config.cache_sections.shim_only_key_paths`) and the user
-    settings file; ``tables`` are the projects whose per-file test tables a
-    test-name TAB reads (their ``root``, the key each table is stored
-    under), in order. The tables themselves are not read here: only a pytest
-    collection writes them.
-    """
-    import typer
-
-    from .cache_sections import section_by_name, shim_only_key_paths, writer_key_paths
-    from .user_settings import user_settings_path, user_settings_stat
-
-    tree = serialize_tree(
-        typer.main.get_command(app),
-        pending_key=pending_key,
-        leaf_candidates=leaf_candidates,
-        entry_scope=entry_scope,
-    ).tree
-    names = section_by_name("names")
-    # The user settings file is a SHIM-only key path (the names digest folds it
-    # in through the shared tail instead): the shim cannot read TOML, so it
-    # compares the file's stat. Both sides take that stat from the settings
-    # load's one memoized observation, so they cannot disagree about the file.
-    # Each project's .otto/ is shim-only too: a reader's discovery lists it,
-    # and the shim, which never discovers, stats it instead.
-    settings_path = user_settings_path()
-    triples = [
-        _triple_of(p, user_settings_stat()) if p == settings_path else stat_triple(p)
-        for p in sorted(
-            {*writer_key_paths(names, projects), *shim_only_key_paths(projects), settings_path}
-        )
-    ]
-    return {
-        "keys": triples,
-        "tables": [str(project.root) for project in projects],
-        "inventory": inventory_block(projects),
-        "tree": tree,
+    builtin = strip(tree, ())
+    registered = {
+        "grafts": grafts,
+        "node_candidates": node_candidates,
+        "host_class_views": tree.get("host_classes", {}),
     }
+    return SplitTree(builtin, registered)

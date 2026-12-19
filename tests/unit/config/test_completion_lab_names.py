@@ -68,11 +68,13 @@ def test_offered_labs_from_the_writer(tmp_path, monkeypatch):
     ``a``'s own lab, which no pattern matches. ``labs`` stays the universe.
     """
     from otto.cli.main import _completion_collectors
-    from otto.config.cache_sections import _collect_names
     from otto.config.completion_cache import collect_offered_lab_names
+    from otto.config.refresher import BuildContext
+    from otto.config.subcache_builders import build_labs_hosts
 
     projects = _real_projects(tmp_path, monkeypatch, declared=("a", "b"))
-    payload = _collect_names(projects, _completion_collectors(projects))
+    ctx = BuildContext.ready(projects, [], _completion_collectors(projects))
+    payload = build_labs_hosts(ctx).payload
     assert payload["offered_labs"] == ["alpha1", "alpha2", "beta1"]
     assert payload["labs"] == ["alpha1", "alpha2", "beta1", "gamma"]
     assert collect_offered_lab_names(projects) == payload["offered_labs"]
@@ -125,14 +127,16 @@ def test_second_load_follows_an_edited_user_entry(tmp_path, user_file):
 
 
 def test_second_cold_tab_follows_an_edited_user_entry(tmp_path, user_file):
-    """The written names section goes stale with the user file; the rewrite reads the new paths."""
-    from otto.config.cache_sections import read_section, write_section
+    """The user settings file is a ``labs_hosts`` input: an edit moves it, and the rebuild reads
+    the new paths."""
+    from otto.config.completion_tree import stat_triple
+    from otto.config.user_settings import user_settings_path
+    from otto.subcache import moved_input
 
     _user_entry_reading(user_file, "a")
     p = _referencing_project(tmp_path)
-    write_section([p], "names", {"labs": collect_lab_names([p])})
-    assert read_section([p], "names") == {"labs": ["lab_a"]}
+    assert collect_lab_names([p]) == ["lab_a"]
+    recorded = [stat_triple(user_settings_path())]
     _user_entry_reading(user_file, "./b")  # another size: the identity moves on any clock
-    assert read_section([p], "names") is None
-    write_section([p], "names", {"labs": collect_lab_names([p])})
-    assert read_section([p], "names") == {"labs": ["lab_b"]}
+    assert moved_input(recorded) is not None
+    assert collect_lab_names([p]) == ["lab_b"]

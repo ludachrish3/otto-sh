@@ -33,9 +33,9 @@ except that otto's own modules' registrations have none; validators read it from
 
 And it holds the CLI's *completion-cache snapshot* (:func:`get_completion_names`,
 :func:`set_completion_names`): on the completion fast path and for the root
-help screen the CLI entry installs the ``names`` section of the completion
-cache here, and the CLI reads the names the registries held when the cache
-was written instead of populating the registries. It lives in this foundation
+help screen the CLI entry installs a view of the completion sub-caches here
+(``otto.subcache.NamesView``), and the CLI reads the names the registries
+held when each sub-cache was built instead of populating the registries. It lives in this foundation
 module, which every command resolution loads anyway, so resolving a command
 for ``--help`` or a TAB reads it without loading the composition root.
 :mod:`otto.bootstrap` re-exports :func:`get_completion_names`, its public
@@ -90,11 +90,14 @@ import sys
 import weakref
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from types import CodeType
-from typing import Any, Generic, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 
 from typing_extensions import final, override
 
 from otto.errors import OttoError
+
+if TYPE_CHECKING:
+    from otto.subcache import NamesView
 
 logger = logging.getLogger(__name__)
 
@@ -344,28 +347,24 @@ def _registering_for_otto() -> "Generator[None, None, None]":
 class _CompletionSnapshot:
     """The one record the snapshot lives on, so no function rebinds a module global."""
 
-    names: "dict[str, Any] | None" = None
-    host_class_views: "dict[str, Any] | None" = None
+    names: "NamesView | None" = None
 
 
 _COMPLETION_SNAPSHOT: _CompletionSnapshot = _CompletionSnapshot()
 
 
-def set_completion_names(
-    names: "dict[str, Any] | None", host_class_views: "dict[str, Any] | None" = None
-) -> None:
+def set_completion_names(names: "NamesView | None") -> None:
     """Install the completion-cache snapshot: the slot's installing write.
 
-    *names* is the ``names`` section's payload; *host_class_views* the
-    ``shim`` tree's per-host-class verb views (``{class name: {verb:
-    node}}``), when that section was servable in the same read.
+    *names* is the view of the completion sub-caches the invocation reads
+    (``otto.subcache.NamesView``): each payload key read from its sub-cache's
+    record, lazily, so a reader opens only the records it asks about.
 
     Only :mod:`otto.cli.main`'s entry calls it, on the completion fast path and
     for the root help screen; ``tests/unit/test_slot_installers.py`` fails on
     any other caller. :func:`clear_completion_names` is the one other write.
     """
     _COMPLETION_SNAPSHOT.names = names
-    _COMPLETION_SNAPSHOT.host_class_views = host_class_views
 
 
 def clear_completion_names() -> None:
@@ -376,10 +375,9 @@ def clear_completion_names() -> None:
     fails on any other caller.
     """
     _COMPLETION_SNAPSHOT.names = None
-    _COMPLETION_SNAPSHOT.host_class_views = None
 
 
-def get_completion_names() -> "dict[str, Any] | None":
+def get_completion_names() -> "NamesView | None":
     """Return cached instruction/suite/host data when the completion fast path is active.
 
     Return ``None`` when not active.
@@ -405,12 +403,15 @@ def get_completion_names() -> "dict[str, Any] | None":
 def get_completion_host_class_views() -> "dict[str, Any] | None":
     """Return the cached per-host-class verb views when the completion fast path has them.
 
-    ``{class name: {verb: node}}``, each node as the ``shim`` tree stores it
+    ``{class name: {verb: node}}``, each node as the command tree stores it
     (``otto.config.completion_tree``): the verb's own parameter rows and the
-    uses that cover it. ``None`` when no snapshot is installed or its read
-    found no servable ``shim`` section.
+    uses that cover it. Read from the installed snapshot's ``host_class_views``
+    (the ``host_views`` sub-cache), so only a reader that asks opens it.
+    ``None`` when no snapshot is installed or it holds no views.
     """
-    return _COMPLETION_SNAPSHOT.host_class_views
+    names = _COMPLETION_SNAPSHOT.names
+    views = names.get("host_class_views") if names is not None else None
+    return views if isinstance(views, dict) else None
 
 
 # ── Engine-wide state ───────────────────────────────────────────────────

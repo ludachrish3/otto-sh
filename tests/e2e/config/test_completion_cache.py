@@ -1,24 +1,24 @@
-"""Integration tests for the completion cache fast path.
+"""Integration tests for the completion fast path over the sub-caches.
 
 These tests invoke the installed ``otto`` entrypoint as a subprocess with the
 ``_OTTO_COMPLETE`` environment variable set, exercising the real
 shell-completion code path.  (The installed entrypoint rather than ``python -m
 otto``: Click matches ``_OTTO_COMPLETE`` against ``sys.argv[0]``, which ``-m``
 sets to ``__main__``.)  The controlled environment and subprocess-coverage
-wiring come from :func:`tests.e2e._otto_subprocess.run_otto`.
+wiring come from :func:`tests.e2e._otto_subprocess.run_otto`. Every sub-cache a
+TAB reads is built first by the real refresher (:func:`_seed`), so each TAB here
+answers from its records.
 """
 
-import json
 import os
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from otto.config.completion_cache import SCHEMA_VERSION
 from otto.config.home import workspace_key
 from otto.config.remote_completion_cache import REMOTE_CACHE_FILENAME
-from tests.e2e._otto_subprocess import PROJECT1, PROJECT_E2E, assert_no_output_dir, run_otto
+from tests.e2e._otto_subprocess import PROJECT1, PROJECT_E2E, run_otto
 
 pytestmark = [pytest.mark.hostless, pytest.mark.xdist_group("completion_cache")]
 
@@ -58,6 +58,24 @@ def _home(xdir: Path) -> Path:
     return xdir / "otto-home"
 
 
+def _seed(xdir: Path, extra_env: dict[str, str] | None = None) -> None:
+    """Have the refresher build every sub-cache, test tables included, and wait it out."""
+    from tests._fixtures.subcache_records import warm_subcaches
+
+    env = {**os.environ, "OTTOPATH": str(PROJECT1), "OTTO_HOME": str(_home(xdir))}
+    warm_subcaches({**env, **(extra_env or {})})
+
+
+def _registered(xdir: Path) -> dict:
+    """The ``registered`` record's payload in this test's workspace."""
+    from otto.subcache import locate_workspace_dir, read_record, record_path, schema_dir
+
+    env = {"OTTOPATH": str(PROJECT1), "OTTO_HOME": str(_home(xdir))}
+    record = read_record(record_path(schema_dir(locate_workspace_dir(env)), "registered"))
+    assert record is not None
+    return record.payload
+
+
 def _cache_file(xdir: Path) -> Path:
     """Where the cache lands: the workspace home, keyed by the project-root set.
 
@@ -68,51 +86,11 @@ def _cache_file(xdir: Path) -> Path:
     return _home(xdir) / workspace_key([PROJECT1]) / "completion_cache.json"
 
 
-def _read_cache(xdir: Path) -> dict:
-    return json.loads(_cache_file(xdir).read_text())
+def test_the_registered_record_carries_option_schemas(tmp_path: Path) -> None:
+    """Recorded instructions carry their option schemas for reconstruction."""
+    _seed(tmp_path)
 
-
-def test_slow_path_seeds_cache(tmp_path: Path) -> None:
-    """A non-completion invocation writes the cache for the next run."""
-    result = _run_otto(["--help"], xdir=tmp_path)
-    assert result.returncode == 0, result.stderr
-
-    cache = _read_cache(tmp_path)
-    # Freshly seeded cache carries the current top-level schema stamp;
-    # stale-version invalidation is separately pinned by the unit test that
-    # writes SCHEMA_VERSION - 1 (tests/unit/config/test_completion_cache_unit.py).
-    assert cache["schema"] == SCHEMA_VERSION
-    sections = cache["sections"]
-    assert set(sections) == {"names", "shim"}
-    names = sections["names"]
-    assert isinstance(names["generated_at"], int)
-    assert names["tainted"] is False
-    payload = names["payload"]
-    instruction_names = {i["name"] for i in payload["instructions"]}
-    assert "test-instruction" in instruction_names
-    # `otto test` has no per-test subcommands: its names come from the
-    # per-file test tables a pytest collection writes, never from `names`,
-    # and a `--help` rebuild collects nothing.
-    assert "suites" not in payload
-    assert "__collected_tests__" not in cache
-    # Host IDs from tests/_fixtures/lab_data/tech1/lab.jsonnet — co-cached
-    # alongside instructions so `otto host <TAB>` hits the fast path.
-    assert {"test1", "test2", "test3"} <= set(payload["hosts"])
-    # docker-capable parents are cached separately so `otto docker --parent <TAB>`
-    # only suggests hosts that can actually run containers. All three unix
-    # VMs are docker-capable (test1/test2 gained docker for the e2e pool).
-    assert payload["docker_hosts"] == ["test1", "test2", "test3"]
-    # `otto --help` is informational (it seeds the completion cache under
-    # the workspace home, not an output dir) — no per-invocation run dir is created.
-    assert_no_output_dir(tmp_path)
-
-
-def test_slow_path_seeds_cache_with_option_schemas(tmp_path: Path) -> None:
-    """Cached instructions carry their option schemas for reconstruction."""
-    result = _run_otto(["--help"], xdir=tmp_path)
-    assert result.returncode == 0, result.stderr
-
-    payload = _read_cache(tmp_path)["sections"]["names"]["payload"]
+    payload = _registered(tmp_path)
     # An instruction we know has an own options class — project1's test-instruction.
     instruction = next(i for i in payload["instructions"] if i["name"] == "test-instruction")
     opts = instruction["options"]
@@ -132,8 +110,7 @@ def test_slow_path_seeds_cache_with_option_schemas(tmp_path: Path) -> None:
 
 def test_fast_path_uses_cache_for_top_level_completion(tmp_path: Path) -> None:
     """After the cache is seeded, `otto <TAB>` returns the known subcommands."""
-    seed = _run_otto(["--help"], xdir=tmp_path)
-    assert seed.returncode == 0
+    _seed(tmp_path)
 
     result = _run_otto(
         [],
@@ -149,7 +126,7 @@ def test_fast_path_uses_cache_for_top_level_completion(tmp_path: Path) -> None:
 
 def test_fast_path_returns_cached_instructions(tmp_path: Path) -> None:
     """`otto run <TAB>` should list instructions from the cache."""
-    _run_otto(["--help"], xdir=tmp_path)
+    _seed(tmp_path)
 
     result = _run_otto(
         [],
@@ -163,7 +140,7 @@ def test_fast_path_returns_cached_instructions(tmp_path: Path) -> None:
 
 def test_fast_path_returns_cached_test_names(tmp_path: Path) -> None:
     """`otto test <TAB>` lists test and class names from the static parse."""
-    _run_otto(["--help"], xdir=tmp_path)
+    _seed(tmp_path)
 
     result = _run_otto(
         [],
@@ -194,8 +171,7 @@ _EMBEDDED = {"test4", "zephyr37-fat", "zephyr27-fat", "zephyr37-lfs"}
 
 def test_host_completion_scoped_by_lab_flag(tmp_path: Path) -> None:
     """`otto -l unix host <TAB>` offers only the unix lab's hosts."""
-    seed = _run_otto(["--help"], xdir=tmp_path)
-    assert seed.returncode == 0, seed.stderr
+    _seed(tmp_path)
 
     result = _run_otto(
         [],
@@ -214,8 +190,7 @@ def test_host_completion_scoped_by_lab_flag(tmp_path: Path) -> None:
 
 def test_host_completion_scoped_by_lab_envvar(tmp_path: Path) -> None:
     """`OTTO_LAB=embedded otto host <TAB>` offers only the embedded lab's hosts."""
-    seed = _run_otto(["--help"], xdir=tmp_path)
-    assert seed.returncode == 0, seed.stderr
+    _seed(tmp_path)
 
     result = _run_otto(
         [],
@@ -233,8 +208,7 @@ def test_host_completion_scoped_by_lab_envvar(tmp_path: Path) -> None:
 
 def test_host_completion_unscoped_shows_all_hosts(tmp_path: Path) -> None:
     """Without a lab, `otto host <TAB>` still offers the whole fleet."""
-    seed = _run_otto(["--help"], xdir=tmp_path)
-    assert seed.returncode == 0, seed.stderr
+    _seed(tmp_path)
 
     result = _run_otto([], xdir=tmp_path, comp_words="otto host ", comp_cword="2")
     assert result.returncode == 0, result.stderr
@@ -242,66 +216,54 @@ def test_host_completion_unscoped_shows_all_hosts(tmp_path: Path) -> None:
     assert names >= (_UNIX | _EMBEDDED | {"local"})
 
 
-def test_touching_a_test_file_leaves_the_names_section_valid(tmp_path: Path) -> None:
-    """A test file keys no section, so root help keeps serving ``names``.
-
-    No test file can register anything, so an edit to one never moves the
-    ``names`` digest, and root help (which reads ``names`` alone) neither
-    rebuilds nor rewrites the cache. The per-file test table sees the edit
-    through the file's own stat, and the next test-name TAB refreshes it
-    behind its answer (``tests/unit/shim/test_differential.py``).
-    """
-    _run_otto(["--help"], xdir=tmp_path)
-    before = _read_cache(tmp_path)["sections"]
-
-    # Bump mtime of a tracked file (the digests use path|mtime_ns|size).
-    tracked = PROJECT1 / "tests" / "test_example.py"
-    st = tracked.stat()
-    new_mtime = st.st_mtime_ns + 1_000_000_000  # +1s in ns
-    os.utime(tracked, ns=(st.st_atime_ns, new_mtime))
-    try:
-        _run_otto(["--help"], xdir=tmp_path)
-        after = _read_cache(tmp_path)["sections"]
-        assert after["names"]["fingerprint"] == before["names"]["fingerprint"], (
-            "a test-file edit moved the names digest"
-        )
-        assert after == before, "root help rewrote the cache for a test-file edit"
-    finally:
-        os.utime(tracked, ns=(st.st_atime_ns, st.st_mtime_ns))
-
-
 def test_no_xdir_still_caches(tmp_path: Path) -> None:
     """Without OTTO_XDIR the cache still works -- it lives in the workspace home.
 
-    THIS TEST PREVIOUSLY ASSERTED THE OPPOSITE, and the inversion is the point.
-    The cache used to be stored under the xdir, so ``_cache_path`` returned
-    None when no xdir was set and an operator who never set one had completion
+    THIS TEST ONCE ASSERTED THE OPPOSITE, and the inversion is the point.
+    The cache used to be stored under the xdir, so no xdir meant completion
     caching silently disabled on every invocation -- paying the slow path
     forever without being told. The workspace home is a stable per-user
     location derived from ``OTTOPATH`` alone, so that case no longer
-    exists.
+    exists: a TAB with no xdir has its sub-caches built there.
     """
+    from otto.home_root import SCHEMA_DIRNAME
+    from otto.subcache import BUILD_TIMEOUT_ENV_VAR
+    from tests._fixtures.recorded_tab import settle
+
     home = tmp_path / "otto-home"
-    result = _run_otto(["--help"], xdir=None, extra_env={"OTTO_HOME": str(home)})
+    result = _run_otto(
+        [],
+        xdir=None,
+        comp_words="otto ",
+        comp_cword="1",
+        extra_env={"OTTO_HOME": str(home), BUILD_TIMEOUT_ENV_VAR: "60"},
+    )
     assert result.returncode == 0, result.stderr
-    assert list(home.rglob("completion_cache.json")), (
-        f"no cache written under {home}; no-xdir must no longer disable caching"
+    settle({"OTTOPATH": str(PROJECT1), "OTTO_HOME": str(home)})
+    assert [p for p in home.rglob("*.json") if SCHEMA_DIRNAME in p.parts], (
+        f"no sub-cache written under {home}; no-xdir must not disable caching"
     )
 
 
-def test_fast_path_without_matching_cache_falls_through(tmp_path: Path) -> None:
-    """Completion with an empty xdir should still succeed (cache miss → slow path)."""
+def test_a_tab_on_an_empty_home_builds_its_sub_caches(tmp_path: Path) -> None:
+    """Completion with an empty home still answers: the TAB has its sub-caches built."""
+    from otto.subcache import BUILD_TIMEOUT_ENV_VAR, locate_workspace_dir, record_path, schema_dir
+    from tests._fixtures.recorded_tab import settle
+
     result = _run_otto(
         [],
         xdir=tmp_path,
         comp_words="otto ",
         comp_cword="1",
+        extra_env={BUILD_TIMEOUT_ENV_VAR: "60"},
     )
     assert result.returncode == 0, result.stderr
     names = {line.split(",", 1)[-1] for line in result.stdout.splitlines() if line}
     assert {"run", "test"} <= names
-    # Slow path should have written the cache on the way out.
-    assert _cache_file(tmp_path).exists()
+    env = {"OTTOPATH": str(PROJECT1), "OTTO_HOME": str(_home(tmp_path))}
+    settle(env)
+    directory = schema_dir(locate_workspace_dir(env))
+    assert Path(record_path(directory, "registered")).is_file()
 
 
 def test_fast_path_completes_plugin_group_children(tmp_path: Path) -> None:
@@ -313,8 +275,7 @@ def test_fast_path_completes_plugin_group_children(tmp_path: Path) -> None:
     extending-cli.md).
     """
     plugin_project = {"OTTOPATH": str(PROJECT_E2E)}
-    seed = _run_otto(["--help"], xdir=tmp_path, extra_env=plugin_project)
-    assert seed.returncode == 0, seed.stderr
+    _seed(tmp_path, plugin_project)
 
     result = _run_otto(
         [],
@@ -350,7 +311,7 @@ def test_fast_path_returns_static_parent_options(tmp_path: Path) -> None:
     Regression guard: the old fast path attached empty placeholder sub-Typers
     that stripped these options from the completion surface.
     """
-    _run_otto(["--help"], xdir=tmp_path)
+    _seed(tmp_path)
 
     result = _run_otto(
         [],
@@ -379,7 +340,7 @@ def test_fast_path_returns_static_parent_options(tmp_path: Path) -> None:
 
 def test_fast_path_offers_run_flags_after_a_name(tmp_path: Path) -> None:
     """`otto test TestDevice --<TAB>`: a name is a positional, so every flag still applies."""
-    _run_otto(["--help"], xdir=tmp_path)
+    _seed(tmp_path)
 
     result = _run_otto(
         [],
@@ -400,7 +361,7 @@ def test_fast_path_returns_host_ids_for_host_subcommand(tmp_path: Path) -> None:
     :func:`otto.bootstrap.bootstrap` registers project init modules — this test
     proves host IDs reach the shell.
     """
-    _run_otto(["--help"], xdir=tmp_path)
+    _seed(tmp_path)
 
     result = _run_otto(
         [],
@@ -417,9 +378,9 @@ def test_fast_path_returns_host_ids_for_host_subcommand(tmp_path: Path) -> None:
 
 def test_cache_clear_removes_both_cache_files(tmp_path: Path) -> None:
     """`otto cache clear` (successor to the removed root flag) unlinks BOTH cache files."""
-    _run_otto(["--help"], xdir=tmp_path)
     cache_file = _cache_file(tmp_path)
-    assert cache_file.exists()
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    cache_file.write_text("{}")  # the observed-state file a docker or tunnel listing writes
 
     # The remote-path sidecar is only written by a live remote listing; seed
     # it directly rather than driving that path for real.
@@ -433,32 +394,29 @@ def test_cache_clear_removes_both_cache_files(tmp_path: Path) -> None:
 
 
 @pytest.mark.serial_timing
-def test_ttl_expiry_invalidates_cache(tmp_path: Path) -> None:
-    """Cache entries older than the TTL are treated as a miss."""
+def test_a_record_past_its_ttl_is_served_then_rebuilt(tmp_path: Path) -> None:
+    """A sub-cache record older than its TTL still answers the TAB, which queues its rebuild.
+
+    The successor of the old layout's TTL miss: a TAB never waits on an
+    expired record; it answers from it and the refresher renews it after.
+    """
     import time as _time
 
-    _run_otto(["--help"], xdir=tmp_path)
-    data = _read_cache(tmp_path)
-    # Push every section 25h into the past — past the 24h TTL.
-    stale_ts = int(_time.time()) - 25 * 60 * 60
-    for section in data["sections"].values():
-        section["generated_at"] = stale_ts
-    _cache_file(tmp_path).write_text(json.dumps(data))
+    from otto.subcache import locate_workspace_dir, read_record, record_path, schema_dir
+    from tests._fixtures.recorded_tab import settle
+    from tests._fixtures.subcache_records import rewrite_record
 
-    # Run completion; fast path must reject the stale sections and rewrite.
-    result = _run_otto(
-        [],
-        xdir=tmp_path,
-        comp_words="otto ",
-        comp_cword="1",
-    )
+    _seed(tmp_path)
+    env = {"OTTOPATH": str(PROJECT1), "OTTO_HOME": str(_home(tmp_path))}
+    directory = schema_dir(locate_workspace_dir(env))
+    stale = _time.time() - 25 * 60 * 60  # past the 24h TTL
+    rewrite_record("registered", directory=directory, built_at=stale, checked_at=stale)
+
+    result = _run_otto([], xdir=tmp_path, comp_words="otto ", comp_cword="1")
     assert result.returncode == 0, result.stderr
+    assert "run" in result.stdout.split(), result.stdout  # answered from the expired record
 
-    refreshed = _read_cache(tmp_path)["sections"]
-    now = int(_time.time())
-    # At least one section must carry a fresh generated_at. Using "any"
-    # rather than pinning both keeps the test robust against sibling tests
-    # that race to bump tracked file mtimes.
-    assert any(abs(s["generated_at"] - now) < 60 for s in refreshed.values()), (
-        f"no refreshed section after TTL expiry: {refreshed!r}"
-    )
+    settle(env)
+    record = read_record(record_path(directory, "registered"))
+    assert record is not None
+    assert abs(record.built_at - _time.time()) < 120, "the expired record was not rebuilt"
