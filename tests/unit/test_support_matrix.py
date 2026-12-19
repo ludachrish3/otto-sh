@@ -43,6 +43,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from otto.host.command_frame import BashFrame, SessionMarkers
+from otto.host.embedded_host import EmbeddedHost
 from otto.host.host import BaseHost, ShellCommand, output_log_prefix
 from otto.host.limitation import Limitation
 from otto.host.session import _SESSION_ID_LEN, ShellSession
@@ -77,6 +78,8 @@ from scripts.render_support_matrix import (
     _arm_matching,
     _domain_of,
     _domain_rule,
+    _failure_words,
+    _predicted_words,
     _suite_cells,
     axes_mismatch,
     branch_capability,
@@ -84,6 +87,7 @@ from scripts.render_support_matrix import (
     collected_cells,
     contract_rows,
     declared_limitations,
+    defect_mark,
     meaning,
     narrowing_mismatch,
     not_checked,
@@ -138,6 +142,7 @@ from tests.conformance import test_frame_app_shell_contract as _frame_app_shell_
 from tests.conformance import test_frame_contract as _frame_contract
 from tests.conformance import test_frame_identity_contract as _frame_identity_contract
 from tests.conformance import test_frame_session_contract as _frame_session_contract
+from tests.conformance import test_identity_command_contract as _identity_command_contract
 from tests.conformance import test_input_contract as _input_contract
 from tests.conformance import test_log_contract as _log_contract
 from tests.conformance import test_options_contract as _options_contract
@@ -198,7 +203,7 @@ from tests.conformance._observation import (
 )
 from tests.conformance._parts import parts_failed
 from tests.conformance._resolved import ResolvedCell
-from tests.conformance._sample import cell_label
+from tests.conformance._sample import cell_label, kind_of_label
 from tests.conformance._vocabulary import POSIX, vocabulary_for
 from tests.conformance._witness import fake_witnesses
 from tests.conformance.test_transfer_contract import _MODE as _TRANSFER_MODE
@@ -389,9 +394,8 @@ COMPLETE_MEASURED_BROKEN = {
     # route PASSED, so the page says "you can do this over `shell`" and the
     # entry must name the control that proved the check could go red there.
     # The `nc` route xfailed and names nothing: it claims nothing positive, and
-    # a strict xfail xfails the control beside the contract, so there is no
-    # passing record to cite. MEASURED on the bed 2026-08-25, and the ten real
-    # mixed cells cited NOTHING AT ALL until this field existed.
+    # it has no passing control record to cite. The pair is what makes the
+    # citation field's rule visible: cited where a route passed, absent where not.
     "observed_cells": [
         {
             "cell_label": "bed-busybox[bb1161:telnet:nc]",
@@ -2733,8 +2737,7 @@ class _FakeHost:
         await self._stop_if_witnessed(command, timeout)
         return self._logged(self._answer(command, timeout, dict(self._state)), log)
 
-    @staticmethod
-    def _who(command, user: "str | None", sudo: bool) -> "CommandResult | None":
+    def _who(self, command, user: "str | None", sudo: bool) -> "CommandResult | None":
         """The who-am-I command's answer as the *user* or ``sudo`` a call named; ``None`` else.
 
         A call naming neither is answered by :meth:`_answer`, as the login. The
@@ -2744,6 +2747,8 @@ class _FakeHost:
             return None
         SessionMarkers.for_session(session_id=uuid.uuid4().hex[:_SESSION_ID_LEN])
         who = "root" if sudo else user
+        if "ignores-the-user-named" in self._twists:
+            who = "fake"
         return CommandResult(status=Status.Success, output=who, command=command, retcode=0)
 
     def _terminal_read(
@@ -3612,6 +3617,11 @@ def _fake_cell_for(
     resolved = _fake_cell(host, entry)
     if surface == "frame-identity":
         return dataclasses.replace(resolved, switch_user=_FAKE_OTHER_USER)
+    if surface == "identity-command":
+        # A stand-in second user, as on the runner: the who-am-I judges alone run.
+        return dataclasses.replace(
+            resolved, switch_user=_FAKE_OTHER_USER, switch_user_stand_in=True
+        )
     if surface == "frame-app-shell":
         monkeypatch.setattr(_frame_app_shell_contract, "shell_on", RunAnsweredShell)
     if surface == "answer-traced-at-open":
@@ -3701,6 +3711,9 @@ CONTROLS = {
     ),
     "answer-follow-up": _answer_contract.test_control_an_earlier_answer_is_refused,
     "failure-long-exec": _long_exec_contract.test_control_a_lost_connection_is_refused,
+    "identity-command": (
+        _identity_command_contract.test_control_a_wrong_user_or_a_readable_file_is_refused
+    ),
     "failure-container-stop": (
         _container_stop_contract.test_control_with_the_stop_disabled_the_command_is_seen_running
     ),
@@ -3983,6 +3996,14 @@ HOST_CASES = [
         False,
     ),
     ("the long-exec judges refuse each planted fault", "failure-long-exec", (), True, True),
+    ("a command named for a user answers that user", "identity-command", (), True, True),
+    (
+        "every call answers as the login",
+        "identity-command",
+        ("ignores-the-user-named",),
+        True,
+        False,
+    ),
     (
         "the long-exec host answers the previous call",
         "failure-long-exec",
@@ -4171,6 +4192,8 @@ async def test_a_control_passes_when_its_observable_moves_and_fails_when_it_cann
         kwargs = {"resolved_cell": resolved}
         if surface.startswith("transfer-"):
             kwargs |= {"remote_scratch": remote, "tmp_path": tmp_path, "worker_id": "master"}
+        elif surface == "identity-command":
+            kwargs["remote_scratch"] = remote
 
         if must_pass:
             await control(**kwargs)
@@ -5279,10 +5302,8 @@ def test_a_failing_route_whose_control_passed_still_cites_it(committed):
     failed", and the schema permits the field on a failing entry for exactly
     this reason.
 
-    Not the bed's shape today: a strict xfail xfails contract and control
-    together, so all ten real ``nc`` routes have no passing control. INJECTED
-    rather than inherited, which is what makes this about the rule instead of
-    about today's lane.
+    INJECTED rather than inherited, which is what makes this about the rule
+    instead of about whatever the committed artifact holds.
     """
     records = []
     for transfer, obs in (("shell", PASSED), ("nc", XFAILED)):
@@ -6883,9 +6904,8 @@ def test_a_cell_whose_every_route_failed_still_cites_a_control_that_worked(commi
     because "the check worked and it still said no" is a materially different
     reading from "we could not tell".
 
-    A state today's bed does not produce (a strict xfail xfails the control
-    beside the contract), so it is INJECTED. Its renderer branch was dead
-    under mutation until this guard existed.
+    It is INJECTED, so the rule is held whatever the committed artifact
+    holds. This guard is what keeps that renderer branch alive under mutation.
     """
     records = []
     for transfer in ("shell", "nc"):
@@ -7150,14 +7170,13 @@ def test_an_unexpected_failure_is_not_rendered_as_a_registered_gap(committed):
     error this page could make. Every `measured-broken` cell the artifact ever held
     failed the way the suite PREDICTED, so the surprise was always INJECTED.
 
-    ★ AND SO IS THE PREDICTED ROW, since 2026-08-26. It came off the committed artifact
-    until the re-measure took the last `measured-broken` cell away, and this guard then
-    raised `StopIteration` hunting an `xfailed` entry that no longer exists. What it
-    asserts is a CONTRAST, so both rows are now made from :func:`_with_the_nc_split`'s
-    split and differ by exactly one outcome -- which reads the renderer's branch more
-    sharply than half-inheriting one side did. It also inherits the per-row half of the
-    registry guard that went with the last broken cell: `registered gap` and the
-    pointer to the page that owns it are asserted right here.
+    ★ AND SO IS THE PREDICTED ROW. What it asserts is a CONTRAST, so both rows are
+    made from :func:`_with_the_nc_split`'s split and differ by exactly one outcome,
+    whatever the committed artifact holds. The predicted row carries the
+    attribution its surface really has (:func:`_predicted_words`; `transfer-roundtrip`
+    names no registry gap and no defect, so the words claiming neither), and the
+    registry's own wording and pointer are pinned on a surface that names a gap in
+    `test_a_predicted_failure_is_attributed_to_what_the_surface_really_carries`.
     """
     predicted = _with_the_nc_split(committed)
     surprise = copy.deepcopy(predicted)
@@ -7168,10 +7187,9 @@ def test_an_unexpected_failure_is_not_rendered_as_a_registered_gap(committed):
     predicted_row = _row(_page(predicted), "transfer-roundtrip", "busybox-1.16.1")
     surprise_row = _row(_page(surprise), "transfer-roundtrip", "busybox-1.16.1")
 
-    assert "registered gap" in predicted_row
-    assert "subsystems/busybox-support" in predicted_row, (
-        "a predicted failure is otto's ALREADY-REGISTERED gap; the row must send the "
-        f"reader to the page that owns it: {predicted_row}"
+    assert _predicted_words(VOICE["transfer-roundtrip"]) in predicted_row, predicted_row
+    assert "registered gap" not in predicted_row, (
+        f"a surface naming no registry gap must not claim one: {predicted_row}"
     )
     assert "nothing predicted" in surprise_row, f"a surprise reads as routine: {surprise_row}"
     assert "registered gap ({doc}" not in surprise_row
@@ -7297,15 +7315,11 @@ def test_a_record_can_never_be_clipped_below_the_cap_the_page_reports(committed)
 def test_the_page_still_names_the_registry_and_the_division_of_labour(committed):
     """★ THE HALF OF THE OLD BROKEN-ROW GUARD THAT SURVIVES ZERO BROKEN CELLS.
 
-    This was `test_every_measured_broken_cell_points_at_the_registry_that_owns_it`, and
-    it opened `assert broken, "no measured-broken cell in the artifact; this guard is
-    vacuous"`. The 2026-08-26 re-measure emptied that list, and the per-row half went
-    with it rather than being kept as a loop over nothing: a guard that cannot fail is
-    this repository's recurring defect, and the property it checked is asserted, injected, in
-    `test_an_unexpected_failure_is_not_rendered_as_a_registered_gap` -- which makes a
-    predicted failure and asserts its row says `registered gap` and points at
-    {doc}`subsystems/busybox-support`. So nothing was lost by deleting the loop; what
-    would have been lost is the ability to tell.
+    The per-row attribution is asserted, injected, elsewhere:
+    `test_an_unexpected_failure_is_not_rendered_as_a_registered_gap` makes a predicted
+    failure and asserts its row's attribution, and
+    `test_a_predicted_failure_is_attributed_to_what_the_surface_really_carries` pins
+    the registry's wording and its pointer to {doc}`subsystems/busybox-support`.
 
     THE TWO PAGE-LEVEL CLAIMS ARE NOT ABOUT ANY CELL, which is why they stay. They are
     about the section that says WHOSE NEWS a red cell is, and the note that keeps this
@@ -7323,13 +7337,15 @@ def test_the_page_still_names_the_registry_and_the_division_of_labour(committed)
     trimmed to whatever survived.
 
     AND THE OPENING IS HELD TO THE CENSUS, as a rule read in BOTH worlds rather than as
-    today's wording: the committed artifact takes the zero branch now and the counted
-    one the day a run measures a red cell, and the injected copy always has a cell to
-    count. Without it a zero-state that said nothing at all would satisfy everything
+    one artifact's wording: the zero branch where no cell is red and the counted one
+    where some are, and the injected copy always has a cell to count. Without it a
+    zero-state that said nothing at all would satisfy everything
     above, because both claims live in the `{note}` below the opening.
     """
     heading = "## Known-broken surfaces, and whose news they are"
-    for matrix in (committed, _with_the_nc_split(committed)):
+    none_broken = _with_no_broken_cell(committed)
+    assert not [c for _, _, c, _ in _cells(none_broken) if c["status"] == "measured-broken"]
+    for matrix in (committed, _with_the_nc_split(committed), none_broken):
         page = _page(matrix)
         assert "{data}`~otto.host.userland.GAPS`" in page, "the page never names the registry"
         assert "Division of labour with {doc}`subsystems/busybox-support`" in page, (
@@ -7350,6 +7366,21 @@ def test_the_page_still_names_the_registry_and_the_division_of_labour(committed)
                 "the zero-state still counts, so the page announces how many of no cells "
                 f"failed as predicted: {section}"
             )
+
+
+def _with_no_broken_cell(matrix: dict) -> dict:
+    """*matrix* with every ``measured-broken`` cell re-measured as passing: the zero state of
+    the known-broken section, whatever the committed artifact holds."""
+    out = copy.deepcopy(matrix)
+    for row in out["cells"].values():
+        for cell in row.values():
+            if cell.get("status") != "measured-broken":
+                continue
+            cell["status"] = "measured-ok"
+            cell.pop("failure_summary", None)
+            for entry in cell.get("observed_cells", []):
+                entry["outcome"] = "passed"
+    return out
 
 
 def test_the_page_dates_everything_in_utc_and_says_so_before_the_first_verdict():
@@ -7787,6 +7818,7 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "answer-backreference",
         "failure-long-exec",
         "failure-container-stop",
+        "identity-command",
     }
     assert set(with_rules) == narrowing, (
         f"the set of narrowing surfaces moved: {sorted(with_rules)}. That is not a "
@@ -8229,7 +8261,8 @@ def test_a_cell_nothing_has_watched_yet_still_describes_the_promise(committed):
 
 
 def test_a_surface_with_one_observable_still_promises_it(committed):
-    """The accept-control for all of the above: twenty-one of twenty-seven surfaces are unbranched.
+    """The accept-control for all of the above: most surfaces are unbranched (the count is
+    pinned below).
 
     Without it, a `promise_of` that answered "no promise" for everything would satisfy
     every refusal above and publish a page that promises nothing at all.
@@ -8679,17 +8712,15 @@ def test_the_registered_gap_tally_counts_only_the_failures_the_suite_predicted(c
     blindness: the count can only diverge in a state no guard injected, so this injects
     one.
 
-    THE BROKEN CELLS ARE INJECTED TOO SINCE 2026-08-26. They were the artifact's ten
-    until the re-measure, and the tally sentence they were counted in is not even
-    rendered now -- the section's zero-state says *"None of these cells reads
-    `measured-broken`"* instead. TWO cells are put back rather than one, so the divergence
+    THE BROKEN CELLS ARE INJECTED, so the tally holds whatever the committed artifact
+    carries; the artifact's own broken cells are counted on both sides below. TWO
+    cells are put in rather than one, so the divergence
     this is about (2 against 1) is a real difference between two counts and not the
     difference between one and nothing.
     """
     broken = [_NC_SPLIT_AT, ("transfer-mode", "busybox-1.16.1")]
     base = _with_the_nc_split(committed, *broken)
-    # THE ARTIFACT MAY ALREADY HOLD BROKEN CELLS OF ITS OWN -- since 2026-09-24 it does,
-    # `transfer-progress` x `busybox-1.35.0`, dropbear 2012.55's registered gap. They are
+    # THE ARTIFACT MAY ALREADY HOLD BROKEN CELLS OF ITS OWN. They are
     # counted into both sides rather than assumed away, and each must be predicted, or
     # the control below would be asserting a count this test never set up.
     already = [
@@ -9525,7 +9556,7 @@ def test_an_arms_kinds_are_the_kinds_its_marker_was_watched_on(committed):
             if not branch.kinds:
                 continue
             seen = {
-                entry["cell_label"].split("[", 1)[0]
+                kind_of_label(entry["cell_label"])
                 for cell in committed["cells"][surface_id].values()
                 for entry in cell.get("observed_cells") or []
                 if branch.marker in (entry.get("observable") or cell.get("observable") or "")
@@ -9844,7 +9875,7 @@ def test_every_part_of_a_promise_no_device_proves_is_a_note_in_every_entry_s_tab
 
     row = next(row for row in contract_rows() if row.surface_id == "exec-options")
     unproven = VOICE["exec-options"].unproven
-    assert len(unproven) == 3
+    assert len(unproven) == 2
     everywhere = {u.text for u in unproven if not u.kinds}
     zephyr = next(u.text for u in unproven if u.kinds == ["bed-zephyr"])
     for entry in row.entries:
@@ -9871,8 +9902,10 @@ def test_every_broken_command_cell_is_a_known_gap_on_its_commands_page(committed
     :attr:`Voice.gaps`. Every entry that did not pass on a ``measured-broken``
     cell of a command row must find that row's promise id in the known gaps of
     the page its entry is on; else the page's promise is untrue on that device
-    and nothing says so.
+    and nothing says so. A break that is a filed defect of otto's, and no limit
+    of the device's userland, reaches the page through :attr:`Voice.defects`.
     """
+    from scripts.render_support_matrix import defect_mark
     from tests._fixtures.paths import TESTS_ROOT
 
     pages = TESTS_ROOT.parent / "docs" / "command-contracts"
@@ -9889,12 +9922,35 @@ def test_every_broken_command_cell_is_a_known_gap_on_its_commands_page(committed
             # The row's line, linking a registered gap the row declares.
             lines = [line for line in known.splitlines() if f"`{surface_id}`" in line]
             anchors = [f"#{gap})" for gap in VOICE[surface_id].gaps]
+            anchors += [defect_mark(defect) for defect in VOICE[surface_id].defects]
             if not any(anchor in line for line in lines for anchor in anchors):
                 missing.append(f"{surface_id} x {profile_id} ({entry['cell_label']})")
     assert not missing, (
         "measured-broken command cells no page names as a known gap; declare the "
-        f"userland.GAPS record on the row's Voice.gaps and re-render: {sorted(set(missing))}"
+        "userland.GAPS record on the row's Voice.gaps, or the filed defect on its "
+        f"Voice.defects, and re-render: {sorted(set(missing))}"
     )
+
+
+def test_a_declared_defect_is_a_known_gap_on_every_page_its_row_is_checked_through():
+    """A filed defect reaches each command page its row is on, naming its issue once."""
+    from scripts.render_support_matrix import Defect, _defect_lines, defect_mark
+
+    declared = [
+        (row, defect)
+        for row in contract_rows()
+        if row.entries
+        for defect in VOICE[row.surface_id].defects
+    ]
+    assert declared, "no row declares a defect; this guard is vacuous"
+    for row, defect in declared:
+        for entry in row.entries:
+            lines = _defect_lines([entry], [row])
+            assert [line for line in lines if defect_mark(defect) in line] == [
+                f"`{row.surface_id}`: {defect.text} (issue #{defect.issue})."
+            ]
+        assert _defect_lines(["no-such-entry"], [row]) == []
+    assert defect_mark(Defect(issue=7, text="x")) == "(issue #7)"
 
 
 def _defines(test: str) -> bool:
@@ -10132,3 +10188,125 @@ def test_control_a_mark_that_is_not_strict_is_refused(monkeypatch):
     monkeypatch.setattr(sys.modules[__name__], "_xfail_marks", lambda test, params=(): [lenient])
     with pytest.raises(AssertionError, match="not strict"):
         double_check_pinned(DoubleCheck("x", "t::f", 9), set())
+
+
+def test_the_identity_defect_names_the_issue_its_expected_failure_names():
+    """The contract's strict expected failure names the command pages' filed defect: both
+    read one constant, and the reason carries the defect's issue mark."""
+    (defect,) = VOICE["identity-command"].defects
+    cell = next(
+        with_entry(rc, "run")
+        for rc in bed_space()
+        if rc.kind == "bed-unix" and _identity_command_contract.asks_root_refusal(rc)
+    )
+    known = _identity_command_contract.expected_item_failure(
+        cell, "test_a_command_runs_as_the_user_it_names"
+    )
+    assert known is not None
+    assert f"#{defect.issue})" in known.reason
+
+
+def test_a_predicted_failure_is_attributed_to_what_the_surface_really_carries():
+    """Three wordings, each on a real surface of its kind: a filed defect by its issue mark,
+    a registered userland gap, and, for a surface carrying neither, words claiming neither."""
+    identity = VOICE["identity-command"]
+    assert identity.defects
+    words = _predicted_words(identity)
+    for defect in identity.defects:
+        assert defect_mark(defect) in words, words
+    assert "filed defect of otto's" in words
+    assert "registered gap" not in words
+
+    long_exec = VOICE["failure-long-exec"]
+    assert long_exec.gaps
+    assert not long_exec.defects
+    gap = _predicted_words(long_exec)
+    assert "registered gap ({doc}`subsystems/busybox-support`)" in gap
+    assert "filed defect" not in gap
+
+    traced = VOICE["answer-traced-prior"]
+    assert not traced.gaps
+    assert not traced.defects
+    neither = _predicted_words(traced)
+    assert "registered gap" not in neither
+    assert "filed defect" not in neither
+    assert "expected failure" in neither
+
+
+def test_no_surface_carries_both_a_filed_defect_and_a_registry_gap():
+    """A predicted failure is attributed by surface, so a surface with both would misattribute
+    every predicted cell to its defect (`_predicted_words`)."""
+    both = [sid for sid, voice in VOICE.items() if voice.defects and voice.gaps]
+    assert both == [], both
+
+
+@pytest.mark.parametrize("surface_id", ["identity-command", "frame-identity"])
+def test_an_embedded_board_s_user_rows_quote_the_limitations_otto_declares(surface_id):
+    """A Zephyr row of a surface about other users quotes otto's own refusal of `user=` and
+    `sudo=`, and never says otto refuses nothing there."""
+    source = (CHECKOUT_ROOT / "src" / "otto" / "host" / "embedded_host.py").read_text()
+    sentence = VOICE[surface_id].not_observable_here["zephyr-"]
+    quoted = sentence.split('"')[1::2]
+    assert len(quoted) == 2, sentence
+    for words in quoted:
+        assert f'summary="{words}"' in source, words
+    assert "refuses nothing" not in sentence
+    assert "UnsupportedOptionError" in sentence
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("surface_id", ["identity-command", "frame-identity"])
+async def test_an_embedded_board_s_user_rows_name_the_exception_as_user_raises(surface_id):
+    """The Zephyr row names the exception entering ``as_user()`` raises on an embedded host,
+    read off the product: the class's resolved ``as_user``, entered."""
+    assert EmbeddedHost.as_user is BaseHost.as_user, "EmbeddedHost now has its own as_user"
+    with pytest.raises(Exception) as raised:  # noqa: PT011 - the class is what is read
+        async with EmbeddedHost.as_user(object(), user="someone"):
+            pass
+    name = type(raised.value).__name__
+    sentence = VOICE[surface_id].not_observable_here["zephyr-"]
+    assert f"`as_user()` on it raises `{name}`" in sentence, (name, sentence)
+    assert "`user=`, `as_user()`" not in sentence
+
+
+def test_a_failing_group_names_each_outcome_where_it_was_seen():
+    """One surprise beside a predicted failure relabels neither: each group is worded apart."""
+    voice = VOICE["identity-command"]
+    surprise = {"outcome": "failed", "transfer": "nc", "cell_label": "a"}
+    expected = {"outcome": "xfailed", "transfer": "shell", "cell_label": "b"}
+    both = _failure_words(voice, [surprise, expected], ["transfer"])
+    assert "nothing predicted: no contract declares it expected over `nc`" in both.replace("**", "")
+    assert f"over `shell`, {_predicted_words(voice)}" in both
+    assert _failure_words(voice, [expected], ["transfer"]) == _predicted_words(voice)
+    assert "nothing predicted" in _failure_words(voice, [surprise], ["transfer"])
+
+
+def test_routes_the_varying_axis_cannot_tell_apart_are_named_by_their_cell_labels():
+    """A predicted and a surprising failure both through `run` are not worded alike: where the
+    entry axis does not separate the outcomes, each route is named by its cell label."""
+
+    def drawn(label: str, entry: str, outcome: str) -> dict:
+        return {
+            "cell_label": label,
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "entry": entry,
+            "outcome": outcome,
+        }
+
+    cell = {
+        "status": "measured-broken",
+        "observable": "x",
+        "observed_cells": [
+            drawn("bed-unix[test1:ssh:scp:run]", "run", "xfailed"),
+            drawn("bed-unix+proxied[test1:ssh:scp:run]", "run", "failed"),
+            drawn("bed-unix[test1:ssh:scp:exec]", "exec", "passed"),
+        ],
+    }
+    coverage = CellCoverage(
+        elements=["test1"], observed_on=["test1"], not_observable=[], unaccounted=[]
+    )
+    text = meaning("exec-exit-code", cell, coverage, profile_id="gnu")
+    assert "`bed-unix+proxied[test1:ssh:scp:run]`" in text, text
+    assert "`bed-unix[test1:ssh:scp:run]`" in text, text

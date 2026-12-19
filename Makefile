@@ -1528,8 +1528,15 @@ conformance: ## Run the host-contract conformance suite (`conformance`-marked; e
 # the whole lane took 2369 s on a quiet machine, which that same step still
 # puts at 2550 s. The five answer modules are about 140 s of the lane at three
 # workers.
+#
+# RAISED FROM 2550s TO 2700s on 2026-12-18, by that same step, with the
+# failure contracts and the identity contract for commands folded in (2874
+# items): pytest took 2481 s on a quiet machine. The identity module is about
+# 630 s run on its own with one worker: it opens a setup session beside the
+# judged one on every proxied leg and places and removes a file for each
+# owner a denial is judged against, and one for root.
 CONFORMANCE_CELLS ?= all
-CONFORMANCE_BED_TIMEOUT := 2550s
+CONFORMANCE_BED_TIMEOUT := 2700s
 MATRIX_CANDIDATE := reports/.support-matrix-candidate.json
 # A VERIFY LANE: it folds the run into $(MATRIX_CANDIDATE), judges that against
 # the committed matrix (a downgrade fails the lane) and leaves schemas/ alone;

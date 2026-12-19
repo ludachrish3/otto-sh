@@ -27,7 +27,7 @@ from tests.conformance._entry import EXEC, RUN, entries_of, issued, project, set
 from tests.conformance._framing import PERSON_PLACES, clean, frame_hits, without_escapes
 from tests.conformance._halves import InstrumentError
 from tests.conformance._mints import ids_since
-from tests.conformance._options import fresh_token
+from tests.conformance._options import completed, fresh_token
 from tests.conformance._output_cases import planted_case
 from tests.conformance._parts import Parts
 from tests.conformance._resolved import ResolvedCell
@@ -164,15 +164,6 @@ def traced_case(resolved: ResolvedCell, token: str, index: int) -> OutputCase:
         writes=f"{token}\n".encode(),
         retcode=code,
     )
-
-
-def completed(got: CommandResult) -> bool:
-    """Whether *got* did not run out of time.
-
-    A plain result the frame read as never run (rc -1, not timed out) is
-    completed: its record arrived, which is a traced shell's known break.
-    """
-    return not got.timed_out
 
 
 def assert_codes(calls: "Sequence[Asked]", label: str) -> None:

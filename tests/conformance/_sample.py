@@ -108,6 +108,11 @@ def cell_label(resolved: ResolvedCell) -> str:
     return f"{kind}[{cell.element}:{cell.term}:{cell.transfer}:{resolved.entry}]"
 
 
+def kind_of_label(label: str) -> str:
+    """The cell kind a :func:`cell_label` names, without its leg and its hook suffix."""
+    return label.split("[", 1)[0].split("+", 1)[0].removesuffix(HOOKED_SUFFIX)
+
+
 def draw(
     space: "list[ResolvedCell]", budget: "int | None", seed: "int | None"
 ) -> "list[ResolvedCell]":

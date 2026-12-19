@@ -29,9 +29,10 @@ assert the instrument DETECTED it, restore, verify the restoration.
 behind different transports, and an observable that moves on one can be inert
 on the other. So a control lives in its contract's own module and is
 parametrized by ``tests/conformance/conftest.py`` over the very same drawn
-cells -- inheriting that module's ``applicable_cell`` domain and its
-``expected_failure`` declarations, because a control is only as applicable as
-the contract it is about.
+cells -- inheriting that module's ``applicable_cell`` domain, because a control
+is only as applicable as the contract it is about. A module's
+``expected_item_failure`` declaration names the item it breaks, so a control
+beside a known failure is not marked and still has to pass.
 
 **A CONTROL IS NOT A CONTRACT, AND THE ARTIFACT MUST NOT CONFUSE THE TWO.**
 Both take ``resolved_cell``, so signature alone cannot tell them apart. The
@@ -421,19 +422,36 @@ def remove_dir_command(words: Vocabulary, path: PurePath) -> str:
     return words.remove_dir_template.format(path=quoted(words, path))
 
 
-async def _remove_each(host: BaseHost, commands: "dict[PurePath, str]") -> "list[PurePath]":
-    """Issues each removal; a frame in one's value is kept for the item as it is read."""
-    left: "list[PurePath]" = []
+async def removal_answers(
+    host: BaseHost, commands: "dict[PurePath, str]", *, sudo: bool = False
+) -> "dict[PurePath, CommandResult | BaseException]":
+    """Issues each removal, elevated with *sudo*; answers what each gave back: its result,
+    or the error it raised. Never raises. A frame in one's value is kept for the item as it
+    is read (:func:`~tests.conformance._framing.remove_keeping_value`)."""
+    answers: "dict[PurePath, CommandResult | BaseException]" = {}
     for path, command in commands.items():
         removals: "list[tuple[CommandResult, str]]" = []
         try:
-            await remove_keeping_value(host, command, removals, on_run=True)
-        except Exception:  # noqa: BLE001 - a cleanup tries every path and never raises
-            left.append(path)
+            await remove_keeping_value(host, command, removals, on_run=True, sudo=sudo)
+        except Exception as error:  # noqa: BLE001 - a cleanup tries every path and never raises
+            answers[path] = error
             continue
-        if not removals[-1][0].is_ok:
-            left.append(path)
-    return left
+        answers[path] = removals[-1][0]
+    return answers
+
+
+def removal_succeeded(got: "CommandResult | BaseException") -> bool:
+    """Whether a removal's answer (:func:`removal_answers`) says it succeeded: the one rule."""
+    return isinstance(got, CommandResult) and got.is_ok
+
+
+async def remove_each(
+    host: BaseHost, commands: "dict[PurePath, str]", *, sudo: bool = False
+) -> "list[PurePath]":
+    """Issues each removal (:func:`removal_answers`); answers the paths whose removal raised
+    or failed."""
+    answers = await removal_answers(host, commands, sudo=sudo)
+    return [path for path, got in answers.items() if not removal_succeeded(got)]
 
 
 async def remove_all(
@@ -445,7 +463,7 @@ async def remove_all(
     verdict on what is left; reading each path is.
     """
     words = resolved.vocabulary
-    return await _remove_each(host, {path: remove_command(words, Path(path)) for path in paths})
+    return await remove_each(host, {path: remove_command(words, Path(path)) for path in paths})
 
 
 async def remove_dirs(
@@ -453,7 +471,7 @@ async def remove_dirs(
 ) -> "list[PurePath]":
     """Removes the empty directory at each of *paths*, as :func:`remove_all` removes files."""
     words = resolved.vocabulary
-    return await _remove_each(host, {path: remove_dir_command(words, path) for path in paths})
+    return await remove_each(host, {path: remove_dir_command(words, path) for path in paths})
 
 
 async def remove_landed(host: BaseHost, words: Vocabulary, path: Path) -> "CommandResult":
@@ -466,15 +484,12 @@ async def remove_landed(host: BaseHost, words: Vocabulary, path: Path) -> "Comma
     verification is :func:`assert_bed_left_clean`, which the caller runs only
     on the path where nothing else went wrong.
 
-    MEASURED WHILE THE ``nc-transfer`` GAP WAS OPEN, and this split exists
-    because of it: on the five ``bed-busybox`` ``nc`` cells the put FAILED --
-    and it still left a ZERO-BYTE file behind on the guest. That gap closed
-    2026-08-25 (spec ``2026-08-25-nc-universal-spelling``), so the cells it
-    made fail are no longer expected to; the behaviour this measurement
-    justifies is unchanged, because "the put failed" and "there is nothing to
-    clean up" are different statements for ANY failing put, and a control that
-    skipped its cleanup whenever the put failed would leave litter behind the
-    next failure as surely as it did behind that one.
+    A FAILED PUT CAN STILL LEAVE A FILE: measured on the ``bed-busybox``
+    ``nc`` cells, a put that failed left a ZERO-BYTE file behind on the
+    guest. "The put failed" and "there is nothing to clean up" are different
+    statements for any failing put, so the removal runs whatever the put did;
+    a control that skipped it whenever the put failed would leave litter
+    behind every such failure.
     """
     removed = await host.run(remove_command(words, path))  # value judged by assert_bed_left_clean
     return removed.only

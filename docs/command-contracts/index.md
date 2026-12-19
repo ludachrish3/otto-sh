@@ -192,6 +192,8 @@ page says, and only the narrower one is promised there, for every command:
   - You can run an `exec` that starts from the state its session was set up with -- nothing a `run` or an earlier `exec` changed -- and trust that its `cd`, variables, options, `exit` and terminal settings reach no later `exec` or `run`.
 - On a console, `exec-isolated` holds in a narrower form.
   - You can run an `exec` on the console's one shell, the one `run` uses: it starts from `run`'s directory, variables and options, and its `cd`, variables, options, `exit` and terminal settings reach no later `exec` or `run`. A command that kills `$$` kills that shell, so it ends the session as the same command from `run` does.
+- On a BusyBox device, `identity-command` holds in a narrower form.
+  - You can send a command naming no user and have it run as the login, root on these devices (they log in as root and declare no other user, so running a command as another user is not checked on them).
 - On a host with one mode, a terminal (telnet, a console, an embedded host, an ssh host reached through a login proxy or with a session setup hook), `terminal-switch` holds in a narrower form.
   - You can pass `terminal=True` and have the command run with a terminal; `terminal=False` is refused by name.
 - On a host with one mode, no terminal (the local host), `terminal-switch` holds in a narrower form.
@@ -376,6 +378,7 @@ By promise id:
 - `exec-log`: `tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value`
 - `exec-dry-run`: `tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape`
 - `exec-options`: `tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name`
+- `identity-command`: `tests/conformance/test_identity_command_contract.py::test_a_command_runs_as_the_user_it_names`
 - `typed-input`: `tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte`
 - `terminal-switch`: `tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for`
 - `failure-long-exec`: `tests/conformance/test_failure_long_exec_contract.py::test_a_4000_character_exec_gives_its_own_result`

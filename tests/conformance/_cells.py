@@ -101,9 +101,11 @@ from tests._fixtures.profiles import Cell
 from tests.conformance._bed import bed_space
 from tests.conformance._entry import (
     LOCAL_FAMILY,
+    UNIX,
     EntryTransform,
     family_of,
     hooked,
+    login_on,
     proxied_cell,
     proxied_on,
     switch_user_on,
@@ -165,7 +167,7 @@ STAND_IN_SUDO = SudoFact(asks_password=False, may_sudo=True, keeps_timestamp=Tru
 (:func:`stand_in_elevation`)."""
 
 
-def _stand_in_for(login: str) -> str:
+def _stand_in_for(login: "str | None") -> str:
     """:data:`STAND_IN_USER`, refusing a venue whose *login* is that user.
 
     A second user equal to the login would make every user arm vacuous, so
@@ -212,15 +214,19 @@ def _stand_in_creds(login: str) -> "list[Cred]":
     return [CredSpec.model_validate(stand_in_cred_entry(login)).to_cred()]
 
 
-def with_stand_in(entry: "dict[str, Any]") -> "dict[str, Any]":
-    """*entry* with the stand-in's cred after its own, switched to from its first cred's login.
+def with_stand_in(entry: "dict[str, Any]", *, term: str, family: str) -> "dict[str, Any]":
+    """*entry* with the stand-in's cred after its own, switched to from the login *entry*'s
+    session over *term* authenticates as (:func:`~tests.conformance._entry.login_on`, the
+    read the cell facts take).
 
     The one composition of a loopback host's entry: the opener builds the host
     from it and :func:`_loopback_ssh_cells` reads the proxied leg's facts off it,
     so a cred added here reaches both.
     """
-    creds = list(entry["creds"])
-    return {**entry, "creds": [*creds, stand_in_cred_entry(creds[0]["login"])]}
+    via = login_on(entry, term, family=family)
+    if via is None:
+        raise ValueError(f"no login over {term!r} to switch to the stand-in from")
+    return {**entry, "creds": [*entry["creds"], stand_in_cred_entry(via)]}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -332,7 +338,9 @@ def _local_cells() -> "list[ResolvedCell]":
             family=LOCAL_FAMILY,
             switch_user=_stand_in_for(process_user() or ""),
             switch_user_stand_in=True,
-            switch_user_may_sudo=True,
+            switch_user_sudo=STAND_IN_SUDO,
+            # The stand-in `su` becomes root without a password.
+            root_by_name=True,
         )
     ]
 
@@ -390,17 +398,19 @@ def _loopback_ssh_cells() -> "list[ResolvedCell]":
         # whom the opener declares as an unchallenged `su` cred
         # (`stand_in_cred_entry`), where it does not (today: it names the
         # login alone).
-        login = entry_of(entry)["creds"][0]["login"]
         switch_users = {
             term: switch_user_on(entry_of(entry), term, family=family) for term in host.valid_terms
         }
+        logins = {term: login_on(entry_of(entry), term, family=family) for term in host.valid_terms}
     # The proxied leg's entry is the one the opener builds from: the resolved
     # entry and the stand-in's cred (`_loopback_opener`). Its login is the
     # stand-in, reached from the loopback login by the stand-in `su - USER`,
     # which is a real nested shell whose `id -un` names the stand-in; the cell
     # says so (`login_stand_in`). Both accounts answer to the stand-in sudo.
-    leg_entry = with_stand_in(entry_of(entry))
-    leg_sudo = {(element, STAND_IN_USER): STAND_IN_SUDO, (element, login): STAND_IN_SUDO}
+    leg_sudo = {
+        (element, STAND_IN_USER): STAND_IN_SUDO,
+        **{(element, login): STAND_IN_SUDO for login in logins.values() if login is not None},
+    }
     cells = [
         ResolvedCell(
             cell=Cell(element, term, transfer),
@@ -414,10 +424,16 @@ def _loopback_ssh_cells() -> "list[ResolvedCell]":
             # placeholder (the loopback login is by key) and the hermetic venue
             # drives no real elevation. The password arm is the unit tests'.
             password_sudo=False,
-            switch_user=switch_users[term] or _stand_in_for(login),
+            switch_user=switch_users[term] or _stand_in_for(logins[term]),
             switch_user_direct=switch_users[term] is not None,
             switch_user_stand_in=switch_users[term] is None,
-            switch_user_may_sudo=True,
+            switch_user_sudo=STAND_IN_SUDO,
+            # The stand-in `su` becomes root without a password.
+            root_by_name=True,
+            # The entry's login over the term, as the bed reads its own; its
+            # sudo is the stand-in's, which lets anyone and never asks.
+            login=logins[term],
+            login_sudo=STAND_IN_SUDO,
             open_shell_host=(
                 hooked(partial(_loopback_build, term, transfer))
                 if term == "ssh" and not proxied[term]
@@ -431,7 +447,7 @@ def _loopback_ssh_cells() -> "list[ResolvedCell]":
             base,
             proxied=proxied_cell(
                 base,
-                leg_entry,
+                with_stand_in(entry_of(entry), term=base.cell.term, family=family),
                 login=STAND_IN_USER,
                 open_host_for=partial(_loopback_transformed, base.cell.term, base.cell.transfer),
                 sudo=leg_sudo,
@@ -502,7 +518,8 @@ def _loopback_opener(
             # Declared whether or not this cell switches to the stand-in: a
             # proxied cred is never read as the entry's own second user
             # (`switch_user_on`), so it changes no cell's route.
-            pinned = with_stand_in(pinned)
+            # The loopback host is a unix host (`_loopback_entry`).
+            pinned = with_stand_in(pinned, term=term, family=UNIX)
             if session_setup is not None:
                 pinned["session_setup"] = session_setup
             if entry_transform is not None:
@@ -551,7 +568,9 @@ def _busybox_cells() -> "list[ResolvedCell]":
             family=LOCAL_FAMILY,
             switch_user=_stand_in_for(process_user() or ""),
             switch_user_stand_in=True,
-            switch_user_may_sudo=True,
+            switch_user_sudo=STAND_IN_SUDO,
+            # The stand-in `su` becomes root without a password.
+            root_by_name=True,
         )
         for release in BUSYBOX_MATRIX
         if can_run(release.arch)

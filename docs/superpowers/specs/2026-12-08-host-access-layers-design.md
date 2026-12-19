@@ -2477,6 +2477,63 @@ rest of landing 2. They need neither record.
 Landing 2 adds the legs, the per-item marks, the fixture and the checks. It
 deletes the two `sudo` constants.
 
+**As built, part 1: commands (2026-12-18).** One surface,
+`identity-command`, issued through `run` and `exec` on every cell and on
+the proxied leg. `put`, `get`, `login`, the chain leg and the leg whose
+transfer protocol has its own credential are later parts.
+
+- One test item per cell and entry, judged in named parts (the user, the
+  road, the case), not one item per case. A strict expected failure is
+  declared per part, so fixing one break turns one part red and another
+  failure is not absorbed; an item per case would open a session for
+  each. The whole-cell hook is deleted.
+- A cell states its login and a list of targets, each with how it is
+  reached and its whole `sudo` fact. The frame contract reads the same
+  list, which gives its proxy users the `as_user()` road they lacked.
+- The fixture places a file as root through a setup session on the base
+  cell's login, because the proxied legs of `test2` and `test4` log in as
+  an account that may not elevate. It proves owner, mode and root's read
+  before a check runs, and a removal that leaves the file is a failure.
+- A denial is the reader's own failure: the call completed, with `cat`'s
+  status 1 and its `Permission denied` line, and the token absent. Then
+  the same call reads the token once the file is mode 644.
+- Which file a target is denied is chosen so that the identity a broken
+  road would run as is not also denied: the login's file for a named user,
+  the base login's for the proxied leg's own login, and a second file
+  owned by the via account for a proxy user on that leg. A third account
+  would be denied the same file; the who-am-I answer on the same road is
+  what tells it from the target.
+- `user="root"` is not the road `sudo=True` is. The unix guests declare
+  no password for root, so otto refuses the call with `LoginProxyError`
+  rather than answer `su`'s prompt. That refusal is asserted as designed.
+  What follows it is a defect: a `run`, and an `exec` on the serial
+  console, leave the session at the prompt and the next command times
+  out (#2211). The follow-up is the surface's one expected failure, and
+  the item logs the console out again afterwards.
+- `sudo=True` with the second user's name runs as root with that user as
+  `SUDO_USER` on `test1` and `test3`, and is refused on `test2` and
+  `test4`. `test1`'s `sudo` keeps its timestamp, so the item runs
+  `sudo -k` as the account before a `run` whose prompt line is judged.
+  The options contract left that arm out on the bed, saying the suite
+  could not answer a second user's password. It now runs it, and its
+  refusal, from the same expectation.
+- A cell that runs on the runner proves only which user a command runs
+  as: its second user and root are stand-ins that change that answer
+  alone.
+- Checked on no device: `user="root"` on a host that declares a password
+  for root. The unix guests declare none, the BusyBox guests log in as
+  root, and the runner's root is a stand-in. A BusyBox guest has no
+  second user, so only its own login is checked there. The named handle
+  is checked through `run`, and not on the single-client console.
+- Not measured in this part: a cell where root's ssh login is refused
+  and elevation works, and a `su`-elevation cell whose login is not
+  root. The unix guests elevate by `sudo` and declare no root login, so
+  the bed has neither today; both stay open for the part that needs
+  them. Two pieces of work on one host at once wait on the seams.
+- The lane's pytest run took 2,481 s with this part folded in, and its ceiling went
+  from 2,550 s to 2,700 s (Chris, 2026-12-18); tightening its durations
+  is #2214, after the conformance work.
+
 ## Landing 3 — sessions and terminal mode: the record and the page
 
 The same harness, with no product code. It is decided here because landing 4

@@ -292,25 +292,17 @@ def pytest_sessionstart(session):
 #: module count and the contract count differ.
 _DOMAIN_HOOK = "applicable_cell"
 
-#: The name a contract module gives a one-argument function to declare that a
-#: drawn cell is EXPECTED TO FAIL, returning the reason or None. Applied as
-#: ``xfail(strict=True)``, which is an ASSERTION and not a suppression: the
-#: item must fail, an unexpected pass (``XPASS``) is a hard error, and the
-#: marker's own removal is what a fixed product forces. The hook is optional:
-#: a module without it is marked nowhere. NO MODULE DECLARES ONE TODAY; the
-#: last, ``test_input_contract.py`` over the bed's BusyBox console cell (a
-#: typed TAB arrived with a Ctrl-V byte before it), went with its fix (#1321).
-#: A declaration lives in the declaring module under its own banner, so that
-#: reversing it is a single-file change.
-_XFAIL_HOOK = "expected_failure"
-
 #: The name a contract module gives a function ``(resolved, test_name)`` to
 #: declare that ONE ITEM on a cell is expected to fail with one exception,
 #: returning a :class:`~tests.conformance._known_failure.KnownFailure` or None.
 #: Applied as ``xfail(strict=True, raises=...)`` on that item alone, so a
 #: control drawn on the same cell is not marked, and a failure with any other
 #: exception is still a failure. Read by :func:`_expected_item_failure_marks`.
-#: The hook is optional; the path contracts declare one.
+#: The hook is optional; a module without it is marked nowhere. It is the only
+#: expected-failure hook: a known failure is declared on the item and the
+#: exception it breaks, never on a whole cell. A declaration lives in the
+#: declaring module under its own banner, so that reversing it is a
+#: single-file change.
 _ITEM_XFAIL_HOOK = "expected_item_failure"
 
 #: The name a contract module gives a function ``(resolved, test_name)`` to
@@ -368,13 +360,12 @@ def pytest_generate_tests(metafunc):
       answer, because otto describes no host as "can be made to block". Its
       docstring says so rather than letting the two narrowings look alike.
 
-    A CONTRACT MAY ALSO DECLARE A CELL A KNOWN FAILURE, by defining a
-    module-level :data:`_XFAIL_HOOK` function returning a reason or ``None``.
-    That becomes ``xfail(strict=True)`` on that cell's items -- see
-    :func:`_expected_failure_marks` for why the strictness is not optional. One
-    does today (``test_progress_contract.py``); one did until 2026-08-25, for a
-    root-caused defect in otto's own ``nc`` listener, and the fix removed the
-    declaration along with the defect. The two hooks say DIFFERENT things and
+    A CONTRACT MAY ALSO DECLARE AN ITEM ON A CELL A KNOWN FAILURE, by defining
+    a module-level :data:`_ITEM_XFAIL_HOOK` function returning a
+    :class:`~tests.conformance._known_failure.KnownFailure` or ``None``. That
+    becomes ``xfail(strict=True, raises=...)`` on that one item -- see
+    :func:`_expected_item_failure_marks` for why the strictness is not
+    optional. The two hooks say DIFFERENT things and
     must not be confused: a domain says the contract is not ABOUT this cell, so
     nothing is asserted and nothing is claimed; an expected failure says the
     contract IS about it and otto currently breaks it, so the failure is
@@ -417,7 +408,6 @@ def pytest_generate_tests(metafunc):
         extras=extras_of(vars(metafunc.module)),
     )
     applies = getattr(metafunc.module, _DOMAIN_HOOK, None)
-    expected = getattr(metafunc.module, _XFAIL_HOOK, None)
     if applies is not None:
         within = [resolved for resolved in drawn if applies(resolved)]
         # The complement, remembered before it disappears. An excluded cell
@@ -443,38 +433,11 @@ def pytest_generate_tests(metafunc):
     params = [
         pytest.param(
             resolved,
-            marks=[
-                *_expected_failure_marks(expected, resolved),
-                *_expected_item_failure_marks(expected_item, resolved, metafunc.definition.name),
-            ],
+            marks=_expected_item_failure_marks(expected_item, resolved, metafunc.definition.name),
         )
         for resolved in drawn
     ]
     metafunc.parametrize("resolved_cell", params, ids=cell_label, indirect=True)
-
-
-def _expected_failure_marks(
-    expected: "Callable[[ResolvedCell], str | None] | None", resolved: "ResolvedCell"
-) -> "list[pytest.MarkDecorator]":
-    """``[xfail(strict=True)]`` when the module declares *resolved* a known failure.
-
-    STRICT, ALWAYS, and never parametrized on that. A non-strict xfail is a
-    suppression -- it absorbs both outcomes, so the lane goes green whether
-    the defect is present or fixed and nothing ever forces the marker's
-    removal. Strict asserts the failure: the item must fail, and the day otto
-    is fixed the run reports ``XPASS`` and the lane is RED until someone
-    deletes the declaration. That is the property that makes this an
-    assertion about a known product defect rather than a way to buy a green.
-
-    Kept out of :func:`pytest_generate_tests` so the strictness is stated in
-    one place and cannot be softened per module.
-    """
-    if expected is None:
-        return []
-    reason = expected(resolved)
-    if not reason:
-        return []
-    return [pytest.mark.xfail(reason=reason, strict=True)]
 
 
 def _expected_item_failure_marks(
@@ -485,9 +448,19 @@ def _expected_item_failure_marks(
     """``[xfail(strict=True, raises=...)]`` when the module declares this item on *resolved* a
     known failure.
 
-    Strict for the reason :func:`_expected_failure_marks` gives, and bounded by
-    the declared exception: pytest reports a failure with any other exception
-    as a failure, not an expected one.
+    STRICT, ALWAYS, and never parametrized on that. A non-strict xfail is a
+    suppression -- it absorbs both outcomes, so the lane goes green whether
+    the defect is present or fixed and nothing ever forces the marker's
+    removal. Strict asserts the failure: the item must fail, and the day otto
+    is fixed the run reports ``XPASS`` and the lane is RED until someone
+    deletes the declaration. That is the property that makes this an
+    assertion about a known product defect rather than a way to buy a green.
+
+    Bounded by the declared exception as well: pytest reports a failure with
+    any other exception as a failure, not an expected one.
+
+    Kept out of :func:`pytest_generate_tests` so the strictness is stated in
+    one place and cannot be softened per module.
     """
     if expected is None:
         return []
