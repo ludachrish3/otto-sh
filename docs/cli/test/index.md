@@ -66,7 +66,8 @@ otto test --list-markers
 | node ID `tests/test_device.py::TestDevice::test_reboot` | a name without the file: `TestDevice::test_reboot`, `TestDevice` or `test_reboot` |
 | a parametrized ID, `test_up[eth0]` | its base name, `test_up`, which runs every variant |
 | `-m EXPR` | `-m EXPR`, pytest's own marker expression |
-| fixtures, `conftest.py`, markers, plugins | work as-is |
+| fixtures, `conftest.py`, markers | work as-is |
+| an installed plugin | loads when the project names it ([Pytest plugins](#pytest-plugins)) |
 
 {doc}`selection` has the details of names and `-m`. On top of pytest, the
 command line adds:
@@ -82,6 +83,64 @@ command line adds:
 - **a results layout:** each run gets its own directory, with its logs,
   `junit.xml` and the per-module and per-test directories otto's fixtures
   hand out ([Where a run's files go](#where-a-runs-files-go)).
+
+(test-pytest-plugins)=
+
+### Pytest plugins
+
+Each project's pytest session loads the plugins otto runs with
+(pytest-asyncio, pytest-timeout and, for a run in random order,
+pytest-randomly) and the plugins the project names, and no other. pytest's
+plugin autoload is off: a plugin is not loaded just because it is installed.
+Name the plugins your tests use in the project's `.otto/settings.toml`, each
+as pytest's `-p` takes it, the plugin's entry-point name or its module:
+
+```toml
+pytest_plugins = ["pytest_mock"]
+```
+
+A plugin loads once however often, and in whichever spelling, the list names
+it. That holds for otto's own plugins too, which need no entry: in a run in
+file order (`--no-random`), pytest-randomly stays off even when the list
+names it. A plugin the session loads by its entry-point name is not loaded a
+second time when something else names its module: a plugin's own
+`pytest_plugins`, a `conftest.py` or `PYTEST_PLUGINS` naming
+`pytest_timeout`, say, finds pytest-timeout already loaded.
+
+A name that is neither an installed plugin's entry point nor a module stops
+the command before any project's tests are collected, with an error that
+names the project, its settings file and the entry. Finding a module runs
+none of your code, and looks for it on the path only: a module that a program
+embedding otto put straight into `sys.modules` is not installed. The same error stops a listing and the background
+collection behind TAB completion (`otto cache info` shows it). A plugin that
+is installed but raises as its session imports it, or a package above it
+does, stops that session with the same kind of error, naming the entry and
+the exception.
+
+Two installed plugins never load: tach's, which breaks the second pytest
+session in one process, and pytest-cov, which would measure otto itself
+(`otto test --cov` collects your products' coverage instead). The list
+refuses any module of their packages (`tach`, `tach.pytest_plugin`,
+`pytest_cov`, `pytest_cov.plugin`) and any entry point that loads one. The
+session also blocks those four names wherever else they appear: in
+`PYTEST_PLUGINS`, and in a `pytest_plugins` list of a `conftest.py` or of a
+plugin. pytest can only block a plugin's names, not its package, so code
+that imports `tach` or `pytest_cov` itself still imports it.
+
+A test that uses a plugin the project does not name fails the way pytest
+fails without it: `fixture 'mocker' not found` for a fixture the plugin
+provides. A marker the plugin provides draws pytest's unknown-marker warning
+and does nothing, so a plugin that only adds markers fails no test: its
+markers are simply ignored. Check for the `anyio` plugin: otto installs the
+`anyio` package, so its plugin used to load in every session, and a test
+that uses its `anyio` marker or `anyio_backend` fixture now needs
+`pytest_plugins = ["anyio"]`. pytest's own ways to load a plugin still work
+as pytest documents them: a `pytest_plugins` list in a `conftest.py` (module names) and
+the `PYTEST_PLUGINS` environment variable.
+
+Autoload is off because it imports every installed plugin, and reads the
+metadata of every installed package to find them, on every run, whatever the
+tests use: a cost that grows with the environment, not with your tests.
 
 ## Running tests
 

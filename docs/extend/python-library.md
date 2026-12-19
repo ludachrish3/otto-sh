@@ -589,6 +589,11 @@ result = await asyncio.to_thread(otto.run_tests, names=["TestDevice"])
   against a non-empty test universe. Catch it *before* `NoTestsMatchedError`
   if you handle both — both subclass `ValueError`, and the narrower one needs
   to win.
+- Before any session starts, `run_tests` raises
+  {class}`~otto.suite.run.PytestPluginsError` (a `ValueError`) when a project
+  names a plugin in its `pytest_plugins` setting that is not installed
+  ({ref}`test-pytest-plugins`); the message names each project
+  and entry.
 - Before any of the above, the {func}`~otto.suite.run.prepare_run` preflight
   (see [Preflight](#preflight)) can raise
   {class}`~otto.coverage.config.DestinationError` or

@@ -173,3 +173,13 @@ def test_halt_install_on_failure_reaches_the_project(
     """Spec goal 6: the key travels from settings.toml to the loaded Project, false by default."""
     _write(tmp_path, body)
     assert Project(root=tmp_path).halt_install_on_failure is expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [("", []), ('pytest_plugins = ["xdist", "pytest_mock"]\n', ["xdist", "pytest_mock"])],
+)
+def test_pytest_plugins_reaches_the_project(tmp_path: Path, body: str, expected: list[str]) -> None:
+    """The key travels from settings.toml to the loaded Project, empty by default (#2007)."""
+    _write(tmp_path, body)
+    assert Project(root=tmp_path).pytest_plugins == expected

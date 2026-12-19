@@ -147,6 +147,7 @@ member	otto.config:Project.name	field
 member	otto.config:Project.os_profiles	field
 member	otto.config:Project.parse_settings	method	sync	-
 member	otto.config:Project.project_scope	field
+member	otto.config:Project.pytest_plugins	field
 member	otto.config:Project.read_settings	method	sync	-
 member	otto.config:Project.reservation_settings	property:g--
 member	otto.config:Project.root	field
@@ -5540,6 +5541,7 @@ member	otto.models:SettingsModel.name	field
 member	otto.models:SettingsModel.os_profiles	field
 member	otto.models:SettingsModel.products	field
 member	otto.models:SettingsModel.project	field
+member	otto.models:SettingsModel.pytest_plugins	field
 member	otto.models:SettingsModel.reservations	field
 member	otto.models:SettingsModel.tests	field
 member	otto.models:SettingsModel.version	field
@@ -6683,6 +6685,10 @@ member	otto.suite:OttoFixturesPlugin.pytest_collection_modifyitems	method	sync	P
 member	otto.suite:OttoFixturesPlugin.pytest_configure	method	sync	PK:config:-
 member	otto.suite:OttoFixturesPlugin.pytest_pyfunc_call	method	sync	PK:pyfuncitem:-
 abstract	otto.suite:OttoFixturesPlugin	@final @manifest:subclass=false
+name	otto.suite:PytestPluginsError	class
+mro	otto.suite:PytestPluginsError	{otto.errors:OttoError} @builtin:builtins.ValueError @builtin:builtins.Exception @builtin:builtins.BaseException
+call	otto.suite:PytestPluginsError	sync	@builtin:builtins.ValueError
+abstract	otto.suite:PytestPluginsError	-
 name	otto.suite:RunOptions	class
 mro	otto.suite:RunOptions	-
 call	otto.suite:RunOptions	sync	KO:markers:S:"" KO:random_order:B:true KO:seed:N KO:iterations:I:0 KO:duration:I:0 KO:threshold:F:0x1.9000000000000p+6 KO:results:S:"" KO:cov:N KO:cov_dir:N KO:overwrite_cov_dir:B:false KO:cov_clean:B:true KO:cov_report:B:false KO:cov_report_dir:N KO:overwrite_cov_report_dir:B:false KO:report_title:S:"Coverage\u0020Report" KO:cov_tickets_json:N KO:monitor:B:false KO:monitor_interval:F:0x1.4000000000000p+2 KO:monitor_output:N KO:monitor_hosts:N

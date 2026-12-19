@@ -47,6 +47,8 @@ def project_double(
         (test_dir / "t.py").write_text(f"def {DOUBLE_TEST_NAME}():\n    pass\n")
     # A real Project always has settings; the coverage decision reads them.
     project.settings = settings if settings is not None else {}
+    # Names no pytest plugin, as a real Project without the key.
+    project.pytest_plugins = []
     # No [project] table, as a real Project without one: a context whose projects
     # are this double resolves the whole-lab fallback, not a Mock's scope.
     project.project_scope = None
@@ -157,7 +159,20 @@ def project_root(request, tmp_path) -> Path:
 
 
 @pytest.fixture
-def _generated_modules_evicted(tmp_path, project_root, monkeypatch):
+def inner_pytest_env(monkeypatch):
+    """Keep the outer run's pytest environment out of an in-process pytest session.
+
+    ``PYTEST_ADDOPTS`` and ``PYTEST_PLUGINS`` reach an inner ``pytest.main``
+    despite its ``addopts=`` override, so ``PYTEST_ADDOPTS=-n0 pytest ...``
+    would hand xdist's ``-n0`` to a session that does not load xdist. Both
+    are removed: the inner session takes only the arguments it is given.
+    """
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.delenv("PYTEST_PLUGINS", raising=False)
+
+
+@pytest.fixture
+def _generated_modules_evicted(tmp_path, project_root, inner_pytest_env):
     """Drop the modules an in-process session imported from this test's roots; restore sys.path.
 
     ``run_tests`` runs its pytest sessions in THIS interpreter, and pytest's
@@ -165,13 +180,11 @@ def _generated_modules_evicted(tmp_path, project_root, monkeypatch):
     module ``test_c``. A later test that writes its own ``test_c.py`` elsewhere
     would then collide with the stale entry, so every module whose file lives
     under this test's *tmp_path*, or under its :func:`project_root` when that
-    is elsewhere, is evicted afterwards. ``PYTEST_ADDOPTS``
-    reaches an inner ``pytest.main`` despite its ``addopts=`` override, and
-    pytest-playwright refuses a nested session, so the variable is pinned too.
+    is elsewhere, is evicted afterwards. The outer run's pytest environment
+    stays out of the session (:func:`inner_pytest_env`).
     """
     import sys
 
-    monkeypatch.setenv("PYTEST_ADDOPTS", "-p no:playwright")
     saved_path = list(sys.path)
     yield
     sys.path[:] = saved_path
@@ -195,12 +208,15 @@ def one_project(project_root, monkeypatch, _generated_modules_evicted):
     """Build one project (``tests/`` is its test root) and make it the lab's only project.
 
     Called as ``one_project(files={...})``; returns the project's directory,
-    ``<project_root>/<name>`` (:func:`project_root`).
+    ``<project_root>/<name>`` (:func:`project_root`). *extra* is more of the
+    project's ``.otto/settings.toml``, as :func:`make_project` takes it.
     """
     from tests._fixtures.project_scaffold import make_project
 
-    def build(*, files: dict[str, str], name: str = "sut") -> Path:
-        sut = make_project(project_root / name, name=name, tests=["tests"], files=files)
+    def build(*, files: dict[str, str], name: str = "sut", extra: str = "") -> Path:
+        sut = make_project(
+            project_root / name, name=name, tests=["tests"], files=files, extra=extra
+        )
         _wire_projects(monkeypatch, [sut])
         return sut
 
@@ -212,13 +228,17 @@ def two_projects(tmp_path, monkeypatch, _generated_modules_evicted):
     """Build two projects, ``project_a`` and ``project_b``, and make them the lab's projects.
 
     Called as ``two_projects(a={...}, b={...})``; returns both directories.
+    *a_extra* and *b_extra* are more of each project's ``.otto/settings.toml``,
+    as :func:`make_project` takes it.
     """
     from tests._fixtures.project_scaffold import make_project
 
-    def build(*, a: dict[str, str], b: dict[str, str]) -> list[Path]:
+    def build(
+        *, a: dict[str, str], b: dict[str, str], a_extra: str = "", b_extra: str = ""
+    ) -> list[Path]:
         dirs = [
-            make_project(tmp_path / name, name=name, tests=["tests"], files=files)
-            for name, files in (("project_a", a), ("project_b", b))
+            make_project(tmp_path / name, name=name, tests=["tests"], files=files, extra=extra)
+            for name, files, extra in (("project_a", a, a_extra), ("project_b", b, b_extra))
         ]
         _wire_projects(monkeypatch, dirs)
         return dirs

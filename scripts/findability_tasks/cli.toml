@@ -128,6 +128,12 @@ answers = ["cli/test/index"]
 source = "a task for #1541: --list-markers lists each project's own markers apart from pytest's"
 
 [[task]]
+id = "pytest-plugin-not-loaded"
+ask = "A pytest plugin is installed in my environment, but under otto test its fixtures are missing. How do I get otto to load it?"
+answers = ["cli/test/index"]
+source = "a task for #2007: otto test loads the pytest plugins a project names, not every installed one"
+
+[[task]]
 id = "docker-build-wants-a-login"
 ask = "otto refuses to build my image on our docker machine and says no cred names the account. What does that machine's lab entry need?"
 answers = ["cli/docker/first-deploy", "cli/docker/use-cases", "configuration/lab/docker", "cli/docker/build", "cli/docker/compose/up", "cli/docker/deliverable"]

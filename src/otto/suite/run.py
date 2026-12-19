@@ -72,6 +72,20 @@ class NoTestsMatchedError(OttoError, ValueError):
     """One line per project left out, already appended to the message; set by ``_no_tests``."""
 
 
+class PytestPluginsError(OttoError, ValueError):
+    """A project's ``pytest_plugins`` names a plugin that is not installed, or fails to load.
+
+    A plugin that is not installed is found before any pytest session
+    starts, by a run, a listing or a refresh of the test-names cache alike,
+    so a run of several projects never stops partway for it: the message has
+    one line per such entry, in every project the call searches. A plugin
+    that is installed but raises as its session imports it (or a package
+    above it does) ends that session: the message names it, and the
+    original exception is its ``__cause__``. Each line names the project,
+    its settings file and the entry.
+    """
+
+
 def _lexical_path(path: Path) -> Path:
     """*path* made absolute and normalised without touching the filesystem."""
     # absolute(), not resolve(): resolve() reads symlinks; normpath folds ".."
@@ -1074,6 +1088,7 @@ def _run_pytest_session(
     selection: _Selection,
     run: "_RunSetup | None" = None,
     *,
+    plugins: Sequence[str],
     home: Path | None = None,
 ) -> _SessionOutcome:
     """Collect *project*'s tests in one inner pytest session, and write what it read into its table.
@@ -1082,8 +1097,10 @@ def _run_pytest_session(
     cold table, a refresh, a run and a listing all come through here. The
     session covers *project*'s test directories as *selection* says
     (:class:`_Selection`), and *run* says how it runs the tests the names
-    select. *home* is the workspace home, when the caller has it
-    (:func:`_outside_the_project_root`: no session writes into the project root).
+    select. *plugins* are the installed plugins the session loads besides
+    otto's own (:func:`_project_pytest_plugins`). *home* is the workspace
+    home, when the caller has it (:func:`_outside_the_project_root`: no
+    session writes into the project root).
 
     With *run* ``None`` the session is ``--collect-only``, in collection
     order: it runs nothing, prints nothing and writes no JUnit. A project with
@@ -1114,7 +1131,7 @@ def _run_pytest_session(
 
     targets = [str(d) for d in project.tests if d.exists()]
     if targets:
-        outcome = _pytest_session(project, targets, selection, run, home)
+        outcome = _pytest_session(project, targets, selection, run, home, plugins)
     else:
         outcome = _SessionOutcome(
             rc=pytest.ExitCode.NO_TESTS_COLLECTED,
@@ -1147,12 +1164,264 @@ _COLLECTING = RunOptions(random_order=False)
 """The options of a ``--collect-only`` session: nothing runs, so only the order matters."""
 
 
+_RUNTIME_PLUGINS = ("asyncio", "timeout")
+"""The runtime-dependency plugins every inner session loads, by their entry-point names.
+
+The session's arguments rely on them (``asyncio_mode``, the loop scope,
+``timeout_method``): without one, an argument is a usage error or an ini
+option silently ignored. pytest-randomly, the third, is loaded only for a
+random-order session (:data:`_ORDER_PLUGIN`).
+"""
+
+_ORDER_PLUGIN = "randomly"
+"""pytest-randomly's entry-point name: loaded for a random-order session, blocked otherwise."""
+
+
+def _project_pytest_plugins(projects: "Sequence[Project]") -> list[tuple[str, ...]]:
+    """Return what each of *projects* adds to otto's plugins: its ``pytest_plugins``, resolved.
+
+    An entry is what pytest's ``-p`` takes: a ``pytest11`` entry-point name or
+    a module, the entry point first, as pytest looks. Each entry is resolved
+    to the object it loads, ``(module, attribute)``: an entry point's target
+    as pluggy loads it (:func:`_pytest11_targets`), a module ``(module, None)``.
+    Two entries that load one object are one plugin: pytest
+    registers each ``-p`` under the name it was given, and pluggy refuses an
+    object already registered under another name. So an entry naming one of
+    otto's own plugins (:data:`_RUNTIME_PLUGINS`, :data:`_ORDER_PLUGIN`) is
+    dropped, as otto loads it (or, for a session in file order, blocks it)
+    under its entry-point name, and an entry naming a plugin an earlier entry
+    named is dropped too: the first spelling stays.
+
+    An entry that is neither an installed entry point nor an importable
+    module is refused here, before any session starts: pytest would raise
+    its ``ImportError`` from inside the project's session, naming neither the
+    project nor the setting, after the sessions before it had run. Telling a
+    module from a missing one runs no code (:func:`_importable`): importing
+    a plugin is the session's work. The installed entry points are read only
+    when a project names a plugin.
+
+    Raises:
+        PytestPluginsError: an entry of any of *projects* is not installed;
+            one line for each.
+    """
+    if not any(project.pytest_plugins for project in projects):
+        return [() for _ in projects]
+    from ..models.settings import kept_out_pytest_plugin
+
+    entry_points = _pytest11_targets()
+    ottos = {entry_points.get(name, (name, None)) for name in (*_RUNTIME_PLUGINS, _ORDER_PLUGIN)}
+    resolved: list[tuple[str, ...]] = []
+    missing: list[str] = []
+    for project in projects:
+        seen = set(ottos)
+        kept: list[str] = []
+        for name in project.pytest_plugins:
+            target = entry_points.get(name, (name, None))
+            if target in seen:
+                continue
+            kept_out = kept_out_pytest_plugin(target[0])
+            if kept_out is not None:
+                missing.append(
+                    _plugin_line(
+                        project,
+                        name,
+                        f"which loads {target[0]}: otto test never loads it: {kept_out.why}",
+                    )
+                )
+                continue
+            if name not in entry_points and not _importable(name, project.libs):
+                missing.append(
+                    _plugin_line(
+                        project,
+                        name,
+                        "which is not an installed pytest plugin: no pytest11 entry point "
+                        "and no importable module has that name",
+                    )
+                )
+                continue
+            seen.add(target)
+            kept.append(name)
+        resolved.append(tuple(kept))
+    if missing:
+        raise PytestPluginsError("\n".join(missing))
+    return resolved
+
+
+def _pytest11_targets() -> dict[str, tuple[str, str | None]]:
+    """Return what each ``pytest11`` entry-point name loads, as pluggy loads it.
+
+    Each target is ``(module, attribute)``, the attribute ``None`` for a
+    module plugin.
+
+    pluggy walks ``importlib.metadata.distributions()`` in order and loads
+    the first entry point of a name, skipping any later one. That walk, not
+    ``entry_points()``, which keeps one distribution of each normalised name
+    and so can miss a plugin pytest loads, is followed here.
+    """
+    from importlib.metadata import distributions
+
+    targets: dict[str, tuple[str, str | None]] = {}
+    for dist in distributions():
+        for ep in dist.entry_points:
+            if ep.group == "pytest11":
+                targets.setdefault(ep.name, (ep.module, ep.attr))
+    return targets
+
+
+def _importable(module: str, libs: "Sequence[Path]") -> bool:
+    """Return whether *module* is installed, running none of its code.
+
+    It is found the way the project's init modules are
+    (:func:`otto.config.project.find_init_module`), with the project's *libs*
+    on the path: no package above it is imported, so none of the project's
+    code runs before the session's guards are up. What this process has
+    already imported does not count, so the answer is the same in every
+    process: a module an embedding program put only in ``sys.modules`` is
+    not installed.
+    """
+    # The rule behind the last sentence: docs/contributing.md, "Never branch
+    # on import state".
+    from ..config.project import find_init_module
+
+    return find_init_module(module, list(libs)) is not None
+
+
+def _plugin_line(project: "Project", name: str, what: str) -> str:
+    """Return the line of :class:`PytestPluginsError` saying *what* of *project*'s entry *name*."""
+    from ..config.scope import TOML_SETTINGS_PATH
+
+    return (
+        f"project {project.name!r}: pytest_plugins in {project.root / TOML_SETTINGS_PATH} "
+        f"names {name!r}, {what}"
+    )
+
+
+class _ProjectPluginLoads:
+    """A session's pytest plugin over the ``-p`` plugins: one name per plugin, and who failed.
+
+    pytest imports each ``-p`` plugin in the order of
+    :func:`_session_plugin_args`, otto's first, and registers it under the
+    name it was given: an entry point under the entry point's name. A plugin
+    module registered so, by otto's ``-p timeout`` say, is still named by its
+    module elsewhere (``pytest_plugins = ["pytest_timeout"]`` in a plugin the
+    project names, ``PYTEST_PLUGINS``, a conftest), and pluggy refuses the
+    module under that second name: the session ended. So once such a plugin
+    is registered, its module's name is blocked, as ``-p no:`` blocks a name:
+    pytest documents that a blocked name is not loaded again, and it is not,
+    since the plugin is in.
+
+    An exception out of a ``-p`` plugin ends ``pytest.main`` before any test,
+    naming neither the project nor the setting. When every one of otto's
+    plugins is in and one of the project's *names* is not (neither registered
+    nor blocked), that one was loading: :meth:`failure` says so.
+
+    Only the plugin manager's public ``get_plugin``, ``is_blocked`` and
+    ``set_blocked`` are used.
+    """
+
+    def __init__(self, project: "Project", names: Sequence[str]) -> None:
+        self.project = project
+        self.names = tuple(names)
+        self._by_name = {*_RUNTIME_PLUGINS, _ORDER_PLUGIN, *self.names}
+        self.manager: Any = None
+
+    def pytest_plugin_registered(self, plugin: object, plugin_name: str, manager: Any) -> None:
+        """Keep the session's plugin manager; block the module name of a ``-p`` plugin renamed."""
+        import types
+
+        self.manager = manager
+        if (
+            isinstance(plugin, types.ModuleType)
+            and plugin_name in self._by_name
+            and plugin_name != plugin.__name__
+            and manager.get_plugin(plugin.__name__) is None
+        ):
+            manager.set_blocked(plugin.__name__)
+
+    def failure(self, exc: Exception) -> "PytestPluginsError | None":
+        """Return the error naming the project plugin *exc* stopped, or ``None`` if none did."""
+        manager = self.manager
+        if manager is None:
+            return None
+
+        def loaded(name: str) -> bool:
+            return manager.get_plugin(name) is not None or manager.is_blocked(name)
+
+        if not all(loaded(name) for name in (*_RUNTIME_PLUGINS, _ORDER_PLUGIN)):
+            return None
+        pending = [name for name in self.names if not loaded(name)]
+        if not pending:
+            return None
+        return PytestPluginsError(
+            _plugin_line(
+                self.project, pending[0], f"which failed to load: {type(exc).__name__}: {exc}"
+            )
+        )
+
+
+def _session_plugin_args(project_plugins: Sequence[str], *, random_order: bool) -> list[str]:
+    """Return the arguments that decide which plugins an inner pytest session loads: the one place.
+
+    pytest's plugin autoload is off. It imported every installed ``pytest11``
+    plugin, and assertion-rewrote each into the workspace's bytecode
+    directory, on every session: a cost that grows with the environment
+    rather than the project (#2007). The installed distributions' metadata
+    is still read, less often: pytest resolves each ``-p`` entry-point name
+    by walking them. What the change measured (pull request #2054), ``otto
+    --lab unix test test_example`` on project1: ``dist-info`` opens per run
+    fell from 965 to 547 in the dev venv and from 331 to 219 in a
+    runtime-only one, and median CPU time from 1.28 to 1.00 s and from 1.155
+    to 1.095 s.
+
+    The session loads otto's runtime plugins (:data:`_RUNTIME_PLUGINS`, and
+    :data:`_ORDER_PLUGIN` when *random_order*) and the project's own
+    (*project_plugins*, its ``pytest_plugins`` setting as
+    :func:`_project_pytest_plugins` resolved it, which leaves none of otto's
+    in it), and no other installed plugin. ``PYTEST_PLUGINS`` and a
+    conftest's ``pytest_plugins`` still load what they name, as pytest
+    documents.
+
+    The plugins of :data:`otto.models.settings.NEVER_LOADED_PYTEST_PLUGINS`
+    are blocked by every name of theirs, ``-p no:<name>``: pytest documents
+    that a blocked name is not loaded. That closes ``-p``, ``PYTEST_PLUGINS``
+    and a conftest's or plugin's ``pytest_plugins`` naming one of those names
+    (an entry point or a plugin module), and a registration under one of
+    them. It does not close code that imports the package itself (``import
+    tach`` in a conftest), a ``-p`` in ``PYTEST_ADDOPTS`` naming another
+    entry point that loads it, or a registration under another name: pytest
+    offers no way to block a module, only names. A project's own
+    ``pytest_plugins`` is closed to every spelling (the settings refuse a
+    module of the package, :func:`_project_pytest_plugins` an entry point
+    loading one).
+    """
+    args = ["--disable-plugin-autoload"]
+    # otto's own first: pytest loads -p plugins in order, so a project plugin
+    # that fails to load is the first of the project's not yet loaded
+    # (_ProjectPluginLoads).
+    for name in _RUNTIME_PLUGINS:
+        args += ["-p", name]
+    args += ["-p", _ORDER_PLUGIN if random_order else f"no:{_ORDER_PLUGIN}"]
+    for name in project_plugins:
+        args += ["-p", name]
+    # The plugins otto keeps out of every session, by every name pytest loads
+    # them by (the settings model's NEVER_LOADED_PYTEST_PLUGINS, why each is
+    # out included). pytest's `-p no:` parses with or without the plugin,
+    # unlike pytest-cov's `--no-cov` (#593).
+    from ..models.settings import NEVER_LOADED_PYTEST_PLUGINS
+
+    for kept_out in NEVER_LOADED_PYTEST_PLUGINS:
+        for name in kept_out.names:
+            args += ["-p", f"no:{name}"]
+    return args
+
+
 def _pytest_session(
     project: "Project",
     targets: list[str],
     selection: _Selection,
     run: "_RunSetup | None",
     home: Path | None,
+    plugins: Sequence[str],
 ) -> _SessionOutcome:
     """Run the pytest session of :func:`_run_pytest_session` over *targets*; return its outcome."""
     from .layout import ArtifactLayout
@@ -1164,14 +1433,7 @@ def _pytest_session(
     base_args: list[str] = [
         *targets,
         "-s",
-        # The runtime-dependency plugins the arguments below belong to, named
-        # by their entry points: pytest's plugin autoload is the user's to
-        # switch off (PYTEST_DISABLE_PLUGIN_AUTOLOAD), and without these an
-        # argument is a usage error or an ini option silently ignored.
-        "-p",
-        "asyncio",
-        "-p",
-        "timeout",
+        *_session_plugin_args(plugins, random_order=opts.random_order),
         "-o",
         "asyncio_mode=auto",
         *ASYNCIO_LOOP_ARGS,
@@ -1181,11 +1443,6 @@ def _pytest_session(
         # interrupts blocking calls and the session still reaches sessionfinish.
         "-o",
         "timeout_method=signal",
-        # pytest-cov is a development dependency, so the inner session blocks
-        # it with pytest's own `-p no:` (which parses with or without the
-        # plugin) rather than pytest-cov's `--no-cov` (which does not, #593).
-        "-p",
-        "no:pytest_cov",
         "--no-header",
         "--override-ini",
         "log_cli=false",
@@ -1196,13 +1453,6 @@ def _pytest_session(
         "--show-capture=no",
         "--override-ini",
         "addopts=",
-        # `addopts=` above drops the dev tree's `-p no:tach` guard along with
-        # everything else, so re-assert it directly: tach's pytest plugin
-        # installs a C-level SIGINT handler at import and panics on the second
-        # in-process pytest session (issue #193) — `otto test` runs one
-        # session per invocation of this function.
-        "-p",
-        "no:tach",
         # Cut conftest loading at the project root: the user project's whole
         # conftest hierarchy loads; otto's own tests/conftest.py (which resets
         # logging management state) stays excluded for in-tree example projects
@@ -1215,15 +1465,10 @@ def _pytest_session(
         "--override-ini",
         "filterwarnings=ignore::pytest.PytestAssertRewriteWarning",
     ]
-    # pytest-randomly is a runtime dependency, named like the plugins above:
-    # random order is the default. `--no-header` above hides the plugin's own
-    # "Using --randomly-seed=N" line — OttoPlugin logs the seed instead.
-    if not opts.random_order:
-        base_args += ["-p", "no:randomly"]
-    else:
-        base_args += ["-p", "randomly"]
-        if opts.seed is not None:
-            base_args.append(f"--randomly-seed={opts.seed}")
+    # Random order is the default. `--no-header` above hides pytest-randomly's
+    # own "Using --randomly-seed=N" line — OttoPlugin logs the seed instead.
+    if opts.random_order and opts.seed is not None:
+        base_args.append(f"--randomly-seed={opts.seed}")
     if selection.markers:
         # -m deselects after OttoPlugin matched the names, so a name the
         # expression excludes is still a known name (it matches nothing).
@@ -1285,15 +1530,16 @@ def _pytest_session(
         kept=kept,
         silent=collect_only,
     )
-    plugins: list[object] = [otto_plugin, fixtures_plugin]
+    loads = _ProjectPluginLoads(project, plugins)
+    session_plugins: list[object] = [loads, otto_plugin, fixtures_plugin]
     if final_junit is not None:
         from .plugin import JUnitPromotion
 
-        plugins.append(JUnitPromotion(final_name=final_junit.name, kept=kept))
+        session_plugins.append(JUnitPromotion(final_name=final_junit.name, kept=kept))
 
     import pytest
 
-    from ..registry import loading_test_files
+    from ..registry import RegistrationRefused, loading_test_files
 
     # Capture the exit code so we can propagate it after post-run steps. The
     # session imports the project's test files and conftests, and those may not
@@ -1307,7 +1553,15 @@ def _pytest_session(
             loading_test_files(),
             contextlib.redirect_stdout(stream),  # type: ignore[type-var]
         ):
-            rc = pytest.main([*base_args, *cache_args], plugins=plugins)
+            try:
+                rc = pytest.main([*base_args, *cache_args], plugins=session_plugins)
+            except RegistrationRefused:
+                raise
+            except Exception as exc:
+                failure = loads.failure(exc)
+                if failure is None:
+                    raise
+                raise failure from exc
     finally:
         # The next session in this process imports the files as they are
         # then: pytest would serve these modules from the last import.
@@ -1546,6 +1800,9 @@ class _ProjectRun:
 
     project: "Project"
     known: _Known
+    plugins: tuple[str, ...]
+    """The installed plugins its sessions load besides otto's own (:func:`_project_pytest_plugins`),
+    resolved before any session of the call starts."""
     setup: _RunSetup | None = None
     """Where its session writes and how it runs the tests; ``None``: it only collects."""
     matched: set[str] = dataclasses.field(default_factory=set)
@@ -1711,7 +1968,7 @@ class _Sessions:
         sets :attr:`failed`: a run session's own exit code already fails the run.
         """
         outcome, self.interrupted = _guarded_pytest_session(
-            run.project, selection, setup, home=self.home
+            run.project, selection, setup, home=self.home, plugins=run.plugins
         )
         if self._clean_error is not None:
             raise self._clean_error
@@ -1945,6 +2202,8 @@ def run_tests(
             cannot be written, or is not empty without ``overwrite_*``.
         otto.params.OptionsValidationError: :func:`prepare_run` found ``cov_tickets_json``
             set with no ``[coverage.tickets]`` table configured.
+        PytestPluginsError: a searched project's ``pytest_plugins`` names a
+            plugin that is not installed; no session has started.
     """
     names = [n.strip() for n in names or [] if n.strip()]
     if all_tests and (names or run_options.markers):
@@ -1986,6 +2245,8 @@ def run_tests(
         searched = _collection_candidates(participation)
         if not searched:
             raise _no_tests(not_searched)
+        # Before the preflight below, which may clear a destination.
+        plugins = _project_pytest_plugins(searched)
 
         # Destination and tickets preflight: local checks only, so they fail
         # before the instrumentation scan. Check-only here: an overwrite
@@ -2010,7 +2271,9 @@ def run_tests(
         home = workspace_home()
         project_test_dirs = [p for r in projects for p in r.tests]
         runs: list[_ProjectRun] = []
-        for project, known in zip(searched, _read_known(searched, home), strict=True):
+        for project, known, project_plugins in zip(
+            searched, _read_known(searched, home), plugins, strict=True
+        ):
             default_junit = log_dir / (f"junit_{project.name}.xml" if multi else "junit.xml")
             if opts.results and multi:
                 # A single explicit --results path would otherwise have every
@@ -2032,7 +2295,9 @@ def run_tests(
                 log_dir=log_dir,
                 project_test_dirs=project_test_dirs,
             )
-            runs.append(_ProjectRun(project=project, known=known, setup=setup))
+            runs.append(
+                _ProjectRun(project=project, known=known, plugins=project_plugins, setup=setup)
+            )
         sessions = _Sessions(
             projects, runs, names, opts, home, session_ctx, not_searched=not_searched
         )
@@ -2117,13 +2382,16 @@ def _refresh_tables(
         SystemExit: ``128 + signum`` when a session was interrupted.
         otto.registry.RegistrationRefused: a test file or conftest
             registered something while loading.
+        PytestPluginsError: a project's ``pytest_plugins`` names a plugin
+            that is not installed; no session has started.
     """
     from ..config.home import workspace_home
 
+    plugins = _project_pytest_plugins(projects)
     home = workspace_home()
     runs = [
-        _ProjectRun(project=r, known=k)
-        for r, k in zip(projects, _read_known(projects, home), strict=True)
+        _ProjectRun(project=r, known=k, plugins=p)
+        for r, k, p in zip(projects, _read_known(projects, home), plugins, strict=True)
     ]
     sessions = _Sessions(projects, runs, [], _COLLECTING, home)
     tables: list[ProjectTable | None] = []
@@ -2193,6 +2461,8 @@ def selected_tests(
             part. The error carries the not-searched lines.
         otto.registry.RegistrationRefused: a test file or conftest
             registered something while loading.
+        PytestPluginsError: a project that takes part names a plugin in its
+            ``pytest_plugins`` that is not installed; no session has started.
     """
     # The composition root: importing it installs the initiator that composes
     # the run's projects when no run is installed (spec 2026-10-11
@@ -2226,9 +2496,13 @@ def _collect_listing(names: list[str], markers: str) -> Listing:
     participation = participating(projects, ctx=ctx)
     not_searched = _not_searched(participation)
     searched = _collection_candidates(participation)
+    plugins = _project_pytest_plugins(searched)
     home = workspace_home()
     known = _read_known(searched, home)
-    runs = [_ProjectRun(project=r, known=k) for r, k in zip(searched, known, strict=True)]
+    runs = [
+        _ProjectRun(project=r, known=k, plugins=p)
+        for r, k, p in zip(searched, known, plugins, strict=True)
+    ]
     sessions = _Sessions(
         projects, runs, names, RunOptions(markers=markers), home, not_searched=not_searched
     )

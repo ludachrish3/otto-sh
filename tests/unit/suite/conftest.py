@@ -8,6 +8,7 @@ import pytest
 
 from tests._fixtures.run_projects import (  # noqa: F401 — fixtures, shared with tests/unit/cli
     _generated_modules_evicted,
+    inner_pytest_env,
     one_project,
     one_project_double,
     project_root,
