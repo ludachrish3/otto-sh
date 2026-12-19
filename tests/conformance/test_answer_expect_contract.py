@@ -32,6 +32,7 @@ from collections.abc import Callable
 import pytest
 
 from otto.host.host import BaseHost
+from tests.conformance import _vocabulary
 from tests.conformance._answer import assert_own_round, follow_up, in_answer_domain, round_frame
 from tests.conformance._entry import has_terminal, opened
 from tests.conformance._halves import refuses
@@ -91,9 +92,7 @@ def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailu
 
 
 def _prompt(resolved: ResolvedCell) -> "re.Pattern[str]":
-    pattern = resolved.vocabulary.shell_prompt_pattern
-    assert pattern is not None
-    return re.compile(pattern)
+    return _vocabulary.prompt_pattern(resolved.vocabulary)
 
 
 async def _expect(host: BaseHost, pattern: "re.Pattern[str]", label: str) -> str:

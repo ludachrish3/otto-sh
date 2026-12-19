@@ -22,6 +22,7 @@ from otto.host.unix_host import UnixHost
 from otto.labs.sources import PendingLabSource
 from otto.models.lab import HOISTED_HOST_KEYS
 from otto.registry import FrozenMap
+from otto.result import Result
 from tests._fixtures.paths import BED_LAB_DIR, ensure_custom_hosts_on_path
 
 _CHECKED_IN_LAB_DATA = Path(__file__).resolve().parent / "lab_data"
@@ -443,6 +444,18 @@ def make_console_host(ne: str, **kwargs: Any) -> UnixHost:
     lab.add_host(make_host(fields["console_options"].server))
     lab.add_host(host)
     return host
+
+
+async def reset_console_line(ne: str) -> Result:
+    """Bring *ne*'s console line to its login prompt, wherever it stands, with otto's own reset
+    (:meth:`~otto.host.host.BaseHost.logout`), on a host built unprobed
+    (:func:`make_console_host`): a probe would log in first, which a line already at a shell
+    refuses. THE ONE RESET of a console line the test trees share."""
+    host = make_console_host(ne)
+    try:
+        return await host.logout()
+    finally:
+        await host.close()
 
 
 def json_lab_sources(

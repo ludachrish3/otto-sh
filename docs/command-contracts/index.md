@@ -82,6 +82,13 @@ exec
 
 `login-frame`: you can log in to a host with `otto host <id> login` and see none of otto's markers on your terminal or in the run's `session.log`. Checked on a GNU/Linux machine and a BusyBox device over `ssh` and `telnet`, and on a GNU/Linux machine over `console`. A login as another user through a login proxy (`--user`) is checked only on hosts that declare such a user: a GNU/Linux machine over `ssh` and `telnet`. Not checked on a console served by QEMU's raw telnet bridge, where a login currently types stray bytes and drops your first keystroke (issue #2037).
 
+`identity-login`: you can log in to a host with `otto host <id> login`, also with `--user` naming a user the host reaches, and land in a shell that is that user: asking who you are answers that user, and, for a different user who is not root, a file that only the account you connected as may read is refused to that user; a login reached by switching from an account that is not root ends when you type `exit`; where the host declares no credential for root, `--user root` shows you `su`'s password prompt for root, for you to answer. Checked on a GNU/Linux machine and a BusyBox device over `ssh` and `telnet`, and on a GNU/Linux machine over `console`. On a BusyBox device only a login naming no user is checked: it logs in as root and declares no other user.
+
+Known gaps (not device limitations):
+
+- `identity-login`: `--user` is refused for a different account with a credential of its own, for a user otto would reach by switching from an account other than the one you connected as, and for one with no credential at all (for root, you should get `su`'s password prompt instead). `--user` works for the account you connected as and for a user otto reaches by switching from it (issue #1823).
+- `identity-login`: Typing `exit` in a login reached through a login proxy drops you to the shell of the account you connected as instead of ending the login (issue #1995).
+
 (command-contracts-checked)=
 
 ## How otto checks a contract
@@ -379,6 +386,7 @@ By promise id:
 - `exec-dry-run`: `tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape`
 - `exec-options`: `tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name`
 - `identity-command`: `tests/conformance/test_identity_command_contract.py::test_a_command_runs_as_the_user_it_names`
+- `identity-login`: `tests/conformance/test_identity_login_contract.py::test_a_login_lands_as_the_user_it_names`
 - `typed-input`: `tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte`
 - `terminal-switch`: `tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for`
 - `failure-long-exec`: `tests/conformance/test_failure_long_exec_contract.py::test_a_4000_character_exec_gives_its_own_result`

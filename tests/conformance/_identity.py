@@ -1,23 +1,48 @@
-"""What the identity contracts share: the who-am-I command, the named handle, and when one
-may switch.
+"""What the identity contracts share: the who-am-I command, the named handle, when one
+may switch, which users a cell owes what, and the judges of an answer and a refusal.
 
-Shared by the contracts that ask who a command ran as
-(``test_frame_identity_contract.py`` and ``test_identity_command_contract.py``),
-so the stimulus and the named-handle road are decided once.
+Shared by the contracts that ask who a command or a login ran as
+(``test_frame_identity_contract.py``, ``test_identity_command_contract.py`` and
+``test_identity_login_contract.py``), so the stimulus, the named-handle road,
+what is owed and how it is judged are decided once.
+
+Both the command and the login halves read ``judge_owed``,
+``passing_directions`` and ``whoami_command``, and ``can_name_and_hold`` (the
+command half through ``has_a_user_to_ask``); the login half alone reads
+``root_prompt_owed``. The command half and the frame identity contract both
+read ``run_on_handle``, ``switched_handle`` and ``switches_a_handle``; the frame
+identity contract alone reads ``whoami_case``. The command half alone reads
+the rest: ``asks_root_refusal``, ``asks_the_login``, ``has_a_user_to_ask``,
+``judge_refusal``, ``leave_as_found``, ``reaches_only_the_login``,
+``root_target`` and ``ROOT_BY_NAME_REFUSED``.
 """
 
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from otto.host.host import BaseHost
+from otto.host.identity import ROOT_LOGIN
+from otto.host.login_proxy import LoginProxyError
 from otto.result import CommandResult
 from otto.testing import OutputCase
 from tests.conformance._console_safety import opens_a_single_client_console
-from tests.conformance._entry import RUN
+from tests.conformance._entry import PROXIED, RUN, on_console
 from tests.conformance._framing import clean
-from tests.conformance._options import honours_user
-from tests.conformance._resolved import ResolvedCell
+from tests.conformance._halves import refuses
+from tests.conformance._options import (
+    NO_PASSWORD_SENTENCE,
+    Answer,
+    Denied,
+    Got,
+    Refusal,
+    completed,
+    described,
+    honours_user,
+    owed_refusal,
+    value_mismatch,
+)
+from tests.conformance._resolved import ELEVATION, ResolvedCell, Target
 from tests.conformance._sample import cell_label
 
 
@@ -63,3 +88,106 @@ def switches_a_handle(resolved: ResolvedCell, host: BaseHost) -> bool:
         and honours_user(host)
         and not opens_a_single_client_console(resolved)
     )
+
+
+ROOT_BY_NAME_REFUSED = Refusal(LoginProxyError, ROOT_LOGIN, (NO_PASSWORD_SENTENCE,))
+"""otto's refusal of ``user="root"`` on a host that declares no password for root: ``su``
+asked one and otto will not answer a credential prompt with its own probes
+(:data:`~tests.conformance._options.NO_PASSWORD_SENTENCE`)."""
+
+
+def asks_root_refusal(resolved: ResolvedCell) -> bool:
+    """Whether the item owes ``user="root"`` refused, and asks the call after it: root is a
+    target the cell cannot name."""
+    return root_target(resolved) is not None and not resolved.root_by_name
+
+
+def judge_owed(got: Got, owed: "Answer | Denied", label: str, what: str) -> None:
+    """*got* is what *owed* says: exactly the word (behind a sudo prompt line where owed),
+    or the refusal, naming the account refused."""
+    refusal = owed_refusal(owed)
+    if refusal is not None:
+        judge_refusal(got, refusal, label, what)
+        return
+    assert isinstance(got, CommandResult), f"{label}: {what}: {described(got)}"
+    assert completed(got), f"{label}: {what}: {described(got)}"
+    why = value_mismatch(owed, got.output, got.retcode, timed_out=got.timed_out, exact=True)
+    assert why is None, f"{label}: {what}: {why}"
+
+
+def judge_refusal(got: Got, refusal: Refusal, label: str, what: str) -> None:
+    """*got* is the error *refusal* names (:meth:`~tests.conformance._options.Refusal.matches`)."""
+    assert refusal.matches(got if isinstance(got, BaseException) else None), (
+        f"{label}: {what}: {described(got)}, expected {refusal}"
+    )
+
+
+def root_target(resolved: ResolvedCell) -> "Target | None":
+    """The cell's root target, where its login may elevate."""
+    return next((t for t in resolved.targets if t.reached_by == ELEVATION), None)
+
+
+def asks_the_login(resolved: ResolvedCell) -> bool:
+    """Whether the item asks ``login/is-user``: on the proxied leg, and where the login is root."""
+    return resolved.leg == PROXIED or resolved.login == ROOT_LOGIN
+
+
+def reaches_only_the_login(resolved: ResolvedCell) -> bool:
+    """Whether the cell declares no user to reach, root included: only its login is asked."""
+    return not resolved.targets
+
+
+def has_a_user_to_ask(resolved: ResolvedCell) -> bool:
+    """A cell with a user to reach, or a root login, that can name the user and hold a file.
+
+    The command half's domain (the login half's adds root's prompt, owed on
+    any known login that is not root): read off the cell's own facts,
+    its :attr:`~ResolvedCell.targets`, its :attr:`~ResolvedCell.login`, its
+    vocabulary's ``whoami_command`` and its :attr:`~ResolvedCell.remote_scratch`.
+    """
+    return (bool(resolved.targets) or resolved.login == ROOT_LOGIN) and can_name_and_hold(resolved)
+
+
+def can_name_and_hold(resolved: ResolvedCell) -> bool:
+    """Whether the cell can say which user it runs as (its vocabulary's ``whoami_command``)
+    and has somewhere to put a file (its :attr:`~ResolvedCell.remote_scratch`): the
+    prerequisites every identity contract asks of a cell."""
+    return resolved.vocabulary.whoami_command is not None and resolved.remote_scratch is not None
+
+
+async def passing_directions(wrong: "dict[str, Callable[[], Any]]") -> "list[str]":
+    """The named wrong offers whose judge passed them: THE ONE TABLE a control iterates.
+
+    Every wrong offer a control makes is a name in *wrong* and nothing else,
+    so a unit test can read the whole table and make each judge lax in turn.
+    """
+    return [what for what, judge in wrong.items() if not await refuses(judge)]
+
+
+async def leave_as_found(host: BaseHost, resolved: ResolvedCell) -> None:
+    """Leave the device as the item found it, after a call that may have left a session at a
+    prompt.
+
+    A console is reset to its login prompt by otto's own reset, the one the
+    ``logout`` command takes (:meth:`~otto.host.host.BaseHost.logout`), which
+    closes this host's session first. It is the open host's own, not
+    ``tests._fixtures.labdata.reset_console_line``: a console serves one
+    client, and *host* still holds the line. Any other term closes this host's
+    connections, ending the stuck session, and the host reconnects on next use
+    (:meth:`~otto.host.host.BaseHost.close`).
+    """
+    if on_console(resolved):
+        reset = await host.logout()
+        assert reset.is_ok, f"{cell_label(resolved)}: the console reset failed: {reset.msg}"
+        return
+    await host.close()
+
+
+def root_prompt_owed(resolved: ResolvedCell) -> bool:
+    """Whether ``login --user root`` owes the person ``su``'s password prompt: the login is
+    known and is not root, and the cell declares no password for root (``root_by_name``).
+
+    Not read off :attr:`~ResolvedCell.targets`, which holds root only where the login may
+    sudo: an interactive ``su`` asks for root's password whoever types it.
+    """
+    return resolved.login not in (None, ROOT_LOGIN) and not resolved.root_by_name

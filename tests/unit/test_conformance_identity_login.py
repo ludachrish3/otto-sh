@@ -1,0 +1,1545 @@
+"""The ``login`` identity contract's table, judges and terminal reading, on scripted doubles.
+
+The contract itself runs only on the bed (``tests/conformance/_venue.py``):
+here its table of logins (``logins_asked``), its known failure, its judges and
+the way a typed command's value is read off a login's terminal
+(``tests/conformance/_login_session.py``) are driven with values and a
+scripted terminal, each in the direction that passes and the one that must not.
+"""
+
+import contextlib
+import dataclasses
+import re
+from pathlib import Path, PurePosixPath
+
+import pytest
+
+from otto.host.identity import ROOT_LOGIN
+from otto.host.login_proxy import _SU_PROMPT
+from otto.result import CommandResult, Result
+from otto.utils import Status
+from tests._fixtures import labdata
+from tests._fixtures.profiles import Cell
+from tests.conformance import _login_session, _vocabulary
+from tests.conformance import test_answer_expect_contract as answer_expect
+from tests.conformance import test_identity_login_contract as login_contract
+from tests.conformance._entry import PROXIED
+from tests.conformance._identity import passing_directions
+from tests.conformance._known_failure import LEFT_LOGIN_ISSUE, LOGIN_USER_ISSUE
+from tests.conformance._owned_files import OwnedFile, read_refusal
+from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
+from tests.conformance._vocabulary import BUSYBOX, POSIX, vocabulary_for
+
+_LOGIN, _OTHER, _PROXY = "scripted", "scripted-other", "scripted-proxy"
+_ITEM = "test_a_login_lands_as_the_user_it_names"
+_LABEL = "scripted"
+
+
+def _cell(**facts) -> ResolvedCell:
+    """A unix ``ssh`` cell whose login reaches a second user, a proxy user and root by sudo,
+    with no password declared for root; *facts* replaced."""
+
+    def opener():
+        raise AssertionError("a table test opens no host")
+
+    base = ResolvedCell(
+        cell=Cell("scripted", "ssh", "transfer"),
+        kind="bed-unix",
+        open_host=opener,
+        remote_scratch=lambda _tmp: Path("/scripted-scratch"),
+        vocabulary=POSIX,
+        entry="login",
+        family="unix",
+        login=_LOGIN,
+        switch_user=_OTHER,
+        switch_user_direct=True,
+        switch_user_sudo=SudoFact(False, True, True),
+        login_sudo=SudoFact(False, True, True),
+        proxy_users=(ProxyUser(login=_PROXY, proxy="sudo-su-shell", via=_LOGIN),),
+    )
+    return dataclasses.replace(base, **facts)
+
+
+def _root_login_cell() -> ResolvedCell:
+    """A BusyBox-shaped cell: the login is root and declares no other user."""
+    return _cell(login=ROOT_LOGIN, switch_user=None, proxy_users=(), login_sudo=None)
+
+
+# --------------------------------------------------------------------------
+# The table of logins, and what the filed defects break
+# --------------------------------------------------------------------------
+
+
+def test_the_table_asks_the_login_each_named_user_and_root_s_prompt_in_order():
+    asked = login_contract.logins_asked(_cell())
+    assert [(a.user, a.owed, a.denied, a.by_exit) for a in asked] == [
+        (None, login_contract.Answer(_LOGIN), False, False),
+        (_OTHER, login_contract.Answer(_OTHER), True, True),
+        (_PROXY, login_contract.Answer(_PROXY), True, True),
+        (ROOT_LOGIN, login_contract.Prompted(), False, False),
+    ]
+    names = [name for a in asked for name in login_contract.part_names(a)]
+    assert names == [
+        "login/is-user",
+        f"{_OTHER}/login/is-user",
+        f"{_OTHER}/login/denied",
+        f"{_OTHER}/login/left",
+        f"{_PROXY}/login/is-user",
+        f"{_PROXY}/login/denied",
+        f"{_PROXY}/login/left",
+        "root/login/prompted",
+    ]
+
+
+def test_root_with_a_declared_password_is_asked_by_name():
+    asked = login_contract.logins_asked(_cell(root_by_name=True))
+    assert (asked[-1].user, asked[-1].owed) == (ROOT_LOGIN, login_contract.Answer(ROOT_LOGIN))
+    assert login_contract.part_names(asked[-1]) == ["root/login/is-user", "root/login/left"]
+
+
+def test_a_root_login_with_no_one_to_reach_makes_one_login():
+    resolved = _root_login_cell()
+    assert login_contract.applicable_cell(resolved)
+    assert [a.user for a in login_contract.logins_asked(resolved)] == [None]
+    assert login_contract.expected_item_failure(resolved, _ITEM) is None
+
+
+def test_a_proxy_typed_from_root_is_not_left_by_exit():
+    resolved = _cell(proxy_users=(ProxyUser(login=_PROXY, proxy="su", via=ROOT_LOGIN),))
+    proxy = next(a for a in login_contract.logins_asked(resolved) if a.user == _PROXY)
+    assert not proxy.by_exit
+
+
+def test_a_hooked_cell_and_a_cell_with_nowhere_to_put_a_file_are_outside_the_domain():
+    assert login_contract.applicable_cell(_cell())
+    assert not login_contract.applicable_cell(_cell(hooked=True))
+    assert not login_contract.applicable_cell(_cell(remote_scratch=None))
+    assert not login_contract.applicable_cell(_cell(cell=Cell("scripted", "local", "transfer")))
+
+
+def test_the_known_failure_is_every_part_of_a_refused_login_and_the_proxy_s_way_out():
+    known = login_contract.expected_item_failure(_cell(), _ITEM)
+    assert known is not None
+    assert known.raises.parts == {
+        f"{_OTHER}/login/is-user",
+        f"{_OTHER}/login/denied",
+        f"{_OTHER}/login/left",
+        "root/login/prompted",
+        f"{_PROXY}/login/left",
+    }
+    assert f"#{LOGIN_USER_ISSUE}" in known.reason
+    assert f"#{LEFT_LOGIN_ISSUE}" in known.reason
+    assert login_contract.expected_item_failure(_cell(), "test_control") is None
+
+
+def test_a_proxy_typed_from_another_account_is_refused():
+    resolved = _cell(proxy_users=(ProxyUser(login=_PROXY, proxy="su", via=_OTHER),))
+    assert not login_contract.reached_from_the_login(resolved, _PROXY)
+    known = login_contract.expected_item_failure(resolved, _ITEM)
+    assert known is not None
+    assert {f"{_PROXY}/login/is-user", f"{_PROXY}/login/left"} <= known.raises.parts
+    assert login_contract.reached_from_the_login(resolved, None)
+
+
+# --------------------------------------------------------------------------
+# A typed command's value, read off the terminal
+# --------------------------------------------------------------------------
+
+
+def test_the_typed_line_never_holds_its_own_lines_whole():
+    line = _login_session.typed_value_line("id -un", "otto-cf-1234")
+    assert "Botto-cf-1234" not in line
+    assert "Eotto-cf-1234" not in line
+    assert "B''otto-cf-1234" in line
+
+
+@pytest.mark.parametrize(
+    ("printed", "output", "status"),
+    [
+        (b"Btok\r\nscripted\r\nEtok:0\r\n", "scripted", 0),
+        (b"Btok\r\nEtok:0\r\n", "", 0),
+        (b"Btok\r\ncat: /f: Permission denied\r\nEtok:1\r\n", "cat: /f: Permission denied", 1),
+        (b"Btok\r\n\x1b[1mtwo\x1b[0m\r\nlines\r\nEtok:0\r\n", "two\nlines", 0),
+    ],
+)
+def test_a_value_is_read_between_its_two_lines(printed, output, status):
+    echo = b"$ echo B''tok; id -un 2>&1; echo E''tok:$?\r\n"
+    got = _login_session.value_of(echo + printed, "id -un", "tok")
+    assert (got.output, got.retcode, got.timed_out) == (output, status, False)
+
+
+def test_a_value_whose_closing_line_never_came_is_timed_out_holding_what_was_shown():
+    got = _login_session.value_of(b"\r\nBtok\r\nscripted\r\n", "id -un", "tok")
+    assert got.timed_out
+    assert "scripted" in got.output
+
+
+class _Terminal:
+    """A scripted login terminal: what each typed line makes the shell print."""
+
+    def __init__(self, answers: "dict[str, bytes]") -> None:
+        self._answers = answers
+        self._pending = b""
+        self.terminal = b""
+        self.typed: "list[str]" = []
+
+    def sendline(self, line: str) -> None:
+        self.typed.append(line)
+        token = re.search(r"B''(\S+);", line)
+        assert token is not None
+        command = line.split("; ")[1].removesuffix(" 2>&1")
+        printed = self._answers[command]
+        self._pending += line.encode() + b"\r\n"
+        if printed is not None:
+            self._pending += b"B" + token.group(1).encode() + b"\r\n" + printed
+            self._pending += b"E" + token.group(1).encode() + b":0\r\n"
+
+    def expect(self, pattern: "re.Pattern[bytes]", *, timeout: float) -> bytes:
+        if not pattern.search(self._pending):
+            raise TimeoutError("not shown")
+        self.terminal += self._pending
+        taken, self._pending = self._pending, b""
+        return taken
+
+
+def test_typed_value_types_once_and_reads_its_value():
+    terminal = _Terminal({"id -un": b"scripted\r\n"})
+    got = _login_session.typed_value(terminal, "id -un")  # type: ignore[arg-type]
+    assert (got.output, got.retcode) == ("scripted", 0)
+    assert len(terminal.typed) == 1
+
+
+# --------------------------------------------------------------------------
+# The judges, each in both directions
+# --------------------------------------------------------------------------
+
+
+def _value(output: str, retcode: int = 0) -> CommandResult:
+    status = Status.Success if retcode == 0 else Status.Failed
+    return CommandResult(status=status, output=output, command="c", retcode=retcode)
+
+
+_SECRET = OwnedFile(path=PurePosixPath("/s/a.secret"), token="otto-cf-aaaa", owner=_LOGIN)
+_READABLE = OwnedFile(path=PurePosixPath("/s/b.secret"), token="otto-cf-bbbb", owner=_LOGIN)
+_FILES = login_contract.Files(secret=_SECRET, readable=_READABLE)
+_BANNER = login_contract._BANNER
+_NOTICE = login_contract._NOTICE
+
+_SEEN = login_contract.LoginSeen(
+    entered=True,
+    code=0,
+    terminal=f"{_BANNER}$ ",
+    whoami=_value(_OTHER),
+    refused_read=_value(read_refusal(_SECRET.path), 1),
+    allowed_read=_value(_READABLE.token),
+    left=login_contract.Left(ready=True, ended=True, code=0, after=f"exit\r\nlogout\r\n{_NOTICE}"),
+)
+
+
+def test_the_honest_login_passes_every_judge():
+    login_contract.judge_entered_as(_SEEN, _OTHER, _LABEL, "honest")
+    login_contract.judge_denied(_SEEN, _FILES, _LABEL, "honest")
+    login_contract.judge_left(_cell(), _SEEN, _LABEL, "honest")
+
+
+_PROMPTED = login_contract.LoginSeen(
+    entered=False,
+    code=0,
+    terminal=f"[otto] proxying to root...\r\n{_BANNER}Password: ",
+    escaped=True,
+    settled=True,
+)
+
+
+def test_an_honest_prompt_passes():
+    login_contract.judge_prompted(_PROMPTED, _LABEL, "honest")
+
+
+def test_the_prompt_is_read_with_otto_s_own_su_pattern():
+    assert login_contract.PASSWORD_PROMPT.pattern.startswith(_SU_PROMPT.encode())
+
+
+def _left(left: "login_contract.Left") -> "login_contract.LoginSeen":
+    return dataclasses.replace(_SEEN, left=left)
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        lambda: login_contract.judge_entered_as(_SEEN, _LOGIN, _LABEL, "c"),
+        lambda: login_contract.judge_entered_as(_PROMPTED, _OTHER, _LABEL, "c"),
+        lambda: login_contract.judge_entered_as(
+            dataclasses.replace(_SEEN, end_fault="stuck"), _OTHER, _LABEL, "c"
+        ),
+        lambda: login_contract.judge_denied(
+            dataclasses.replace(_SEEN, refused_read=_SEEN.allowed_read), _FILES, _LABEL, "c"
+        ),
+        lambda: login_contract.judge_denied(
+            dataclasses.replace(_SEEN, allowed_read=_SEEN.refused_read), _FILES, _LABEL, "c"
+        ),
+        lambda: login_contract.judge_denied(
+            dataclasses.replace(_SEEN, refused_read=None), _FILES, _LABEL, "c"
+        ),
+        lambda: login_contract.judge_left(
+            _cell(), dataclasses.replace(_SEEN, left=None), _LABEL, "c"
+        ),
+        lambda: login_contract.judge_left(
+            _cell(),
+            _left(login_contract.Left(ready=True, ended=False, code=None, after="exit\r\n$ ")),
+            _LABEL,
+            "c",
+        ),
+        lambda: login_contract.judge_left(
+            _cell(),
+            _left(
+                login_contract.Left(
+                    ready=True, ended=True, code=0, after=f"exit\r\nv@h:~$ {_NOTICE}"
+                )
+            ),
+            _LABEL,
+            "c",
+        ),
+        lambda: login_contract.judge_left(
+            _cell(),
+            _left(login_contract.Left(ready=True, ended=True, code=2, after="")),
+            _LABEL,
+            "c",
+        ),
+        lambda: login_contract.judge_prompted(_SEEN, _LABEL, "c"),
+        lambda: login_contract.judge_prompted(
+            dataclasses.replace(
+                _PROMPTED,
+                code=1,
+                terminal="Error: scripted: unknown login 'root'; creds define: x\r\n",
+            ),
+            _LABEL,
+            "c",
+        ),
+        lambda: login_contract.judge_prompted(
+            dataclasses.replace(_PROMPTED, terminal=f"{_BANNER}Password: \r\nroot@host:~# "),
+            _LABEL,
+            "c",
+        ),
+        lambda: login_contract.judge_prompted(
+            dataclasses.replace(_PROMPTED, terminal="vagrant@host's password: "), _LABEL, "c"
+        ),
+        lambda: login_contract.judge_prompted(
+            dataclasses.replace(_PROMPTED, settled=False), _LABEL, "c"
+        ),
+    ],
+    ids=[
+        "another-user",
+        "no-shell-as-a-user",
+        "a-capture-that-could-not-end",
+        "a-readable-file-as-refused",
+        "a-refusal-as-read",
+        "files-never-read",
+        "never-left-by-exit",
+        "still-open-after-exit",
+        "a-prompt-before-the-notice",
+        "non-zero-after-exit",
+        "a-shell-offered-as-the-prompt",
+        "otto-s-refusal-offered-as-the-prompt",
+        "a-shell-prompt-after-the-password-prompt",
+        "the-connection-s-own-password-challenge",
+        "a-prompt-that-never-settled",
+    ],
+)
+def test_each_judge_refuses_a_wrong_value(wrong):
+    with pytest.raises(AssertionError):
+        wrong()
+
+
+@pytest.mark.asyncio
+async def test_the_control_s_offered_values_are_all_refused():
+    wrong = login_contract._control_offered(_cell(), _SEEN)
+    assert await passing_directions(wrong) == []
+
+
+@pytest.mark.asyncio
+async def test_a_lax_way_out_judge_is_caught_by_the_control(monkeypatch):
+    wrong = login_contract._control_offered(_cell(), _SEEN)
+    monkeypatch.setattr(login_contract, "judge_left", lambda *_args: None)
+    passed = await passing_directions(wrong)
+    assert "a drop to the login's shell after exit" in passed
+    assert "a shell prompt before otto's closing notice" in passed
+
+
+# --------------------------------------------------------------------------
+# A prompt at the end of the terminal, by the cell's measured shape and account
+# --------------------------------------------------------------------------
+
+
+def test_only_a_prompt_ending_the_output_before_the_notice_is_a_returned_shell():
+    resolved = _cell()
+    assert login_contract.drawn_after_exit(resolved, f"exit\r\nlogout\r\nv@h:~$ {_NOTICE}")
+    assert not login_contract.drawn_after_exit(resolved, f"exit\r\nlogout\r\n{_NOTICE}")
+    assert not login_contract.drawn_after_exit(resolved, "v@h:~$ exit\r\nlogout\r\n")
+    saving = f"exit\r\nSaving history: 100%\r\nDone >\r\n{_NOTICE}"
+    assert not login_contract.drawn_after_exit(resolved, saving)
+
+
+def test_the_prompt_names_its_account_where_the_cell_s_shape_does():
+    assert login_contract.prompt_account(_cell(), "exit\r\nv@h:~$ ") == "v"
+    assert login_contract.prompt_account(_cell(), "exit\r\n~ # ") is None
+    assert login_contract.prompt_account(_cell(vocabulary=BUSYBOX), "exit\r\n~ # ") is None
+
+
+#: The console's drop after exit, as the bed showed it: bracketed paste off for the
+#: echoed ``exit``, then on again straight before the login's prompt.
+_CONSOLE_DROP = "exit\r\n\x1b[?2004l\rexit\r\n\x1b[?2004hvagrant@test2:~$ "
+
+#: The same drop over ssh or telnet, with no escape before the prompt.
+_REMOTE_DROP = "exit\r\nlogout\r\nvagrant@test2:~$ "
+
+
+@pytest.mark.parametrize("after", [_CONSOLE_DROP, _REMOTE_DROP], ids=["console", "ssh-telnet"])
+def test_the_account_is_read_past_the_terminal_s_escapes(after):
+    assert login_contract.prompt_account(_cell(), after) == "vagrant"
+    assert login_contract.shell_prompt(_cell()).search(after)
+    drop = login_contract.Left(
+        ready=True,
+        ended=False,
+        code=None,
+        after=after,
+        dropped=True,
+        account=login_contract.prompt_account(_cell(), after),
+    )
+    asked = dataclasses.replace(_PROXIED, switched_from="vagrant")
+    assert login_contract.surprise(_cell(), asked, _left(drop), _FILES) is None
+
+
+def test_a_console_drop_before_the_notice_is_a_returned_shell():
+    assert login_contract.drawn_after_exit(_cell(), f"{_CONSOLE_DROP}{_NOTICE}")
+
+
+def test_a_cell_with_no_measured_shape_keeps_the_generic_prompt():
+    resolved = _cell(vocabulary=dataclasses.replace(POSIX, shell_prompt_pattern=None))
+    assert login_contract.shell_prompt(resolved).search("exit\r\n~ # ")
+
+
+# --------------------------------------------------------------------------
+# Only the filed defects' own evidence fails as their parts
+# --------------------------------------------------------------------------
+
+_SECOND = login_contract.Asked(
+    _OTHER, login_contract.Answer(_OTHER), denied=True, switched_from=_LOGIN
+)
+_ROOT = login_contract.Asked(ROOT_LOGIN, login_contract.Prompted(), switched_from=_LOGIN)
+_PROXIED = login_contract.Asked(
+    _PROXY, login_contract.Answer(_PROXY), denied=True, switched_from=_LOGIN
+)
+
+
+def _refused_with(text: str, code: "int | None" = 1) -> "login_contract.LoginSeen":
+    return login_contract.LoginSeen(entered=False, code=code, terminal=text)
+
+
+_DIRECT = (
+    f"Error: scripted: login is authenticated as 'scripted', but --user '{_OTHER}' "
+    "resolves to a direct login of 'scripted-other'; starting a fresh connection"
+)
+_UNKNOWN = "Error: unknown login 'root'; creds define: scripted, scripted-other\r\n"
+
+
+def test_otto_s_measured_refusal_is_the_known_defect():
+    assert login_contract.surprise(_cell(), _SECOND, _refused_with(_DIRECT), _FILES) is None
+    assert login_contract.surprise(_cell(), _ROOT, _refused_with(_UNKNOWN), _FILES) is None
+
+
+@pytest.mark.parametrize(
+    ("asked", "seen"),
+    [
+        (_SECOND, dataclasses.replace(_SEEN, whoami=_value(_LOGIN))),
+        (_SECOND, _refused_with("Traceback: something else\r\n")),
+        (_SECOND, _refused_with(f"{_BANNER}v@h:~$ \r\n{_DIRECT}")),
+        (_ROOT, _refused_with(_UNKNOWN, code=0)),
+        (_ROOT, _refused_with(_UNKNOWN, code=None)),
+        (_ROOT, dataclasses.replace(_PROMPTED, code=None)),
+        (_ROOT, dataclasses.replace(_PROMPTED, settled=False)),
+    ],
+    ids=[
+        "a-shell-as-another-account",
+        "another-crash",
+        "a-banner-then-the-refusal",
+        "status-zero",
+        "never-ended",
+        "a-prompt-whose-login-did-not-end",
+        "a-prompt-that-never-settled",
+    ],
+)
+def test_anything_else_a_refused_login_does_is_a_surprise(asked, seen):
+    assert login_contract.surprise(_cell(), asked, seen, _FILES) is not None
+
+
+def test_a_fixed_login_is_no_surprise_and_turns_the_expected_failure_strictly_red():
+    assert login_contract.surprise(_cell(), _SECOND, _SEEN, _FILES) is None
+    assert login_contract.surprise(_cell(), _ROOT, _PROMPTED, _FILES) is None
+
+
+@pytest.mark.parametrize(
+    ("left", "known"),
+    [
+        (
+            login_contract.Left(
+                ready=True,
+                ended=False,
+                code=None,
+                after="exit\r\nv@h:~$ ",
+                dropped=True,
+                account=_LOGIN,
+            ),
+            True,
+        ),
+        (
+            login_contract.Left(
+                ready=True, ended=False, code=None, after="exit\r\n~ # ", dropped=True, account=None
+            ),
+            False,
+        ),
+        (
+            login_contract.Left(
+                ready=True,
+                ended=False,
+                code=None,
+                after="exit\r\nr@h:~# ",
+                dropped=True,
+                account="root",
+            ),
+            False,
+        ),
+        (login_contract.Left(ready=True, ended=False, code=None, after="exit\r\n"), False),
+        (login_contract.Left(ready=True, ended=True, code=1, after=f"exit\r\n{_NOTICE}"), False),
+        (
+            login_contract.Left(ready=True, ended=True, code=0, after=f"exit\r\nv@h:~$ {_NOTICE}"),
+            False,
+        ),
+        (
+            login_contract.Left(
+                ready=True, ended=True, code=0, after=f"exit\r\nlogout\r\n{_NOTICE}"
+            ),
+            True,
+        ),
+    ],
+    ids=[
+        "the-drop",
+        "an-anonymous-prompt-on-a-cell-whose-prompt-names-its-account",
+        "a-drop-to-another-account",
+        "neither-ended-nor-prompted",
+        "non-zero",
+        "a-prompt-then-status-zero",
+        "a-clean-end",
+    ],
+)
+def test_only_a_drop_to_the_login_s_shell_is_the_known_way_out_defect(left, known):
+    seen = dataclasses.replace(_SEEN, left=left)
+    assert (login_contract.surprise(_cell(), _PROXIED, seen, _FILES) is None) is known
+
+
+@pytest.mark.parametrize(
+    ("asked", "seen", "surprised"),
+    [
+        (_SECOND, _refused_with(f"{_BANNER}v@h:~$ \r\n{_DIRECT}"), True),
+        (_ROOT, dataclasses.replace(_PROMPTED, code=None), True),
+        (
+            _PROXIED,
+            _left(
+                login_contract.Left(
+                    ready=True, ended=True, code=0, after=f"exit\r\nv@h:~$ {_NOTICE}"
+                )
+            ),
+            True,
+        ),
+        (_SECOND, _refused_with(_DIRECT), False),
+    ],
+    ids=["banner-then-refusal", "unended-prompt", "prompt-then-zero", "the-refusal"],
+)
+def test_a_failed_expected_part_is_absorbed_only_with_the_defect_seen(asked, seen, surprised):
+    resolved = _cell()
+    parts = login_contract.Parts(_LABEL)
+    login_contract.judge_into(parts.part, resolved, asked, seen, _FILES)
+    found = login_contract.surprise(resolved, asked, seen, _FILES)
+    surprises = [found] if found is not None else []
+    with pytest.raises(AssertionError) as raised:
+        login_contract.finish(parts, surprises)
+    assert isinstance(raised.value, login_contract.PartsFailed) is not surprised
+
+
+def test_a_surprise_fails_the_item_as_itself_beside_the_parts():
+    parts = login_contract.Parts(_LABEL)
+    with parts.part("x/login/is-user"):
+        raise AssertionError("broken")
+    with pytest.raises(AssertionError) as raised:
+        login_contract.finish(parts, ["a surprise"])
+    assert not isinstance(raised.value, login_contract.PartsFailed)
+    assert "a surprise" in str(raised.value)
+    assert "broken" in str(raised.value)
+
+
+# --------------------------------------------------------------------------
+# One login, on a scripted terminal
+# --------------------------------------------------------------------------
+
+
+class _Scripted:
+    """A login's terminal showing *shown* at once and *reads* one per read once a line is
+    typed (at once where nothing is shown), then ending at *code* or staying open; where
+    *escape* is ``"ignored"``, otto's escape does nothing."""
+
+    def __init__(
+        self,
+        reads: "list[bytes]",
+        code: "int | None",
+        *,
+        shown: bytes = b"",
+        escape: str = "ends",
+    ) -> None:
+        self._reads = list(reads)
+        self._code = code
+        self._typed = not shown
+        self._escape = escape
+        self.terminal = shown
+        self.escaped = False
+        self.exited = False
+
+    def _next(self) -> bytes:
+        if not self._typed:
+            return b""
+        fresh = self._reads.pop(0) if self._reads else b""
+        self.terminal += fresh
+        return fresh
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.exited = True
+
+    def sendline(self, line: str) -> None:
+        self._typed = True
+
+    def drain(self, duration: float) -> bytes:
+        return self._next()
+
+    def expect(self, pattern, *, timeout: float) -> bytes:
+        if isinstance(pattern, bytes):
+            pattern = re.compile(re.escape(pattern))
+        while not pattern.search(self.terminal) and self._reads and self._typed:
+            self._next()
+        if pattern.search(self.terminal):
+            return self.terminal
+        raise TimeoutError("not shown")
+
+    def disconnect(self) -> None:
+        self.escaped = True
+        self._typed = True
+        if self._escape == "ignored":
+            return
+        self._reads.append(b"[otto] disconnected from host.\r\n")
+        self._code = 0
+
+    def finish(self, timeout: float) -> int:
+        self._next()
+        if self._reads or self._code is None:
+            raise TimeoutError("still open")
+        return self._code
+
+
+def test_a_returned_shell_after_exit_is_left_at_once_as_the_drop():
+    terminal = _Scripted([b"exit\r\nlogout\r\n", b"v@h:~$ "], code=None, shown=b"v@h:~$ ")
+    left = login_contract._left_by_exit(terminal, _cell())  # type: ignore[arg-type]
+    assert (left.ended, left.dropped, left.account) == (False, True, "v")
+    assert terminal.escaped
+
+
+def test_a_clean_end_after_exit_is_seen_ended():
+    terminal = _Scripted([b"exit\r\nlogout\r\n"], code=0, shown=b"v@h:~$ ")
+    left = login_contract._left_by_exit(terminal, _cell())  # type: ignore[arg-type]
+    assert (left.ended, left.code, left.dropped) == (True, 0, False)
+
+
+def test_a_logout_whose_lines_end_in_prompt_characters_is_not_a_drop():
+    reads = [b"exit\r\nSaving history: 100%\r\n", b"Done >\r\n", b""]
+    terminal = _Scripted(reads, code=0, shown=b"v@h:~$ ")
+    left = login_contract._left_by_exit(terminal, _cell())  # type: ignore[arg-type]
+    assert (left.ended, left.code, left.dropped) == (True, 0, False)
+    assert not terminal.escaped
+
+
+@pytest.mark.parametrize(
+    ("reads", "settled"),
+    [
+        ([_BANNER.encode(), b"[otto] proxying to root...\r\nPass", b"word: "], True),
+        ([_BANNER.encode(), b"Password: ", b"wrong\r\n"], False),
+        ([_BANNER.encode(), b"Password: ", b"\r\nroot@h:~# "], False),
+        ([b"vagrant@host's password: "], False),
+    ],
+    ids=["split-reads", "trailing-text", "a-shell-after-it", "the-connection-s-challenge"],
+)
+def test_the_prompt_is_judged_once_the_terminal_is_quiet(reads, settled, monkeypatch):
+    monkeypatch.setattr(login_contract, "OPEN_S", 1.0)
+    terminal = _Scripted(reads, code=None)
+    seen = login_contract._seen_at_the_prompt(terminal, _cell())  # type: ignore[arg-type]
+    assert seen.settled is settled
+    passes = True
+    try:
+        login_contract.judge_prompted(seen, _LABEL, "c")
+    except AssertionError:
+        passes = False
+    assert passes is settled
+
+
+def test_a_login_that_never_opens_is_seen_ended_with_its_status():
+    terminal = _Scripted([b"Error: refused\r\n"], code=1)
+    asked = login_contract.Asked(_OTHER, login_contract.Answer(_OTHER))
+    seen = login_contract.log_in(terminal, _cell(), asked, None)  # type: ignore[arg-type]
+    assert (seen.entered, seen.code, seen.whoami, seen.escaped) == (False, 1, None, False)
+    assert "refused" in seen.terminal
+
+
+# --------------------------------------------------------------------------
+# A login's whole life: its end recorded, the line recovered unless known free
+# --------------------------------------------------------------------------
+
+
+def _console_cell() -> ResolvedCell:
+    return _cell(cell=Cell("scripted", "console", "transfer"))
+
+
+class _ConsoleLine:
+    """A scripted console line standing at *state* (``"shell"`` or ``"login"``), reset by the
+    unprobed host's ``logout``; a probe, which logs in first, is refused on a line at a
+    shell, as the console refuses it."""
+
+    def __init__(self, state: str, *, breaks: bool = False) -> None:
+        self.state = state
+        self.resets = 0
+        self.breaks = breaks
+        self.order: "list[str]" = []
+        self.found: "list[str]" = []
+
+    def host(self, element: str):
+        line = self
+
+        class _Host:
+            async def logout(self):
+                line.order.append("reset")
+                if line.breaks:
+                    raise RuntimeError("the console did not answer the reset")
+                line.resets += 1
+                line.state = "login"
+                return Result(status=Status.Success, msg="")
+
+            async def close(self) -> None:
+                pass
+
+        return _Host()
+
+
+def _probed(_resolved):
+    raise AssertionError("a probed host logs in first, which a line at a shell refuses")
+
+
+def _on_line(monkeypatch, line: _ConsoleLine) -> None:
+    monkeypatch.setattr(labdata, "make_console_host", line.host)
+    monkeypatch.setattr(login_contract, "opened", _probed)
+
+
+def _seen_by(monkeypatch, terminal, log_in=None, asked=_PROXIED, resolved=None):
+    """The scripted line, and the login seen on *terminal*; what the login hands the
+    collector is the line's ``found``."""
+    line = _ConsoleLine("shell")
+    _on_line(monkeypatch, line)
+
+    async def capture(*_args, **_kwargs):
+        return terminal
+
+    monkeypatch.setattr(login_contract, "login_capture", capture)
+    if log_in is not None:
+        monkeypatch.setattr(login_contract, "log_in", log_in)
+    cell = resolved if resolved is not None else _console_cell()
+    return line, login_contract.see_login(cell, Path("/scripted"), asked, _FILES, line.found)
+
+
+@pytest.mark.asyncio
+async def test_recovery_brings_a_line_still_at_a_shell_to_its_login_prompt(monkeypatch):
+    line = _ConsoleLine("shell")
+    _on_line(monkeypatch, line)
+    await login_contract.leave_line_as_found(_console_cell())
+    assert (line.state, line.resets) == ("login", 1)
+
+
+@pytest.mark.asyncio
+async def test_every_console_login_that_may_have_dialled_is_reset(monkeypatch):
+    plain = login_contract.Asked(None, login_contract.Answer(_LOGIN))
+
+    def log_in(*_args):
+        return dataclasses.replace(_SEEN, left=None, escaped=True, whoami=_value(_LOGIN))
+
+    line, seeing = _seen_by(monkeypatch, _Scripted([], code=0), log_in, asked=plain)
+    await seeing
+    assert line.resets == 1
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_before_dialling_and_a_login_off_the_console_are_not_reset(monkeypatch):
+    def refused(*_args):
+        return _refused_with(_DIRECT)
+
+    line, seeing = _seen_by(monkeypatch, _Scripted([], code=1), refused, asked=_SECOND)
+    await seeing
+    assert line.resets == 0
+    line, seeing = _seen_by(
+        monkeypatch, _Scripted([], code=0), lambda *_args: _SEEN, resolved=_cell()
+    )
+    await seeing
+    assert line.resets == 0
+
+
+@pytest.mark.asyncio
+async def test_a_child_that_ignores_the_escape_is_judged_and_the_line_recovered(monkeypatch):
+    monkeypatch.setattr(_login_session, "END_S", 0.2)
+    shown = f"{_BANNER}v@h:~$ ".encode()
+    terminal = _Scripted([], code=None, shown=shown, escape="ignored")
+    asked = login_contract.Asked(None, login_contract.Answer(_LOGIN))
+    line, seeing = _seen_by(monkeypatch, terminal, asked=asked)
+    monkeypatch.setattr(login_contract, "typed_value", lambda *_args: _value(_LOGIN))
+    seen = await seeing
+    assert terminal.escaped
+    assert terminal.exited
+    assert line.resets == 1
+    with pytest.raises(AssertionError, match="leaving it failed"):
+        login_contract.judge_entered_as(seen, _LOGIN, _LABEL, "c")
+
+
+@pytest.mark.asyncio
+async def test_a_capture_that_times_out_is_recorded_and_the_line_recovered(monkeypatch):
+    class _Stuck(_Scripted):
+        def __exit__(self, *_exc) -> None:
+            raise TimeoutError("the child had not ended after 10.0s")
+
+    terminal = _Stuck([], code=None, shown=f"{_BANNER}v@h:~$ ".encode())
+
+    def log_in(*_args):
+        return _SEEN
+
+    line, seeing = _seen_by(monkeypatch, terminal, log_in)
+    seen = await seeing
+    assert line.resets == 1
+    assert seen.end_fault is not None
+    with pytest.raises(AssertionError, match="did not end"):
+        login_contract.judge_entered_as(seen, _OTHER, _LABEL, "c")
+
+
+@pytest.mark.asyncio
+async def test_a_proxied_login_with_no_prompt_left_by_escape_still_recovers(monkeypatch):
+    monkeypatch.setattr(_login_session, "OPEN_S", 0.2)
+    monkeypatch.setattr(_login_session, "END_S", 0.2)
+    monkeypatch.setattr(login_contract, "END_S", 0.2)
+    reads = [b"[otto] proxying...\r\n", _BANNER.encode(), b"no prompt here"]
+    terminal = _Scripted(reads, code=None)
+    line, seeing = _seen_by(monkeypatch, terminal)
+    seen = await seeing
+    assert (seen.entered, seen.escaped, seen.code) == (False, True, 0)
+    assert line.resets == 1
+
+
+@pytest.mark.asyncio
+async def test_a_log_in_that_raises_still_recovers(monkeypatch):
+    def log_in(*_args):
+        raise RuntimeError("broken")
+
+    line, seeing = _seen_by(monkeypatch, _Scripted([], code=0), log_in)
+    with pytest.raises(RuntimeError):
+        await seeing
+    assert line.resets == 1
+
+
+def test_only_a_refusal_before_dialling_or_a_login_off_the_console_leaves_the_line_free():
+    plain = login_contract.Asked(None, login_contract.Answer(_LOGIN))
+    console = _console_cell()
+    clean = dataclasses.replace(_SEEN, escaped=True)
+    assert login_contract.leaves_the_line_free(console, _SECOND, _refused_with(_DIRECT))
+    assert not login_contract.leaves_the_line_free(console, plain, clean)
+    assert not login_contract.leaves_the_line_free(console, _PROXIED, _SEEN)
+    assert not login_contract.leaves_the_line_free(console, _ROOT, _PROMPTED)
+    assert login_contract.leaves_the_line_free(_cell(), plain, clean)
+    assert login_contract.leaves_the_line_free(_cell(), _ROOT, _PROMPTED)
+
+
+# --------------------------------------------------------------------------
+# The control's honest denied read is a non-owner's, through a login that works
+# --------------------------------------------------------------------------
+
+
+def test_the_control_reads_through_the_proxy_user_whose_login_works():
+    assert login_contract.control_reader(_cell()) == _PROXY
+
+
+def test_the_control_has_no_reader_where_every_named_login_is_refused():
+    assert login_contract.control_reader(_cell(proxy_users=())) is None
+
+
+#: The login itself, which owns both files: it reads its own mode-600 file.
+_OWNER_SEEN = dataclasses.replace(
+    _SEEN,
+    whoami=_value(_LOGIN),
+    refused_read=_value(_SECRET.token),
+    allowed_read=_value(_READABLE.token),
+)
+
+
+def test_the_owner_reading_its_own_mode_600_file_is_the_wrong_answer_the_judge_refuses():
+    with pytest.raises(AssertionError, match="read what it should not"):
+        login_contract.judge_denied(_OWNER_SEEN, _FILES, _LABEL, "the owner's read")
+    login_contract.judge_entered_as(_OWNER_SEEN, _LOGIN, _LABEL, "the owner's login")
+
+
+def test_the_control_s_reader_login_is_the_item_s_and_is_left_by_exit_first():
+    """The reader is a proxy user: left with escape alone, one EOF ends only the proxied shell
+    and a console stays logged in at the login's shell. The control makes the item's login."""
+    resolved = _cell()
+    reader = login_contract.control_reader(resolved)
+    assert reader is not None
+    asked = login_contract.reader_asked(resolved, reader)
+    item = next(a for a in login_contract.logins_asked(resolved) if a.user == reader)
+    assert asked == item
+    assert asked.by_exit
+    assert asked.denied
+
+
+# --------------------------------------------------------------------------
+# Root's prompt, owed whatever the login may sudo; that cell end to end
+# --------------------------------------------------------------------------
+
+
+def _no_sudo_cell() -> ResolvedCell:
+    return _cell(login_sudo=SudoFact(True, False, True), switch_user=None, proxy_users=())
+
+
+def test_root_s_prompt_is_owed_on_a_login_that_may_not_sudo():
+    resolved = _no_sudo_cell()
+    assert not resolved.targets
+    assert login_contract.applicable_cell(resolved)
+    asked = login_contract.logins_asked(resolved)
+    assert [(a.user, a.owed) for a in asked] == [
+        (None, login_contract.Answer(_LOGIN)),
+        (ROOT_LOGIN, login_contract.Prompted()),
+    ]
+    assert not login_contract.files_owed(asked)
+    assert login_contract.observable_for(asked) == login_contract.NO_FILES_READ
+
+
+def _no_file_placed(*_args, **_kwargs):
+    raise AssertionError("a cell whose logins read no file places none")
+
+
+def _scripted_logins(monkeypatch, recovered):
+    """Each login a scripted terminal: root's shows su's prompt after the banner and is
+    refused by nothing; any other opens at the login's shell and answers the login."""
+
+    async def capture(_resolved, _directory, *, plant, user):
+        if user == ROOT_LOGIN:
+            return _Scripted([_BANNER.encode(), b"Password: "], code=None)
+        return _Scripted([_BANNER.encode(), f"{_LOGIN}@h:~$ ".encode()], code=None)
+
+    async def recover(_resolved):
+        recovered.append(True)
+
+    monkeypatch.setattr(login_contract, "login_capture", capture)
+    monkeypatch.setattr(login_contract, "leave_line_as_found", recover)
+    monkeypatch.setattr(login_contract, "typed_value", lambda *_args: _value(_LOGIN))
+    monkeypatch.setattr(login_contract, "opened", _no_file_placed)
+    monkeypatch.setattr(login_contract, "OPEN_S", 1.0)
+    monkeypatch.setattr(_login_session, "OPEN_S", 1.0)
+
+
+@pytest.mark.asyncio
+async def test_the_cell_with_no_sudo_runs_the_item_end_to_end(monkeypatch, tmp_path):
+    """Root's prompt shown: the expected part passes, which the strict expected failure
+    reports as the defect fixed; the item itself passes, and places no file."""
+    recovered: "list[bool]" = []
+    _scripted_logins(monkeypatch, recovered)
+    noted: "list[str]" = []
+    resolved = _no_sudo_cell()
+    await login_contract.test_a_login_lands_as_the_user_it_names(
+        resolved, tmp_path, tmp_path, noted.append
+    )
+    known = login_contract.expected_item_failure(resolved, _ITEM)
+    assert known is not None
+    assert known.raises.parts == {"root/login/prompted"}
+    assert noted == [login_contract.NO_FILES_READ]
+    assert recovered == []
+
+
+@pytest.mark.asyncio
+async def test_the_cell_with_no_sudo_runs_the_control_end_to_end(monkeypatch, tmp_path):
+    recovered: "list[bool]" = []
+    _scripted_logins(monkeypatch, recovered)
+    noted: "list[str]" = []
+    control = login_contract.test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused
+    await control(_no_sudo_cell(), tmp_path, tmp_path, noted.append)
+    assert noted == []
+    assert recovered == []
+
+
+# --------------------------------------------------------------------------
+# What absorbs a defect, what frees the line, what binds root's prompt, and the domain
+# --------------------------------------------------------------------------
+
+
+def test_a_refused_user_who_answers_right_then_hangs_is_a_surprise():
+    hung = dataclasses.replace(_SEEN, leave_fault="no disconnect", code=None)
+    parts = login_contract.Parts(_LABEL)
+    login_contract.judge_into(parts.part, _cell(), _SECOND, hung, _FILES)
+    found = login_contract.surprise(_cell(), _SECOND, hung, _FILES)
+    assert found is not None
+    with pytest.raises(AssertionError) as raised:
+        login_contract.finish(parts, [found])
+    assert not isinstance(raised.value, login_contract.PartsFailed)
+
+
+def test_a_failed_open_without_otto_s_refusal_recovers_the_line():
+    plain = login_contract.Asked(None, login_contract.Answer(_LOGIN))
+    dialled = _refused_with("Connection reset by peer\r\n")
+    console = _console_cell()
+    assert not login_contract.leaves_the_line_free(console, plain, dialled)
+    assert not login_contract.leaves_the_line_free(console, _SECOND, dialled)
+    assert login_contract.leaves_the_line_free(console, _SECOND, _refused_with(_DIRECT))
+
+
+@pytest.mark.parametrize(
+    "terminal",
+    [
+        f"{_BANNER}v@h:~$ su - test\r\nPassword: ",
+        f"[otto] proxying to test...\r\n{_BANNER}Password: ",
+        f"{_BANNER}vagrant@host's password: ",
+    ],
+    ids=["su-to-another-account", "otto-proxying-to-another-account", "a-connection-challenge"],
+)
+def test_a_password_prompt_not_root_s_or_not_alone_is_refused(terminal):
+    with pytest.raises(AssertionError):
+        login_contract.judge_prompted(
+            dataclasses.replace(_PROMPTED, terminal=terminal), _LABEL, "c"
+        )
+
+
+def test_su_to_root_after_the_banner_is_root_s_prompt():
+    seen = dataclasses.replace(_PROMPTED, terminal=f"{_BANNER}v@h:~$ su -\r\nPassword: ")
+    login_contract.judge_prompted(seen, _LABEL, "honest")
+    assert login_contract.switch_targets(seen.terminal) == [ROOT_LOGIN]
+
+
+def test_whether_a_prompt_names_its_account_is_read_from_the_vocabulary():
+    assert login_contract.prompt_names_account(_cell())
+    anonymous = BUSYBOX
+    assert not login_contract.prompt_names_account(_cell(vocabulary=anonymous))
+    drop = _left(
+        login_contract.Left(
+            ready=True, ended=False, code=None, after="exit\r\n~ # ", dropped=True, account=None
+        )
+    )
+    assert login_contract.surprise(_cell(vocabulary=anonymous), _PROXIED, drop, _FILES) is None
+
+
+def test_a_login_that_ended_before_exit_could_be_typed_is_not_credited(monkeypatch):
+    monkeypatch.setattr(_login_session, "QUIET_S", 0.01)
+    monkeypatch.setattr(login_contract, "ANSWER_S", 0.2)
+    terminal = _Scripted([], code=0, shown=b"scripted\r\n")
+    terminal._typed = True
+    left = login_contract._left_by_exit(terminal, _cell())  # type: ignore[arg-type]
+    assert (left.ready, left.ended, left.code) == (False, True, 0)
+    seen = _left(left)
+    with pytest.raises(AssertionError, match="before exit"):
+        login_contract.judge_left(_cell(), seen, _LABEL, "c")
+    assert login_contract.surprise(_cell(), _PROXIED, seen, _FILES) is not None
+
+
+def test_root_by_name_alone_admits_a_cell_whose_login_may_not_sudo():
+    resolved = _cell(
+        login_sudo=SudoFact(True, False, True), switch_user=None, proxy_users=(), root_by_name=True
+    )
+    assert login_contract.applicable_cell(resolved)
+    assert [a.user for a in login_contract.logins_asked(resolved)] == [None, ROOT_LOGIN]
+
+
+def test_a_plain_login_left_by_escape_owes_status_0():
+    plain = dataclasses.replace(_SEEN, left=None, escaped=True, code=1, whoami=_value(_LOGIN))
+    with pytest.raises(AssertionError, match="otto ended 1"):
+        login_contract.judge_entered_as(plain, _LOGIN, _LABEL, "c")
+
+
+def test_a_proxy_user_reached_through_another_proxy_user_from_the_login_is_reached():
+    two_hops = (
+        ProxyUser(login=_PROXY, proxy="sudo-su-shell", via=_LOGIN),
+        ProxyUser(login="scripted-far", proxy="su", via=_PROXY),
+    )
+    resolved = _cell(proxy_users=two_hops)
+    assert login_contract.direct_account(resolved, "scripted-far") == _LOGIN
+    assert login_contract.reached_from_the_login(resolved, "scripted-far")
+    assert not login_contract.reached_from_the_login(resolved, _OTHER)
+
+
+def test_a_way_out_with_no_exit_echoed_fails_left():
+    bare = _left(login_contract.Left(ready=True, ended=True, code=0, after=_NOTICE))
+    with pytest.raises(AssertionError, match="never echoed"):
+        login_contract.judge_left(_cell(), bare, _LABEL, "c")
+
+
+def test_the_busybox_vocabulary_names_no_account_and_the_unix_one_does():
+    assert login_contract.prompt_names_account(_cell())
+    assert not login_contract.prompt_names_account(_cell(vocabulary=BUSYBOX))
+    assert vocabulary_for(userland="busybox-1.35", element="bb1350") is BUSYBOX
+    assert vocabulary_for(userland="gnu", element="test1") is POSIX
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "resolved",
+    [
+        _cell(),
+        _cell(vocabulary=BUSYBOX),
+        _root_login_cell(),
+        _cell(vocabulary=BUSYBOX, login=ROOT_LOGIN),
+    ],
+    ids=["posix", "busybox", "posix-root-login", "busybox-root-login"],
+)
+async def test_the_control_s_whole_offer_table_is_refused_on_each_vocabulary(resolved):
+    honest = dataclasses.replace(
+        _SEEN, terminal=f"{_BANNER}{login_contract.cell_prompt(resolved, 'x')}"
+    )
+    wrong = login_contract._control_offered(resolved, honest)
+    assert await passing_directions(wrong) == []
+
+
+def test_a_prompt_offer_is_drawn_in_the_cell_s_own_shape():
+    assert login_contract.cell_prompt(_cell(), "v") == "v@host:~$ "
+    assert login_contract.cell_prompt(_cell(vocabulary=BUSYBOX), "root") == "~ # \x1b[6n"
+
+
+# --------------------------------------------------------------------------
+# The files' placement resets the line, the drop's evidence, root's route
+# --------------------------------------------------------------------------
+
+
+def _placement(monkeypatch, *, fails: bool, breaks: bool = False) -> "_ConsoleLine":
+    """The files' placement on a scripted console line left at a shell by the setup host's
+    removal; where *fails*, placing the first file raises; where *breaks*, the line's reset
+    raises. Each host's close and each context's exit is logged in the line's order."""
+    line = _ConsoleLine("shell", breaks=breaks)
+    monkeypatch.setattr(labdata, "make_console_host", line.host)
+
+    class _Host:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def close(self) -> None:
+            line.order.append(f"{self.name} closed")
+
+    @contextlib.asynccontextmanager
+    async def opened(_resolved):
+        host = _Host("host")
+        try:
+            yield host
+        finally:
+            await host.close()
+
+    @contextlib.asynccontextmanager
+    async def setup_host(_host, _resolved):
+        setup = _Host("setup")
+        try:
+            yield setup
+        finally:
+            await setup.close()
+
+    @contextlib.asynccontextmanager
+    async def owned_file(_setup, _resolved, _scratch, *, owner):
+        if fails:
+            raise AssertionError("placing the file failed")
+        yield _SECRET
+
+    async def opened_up(*_args):
+        pass
+
+    monkeypatch.setattr(login_contract, "opened", opened)
+    monkeypatch.setattr(login_contract, "setup_host", setup_host)
+    monkeypatch.setattr(login_contract, "owned_file", owned_file)
+    monkeypatch.setattr(login_contract, "opened_up", opened_up)
+    return line
+
+
+@pytest.mark.asyncio
+async def test_the_line_is_reset_after_the_files_are_removed(monkeypatch, tmp_path):
+    line = _placement(monkeypatch, fails=False)
+    async with login_contract.placed_files(_console_cell(), tmp_path, True, []) as files:
+        assert files is not None
+    assert (line.state, line.resets) == ("login", 1)
+    assert line.order[-1] == "reset"
+    assert {"host closed", "setup closed"} <= set(line.order[:-1])
+
+
+@pytest.mark.asyncio
+async def test_the_line_is_reset_after_a_failed_placement(monkeypatch, tmp_path):
+    line = _placement(monkeypatch, fails=True)
+    with pytest.raises(AssertionError, match="placing the file failed"):
+        async with login_contract.placed_files(_console_cell(), tmp_path, True, []):
+            pass
+    assert (line.state, line.resets) == ("login", 1)
+    assert line.order == ["setup closed", "host closed", "reset"]
+
+
+def test_a_drop_with_no_exit_echoed_is_a_surprise():
+    unechoed = login_contract.Left(
+        ready=True, ended=False, code=None, after=f"{_LOGIN}@h:~$ ", dropped=True, account=_LOGIN
+    )
+    assert login_contract.surprise(_cell(), _PROXIED, _left(unechoed), _FILES) is not None
+    echoed = dataclasses.replace(unechoed, after=f"exit\r\n{_LOGIN}@h:~$ ")
+    assert login_contract.surprise(_cell(), _PROXIED, _left(echoed), _FILES) is None
+
+
+def test_a_busybox_prompt_with_its_cursor_query_is_read_as_a_prompt():
+    resolved = _cell(vocabulary=BUSYBOX)
+    after = f"exit\r\n~ # \x1b[6n{_NOTICE}"
+    assert login_contract.drawn_after_exit(resolved, after)
+    assert login_contract.prompt_ends(resolved, "exit\r\n~ # \x1b[6n")
+
+
+def test_the_answer_expect_prompt_is_unchanged_by_the_shared_compiler():
+    resolved = _cell()
+    assert answer_expect._prompt(resolved).pattern == POSIX.shell_prompt_pattern
+    assert login_contract.shell_prompt(resolved).pattern == POSIX.shell_prompt_pattern
+    bare = _cell(vocabulary=dataclasses.replace(POSIX, shell_prompt_pattern=None))
+    with pytest.raises(AssertionError):
+        answer_expect._prompt(bare)
+    assert login_contract.shell_prompt(bare).pattern == login_contract.PROMPT_DRAWN.pattern.decode()
+
+
+#: tests/e2e/host/test_login_proxy_e2e.py's two-hop chain: root through a proxy from the
+#: login, and a further user through ``su`` from root.
+_ROOT_PROXIED = (
+    ProxyUser(login=ROOT_LOGIN, proxy="sudo-su-shell", via=_LOGIN),
+    ProxyUser(login="scripted-test", proxy="su", via=ROOT_LOGIN),
+)
+
+
+def _root_proxied_cell() -> ResolvedCell:
+    return _cell(switch_user=None, proxy_users=_ROOT_PROXIED)
+
+
+def test_root_through_a_proxy_is_asked_once_with_no_file_denial_and_no_prompt():
+    resolved = _root_proxied_cell()
+    assert login_contract.root_route(resolved) == login_contract.ROOT_THROUGH_PROXY
+    asked = login_contract.logins_asked(resolved)
+    assert [(a.user, a.owed, a.denied, a.by_exit) for a in asked] == [
+        (None, login_contract.Answer(_LOGIN), False, False),
+        (ROOT_LOGIN, login_contract.Answer(ROOT_LOGIN), False, True),
+        ("scripted-test", login_contract.Answer("scripted-test"), True, False),
+    ]
+    assert login_contract.control_reader(resolved) == "scripted-test"
+
+
+def test_root_is_never_the_control_s_reader():
+    resolved = _cell(
+        switch_user=None,
+        proxy_users=(ProxyUser(login=ROOT_LOGIN, proxy="sudo-su-shell", via=_LOGIN),),
+    )
+    assert login_contract.control_reader(resolved) is None
+
+
+def test_the_proxied_leg_is_outside_the_login_contract():
+    assert login_contract.applicable_cell(_cell())
+    assert not login_contract.applicable_cell(_cell(leg=PROXIED))
+
+
+# --------------------------------------------------------------------------
+# A failing reset never hides what came before it
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_failed_placement_stays_the_failure_when_the_reset_fails_too(
+    monkeypatch, tmp_path, caplog
+):
+    _placement(monkeypatch, fails=True, breaks=True)
+    found: "list[str]" = []
+    with pytest.raises(AssertionError, match="placing the file failed"):
+        async with login_contract.placed_files(_console_cell(), tmp_path, True, found):
+            pass
+    assert found == []
+    assert "the console line was not reset" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_reset_failing_after_the_body_fails_the_item_as_itself(monkeypatch, tmp_path):
+    """An expected-failure cell whose refused login failed its parts as the defect, then
+    whose final reset failed: the item fails as itself, with the parts in its report."""
+    line = _placement(monkeypatch, fails=False, breaks=True)
+    resolved = _console_cell()
+
+    async def see(_resolved, _directory, asked, _files, _found):
+        if asked.user is None:
+            return dataclasses.replace(_SEEN, left=None, whoami=_value(_LOGIN))
+        if isinstance(asked.owed, login_contract.Prompted):
+            return _refused_with(_UNKNOWN)
+        return _refused_with(
+            f"Error: login is authenticated as 'scripted', but --user {asked.user!r} "
+            f"resolves to a direct login of {asked.user!r}"
+        )
+
+    monkeypatch.setattr(login_contract, "see_login", see)
+    resolved = dataclasses.replace(resolved, proxy_users=())
+    monkeypatch.setattr(login_contract, "cli_login_cell", lambda _resolved: True)
+    assert login_contract.expected_item_failure(resolved, _ITEM) is not None
+    with pytest.raises(AssertionError) as raised:
+        await login_contract.test_a_login_lands_as_the_user_it_names(
+            resolved, tmp_path, tmp_path, lambda _note: None
+        )
+    assert not isinstance(raised.value, login_contract.PartsFailed)
+    assert "the console line was not reset" in str(raised.value)
+    assert f"{_OTHER}/login/is-user" in str(raised.value)
+    assert line.order[-1] == "reset"
+
+
+@pytest.mark.asyncio
+async def test_a_per_login_reset_failure_goes_to_the_collector(monkeypatch):
+    line, seeing = _seen_by(monkeypatch, _Scripted([], code=0), lambda *_args: _SEEN)
+    line.breaks = True
+    await seeing
+    assert len(line.found) == 1
+    assert "the console line was not reset" in line.found[0]
+
+
+@pytest.mark.asyncio
+async def test_a_capture_that_raises_after_a_valid_record_keeps_its_failure(monkeypatch, caplog):
+    class _Raising(_Scripted):
+        def __exit__(self, *_exc) -> None:
+            raise RuntimeError("the capture broke on its way out")
+
+    terminal = _Raising([], code=0, shown=f"{_BANNER}v@h:~$ ".encode())
+    line, seeing = _seen_by(monkeypatch, terminal, lambda *_args: _SEEN)
+    line.breaks = True
+    with pytest.raises(RuntimeError, match="broke on its way out"):
+        await seeing
+    assert "the console line was not reset" in caplog.text
+    assert line.found == []
+
+
+@pytest.mark.asyncio
+async def test_a_log_in_that_raises_stays_the_failure_when_the_reset_fails(monkeypatch, caplog):
+    def log_in(*_args):
+        raise RuntimeError("broken")
+
+    line, seeing = _seen_by(monkeypatch, _Scripted([], code=0), log_in)
+    line.breaks = True
+    with pytest.raises(RuntimeError, match="broken"):
+        await seeing
+    assert "the console line was not reset" in caplog.text
+
+
+# --------------------------------------------------------------------------
+# A prompt read past only the escapes beside a real prompt; root's refusal words
+# --------------------------------------------------------------------------
+
+
+def test_a_cursor_query_after_the_prompt_is_read_as_the_drop():
+    resolved = _cell(vocabulary=BUSYBOX)
+    terminal = _Scripted([b"exit\r\n", b"~ # \x1b[6n"], code=None, shown=b"~ # ")
+    left = login_contract._left_by_exit(terminal, resolved)  # type: ignore[arg-type]
+    assert (left.ended, left.dropped) == (False, True)
+    assert re.search(BUSYBOX.shell_prompt_pattern or "", left.after) is None
+
+
+def test_root_through_a_proxy_from_another_account_is_refused_as_a_direct_login():
+    resolved = _cell(
+        switch_user=_OTHER,
+        proxy_users=(ProxyUser(login=ROOT_LOGIN, proxy="sudo-su-shell", via=_OTHER),),
+    )
+    assert login_contract.root_route(resolved) == login_contract.ROOT_THROUGH_PROXY
+    root = next(a for a in login_contract.logins_asked(resolved) if a.user == ROOT_LOGIN)
+    direct = _refused_with(
+        f"Error: login is authenticated as 'scripted', but --user 'root' resolves to a "
+        f"direct login of {_OTHER!r}"
+    )
+    assert login_contract.surprise(resolved, root, direct, _FILES) is None
+    assert login_contract.surprise(resolved, root, _refused_with(_UNKNOWN), _FILES) is not None
+
+
+def test_both_callers_compile_through_the_one_compiler(monkeypatch):
+    calls: "list[str | None]" = []
+
+    def compiler(words, fallback=None):
+        calls.append(fallback)
+        return re.compile("x")
+
+    monkeypatch.setattr(_vocabulary, "prompt_pattern", compiler)
+    answer_expect._prompt(_cell())
+    login_contract.shell_prompt(_cell())
+    assert calls == [None, login_contract.PROMPT_DRAWN.pattern.decode()]
+
+
+# --------------------------------------------------------------------------
+# The control and the item finish through the one collector
+# --------------------------------------------------------------------------
+
+
+def _first_reset_fails(monkeypatch) -> "list[str]":
+    """The console reset fails the first time and succeeds after; each call is logged."""
+    calls: "list[str]" = []
+
+    async def reset(_resolved):
+        calls.append("reset")
+        if len(calls) == 1:
+            raise RuntimeError("the console did not answer the reset")
+
+    monkeypatch.setattr(login_contract, "leave_line_as_found", reset)
+    return calls
+
+
+def _typed_tokens(monkeypatch) -> None:
+    """Every typed command answers the login's name, but a read of the placed file its token."""
+
+    def typed(_capture, command):
+        if str(_SECRET.path) in command:
+            return _value(_SECRET.token)
+        return _value(_LOGIN)
+
+    monkeypatch.setattr(login_contract, "typed_value", typed)
+
+
+_CONTROL = login_contract.test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused
+
+
+@pytest.mark.asyncio
+async def test_the_control_fails_on_a_failed_per_login_reset(monkeypatch, tmp_path):
+    """A successful login, a failed reset after it, a successful final reset: the control
+    fails naming the reset."""
+    _scripted_logins(monkeypatch, [])
+    _placement(monkeypatch, fails=False)
+    calls = _first_reset_fails(monkeypatch)
+    _typed_tokens(monkeypatch)
+    resolved = dataclasses.replace(_console_cell(), proxy_users=())
+    with pytest.raises(AssertionError, match="the console line was not reset"):
+        await _CONTROL(resolved, tmp_path, tmp_path, lambda _note: None)
+    assert calls == ["reset", "reset"]
+
+
+@pytest.mark.asyncio
+async def test_the_control_fails_on_a_failed_reset_where_no_file_is_placed(monkeypatch, tmp_path):
+    _scripted_logins(monkeypatch, [])
+    calls = _first_reset_fails(monkeypatch)
+    resolved = dataclasses.replace(_no_sudo_cell(), cell=Cell("scripted", "console", "transfer"))
+    with pytest.raises(AssertionError, match="the console line was not reset"):
+        await _CONTROL(resolved, tmp_path, tmp_path, lambda _note: None)
+    assert calls == ["reset"]
+
+
+@pytest.mark.asyncio
+async def test_the_control_reports_a_reset_fault_beside_its_own_verdict(monkeypatch, tmp_path):
+    _scripted_logins(monkeypatch, [])
+    _first_reset_fails(monkeypatch)
+    monkeypatch.setattr(login_contract, "judge_prompted", lambda *_args: None)
+    resolved = dataclasses.replace(_no_sudo_cell(), cell=Cell("scripted", "console", "transfer"))
+    with pytest.raises(AssertionError) as raised:
+        await _CONTROL(resolved, tmp_path, tmp_path, lambda _note: None)
+    assert "the console line was not reset" in str(raised.value)
+    assert "the judges passed" in str(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_removal_stays_primary_with_what_was_gathered_logged(
+    monkeypatch, tmp_path, caplog
+):
+    _placement(monkeypatch, fails=False)
+
+    @contextlib.asynccontextmanager
+    async def owned_file(_setup, _resolved, _scratch, *, owner):
+        yield _SECRET
+        raise RuntimeError("the file could not be removed")
+
+    monkeypatch.setattr(login_contract, "owned_file", owned_file)
+    _first_reset_fails(monkeypatch)
+    monkeypatch.setattr(login_contract, "see_login", _seen_with_a_surprise)
+    resolved = dataclasses.replace(_console_cell(), proxy_users=())
+    with pytest.raises(RuntimeError, match="could not be removed"):
+        await login_contract.test_a_login_lands_as_the_user_it_names(
+            resolved, tmp_path, tmp_path, lambda _note: None
+        )
+    assert "gathered before the failure" in caplog.text
+    assert f"{_OTHER}/login/is-user" in caplog.text
+    assert "is neither otto's known refusal" in caplog.text
+    assert "Traceback: something else" in caplog.text
+    assert "after a login naming no user, the console line was not reset" in caplog.text
+
+
+async def _seen_with_a_surprise(resolved, _directory, asked, _files, found):
+    """The plain login lands, then its line's reset runs (and fails where the test says);
+    every other login fails as no filed defect does."""
+    if asked.user is None:
+        await login_contract.reset_line(
+            resolved, found, after=login_contract.described_login(asked), ended=True
+        )
+        return dataclasses.replace(_SEEN, left=None, whoami=_value(_LOGIN))
+    return _refused_with("Traceback: something else\r\n")
+
+
+@pytest.mark.asyncio
+async def test_a_login_surprise_and_a_reset_fault_are_both_in_the_item_s_failure(
+    monkeypatch, tmp_path
+):
+    _placement(monkeypatch, fails=False)
+    _first_reset_fails(monkeypatch)
+    monkeypatch.setattr(login_contract, "see_login", _seen_with_a_surprise)
+    resolved = dataclasses.replace(_console_cell(), proxy_users=())
+    with pytest.raises(AssertionError) as raised:
+        await login_contract.test_a_login_lands_as_the_user_it_names(
+            resolved, tmp_path, tmp_path, lambda _note: None
+        )
+    assert not isinstance(raised.value, login_contract.PartsFailed)
+    assert "is neither otto's known refusal" in str(raised.value)
+    assert "after a login naming no user, the console line was not reset" in str(raised.value)
+
+
+def _last_reset_fails(monkeypatch, failing: int) -> "list[str]":
+    """The console reset fails on its *failing*-th call and succeeds on every other."""
+    calls: "list[str]" = []
+
+    async def reset(_resolved):
+        calls.append("reset")
+        if len(calls) == failing:
+            raise RuntimeError("the console did not answer the reset")
+
+    monkeypatch.setattr(login_contract, "leave_line_as_found", reset)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_the_control_fails_on_a_failed_final_reset_after_a_passing_body(
+    monkeypatch, tmp_path
+):
+    _scripted_logins(monkeypatch, [])
+    _placement(monkeypatch, fails=False)
+    calls = _last_reset_fails(monkeypatch, failing=2)
+    _typed_tokens(monkeypatch)
+    resolved = dataclasses.replace(_console_cell(), proxy_users=())
+    with pytest.raises(
+        AssertionError, match="after the file cleanup, the console line was not reset"
+    ):
+        await _CONTROL(resolved, tmp_path, tmp_path, lambda _note: None)
+    assert calls == ["reset", "reset"]
+
+
+@pytest.mark.asyncio
+async def test_a_judge_that_raises_after_a_failed_reset_stays_the_failure(
+    monkeypatch, tmp_path, caplog
+):
+    _scripted_logins(monkeypatch, [])
+    _first_reset_fails(monkeypatch)
+
+    def broken(*_args):
+        raise AssertionError("the judge broke")
+
+    monkeypatch.setattr(login_contract, "judge_entered_as", broken)
+    resolved = dataclasses.replace(_no_sudo_cell(), cell=Cell("scripted", "console", "transfer"))
+    with pytest.raises(AssertionError, match="the judge broke"):
+        await _CONTROL(resolved, tmp_path, tmp_path, lambda _note: None)
+    assert "the console line was not reset" in caplog.text

@@ -469,6 +469,10 @@ class Vocabulary:
     and ``~ # `` on the BusyBox guests, ``user@host:~$ `` on the unix guests
     (after ``ESC[?2004h`` on a console), and ``~$ `` or ``uart:~$ `` after
     ``ESC[1;32m`` on the Zephyr guests, which send ``ESC[m`` straight after it.
+
+    Where the measured prompt names the account the shell runs as, the shape
+    captures it in a group named ``account`` (the unix guests'); a shape with
+    no such group names none (the BusyBox and Zephyr guests').
     """
 
     whoami_command: str | None
@@ -694,7 +698,8 @@ POSIX = Vocabulary(
         "printf 'aa\\n'; read -t 3 b; printf 'r2:%s\\n' \"$b\""
     ),
     shell_prompt_pattern=(
-        r"(?:\A|[\r\n])(?:\x1b\[[0-9;?]*[A-Za-z])*(?:[\w.-]+@[\w.-]+:)?[~/][^\s$#]* ?[$#] \Z"
+        r"(?:\A|[\r\n])(?:\x1b\[[0-9;?]*[A-Za-z])*(?:(?P<account>[\w.-]+)@[\w.-]+:)?"
+        r"[~/][^\s$#]* ?[$#] \Z"
     ),
     whoami_command="id -un",
     forget_sudo_command="sudo -k",
@@ -992,6 +997,23 @@ class _RecordedShells(Mapping[str, Vocabulary]):
 ZEPHYR_SHELLS: "Mapping[str, Vocabulary]" = _RecordedShells()
 
 
+BUSYBOX = replace(
+    POSIX,
+    shell_prompt_pattern=r"(?:\A|[\r\n])(?:\x1b\[[0-9;?]*[A-Za-z])*[~/][^\s$#]* ?[$#] \Z",
+)
+"""The BusyBox guests' vocabulary: POSIX's, with their measured prompt (``/root # ``,
+``~ # ``), which names no account and so has no ``account`` group."""
+
+
+def prompt_pattern(words: Vocabulary, fallback: "str | None" = None) -> "re.Pattern[str]":
+    """THE ONE COMPILER of a vocabulary's measured prompt (:attr:`Vocabulary.shell_prompt_pattern`),
+    or of *fallback* where it measured none; an assertion failure where the vocabulary
+    measured none and no fallback is given."""
+    pattern = words.shell_prompt_pattern if words.shell_prompt_pattern is not None else fallback
+    assert pattern is not None, "the vocabulary measured no shell prompt"
+    return re.compile(pattern)
+
+
 def vocabulary_for(*, userland: str, element: str) -> Vocabulary:
     """The vocabulary *element*, a host of *userland*, is asked the contracts in.
 
@@ -1024,7 +1046,9 @@ def vocabulary_for(*, userland: str, element: str) -> Vocabulary:
                 f"that release (`make shell-transcripts`)"
             )
         return ZEPHYR_SHELLS[element]
-    if userland.startswith("busybox-") or userland == "gnu":
+    if userland.startswith("busybox-"):
+        return BUSYBOX
+    if userland == "gnu":
         return POSIX
     raise ValueError(
         f"no conformance vocabulary for userland {userland!r} -- "

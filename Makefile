@@ -1535,8 +1535,14 @@ conformance: ## Run the host-contract conformance suite (`conformance`-marked; e
 # 630 s run on its own with one worker: it opens a setup session beside the
 # judged one on every proxied leg and places and removes a file for each
 # owner a denial is judged against, and one for root.
+#
+# RAISED FROM 2700s TO 2850s on 2026-12-19, by that same step, with the
+# identity contract for login folded in (2930 items): pytest took 2600 s on a
+# quiet machine. The login module is about 110 s run on its own with three
+# workers: every login is a pseudo-terminal session, and a console login is
+# followed by a reset of the line.
 CONFORMANCE_CELLS ?= all
-CONFORMANCE_BED_TIMEOUT := 2700s
+CONFORMANCE_BED_TIMEOUT := 2850s
 MATRIX_CANDIDATE := reports/.support-matrix-candidate.json
 # A VERIFY LANE: it folds the run into $(MATRIX_CANDIDATE), judges that against
 # the committed matrix (a downgrade fails the lane) and leaves schemas/ alone;

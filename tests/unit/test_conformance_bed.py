@@ -92,6 +92,7 @@ from tests.conformance import test_frame_contract as _frame_contract
 from tests.conformance import test_frame_identity_contract as _frame_identity_contract
 from tests.conformance import test_frame_session_contract as _frame_session_contract
 from tests.conformance import test_identity_command_contract as _identity_command_contract
+from tests.conformance import test_identity_login_contract as login_contract
 from tests.conformance import test_options_contract as _options_contract
 from tests.conformance import test_output_contract as _output_contract
 from tests.conformance import test_path_contract as _path_contract
@@ -148,6 +149,7 @@ from tests.conformance._resolved import (
 from tests.conformance._sample import cell_label
 from tests.conformance._venue import BED_ONLY_MODULES
 from tests.conformance._vocabulary import (
+    BUSYBOX,
     OTTO_SENTINEL_PREFIX,
     POSIX,
     ZEPHYR_SHELLS,
@@ -2167,15 +2169,18 @@ def test_forms_of_drops_the_session_on_a_single_client_console():
 #: The prompts the bed's shells printed, each as the tail of a read that ends at it
 #: (``send`` then ``expect``, 2026-12-14).
 MEASURED_POSIX_PROMPTS = [
-    "/root # ",
-    "~ # ",
     "vagrant@test1:~$ ",
     "vagrant@zephyr:~$ ",
     "\x1b[?2004hvagrant@test2:~$ ",
     "pgw1af5168n1\r\nvagrant@zephyr:~$ ",
     "\x1b[?2004l\r\r\npgw161f8aen3\r\n\x1b[?2004hvagrant@test2:~$ ",
+    "/root # ",
+    "~ # ",
     "pgw12d3b87n2\r\n/root # ",
 ]
+
+#: The BusyBox guests' prompts, from the same measured reads.
+MEASURED_BUSYBOX_PROMPTS = ["/root # ", "~ # ", "pgw12d3b87n2\r\n/root # "]
 
 #: Reads ending at a Zephyr prompt as measured on all seven guests (2026-12-14): ``~$ ``
 #: on a telnet cell and ``uart:~$ `` on a console, after ``ESC[1;32m``.
@@ -2188,6 +2193,7 @@ MEASURED_ZEPHYR_PROMPTS = [
 
 def test_every_vocabulary_names_a_shell_prompt_pattern():
     assert POSIX.shell_prompt_pattern is not None
+    assert BUSYBOX.shell_prompt_pattern is not None
     for words in ZEPHYR_SHELLS.values():
         assert words.shell_prompt_pattern is not None
 
@@ -2197,26 +2203,42 @@ def test_the_posix_prompt_pattern_ends_every_measured_read(read):
     assert re.search(POSIX.shell_prompt_pattern, read) is not None
 
 
+@pytest.mark.parametrize("read", MEASURED_BUSYBOX_PROMPTS)
+def test_the_busybox_prompt_pattern_ends_every_measured_read(read):
+    assert re.search(BUSYBOX.shell_prompt_pattern, read) is not None
+
+
 @pytest.mark.parametrize("read", MEASURED_ZEPHYR_PROMPTS)
 def test_the_zephyr_prompt_pattern_ends_every_measured_read(read):
     for words in ZEPHYR_SHELLS.values():
         assert re.search(words.shell_prompt_pattern, read) is not None
 
 
-@pytest.mark.parametrize(
-    "read",
-    [
-        "pgw1af5168n1\r\n",
-        "pgw1af5168n1",
-        "vagrant@test1:~$ pgw1af5168n1\r\n",
-        "it costs 5$ ",
-        "total: 3 # ",
-        "a line ending in #",
-        "~$ \x1b[m",
-    ],
-)
+#: Reads that do not end at a prompt, each a lookalike of one.
+NOT_A_PROMPT = [
+    "pgw1af5168n1\r\n",
+    "pgw1af5168n1",
+    "vagrant@test1:~$ pgw1af5168n1\r\n",
+    "it costs 5$ ",
+    "total: 3 # ",
+    "a line ending in #",
+    "~$ \x1b[m",
+]
+
+
+@pytest.mark.parametrize("read", NOT_A_PROMPT)
+def test_the_login_contract_s_prompt_reading_stays_negative_on_a_lookalike(read):
+    """``prompt_ends`` removes only the escapes beside a real prompt, so no lookalike becomes
+    one on either unix vocabulary."""
+    for words in (POSIX, BUSYBOX):
+        resolved = dataclasses.replace(_resolved(DEFAULT_CELL), vocabulary=words)
+        assert login_contract.prompt_ends(resolved, read) is None
+
+
+@pytest.mark.parametrize("read", NOT_A_PROMPT)
 def test_no_prompt_pattern_matches_a_read_that_does_not_end_at_a_prompt(read):
     assert re.search(POSIX.shell_prompt_pattern, read) is None
+    assert re.search(BUSYBOX.shell_prompt_pattern, read) is None
     for words in ZEPHYR_SHELLS.values():
         assert re.search(words.shell_prompt_pattern, read) is None
 
@@ -2576,7 +2598,7 @@ def test_the_hermetic_venue_answers_with_a_runner_path_for_every_cell():
 #: these guards would otherwise be measured by nothing at all, and the walk
 #: would make that invisible. `test_every_vocabulary_in_the_module_is_guarded`
 #: pins the two against each other.
-VOCABULARIES: "dict[str, Vocabulary]" = {"posix": POSIX, **ZEPHYR_SHELLS}
+VOCABULARIES: "dict[str, Vocabulary]" = {"posix": POSIX, "busybox": BUSYBOX, **ZEPHYR_SHELLS}
 
 #: The real output the measured stimuli answered with on the bed, for the
 #: commands whose output the tester cannot choose and that no output case
@@ -4089,6 +4111,7 @@ def test_the_zephyr_guests_are_asked_in_the_zephyr_dialect_and_nobody_else_is() 
         if any(rc.vocabulary is one for one in ZEPHYR_SHELLS.values())
     }
     posix = {rc.cell.element for rc in bed_space() if rc.vocabulary is POSIX}
+    busybox = {rc.cell.element for rc in bed_space() if rc.vocabulary is BUSYBOX}
     assert zephyr == {
         "zephyr27_fat",
         "zephyr37_fat",
@@ -4103,13 +4126,16 @@ def test_the_zephyr_guests_are_asked_in_the_zephyr_dialect_and_nobody_else_is() 
         "test2",
         "test3",
         "test4",
+    }, f"the POSIX dialect reached {sorted(posix)}"
+    assert busybox == {
         "bb1161",
         "bb1211",
         "bb1281",
         "bb1310",
         "bb1350",
-    }, f"the POSIX dialect reached {sorted(posix)}"
+    }, f"the BusyBox dialect reached {sorted(busybox)}"
     assert not (zephyr & posix)
+    assert not (busybox & (zephyr | posix))
 
 
 def test_a_userland_with_no_vocabulary_raises_rather_than_defaulting_to_bash() -> None:
@@ -5893,7 +5919,9 @@ async def test_the_control_catches_a_refusal_judge_that_reads_the_class_alone(
     def class_only(got, refusal, label, what):
         assert isinstance(got, refusal.raises), what
 
+    # The judge is read where the control calls it, and where judge_owed calls it.
     monkeypatch.setattr(_identity_command_contract, "judge_refusal", class_only)
+    monkeypatch.setattr(_identity, "judge_refusal", class_only)
     passed = await _control_passed(_bed_shaped_cell(RUN, "answers"))
     for what in (
         "another LoginProxyError offered as the refusal",
@@ -6301,7 +6329,7 @@ def test_the_login_domain_leaves_out_the_unparsed_telnet_console_and_proxyless_l
     through a proxy (test4).
     """
     from tests.conformance._entry import UNIX, proxied_leg
-    from tests.conformance.test_frame_login_contract import LOGIN_TERMS
+    from tests.conformance._login_session import LOGIN_TERMS
     from tests.conformance.test_frame_login_contract import applicable_cell as login_applies
 
     space = [rc for rc in bed_space() if rc.family == UNIX and rc.cell.term in LOGIN_TERMS]
