@@ -6,7 +6,7 @@ from collections.abc import Iterator
 import pytest
 
 from tests._fixtures._host_pool import lease_unix_host
-from tests._fixtures.labdata import host_data_console, make_console_host
+from tests._fixtures.labdata import host_data_console, reset_console_line
 from tests.e2e.console._raw import console_answer, ends_at_login
 
 TEST2_CONSOLE = host_data_console("test2")
@@ -24,11 +24,7 @@ async def _restore_or_explain() -> str | None:
     answer = await console_answer(TEST2_CONSOLE.server, TEST2_CONSOLE.port)
     if ends_at_login(answer):
         return None
-    host = make_console_host("test2")
-    try:
-        restored = await host.logout()
-    finally:
-        await host.close()
+    restored = await reset_console_line("test2")
     # Re-probe rather than trust the reset's own word for it.
     after = await console_answer(TEST2_CONSOLE.server, TEST2_CONSOLE.port)
     return (

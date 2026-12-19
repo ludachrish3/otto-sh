@@ -28,6 +28,7 @@ BED = "bed"
 #: ``tests/unit/scripts/test_gate_scope.py`` holds the two to each other.
 BED_ONLY_MODULES: "tuple[str, ...]" = (
     "test_frame_login_contract.py",
+    "test_identity_login_contract.py",
     "test_failure_container_stop_contract.py",
 )
 

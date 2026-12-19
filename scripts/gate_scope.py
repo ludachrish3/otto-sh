@@ -678,6 +678,12 @@ SPECIAL_TREES = [
         ["make conformance-bed"],
         ["make conformance-bed"],
     ),
+    # The login identity contract is bed-only for the same reason.
+    (
+        "tests/conformance/test_identity_login_contract.py",
+        ["make conformance-bed"],
+        ["make conformance-bed"],
+    ),
     # The container stop contract draws only the bed's container cells, so it is bed-only too.
     (
         "tests/conformance/test_failure_container_stop_contract.py",

@@ -98,6 +98,11 @@
       "contract": "tests/conformance/test_identity_command_contract.py::test_a_command_runs_as_the_user_it_names"
     },
     {
+      "id": "identity-login",
+      "title": "identity: a login lands as the user it names, and only as them",
+      "contract": "tests/conformance/test_identity_login_contract.py::test_a_login_lands_as_the_user_it_names"
+    },
+    {
       "id": "typed-input",
       "title": "typed input: a command reaches the shell byte for byte, or is refused whole",
       "contract": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte"
@@ -9885,6 +9890,314 @@
           {
             "element": "zephyr44_llext",
             "probed": "tests/conformance/test_identity_command_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      }
+    },
+    "identity-login": {
+      "busybox-1.16.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_identity_login_contract.py::test_a_login_lands_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "observed_on": [
+          "bb1161"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1161:telnet:shell:login]",
+            "element": "bb1161",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a login naming no user is made, and it lands as the login",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-busybox[bb1161:telnet:shell:login]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "no user to reach from the login: only a login naming no user is made, and it lands as the login",
+        "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-busybox[bb1161:telnet:shell:login]]"
+      },
+      "busybox-1.21.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_identity_login_contract.py::test_a_login_lands_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "observed_on": [
+          "bb1211"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1211:telnet:shell:login]",
+            "element": "bb1211",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a login naming no user is made, and it lands as the login",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-busybox[bb1211:telnet:shell:login]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "no user to reach from the login: only a login naming no user is made, and it lands as the login",
+        "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-busybox[bb1211:telnet:shell:login]]"
+      },
+      "busybox-1.28.1": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_identity_login_contract.py::test_a_login_lands_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "observed_on": [
+          "bb1281"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1281:telnet:shell:login]",
+            "element": "bb1281",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a login naming no user is made, and it lands as the login",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-busybox[bb1281:telnet:shell:login]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "no user to reach from the login: only a login naming no user is made, and it lands as the login",
+        "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-busybox[bb1281:telnet:shell:login]]"
+      },
+      "busybox-1.31.0": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_identity_login_contract.py::test_a_login_lands_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "observed_on": [
+          "bb1310"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1310:telnet:shell:login]",
+            "element": "bb1310",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a login naming no user is made, and it lands as the login",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-busybox[bb1310:telnet:shell:login]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "no user to reach from the login: only a login naming no user is made, and it lands as the login",
+        "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-busybox[bb1310:telnet:shell:login]]"
+      },
+      "busybox-1.35.0": {
+        "status": "measured-ok",
+        "nodeid": "tests/conformance/test_identity_login_contract.py::test_a_login_lands_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "observed_on": [
+          "bb1350"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-busybox[bb1350:ssh:shell:login]",
+            "element": "bb1350",
+            "term": "ssh",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a login naming no user is made, and it lands as the login",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-busybox[bb1350:ssh:shell:login]]"
+          },
+          {
+            "cell_label": "bed-busybox[bb1350:telnet:shell:login]",
+            "element": "bb1350",
+            "term": "telnet",
+            "transfer": "shell",
+            "outcome": "passed",
+            "observable": "no user to reach from the login: only a login naming no user is made, and it lands as the login",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-busybox[bb1350:telnet:shell:login]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "no user to reach from the login: only a login naming no user is made, and it lands as the login",
+        "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-busybox[bb1350:ssh:shell:login]]"
+      },
+      "gnu": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_identity_login_contract.py::test_a_login_lands_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "observed_on": [
+          "test1",
+          "test2",
+          "test3",
+          "test4"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-unix[test1:ssh:scp:login]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each login a person can make on the host -- naming no user, and with --user for each user the host reaches by name and for root where the host declares root's password -- the who-am-I command typed at its prompt answers exactly that user, and where file permissions are real a mode-600 file of the login's is refused beside a mode-644 one it reads; a login reached by a switch from a login that is not root ends when it is left with exit; where the host declares no credential for root, --user root shows the switch's password prompt for the person to answer",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-unix[test1:ssh:scp:login]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:telnet:scp:login]",
+            "element": "test1",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each login a person can make on the host -- naming no user, and with --user for each user the host reaches by name and for root where the host declares root's password -- the who-am-I command typed at its prompt answers exactly that user, and where file permissions are real a mode-600 file of the login's is refused beside a mode-644 one it reads; a login reached by a switch from a login that is not root ends when it is left with exit; where the host declares no credential for root, --user root shows the switch's password prompt for the person to answer",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-unix[test1:telnet:scp:login]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:scp:login]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each login a person can make on the host -- naming no user, and with --user for each user the host reaches by name and for root where the host declares root's password -- the who-am-I command typed at its prompt answers exactly that user, and where file permissions are real a mode-600 file of the login's is refused beside a mode-644 one it reads; a login reached by a switch from a login that is not root ends when it is left with exit; where the host declares no credential for root, --user root shows the switch's password prompt for the person to answer",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-unix[test2:console:scp:login]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:nc:login]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "xfailed",
+            "observable": "for each login a person can make on the host -- naming no user, and with --user for each user the host reaches by name and for root where the host declares root's password -- the who-am-I command typed at its prompt answers exactly that user, and where file permissions are real a mode-600 file of the login's is refused beside a mode-644 one it reads; a login reached by a switch from a login that is not root ends when it is left with exit; where the host declares no credential for root, --user root shows the switch's password prompt for the person to answer",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-unix[test2:ssh:nc:login]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:nc:login]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "xfailed",
+            "observable": "for each login a person can make on the host -- naming no user, and with --user for each user the host reaches by name and for root where the host declares root's password -- the who-am-I command typed at its prompt answers exactly that user, and where file permissions are real a mode-600 file of the login's is refused beside a mode-644 one it reads; a login reached by a switch from a login that is not root ends when it is left with exit; where the host declares no credential for root, --user root shows the switch's password prompt for the person to answer",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-unix[test2:telnet:nc:login]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:scp:login]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each login a person can make on the host -- naming no user, and with --user for each user the host reaches by name and for root where the host declares root's password -- the who-am-I command typed at its prompt answers exactly that user, and where file permissions are real a mode-600 file of the login's is refused beside a mode-644 one it reads; a login reached by a switch from a login that is not root ends when it is left with exit; where the host declares no credential for root, --user root shows the switch's password prompt for the person to answer",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-unix[test3:ssh:scp:login]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:telnet:scp:login]",
+            "element": "test3",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each login a person can make on the host -- naming no user, and with --user for each user the host reaches by name and for root where the host declares root's password -- the who-am-I command typed at its prompt answers exactly that user, and where file permissions are real a mode-600 file of the login's is refused beside a mode-644 one it reads; a login reached by a switch from a login that is not root ends when it is left with exit; where the host declares no credential for root, --user root shows the switch's password prompt for the person to answer",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-unix[test3:telnet:scp:login]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:scp:login]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each login a person can make on the host -- naming no user, and with --user for each user the host reaches by name and for root where the host declares root's password -- the who-am-I command typed at its prompt answers exactly that user, and where file permissions are real a mode-600 file of the login's is refused beside a mode-644 one it reads; a login reached by a switch from a login that is not root ends when it is left with exit; where the host declares no credential for root, --user root shows the switch's password prompt for the person to answer",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-unix[test4:ssh:scp:login]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:telnet:scp:login]",
+            "element": "test4",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "for each login a person can make on the host -- naming no user, and with --user for each user the host reaches by name and for root where the host declares root's password -- the who-am-I command typed at its prompt answers exactly that user, and where file permissions are real a mode-600 file of the login's is refused beside a mode-644 one it reads; a login reached by a switch from a login that is not root ends when it is left with exit; where the host declares no credential for root, --user root shows the switch's password prompt for the person to answer",
+            "entry": "login",
+            "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-unix[test4:telnet:scp:login]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "for each login a person can make on the host -- naming no user, and with --user for each user the host reaches by name and for root where the host declares root's password -- the who-am-I command typed at its prompt answers exactly that user, and where file permissions are real a mode-600 file of the login's is refused beside a mode-644 one it reads; a login reached by a switch from a login that is not root ends when it is left with exit; where the host declares no credential for root, --user root shows the switch's password prompt for the person to answer",
+        "positive_control": "tests/conformance/test_identity_login_contract.py::test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused[bed-unix[test1:ssh:scp:login]]",
+        "failure_summary": "bed-unix[test1:ssh:scp:login]: call: expected failure -- login --user is refused for a user whose chain does not start from the login, root included, where root's prompt is owed (#1823); leaving a login reached through a proxy with exit drops to the login's shell (#1995); bed-unix[test1:telnet:scp:login]: call: expected failure -- login --user is refused for a user whose chain does not start from the login, root included, where root's prompt is owed (#1823); leaving a login reached through a proxy with exit drops to the login's shell (#1995); bed-unix[test2:console:scp:login]: call: expected failure -- login --user is refused for a user whose chain does not start from the login, root included, where root's prompt is owed (#1823); leaving a login reached through a proxy with exit drops to the login's shell (#1995); bed-unix[test2:ssh:nc:login]: call: expected failure -- login --user is refused for a user whose chain does not start from the login, root included, where root's prompt is owed (#1823); leaving a login reached through a proxy with exit drops to the login's shell (#1995); bed-unix[test2:telnet:nc:login]: call: expected failure -- login --user is refused for a user whose chain does not start from the login, root included, where root's prompt is owed (#1823); leaving a login reached through a proxy with exit drops to the login's shell (#1995); bed-unix[test3:ssh:scp:login]: call: expected failure -- login --user is refused for a user whose chain does not start from the login, root included, where root's prompt is owed (#1823); leaving a login reached through a proxy with exit drops to the login's shell (#1995); bed-unix[test3:telnet:scp:login]: call: expected failure -- login --user is refused for a user whose chain does not start from the login, root included, where root's prompt is owed (#1823); leaving a login reached through a proxy with exit drops to the login's shell (#1995); bed-unix[test4:ssh:scp:login]: call: expected failure -- login --user is refused for a user whose chain does not start from the login, root included, where root's prompt is owed (#1823); bed-unix[test4:telnet:scp:login]: call: expected failure -- login --user is refused for a user whose chain does not start from the login, root included, where root's prompt is owed (#1823)"
+      },
+      "zephyr-2.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "probed": "tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:login])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr27_fat",
+            "probed": "tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:login])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-3.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "probed": "tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:login]); tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:login]); tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:login]); tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:login])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr37_fat",
+            "probed": "tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:login])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_lfs",
+            "probed": "tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:login])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:login])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:login])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-4.4": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-19",
+        "probed": "tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:login]); tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:login])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr44_lfs",
+            "probed": "tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:login])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:login])",
             "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
           }
         ]

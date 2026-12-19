@@ -18,8 +18,7 @@ from pathlib import Path
 import pytest
 
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests.conformance import _login_capture
-from tests.conformance import test_frame_login_contract as _login_contract
+from tests.conformance import _login_capture, _login_session
 from tests.conformance._frame_stimuli import NEVER_MINTED_ID
 from tests.conformance._framing import (
     FIXED_TOKENS,
@@ -515,7 +514,7 @@ class _ChunkedTerminal:
 def test_a_read_ending_inside_the_escape_after_a_prompt_still_settles():
     """``~ # ESC[6`` then ``n``: the prompt is judged on everything shown, not the last read."""
     capture = _ChunkedTerminal(b"motd\r\n~ # ", b"\x1b[6", b"n")
-    _login_contract._prompt_settled(capture, time.monotonic() + 5)  # type: ignore[arg-type]
+    _login_session.prompt_settled(capture, time.monotonic() + 5)  # type: ignore[arg-type]
     assert capture.terminal == b"motd\r\n~ # \x1b[6n"
 
 

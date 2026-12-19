@@ -268,6 +268,14 @@ SURFACES: "tuple[Surface, ...]" = (
         ),
     ),
     Surface(
+        id="identity-login",
+        title="identity: a login lands as the user it names, and only as them",
+        contract=(
+            "tests/conformance/test_identity_login_contract.py"
+            "::test_a_login_lands_as_the_user_it_names"
+        ),
+    ),
+    Surface(
         id="typed-input",
         title="typed input: a command reaches the shell byte for byte, or is refused whole",
         contract=(

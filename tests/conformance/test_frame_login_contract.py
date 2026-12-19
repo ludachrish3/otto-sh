@@ -55,40 +55,35 @@ Bed venue only (``tests/conformance/_venue.py``, ``BED_ONLY_MODULES``): a
 hermetic cell is in no lab the command line can name.
 """
 
-import re
-import time
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from otto.host.command_frame import SessionMarkers
-from otto.host.options import UNESCAPED_IAC
-from otto.utils import ESCAPE_SEQUENCE, wait_for
-from tests.conformance import _login_child
-from tests.conformance._bed import bed_exact_output, bed_host_id, bed_lab_of
-from tests.conformance._container_cells import ensure_running
-from tests.conformance._entry import CONTAINER, PROXIED, UNIX
+from tests.conformance._entry import CONTAINER, PROXIED
 from tests.conformance._frame_stimuli import NEVER_MINTED_ID
 from tests.conformance._framing import declare_injection
-from tests.conformance._login_capture import (
-    LOGIN_END_SECONDS,
-    LOGIN_PLACES,
-    LoginCapture,
-    login_run_dir,
-    session_log_output,
+from tests.conformance._login_capture import LOGIN_PLACES
+from tests.conformance._login_session import (
+    answered,
+    assert_printed,
+    cli_login_cell,
+    enter,
+    leave,
+    login_capture,
+    shown,
+    split_word,
 )
 from tests.conformance._options import fresh_token
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import OTTO_SENTINEL_PREFIX
-from tests.e2e._otto_subprocess import PROJECT1
-from tests.e2e.host._pty_driver import BANNER, DISCONNECTED, round_trip
 
 # The item timeout covers the worst failing item: the banner and prompt share
-# one 60 s deadline (_OPEN_S), two answers take up to 30 s each (_ANSWER_S),
+# one 60 s deadline (_login_session.OPEN_S), two answers take up to 30 s each (ANSWER_S),
 # leaving waits up to 30 s for the disconnected line and 30 s for the child to
-# end (_END_S), and when that last wait fails the capture's own leave runs:
+# end (END_S), and when that last wait fails the capture's own leave runs:
 # 30 s after the escape and 30 s after SIGTERM (_login_capture.LOGIN_END_SECONDS,
 # _TERM_SECONDS). That is 240 s, and the rest of 300 s is for a container cell's
 # first start and the kill. Under pyproject's 180 s default a timeout could fire
@@ -97,22 +92,6 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.timeout(
 
 #: This module also draws the bed's container cells (``tests/conformance/conftest.py``).
 CONTAINER_CELLS = True
-
-LOGIN_TERMS = ("ssh", "telnet", "console")
-"""The terms a person logs in to a unix host by."""
-
-BANNER_LINE = re.compile(re.escape(BANNER) + rb"[^\n]*\n")
-"""The whole line :data:`BANNER` starts."""
-
-# The prompt class is the one otto.host.console._INTERRUPT_LANDED reads a
-# redrawn prompt by (``[$#>%] ?``); here it must end what was read, allowing
-# only terminal escape sequences after it (BusyBox's ash asks for the cursor
-# position, ``ESC [ 6 n``, right after its prompt).
-PROMPT_DRAWN = re.compile(rb"[$#>%] ?(?:" + ESCAPE_SEQUENCE.encode("ascii") + rb")*\Z")
-"""A prompt at the end of what the terminal has shown: the shell waits for the person."""
-
-RUNTIME_REFUSED = b"OCI runtime exec failed"
-"""What the container runtime prints when it refuses to start the login's shell."""
 
 LOOKALIKE = f"{OTTO_SENTINEL_PREFIX}{NEVER_MINTED_ID}_END"
 """An END marker's shape, from an id no session mints: printed, it must not be a finding."""
@@ -135,23 +114,6 @@ CONTAINER_TERMINAL = (
     "are judged with the rest"
 )
 
-#: How long the banner and the prompt together may take: a hopped guest's login
-#: dials through its hop.
-_OPEN_S = 60.0
-
-#: How long the terminal must stay quiet after a prompt before the person types:
-#: a prompt character can end a read in the middle of a message of the day.
-_QUIET_S = 0.5
-
-#: How long a typed command's answer may take to come back.
-_ANSWER_S = 30.0
-
-#: How long the login may take to end once the person has left.
-_END_S = LOGIN_END_SECONDS
-
-#: How much of the terminal a failure message quotes.
-_SHOWN_BYTES = 2000
-
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """A container, or a unix host over a term a person logs in by (:data:`LOGIN_TERMS`).
@@ -165,61 +127,12 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     is ``--user`` as such a user, and an entry that declares none has no
     proxied login to make.
 
-    A console whose server does not parse telnet (it declares
-    :data:`~otto.host.options.UNESCAPED_IAC`) is out: the bridge's window-size
-    frame reaches its guest as typed bytes and the byte after it is lost, so
-    the login loses the person's first keystroke and a failed item leaves the
-    console logged in.
+    A console that declares :data:`~otto.host.options.UNESCAPED_IAC` is out
+    (:func:`~tests.conformance._login_session.cli_login_cell`).
     """
     if resolved.leg == PROXIED and not resolved.proxy_users:
         return False
-    if resolved.cell.term == "console" and bed_exact_output(resolved.cell) is UNESCAPED_IAC:
-        return False
-    return resolved.family == CONTAINER or (
-        resolved.family == UNIX and resolved.cell.term in LOGIN_TERMS
-    )
-
-
-def shown(capture: LoginCapture) -> str:
-    """The end of what the terminal showed, for a failure message."""
-    return f"the terminal showed, at its end:\n{capture.terminal[-_SHOWN_BYTES:]!r}"
-
-
-def proxy_user(resolved: ResolvedCell) -> str:
-    """The user the proxied leg logs in as: the first its lab entry reaches only through a proxy."""
-    assert resolved.proxy_users, (
-        f"{cell_label(resolved)}: the proxied leg's lab entry declares no user reached "
-        f"through a proxy, so the command line has no proxied login to make"
-    )
-    return resolved.proxy_users[0].login
-
-
-def cli_argv(resolved: ResolvedCell) -> "list[str]":
-    """otto's argv for a login to *resolved*'s unix host, as its lab data names it."""
-    element = resolved.cell.element
-    argv = ["-l", bed_lab_of(element), "host", "--term", resolved.cell.term]
-    argv += [bed_host_id(element), "login"]
-    if resolved.leg == PROXIED:
-        argv += ["--user", proxy_user(resolved)]
-    return argv
-
-
-async def login_capture(resolved: ResolvedCell, directory: Path, *, plant: bool) -> LoginCapture:
-    """The capture of a login to *resolved*'s host, not yet started.
-
-    A container's is the child's container form, on this worker's running
-    container of the cell (started here if none is, so the child starts none).
-    """
-    if resolved.family == CONTAINER:
-        parent, name = await ensure_running(resolved.cell.element)
-        return LoginCapture(
-            [parent, name, str(login_run_dir(directory))],
-            directory=directory,
-            roots=PROJECT1,
-            plant=plant,
-            form=_login_child.CONTAINER,
-        )
-    return LoginCapture(cli_argv(resolved), directory=directory, roots=PROJECT1, plant=plant)
+    return resolved.family == CONTAINER or cli_login_cell(resolved)
 
 
 def login_observable(resolved: ResolvedCell) -> str:
@@ -228,143 +141,6 @@ def login_observable(resolved: ResolvedCell) -> str:
     if resolved.family == CONTAINER:
         observable += CONTAINER_TERMINAL
     return observable
-
-
-def _prompt_settled(capture: LoginCapture, deadline: float) -> None:
-    """Wait for a prompt at the end of what was shown, then for the terminal to stay quiet.
-
-    A prompt character can end a read in the middle of text the host prints
-    before its prompt (a message of the day ending a read on ``%``, ``#``,
-    ``$`` or ``>``). So after a prompt the terminal must show nothing more for
-    :data:`_QUIET_S`; when it does, either everything shown so far still ends
-    in a prompt, and the quiet is waited for again, or the prompt is waited
-    for again. The prompt is judged on everything shown, not the new bytes
-    alone: a read can end between a prompt and the escape sequence after it
-    (BusyBox's ``~ # `` then ``ESC [ 6 n``), and the escape alone holds no
-    prompt character. For that reason the prompt is waited for again by
-    draining and searching everything shown, not by :meth:`LoginCapture.expect`,
-    which searches only bytes no read has taken yet. All of it by *deadline*;
-    :class:`TimeoutError` past it.
-    """
-
-    def left() -> float:
-        return max(0.0, deadline - time.monotonic())
-
-    def prompt_shown() -> bool:
-        capture.drain(min(_QUIET_S, left()))
-        return PROMPT_DRAWN.search(capture.terminal) is not None
-
-    def quiet() -> bool:
-        fresh = capture.drain(_QUIET_S)
-        if fresh and not PROMPT_DRAWN.search(capture.terminal):
-            wait_for(
-                prompt_shown,
-                left(),
-                interval=0,
-                on_timeout="no prompt ended what the terminal showed",
-            )
-        return not fresh
-
-    capture.expect(PROMPT_DRAWN, timeout=left())
-    wait_for(
-        quiet,
-        left(),
-        interval=0,
-        on_timeout="the terminal did not stay quiet after a prompt",
-    )
-
-
-def enter(capture: LoginCapture, resolved: ResolvedCell) -> None:
-    """Wait as a person does before typing: for the bridge's banner, then the shell's prompt.
-
-    The bridge puts the terminal in raw mode before its banner and discards
-    what was typed ahead of that, and a shell still starting (a console's
-    ``login(1)`` handing over to it) can lose or mangle what reaches it
-    before it reads; a person types once the shell has drawn its prompt
-    (:data:`PROMPT_DRAWN`) and the terminal has gone quiet, and so does this.
-    Banner and prompt share one deadline of :data:`_OPEN_S`.
-
-    A container whose runtime refused to start the login's shell draws no
-    prompt; the failure then says the runtime refused it.
-    """
-    deadline = time.monotonic() + _OPEN_S
-    try:
-        capture.expect(BANNER_LINE, timeout=_OPEN_S)
-        _prompt_settled(capture, deadline)
-    except TimeoutError as error:
-        if resolved.family == CONTAINER and RUNTIME_REFUSED in capture.terminal:
-            raise AssertionError(
-                f"{cell_label(resolved)}: the container runtime refused the login's shell; "
-                f"{shown(capture)}"
-            ) from error
-        raise AssertionError(
-            f"{cell_label(resolved)}: no {BANNER!r} line followed by a prompt the terminal "
-            f"stayed quiet after, within {_OPEN_S}s; {shown(capture)}"
-        ) from error
-
-
-def answered(
-    capture: LoginCapture, resolved: ResolvedCell, token: str, *, typed: "str | None" = None
-) -> str:
-    """Have the shell print *token* through the cell's plant, wait for it as a line; the line.
-
-    *typed*, when given, is the shell word typed in *token*'s place: one the
-    shell turns into *token* (:func:`split_word`), so the typed command's echo
-    does not hold *token* itself.
-    """
-    command = resolved.vocabulary.distinct_answer_template.format(token=typed or token)
-    answer = resolved.vocabulary.distinct_answer_value_template.format(token=token)
-    try:
-        round_trip(capture, command, answer, timeout=_ANSWER_S)
-    except TimeoutError as error:
-        raise AssertionError(
-            f"{cell_label(resolved)}: {command!r} was not answered {answer!r} within "
-            f"{_ANSWER_S}s; {shown(capture)}"
-        ) from error
-    return answer
-
-
-def split_word(token: str) -> str:
-    """*token* as a POSIX shell word whose typed text does not hold its marker prefix whole.
-
-    An empty quoted string after :data:`OTTO_SENTINEL_PREFIX` (``__OTTO_''<id>_END``):
-    the shell joins the parts back into *token*, so only the command's output
-    holds the whole marker, never the echo of what was typed. Every login cell's
-    shell is POSIX (:func:`applicable_cell`).
-    """
-    if not token.startswith(OTTO_SENTINEL_PREFIX):
-        raise ValueError(f"{token!r} does not start with {OTTO_SENTINEL_PREFIX!r}")
-    return f"{OTTO_SENTINEL_PREFIX}''{token[len(OTTO_SENTINEL_PREFIX) :]}"
-
-
-def assert_printed(capture: LoginCapture, resolved: ResolvedCell, answer: str) -> None:
-    """*answer* is a line the shell printed in ``session.log``, not only inside an echo."""
-    printed = session_log_output(capture.session_log())
-    assert answer in printed, (
-        f"{cell_label(resolved)}: no output line of session.log is {answer!r}; its output "
-        f"lines: {printed!r}; {shown(capture)}"
-    )
-
-
-def leave(capture: LoginCapture, resolved: ResolvedCell) -> int:
-    """Leave the login as a person does, and the child's exit status once it has ended."""
-    if resolved.family == CONTAINER:
-        capture.sendline("exit")
-    else:
-        capture.disconnect()
-        try:
-            capture.expect(DISCONNECTED, timeout=_END_S)
-        except TimeoutError as error:
-            raise AssertionError(
-                f"{cell_label(resolved)}: no {DISCONNECTED!r} within {_END_S}s; {shown(capture)}"
-            ) from error
-    try:
-        return capture.finish(_END_S)
-    except TimeoutError as error:
-        raise AssertionError(
-            f"{cell_label(resolved)}: the login had not ended {_END_S}s after the person "
-            f"left; {shown(capture)}"
-        ) from error
 
 
 @pytest.mark.entries("login")

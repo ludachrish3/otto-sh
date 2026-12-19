@@ -86,8 +86,17 @@ from otto.host.login_proxy import LoginProxyError
 from otto.result import CommandResult, Status
 from tests.conformance._bed import BED_UNIX
 from tests.conformance._entry import PROXIED, RUN, on_console, opened
-from tests.conformance._halves import refuses
 from tests.conformance._identity import (
+    ROOT_BY_NAME_REFUSED,
+    asks_root_refusal,
+    asks_the_login,
+    has_a_user_to_ask,
+    judge_owed,
+    judge_refusal,
+    leave_as_found,
+    passing_directions,
+    reaches_only_the_login,
+    root_target,
     run_on_handle,
     switched_handle,
     switches_a_handle,
@@ -97,7 +106,6 @@ from tests.conformance._known_failure import ROOT_REFUSAL_ISSUE, KnownFailure
 from tests.conformance._options import (
     AS_USER_ROAD,
     NAMED_ROADS,
-    NO_PASSWORD_SENTENCE,
     REFUSED_USER,
     USER_ROAD,
     Answer,
@@ -120,7 +128,6 @@ from tests.conformance._options import (
     proves_files,
     second_user_target,
     target_elevation_owed,
-    value_mismatch,
 )
 from tests.conformance._owned_files import (
     OwnedFile,
@@ -133,7 +140,6 @@ from tests.conformance._owned_files import (
 )
 from tests.conformance._parts import Parts, PartsFailed, parts_failed
 from tests.conformance._resolved import (
-    ELEVATION,
     PROXY,
     ResolvedCell,
     Target,
@@ -165,11 +171,6 @@ follow-up is a who-am-I that answers in well under a second, and a session left 
 prompt would otherwise make every declared cell wait out the whole command timeout. No
 shared short-answer deadline exists in this tree."""
 
-ROOT_BY_NAME_REFUSED = Refusal(LoginProxyError, ROOT_LOGIN, (NO_PASSWORD_SENTENCE,))
-"""otto's refusal of ``user="root"`` on a host that declares no password for root: ``su``
-asked one and otto will not answer a credential prompt with its own probes
-(:data:`~tests.conformance._options.NO_PASSWORD_SENTENCE`)."""
-
 
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
     """On a bed unix cell whose session the refusal leaves at ``su``'s prompt, the next call
@@ -190,12 +191,6 @@ def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailu
     return None
 
 
-def asks_root_refusal(resolved: ResolvedCell) -> bool:
-    """Whether the item owes ``user="root"`` refused, and asks the call after it: root is a
-    target the cell cannot name."""
-    return root_target(resolved) is not None and not resolved.root_by_name
-
-
 def refusal_leaves_the_session_at_the_prompt(resolved: ResolvedCell) -> bool:
     """Whether the refused ``user="root"`` leaves this entry's session at ``su``'s prompt.
 
@@ -210,15 +205,12 @@ def refusal_leaves_the_session_at_the_prompt(resolved: ResolvedCell) -> bool:
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """A cell with a user to reach, or a root login, that can name the user and hold a file.
 
-    Read off the cell's own facts: its :attr:`~ResolvedCell.targets`, its
-    :attr:`~ResolvedCell.login`, its vocabulary's ``whoami_command`` and its
-    :attr:`~ResolvedCell.remote_scratch`.
+    Read off the cell's own facts by
+    :func:`~tests.conformance._identity.has_a_user_to_ask`: its ``targets``,
+    whether its login is ``ROOT_LOGIN``, its vocabulary's ``whoami_command``
+    and its ``remote_scratch``.
     """
-    return (
-        (bool(resolved.targets) or resolved.login == ROOT_LOGIN)
-        and resolved.vocabulary.whoami_command is not None
-        and resolved.remote_scratch is not None
-    )
+    return has_a_user_to_ask(resolved)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -272,26 +264,6 @@ async def ask(
         return caught_refusal(error, owed_error)
 
 
-def judge_owed(got: Got, owed: "Answer | Denied", label: str, what: str) -> None:
-    """*got* is what *owed* says: exactly the word (behind a sudo prompt line where owed),
-    or the refusal, naming the account refused."""
-    refusal = owed_refusal(owed)
-    if refusal is not None:
-        judge_refusal(got, refusal, label, what)
-        return
-    assert isinstance(got, CommandResult), f"{label}: {what}: {described(got)}"
-    assert completed(got), f"{label}: {what}: {described(got)}"
-    why = value_mismatch(owed, got.output, got.retcode, timed_out=got.timed_out, exact=True)
-    assert why is None, f"{label}: {what}: {why}"
-
-
-def judge_refusal(got: Got, refusal: Refusal, label: str, what: str) -> None:
-    """*got* is the error *refusal* names (:meth:`~tests.conformance._options.Refusal.matches`)."""
-    assert refusal.matches(got if isinstance(got, BaseException) else None), (
-        f"{label}: {what}: {described(got)}, expected {refusal}"
-    )
-
-
 def judge_then_answers(after: CommandResult, label: str) -> None:
     """The call after the refusal answered before its budget ran out."""
     assert completed(after), f"{label}: a call naming no user after the refusal {described(after)}"
@@ -330,11 +302,6 @@ def user_roads(resolved: ResolvedCell, host: BaseHost, target: Target) -> "list[
     return roads
 
 
-def root_target(resolved: ResolvedCell) -> "Target | None":
-    """The cell's root target, where its login may elevate."""
-    return next((t for t in resolved.targets if t.reached_by == ELEVATION), None)
-
-
 def login_sudo_refused(resolved: ResolvedCell, host: BaseHost) -> "Denied | None":
     """What ``sudo=True`` by the login owes where sudo refuses it (``login/sudo/refused``);
     ``None`` where that part is not asked."""
@@ -365,22 +332,6 @@ def sudo_user_owed(resolved: ResolvedCell, target: Target) -> "tuple[str, Answer
     by :func:`~tests.conformance._options.elevation_owed` for that account."""
     command, word = sudo_user_answer(resolved, target)
     return command, target_elevation_owed(resolved, target, word)
-
-
-async def leave_as_found(host: BaseHost, resolved: ResolvedCell) -> None:
-    """Leave the device as the item found it, after a refusal that left a session at a prompt.
-
-    A console is reset to its login prompt by otto's own reset, the one the
-    ``logout`` command takes (:meth:`~otto.host.host.BaseHost.logout`), which
-    closes this host's session first; any other term closes this host's
-    connections, ending the stuck session, and the host reconnects on next use
-    (:meth:`~otto.host.host.BaseHost.close`).
-    """
-    if on_console(resolved):
-        reset = await host.logout()
-        assert reset.is_ok, f"{cell_label(resolved)}: the console reset failed: {reset.msg}"
-        return
-    await host.close()
 
 
 async def _recovery_fault(host: BaseHost, resolved: ResolvedCell) -> "BaseException | None":
@@ -432,16 +383,6 @@ ONLY_THE_LOGIN = (
     "no user to reach from the login: only a call naming no user is asked, and it answers the login"
 )
 """The observable of a cell whose login reaches no one (a root login with no second user)."""
-
-
-def asks_the_login(resolved: ResolvedCell) -> bool:
-    """Whether the item asks ``login/is-user``: on the proxied leg, and where the login is root."""
-    return resolved.leg == PROXIED or resolved.login == ROOT_LOGIN
-
-
-def reaches_only_the_login(resolved: ResolvedCell) -> bool:
-    """Whether the cell declares no user to reach, root included: only its login is asked."""
-    return not resolved.targets
 
 
 @pytest.mark.entries("run", "exec")
@@ -984,15 +925,6 @@ def _control_denied(
             other, owed, label, what
         ),
     }
-
-
-async def passing_directions(wrong: "dict[str, Callable[[], Any]]") -> "list[str]":
-    """The named wrong offers whose judge passed them: THE ONE TABLE the control iterates.
-
-    Every wrong offer the control makes is a name in *wrong* and nothing else,
-    so a unit test can read the whole table and make each judge lax in turn.
-    """
-    return [what for what, judge in wrong.items() if not await refuses(judge)]
 
 
 async def ask_login_sudo(

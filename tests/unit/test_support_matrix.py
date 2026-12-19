@@ -71,6 +71,7 @@ from scripts.render_support_matrix import (
     FAMILIES_PAGE_PATH,
     FAMILY_BLURB,
     HOST_KIND_VOICE,
+    KNOWN_GAPS_HEADING,
     PAGE_PATH,
     VOICE,
     NotChecked,
@@ -4114,6 +4115,14 @@ def test_every_output_arm_holds_a_case_with_a_blank_line_for_the_log_control():
 #: stands in for either. Its failing direction is also driven through the real
 #: capture, on a child that records a planted id and never prints it.
 NOT_DRIVEN_HERE = {
+    "identity-login": (
+        "tests/unit/test_conformance_identity_login.py",
+        (
+            "test_the_honest_login_passes_every_judge",
+            "test_an_honest_prompt_passes",
+            "test_each_judge_refuses_a_wrong_value",
+        ),
+    ),
     "login-frame": (
         "tests/unit/test_conformance_frame_protocol.py",
         (
@@ -7819,6 +7828,7 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "failure-long-exec",
         "failure-container-stop",
         "identity-command",
+        "identity-login",
     }
     assert set(with_rules) == narrowing, (
         f"the set of narrowing surfaces moved: {sorted(with_rules)}. That is not a "
@@ -9136,11 +9146,12 @@ def _paged_entries(row) -> "list[str]":
 
 
 def test_login_is_the_one_entry_without_a_command_page_and_the_overview_lists_its_promise():
-    """``login`` is outside ``ALL_ENTRIES``, so it has no page; its promise is still listed.
+    """``login`` is outside ``ALL_ENTRIES``, so it has no page; its promises are still listed.
 
     The page tests read only :func:`_paged_entries`; this pins that what they
-    leave out is exactly the ``login-frame`` row's ``login``, and that the
-    overview still names that promise by its id.
+    leave out is exactly the ``login-frame`` and ``identity-login`` rows'
+    ``login``, and that the overview still names each promise by its id, with
+    ``identity-login``'s known gaps under it.
     """
     unpaged = {
         (row.surface_id, entry)
@@ -9148,7 +9159,7 @@ def test_login_is_the_one_entry_without_a_command_page_and_the_overview_lists_it
         for entry in row.entries
         if entry not in _paged_entries(row)
     }
-    assert unpaged == {("login-frame", LOGIN)}
+    assert unpaged == {("login-frame", LOGIN), ("identity-login", LOGIN)}
     assert LOGIN not in ENTRY_VOICE
     overview = render_command_contracts()["index.md"]
     assert "- `login-frame`: `" in overview
@@ -9170,6 +9181,11 @@ def test_login_is_the_one_entry_without_a_command_page_and_the_overview_lists_it
     ) in login
     assert "container" not in login
     assert "0xFF" not in login
+    identity = login.split("`identity-login`: you can ", 1)[1]
+    assert identity.startswith(f"{VOICE['identity-login'].capability}.")
+    gaps = identity.split(f"{KNOWN_GAPS_HEADING}:", 1)[1]
+    for defect in VOICE["identity-login"].defects:
+        assert f"- `identity-login`: {defect.text} (issue #{defect.issue})." in gaps
 
 
 def test_the_login_paragraph_names_hosts_only_the_bed_reaches():
@@ -9905,7 +9921,7 @@ def test_every_broken_command_cell_is_a_known_gap_on_its_commands_page(committed
     and nothing says so. A break that is a filed defect of otto's, and no limit
     of the device's userland, reaches the page through :attr:`Voice.defects`.
     """
-    from scripts.render_support_matrix import defect_mark
+    from scripts.render_support_matrix import UNPAGED_ENTRY_VOICE, defect_mark
     from tests._fixtures.paths import TESTS_ROOT
 
     pages = TESTS_ROOT.parent / "docs" / "command-contracts"
@@ -9917,8 +9933,14 @@ def test_every_broken_command_cell_is_a_known_gap_on_its_commands_page(committed
         for entry in cell.get("observed_cells", []):
             if entry["outcome"] == "passed":
                 continue
-            page = (pages / f"{ENTRY_VOICE[entry['entry']].page}.md").read_text()
-            known = page.partition("### Known gaps")[2].partition("\n### ")[0]
+            if entry["entry"] in ENTRY_VOICE:
+                page = (pages / f"{ENTRY_VOICE[entry['entry']].page}.md").read_text()
+                known = page.partition("### Known gaps")[2].partition("\n### ")[0]
+            else:
+                # An entry with no page lists its gaps on the overview, under its heading.
+                heading = UNPAGED_ENTRY_VOICE[entry["entry"]][0]
+                overview = (pages / "index.md").read_text()
+                known = overview.partition(f"\n### {heading}\n")[2].partition("\n(")[0]
             # The row's line, linking a registered gap the row declares.
             lines = [line for line in known.splitlines() if f"`{surface_id}`" in line]
             anchors = [f"#{gap})" for gap in VOICE[surface_id].gaps]

@@ -25,3 +25,14 @@ ROOT_REFUSAL_ISSUE = 2211
 """The filed defect: after otto refuses ``user="root"``, the session it ran on is left at
 ``su``'s password prompt. THE ONE DECLARATION, read by the identity contract's expected
 failure and by the command pages' :class:`~scripts.render_support_matrix.Defect`."""
+
+
+LOGIN_USER_ISSUE = 1823
+"""The filed defect: ``login --user U`` is refused unless U's chain starts from the account
+the connection is opened as, so a user with a credential of their own, and root, are refused.
+Read by the login identity contract's expected failure and by its
+:class:`~scripts.render_support_matrix.Defect`."""
+
+LEFT_LOGIN_ISSUE = 1995
+"""The filed defect: leaving a login reached through a proxy with ``exit`` drops to the
+login's own shell instead of ending the login. Read as :data:`LOGIN_USER_ISSUE` is."""

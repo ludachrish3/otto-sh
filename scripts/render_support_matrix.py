@@ -64,7 +64,11 @@ from tests._fixtures.support_matrix import (
     discover_profiles,
 )
 from tests.conformance._entry import entries_declared
-from tests.conformance._known_failure import ROOT_REFUSAL_ISSUE
+from tests.conformance._known_failure import (
+    LEFT_LOGIN_ISSUE,
+    LOGIN_USER_ISSUE,
+    ROOT_REFUSAL_ISSUE,
+)
 
 if TYPE_CHECKING:
     # The product is reached at RUNTIME only from inside the two functions that
@@ -316,6 +320,21 @@ class Voice:
     suite reaches cannot show, beside the hosts it does check, which are read from
     the suite. Each sentence names the reason and, where one is filed, its issue."""
 
+
+_LOGIN_LANDS = (
+    "log in to a host with `otto host <id> login`, also with `--user` naming a user the host "
+    "reaches, and land in a shell that is that user: asking who you are answers that user"
+)
+
+_LOGIN_FILE_REFUSED = (
+    "for a different user who is not root, a file that only the account you connected as may "
+    "read is refused to that user"
+)
+
+_IDENTITY_LOGIN = f"{_LOGIN_LANDS}, and, {_LOGIN_FILE_REFUSED}"
+
+KNOWN_GAPS_HEADING = "Known gaps (not device limitations)"
+"""The heading over an entry's filed defects, on its command page and under its promise."""
 
 _IDENTITY_CAPABILITY = (
     "send a command as another user -- with `user=`, inside `as_user()`, on a named "
@@ -761,7 +780,7 @@ VOICE: "dict[str, Voice]" = {
         narrowed=(
             "the contract declares a host with no user to reach (`targets`) and no "
             "`ROOT_LOGIN` login, or no `whoami_command`, or no `remote_scratch`, outside its "
-            "own domain"
+            "own domain (`has_a_user_to_ask`)"
         ),
         narrowed_detail=(
             "A host whose login has no other user to become, and is not root, has nothing "
@@ -809,6 +828,72 @@ VOICE: "dict[str, Voice]" = {
                     "for, a `run`, or an `exec` over a serial console, leaves its session at "
                     "`su`'s password prompt: the next command on that session times out, and "
                     "a serial console stays logged in until it is logged out"
+                ),
+            ),
+        ),
+    ),
+    "identity-login": Voice(
+        short="login lands as the user",
+        capability=(
+            f"{_IDENTITY_LOGIN}; a login reached by switching from an account that is not "
+            "root ends when you type `exit`; where the host declares no credential "
+            "for root, `--user root` shows you `su`'s password prompt for root, for you to "
+            "answer"
+        ),
+        branches=(
+            Branch(marker="for each login a person can make", capability=_IDENTITY_LOGIN),
+            Branch(
+                marker="no login here reads a file",
+                capability=(
+                    f"{_LOGIN_LANDS}; where the host declares no credential for root, "
+                    "`--user root` shows you `su`'s password prompt for root"
+                ),
+            ),
+            Branch(
+                marker="no user to reach from the login",
+                capability=(
+                    "log in to a host with `otto host <id> login` and land in a shell that is "
+                    "the login, root on these devices (they log in as root and declare no "
+                    "other user, so `--user` is not checked on them)"
+                ),
+                kinds=("bed-busybox",),
+            ),
+        ),
+        not_observable_here={
+            "zephyr-": _EMBEDDED_NO_USERS,
+        },
+        narrowed=(
+            "the contract declares a host outside its own domain that a person does not log "
+            "in to by the command line (`cli_login_cell`), that is `hooked`, that cannot "
+            "name its user or hold a file (`can_name_and_hold`), or whose login is unknown"
+        ),
+        unpaged_not_checked=(
+            (
+                "On a BusyBox device only a login naming no user is checked: it logs in as "
+                "root and declares no other user."
+            ),
+        ),
+        reader_narrowed=(
+            "a person does not log in to the host with `otto host <id> login` over `ssh`, "
+            "`telnet` or a serial console otto can drive, or it has no way to say which user "
+            "you are, or nowhere to put a file, or it declares no login"
+        ),
+        defects=(
+            Defect(
+                issue=LOGIN_USER_ISSUE,
+                text=(
+                    "`--user` is refused for a different account with a credential of its own, "
+                    "for a user otto would reach by switching from an account other than the "
+                    "one you connected as, and for one with no credential at all (for root, "
+                    "you should get `su`'s password prompt instead). `--user` works for the "
+                    "account you connected as and for a user otto reaches by switching from it"
+                ),
+            ),
+            Defect(
+                issue=LEFT_LOGIN_ISSUE,
+                text=(
+                    "Typing `exit` in a login reached through a login proxy drops you to the "
+                    "shell of the account you connected as instead of ending the login"
                 ),
             ),
         ),
@@ -4231,7 +4316,9 @@ def unpaged_entry_paragraphs(rows: "list[ContractRow]", cells: "list[ResolvedCel
     Per such entry, a heading (:data:`UNPAGED_ENTRY_VOICE`) and one paragraph per
     promise checked through it: the promise, where it is checked through a direct
     login and through a proxied one (read from the cells the contract is collected
-    on, :func:`collected_cells`), and where it is not (:attr:`Voice.unpaged_not_checked`).
+    on, :func:`collected_cells`), where it is not (:attr:`Voice.unpaged_not_checked`),
+    and the filed defects that break it (:attr:`Voice.defects`), which a command page
+    would list under its known gaps.
     """
     from tests.conformance._entry import PROXIED
 
@@ -4267,6 +4354,11 @@ def unpaged_entry_paragraphs(rows: "list[ContractRow]", cells: "list[ResolvedCel
                 )
             sentences += list(VOICE[row.surface_id].unpaged_not_checked)
             lines += ["", " ".join(sentences)]
+            # With no page, the entry's known gaps are listed here, under its promise.
+            defects = _defect_lines([entry], [row])
+            if defects:
+                lines += ["", f"{KNOWN_GAPS_HEADING}:", ""]
+                lines += [f"- {line}" for line in defects]
         lines.append("")
     return lines
 
@@ -4720,7 +4812,7 @@ def render_command_page(
         *_defect_lines(entries, rows),
     ]
     if gaps:
-        lines += [f"({known_gaps_label(command)})=", "### Known gaps (not device limitations)", ""]
+        lines += [f"({known_gaps_label(command)})=", f"### {KNOWN_GAPS_HEADING}", ""]
         lines += [f"- {gap}" for gap in gaps]
         lines.append("")
     forms = HOST_OPTION_FORMS.get(command, [])
