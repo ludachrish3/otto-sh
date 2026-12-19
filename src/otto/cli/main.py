@@ -1571,7 +1571,26 @@ def _builtin_marker_names() -> list[str]:
     return sorted(OTTO_MARKERS)
 
 
-def entry(cache_stale: bool = False) -> None:
+def _set_startup_heap_aside() -> None:
+    """Keep CLI imports out of full collections until interpreter shutdown.
+
+    Freeze before project initialization so a command can still collect a
+    cycle containing an object its init module created. Reference counting
+    still works, but even an explicit collection skips cycles through frozen
+    objects. Those cycles can retain resources until the exit handler runs.
+
+    Give the heap back before interpreter finalization. Leaving it frozen
+    can cost an unclosed file its buffered data.
+    """
+    import atexit
+    import gc
+
+    # Arm cleanup first. Ctrl-C can arrive immediately after the freeze.
+    atexit.register(gc.unfreeze)
+    gc.freeze()
+
+
+def entry(cache_stale: bool = False, *, owns_process: bool = False) -> None:
     """Console-script entry: composition root, then the Typer app.
 
     Completion invocations and the ROOT HELP SCREEN take the cache fast path
@@ -1599,6 +1618,13 @@ def entry(cache_stale: bool = False) -> None:
     because the cache itself is stale. The names fast path is then skipped,
     so this invocation bootstraps and rebuilds, and the next TAB is answered
     by the shim again.
+
+    *owns_process* is set by the console script alone (``otto._shim.main``):
+    the process exists to run this one command. Only then is the heap startup
+    built set aside for the command's run
+    (``_set_startup_heap_aside``). A caller that drives ``entry()``
+    inside its own process (a test, an embedding) leaves it false, and its
+    collector is never touched.
     """
     import contextlib
 
@@ -1645,6 +1671,11 @@ def entry(cache_stale: bool = False) -> None:
 
                 stamp_collect_cooldown(f"{type(exc).__name__}: {exc}")
         raise SystemExit(code)
+
+    # Freeze before bootstrap imports any project init module. Objects
+    # created there must stay collectible throughout the command.
+    if owns_process:
+        _set_startup_heap_aside()
 
     completion = is_completion_mode()
     # A TAB's stdout is the shell's: from here to exit, what user code prints
