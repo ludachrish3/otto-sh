@@ -19,7 +19,7 @@
     "coverage:merged": "nyc report --temp-dir ../reports/ts-cov/final --report-dir ../reports/ts-cov/html --reporter text --reporter html --check-coverage --statements 91 --branches 78 --functions 94 --lines 95 && nyc check-coverage --temp-dir ../reports/ts-cov/final --per-file --statements 1 --branches 1 --functions 1 --lines 1"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "5.3.0",
+    "@fontsource-variable/inter": "5.3.2",
     "@internationalized/date": "3.12.4",
     "@react-stately/utils": "3.12.1",
     "@tailwindcss/vite": "4.3.5",
@@ -32,7 +32,7 @@
     "react-aria": "3.52.1",
     "react-aria-components": "1.21.1",
     "react-dom": "19.3.1",
-    "shiki": "4.6.0",
+    "shiki": "4.6.1",
     "tailwind-merge": "3.7.3",
     "tailwindcss": "4.3.5",
     "tailwindcss-animate": "1.0.7",
@@ -49,8 +49,8 @@
     "@jridgewell/sourcemap-codec": "1.6.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@testing-library/user-event": "14.6.14",
-    "@types/node": "26.6.11",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
@@ -58,10 +58,10 @@
     "jsdom": "30.1.3",
     "json-schema-to-typescript": "16.0.0",
     "knip": "6.50.0",
-    "monocart-coverage-reports": "3.3.1",
+    "monocart-coverage-reports": "3.3.2",
     "nyc": "18.0.0",
     "typescript": "7.0.2",
-    "vite": "8.4.1",
+    "vite": "8.4.4",
     "vitest": "5.1.2"
   }
 }
