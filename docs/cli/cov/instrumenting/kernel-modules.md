@@ -78,11 +78,37 @@ built in `/home/me/project/module` has its counters under
 own subtree of that tree, and otto
 copies the `.gcda` entries under it into `cov_dir` — debugfs entries report
 size 0, so `scp` cannot fetch them directly, and this copy is the materialize
-step. Resetting writes each entry under `gcov_path` individually, never the
-tree's own global reset, which would zero every other loaded module's counters
-along with this one's. See
-{doc}`../../../configuration/declared-products-tools` for the parameter
+step. Resetting writes each entry under `gcov_path` individually while the
+module is loaded, and also after it is unloaded on kernels older than 4.7.
+From 4.7 the kernel offers no safe way to clear an unloaded module's kept
+counters alone: writing its entry never returns. There otto writes the tree's
+own global reset instead, which clears every gcov counter on the host, the
+kernel's own and every other module's, and logs a warning that says so.
+`otto test --cov` resets before the run and after each fetch, so on such a
+kernel a run that unloads the module clears all gcov counters on that host.
+When the gcov tree is there but `gcov_path` is not (the module was never
+loaded, or a global reset removed an unloaded module's entries), there is
+nothing to clear and the reset succeeds without writing anything; with no
+gcov tree at all (no `CONFIG_GCOV_KERNEL`, or debugfs not mounted) it fails.
+See {doc}`../../../configuration/declared-products-tools` for the parameter
 table.
+
+(kmod-kernel-reset-limits)=
+### What the `kernel` reset touches
+
+- The per-file reset writes every `.gcda` under `gcov_path`, so `gcov_path`
+  must hold only this module's objects. A second module built in the same
+  directory is written too, and if it is unloaded on 4.7 or later that write
+  never returns.
+- A module that something else unloads between otto's `lsmod` read and the
+  write has the same effect: otto writes it as a loaded module.
+- The global reset clears every gcov counter on the host, including the kept
+  counters of another `kernel`-method product that has not been fetched yet.
+  So when one product fails to capture and keeps its counters for a later
+  `otto cov get`, cleaning another unloaded product on the same 4.7+ host
+  loses them.
+- A dry run that cannot read the module's residency announces the per-file
+  writes.
 
 ## The `module` method: `otto_kmodcov`
 
