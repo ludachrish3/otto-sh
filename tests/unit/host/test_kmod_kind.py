@@ -135,12 +135,20 @@ def _expected_kernel_reset_cmds(gcov_path: str, cov_dir: str) -> list[str]:
     The zeroing script, then the shared elevated delete and its check.
     """
     path_q = shlex.quote(gcov_path)
-    reset_script = (
-        f'test -d {path_q} && find {path_q} -name "*.gcda" -type f | '
-        'while read -r f; do echo 1 > "$f" || exit 1; done'
+    action = (
+        f'find {path_q} -name "*.gcda" -type f | while read -r f; do echo 1 > "$f" || exit 1; done'
     )
-    reset_cmd = f"sh -c {shlex.quote(reset_script)}"
+    reset_cmd = f"sh -c {shlex.quote(_three_state_script(gcov_path, action))}"
     return [reset_cmd, _expected_sudo_delete_cmd(cov_dir), _expected_sudo_check_cmd(cov_dir)]
+
+
+def _three_state_script(gcov_path: str, action: str) -> str:
+    """The kernel reset's wrapper: write the tree, or report nothing to clear, or fail."""
+    return (
+        f"if test -d {shlex.quote(gcov_path)}; then {action}; "
+        "elif test -d /sys/kernel/debug/gcov; then echo otto-kmod-nothing-to-clear; "
+        "else exit 1; fi"
+    )
 
 
 def _expected_delete_line(cov_dir: str) -> str:
@@ -774,7 +782,7 @@ async def test_kmod_kernel_prepare_propagates_a_dry_run_decline():
 async def test_kmod_kernel_reset_emits_the_exact_quoted_scripts_never_the_global_reset(
     gcov_path, cov_dir
 ):
-    host = _KmodHost()
+    host = _KmodHost(loaded=["otto_kmod_demo"])
     p = _build(host, coverage="kernel", gcov_path=gcov_path, cov_dir=cov_dir)
     assert (await p.reset_coverage(host=host)).is_ok
     cmds = [c for c, _ in host.run_calls]
@@ -784,11 +792,14 @@ async def test_kmod_kernel_reset_emits_the_exact_quoted_scripts_never_the_global
 
 @pytest.mark.asyncio
 async def test_kmod_kernel_reset_propagates_a_dry_run_decline_but_still_deletes():
-    # The kernel arm has no separate residency read (no lsmod), so the
-    # per-entry reset script's own NotRun is the only decline signal
-    # available — it must still fall through to announce the delete a real
-    # run would issue, with the overall result mirroring the decline.
+    # A declined lsmod leaves residency unknown: the per-entry script is
+    # announced as a loaded module's would be, and falls through to announce
+    # the delete a real run would issue, the overall result mirroring the
+    # decline.
     host = _KmodHost()
+    host.lsmod.return_value = NotRunResult(
+        status=Status.NotRun, command="lsmod", retcode=-1, host_name=host.id
+    )
 
     async def run(cmd, **kw):
         host.run_calls.append((cmd, kw))
@@ -808,7 +819,11 @@ async def test_kmod_kernel_reset_propagates_a_dry_run_decline_but_still_deletes(
 
 @pytest.mark.asyncio
 async def test_kmod_kernel_reset_error_names_gcov_path():
-    host = _KmodHost(run_status=Status.Error, run_value="find: 'x': No such file or directory")
+    host = _KmodHost(
+        loaded=["otto_kmod_demo"],
+        run_status=Status.Error,
+        run_value="find: 'x': No such file or directory",
+    )
     gcov_path, cov_dir = "/sys/kernel/debug/gcov/home/b/demo", "/var/cov/demo"
     p = _build(host, coverage="kernel", gcov_path=gcov_path, cov_dir=cov_dir)
     result = await p.reset_coverage(host=host)
@@ -819,6 +834,188 @@ async def test_kmod_kernel_reset_error_names_gcov_path():
     assert "find:" in result.msg
     # The script failed outright — no delete follows a failed reset.
     assert len(host.run_calls) == 1
+
+
+class _ReleaseHost(_KmodHost):
+    """A double whose ``uname -r`` answers *release*; every other command as the base."""
+
+    def __init__(self, *, release: str, **kw):
+        super().__init__(**kw)
+        self._release = release
+
+    async def run(self, cmd, **kw):
+        if cmd == "uname -r":
+            self.run_calls.append((cmd, kw))
+            item = CommandResult(command=cmd, output=self._release + "\n", status=Status.Success)
+            return Results.collect(items=[item])
+        return await super().run(cmd, **kw)
+
+
+def _expected_global_reset_cmd(gcov_path: str) -> str:
+    """The unloaded-module reset on a kernel that blocks on a per-file write."""
+    script = _three_state_script(gcov_path, "echo 1 > /sys/kernel/debug/gcov/reset")
+    return f"sh -c {shlex.quote(script)}"
+
+
+_GCOV_PATH, _COV_DIR = "/sys/kernel/debug/gcov/home/b/demo", "/var/cov/demo"
+
+
+@pytest.mark.asyncio
+async def test_kmod_kernel_reset_of_a_loaded_module_writes_each_file_whatever_the_kernel():
+    host = _ReleaseHost(release="6.17.0", loaded=["otto_kmod_demo"])
+    p = _build(host, coverage="kernel", gcov_path=_GCOV_PATH, cov_dir=_COV_DIR)
+    assert (await p.reset_coverage(host=host)).is_ok
+    assert [c for c, _ in host.run_calls] == _expected_kernel_reset_cmds(_GCOV_PATH, _COV_DIR)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("release", ["4.4.0-210-generic", "3.13.0-170-generic", "4.6.7"])
+async def test_kmod_kernel_reset_of_an_unloaded_module_before_4_7_writes_each_file(release):
+    host = _ReleaseHost(release=release)
+    p = _build(host, coverage="kernel", gcov_path=_GCOV_PATH, cov_dir=_COV_DIR)
+    assert (await p.reset_coverage(host=host)).is_ok
+    cmds = [c for c, _ in host.run_calls]
+    assert cmds == ["uname -r", *_expected_kernel_reset_cmds(_GCOV_PATH, _COV_DIR)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "release", ["4.7.0", "5.4.0-216-generic", "5.15.0-160-generic", "6.17.0-5-generic", "weird"]
+)
+async def test_kmod_kernel_reset_of_an_unloaded_module_from_4_7_clears_the_global_counters(
+    release, caplog
+):
+    # From 4.7 debugfs_remove() waits for the write that removes the node:
+    # a per-file write never returns. An unparsable release takes this path
+    # too, the one that cannot block.
+    host = _ReleaseHost(release=release)
+    p = _build(host, coverage="kernel", gcov_path=_GCOV_PATH, cov_dir=_COV_DIR)
+    with caplog.at_level(logging.WARNING, logger="otto.host.kmod_kind"):
+        assert (await p.reset_coverage(host=host)).is_ok
+    cmds = [c for c, _ in host.run_calls]
+    per_file = _expected_kernel_reset_cmds(_GCOV_PATH, _COV_DIR)
+    assert cmds == ["uname -r", _expected_global_reset_cmd(_GCOV_PATH), *per_file[1:]]
+    assert not any("while read" in c for c in cmds)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "every gcov counter" in warnings[0]
+    assert "unloaded" in warnings[0]
+
+
+@pytest.mark.asyncio
+async def test_kmod_kernel_reset_of_an_unloaded_module_fails_when_uname_fails():
+    host = _KmodHost()
+
+    async def run(cmd, **kw):
+        host.run_calls.append((cmd, kw))
+        item = CommandResult(command=cmd, output="uname: boom", status=Status.Error, retcode=1)
+        return Results.collect(items=[item])
+
+    host.run = run
+    p = _build(host, coverage="kernel", gcov_path=_GCOV_PATH, cov_dir=_COV_DIR)
+    result = await p.reset_coverage(host=host)
+    assert result.status is Status.Error
+    assert result.msg.startswith("uname -r failed: ")
+    assert "boom" in result.msg
+    assert [c for c, _ in host.run_calls] == ["uname -r"]
+
+
+@pytest.mark.asyncio
+async def test_kmod_kernel_reset_propagates_a_declined_uname():
+    host = _KmodHost()
+
+    async def run(cmd, **kw):
+        host.run_calls.append((cmd, kw))
+        item = NotRunResult(status=Status.NotRun, command=cmd, retcode=-1, host_name=host.id)
+        return Results.collect(items=[item])
+
+    host.run = run
+    p = _build(host, coverage="kernel", gcov_path=_GCOV_PATH, cov_dir=_COV_DIR)
+    result = await p.reset_coverage(host=host)
+    assert result.status is Status.NotRun
+    assert [c for c, _ in host.run_calls] == ["uname -r"]
+
+
+@pytest.mark.asyncio
+async def test_kmod_kernel_reset_fails_when_lsmod_itself_fails():
+    host = _ReleaseHost(release="6.17.0")
+    host.lsmod.return_value = Result(status=Status.Error, value=[], msg="boom")
+    p = _build(host, coverage="kernel", gcov_path=_GCOV_PATH, cov_dir=_COV_DIR)
+    result = await p.reset_coverage(host=host)
+    assert result.status is Status.Error
+    assert result.msg == "lsmod failed: boom"
+    assert host.run_calls == []
+
+
+@pytest.mark.asyncio
+async def test_kmod_kernel_global_reset_with_a_missing_gcov_path_fails_as_the_per_file_one():
+    host = _ReleaseHost(release="6.17.0", run_status=Status.Error, run_value="")
+    p = _build(host, coverage="kernel", gcov_path=_GCOV_PATH, cov_dir=_COV_DIR)
+    result = await p.reset_coverage(host=host)
+    assert result.status is Status.Error
+    assert result.msg.startswith(f"cannot read or write {_GCOV_PATH}")
+    assert [c for c, _ in host.run_calls] == ["uname -r", _expected_global_reset_cmd(_GCOV_PATH)]
+
+
+class _NoTreeHost(_ReleaseHost):
+    """The gcov root is there, ``gcov_path`` is not: the reset script prints its token."""
+
+    async def run(self, cmd, **kw):
+        if "nothing-to-clear" in cmd:
+            self.run_calls.append((cmd, kw))
+            out = framed(cmd, "otto-kmod-nothing-to-clear\n")
+            item = CommandResult(command=cmd, output=out, status=Status.Success, retcode=0)
+            return Results.collect(items=[item])
+        return await super().run(cmd, **kw)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("release", "loaded", "first"),
+    [
+        ("4.4.0-210-generic", (), "per_file"),
+        ("6.17.0-5-generic", (), "global"),
+        ("6.17.0-5-generic", ("otto_kmod_demo",), "per_file"),
+    ],
+)
+async def test_kmod_kernel_reset_with_the_gcov_root_but_no_tree_clears_nothing_and_succeeds(
+    release, loaded, first, caplog
+):
+    # The script answers the token: the gcov root exists, gcov_path does not
+    # (never loaded, or the kernel removed the nodes after a global reset).
+    host = _NoTreeHost(release=release, loaded=loaded)
+    p = _build(host, coverage="kernel", gcov_path=_GCOV_PATH, cov_dir=_COV_DIR)
+    with caplog.at_level(logging.DEBUG, logger="otto.host.kmod_kind"):
+        assert (await p.reset_coverage(host=host)).is_ok
+    cmds = [c for c, _ in host.run_calls if c != "uname -r"]
+    script = (
+        _expected_global_reset_cmd(_GCOV_PATH)
+        if first == "global"
+        else _expected_kernel_reset_cmds(_GCOV_PATH, _COV_DIR)[0]
+    )
+    assert cmds == [script, *_expected_kernel_reset_cmds(_GCOV_PATH, _COV_DIR)[1:]]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any("nothing to clear" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_kmod_kernel_reset_without_the_gcov_root_still_fails():
+    host = _ReleaseHost(release="6.17.0", run_status=Status.Error, run_value="")
+    p = _build(host, coverage="kernel", gcov_path=_GCOV_PATH, cov_dir=_COV_DIR)
+    result = await p.reset_coverage(host=host)
+    assert result.status is Status.Error
+    assert "CONFIG_GCOV_KERNEL" in result.msg
+
+
+@pytest.mark.asyncio
+async def test_kmod_kernel_prepare_keeps_its_error_on_a_missing_tree():
+    # The fetch side is unchanged: there a missing tree means no data.
+    host = _KmodHost(run_status=Status.Error, run_value="")
+    p = _build(host, coverage="kernel", gcov_path=_GCOV_PATH, cov_dir=_COV_DIR)
+    result = await p.prepare_coverage(host=host)
+    assert result.status is Status.Error
+    assert result.msg.startswith(f"cannot read or write {_GCOV_PATH}")
+    assert "nothing-to-clear" not in host.run_calls[0][0]
 
 
 # ── stage_dir (issue #368) ───────────────────────────────────────────────────
@@ -901,3 +1098,81 @@ def test_a_kmod_entry_takes_install_dir():
 def test_a_kmod_entry_refuses_a_relative_install_dir():
     with pytest.raises(ValueError, match="install_dir"):
         _build(install_dir="mods")
+
+
+# ── the reset script, run for real ───────────────────────────────────────────
+
+
+@pytest.fixture(params=["sh", "busybox"])
+def reset_shell(request) -> "list[str]":
+    """A POSIX ``sh``, and ``busybox sh`` where the machine has busybox."""
+    import shutil
+
+    found = shutil.which(request.param)
+    if found is None:
+        pytest.skip(f"no {request.param} on this machine")
+    return [found, "sh"] if request.param == "busybox" else [found]
+
+
+def _run_reset(shell: "list[str]", root, tree, *, writes_fail: bool = False):
+    import resource
+    import signal
+    import subprocess
+
+    from otto.host.kmod_kind import _kernel_reset_script, _per_file_reset
+
+    def no_file_growth() -> None:
+        # A file-size limit of 0 refuses every write, root's included (EFBIG, the
+        # signal that would otherwise kill the shell ignored).
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+
+    script = _kernel_reset_script(str(tree), _per_file_reset(str(tree)), gcov_root=str(root))
+    return subprocess.run(
+        [*shell, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        preexec_fn=no_file_growth if writes_fail else None,
+    )
+
+
+def test_the_reset_script_writes_every_gcda_when_the_tree_is_there(reset_shell, tmp_path):
+    tree = tmp_path / "gcov" / "mod"
+    (tree / "sub").mkdir(parents=True)
+    files = [tree / "a.gcda", tree / "sub" / "b.gcda"]
+    for f in files:
+        f.write_text("counts")
+    (tree / "notes.gcno").write_text("kept")
+    done = _run_reset(reset_shell, tmp_path / "gcov", tree)
+    assert done.returncode == 0, done.stderr
+    assert "nothing-to-clear" not in done.stdout
+    assert [f.read_text() for f in files] == ["1\n", "1\n"]
+    assert (tree / "notes.gcno").read_text() == "kept"
+
+
+def test_the_reset_script_fails_when_a_write_fails(reset_shell, tmp_path):
+    tree = tmp_path / "gcov" / "mod"
+    tree.mkdir(parents=True)
+    (tree / "a.gcda").write_text("counts")
+    done = _run_reset(reset_shell, tmp_path / "gcov", tree, writes_fail=True)
+    assert done.returncode != 0
+
+
+def test_the_reset_script_prints_the_token_and_writes_nothing_with_only_the_root(
+    reset_shell, tmp_path
+):
+    root = tmp_path / "gcov"
+    root.mkdir()
+    (root / "other.gcda").write_text("someone else's")
+    done = _run_reset(reset_shell, root, root / "mod")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "otto-kmod-nothing-to-clear"
+    assert (root / "other.gcda").read_text() == "someone else's"
+    assert not (root / "mod").exists()
+
+
+def test_the_reset_script_fails_with_neither_the_tree_nor_the_root(reset_shell, tmp_path):
+    done = _run_reset(reset_shell, tmp_path / "gcov", tmp_path / "gcov" / "mod")
+    assert done.returncode != 0
+    assert "nothing-to-clear" not in done.stdout

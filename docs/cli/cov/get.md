@@ -110,6 +110,10 @@ product and exits `1`, but every product that did capture is kept: its
 `capture.json` is written (and, for a `manual`-kind tier, copied into the
 manual store), and `--clean` resets it. The failed product's counters stay
 on the host — fix the cause and run `otto cov get` again to capture them.
+A `kernel`-method product can lose them anyway: cleaning another
+`kernel`-method product whose module is not loaded but whose counters the
+kernel kept, on Linux 4.7 or later, resets every gcov counter on that host
+({ref}`kmod-kernel-reset-limits`).
 A product that cannot be fetched until a declaration changes says which
 instead: an embedded product with no `dump_fn`, or a board with no binary
 loader.

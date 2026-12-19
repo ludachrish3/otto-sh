@@ -20,8 +20,23 @@ chosen per entry by ``coverage``:
 ``kernel``
     the kernel itself has ``CONFIG_GCOV_KERNEL``: counters live under
     ``/sys/kernel/debug/gcov/`` and ``prepare_coverage`` copies the module's
-    subtree (``gcov_path``) into ``cov_dir``; ``reset_coverage`` writes each
-    entry, never the global ``reset``.
+    subtree (``gcov_path``) into ``cov_dir``. ``reset_coverage`` writes each
+    entry while the module is loaded, and on kernels older than 4.7 also
+    once it is unloaded. From 4.7 writing an unloaded module's entry removes
+    the entry from inside its own write and the kernel waits for that write
+    forever, so there ``reset_coverage`` writes the global ``reset`` instead,
+    which clears every gcov counter on the host, and warns that it did.
+    With the gcov root present but no ``gcov_path`` the reset has nothing to
+    clear and succeeds without a write; with no gcov root it fails.
+
+    Limits of the ``kernel`` reset: the per-file write covers every ``.gcda``
+    under ``gcov_path``, so that tree must hold only this module's objects (a
+    second module built there and unloaded is written too, and on 4.7+ that
+    write never returns); a module unloaded by something else between the
+    ``lsmod`` read and the write has the same effect; the global reset also
+    clears the kept counters of another ``kernel``-method product that has not
+    been fetched; and a dry run that cannot read residency announces the
+    per-file writes.
 
 Every method lands files in the ``GCOV_PREFIX=<cov_dir>`` layout with no
 strip, so the fetcher, the run tree and the report see a user-space product.
@@ -29,6 +44,7 @@ The kernel writes as root, so the deletes run under sudo. Products only.
 """
 
 import logging
+import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,6 +102,17 @@ sysfs, a child of the module's own directory: no ``CONFIG_DEBUG_FS`` is needed.
 
 KERNEL_GCOV_DEBUGFS = "/sys/kernel/debug/gcov"
 """The in-kernel gcov tree (``CONFIG_GCOV_KERNEL``); ``gcov_path`` lives under it."""
+
+NOTHING_TO_CLEAR = "otto-kmod-nothing-to-clear"
+"""Printed by the kernel reset script when the gcov root exists but ``gcov_path`` does not."""
+
+FIRST_BLOCKING_UNLOADED_WRITE = (4, 7)
+"""The first kernel release where writing an unloaded module's gcov entry never returns.
+
+The write removes the entry (``gcov_seq_write`` -> ``remove_node`` ->
+``debugfs_remove``), and from 4.7 ``debugfs_remove`` waits for the entry's
+active writers, the caller among them, to finish.
+"""
 
 COVERAGE_METHODS = ("none", "module", "kernel")
 """The three ``coverage`` values a ``kmod`` product accepts."""
@@ -424,18 +451,41 @@ class KmodProduct(ArtifactProduct):
                             msg=f"{zero.msg} ({await self._kmodcov_context(host)})",
                         )
         else:
-            # Guarded by `test -d` first, for the same reason _prepare_kernel's
-            # script is: an empty `find` (a missing gcov_path) would otherwise
-            # exit 0 via the trailing loop's own status. See that method's
-            # comment for the full rationale; paths are quoted the same way.
-            gcov_path_q = path_operand(self.gcov_path or "")
-            script = (
-                f'test -d {gcov_path_q} && find {gcov_path_q} -name "*.gcda" -type f | '
-                'while read -r f; do echo 1 > "$f" || exit 1; done'
-            )
+            # One script tells the three states apart: the tree is there (write
+            # it), only the gcov root is (nothing to clear: print the token and
+            # succeed), or neither is (no kernel gcov or no debugfs: fail). The
+            # `test -d` comes first for the same reason as in _prepare_kernel:
+            # an empty `find` would exit 0 via the trailing loop's own status.
+            gcov_path = self.gcov_path or ""
+            action = _per_file_reset(gcov_path)
+            loaded = await self._module_loaded(host)
+            global_reset = False  # residency unknown (declined lsmod): announce the per-file writes
+            if loaded.status is not Status.NotRun:
+                if not loaded.is_ok:
+                    return loaded
+                if not loaded.value:
+                    blocks = await self._unloaded_write_blocks(host)
+                    if not blocks.is_ok:
+                        return blocks  # declined (NotRun) or failed: no reset is guessed
+                    if blocks.value:
+                        action = f"echo 1 > {path_operand(f'{KERNEL_GCOV_DEBUGFS}/reset')}"
+                        global_reset = True
+            script = _kernel_reset_script(gcov_path, action)
             zero = await self._run_sudo(host, script)
             if not zero.is_ok and zero.status is not Status.NotRun:
                 return self._kernel_gcov_error(zero)
+            if zero.is_ok and NOTHING_TO_CLEAR in (zero.value or ""):
+                logger.debug(
+                    "%s has no gcov tree at %s: nothing to clear", self.module_name, self.gcov_path
+                )
+            elif zero.is_ok and global_reset:
+                logger.warning(
+                    "%s is not loaded, and this kernel offers no safe way to clear an "
+                    "unloaded module's gcov counters alone: every gcov counter on the host "
+                    "was cleared (%s/reset)",
+                    self.module_name,
+                    KERNEL_GCOV_DEBUGFS,
+                )
             # A NotRun here (the session declining under --dry-run) falls
             # through to the shared delete below, which announces its own
             # command and carries the same NotRun back as the overall result.
@@ -458,6 +508,23 @@ class KmodProduct(ArtifactProduct):
             f"CONFIG_GCOV_KERNEL, and is the module loaded or its data kept "
             f"(gcov_persist=1)? ({result.msg})",
         )
+
+    async def _unloaded_write_blocks(self, host: Any) -> Result:
+        """Whether writing an unloaded module's gcov entry blocks on *host*'s kernel.
+
+        Reads ``uname -r``; ``value`` carries the answer. A declined read is
+        ``Status.NotRun`` and a failed one ``Status.Error`` naming ``uname -r``'s
+        own message, never a guess. A release read but not parsed counts as
+        blocking, so the caller takes the path that always returns.
+        """
+        result = await host.run("uname -r")
+        if result.status is Status.NotRun:
+            return Result(status=Status.NotRun)
+        if not result.is_ok:
+            return Result(status=Status.Error, msg=f"uname -r failed: {result.only.output.strip()}")
+        match = re.match(r"(\d+)\.(\d+)", result.only.output.strip())
+        blocks = match is None or (int(match[1]), int(match[2])) >= FIRST_BLOCKING_UNLOADED_WRITE
+        return Result(status=Status.Success, value=blocks)
 
     async def _module_loaded(self, host: Any) -> Result:
         """Read ``lsmod`` once; ``value`` carries whether this module is resident.
@@ -491,9 +558,10 @@ class KmodProduct(ArtifactProduct):
         result = await run_sh_elevated(host, script)
         if result.status is Status.NotRun:
             return Result(status=Status.NotRun)
+        output = result.only.output if hasattr(result, "only") else ""
         if result.is_ok:
-            return Result(status=Status.Success)
-        output = result.only.output.strip() if hasattr(result, "only") else ""
+            return Result(status=Status.Success, value=output)
+        output = output.strip()
         return Result(status=Status.Error, msg=f"`{script}` failed: {output}")
 
     async def _prepare_module(self, host: Any) -> Result:
@@ -542,6 +610,26 @@ class KmodProduct(ArtifactProduct):
         if result.status is Status.NotRun or result.is_ok:
             return result
         return self._kernel_gcov_error(result)
+
+
+def _per_file_reset(gcov_path: str) -> str:
+    """Return the shell that writes ``1`` to every ``.gcda`` under *gcov_path*, failing on any."""
+    return (
+        f'find {path_operand(gcov_path)} -name "*.gcda" -type f | '
+        'while read -r f; do echo 1 > "$f" || exit 1; done'
+    )
+
+
+def _kernel_reset_script(gcov_path: str, action: str, gcov_root: str = KERNEL_GCOV_DEBUGFS) -> str:
+    """Return the kernel reset: *action* on the tree, the token with only the root, else fail.
+
+    *gcov_root* is the kernel's gcov tree; a test points it at a directory of its own.
+    """
+    return (
+        f"if test -d {path_operand(gcov_path)}; then {action}; "
+        f"elif test -d {path_operand(gcov_root)}; then echo {NOTHING_TO_CLEAR}; "
+        "else exit 1; fi"
+    )
 
 
 def _kmod_kind(entry: DeclaredEntry, host: "Host") -> KmodProduct:

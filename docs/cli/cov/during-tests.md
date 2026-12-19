@@ -64,7 +64,10 @@ different build than the local `.gcno` notes files, or because otto cannot
 pair them ({ref}`coverage-pairing-errors`). Each failure's reason is printed once.
 
 A failed fetch or capture keeps that product's counters **on the host**: only the
-products that captured are cleaned. A non-git project and a misconfigured tier
+products that captured are cleaned. The exception is
+the clean of a `kernel`-method product whose module is not loaded but whose
+counters the kernel kept, on Linux 4.7 or later: it resets every gcov counter
+on that host ({ref}`kmod-kernel-reset-limits`). A non-git project and a misconfigured tier
 fail before anything is cleaned, so every product keeps its counters. Fix
 the cause and run `otto cov get` ({doc}`get`) to fetch and capture them
 again. The same command recovers a run that was interrupted before its
