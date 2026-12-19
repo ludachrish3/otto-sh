@@ -57,11 +57,10 @@ def test_ids_refuses_a_guest_whose_toolchain_is_not_mirrored(capsys, monkeypatch
     assert "5.4-amd64: its toolchain is not mirrored yet" in out.err
 
 
-def test_unpublished_is_every_id_without_pins(capsys):
+def test_unpublished_is_empty_once_every_id_is_pinned(capsys):
     assert main(["ids", "--unpublished"]) == 0
     unpublished = capsys.readouterr().out.split()
-    assert unpublished == [g for g in GUEST_IDS if g not in _FIVE]
-    assert len(unpublished) == 12
+    assert unpublished == []
 
 
 def test_columns_are_distinct_in_first_seen_order(capsys):
@@ -81,9 +80,17 @@ def test_assets_of_a_32_bit_variant(capsys):
     ]
 
 
-def test_assets_of_the_five_with_userland_are_the_pinned_assets(capsys):
-    assert main(["assets", "--with-userland", *_FIVE]) == 0
+def test_assets_of_every_guest_with_userland_are_the_pinned_assets(capsys):
+    assert main(["assets", "--with-userland", *GUEST_IDS]) == 0
     assert sorted(capsys.readouterr().out.split()) == sorted(_pins()["assets"])
+    assert len(GUEST_IDS) == 17
+
+
+def test_assets_of_the_five_with_userland_are_the_first_release(capsys):
+    assert main(["assets", "--with-userland", *_FIVE]) == 0
+    pins = _pins()
+    first = sorted(n for n in pins["assets"] if n not in pins["asset_release"])
+    assert sorted(capsys.readouterr().out.split()) == first
 
 
 def test_the_workflows_jq_id_list_is_the_builders():

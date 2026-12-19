@@ -3720,13 +3720,16 @@ def test_the_unescaped_iac_rule_is_the_measured_one() -> None:
         carried(b"\xff")
 
 
-def test_the_bed_declares_unescaped_iac_on_exactly_its_measured_console() -> None:
-    """Only bb1350's ttyS1, the one console the 0xFF loss was measured on, declares it.
+def test_the_bed_declares_unescaped_iac_on_exactly_its_measured_consoles() -> None:
+    """Only bb1350's ttyS1 and the kmodcov guests' ttyS0 declare the 0xFF loss.
 
-    The three ARM Zephyr guests sit behind the same kind of QEMU ``-serial telnet:``
-    bridge, but no measurement of 0xFF was made on them (no stock firmware command
-    writes a chosen byte), so they declare nothing; neither does test2's ser2net
-    console, which no measurement shows sending 0xFF unescaped.
+    bb1350's ttyS1 is where the loss was measured on the BusyBox bed. The seventeen
+    kmodcov guests sit behind the same QEMU telnet listener and declare it from a
+    measurement on a 2.6.32 and a 6.17 guest. The three ARM Zephyr guests sit behind
+    the same kind of QEMU ``-serial telnet:`` bridge, but no measurement of 0xFF was
+    made on them (no stock firmware command writes a chosen byte), so they declare
+    nothing; neither does test2's ser2net console, which no measurement shows
+    sending 0xFF unescaped.
     """
     declared = {
         host["element"]
@@ -3734,7 +3737,11 @@ def test_the_bed_declares_unescaped_iac_on_exactly_its_measured_console() -> Non
         if "console_options" in host
         and host_data_console(host["element"], BED_TECH).exact_output is UNESCAPED_IAC
     }
-    assert declared == {"bb1350"}
+    kmodcov_guests = {
+        host["element"] for host in flat_hosts(BED_TECH) if host["element"].startswith("kg")
+    }
+    assert len(kmodcov_guests) == 17
+    assert declared == {"bb1350"} | kmodcov_guests
 
 
 def test_no_vocabulary_has_an_empty_output_case_list() -> None:

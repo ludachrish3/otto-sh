@@ -1,0 +1,11 @@
+HOST_BEFORE utc=2026-12-12T16:58:48Z loadavg=0.50 0.74 0.68 1/659 515277 | Mem: 7791 2469 915 3 4636 5322 | Swap: 3773 2010 1763
+Booting from ROM..Linux version 2.6.25.20 (otto@otto) (gcc version 4.7.3 (Ubuntu/Linaro 4.7.3-2ubuntu1~12.04) ) #1 SMP PREEMPT Fri Dec 11 00:00:00 UTC 2026
+Command line: console=ttyS0 panic=1 otto.ip=10.0.2.15 otto.mask=255.255.255.0 otto.gw=10.0.2.2 otto.host=kg2625-64
+Kernel command line: console=ttyS0 panic=1 otto.ip=10.0.2.15 otto.mask=255.255.255.0 otto.gw=10.0.2.2 otto.host=kg2625-64
+AK_HB 1 step=boot 0: uart:16550A port:000003F8 irq:4 tx:0 rx:0 RTS|CTS|DTR|DSR|CD
+AT START kernel=2.6.25.20 arch=x86_64 set=a
+AT END
+/etc/attrib.sh: line 21: can't create /dev/ttyS0: Interrupted system call
+System halted.
+HOST_AFTER utc=2026-12-12T17:00:38Z loadavg=0.18 0.56 0.62 1/655 515471 | Mem: 7791 2448 913 3 4659 5343 | Swap: 3773 2009 1764
+HARNESS_END boot=5 qemu_rc=0 exited_by_itself=False

@@ -97,4 +97,10 @@ static inline int demo_simple_open(struct inode *inode, struct file *file)
 #define strim(s) strstrip(s)
 #endif
 
+/* Built for the kernel's own gcov: no library to register with or leave. */
+#ifdef OTTO_KMOD_KERNEL_GCOV
+#define KMODCOV_INIT() 0
+#define KMODCOV_EXIT()
+#endif
+
 #endif /* OTTO_KMOD_DEMO_COMPAT_H */

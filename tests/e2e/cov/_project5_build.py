@@ -50,6 +50,13 @@ import pytest
 
 from otto.coverage.store.model import CoverageStore, FileRecord
 from tests._fixtures.gitrepo import git_env
+from tests._fixtures.kmodcov_guests import guest_ids, load_guest_recipe
+from tests._fixtures.kmodcov_toolchain import (
+    GuestToolchain,
+    guest_toolchain,
+    supported_trees,
+    tree_inventory,
+)
 from tests._fixtures.labdata import tech1_document
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.project_scaffold import make_project
@@ -330,6 +337,41 @@ def build_foreign_demo(tc: Toolchain, root: Path) -> Path:
     return ko
 
 
+KERNEL_PRODUCT = "otto_kmod_demo_kernel"
+"""The demo built for the kernel's own gcov, declared only by :func:`kernel_overlay_project`."""
+KERNEL_METHOD_HOSTS = "kg[0-9]+-[0-9]+-gcov-qemu"
+"""The kernel-gcov twins' host ids: the only hosts the kernel product matches."""
+
+
+def kernel_product_toml(demo: Path = DEMO_SRC) -> str:
+    """The kernel product's ``[[products]]`` text, its paths resolved for *demo*.
+
+    Not in project5's settings: ``gcov_path`` names the demo's directory as the
+    kernel's gcov tree mirrors it (the build's absolute path under
+    ``/sys/kernel/debug/gcov``), so it depends on where the checkout is, and the
+    kind validates it when the product is built. The artifact is absolute for
+    the same reason: a relative one would anchor to the overlay, not project5.
+    """
+    return f"""\
+[project]
+lab_patterns = [".*"]
+
+[[products]]
+name = "{KERNEL_PRODUCT}"
+kind = "kmod"
+artifact = "{demo / "otto_kmod_demo.ko"}"
+module_name = "otto_kmod_demo"
+coverage = "kernel"
+gcov_path = "/sys/kernel/debug/gcov{demo}"
+match = {{ id = "{KERNEL_METHOD_HOSTS}" }}
+"""
+
+
+def kernel_overlay_project(root: Path) -> Path:
+    """A project under *root* declaring the kernel product, and nothing else."""
+    return _overlay(root, "kernel_method_overlay", products=kernel_product_toml())
+
+
 def _overlay(
     root: Path, name: str, *, lab_sources: list[Path] | None = None, products: str = ""
 ) -> Path:
@@ -494,33 +536,22 @@ def init_array_symbols(ko: Path) -> list[str]:
 # the 6.8 source tree with the VM's cross gcc 13, 6.8's own generation.
 
 CROSS_KERNEL = "x86_64-cross"
-GUEST_TREES = {
-    "2.6.16-x86_64": ("kg2616-64", "x86_64"),
-    "2.6.16-i386": ("kg2616-32", "i386"),
-    "2.6.25-x86_64": ("kg2625-64", "x86_64"),
-    "2.6.25-i386": ("kg2625-32", "i386"),
-    "2.6.32-guest": ("kg2632-64", "x86_64"),
+_RECIPE = load_guest_recipe()
+_TOOLCHAIN_OF_TREE: "dict[str, GuestToolchain]" = {
+    tc.tree_id: tc for tc in (guest_toolchain(g, _RECIPE) for g in guest_ids(_RECIPE))
 }
-"""The columns built against an old-kernel guest's published build tree: id -> (guest, ISA).
+GUEST_TREES = {
+    tree: (_TOOLCHAIN_OF_TREE[tree].guest, _TOOLCHAIN_OF_TREE[tree].isa)
+    for tree in supported_trees()
+}
+"""The columns built against a guest's published build tree: id -> (guest, ISA).
 
 Each tree is ``<guest>-buildtree.tar.xz`` of the release pinned in
 ``tests/_fixtures/kmodcov_guest_pins.json``, fetched and unpacked by the
-provisioning script; each builds with gcc 4.7 in the 2.6.32 column's image,
-the compiler the guest kernels themselves were built with."""
-KERNEL_IDS = [
-    CROSS_KERNEL,
-    "2.6.16-x86_64",
-    "2.6.16-i386",
-    "2.6.25-x86_64",
-    "2.6.25-i386",
-    "2.6.32",
-    "2.6.32-guest",
-    "3.13",
-    "4.4",
-    "5.4",
-    "5.15",
-    "6.17",
-]
+provisioning script; each builds in its guest's build column image with the
+recipe's compilers (``tests/_fixtures/kmodcov_toolchain.py``), the ones the guest
+kernel itself was built with: gcc 4.7 in the 2.6.32 image for the 2.6 guests."""
+KERNEL_IDS = [CROSS_KERNEL, *tree_inventory(_RECIPE)]
 PROVISION = "scripts/provision_kmodcov_kernels.sh"
 DEFAULT_KERNELS_DIR = Path("/home/vagrant/build/kmodcov-kernels")
 """``scripts/provision_kmodcov_kernels.sh``'s own default for ``OTTO_KMODCOV_KERNELS_DIR`` (and the
@@ -540,6 +571,13 @@ ISA_OBJCOPY = {
 }
 """The objcopy that reads each ISA's objects on the dev VM (the native one reads arm64 only;
 the x86_64 one reads elf32-i386 too)."""
+
+
+def isa_nm(isa: str) -> str:
+    """The nm that reads *isa*'s objects on the dev VM: the binutils of :data:`ISA_OBJCOPY`."""
+    return ISA_OBJCOPY[isa].replace("objcopy", "nm")
+
+
 CTORS_SECTION = ".ctors.65435"
 """The section Ubuntu's x86_64-linux-gnu-gcc-9 emits its gcov constructor into
 (measured 2026-09-28)."""
@@ -654,19 +692,20 @@ def kernel_columns(kernels_dir: Path, cross_kdir: Path) -> list[KernelColumn]:
         )
     guests = {}
     for kernel_id, (gid, isa) in GUEST_TREES.items():
+        tc = _TOOLCHAIN_OF_TREE[kernel_id]
         tree = kernels_dir / kernel_id / f"{gid}-buildtree"
         guests[kernel_id] = KernelColumn(
             id=kernel_id,
             isa=isa,
             tree=tree,
             stamp=kernels_dir / kernel_id / f".prepared-{tree.name}",
-            # 2.6.16's arch/i386/Makefile adds -m32 to CC itself, which a command-line CC
-            # overrides, so the flag rides in CC on every i386 column.
-            cc="gcc-4.7 -m32" if isa == "i386" else "gcc-4.7",
-            image="otto-kmodcov-kernel:2.6.32",
+            # The recipe's CC. 2.6.16's arch/i386/Makefile adds -m32 to CC itself, which a
+            # command-line CC overrides, so the 2.6 i386 guests' CC carries the flag.
+            cc=tc.cc,
+            image=tc.image,
             platform="linux/amd64",
             env={},
-            kmakeflags="HOSTCC=gcc-4.7",
+            kmakeflags=f"HOSTCC={tc.hostcc}",
             modpost_may_warn=False,
             provision=f"{provision_prefix}{PROVISION} {kernel_id}",
             arch=isa,

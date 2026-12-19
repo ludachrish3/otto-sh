@@ -1,6 +1,6 @@
 """The old-kernel kmodcov guests' lab entries and their provisioner, with no bed.
 
-``tests/_fixtures/lab_data/tech1/lab.jsonnet`` declares the five QEMU guests
+``tests/_fixtures/lab_data/tech1/lab.jsonnet`` declares the seventeen QEMU guests
 behind test1 (lab ``kmodcov``), and the Vagrantfile's ``kmodcov-guests``
 provisioner stands them up: one TAP, one /30 and one console port per guest.
 Both are hand-written copies of one table, so this module holds them equal,
@@ -12,6 +12,7 @@ import ast
 import ipaddress
 import json
 import re
+import subprocess
 import sys
 
 import pytest
@@ -19,7 +20,19 @@ import pytest
 import scripts.build_kmodcov_guest_images as builder
 from otto.host.factory import create_host_from_dict
 from otto.host.unix_host import UnixHost
-from tests._fixtures.kmodcov_guests import GUESTS
+from tests._fixtures import kmodcov_guests
+from tests._fixtures.kmodcov_guests import (
+    GUESTS,
+    guest_ids,
+    installed_assets,
+    kernel_cmdline,
+    kernel_entry,
+    load_guest_recipe,
+    machine_options,
+    qemu_binary,
+    test1_run_sh,
+)
+from tests._fixtures.kmodcov_toolchain import guest_toolchain
 from tests._fixtures.labdata import (
     element_of,
     entry_of,
@@ -30,10 +43,11 @@ from tests._fixtures.labdata import (
 )
 from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
 
-BLOCK = ipaddress.ip_network("203.0.113.64/27")
+BLOCKS = (ipaddress.ip_network("203.0.113.64/27"), ipaddress.ip_network("203.0.113.128/26"))
+"""The five 2.6 guests' block, then the newer guests' block."""
 HOP = "test1"
 LAB = "kmodcov"
-GCOV = "/home/vagrant/build/kmodcov-kernels/gcov-4.7-wrapper"
+KERNELS_DIR = "/home/vagrant/build/kmodcov-kernels"
 
 # id: (test1 side, guest side, TAP, console port) -- the one table both copies must equal.
 TABLE = {
@@ -42,12 +56,30 @@ TABLE = {
     "kg2625-64": ("203.0.113.73", "203.0.113.74", "kgeth-3", 2462),
     "kg2625-32": ("203.0.113.77", "203.0.113.78", "kgeth-4", 2463),
     "kg2632-64": ("203.0.113.81", "203.0.113.82", "kgeth-5", 2464),
+    "kg313-64": ("203.0.113.129", "203.0.113.130", "kgeth-6", 2465),
+    "kg313-64-gcov": ("203.0.113.133", "203.0.113.134", "kgeth-7", 2466),
+    "kg44-64": ("203.0.113.137", "203.0.113.138", "kgeth-8", 2467),
+    "kg44-64-gcov": ("203.0.113.141", "203.0.113.142", "kgeth-9", 2468),
+    "kg54-64": ("203.0.113.145", "203.0.113.146", "kgeth-10", 2469),
+    "kg54-64-gcov": ("203.0.113.149", "203.0.113.150", "kgeth-11", 2470),
+    "kg515-64": ("203.0.113.153", "203.0.113.154", "kgeth-12", 2471),
+    "kg515-64-gcov": ("203.0.113.157", "203.0.113.158", "kgeth-13", 2472),
+    "kg515-32": ("203.0.113.161", "203.0.113.162", "kgeth-14", 2473),
+    "kg515-32-gcov": ("203.0.113.165", "203.0.113.166", "kgeth-15", 2474),
+    "kg617-64": ("203.0.113.169", "203.0.113.170", "kgeth-16", 2475),
+    "kg617-64-gcov": ("203.0.113.173", "203.0.113.174", "kgeth-17", 2476),
 }
+FIVE = ("kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64")
 
 _PROVISIONER = re.compile(
     r'vm\.vm\.provision "shell", name: "kmodcov-guests".*?^\s*SHELL$', re.DOTALL | re.MULTILINE
 )
-_ENTRY = re.compile(r'"(kg\d{4}-\d{2}):(x86_64|i386):([\d.]+):([\d.]+):(kgeth-\d+):(\d+)"')
+_ENTRY = re.compile(r'"(kg\d{2,4}-\d{2}(?:-gcov)?):([\d.]+):([\d.]+):(kgeth-\d+):(\d+)"')
+_GOLDEN = TESTS_ROOT / "unit/host/data/kmodcov_run_sh"
+"""Each published guest's ``run.sh``. A 2.6 guest's is the text test1 got before the
+helper rendered it: the Vagrantfile heredoc expanded for its row, so a comparison is
+against the text the guest boots with, not the escaped source. A newer guest's was
+rendered by the helper when the guest was published, and holds it from drifting."""
 
 
 @pytest.fixture(autouse=True)
@@ -71,12 +103,9 @@ def _provisioner() -> str:
     return match.group(0)
 
 
-def _recipe() -> dict:
-    return json.loads((CHECKOUT_ROOT / "scripts/kmodcov_guests/recipe.json").read_text())["kernels"]
-
-
-def test_the_lab_declares_the_five_guests_in_the_recipe_order():
+def test_the_lab_declares_every_guest_in_the_recipe_order():
     assert [g["element"] for g in _guests()] == list(GUESTS) == list(TABLE)
+    assert list(GUESTS) == guest_ids(load_guest_recipe())
 
 
 def test_each_guest_and_its_test1_side_are_the_two_hosts_of_its_slash_30():
@@ -85,7 +114,7 @@ def test_each_guest_and_its_test1_side_are_the_two_hosts_of_its_slash_30():
     for g in _guests():
         hop_ip, guest_ip, _, _ = TABLE[g["element"]]
         net = ipaddress.ip_network(f"{hop_ip}/30", strict=False)
-        assert net.subnet_of(BLOCK)
+        assert net.subnet_of(BLOCKS[0 if g["element"] in FIVE else 1])
         assert [str(h) for h in net.hosts()] == [hop_ip, guest_ip]
         assert g["ip"] == guest_ip
         assert g["interfaces"] == {"eth0": {"ip": guest_ip, "subnet": str(net)}}
@@ -116,6 +145,8 @@ def test_console_ports_are_unique_across_the_lab():
     for g in _guests():
         assert g["console_options"]["server"] == HOP
         assert g["console_options"]["port"] == TABLE[g["element"]][3]
+        # QEMU's telnet listener leaves a 0xFF byte from the guest as it is.
+        assert g["console_options"]["escapes_iac"] is False
 
 
 def test_each_guest_is_behind_test1_in_the_kmodcov_lab_only():
@@ -127,7 +158,7 @@ def test_each_guest_is_behind_test1_in_the_kmodcov_lab_only():
         assert g["valid_terms"] == ["telnet", "ssh", "console"]
         assert g["valid_transfers"] == ["shell", "nc"]
         assert g["creds"] == [{"login": "root", "password": "otto"}]
-        assert g["toolchain"]["gcov"] == GCOV
+        assert g["toolchain"]["gcov"] == f"{KERNELS_DIR}/{guest_toolchain(g['element']).wrapper}"
     assert (
         LAB in next(h for h in flat_hosts("tech1", with_labs=True) if h["element"] == HOP)["labs"]
     )
@@ -143,48 +174,135 @@ def test_each_guest_entry_builds_a_busybox_host():
         assert host.hop == HOP
 
 
-def test_the_loaded_kmodcov_lab_builds_test1_and_the_five_guests():
+def test_the_loaded_kmodcov_lab_builds_test1_and_every_guest():
     lab = load_tech_lab(LAB)
     assert set(lab.hosts) - {"local"} == {HOP, *(f"{gid}-qemu" for gid in GUESTS)}
 
 
 def test_the_provisioner_table_is_the_lab_table():
     rows = _ENTRY.findall(_provisioner())
-    recipe = _recipe()
+    recipe = load_guest_recipe()
     assert [r[0] for r in rows] == list(GUESTS)
-    for gid, arch, hop_ip, guest_ip, tap, port in rows:
+    for gid, hop_ip, guest_ip, tap, port in rows:
         assert (hop_ip, guest_ip, tap, int(port)) == TABLE[gid]
-        assert arch == recipe[gid]["arch"]
+        assert kernel_entry(recipe, gid)["arch"] in ("x86_64", "i386")
 
 
-def test_the_provisioner_boots_with_the_smoke_machine_options():
-    """The options the images were proven with, read from the smoke itself."""
+def test_the_2_6_guests_read_with_gcov_4_7_and_the_newer_with_their_column_s_gcov():
+    gcov = {g["element"]: g["toolchain"]["gcov"].rsplit("/", 1)[1] for g in _guests()}
+    assert {gcov[g] for g in FIVE} == {"gcov-4.7-wrapper"}
+    assert gcov["kg313-64-gcov"] == "gcov-4.8-wrapper"
+    assert gcov["kg515-32"] == "gcov-11-wrapper"
+    assert gcov["kg617-64"] == "gcov-15-wrapper"
+
+
+def _run_sh(gid: str, row: "tuple[str, str, str, int]") -> str:
+    hop_ip, guest_ip, tap, port = row
+    return test1_run_sh(gid, hop_ip=hop_ip, guest_ip=guest_ip, tap=tap, port=port)
+
+
+@pytest.mark.parametrize("gid", list(TABLE))
+def test_run_sh_of_each_guest_is_its_golden(gid: str):
+    assert _run_sh(gid, TABLE[gid]) == (_GOLDEN / f"{gid}.sh").read_text()
+
+
+def test_run_sh_of_every_recipe_guest_uses_its_resolved_machine():
+    recipe = load_guest_recipe()
+    ids = guest_ids(recipe)
+    assert len(ids) == 17
+    for gid in ids:
+        row = TABLE[gid]
+        hop_ip, guest_ip = row[0], row[1]
+        entry = kernel_entry(recipe, gid)
+        text = _run_sh(gid, row)
+        options = machine_options(entry)
+        assert f"    -m {options[options.index('-m') + 1]} \\\n" in text, gid
+        cmdline = kernel_cmdline(gid, entry, ip=guest_ip, mask="255.255.255.252", gw=hop_ip)
+        assert f'    -append "{cmdline}" \\\n' in text, gid
+        assert f"exec {qemu_binary(gid)} \\\n" in text, gid
+        assert f"-device {builder.GUEST_NIC},netdev=n0" in text
+        assert "-no-acpi" not in text  # kg2632-64 calibrates its clock through ACPI
+    kg44 = _run_sh("kg44-64", TABLE["kg44-64"])
+    assert "    -m 512 \\\n" in kg44
+    assert kg44.count('otto.host=kg44-64 pci=noacpi debug_pagealloc=on" \\\n') == 1
+    assert "exec qemu-system-i386 \\\n" in _run_sh("kg515-32-gcov", TABLE["kg515-32-gcov"])
+
+
+def test_installed_assets_follow_the_word_size():
+    assert installed_assets("kg515-32-gcov") == ["kg515-32-gcov.bzImage", "initramfs-32.cpio.gz"]
+    assert installed_assets("kg515-32") == ["kg515-32.bzImage", "initramfs-32.cpio.gz"]
+    assert installed_assets("kg617-64-gcov")[1] == "initramfs-64.cpio.gz"
+    for gid in guest_ids(load_guest_recipe()):
+        assert not [a for a in installed_assets(gid) if a.endswith("-buildtree.tar.xz")], gid
+
+
+def _cli(*args: str) -> "subprocess.CompletedProcess[str]":
+    """The helper as test1 runs it: the system interpreter, isolated."""
+    return subprocess.run(
+        ["python3", "-I", kmodcov_guests.__file__, *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+def test_the_cli_prints_and_refuses():
+    shown = _cli("run-sh", "kg2616-64", "203.0.113.65", "203.0.113.66", "kgeth-1", "2460")
+    assert (shown.returncode, shown.stderr) == (0, "")
+    assert shown.stdout == (_GOLDEN / "kg2616-64.sh").read_text()
+    listed = _cli("installed-assets", "kg515-32-gcov")
+    assert (listed.returncode, listed.stdout) == (
+        0,
+        "kg515-32-gcov.bzImage\ninitramfs-32.cpio.gz\n",
+    )
+    wrong = _cli("run-sh", "kg2616-64")
+    assert wrong.returncode == 2
+    assert wrong.stderr.startswith("usage: kmodcov_guests.py asset|input <name> | ")
+    unknown = _cli("run-sh", "kgX-64", "203.0.113.65", "203.0.113.66", "kgeth-1", "2460")
+    assert unknown.returncode == 1
+    assert unknown.stderr.startswith("kgX-64: ")
+
+
+def test_the_provisioner_uses_the_helper_for_assets_and_run_sh():
     body = _provisioner()
-    run_sh = body.split('cat > "$D/$id/run.sh"', 1)[1].split("\nEOF", 1)[0]
-    groups: "list[str]" = []
-    for opt in builder.MACHINE_OPTIONS:
-        if opt.startswith("-") or not groups:
-            groups.append(opt)
-        else:
-            groups[-1] += f" {opt}"
-    at = [run_sh.find(f"    {g} \\\\\\\\\n") for g in groups]
-    assert -1 not in at, dict(zip(groups, at, strict=True))
-    assert at == sorted(at)
-    assert f"-device {builder.GUEST_NIC},netdev=n0" in body
-    assert "-no-acpi" not in body  # kg2632-64 calibrates its clock through ACPI
-    assert "qemu-system-${arch}" in body
-    assert "otto.ip=${gip} otto.mask=255.255.255.252 otto.gw=${hip}" in body
+    assert 'for asset in $(python3 -I "$FETCH" installed-assets "$id")' in body
+    assert (
+        'python3 -I "$FETCH" run-sh "$id" "$hip" "$gip" "$tap" "$port" > "$D/$id/run.sh.part"'
+        in body
+    )
+    assert 'python3 -I "$FETCH" installed-assets "$id" > /dev/null' in body
+    assert 'mv -f "$D/$id/run.sh.new" "$D/$id/run.sh"' in body
+    repair = body.index('chown vagrant:vagrant "$D/$id/run.sh"')
+    assert body.index('chmod 0755 "$D/$id/run.sh"') > repair > body.index("run.sh.new")
+    for gone in ("exec qemu-system", "-m 256", "*-32) word=32"):
+        assert gone not in body, gone
     assert "systemctl daemon-reload" in body
     assert "systemctl enable" not in body
 
 
+def test_the_provisioner_boots_with_the_smoke_machine_options():
+    """The options the images were proven with, read from the smoke itself, in its order."""
+    for gid, row in TABLE.items():
+        text = _run_sh(gid, row)
+        groups: "list[str]" = []
+        for opt in machine_options(kernel_entry(load_guest_recipe(), gid)):
+            if opt.startswith("-") or not groups:
+                groups.append(opt)
+            else:
+                groups[-1] += f" {opt}"
+        at = [text.find(f"    {g} \\\n") for g in groups]
+        assert -1 not in at, dict(zip(groups, at, strict=True))
+        assert at == sorted(at)
+
+
 def test_the_console_log_keeps_every_boot_behind_a_marker():
-    body = _provisioner()
-    assert "logfile=/var/log/kmodcov-guests/${id}.serial,logappend=on" in body
-    marker = re.search(r'echo "(=== kmodcov-guest \$id boot [^"]*===)"', body)
+    text = _run_sh("kg2616-64", TABLE["kg2616-64"])
+    assert "logfile=/var/log/kmodcov-guests/kg2616-64.serial,logappend=on" in text
+    marker = re.search(r'echo "(=== kmodcov-guest kg2616-64 boot [^"]*===)"', text)
     assert marker, "run.sh appends no boot marker to the console log"
-    assert marker.group(1) == "=== kmodcov-guest $id boot \\\\$(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
-    assert ">> /var/log/kmodcov-guests/$id.serial" in body
+    assert marker.group(1) == "=== kmodcov-guest kg2616-64 boot $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+    assert ">> /var/log/kmodcov-guests/kg2616-64.serial" in text
 
 
 def test_the_template_unit_cannot_be_enabled():

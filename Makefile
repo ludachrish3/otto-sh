@@ -1597,8 +1597,22 @@ KMODCOV_CROSS_KDIR ?= /home/vagrant/build/linux-6.8
 KMODCOV_KERNELS ?= x86_64-cross,2.6.16-x86_64,2.6.16-i386,2.6.25-x86_64,2.6.25-i386,2.6.32,2.6.32-guest,3.13,4.4,5.4,5.15,6.17
 KMODCOV_KERNELS_DIR ?= /home/vagrant/build/kmodcov-kernels
 # The guest cells: <guest>/<compiler>, each guest booted on test1 for its own tests.
-KMODCOV_GUEST_CELLS ?= kg2616-64/gcc47,kg2616-32/gcc47,kg2625-64/gcc47,kg2625-32/gcc47,kg2632-64/gcc47,kg2616-64/clang21,kg2616-32/clang21,kg2625-64/clang21,kg2625-32/clang21,kg2632-64/clang21
-KMODCOV_TIMEOUT := 3600s
+# Empty, the suite takes its default set from the pins and the route-support
+# table (tests/_fixtures/kmodcov_route_support.json): every published base
+# guest's gcc cell, and its clang21 cell where that tree's route is supported.
+KMODCOV_GUEST_CELLS ?=
+# The kernel-gcov twins the paired module-vs-kernel-method run covers, by id.
+# Empty, the suite takes every published twin.
+KMODCOV_METHOD_GUESTS ?=
+# 1 (the default) provisions each guest's build tree just before its cells and
+# removes it after, so the lane never holds every tree at once; 0 uses the
+# trees already provisioned under KMODCOV_KERNELS_DIR.
+KMODCOV_STAGE_TREES ?= 1
+# The bound on the whole lane. With every published guest, the guest cells
+# alone measured about 34 minutes (88 to 239 s a session) and the method pairs
+# about 19 (119 to 249 s a pair), on top of the toolchain and kernel builds;
+# KMODCOV_GUEST_CELLS and KMODCOV_METHOD_GUESTS select a subset.
+KMODCOV_TIMEOUT := 7200s
 KMODCOV_MATRIX_CANDIDATE := reports/.kmodcov-matrix-candidate.json
 # A VERIFY LANE, like `conformance-bed`: it folds into
 # $(KMODCOV_MATRIX_CANDIDATE), judges that against the committed matrix (a
@@ -1606,11 +1620,11 @@ KMODCOV_MATRIX_CANDIDATE := reports/.kmodcov-matrix-candidate.json
 # lane is red (the lane's own exit status still wins);
 # `make release-kmodcov-matrix` copies the judged candidate over the matrix.
 # The lane takes the bed lease, reaps and drives the real bed: do not dry-run it.
-kmodcov: ## Run the otto_kmodcov toolchain proofs (`kmodcov`-marked; excluded from every default lane): rebuild the kernel-module fixture with each compiler in KMODCOV_TOOLCHAINS and run the kmod coverage e2e on the bed per compiler, then build it for every kernel in KMODCOV_KERNELS: the x86_64 cross build from the source tree at KMODCOV_CROSS_KDIR on the host, and each provisioned kernel under KMODCOV_KERNELS_DIR inside a container image of its own era (scripts/provision_kmodcov_kernels.sh), then run the conformance suite on each old-kernel guest cell in KMODCOV_GUEST_CELLS, one guest at a time booted on test1. Dev VM only; a missing compiler, tree or image FAILS. Invoked through `make release-kmodcov-matrix` by `make release`. JUnit XML lands in reports/junit/kmodcov/. Verifies against the committed matrix and leaves the tree clean: it folds what it measured into the candidate reports/.kmodcov-matrix-candidate.json and a downgrade fails the lane; `make release-kmodcov-matrix` copies the judged candidate over the matrix.
+kmodcov: ## Run the otto_kmodcov toolchain proofs (`kmodcov`-marked; excluded from every default lane): rebuild the kernel-module fixture with each compiler in KMODCOV_TOOLCHAINS and run the kmod coverage e2e on the bed per compiler, then build it for every kernel in KMODCOV_KERNELS: the x86_64 cross build from the source tree at KMODCOV_CROSS_KDIR on the host, and each provisioned kernel under KMODCOV_KERNELS_DIR inside a container image of its own era (scripts/provision_kmodcov_kernels.sh), then run the conformance suite on each old-kernel guest cell in KMODCOV_GUEST_CELLS, one guest at a time booted on test1, and the paired module-vs-kernel-method run on each kernel-gcov twin in KMODCOV_METHOD_GUESTS. Each guest's build tree is staged just before its cells and removed after (KMODCOV_STAGE_TREES=1, the default; 0 uses the trees already provisioned). Dev VM only; a missing compiler, tree or image FAILS. Invoked through `make release-kmodcov-matrix` by `make release`. JUnit XML lands in reports/junit/kmodcov/. Verifies against the committed matrix and leaves the tree clean: it folds what it measured into the candidate reports/.kmodcov-matrix-candidate.json and a downgrade fails the lane; `make release-kmodcov-matrix` copies the judged candidate over the matrix.
 	$(call bed_acquire,kmodcov)
 	$(call bed_reap)
-	@$(SAY) "pytest: otto_kmodcov toolchain proofs ($(KMODCOV_TOOLCHAINS); kernels $(KMODCOV_KERNELS); guest cells $(KMODCOV_GUEST_CELLS); cross tree $(KMODCOV_CROSS_KDIR))"
-	@OTTO_KMODCOV_TOOLCHAINS="$(KMODCOV_TOOLCHAINS)" OTTO_KMODCOV_CROSS_KDIR="$(KMODCOV_CROSS_KDIR)" OTTO_KMODCOV_KERNELS="$(KMODCOV_KERNELS)" OTTO_KMODCOV_KERNELS_DIR="$(KMODCOV_KERNELS_DIR)" OTTO_KMODCOV_GUEST_CELLS="$(KMODCOV_GUEST_CELLS)" \
+	@$(SAY) "pytest: otto_kmodcov toolchain proofs ($(KMODCOV_TOOLCHAINS); kernels $(KMODCOV_KERNELS); guest cells $(or $(KMODCOV_GUEST_CELLS),the default set); method guests $(or $(KMODCOV_METHOD_GUESTS),every published twin); tree staging $(KMODCOV_STAGE_TREES); cross tree $(KMODCOV_CROSS_KDIR))"
+	@OTTO_KMODCOV_TOOLCHAINS="$(KMODCOV_TOOLCHAINS)" OTTO_KMODCOV_CROSS_KDIR="$(KMODCOV_CROSS_KDIR)" OTTO_KMODCOV_KERNELS="$(KMODCOV_KERNELS)" OTTO_KMODCOV_KERNELS_DIR="$(KMODCOV_KERNELS_DIR)" OTTO_KMODCOV_GUEST_CELLS="$(KMODCOV_GUEST_CELLS)" OTTO_KMODCOV_METHOD_GUESTS="$(KMODCOV_METHOD_GUESTS)" OTTO_KMODCOV_STAGE_TREES="$(KMODCOV_STAGE_TREES)" \
 	    timeout $(TIMEOUT_FLAGS) $(KMODCOV_TIMEOUT) \
 	    uv run pytest -m "kmodcov" -n0 --no-cov $(call junitxml,kmodcov); \
 	  lane=$$?; $(call verify_matrix,schemas/kmodcov_matrix.json,scripts.collate_kmodcov_matrix,$(KMODCOV_MATRIX_CANDIDATE)); verify=$$?; \

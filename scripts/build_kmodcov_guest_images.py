@@ -112,8 +112,12 @@ from tests._fixtures.busybox import (  # noqa: E402
     verify_busybox,
 )
 from tests._fixtures.kmodcov_guests import (  # noqa: E402
+    GUEST_NIC,
+    MACHINE_OPTIONS,  # noqa: F401 -- the smoke's machine, still read here by its tests
     guest_ids,
+    kernel_cmdline,
     kernel_entry,
+    machine_options,
     published_guests,
     word_of_entry,
 )
@@ -1316,28 +1320,6 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-MACHINE_OPTIONS: "tuple[str, ...]" = (
-    "-m",
-    "256",
-    # Two sockets, not QEMU's default of two cores in one: 2.6.16 reads the
-    # MP table and brings up one CPU of a two-core socket.
-    "-smp",
-    "2,sockets=2,cores=1,threads=1",
-    "-nographic",
-    "-no-reboot",
-)
-"""The machine the smoke boots a guest on, at the default memory. test1's kmodcov-guest
-units boot the same one (the Vagrantfile's kmodcov-guests provisioner; a unit test holds
-them equal)."""
-
-
-def machine_options(kernel: dict) -> "list[str]":
-    """Return :data:`MACHINE_OPTIONS` with *kernel*'s smoke memory (MB) as ``-m``."""
-    options = list(MACHINE_OPTIONS)
-    options[options.index("-m") + 1] = str(kernel.get("smoke", {}).get("memory_mb", 256))
-    return options
-
-
 def release_pattern(kernel: dict) -> "re.Pattern[str]":
     """Return the pattern whose first group is *kernel*'s ``uname -r`` on its own line."""
     regex = kernel.get("smoke", {}).get("release_regex", r"^(2\.6\.\d+\.\d+)\s*$")
@@ -1362,16 +1344,6 @@ def release_refusal(kernel: dict, release: str) -> "str | None":
     return None
 
 
-def kernel_cmdline(gid: str, kernel: dict) -> str:
-    """Return the kernel command line a guest boots with: the lab address, then the entry's."""
-    line = (
-        "console=ttyS0 panic=1 otto.ip=10.0.2.15 otto.mask=255.255.255.0 "
-        f"otto.gw=10.0.2.2 otto.host={gid}"
-    )
-    extra = " ".join(kernel.get("cmdline", []))
-    return f"{line} {extra}" if extra else line
-
-
 def smoke_module_command(gid: str, kernel: dict) -> str:
     """Return the ``make`` line that builds the smoke module against *gid*'s build tree."""
     return " ".join(
@@ -1383,10 +1355,6 @@ def smoke_module_command(gid: str, kernel: dict) -> str:
             "modules",
         ]
     )
-
-
-GUEST_NIC = "e1000"
-"""The NIC model the guest kernels' configs carry a driver for."""
 
 
 def _qemu(arch: str, explicit: "str | None") -> str:

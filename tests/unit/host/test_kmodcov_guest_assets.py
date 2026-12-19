@@ -24,9 +24,9 @@ ROOT = CHECKOUT_ROOT
 PINS = ROOT / "tests" / "_fixtures" / "kmodcov_guest_pins.json"
 WORKFLOW = ROOT / ".github" / "workflows" / "kmodcov-guest-images.yml"
 _FIVE_IDS = ("kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64")
-RELEASE_BASE = (
-    "https://github.com/ludachrish3/otto-sh/releases/download/ci-assets-kmodcov-guests-1/"
-)
+_RELEASES = "https://github.com/ludachrish3/otto-sh/releases/download/"
+RELEASE_BASE = f"{_RELEASES}ci-assets-kmodcov-guests-1/"
+RELEASE_2_BASE = f"{_RELEASES}ci-assets-kmodcov-guests-2/"
 
 
 def _pins() -> dict:
@@ -58,7 +58,8 @@ def test_pins_cover_every_recipe_output():
 def test_the_published_guests_are_the_pinned_ids_in_recipe_order():
     pins = _pins()["assets"]
     assert tuple(g for g in GUEST_IDS if f"{g}.bzImage" in pins) == kmodcov_guests.GUESTS
-    assert tuple(_FIVE_IDS) == kmodcov_guests.GUESTS
+    assert tuple(GUEST_IDS) == kmodcov_guests.GUESTS
+    assert kmodcov_guests.GUESTS[: len(_FIVE_IDS)] == _FIVE_IDS
 
 
 def test_word_and_release_come_from_the_recipe():
@@ -263,8 +264,17 @@ def test_fetch_url_is_the_release_only():
     pins = _pins()
     assert pins["release"] == "ci-assets-kmodcov-guests-1"
     assert pins["inputs_release"] == "ci-assets-kmodcov-inputs-2"
+    later = pins["asset_release"]
+    assert set(later.values()) == {"ci-assets-kmodcov-guests-2"}
+    # Release 2 holds the newer guests' 48 files; the five 2.6 guests and the
+    # shared userland (24 files) stay in release 1.
+    assert len(later) == 48
+    assert len(pins["assets"]) - len(later) == 24
     for name in pins["assets"]:
-        assert kmodcov_guests.url_for(name) == RELEASE_BASE + name
+        gid = next((g for g in GUEST_IDS if name.startswith((f"{g}.", f"{g}-"))), None)
+        newer = gid is not None and gid not in _FIVE_IDS
+        assert (name in later) == newer, name
+        assert kmodcov_guests.url_for(name) == (RELEASE_2_BASE if newer else RELEASE_BASE) + name
 
 
 def _steps() -> "list[dict]":

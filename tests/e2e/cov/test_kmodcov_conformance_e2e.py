@@ -1,18 +1,18 @@
 """otto_kmodcov conformance on the old-kernel guests: real loads, exact counts, one cell at a time.
 
-    OTTO_KMODCOV_GUEST_CELLS=kg2625-64/gcc47 uv run pytest \\
+    OTTO_KMODCOV_GUEST_CELLS=kg2625-64/gcc uv run pytest \\
         tests/e2e/cov/test_kmodcov_conformance_e2e.py -m kmodcov -n0 --no-cov
 
 (`make kmodcov` sets the variable from KMODCOV_GUEST_CELLS.) A cell is one guest
 and one build route (tests/e2e/cov/_kmodcov_cells.py). Per cell the library, the
 demo and the second consumer are built on the dev VM against the guest's
-published build tree, with gcc 4.7 through kbuild or with clang 21 by the
+published build tree, with the guest kernel's era gcc through kbuild or with clang 21 by the
 reference's no-kbuild script, and the other family's demo with the other route;
 the guest is booted once (tests/e2e/cov/_kmodcov_guests.py), the modules are
 carried to it through test1, and every test loads what it needs from nothing
 loaded and an empty ``cov_dir`` (``fresh_modules``), so the tests pass in any
 order and alone. Every result is read over telnet, never the serial console;
-counters are read from the ``.gcda`` files fetched off the guest by gcov 4.7 or,
+counters are read from the ``.gcda`` files fetched off the guest by that gcc's gcov or,
 on a clang cell, by llvm-cov 21 (also the guest's ``toolchain.gcov`` for that
 cell's ``otto test --cov``).
 The kernel log is read in windows that leave no line unread
@@ -114,6 +114,7 @@ from otto.coverage.store.model import CoverageStore
 from otto.host.factory import create_host_from_dict
 from otto.kmodcov import interface_of, modinfo_version
 from tests._fixtures.kmodcov_kernel_log import kernel_log_faults
+from tests._fixtures.kmodcov_matrix import CLEARANCE, cleared
 from tests._fixtures.labdata import element_for, host_data
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e._otto_subprocess import PROJECT5, run_otto
@@ -125,20 +126,20 @@ from tests.e2e.cov._kmod_assertions import (
 from tests.e2e.cov._kmodcov_cells import (
     CELL_LAB,
     CELL_REPORT_LAB,
-    COMPILER_VERSIONS,
-    GCOV47,
     IN_PLACE_TREES,
     LLVM_COV,
     KernelLogWatch,
     build_cell,
     cell_overlay,
     cells_from_env,
+    compiler_version,
     line_counts,
     ottopath,
+    staged_order,
     trees_kept_as_found,
+    unknown_symbol,
 )
 from tests.e2e.cov._kmodcov_guests import LAB, RESULTS_DIR, guest_session, hop_context
-from tests.e2e.cov._kmodcov_observation import attribution_cleared
 from tests.e2e.cov._project5_build import (
     DEMO2_SRC,
     DEMO_SRC,
@@ -156,7 +157,8 @@ pytestmark = [
     pytest.mark.xdist_group("kmodcov_guests"),
 ]
 
-CELLS = cells_from_env()
+# Every cell of one build tree runs back to back: one staging of the tree serves them.
+CELLS = staged_order(cells_from_env())
 KMODCOV_H = CHECKOUT_ROOT / "src" / "otto" / "kmodcov" / "kmodcov.h"
 KMODCOV_N = int(
     re.search(r"^#define KMODCOV_INTERFACE (\d+)$", KMODCOV_H.read_text(), re.MULTILINE).group(1)  # type: ignore[union-attr]
@@ -207,13 +209,14 @@ class CellSession:
 
 
 @pytest.fixture(scope="module", params=[c.column for c in CELLS], ids=[c.id for c in CELLS])
-def kmodcov_guest(request, tmp_path_factory):
+def kmodcov_guest(request, tmp_path_factory, kmodcov_tree_stager):
     """The cell, built on the dev VM, its guest booted once, the modules pushed to it."""
     (c,) = [c for c in CELLS if c.column == request.param]
+    kmodcov_tree_stager.hold([c.kernel_id])
     if c.needs_attribution:
-        assert attribution_cleared(), (
-            f"{c.id}: the 2.6.16 cells run only while FINDINGS-5-attribution.md's first "
-            "line clears them"
+        assert cleared(c.column), (
+            f"{c.id}: the cell runs only while the first line of its clearance note, "
+            f"{CLEARANCE[c.column]}, clears it"
         )
     results = RESULTS_DIR / "cells" / c.column
     if results.exists():
@@ -242,7 +245,7 @@ def kmodcov_guest(request, tmp_path_factory):
                 Toolchain(
                     c.column,
                     {},
-                    compiler_version=COMPILER_VERSIONS[c.compiler],
+                    compiler_version=compiler_version(c),
                     kernel_release=release,
                 ),
             )
@@ -272,7 +275,7 @@ async def _prepare(session: CellSession) -> str:
         res = await host.exec(f"mkdir -p {REMOTE}")
         assert res.retcode == 0, res.output
         other = session.scratch / "otto_kmod_demo_other.ko"
-        shutil.copy(session.build.other_family_ko, other)
+        shutil.copy(session.build.control.ko, other)
         for ko in (session.build.lib_ko, session.build.demo_ko, session.build.demo2_ko, other):
             put = await host.put(ko, Path(REMOTE))
             assert put.status.is_ok, f"pushing {ko.name} to {session.cell.guest}: {put}"
@@ -366,6 +369,7 @@ class Guest:
             data,
             self.session.scratch / "gcov" / module,
             self.session.cell.gcov,
+            DEMO2_SRC if module == DEMO2 else DEMO_SRC,
         )
         return {f"{unit}.c": lines for unit, lines in counts.items()}
 
@@ -616,22 +620,6 @@ async def test_two_consumers_keep_independent_counts(kmodcov_guest, guest):
     assert hits(await guest.counts(DEMO), ENQUEUED) == 3 + 1
 
 
-OTHER_FAMILY_HOOKS = {
-    # A clang 21 consumer on a gcc library: clang's gcov hooks.
-    "gcc47": {
-        "llvm_gcda_emit_arcs",
-        "llvm_gcda_emit_function",
-        "llvm_gcda_end_file",
-        "llvm_gcda_start_file",
-        "llvm_gcda_summary_info",
-        "llvm_gcov_init",
-    },
-    # A gcc 4.7 consumer on a clang library: gcc's.
-    "clang21": {"__gcov_init", "__gcov_merge_add"},
-}
-"""The symbols the other family's demo leaves unresolved, by the cell's compiler."""
-
-
 async def test_a_consumer_from_the_other_compiler_family_is_refused(kmodcov_guest, guest):
     await guest.load(LIB)
     rc, out = await guest.insmod("otto_kmod_demo_other.ko", COV[DEMO])
@@ -639,9 +627,10 @@ async def test_a_consumer_from_the_other_compiler_family_is_refused(kmodcov_gues
     dmesg_tail = await guest.dmesg_tail()
     refusals = [line for line in dmesg_tail.splitlines() if "Unknown symbol" in line]
     assert any(DEMO in line for line in refusals), dmesg_tail
-    # The symbols named are the other family's hooks, which this library does not export.
-    missing = {line.rsplit(" ", 1)[1] for line in refusals if DEMO in line}
-    assert missing == OTHER_FAMILY_HOOKS[kmodcov_guest.cell.compiler], dmesg_tail
+    # The symbols named are exactly the other family's hooks the control's own
+    # `nm -u` lists, none of which this library exports.
+    missing = {unknown_symbol(line) for line in refusals if DEMO in line}
+    assert missing == kmodcov_guest.build.control.expected_unresolved, dmesg_tail
     assert DEMO not in await guest.ls("/sys/module")
 
 
@@ -681,8 +670,8 @@ async def test_otto_test_cov_end_to_end_report_has_exact_hits(kmodcov_guest, tmp
         tmp_path / "overlays", c.guest, gcov=LLVM_COV if c.compiler == "clang21" else None
     )
     # The coverage tool this cell's lab names for the guest, recorded with its banner:
-    # llvm-cov 21.1.8 for a clang cell (another llvm-cov is on PATH), the lab's
-    # gcov 4.7 wrapper for a gcc cell.
+    # llvm-cov 21.1.8 for a clang cell (another llvm-cov is on PATH), the gcov wrapper of
+    # the guest's build column under this run's kernels directory for a gcc cell.
     lab_doc = json.loads((tmp_path / "overlays" / "kmodcov_cell_lab.json").read_text())
     (element,) = [e for e in lab_doc["elements"] if e["name"] == c.guest]
     (gcov,) = {h["toolchain"]["gcov"] for h in element["hosts"]}
@@ -693,9 +682,9 @@ async def test_otto_test_cov_end_to_end_report_has_exact_hits(kmodcov_guest, tmp
         f"toolchain.gcov = {gcov}\n$ {gcov} --version\nexit {banner.returncode}\n"
         f"{banner.stdout}{banner.stderr}"
     )
-    assert gcov == str(LLVM_COV if c.compiler == "clang21" else GCOV47), gcov
+    assert gcov == c.gcov[0], gcov
     assert banner.returncode == 0, banner.stderr
-    assert COMPILER_VERSIONS[c.compiler] in banner.stdout.splitlines()[0], banner.stdout
+    assert compiler_version(c) in banner.stdout.splitlines()[0], banner.stdout
     xdir = tmp_path / "xdir"
     xdir.mkdir()
     report_dir = tmp_path / "report"

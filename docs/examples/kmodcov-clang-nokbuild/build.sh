@@ -1,14 +1,16 @@
 #!/bin/bash
 # Build otto_kmodcov and one instrumented consumer with clang, without kbuild:
 # one compile line per file, two hand-written module descriptors, two links,
-# and the symbol check modpost would have done. Written for x86_64 kernel
-# trees older than 2.6.32, and for i386 trees that keep their default
-# sub-architecture headers in include/asm-i386/mach-default (to 2.6.23) or
-# include/asm-x86/mach-default (2.6.24 to 2.6.27); any other i386 tree is
-# refused. Only the default sub-architecture is handled: a kernel configured
-# for one with its own headers (voyager, visws, numaq, bigsmp, summit,
-# generic, es7000, rdc321x) is refused too. The target is the one the tree's autoconf.h configures. Adapt the
-# flags in compile() to your own makefiles.
+# and the symbol check modpost would have done. Written for x86_64 and i386
+# kernel trees from 2.6.16 to 6.17. An i386 tree keeps its default
+# sub-architecture headers in include/asm-i386/mach-default (to 2.6.23),
+# include/asm-x86/mach-default (2.6.24 to 2.6.27) or arch/x86/include/asm
+# (as 5.15 does); any other i386 tree is refused. Only the default
+# sub-architecture is handled: a kernel configured for one with its own
+# headers (voyager, visws, numaq, bigsmp, summit, generic, es7000, rdc321x)
+# is refused too. The target is the one the tree's autoconf.h configures.
+# Adapt the flags in compile() to your own makefiles. NM and READELF name
+# the nm and readelf to run (default nm, readelf).
 #
 #   build.sh --clang <clang> --ld <ld.lld|ld> --kdir <kernel tree>
 #            --lib <otto_kmodcov sources> --demo <consumer sources> --out <dir>
@@ -61,6 +63,7 @@ for opt in kdir:KDIR lib:LIB demo:CONSUMER; do
 done
 [ -z "$LOCAL" ] || [ -f "$LOCAL" ] || usage "--local $LOCAL: no such file"
 NM=${NM:-nm}
+READELF=${READELF:-readelf}
 PYTHON=${PYTHON:-python3}
 # Every path absolute, so the build does not depend on where it runs from.
 KDIR=$(realpath "$KDIR") LIB=$(realpath "$LIB") CONSUMER=$(realpath "$CONSUMER")
@@ -128,6 +131,17 @@ fi
 # has; a tree with neither is refused.
 ARCH_INCLUDE=()
 [ -d "$KDIR/arch/x86/include" ] && ARCH_INCLUDE=(-I"$KDIR/arch/x86/include")
+# A tree whose headers are split into kernel and user-space (uapi) halves,
+# with generated ones beside each, needs them all, in kbuild's order, the
+# architecture's first: needed by 3.13 (the oldest tree checked that needs
+# it), not needed by 2.6.32, which has no include/uapi.
+KERNEL_INCLUDE=(-I"$KDIR/include")
+if [ -d "$KDIR/include/uapi" ]; then
+  KERNEL_INCLUDE=()
+  ARCH_INCLUDE=(-I"$KDIR/arch/x86/include" -I"$KDIR/arch/x86/include/generated" -I"$KDIR/include"
+    -I"$KDIR/arch/x86/include/uapi" -I"$KDIR/arch/x86/include/generated/uapi"
+    -I"$KDIR/include/uapi" -I"$KDIR/include/generated/uapi")
+fi
 if [ $ARCH = x86_64 ]; then
   TARGET_FLAGS=(--target=x86_64-linux-gnu -m64 -mcmodel=kernel -mno-red-zone)
   LD_EMULATION=elf_x86_64
@@ -156,11 +170,14 @@ else
   for d in "$KDIR"/include/asm-i386/mach-default "$KDIR"/include/asm-x86/mach-default; do
     [ -d "$d" ] && MACH=$d
   done
-  if [ -z "$MACH" ]; then
-    echo "neither $KDIR/include/asm-i386/mach-default nor $KDIR/include/asm-x86/mach-default exists: the 32-bit mode handles only trees with one of them" >&2
+  # A tree that keeps those headers in arch/x86/include/asm with the rest
+  # (5.15 keeps mach_timer.h there) needs no directory of its own.
+  if [ -n "$MACH" ]; then
+    ARCH_INCLUDE+=(-I"$MACH")
+  elif [ ! -d "$KDIR/arch/x86/include/asm" ]; then
+    echo "none of $KDIR/include/asm-i386/mach-default, $KDIR/include/asm-x86/mach-default and $KDIR/arch/x86/include/asm exists: the 32-bit mode handles only trees with one of them" >&2
     exit 2
   fi
-  ARCH_INCLUDE+=(-I"$MACH")
 fi
 
 # rewrite_plt32 <ko>: after the module's last link, before anything reads it.
@@ -173,6 +190,19 @@ mkdir -p "$LIBOUT" "$MODOUT"
 
 LOCAL_INCLUDE=()
 [ -n "$LOCAL" ] && LOCAL_INCLUDE=(-include "$LOCAL")
+# The configuration every unit sees first. A tree with linux/kconfig.h has
+# kbuild force-include it: it includes the configuration and defines
+# IS_ENABLED, which the headers use: needed by 3.13 (the oldest tree checked
+# that needs it), not needed by 2.6.32, which has none.
+CONFIG_INCLUDE=(-include "$AUTOCONF")
+[ -f "$KDIR/include/linux/kconfig.h" ] && CONFIG_INCLUDE=(-include "$KDIR/include/linux/kconfig.h")
+# A tree whose module_param_call still checks the setter against the old
+# prototype without const (3.13 and 4.4 do, 5.4 does not) makes a setter
+# written for the new one an incompatible function pointer: the gcc of that
+# era warns, clang 16 and later refuse it unless told to warn too.
+PARAM_FLAGS=()
+grep -q __check_old_set_param "$KDIR/include/linux/moduleparam.h" 2>/dev/null \
+  && PARAM_FLAGS=(-Wno-error=incompatible-function-pointer-types)
 
 # compile <module name> <output dir> <source.c> [extra flags...]
 # The kernel's own flags for a module, KBUILD_MODNAME and KBUILD_BASENAME.
@@ -181,19 +211,24 @@ compile() {
   shift 3
   base=$(basename "$src" .c)
   "$CLANG" "${TARGET_FLAGS[@]}" -nostdinc -isystem "$("$CLANG" -print-resource-dir)/include" \
-    ${LOCAL_INCLUDE[@]+"${LOCAL_INCLUDE[@]}"} -I"$KDIR/include" ${ARCH_INCLUDE[@]+"${ARCH_INCLUDE[@]}"} -include "$AUTOCONF" \
+    ${LOCAL_INCLUDE[@]+"${LOCAL_INCLUDE[@]}"} ${KERNEL_INCLUDE[@]+"${KERNEL_INCLUDE[@]}"} ${ARCH_INCLUDE[@]+"${ARCH_INCLUDE[@]}"} "${CONFIG_INCLUDE[@]}" \
     -D__KERNEL__ -DMODULE -O2 \
     -mno-sse -mno-mmx -mno-sse2 -mno-3dnow -fno-pic -fno-common -fno-strict-aliasing \
     -fno-delete-null-pointer-checks -fno-strict-overflow -fno-stack-protector \
     -fno-omit-frame-pointer -fno-optimize-sibling-calls -fno-asynchronous-unwind-tables \
     -Wall -Wundef -Wstrict-prototypes -Wno-trigraphs -Wno-pointer-sign -Wno-format-security \
-    -Werror-implicit-function-declaration \
+    -Werror-implicit-function-declaration ${PARAM_FLAGS[@]+"${PARAM_FLAGS[@]}"} \
     "-DKBUILD_STR(s)=#s" "-DKBUILD_BASENAME=KBUILD_STR($base)" "-DKBUILD_MODNAME=KBUILD_STR($mod)" \
     "$@" -c -o "$dir/$base.o" "$src"
 }
 
 # The version magic line of a descriptor: the string given, or the tree's own.
 if [ -n "$VERMAGIC" ]; then VM="\"$VERMAGIC\""; else VM=VERMAGIC_STRING; fi
+# A tree whose linux/vermagic.h refuses any file but the module loader and
+# a descriptor (5.15 does; 5.4 does not) is told, as modpost tells it, that
+# the file including it is a descriptor.
+DESCRIPTOR_FLAGS=()
+grep -qs INCLUDE_VERMAGIC "$KDIR/include/linux/vermagic.h" && DESCRIPTOR_FLAGS=(-DINCLUDE_VERMAGIC)
 
 # --- The library: kmodcov.c and the clang backend, no coverage flags.
 compile otto_kmodcov "$LIBOUT" "$LIB/kmodcov.c"
@@ -216,8 +251,56 @@ __attribute__((section(".gnu.linkonce.this_module"))) = {
 static const char __module_depends[]
 __attribute__((used, section(".modinfo"))) = "depends=";
 EOF
-compile otto_kmodcov "$LIBOUT" "$LIBOUT/otto_kmodcov.mod.c"
-"$LD" -m $LD_EMULATION -r -o "$OUT/otto_kmodcov.ko" \
+# Where linux/export-internal.h defines KSYMTAB_FUNC, EXPORT_SYMBOL only
+# records an export in .export_symbol (at the label __export_symbol_<name>:
+# the license, then the namespace) and the descriptor carries the export
+# table (6.17 does; 5.15 has no linux/export-internal.h). The table is
+# written here from those records.
+# The table is built apart and appended only once every record is read, so
+# an unknown license leaves the descriptor as it was.
+if grep -qs KSYMTAB_FUNC "$KDIR/include/linux/export-internal.h"; then
+  TABLE=$LIBOUT/otto_kmodcov.exports.part
+  echo '#include <linux/export-internal.h>' > "$TABLE"
+  for obj in "$LIBOUT/kmodcov.o" "$LIBOUT/kmodcov_clang.o"; do
+    headers=$("$READELF" -S -W "$obj")
+    section=$(sed -n 's/^ *\[ *[0-9]*\] \.export_symbol  *[A-Z]*  *[0-9a-f]*  *\([0-9a-f]*\) .*/\1/p' <<< "$headers")
+    [ -n "$section" ] || continue
+    symbols=$("$NM" "$obj")
+    while read -r value _ label; do
+      case $label in __export_symbol_*) ;; *) continue ;; esac
+      sym=${label#__export_symbol_}
+      record=$(dd if="$obj" bs=1 skip=$((16#$section + 16#$value)) count=256 2>/dev/null | tr '\0' '\n')
+      { read -r license || license=''; read -r ns || ns=''; } <<< "$record"
+      case $license in
+        GPL) sec=_gpl ;;
+        '') sec='' ;;
+        *)
+          echo "$obj: unknown license '$license' for the export $sym" >&2
+          exit 1
+          ;;
+      esac
+      kind=DATA
+      grep -qE "^[0-9a-f]+ [Tt] $sym\$" <<< "$symbols" && kind=FUNC
+      echo "KSYMTAB_$kind($sym, \"$sec\", \"$ns\");" >> "$TABLE"
+    done <<< "$symbols"
+  done
+  cat "$TABLE" >> "$LIBOUT/otto_kmodcov.mod.c"
+  rm "$TABLE"
+fi
+compile otto_kmodcov "$LIBOUT" "$LIBOUT/otto_kmodcov.mod.c" ${DESCRIPTOR_FLAGS[@]+"${DESCRIPTOR_FLAGS[@]}"}
+# A tree whose exports sit in one section per symbol (___ksymtab+<name>)
+# merges them into the tables the loader reads (__ksymtab, __ksymtab_gpl)
+# with its module linker script at each module's last link, as kbuild does:
+# 3.13, 4.4 and 5.4 name it scripts/module-common.lds, 5.15 and 6.17
+# scripts/module.lds. 2.6.32's merges no export and is not needed.
+MODULE_LDS=()
+for lds in "$KDIR/scripts/module.lds" "$KDIR/scripts/module-common.lds"; do
+  if grep -qs '___ksymtab' "$lds"; then
+    MODULE_LDS=(-T "$lds")
+    break
+  fi
+done
+"$LD" -m $LD_EMULATION -r ${MODULE_LDS[@]+"${MODULE_LDS[@]}"} -o "$OUT/otto_kmodcov.ko" \
   "$LIBOUT/kmodcov.o" "$LIBOUT/kmodcov_clang.o" "$LIBOUT/otto_kmodcov.mod.o"
 rewrite_plt32 "$OUT/otto_kmodcov.ko"
 
@@ -260,12 +343,12 @@ __attribute__((section(".gnu.linkonce.this_module"))) = {
 static const char __module_depends[]
 __attribute__((used, section(".modinfo"))) = "depends=otto_kmodcov";
 EOF
-compile "$NAME" "$MODOUT" "$MODOUT/$NAME.mod.c"
+compile "$NAME" "$MODOUT" "$MODOUT/$NAME.mod.c" ${DESCRIPTOR_FLAGS[@]+"${DESCRIPTOR_FLAGS[@]}"}
 
 # Begin sentinel first, end sentinel last: they bracket the constructors
 # otto_kmodcov walks. Then the descriptor, in a second link.
 "$LD" -m $LD_EMULATION -r -T "$LIB/kmodcov.lds" -o "$MODOUT/$NAME.o" "$MODOUT/kmodcov_begin.o" ${UNIT_OBJS[@]+"${UNIT_OBJS[@]}"} "$MODOUT/kmodcov_end.o"
-"$LD" -m $LD_EMULATION -r -o "$OUT/$NAME.ko" "$MODOUT/$NAME.o" "$MODOUT/$NAME.mod.o"
+"$LD" -m $LD_EMULATION -r ${MODULE_LDS[@]+"${MODULE_LDS[@]}"} -o "$OUT/$NAME.ko" "$MODOUT/$NAME.o" "$MODOUT/$NAME.mod.o"
 rewrite_plt32 "$OUT/$NAME.ko"
 
 # --- The symbol check modpost would have done: every undefined symbol is
@@ -286,6 +369,14 @@ check() { # <ko> <export lists...>
     }
   done
 }
+# The loader reads the library's exports only from its __ksymtab tables:
+# on a tree whose exports can sit in per-symbol sections, none is left.
+# grep -c reads to the end, for the reason given for the version tag.
+if grep -qs '___ksymtab' "$KDIR/include/linux/export.h" "$KDIR/include/linux/export-internal.h" "$KDIR/include/linux/module.h" \
+  && [ "$("$READELF" -S -W "$OUT/otto_kmodcov.ko" | grep -c ' ___ksymtab')" != 0 ]; then
+  echo "otto_kmodcov.ko keeps its exports in per-symbol sections the loader does not read; link it with the tree's module linker script" >&2
+  exit 1
+fi
 check "$OUT/otto_kmodcov.ko" "$OUT/kernel.exports"
 check "$OUT/$NAME.ko" "$OUT/kernel.exports" "$OUT/otto_kmodcov.exports"
 echo "built $OUT/otto_kmodcov.ko and $OUT/$NAME.ko"

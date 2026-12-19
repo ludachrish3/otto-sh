@@ -1,0 +1,38 @@
+HOST_BEFORE utc=2026-12-12T12:58:12Z loadavg=1.68 1.18 1.21 1/686 141063 | Mem: 7791 4701 248 3 3138 3090 | Swap: 3773 2035 1738
+Booting from ROM..Bootdata ok (command line is console=ttyS0 panic=1 otto.ip=10.0.2.15 otto.mask=255.255.255.0 otto.gw=10.0.2.2 otto.host=kg2616-64)
+Linux version 2.6.16.62 (otto@otto) (gcc version 4.7.3 (Ubuntu/Linaro 4.7.3-2ubuntu1~12.04) ) #1 SMP PREEMPT Fri Dec 11 00:00:00 UTC 2026
+Kernel command line: console=ttyS0 panic=1 otto.ip=10.0.2.15 otto.mask=255.255.255.0 otto.gw=10.0.2.2 otto.host=kg2616-64
+AK_HB 1 step=boot 0: uart:16550A port:000003F8 irq:4 tx:0 rx:0 RTS|CTS|DTR|DSR|CD
+otto_kmod_demo: 3 instrumented object(s), .gcda under /tmp/cov
+AT START kernel=2.6.16.62 arch=x86_64 set=d
+AT load_lib
+AT RC insmod_lib=0
+AT load_demo
+otto_kmod_demo2: 1 instrumented object(s), .gcda under /tmp/cov2
+AT RC insmod_demo=0
+AT load_demo2
+AT RC insmod_demo2=0
+AT exercise via /dbg/otto_kmod_demo/ctl
+AT RC tick=0
+AT dump
+AT RC dump=0
+AT reset
+AT RC reset=0
+AT unload_demo2
+AT RC rmmod_demo2=0
+AT unload_demo
+AT RC rmmod_demo=0
+AT unload_lib
+AT RC rmmod_lib=0
+AT GCDA_SIZE A demo_main.gcda 712
+AT GCDA_SIZE A demo_parse.gcda 372
+AT GCDA_SIZE A demo_policy.gcda 336
+AT GCDA_SIZE B demo2_main.gcda 324
+AT GCDA_SIZE B demo_main.gcda 712
+ 00System halted.
+AT GCDA_SIZE B demo_parse.gcda 372
+AT GCDA_SIZE B demo_policy.gcda 336
+AT END
+AT_END_MARK
+HOST_AFTER utc=2026-12-12T12:58:36Z loadavg=1.23 1.12 1.19 1/688 141187 | Mem: 7791 4756 193 3 3138 3035 | Swap: 3773 2035 1738
+HARNESS_END boot=1 qemu_rc=0 exited_by_itself=False

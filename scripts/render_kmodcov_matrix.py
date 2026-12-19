@@ -19,17 +19,19 @@ import sys
 from pathlib import Path
 
 from tests._fixtures.kmodcov_matrix import (
+    ATTRIBUTION,
     BED,
     BUILD,
+    CLEARANCE,
     CONTROL_SURFACE,
     GUEST,
     MATRIX_PATH,
     MEASURED_BROKEN,
     MEASURED_OK,
+    METHODS,
     PAGE_PATH,
     UNTESTED_STATUS,
     axes_mismatch,
-    required_attribution,
     validation_errors,
 )
 
@@ -129,9 +131,10 @@ NOT_MEASURED = "not measured yet"
 
 
 def _attribution(profile: dict) -> str:
-    note = required_attribution(profile["id"])
+    """Say whether the column's attribution note is there, not run, or judged not needed."""
+    note = CLEARANCE.get(profile["id"])
     if note is None:
-        return "not needed"
+        return "not needed" if ATTRIBUTION.get(profile["id"]) == "not needed" else "not run"
     if profile.get("attribution") == note:
         return f"{note} present"
     return f"{note} missing — no cell of this column is claimed"
@@ -158,6 +161,81 @@ def _guests(matrix: dict) -> "list[str]":
     return out
 
 
+def _guest_intro(matrix: dict) -> "list[str]":
+    """Name the kbuild compilers the guest columns use, from their profiles."""
+    gccs = sorted(
+        {
+            p["compiler"].removeprefix("gcc ")
+            for p in matrix["profiles"]
+            if p["venue"] == GUEST and p["route"] == "kbuild"
+        },
+        key=lambda v: tuple(int(x) for x in v.split(".") if x.isdigit()),
+    )
+    named = ", ".join(gccs[:-1]) + f" or {gccs[-1]}" if len(gccs) > 1 else "".join(gccs)
+    return [
+        "One column per guest kernel and build route: the gcc of the guest's era through",
+        f"kbuild (gcc {named}; the compiler column below names each), clang 21",
+    ]
+
+
+def _unsupported(matrix: dict, venue: str) -> "list[str]":
+    """Name each of *venue*'s columns that cannot be measured, with its reason and evidence."""
+    out = [
+        f"- `{p['id']}`: unsupported — {_esc(p['unsupported']['reason'])} "
+        f"(evidence: {_esc(p['unsupported']['evidence'])})"
+        for p in matrix["profiles"]
+        if p["venue"] == venue and "unsupported" in p
+    ]
+    return ["", *out] if out else []
+
+
+def _versions(cells: "list[dict]", key: str) -> str:
+    return ", ".join(sorted({c[key] for c in cells})) or "—"
+
+
+def _methods(matrix: dict) -> "list[str]":
+    """Say what each methods column compares, on which two guests, measured with what."""
+    out = [
+        (
+            "| column | twin | base guest | word | compiler | measured | twin kernel | "
+            "twin compiler | base kernel | base compiler | attribution note | access |"
+        ),
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for p in matrix["profiles"]:
+        if p["venue"] != METHODS:
+            continue
+        measured = _measured(matrix, p)
+        state = f"measured, as of {max(c['as_of'] for c in measured)}" if measured else NOT_MEASURED
+        out.append(
+            f"| `{p['id']}` | {p['guest']} | {p['base']} | {p['word']}-bit | {p['compiler']} | "
+            f"{state} | {_versions(measured, 'kernel_release')} | "
+            f"{_versions(measured, 'compiler_version')} | {_versions(measured, 'base_release')} | "
+            f"{_versions(measured, 'base_compiler_version')} | {_attribution(p)} | "
+            f"{', '.join(p['access'])} |"
+        )
+    return out
+
+
+def _methods_section(matrix: dict) -> "list[str]":
+    """Render the coverage-method columns' grid and provenance; nothing when there are none."""
+    if not any(p["venue"] == METHODS for p in matrix["profiles"]):
+        return []
+    return [
+        "### Coverage-method columns",
+        "",
+        "One column per kernel-gcov twin: the same kernel as its base guest, built with the",
+        "kernel's own gcov. A measured cell compared the module method on the base guest with",
+        "the kernel method on the twin, so it names both guests' kernel and compiler.",
+        "",
+        *_grid(matrix, METHODS),
+        "",
+        *_methods(matrix),
+        *_unsupported(matrix, METHODS),
+        "",
+    ]
+
+
 def _provenance(matrix: dict) -> "list[str]":
     """Say what each column's verdicts were measured with, read off the cells themselves."""
     out = [
@@ -177,6 +255,11 @@ def _provenance(matrix: dict) -> "list[str]":
             control_text = f"{SYMBOL[control['status']]} {control['status']}"
         elif p["venue"] == GUEST:
             control_text = "none — the module was loaded on the guest's booted kernel"
+        elif p["venue"] == METHODS:
+            control_text = (
+                "none — both methods ran on booted kernels; "
+                "the methods table names the base guest's"
+            )
         else:
             control_text = "none — a build-only column proves what a build can prove"
         out.append(
@@ -236,7 +319,7 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
         "",
         "### Guest columns",
         "",
-        "One column per guest kernel and build route: gcc 4.7 through kbuild, clang 21",
+        *_guest_intro(matrix),
         "without it. A measured cell loaded the module on the guest and was driven by otto;",
         "a column marked *not measured yet* below proves nothing so far. A 2.6.16 cell is",
         "✅ only when its attribution note backs it; a pass without the note stays ○.",
@@ -244,7 +327,9 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
         *_grid(matrix, GUEST),
         "",
         *_guests(matrix),
+        *_unsupported(matrix, GUEST),
         "",
+        *_methods_section(matrix),
         "## Compiled only",
         "",
         "These cells only compiled the module; none of them loaded it. One column per kernel",

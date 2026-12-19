@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Provision the kernel set `make kmodcov`'s build columns compile against.
 #
-#   scripts/provision_kmodcov_kernels.sh [<id>...]   # default: every id below
+#   scripts/provision_kmodcov_kernels.sh [<id>...]   # default: the columns and the published guest trees
 #   scripts/provision_kmodcov_kernels.sh --list      # the pin table, no network, no docker
 #   scripts/provision_kmodcov_kernels.sh --clear-trees <id>...   # drop fetched guest trees
 #
@@ -42,17 +42,23 @@
 # not provisioned here: it is the 6.8 source tree at KMODCOV_CROSS_KDIR, prepared by hand as
 # the docs describe.
 #
-# The guest-tree ids (2.6.16-x86_64, 2.6.16-i386, 2.6.25-x86_64, 2.6.25-i386, 2.6.32-guest) are
-# not prepared here: each is the published build tree of one old-kernel QEMU guest,
-# <guest>-buildtree.tar.xz, fetched through tests/_fixtures/kmodcov_guests.py from the one
+# The guest-tree ids (GUESTS: 2.6.16-x86_64 to 2.6.32-guest, then 3.13-x86_64 to
+# 6.17-x86_64-gcov) are not prepared here: each is the published build tree of one QEMU guest,
+# <guest>-buildtree.tar.xz, fetched through tests/_fixtures/kmodcov_guests.py from the
 # release tests/_fixtures/kmodcov_guest_pins.json names and checked against its sha256 there,
-# then unpacked under <id>/. Their stamp is `<release> guest <tarball sha256>`. They build with
-# gcc 4.7 in the 2.6.32 column's image (built here if absent), the compiler the guest kernels
-# were built with. Provisioning any of them also writes ${ROOT}/gcov-4.7-wrapper (gcov 4.7 run
-# in that image, the working directory mounted at its own path) and unpacks the pinned clang
-# 21.1.8 arm64 packages, fetched the same way from the pinned inputs release, into
-# ${ROOT}/clang-21/ (clang at clang-21/usr/lib/llvm-21/bin/clang). The image and clang are
-# tooling and stay; the trees are a cache that --clear-trees removes, stamp first.
+# then unpacked under <id>/. Their stamp is `<release> guest <tarball sha256>`. Each builds in
+# its guest's build column image (built here if absent) with the compiler the guest kernel was
+# built with: the 2.6 guests with gcc 4.7 in the 2.6.32 column's image, the newer ones in their
+# amd64 guest build column. For each distinct column among the requested trees, provisioning
+# writes ${ROOT}/<gcov>-wrapper once (that column's gcov, e.g. gcov-4.7, run in its image, the
+# working directory mounted at its own path) and builds the image once; any guest tree also
+# unpacks the pinned clang 21.1.8 arm64 packages, fetched the same way from the pinned inputs
+# release, into ${ROOT}/clang-21/ (clang at clang-21/usr/lib/llvm-21/bin/clang). The images and
+# clang are tooling and stay; the trees are a cache that --clear-trees removes, stamp first.
+# A run given no id provisions every column and the trees of the published guests only
+# (`python3 -I tests/_fixtures/kmodcov_guests.py provisionable-trees`); a tree of a guest not
+# yet published is provisioned only when named. PROVISION_DRY_IDS=1, for tests, prints the ids
+# a run would provision, one per line, and exits before any tool is required.
 #
 # The guest build columns (3.13-amd64, 4.4-amd64, 5.4-amd64, 5.15-amd64, 6.17-amd64) are the
 # amd64 images the 3.13-and-newer guest kernels build in, one per Ubuntu release. They are
@@ -76,9 +82,12 @@ set -euo pipefail
 
 ROOT="${OTTO_KMODCOV_KERNELS_DIR:-/home/vagrant/build/kmodcov-kernels}"
 IMAGE_PREFIX="otto-kmodcov-kernel"
+# Every container this script starts carries two labels: the kernels directory's digest
+# (kernels_digest) and this run's id, which a caller that stops the run passes in
+# OTTO_KMODCOV_RUN so it can remove exactly the containers this run left behind.
+RUN_ID="${OTTO_KMODCOV_RUN:-$$}"
 FETCH_HELPER="${BASH_SOURCE[0]%/*}/../tests/_fixtures/kmodcov_guests.py"
 GUEST_PINS="kmodcov_guest_pins.json"
-GUEST_IMAGE_ID="2.6.32"
 # 2.6.32 builds amd64 under qemu-user emulation; overridable so a unit test can point this at a
 # file it controls instead of the real binfmt_misc mount.
 PROVISION_BINFMT_CHECK="${OTTO_KMODCOV_BINFMT_CHECK:-/proc/sys/fs/binfmt_misc/qemu-x86_64}"
@@ -104,6 +113,7 @@ COLUMNS=(
   "5.4-amd64|linux/amd64|ubuntu@sha256:c664f8f86ed5a386b0a340d981b8f81714e21a8b9c73f658c4bea56aa179d54a|gcc|-"
   "5.15-amd64|linux/amd64|ubuntu@sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591|gcc|-"
   "6.17-amd64|linux/amd64|ubuntu@sha256:e0b84ef30bbe766773e6056c60a3e706712e4119508e3da12516f1eddd6f761b|gcc|-"
+  "6.17-amd64-gnu|linux/amd64|ubuntu@sha256:e0b84ef30bbe766773e6056c60a3e706712e4119508e3da12516f1eddd6f761b|gcc|-"
 )
 
 # The guest build columns' bases: id | manifest ID | config ID. The same loaded base has a
@@ -118,24 +128,74 @@ BASE_IDS=(
   "5.4-amd64|sha256:c664f8f86ed5a386b0a340d981b8f81714e21a8b9c73f658c4bea56aa179d54a|sha256:b7bab04fd9aa0c771e5720bf0cc7cbf993fd6946645983d9096126e5af45d713"
   "5.15-amd64|sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591|sha256:8e9535ad1abbecf1f8f7b41afd69df511aea86a0b908a53c73118c21e6c4c50f"
   "6.17-amd64|sha256:e0b84ef30bbe766773e6056c60a3e706712e4119508e3da12516f1eddd6f761b|sha256:3a2e92b4133d06d1287f96ec47bacd743717b377f4b9df6be1e3af626c35dbb0"
+  "6.17-amd64-gnu|sha256:e0b84ef30bbe766773e6056c60a3e706712e4119508e3da12516f1eddd6f761b|sha256:3a2e92b4133d06d1287f96ec47bacd743717b377f4b9df6be1e3af626c35dbb0"
 )
 
 # The amd64 columns the guest kernels build in (Ubuntu 14.04, 16.04, 20.04, 22.04, 25.10).
-# They are not `make kmodcov` columns, so ORDER and --list leave them out.
+# They are not `make kmodcov` columns, so --list leaves them out; guest trees build in them.
 GUEST_BUILD_COLUMNS=(3.13-amd64 4.4-amd64 5.4-amd64 5.15-amd64 6.17-amd64)
 TOOLCHAINS_DIR="${BASH_SOURCE[0]%/*}/kmodcov_guests/toolchains"
 
-# The guest-tree ids: id | guest | kbuild ARCH.
+# The module-build columns: where a guest tree's modules build when that is not the column its
+# kernel was built in. 6.17-amd64-gnu exists because Ubuntu 25.10 makes the Rust coreutils the
+# default (/usr/bin/ls is a link into /usr/lib/cargo), and under qemu-user on an arm64 machine
+# those crash, so `dpkg -i` of the 6.17 toolchain fails there and 6.17-amd64's image cannot be
+# built. The base ships GNU coreutils beside them as /usr/bin/gnu<tool>, which run fine. This
+# column is 6.17-amd64's base and debs (6.17-amd64.debs, not a copy) with one step first: a
+# directory of links to the gnu<tool> programs, first on PATH, and each /usr/bin/<tool> link
+# into /usr/lib/cargo pointed at its gnu<tool> instead (/bin is merged into /usr/bin), made with
+# gnumkdir, gnuln and gnureadlink because the default ones are the crashing ones. PATH alone is
+# not enough: an absolute /usr/bin/<tool>, such as the `#!/usr/bin/env bash` line of the module
+# library's build.sh, still ran the Rust tool, and /usr/bin/env hangs under qemu-user. So the
+# build also refuses the image if a /usr/bin link still leads into /usr/lib/cargo for a tool not
+# in GNU_RUST_ONLY (GNU_CHECK, which runs no Rust code), and if /usr/bin/env does not finish in
+# GNU_SMOKE_SECONDS in the committed image (gnu_smoke). 6.17-amd64 itself stays as it is: the published 6.17 guests were
+# built in it and their source records name its recipe.
+MODULE_BUILD_COLUMNS=(6.17-amd64-gnu)
+GNU_PATH="/usr/local/gnubin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+GNU_SMOKE_SECONDS=60
+# The Rust tools with no GNU version, measured in the 25.10 base: they stay Rust. A new entry
+# means someone checked that kbuild and the module builds never call that tool.
+GNU_RUST_ONLY="b3sum hashsum sha3-224sum sha3-256sum sha3-384sum sha3-512sum sha3sum shake128sum shake256sum"
+# Every part fails loudly: no gnu<tool> in the base, or a link gnureadlink cannot resolve,
+# stops the build instead of keeping the Rust link. The GNU programs are in /usr/bin and, for
+# chroot, /usr/sbin. GNU_CHECK refuses, naming it, any /usr/bin link still into the Rust tools
+# whose tool is not in GNU_RUST_ONLY.
+# shellcheck disable=SC2016 # expanded by the container's sh, not here
+GNU_LAYER='n=0; /usr/bin/gnumkdir -p /usr/local/gnubin || exit 1; for g in /usr/bin/gnu* /usr/sbin/gnu*; do [ -e "$g" ] || continue; n=$((n + 1)); t=${g##*/gnu}; /usr/bin/gnuln -sf "$g" "/usr/local/gnubin/$t" || exit 1; if [ -L "/usr/bin/$t" ]; then r=$(/usr/bin/gnureadlink -f "/usr/bin/$t") || { echo "gnureadlink failed on /usr/bin/$t" >&2; exit 1; }; case "$r" in /usr/lib/cargo/*) /usr/bin/gnuln -sf "$g" "/usr/bin/$t" || exit 1 ;; esac; fi; done; [ "$n" -gt 0 ] || { echo "no /usr/bin/gnu<tool> or /usr/sbin/gnu<tool> in the base" >&2; exit 1; }'
+# shellcheck disable=SC2016 # expanded by the container's sh, not here
+GNU_CHECK="rust_only=' $GNU_RUST_ONLY '"'; for p in /usr/bin/*; do [ -L "$p" ] || continue; r=$(/usr/bin/gnureadlink -f "$p") || { echo "gnureadlink failed on $p" >&2; exit 1; }; case "$r" in /usr/lib/cargo/*) case "$rust_only" in *" ${p##*/} "*) ;; *) echo "$p still links to $r, a Rust tool that crashes or hangs under qemu-user and is not in GNU_RUST_ONLY" >&2; exit 1 ;; esac ;; esac; done'
+
+# The guest-tree ids: id | guest | kbuild ARCH | module-build column | gcov. The column is the
+# recipe's build column but for the 6.17 trees, whose modules build in 6.17-amd64-gnu (see
+# MODULE_BUILD_COLUMNS). The column and gcov agree with tests/_fixtures/kmodcov_toolchain.py,
+# which derives them from the guest build recipe and the column's pinned gcc (a unit test holds
+# the two together).
 GUESTS=(
-  "2.6.16-x86_64|kg2616-64|x86_64"
-  "2.6.16-i386|kg2616-32|i386"
-  "2.6.25-x86_64|kg2625-64|x86_64"
-  "2.6.25-i386|kg2625-32|i386"
-  "2.6.32-guest|kg2632-64|x86_64"
+  "2.6.16-x86_64|kg2616-64|x86_64|2.6.32|gcov-4.7"
+  "2.6.16-i386|kg2616-32|i386|2.6.32|gcov-4.7"
+  "2.6.25-x86_64|kg2625-64|x86_64|2.6.32|gcov-4.7"
+  "2.6.25-i386|kg2625-32|i386|2.6.32|gcov-4.7"
+  "2.6.32-guest|kg2632-64|x86_64|2.6.32|gcov-4.7"
+  "3.13-x86_64|kg313-64|x86_64|3.13-amd64|gcov-4.8"
+  "3.13-x86_64-gcov|kg313-64-gcov|x86_64|3.13-amd64|gcov-4.8"
+  "4.4-x86_64|kg44-64|x86_64|4.4-amd64|gcov-5"
+  "4.4-x86_64-gcov|kg44-64-gcov|x86_64|4.4-amd64|gcov-5"
+  "5.4-x86_64|kg54-64|x86_64|5.4-amd64|gcov-9"
+  "5.4-x86_64-gcov|kg54-64-gcov|x86_64|5.4-amd64|gcov-9"
+  "5.15-x86_64|kg515-64|x86_64|5.15-amd64|gcov-11"
+  "5.15-x86_64-gcov|kg515-64-gcov|x86_64|5.15-amd64|gcov-11"
+  "5.15-i386|kg515-32|i386|5.15-amd64|gcov-11"
+  "5.15-i386-gcov|kg515-32-gcov|i386|5.15-amd64|gcov-11"
+  "6.17-x86_64|kg617-64|x86_64|6.17-amd64-gnu|gcov-15"
+  "6.17-x86_64-gcov|kg617-64-gcov|x86_64|6.17-amd64-gnu|gcov-15"
 )
 
-# Every id, in the Makefile's KMODCOV_KERNELS order (oldest first; x86_64-cross is not here).
-ORDER=(2.6.16-x86_64 2.6.16-i386 2.6.25-x86_64 2.6.25-i386 2.6.32 2.6.32-guest 3.13 4.4 5.4 5.15 6.17)
+# Every id the script knows: the Makefile's KMODCOV_KERNELS order (oldest first; x86_64-cross is
+# not here), then the newer guests' trees in recipe order.
+inventory=(2.6.16-x86_64 2.6.16-i386 2.6.25-x86_64 2.6.25-i386 2.6.32 2.6.32-guest 3.13 4.4 5.4 5.15 6.17
+  3.13-x86_64 3.13-x86_64-gcov 4.4-x86_64 4.4-x86_64-gcov 5.4-x86_64 5.4-x86_64-gcov
+  5.15-x86_64 5.15-x86_64-gcov 5.15-i386 5.15-i386-gcov 6.17-x86_64 6.17-x86_64-gcov)
 
 # clang 21.1.8 for arm64, as the inputs release names it (pins: the `inputs` section).
 CLANG_SUFFIX="21.1.8___20251221032922_2078da43e25a-1_exp1_20251221153059.70_arm64.deb"
@@ -182,11 +242,11 @@ $PORTS/linux-headers-5.15.0-198-generic_5.15.0-198.208_arm64.deb 1cce5a97c3ef986
 $PORTS/linux-headers-5.15.0-198_5.15.0-198.208_all.deb 7ad14fd344c5fbc8b7b250747ac700a3e6be08937f7a5d38a0a6c7b8d4c00287
 EOF
     ;;
-    *-amd64)
+    *-amd64 | *-amd64-gnu)
       local line
       while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in '' | '#'*) ;; *) printf '%s\n' "$line" ;; esac
-      done < "$TOOLCHAINS_DIR/$1.debs"
+      done < "$TOOLCHAINS_DIR/${1%-gnu}.debs" # a -gnu column installs its guest column's debs
     ;;
     6.17) cat <<EOF
 $PORTS/linux-headers-6.17.0-41-generic_6.17.0-41.41_arm64.deb 740b75c38e80eea384d070795970939b3fe441fd300f980ae7b186279b6c35e8
@@ -201,7 +261,7 @@ context_pins_for() { # <id>: the downloads_for lines copied into the id's build 
                       # TREE, never the image, so their own re-pin must not touch the recipe)
   local id=$1
   case "$id" in
-    *-amd64) downloads_for "$id" ;; # every line is a toolchain deb for the image
+    *-amd64 | *-amd64-gnu) downloads_for "$id" ;; # every line is a toolchain deb for the image
     2.6.32) downloads_for "$id" | grep '\.deb ' ;;
   esac
 }
@@ -211,7 +271,7 @@ tree_pins_for() { # <id>: the downloads_for lines the tree is made from -- every
                    # Every downloads_for line belongs to exactly one of the two (provision()
                    # asserts it).
   local id=$1 context
-  case "$id" in *-amd64) return 0 ;; esac # image only: no tree
+  case "$id" in *-amd64 | *-amd64-gnu) return 0 ;; esac # image only: no tree
   context=$(context_pins_for "$id")
   if [ -z "$context" ]; then downloads_for "$id"; return; fi
   grep -vFxf <(printf '%s\n' "$context") <(downloads_for "$id") || [ $? -eq 1 ]
@@ -220,7 +280,7 @@ tree_pins_for() { # <id>: the downloads_for lines the tree is made from -- every
 packages_for() { # <id>: the Ubuntu packages a guest build column's toolchain debs provide
   case "$1" in
     3.13-amd64 | 4.4-amd64) echo "gcc make binutils libc6-dev bc kmod" ;;
-    5.4-amd64 | 5.15-amd64 | 6.17-amd64) echo "gcc make binutils libc6-dev bc kmod flex bison libelf-dev" ;;
+    5.4-amd64 | 5.15-amd64 | 6.17-amd64 | 6.17-amd64-gnu) echo "gcc make binutils libc6-dev bc kmod flex bison libelf-dev" ;;
   esac
 }
 
@@ -237,7 +297,7 @@ base_ids_for() { # <id>: the guest build column's two pinned base image IDs (BAS
 column_ready() { # <id>: 0 when every input the id is built from is pinned; else why not, status 1
   local id=$1 base_ids manifest_id config_id debs pinned=1 _url sum
   local digest='sha256:[0-9a-f]{64}'
-  case "$id" in *-amd64) ;; *) return 0 ;; esac
+  case "$id" in *-amd64 | *-amd64-gnu) ;; *) return 0 ;; esac
   base_ids=$(base_ids_for "$id") || base_ids=
   read -r manifest_id config_id <<<"$base_ids" || true
   # Each base ID, and the base's registry digest, must be a full sha256 digest.
@@ -249,12 +309,22 @@ column_ready() { # <id>: 0 when every input the id is built from is pinned; else
     [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || pinned=0
   done <<<"$debs"
   if [[ -z "$debs" || "$pinned" == 0 ]]; then
-    echo "$id: its toolchain is not mirrored yet: pin its base digest and both image IDs in COLUMNS/BASE_IDS and its debs in scripts/kmodcov_guests/toolchains/$id.debs" >&2
+    echo "$id: its toolchain is not mirrored yet: pin its base digest and both image IDs in COLUMNS/BASE_IDS and its debs in scripts/kmodcov_guests/toolchains/${id%-gnu}.debs" >&2
     return 1
   fi
 }
 
-all_ids() { printf '%s\n' "${ORDER[@]}"; }
+all_ids() { printf '%s\n' "${inventory[@]}"; }
+
+provisionable_ids() { # what a run given no id provisions: every column, and the trees of the
+                      # published guests only, in the order of `inventory`
+  local trees id
+  trees=$(python3 -I "$FETCH_HELPER" provisionable-trees) \
+    || { echo "could not read the published guest trees from $GUEST_PINS" >&2; return 1; }
+  for id in "${inventory[@]}"; do
+    if ! is_guest "$id" || grep -qxF -- "$id" <<<"$trees"; then printf '%s\n' "$id"; fi
+  done
+}
 
 guest_field() { # <id> <n>: the n-th |-separated field of the id's GUESTS row
   local g f
@@ -266,6 +336,15 @@ guest_field() { # <id> <n>: the n-th |-separated field of the id's GUESTS row
 }
 
 is_guest() { guest_field "$1" 1 >/dev/null; }
+
+guest_gcov_of_column() { # <column>: the gcov of the first guest tree that builds in it
+  local g f
+  for g in "${GUESTS[@]}"; do
+    IFS='|' read -r -a f <<<"$g"
+    if [ "${f[3]}" = "$1" ]; then printf '%s\n' "${f[4]}"; return; fi
+  done
+  return 1
+}
 is_known() { is_guest "$1" || column_field "$1" 1 >/dev/null; }
 
 column_field() { # <id> <n>: the n-th |-separated field of the id's row; pure bash, like --list
@@ -280,15 +359,17 @@ column_field() { # <id> <n>: the n-th |-separated field of the id's row; pure ba
 usage_text() {
   printf 'usage: %s [--list] [--help] [--clear-trees] [<id>...]   ids: %s\n' "$0" "$(all_ids | tr '\n' ' ')"
   printf 'guest build columns: %s\n' "${GUEST_BUILD_COLUMNS[*]}"
+  printf 'module-build columns: %s (6.17-amd64 with GNU coreutils first, which build on an arm64 machine under emulation)\n' "${MODULE_BUILD_COLUMNS[*]}"
 }
 usage() { usage_text >&2; exit 2; }
 
 list_table() { # pure bash: no external command, so a machine without docker can read it
-  local id c cc tree
-  for id in "${ORDER[@]}"; do
+  local id c cc tree column
+  for id in "${inventory[@]}"; do
     if is_guest "$id"; then
-      printf '%s %s:%s gcc-4.7 %s-buildtree %s %s\n' "$id" "$IMAGE_PREFIX" "$GUEST_IMAGE_ID" \
-        "$(guest_field "$id" 2)" "$(guest_field "$id" 3)" "$GUEST_PINS"
+      column=$(guest_field "$id" 4)
+      printf '%s %s:%s %s %s-buildtree %s %s\n' "$id" "$IMAGE_PREFIX" "$column" \
+        "$(column_field "$column" 4)" "$(guest_field "$id" 2)" "$(guest_field "$id" 3)" "$GUEST_PINS"
       continue
     fi
     for c in "${COLUMNS[@]}"; do
@@ -342,6 +423,16 @@ EOF
     *-amd64) cat <<EOF
 BASE_ID $(base_ids_for "$1")
 dpkg -i /ctx/*.deb
+EOF
+    ;;
+    # The same, with the GNU coreutils layer (MODULE_BUILD_COLUMNS) run first.
+    *-amd64-gnu) cat <<EOF
+BASE_ID $(base_ids_for "$1")
+ENV PATH=$GNU_PATH
+$GNU_LAYER
+dpkg -i /ctx/*.deb
+$GNU_CHECK
+smoke /usr/bin/env true ${GNU_SMOKE_SECONDS}s
 EOF
     ;;
     # libdw1: kbuild from 6.14 on links modules through gendwarfksyms, which needs libdw.so.1.
@@ -401,14 +492,93 @@ build_amd64_image() { # <id> <recipe> <context dir> <base ID>: the guest build c
   # registry, and --pull never forbids the pull a missing image would otherwise trigger.
   # The container name is unique per run, so two sessions building the same column never
   # remove each other's container.
-  local id=$1 recipe=$2 ctx=$3 base_id=$4 name status=0
-  name="otto-kmodcov-build-$id-$$-$RANDOM"
-  docker run --name "$name" --pull never --network none --platform "$(column_field "$id" 2)" \
-      -v "$ctx:/ctx:ro" "$base_id" sh -c 'dpkg -i /ctx/*.deb' \
-    && docker commit --change "LABEL otto.kmodcov.recipe=$recipe" "$name" "$IMAGE_PREFIX:$id" \
+  # A -gnu column runs the GNU coreutils layer first, with its PATH, checks after dpkg that no
+  # Rust tool link is left, keeps that PATH, and smoke-runs the committed image.
+  local id=$1 recipe=$2 ctx=$3 base_id=$4 name status=0 steps='dpkg -i /ctx/*.deb' env=() changes=()
+  # The image is committed under a tag of this run's own and takes the shared tag only once
+  # it passed: a failed build or smoke removes only that temporary tag, so the shared tag and
+  # whatever image it names are never touched.
+  name="otto-kmodcov-build-$id-$$-$RANDOM"; begin_temp_tag "$id"
+  if [[ "$id" == *-amd64-gnu ]]; then
+    steps="$GNU_LAYER && $steps && $GNU_CHECK"
+    env=(-e "PATH=$GNU_PATH"); changes=(--change "ENV PATH=$GNU_PATH")
+  fi
+  local labels=(); mapfile -t labels < <(container_labels)
+  docker run --name "$name" "${labels[@]}" --pull never --network none --platform "$(column_field "$id" 2)" \
+      "${env[@]}" -v "$ctx:/ctx:ro" "$base_id" sh -c "$steps" \
+    && docker commit "${changes[@]}" --change "LABEL otto.kmodcov.recipe=$recipe" \
+      --change "$NEUTRAL_LABELS" "$name" "$TEMP_TAG" \
     || status=$?
   docker rm "$name" >/dev/null || true
+  if [ "$status" = 0 ] && [[ "$id" == *-amd64-gnu ]] && ! gnu_smoke "$TEMP_TAG"; then status=1; fi
+  promote "$IMAGE_PREFIX:$id" "$status" || status=1
   return "$status"
+}
+
+# `docker commit` copies the build container's labels into the image, and every container
+# started from it would inherit them: emptied, they no longer match a stop path's
+# label=key=value filter.
+NEUTRAL_LABELS="LABEL otto.kmodcov.run= otto.kmodcov.kernels="
+
+begin_temp_tag() { # <id>: name this run's own temporary tag (TEMP_TAG) before anything
+                   # creates it; an interrupt from here on removes it if it exists
+  local uuid
+  uuid=$(cat /proc/sys/kernel/random/uuid 2>/dev/null) || uuid=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  TEMP_TAG="$IMAGE_PREFIX:$1-tmp-$uuid"
+  trap 'drop_temp_tag; exit 130' INT TERM
+}
+
+drop_temp_tag() { # remove TEMP_TAG whenever it exists: a uuid tag only this run can have made
+  if [ -n "${TEMP_TAG:-}" ] && docker image inspect "$TEMP_TAG" >/dev/null 2>&1; then
+    docker rmi "$TEMP_TAG" >/dev/null 2>&1 || true
+  fi
+}
+
+promote() { # <shared tag> <status>: on status 0 tag TEMP_TAG's image shared; then remove the
+            # temporary tag if it exists (only the tag when promoted, the image this
+            # run built when not)
+  local status=$2
+  if [ "$status" = 0 ]; then docker tag "$TEMP_TAG" "$1" || status=1; fi
+  drop_temp_tag
+  trap - INT TERM
+  return "$status"
+}
+
+kernels_digest() { # the first 12 hex digits of the kernels directory's sha256
+  local digest
+  digest=$(printf '%s' "$ROOT" | sha256sum); printf '%s\n' "${digest:0:12}"
+}
+
+container_labels() { # the --label options every container this script starts carries, one
+                     # word per line (read with mapfile)
+  printf -- '%s\n' --label "otto.kmodcov.kernels=$(kernels_digest)" --label "otto.kmodcov.run=$RUN_ID"
+}
+
+gnu_smoke() { # <image>: /usr/bin/env true in the image, bounded; a hang is killed by name
+  # Detached, then waited for by a plain `docker wait` under timeout: the waiter dies on TERM
+  # even when the container ignores it, so the bound holds; the container is then killed by its
+  # name. It is removed with rm -f on every path.
+  local image=$1 smoke status=0 code=
+  smoke="otto-kmodcov-smoke-$$-$RANDOM"
+  local labels=(); mapfile -t labels < <(container_labels)
+  if ! docker run -d --name "$smoke" "${labels[@]}" --pull never --network none --platform linux/amd64 \
+      "$image" /usr/bin/env true >/dev/null; then
+    docker rm -f "$smoke" >/dev/null 2>&1 || true
+    echo "$image: could not start /usr/bin/env true in the image; not kept" >&2
+    return 1
+  fi
+  code=$(timeout "$GNU_SMOKE_SECONDS" docker wait "$smoke") || status=$?
+  if [ "$status" = 124 ]; then
+    docker kill "$smoke" >/dev/null 2>&1 || true
+    docker rm -f "$smoke" >/dev/null 2>&1 || true
+    echo "$image: /usr/bin/env true did not finish in ${GNU_SMOKE_SECONDS}s: the image hangs under emulation (a Rust tool is still reachable); not kept" >&2
+    return 1
+  fi
+  docker rm -f "$smoke" >/dev/null 2>&1 || true
+  if [ "$status" != 0 ] || [ "$code" != 0 ]; then
+    echo "$image: /usr/bin/env true failed (exit ${code:-unknown}) in the image; not kept" >&2
+    return 1
+  fi
 }
 
 build_image() { # <id> <recipe>
@@ -431,23 +601,43 @@ build_image() { # <id> <recipe>
   fi
   ctx="$ROOT/$id/image"; rm -rf "$ctx"; mkdir -p "$ctx"
   while read -r url _; do cp "$ROOT/$id/_downloads/$(basename "$url")" "$ctx/"; done < <(context_pins_for "$id")
-  if [[ "$id" == *-amd64 ]]; then
+  if [[ "$id" == *-amd64 || "$id" == *-amd64-gnu ]]; then
     base_id=$(ensure_base "$id") || exit 1
     build_amd64_image "$id" "$recipe" "$ctx" "$base_id" > "$ROOT/$id/image-build.log" 2>&1 \
       || { tail -30 "$ROOT/$id/image-build.log" >&2; echo "$image: build failed (log: $ROOT/$id/image-build.log)" >&2; exit 1; }
   else
     dockerfile_for "$id" "$base" > "$ctx/Dockerfile"
-    docker build --platform "$platform" --label "otto.kmodcov.recipe=$recipe" -t "$image" "$ctx" > "$ROOT/$id/image-build.log" 2>&1 \
+    local status=0; begin_temp_tag "$id"
+    docker build --platform "$platform" --label "otto.kmodcov.recipe=$recipe" -t "$TEMP_TAG" "$ctx" > "$ROOT/$id/image-build.log" 2>&1 \
+      || status=$?
+    promote "$image" "$status" \
       || { tail -30 "$ROOT/$id/image-build.log" >&2; echo "$image: docker build failed (log: $ROOT/$id/image-build.log)" >&2; exit 1; }
   fi
   # A rebuild retires precisely the id it replaced -- never `docker image prune`, which would
-  # also sweep other sessions' dangling images that are not ours to remove.
+  # also sweep other sessions' dangling images that are not ours to remove. This is the only
+  # place the script removes an image it did not build in this run: the one the shared tag
+  # named, whose recipe label was stale, once the rebuild has taken the tag.
   if [ -n "$old_id" ]; then
     new_id=$(docker image inspect --format '{{.Id}}' "$image")
     if [ "$new_id" != "$old_id" ]; then
       rmi_err=$(docker rmi "$old_id" 2>&1) \
         || echo "warning: could not remove the previous $image image ($old_id): $rmi_err" >&2
     fi
+  fi
+}
+
+prep_container() { # <id>: the name of the container that prepares the id's tree, so a stopped
+  # run's caller can remove it (killing the docker client does not stop the container). Scoped by
+  # the first 12 hex digits of the kernels directory's sha256, so lanes on other kernels
+  # directories sharing one docker daemon never meet; tests/e2e/cov/_kmodcov_cells.py computes
+  # the same name.
+  printf 'otto-kmodcov-prep-%s-%s\n' "$(kernels_digest)" "$1"
+}
+
+remove_stale_container() { # <name>: remove a container of that name a stopped run left behind
+  if docker container inspect "$1" >/dev/null 2>&1; then
+    docker rm -f "$1" >/dev/null || { echo "$1: could not remove the stale container" >&2; exit 1; }
+    echo "$1: removed a stale container left by a stopped run" >&2
   fi
 }
 
@@ -489,7 +679,10 @@ prepare_tree() { # <id> <recipe>
     # Mirror-only: the column image must be the one built or loaded here, never pulled.
     local pull=()
     if [ "${OTTO_KMODCOV_NO_PULL:-}" = 1 ]; then pull=(--pull never); fi
-    docker run --rm "${pull[@]}" --platform "$platform" --user "$(id -u):$(id -g)" -v "$dir/src:$dir/src" -w "$tree" "$image" \
+    local name; name=$(prep_container "$id")
+    remove_stale_container "$name"
+    local labels=(); mapfile -t labels < <(container_labels)
+    docker run --rm --name "$name" "${labels[@]}" "${pull[@]}" --platform "$platform" --user "$(id -u):$(id -g)" -v "$dir/src:$dir/src" -w "$tree" "$image" \
       make CC=gcc-4.7 HOSTCC=gcc-4.7 defconfig modules_prepare > "$dir/prepare.log" 2>&1 \
       || { tail -30 "$dir/prepare.log" >&2; echo "$tree: modules_prepare failed (log: $dir/prepare.log)" >&2; exit 1; }
   else
@@ -518,12 +711,13 @@ release_file() { # <tree>: kbuild's release file (2.6.16 writes .kernelrelease i
   else return 1; fi
 }
 
-write_gcov47_wrapper() { # gcov 4.7 lives only in the 2.6.32 image
-  local wrapper="$ROOT/gcov-4.7-wrapper"
+write_gcov_wrapper() { # <column> <gcov tool>: $ROOT/<tool>-wrapper, the tool run in the column's image
+  local column=$1 tool=$2 wrapper platform
+  wrapper="$ROOT/$tool-wrapper"; platform=$(column_field "$column" 2)
   mkdir -p "$ROOT"
   cat > "$wrapper.part" <<WRAPPER
 #!/bin/sh
-# gcov 4.7, run in $IMAGE_PREFIX:$GUEST_IMAGE_ID (written by $0), with the working
+# ${tool/-/ }, run in $IMAGE_PREFIX:$column (written by $0), with the working
 # directory bind-mounted at its own path so the paths a .gcno names resolve inside too,
 # and, read-only, the directory of every absolute file named on the command line (otto
 # names a .gcda by its absolute path) and the directory its .gcno link resolves to (otto
@@ -547,18 +741,19 @@ for arg in "\$@"; do
   esac
 done
 # shellcheck disable=SC2086 # each mount is one word: the paths have no spaces
-exec docker run --rm --platform linux/amd64 --user "\$(id -u):\$(id -g)" \$mounts -w "\$PWD" $IMAGE_PREFIX:$GUEST_IMAGE_ID gcov-4.7 "\$@"
+exec docker run --rm --platform $platform --user "\$(id -u):\$(id -g)" \$mounts -w "\$PWD" $IMAGE_PREFIX:$column $tool "\$@"
 WRAPPER
   chmod 0755 "$wrapper.part"
   mv "$wrapper.part" "$wrapper"
   echo "$wrapper: written"
 }
 
-ensure_guest_image() { # the 2.6.32 column's image, which every guest tree builds in
-  local url sum
-  echo "== $IMAGE_PREFIX:$GUEST_IMAGE_ID (the guest trees' compiler)"
-  while read -r url sum; do fetch "$ROOT/$GUEST_IMAGE_ID/_downloads" "$url" "$sum"; done < <(context_pins_for "$GUEST_IMAGE_ID")
-  build_image "$GUEST_IMAGE_ID" "$(recipe_for "$GUEST_IMAGE_ID")"
+ensure_column_image() { # <column>: the image a guest tree builds in, built once per run
+  local column=$1 url sum
+  echo "== $IMAGE_PREFIX:$column (a guest tree's compiler)"
+  column_ready "$column" || exit 1
+  while read -r url sum; do fetch "$ROOT/$column/_downloads" "$url" "$sum"; done < <(context_pins_for "$column")
+  build_image "$column" "$(recipe_for "$column")"
 }
 
 provision_clang() { # clang 21.1.8 arm64 under $ROOT/clang-21, kept between runs
@@ -640,7 +835,7 @@ provision() { # <id>
 }
 
 main() {
-  local ids=() arg clear=0 guests=0
+  local ids=() columns=() arg clear=0 column
   for arg in "$@"; do
     case "$arg" in
       --list) list_table; exit 0 ;;
@@ -654,14 +849,25 @@ main() {
     [ ${#ids[@]} -gt 0 ] || usage
     clear_trees "${ids[@]}"; exit 0
   fi
-  [ ${#ids[@]} -gt 0 ] || mapfile -t ids < <(all_ids)
+  if [ ${#ids[@]} -eq 0 ]; then
+    local resolved
+    require python3 python3
+    resolved=$(provisionable_ids) || exit 1
+    mapfile -t ids <<<"$resolved"
+  fi
   for arg in "${ids[@]}"; do
     is_known "$arg" || { echo "$arg is not a kernel id; the set is: $(all_ids | tr '\n' ' ')" >&2; exit 1; }
     # An unpinned guest build column is refused here, before the binfmt check: an input that
     # is not mirrored is the truer reason it cannot be built.
     column_ready "$arg" || exit 1
-    if is_guest "$arg"; then guests=1; fi
+    if is_guest "$arg"; then
+      column=$(guest_field "$arg" 4)
+      column_ready "$column" || exit 1
+      # Each distinct column once, in the order its first tree was asked for.
+      [[ " ${columns[*]} " == *" $column "* ]] || columns+=("$column")
+    fi
   done
+  if [ "${PROVISION_DRY_IDS:-}" = 1 ]; then printf '%s\n' "${ids[@]}"; exit 0; fi
   for arg in "${ids[@]}"; do
     if is_guest "$arg" || [ "$(column_field "$arg" 2)" = linux/amd64 ]; then
       [ -e "$PROVISION_BINFMT_CHECK" ] \
@@ -675,11 +881,13 @@ main() {
   require dpkg dpkg
   require tar tar
   require xz xz-utils
-  if [ "$guests" = 1 ]; then
+  if [ ${#columns[@]} -gt 0 ]; then
     require python3 python3
-    write_gcov47_wrapper
+    for column in "${columns[@]}"; do
+      write_gcov_wrapper "$column" "$(guest_gcov_of_column "$column")"
+    done
     provision_clang
-    ensure_guest_image
+    for column in "${columns[@]}"; do ensure_column_image "$column"; done
   fi
   for arg in "${ids[@]}"; do
     if is_guest "$arg"; then provision_guest "$arg"; else provision "$arg"; fi

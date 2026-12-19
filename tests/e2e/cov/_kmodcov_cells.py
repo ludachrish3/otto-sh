@@ -1,17 +1,22 @@
 """The guest cells of the kmodcov conformance suite: which ones a run measures, how each builds.
 
-A cell is one old-kernel guest (``tests/e2e/cov/_kmodcov_guests.py``) and one
-build route: gcc 4.7 through kbuild (``gcc47``) or clang 21 without kbuild
-(``clang21``). ``OTTO_KMODCOV_GUEST_CELLS`` names the cells as
-``<guest>/<compiler>`` (``kg2625-64/gcc47``); the matrix column a cell measures
-is ``<guest>-gcc`` or ``<guest>-clang`` (``tests/_fixtures/kmodcov_matrix.py``).
+A cell is one published base guest (``tests/e2e/cov/_kmodcov_guests.py``) and
+one build route (``tests/_fixtures/kmodcov_routes.py``): the guest kernel's era
+gcc through kbuild (``gcc``) or clang 21 without kbuild (``clang21``). A guest's
+kernel-gcov twin is no cell: it runs only the coverage-method comparison.
+``OTTO_KMODCOV_GUEST_CELLS`` names the cells as ``<guest>/<compiler>``
+(``kg2625-64/gcc``); the matrix column a cell measures is ``<guest>-gcc`` or
+``<guest>-clang`` (``tests/_fixtures/kmodcov_matrix.py``).
 
 A gcc cell builds project5's kernel-module half IN PLACE (the library into
 ``tests/project5/build/lib``, the demo and the second consumer under
 ``tests/project5/kmod/``) against the guest's published build tree, in the
-2.6.32 column's image with gcc 4.7, so the ``.gcno`` files sit beside the
+guest's build column image with the gcc that built the kernel
+(``tests/_fixtures/kmodcov_toolchain.py``), so the ``.gcno`` files sit beside the
 committed sources a capture anchors to. The other family's demo, the one the
-library must refuse, is built with clang 21 by the documented no-kbuild script.
+library must refuse (:func:`control_demo`), is built with clang 21: by the
+documented no-kbuild script where that route serves the tree, otherwise by
+kbuild itself with clang as the compiler.
 
 A clang cell builds the library, the demo and the second consumer with clang 21
 by that script (``docs/examples/kmodcov-clang-nokbuild/build.sh``), run as the
@@ -21,7 +26,7 @@ under ``build/nokbuild/<module>/``; ``--vermagic`` is passed only where the
 script asks for it (a tree whose version magic names its compiler), with the
 string the kernel's own kbuild writes. The built modules are copied to the
 paths project5's products name. Its other family's demo, the one the library
-must refuse, is built with gcc 4.7 through kbuild against the same tree.
+must refuse, is built with the era gcc through kbuild against the same tree.
 Nothing here loads a module: loading happens on the guest only.
 
 Those trees are shared: the bed e2es build an AArch64 kernel-module half there
@@ -34,20 +39,29 @@ build failed, every file and directory there is as it was before it.
 
 import contextlib
 import dataclasses
+import fcntl
 import filecmp
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
+import signal
 import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Literal
+from typing import IO, Literal
 
 from tests._ambient_env import ambient
-from tests._fixtures.kmodcov_guests import GUESTS, published_guests, word_of
+from tests._fixtures.kmodcov_guests import (
+    word_of,
+)
 from tests._fixtures.kmodcov_kernel_log import kernel_log_faults
-from tests._fixtures.kmodcov_matrix import required_attribution
+from tests._fixtures.kmodcov_matrix import CLEARANCE, base_guest
+from tests._fixtures.kmodcov_routes import ROUTES, clang_cells, method_guests, module_guests
+from tests._fixtures.kmodcov_toolchain import gcov_wrapper_path, guest_toolchain
 from tests._fixtures.labdata import tech1_document
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e.cov._project5_build import (
@@ -55,7 +69,6 @@ from tests.e2e.cov._project5_build import (
     DEFAULT_KERNELS_DIR,
     DEMO2_SRC,
     DEMO_SRC,
-    GUEST_TREES,
     KMODCOV,
     PROJECT5,
     STAMP,
@@ -63,6 +76,7 @@ from tests.e2e.cov._project5_build import (
     _overlay,
     column_compiler_version,
     column_env,
+    isa_nm,
     kernel_column,
     kernel_release,
     run_in_column,
@@ -71,18 +85,19 @@ from tests.e2e.cov._project5_build import (
     tree_prepared,
 )
 
-Compiler = Literal["gcc47", "clang21"]
+Compiler = Literal["gcc", "clang21"]
 Route = Literal["kbuild", "nokbuild"]
 
-ROUTES: "dict[str, tuple[str, str]]" = {
-    "gcc47": ("gcc", "kbuild"),
-    "clang21": ("clang", "nokbuild"),
-}
-"""A cell's compiler -> (the matrix column's suffix, its build route)."""
 
-COMPILER_VERSIONS = {"gcc47": "4.7.3", "clang21": "21.1.8"}
-"""What each route's pinned compiler reports: every build reads its compiler's own
-version and fails when it is not this one (:func:`check_compiler`)."""
+def compiler_version(c: "Cell") -> str:
+    """What *c*'s compiler reports: the gcc of the guest's build column, or the pinned clang.
+
+    Every build reads its compiler's own version and fails when it is not this one
+    (:func:`check_compiler`).
+    """
+    pinned = ROUTES[c.compiler].version
+    return guest_toolchain(c.guest).gcc_version if pinned is None else pinned
+
 
 _CLANG_VERSION = re.compile(r"clang version (\d+\.\d+\.\d+)")
 
@@ -94,7 +109,7 @@ def check_compiler(c: "Cell", column: KernelColumn) -> None:
     CC word by word (``gcc-4.7 -m32``), by :func:`column_compiler_version`; clang
     is the pinned binary the no-kbuild script is given.
     """
-    if c.compiler == "gcc47":
+    if c.compiler == "gcc":
         found = column_compiler_version(column)
     else:
         banner = subprocess.run(
@@ -103,21 +118,19 @@ def check_compiler(c: "Cell", column: KernelColumn) -> None:
         m = _CLANG_VERSION.search(banner)
         assert m, f"{c.id}: no version in {CLANG}'s banner {banner!r}"
         found = m.group(1)
-    assert found == COMPILER_VERSIONS[c.compiler], (
-        f"{c.id}: the compiler reports {found}, not {COMPILER_VERSIONS[c.compiler]}"
-    )
+    expected = compiler_version(c)
+    assert found == expected, f"{c.id}: the compiler reports {found}, not {expected}"
 
 
 KERNELS_DIR = Path(ambient("OTTO_KMODCOV_KERNELS_DIR", str(DEFAULT_KERNELS_DIR)))
-CLANG = KERNELS_DIR / "clang-21" / "usr" / "lib" / "llvm-21" / "bin" / "clang"
+CLANG_ROOT = KERNELS_DIR / "clang-21"
+"""Where the provisioning script unpacks the pinned clang's packages."""
+CLANG = CLANG_ROOT / "usr" / "lib" / "llvm-21" / "bin" / "clang"
 """The pinned clang 21.1.8 the provisioning script unpacks."""
-GCOV47 = KERNELS_DIR / "gcov-4.7-wrapper"
 LLVM_COV = CLANG.parent / "llvm-cov"
 """The llvm-cov 21.1.8 beside it, which reads what clang 21 writes."""
 NOKBUILD_OUT = BUILD / "nokbuild"
 NOKBUILD = CHECKOUT_ROOT / "docs" / "examples" / "kmodcov-clang-nokbuild" / "build.sh"
-
-_KERNEL_OF_GUEST = {guest: kernel_id for kernel_id, (guest, _isa) in GUEST_TREES.items()}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -131,50 +144,407 @@ class Cell:
 
     @property
     def id(self) -> str:
-        """The name a run selects the cell by: ``kg2625-64/gcc47``."""
+        """The name a run selects the cell by: ``kg2625-64/gcc``."""
         return f"{self.guest}/{self.compiler}"
 
     @property
     def column(self) -> str:
         """The matrix column this cell measures: ``kg2625-64-gcc``."""
-        return f"{self.guest}-{ROUTES[self.compiler][0]}"
+        return f"{self.guest}-{ROUTES[self.compiler].suffix}"
 
     @property
     def kernel_id(self) -> str:
         """The build column whose tree the cell builds against: ``2.6.25-x86_64``."""
-        return _KERNEL_OF_GUEST[self.guest]
+        return guest_toolchain(self.guest).tree_id
 
     @property
     def gcov(self) -> "list[str]":
-        """The coverage reader for this cell's counters, as a command prefix."""
-        return [str(GCOV47)] if self.compiler == "gcc47" else [str(LLVM_COV), "gcov"]
+        """The coverage reader for this cell's counters, as a command prefix.
+
+        A gcc cell's is the gcov wrapper provisioning writes for the guest's build
+        column, which runs that column's gcov in its image.
+        """
+        if self.compiler == "gcc":
+            return [str(gcov_wrapper_path(self.guest, KERNELS_DIR))]
+        return [str(LLVM_COV), "gcov"]
 
     @property
     def needs_attribution(self) -> bool:
-        """Whether the cell stands on an attribution note (the matrix names which)."""
-        return required_attribution(self.guest) is not None
+        """Whether the cell's column stands on a clearance note (the matrix names which)."""
+        return self.column in CLEARANCE
 
 
 def cell(spec: str) -> Cell:
     """Parse ``<guest>/<compiler>``, or a ValueError naming what is allowed."""
     guest, _, compiler = spec.partition("/")
-    guests = published_guests()
+    guests = module_guests()
     if guest not in guests:
-        raise ValueError(f"{spec!r}: {guest!r} is not a kmodcov guest ({', '.join(guests)})")
+        raise ValueError(
+            f"{spec!r}: {guest!r} is not a published kmodcov base guest ({', '.join(guests)});"
+            " a kernel-gcov twin runs only the coverage-method comparison"
+        )
     if compiler not in ROUTES:
         raise ValueError(f"{spec!r}: the compiler is one of {', '.join(ROUTES)}, not {compiler!r}")
     word = int(word_of(guest))
-    return Cell(guest, word, compiler, ROUTES[compiler][1])  # type: ignore[arg-type]
+    return Cell(guest, word, compiler, ROUTES[compiler].route)  # type: ignore[arg-type]
 
 
-DEFAULT_CELLS = [f"{g}/gcc47" for g in GUESTS]
-"""Unset or empty, a run measures the five gcc cells."""
+def default_cells() -> "list[str]":
+    """The cells a run measures when none are named: each published base guest's gcc cell."""
+    return [f"{g}/gcc" for g in module_guests()]
+
+
+def _names(variable: str) -> "list[str]":
+    return [n.strip() for n in ambient(variable, "").split(",") if n.strip()]
 
 
 def cells_from_env() -> "list[Cell]":
-    """``OTTO_KMODCOV_GUEST_CELLS`` as cells, in the order given; unset or empty, the gcc five."""
-    names = [n.strip() for n in ambient("OTTO_KMODCOV_GUEST_CELLS", "").split(",") if n.strip()]
-    return [cell(n) for n in names or DEFAULT_CELLS]
+    """``OTTO_KMODCOV_GUEST_CELLS`` as cells, in the order given.
+
+    Unset or empty, every gcc cell and the clang cells whose tree the route
+    serves (``clang_cells``): an unsupported clang route is left out, neither
+    failed nor skipped.
+    """
+    return [cell(n) for n in _names("OTTO_KMODCOV_GUEST_CELLS") or default_cells() + clang_cells()]
+
+
+def method_guests_from_env() -> "list[str]":
+    """``OTTO_KMODCOV_METHOD_GUESTS`` in the order given; unset or empty, every method guest.
+
+    A name that is not a published kernel-gcov twin, a base guest's id included,
+    is a ValueError naming the twins there are.
+    """
+    allowed = method_guests()
+    names = _names("OTTO_KMODCOV_METHOD_GUESTS")
+    unknown = [n for n in names if n not in allowed]
+    if unknown:
+        raise ValueError(
+            f"OTTO_KMODCOV_METHOD_GUESTS names {', '.join(unknown)}; "
+            f"the method guests are {', '.join(allowed) or 'none'}"
+        )
+    return names or allowed
+
+
+def staged_order(cells: "list[Cell]") -> "list[Cell]":
+    """*cells* with every cell of one build tree back to back, each tree where it first appears.
+
+    A guest's gcc and clang cells build against the same tree, so run together
+    one staging of that tree serves both (:class:`TreeStager`); within a tree,
+    and across trees, the order given is kept.
+    """
+    trees: "dict[str, list[Cell]]" = {}
+    for c in cells:
+        trees.setdefault(c.kernel_id, []).append(c)
+    return [c for group in trees.values() for c in group]
+
+
+def methods_pair_trees(twin: str) -> "list[str]":
+    """The build trees a methods pair needs for its whole run: its base guest's, then *twin*'s."""
+    return [guest_toolchain(base_guest(twin)).tree_id, guest_toolchain(twin).tree_id]
+
+
+# Bounded tree staging. The dev VM cannot hold every guest's unpacked build tree
+# at once, so with OTTO_KMODCOV_STAGE_TREES=1 a tree is provisioned just before
+# the cells (or methods pair) that build against it and cleared once they are
+# over. A tree already prepared when its stage begins was put there by hand
+# (`scripts/provision_kmodcov_kernels.sh <tree id>`): it is used as found and
+# never cleared. Unset, nothing is provisioned or cleared and a missing tree
+# fails its cell as it always has.
+
+PROVISION_SCRIPT = CHECKOUT_ROOT / "scripts" / "provision_kmodcov_kernels.sh"
+PROVISION_TIMEOUT_S: float = 1800
+"""The bound on one script run: fetching, verifying and unpacking one tree, and
+building its column's image when that image is missing too."""
+STOP_GRACE_S: float = 10
+"""How long a stopped script has after SIGTERM (docker's client forwards it to its
+container) before its process group is killed."""
+STAGE_LOCK_NAME = ".kmodcov-stage.lock"
+
+
+def staging_on() -> bool:
+    """Whether this run stages guest trees (``OTTO_KMODCOV_STAGE_TREES=1``)."""
+    return ambient("OTTO_KMODCOV_STAGE_TREES", "") == "1"
+
+
+def _script_env(run: str) -> "dict[str, str]":
+    env = dict(os.environ)
+    env["OTTO_KMODCOV_KERNELS_DIR"] = str(KERNELS_DIR)
+    env["OTTO_KMODCOV_RUN"] = run
+    if ambient("OTTO_KMODCOV_NO_PULL", "") == "1":
+        env["OTTO_KMODCOV_NO_PULL"] = "1"
+    return env
+
+
+def _kill_group(pid: int, sig: signal.Signals) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(pid, sig)
+
+
+def kernels_digest() -> str:
+    """Return the kernels directory's digest, as the provisioning script's ``kernels_digest``."""
+    return hashlib.sha256(str(KERNELS_DIR).encode()).hexdigest()[:12]
+
+
+def run_labels(run: str) -> "list[str]":
+    """Return the labels every container of script run *run* carries (``container_labels``)."""
+    return [f"otto.kmodcov.kernels={kernels_digest()}", f"otto.kmodcov.run={run}"]
+
+
+def _remove_run_containers(run: str) -> None:
+    """``docker rm -f`` every container script run *run* started, found by its labels only.
+
+    No docker, or none left, is no error.
+    """
+    filters = [arg for label in run_labels(run) for arg in ("--filter", f"label={label}")]
+    with contextlib.suppress(FileNotFoundError, subprocess.TimeoutExpired):
+        listed = subprocess.run(
+            ["docker", "ps", "-aq", *filters],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        ids = listed.stdout.split()
+        if ids:
+            subprocess.run(
+                ["docker", "rm", "-f", *ids], capture_output=True, timeout=60, check=False
+            )
+
+
+def prep_container(tree: str) -> str:
+    """The name the provisioning script gives the container preparing *tree* (its
+    ``prep_container``): scoped by the kernels directory, so lanes on other directories
+    sharing one docker daemon never meet."""
+    return f"otto-kmodcov-prep-{kernels_digest()}-{tree}"
+
+
+MISSING_TREE_HINT = ", or set OTTO_KMODCOV_STAGE_TREES=1 for the lane to stage it"
+
+
+def missing_tree_hint() -> str:
+    """What a missing tree's message adds: the staging switch, when staging is off."""
+    return "" if staging_on() else MISSING_TREE_HINT
+
+
+def _stop(proc: "subprocess.Popen[str]", run: str) -> None:
+    """Stop script run *run* and everything it started, its containers included."""
+    _kill_group(proc.pid, signal.SIGTERM)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=STOP_GRACE_S)
+    _kill_group(proc.pid, signal.SIGKILL)
+    proc.wait()
+    # Killing docker's client leaves its container running (preparing a tree, building or
+    # smoke-testing an image): every container the run started carries its labels.
+    _remove_run_containers(run)
+
+
+def _run_script(argv: "list[str]", tree: str) -> None:
+    """Run the provisioning script for *tree*, bounded.
+
+    The script runs in a session of its own. On the bound, or an interrupt, the
+    group gets SIGTERM, then after :data:`STOP_GRACE_S` SIGKILL (a child left alive
+    would hold the output pipes open and the wait would never end), and every
+    container the run started is removed by its labels (:func:`run_labels`).
+    """
+    command = " ".join([str(PROVISION_SCRIPT), *argv])
+    run = f"{os.getpid()}-{tree}-{secrets.token_hex(4)}"
+    with subprocess.Popen(
+        [str(PROVISION_SCRIPT), *argv],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=_script_env(run),
+        start_new_session=True,
+    ) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=PROVISION_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            _stop(proc, run)
+            stdout, stderr = proc.communicate()
+            raise AssertionError(
+                f"`{command}` did not finish within {PROVISION_TIMEOUT_S} s and was stopped\n"
+                f"stdout:\n{stdout}\nstderr:\n{stderr}"
+            ) from None
+        except BaseException:
+            _stop(proc, run)
+            raise
+    if proc.returncode != 0:
+        raise AssertionError(
+            f"`{command}` exited {proc.returncode}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        )
+
+
+def _tree_column(tree: str) -> "KernelColumn":
+    return kernel_column(tree, kernels_dir=KERNELS_DIR, cross_kdir=Path("/nonexistent"))
+
+
+def _tree_present(tree: str) -> bool:
+    """Whether *tree* is there and valid: stamped, with its release file and ``modpost``."""
+    return tree_prepared(_tree_column(tree))
+
+
+def _refuse_an_invalid_tree(tree: str) -> None:
+    """Refuse a *tree* directory that is there but not valid: the stager did not make it.
+
+    Provisioning would delete it and a failure would clear it, so it is left to whoever
+    made it, named.
+    """
+    directory = _tree_column(tree).tree
+    if directory.exists() or directory.is_symlink():
+        raise AssertionError(
+            f"{directory} exists but is not a prepared {tree} tree (no stamp, release file "
+            "or scripts/mod/modpost); staging never replaces a directory it did not create: "
+            "remove or finish it, then run again"
+        )
+
+
+def _provision_tree(tree: str) -> None:
+    _run_script([tree], tree)
+
+
+def _clear_tree(tree: str) -> None:
+    _run_script(["--clear-trees", tree], tree)
+
+
+def _try_clear(tree: str) -> "BaseException | None":
+    """Clear *tree*; return what stopped it, so the caller still tries every tree."""
+    try:
+        _clear_tree(tree)
+    except BaseException as exc:  # noqa: BLE001 - the caller raises it after the other trees
+        return exc
+    return None
+
+
+def _note_cleanup_failure(original: BaseException, failure: BaseException) -> None:
+    """Keep *original* the error that propagates; report *failure*, the clear that also failed."""
+    message = f"kmodcov tree staging: clearing after the failure above also failed: {failure}"
+    sys.stderr.write(message + "\n")
+    if hasattr(original, "add_note"):
+        original.add_note(message)
+
+
+class TreeStager:
+    """The trees a lane holds now: switching to another cell's set clears what it no longer needs.
+
+    One stager serves the whole lane, so cells sharing a tree (a guest's gcc and
+    clang cells, then its methods pair) share one staging, and at most the trees
+    of one cell or pair are staged at once. Only trees it provisioned are ever
+    cleared; a tree stays recorded until its clear succeeds, and :meth:`release`
+    clears the rest at the end of the run.
+
+    Staging on, the stager holds an exclusive lock in the kernels directory from
+    creation to :meth:`release`: a second staging lane there would read this
+    lane's trees as found, or provision the same tree at once, so it is refused.
+    """
+
+    def __init__(self) -> None:
+        self._on = staging_on()
+        self._provisioned: "list[str]" = []
+        self._lock: "IO[str] | None" = None
+        if self._on:
+            self._lock = _take_stage_lock()
+
+    def hold(self, trees: "list[str]") -> None:
+        """Make exactly *trees* the staged set (staging off, nothing happens)."""
+        if not self._on:
+            return
+        self._clear([t for t in self._provisioned if t not in trees])
+        for tree in trees:
+            if tree in self._provisioned or _tree_present(tree):
+                continue
+            _refuse_an_invalid_tree(tree)
+            # Recorded first: a provision that fails or is interrupted leaves a
+            # partial tree, which is cleared now, or by release() if that fails.
+            self._provisioned.append(tree)
+            try:
+                _provision_tree(tree)
+            except BaseException as exc:
+                try:
+                    self._clear([tree])
+                except BaseException as failure:  # noqa: BLE001 - reported on the original
+                    _note_cleanup_failure(exc, failure)
+                raise
+
+    def release(self) -> None:
+        """Clear every tree this stager provisioned, then give up the lock."""
+        try:
+            self._clear(list(self._provisioned))
+        finally:
+            if self._lock is not None:
+                self._lock.close()
+                self._lock = None
+
+    def _clear(self, trees: "list[str]") -> None:
+        """Clear each of *trees*, all tried, forgetting each once cleared; raise the first error."""
+        failures = []
+        for tree in trees:
+            failure = _try_clear(tree)
+            if failure is None:
+                self._provisioned.remove(tree)
+            else:
+                failures.append(failure)
+        if failures:
+            raise failures[0]
+
+
+def _take_stage_lock() -> "IO[str]":
+    path = KERNELS_DIR / STAGE_LOCK_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open("a")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise AssertionError(
+            f"{path} is locked: another staging lane is using this kernels directory"
+            " (one staging lane per kernels directory)"
+        ) from None
+    return handle
+
+
+@contextlib.contextmanager
+def kmodcov_tree_stage(*trees: str) -> Iterator[None]:
+    """Hold *trees* (one cell's, or a methods pair's base and twin) on the dev VM for the block.
+
+    Staging off, this does nothing. On, each absent tree is provisioned in order
+    and, on leaving, on a failure or an interrupt too, the ones provisioned here
+    are cleared; a tree present on entry is kept as found. A failure of the block
+    stays the error raised (an interrupt stays an interrupt); a clear that also
+    fails is reported beside it. After a block that passed, a failed clear fails.
+
+    It takes the kernels directory's staging lock itself (:class:`TreeStager`), so
+    it cannot be used beside a lane-wide stager on the same directory.
+    """
+    stager = TreeStager()
+    try:
+        stager.hold(list(trees))
+        yield
+    except BaseException as exc:
+        try:
+            stager.release()
+        except BaseException as failure:  # noqa: BLE001 - reported on the original
+            _note_cleanup_failure(exc, failure)
+        raise
+    stager.release()
+
+
+def debugfs_symbols(undefined: "list[str]") -> "list[str]":
+    """The debugfs symbols among a module's undefined ones (``nm -u``); the library has none.
+
+    Its control files are sysfs, so it loads on a kernel built without debugfs.
+    """
+    return [s for s in undefined if s.startswith("debugfs_")]
+
+
+def check_library(lib_ko: Path, isa: str) -> None:
+    """Fail unless the built library links against no debugfs symbol, read by *isa*'s nm."""
+    undefined = subprocess.run(
+        [isa_nm(isa), "-u", str(lib_ko)], check=True, capture_output=True, text=True
+    ).stdout.split()
+    assert undefined, (
+        f"nm -u listed nothing in {lib_ko}: not a module that links against the kernel"
+    )
+    assert debugfs_symbols(undefined) == [], f"{lib_ko} references debugfs"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -186,7 +556,7 @@ class CellBuild:
     lib_ko: Path
     demo_ko: Path
     demo2_ko: Path
-    other_family_ko: Path
+    control: "ControlBuild"
     """The demo built by the other compiler family, which the library must refuse."""
     objects: "dict[str, Path]"
     """Each consumer's object directory: its ``.gcno`` files, and the path its ``.gcda`` names."""
@@ -292,9 +662,17 @@ def _same_file(source: Path, path: Path) -> bool:
 
 
 def _column(c: Cell) -> KernelColumn:
-    column = kernel_column(c.kernel_id, kernels_dir=KERNELS_DIR, cross_kdir=Path("/nonexistent"))
+    return guest_column(c.guest, c.id)
+
+
+def guest_column(guest: str, label: "str | None" = None) -> KernelColumn:
+    """The build column of *guest*'s published tree, which must be prepared."""
+    column = kernel_column(
+        guest_toolchain(guest).tree_id, kernels_dir=KERNELS_DIR, cross_kdir=Path("/nonexistent")
+    )
     assert tree_prepared(column), (
-        f"{c.id}: no prepared build tree at {column.tree}; run `{column.provision}`"
+        f"{label or guest}: no prepared build tree at {column.tree}; run `{column.provision}`"
+        + missing_tree_hint()
     )
     return column
 
@@ -323,7 +701,7 @@ _DEMO_IGNORE = shutil.ignore_patterns(
 
 def build_cell(c: Cell, scratch: Path) -> CellBuild:
     """Build the library, the demo and demo2 for *c*, and the other family's demo."""
-    if c.compiler == "clang21":
+    if c.compiler != "gcc":
         return _build_clang_cell(c, scratch)
     column = _column(c)
     release = kernel_release(column.tree)
@@ -353,20 +731,58 @@ def build_cell(c: Cell, scratch: Path) -> CellBuild:
     vermagic = _modinfo("vermagic", demo_ko)
     for ko in (lib / "otto_kmodcov.ko", demo_ko, DEMO2_SRC / "otto_kmod_demo2.ko"):
         assert _modinfo("vermagic", ko).startswith(release + " "), (ko, release)
+    check_library(lib / "otto_kmodcov.ko", column.isa)
     return CellBuild(
         release=release,
         vermagic=vermagic,
         lib_ko=lib / "otto_kmodcov.ko",
         demo_ko=demo_ko,
         demo2_ko=DEMO2_SRC / "otto_kmod_demo2.ko",
-        other_family_ko=_other_family_demo(c, column, vermagic, scratch),
+        control=control_demo(c, column, scratch, vermagic=vermagic),
         objects={"otto_kmod_demo": DEMO_SRC, "otto_kmod_demo2": DEMO2_SRC},
         output=output,
     )
 
 
+def build_kernel_gcov_demo(twin: str) -> "tuple[str, str]":
+    """Rebuild the demo in place for the kernel's own gcov against *twin*'s tree.
+
+    ``OTTO_KMOD_COVERAGE=kernel`` (the demo's Kbuild) links no library, so only
+    the demo's directory and the tree are mounted. Answers the tree's release
+    and the build's output.
+    """
+    column = guest_column(twin)
+    release = kernel_release(column.tree)
+    mounts = [DEMO_SRC, tree_mount(column)]
+    # Notes of the module method's build would be a second candidate for a unit's counters.
+    for stale in [*DEMO_SRC.glob("*.gcno"), *DEMO_SRC.glob("*.gcda")]:
+        stale.unlink()
+    make = ["make", "-C", str(DEMO_SRC), f"KDIR={column.tree}", "OTTO_KMOD_COVERAGE=kernel"]
+    output = _run(column, [*make, "clean"], cwd=DEMO_SRC, mounts=mounts)
+    output += _run(column, make, cwd=DEMO_SRC, mounts=mounts)
+    ko = DEMO_SRC / "otto_kmod_demo.ko"
+    assert _modinfo("vermagic", ko).startswith(release + " "), (ko, release)
+    assert "kmodcov" not in _modinfo("depends", ko), f"{ko} still depends on the library"
+    return release, output
+
+
+def build_module_in_column(guest: str, source: Path) -> str:
+    """Build the plain kbuild module in *source* against *guest*'s tree, in its build column.
+
+    ``make -C <tree> M=<source> modules`` with the column's environment, as the
+    cells build; the module needs nothing of the library. Answers the build's output.
+    """
+    column = guest_column(guest)
+    return _run(
+        column,
+        ["make", "-C", str(column.tree), f"M={source}", "modules"],
+        cwd=source,
+        mounts=[source, tree_mount(column)],
+    )
+
+
 def _gcc_demo(c: Cell, column: KernelColumn, release: str, scratch: Path) -> "tuple[Path, str]":
-    """The demo built with gcc 4.7 through kbuild against *c*'s tree, out of place."""
+    """The demo built with the era gcc through kbuild against *c*'s tree, out of place."""
     build = scratch / "gcc_build"
     demo = scratch / "gcc_demo"
     for directory in (build, demo):
@@ -425,17 +841,18 @@ def _build_clang_cell(c: Cell, scratch: Path) -> CellBuild:
     column = _column(c)
     release = kernel_release(column.tree)
     check_compiler(c, column)
-    gcc_ko, output = _gcc_demo(c, column, release, scratch)
+    control = control_demo(c, column, scratch)
+    output = control.output
     names_compiler = '"gcc-"' in (column.tree / "include" / "linux" / "vermagic.h").read_text()
     # The reference tells a user to copy the string with modinfo from a module of
     # the kernel's own build, on the target or in its build tree. The guests'
     # published build trees hold no .ko, so there is no such module to read on
     # the build host; a module kbuild builds against the
     # same tree carries the kernel's own string (kbuild takes it from the tree's
-    # vermagic.h, which names the gcc 4.7 that built the kernel), the string a
+    # vermagic.h, which names the gcc that built the kernel), the string a
     # module of the kernel's own build would carry. A 2.6.16 guest refuses any
     # other string at insmod, so every load on it checks this one.
-    vermagic = _modinfo("vermagic", gcc_ko) if names_compiler else None
+    vermagic = _modinfo("vermagic", control.ko) if names_compiler else None
     shutil.rmtree(NOKBUILD_OUT, ignore_errors=True)
     for directory in (DEMO_SRC, DEMO2_SRC):
         # Notes of an earlier gcc build beside the sources would be a second
@@ -473,6 +890,7 @@ def _build_clang_cell(c: Cell, scratch: Path) -> CellBuild:
         product.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(built, product)
         assert _modinfo("vermagic", product).startswith(release + " "), (product, release)
+    check_library(BUILD / "lib" / "otto_kmodcov.ko", column.isa)
     STAMP.write_text(c.id + "\n")
     return CellBuild(
         release=release,
@@ -480,7 +898,7 @@ def _build_clang_cell(c: Cell, scratch: Path) -> CellBuild:
         lib_ko=BUILD / "lib" / "otto_kmodcov.ko",
         demo_ko=DEMO_SRC / "otto_kmod_demo.ko",
         demo2_ko=DEMO2_SRC / "otto_kmod_demo2.ko",
-        other_family_ko=gcc_ko,
+        control=control,
         objects={
             "otto_kmod_demo": NOKBUILD_OUT / "otto_kmod_demo",
             "otto_kmod_demo2": NOKBUILD_OUT / "otto_kmod_demo2",
@@ -489,7 +907,61 @@ def _build_clang_cell(c: Cell, scratch: Path) -> CellBuild:
     )
 
 
-def _other_family_demo(c: Cell, column: KernelColumn, vermagic: str, scratch: Path) -> Path:
+@dataclasses.dataclass(frozen=True)
+class ControlBuild:
+    """The negative control: the demo built by the other compiler family."""
+
+    ko: Path
+    expected_unresolved: "frozenset[str]"
+    """The coverage hooks the control's own ``nm -u`` lists: what the library refuses."""
+    output: str
+
+
+_COVERAGE_HOOK = re.compile(r"^(__gcov_|__llvm_gcov_|llvm_gcda_|llvm_gcov_)")
+"""gcc's runtime hooks (``__gcov_*``) and clang's (``llvm_gcda_*``, ``llvm_gcov_*``,
+``__llvm_gcov_*``)."""
+
+
+def coverage_hooks(nm_undefined: str) -> "frozenset[str]":
+    """The coverage runtime hooks among the symbols ``nm -u`` printed."""
+    names = (row.split()[-1] for row in nm_undefined.splitlines() if row.strip())
+    return frozenset(n for n in names if _COVERAGE_HOOK.match(n))
+
+
+_UNKNOWN_SYMBOL = re.compile(r"Unknown symbol (\S+)(?: \(err -?\d+\))?\s*$")
+
+
+def unknown_symbol(line: str) -> "str | None":
+    """The symbol a kernel ``Unknown symbol <name> [(err <n>)]`` line names, else None."""
+    m = _UNKNOWN_SYMBOL.search(line)
+    return m.group(1) if m else None
+
+
+def control_demo(
+    c: Cell, column: KernelColumn, scratch: Path, *, vermagic: "str | None" = None
+) -> ControlBuild:
+    """Build *c*'s negative control against its tree: the demo of the other compiler family.
+
+    A clang cell's is the demo built with the era gcc through kbuild. A gcc
+    cell's is the demo built with clang 21 by the no-kbuild script, given
+    *vermagic*, on every tree: the control needs only a module whose coverage
+    hooks the gcc library does not provide, whether or not the tree's clang
+    route is recorded supported.
+    """
+    if c.compiler != "gcc":
+        ko, output = _gcc_demo(c, column, kernel_release(column.tree), scratch)
+    else:
+        assert vermagic is not None, f"{c.id}: the no-kbuild control needs the tree's vermagic"
+        ko, output = _nokbuild_control(c, column, vermagic, scratch)
+    nm = subprocess.run(["nm", "-u", str(ko)], check=True, capture_output=True, text=True)
+    hooks = coverage_hooks(nm.stdout)
+    assert hooks, f"{c.id}: the control {ko} leaves no coverage hook unresolved:\n{nm.stdout}"
+    return ControlBuild(ko=ko, expected_unresolved=hooks, output=output)
+
+
+def _nokbuild_control(
+    c: Cell, column: KernelColumn, vermagic: str, scratch: Path
+) -> "tuple[Path, str]":
     """The demo built with clang 21 by the no-kbuild script, against the same tree."""
     demo = scratch / "clang_demo"
     shutil.rmtree(demo, ignore_errors=True)
@@ -514,7 +986,7 @@ def _other_family_demo(c: Cell, column: KernelColumn, vermagic: str, scratch: Pa
         vermagic,
     ]
     try:
-        subprocess.run(argv, check=True, capture_output=True, text=True)
+        done = subprocess.run(argv, check=True, capture_output=True, text=True)
     except subprocess.CalledProcessError as exc:
         raise AssertionError(
             f"{c.id}: the clang demo did not build (exit {exc.returncode})\n"
@@ -522,19 +994,20 @@ def _other_family_demo(c: Cell, column: KernelColumn, vermagic: str, scratch: Pa
         ) from exc
     ko = out / "otto_kmod_demo.ko"
     assert ko.is_file(), f"{c.id}: the no-kbuild script wrote no {ko}"
-    return ko
+    return ko, f"$ {' '.join(argv)}\n{done.stdout}{done.stderr}"
 
 
 _GCOV_LINE = re.compile(r"^\s*(#####|=====|\d+|-):\s*(\d+):")
 
 
 def line_counts(
-    gcno_dir: Path, gcda: "dict[str, bytes]", work: Path, gcov: "list[str]"
+    gcno_dir: Path, gcda: "dict[str, bytes]", work: Path, gcov: "list[str]", src_dir: Path
 ) -> "dict[str, dict[int, int]]":
     """Each unit's line counts, read by *gcov* from *gcda* (unit name -> file bytes).
 
-    The unit's ``.gcno`` is taken from *gcno_dir*, the build that made the module;
-    *gcov* (gcov 4.7 through its wrapper, or ``llvm-cov gcov``) runs in *work* and
+    The unit's ``.gcno`` is taken from *gcno_dir*, the build that made the module, and its
+    source from *src_dir*, the committed sources;
+    *gcov* (the column's gcov through its wrapper, or ``llvm-cov gcov``) runs in *work* and
     writes ``<unit>.c.gcov``, whose executable lines carry a count (``#####`` for
     none). Neither is asked for an intermediate format.
     """
@@ -545,8 +1018,14 @@ def line_counts(
     for unit, data in gcda.items():
         shutil.copy(gcno_dir / f"{unit}.gcno", work / f"{unit}.gcno")
         (work / f"{unit}.gcda").write_bytes(data)
+        # gcov 11 and 15 write no line rows for a source they cannot open (gcov 4.7
+        # wrote ``/*EOF*/`` rows that still carried the counts), and a column's gcov runs
+        # in its image, seeing only *work* and the directories of the absolute paths on
+        # its command line. Notes that name the source by its absolute path (5.15) find
+        # it through that mount; notes that name it relative (6.17) find the copy here.
+        shutil.copy(src_dir / f"{unit}.c", work / f"{unit}.c")
         run = subprocess.run(
-            [*gcov, "-o", ".", f"{unit}.c"],
+            [*gcov, "-o", ".", str(src_dir / f"{unit}.c")],
             cwd=work,
             capture_output=True,
             text=True,
@@ -621,8 +1100,9 @@ lab only has to declare it."""
 def cell_overlay(root: Path, guest: str, gcov: "Path | None" = None) -> Path:
     """A project under *root* declaring :data:`CELL_LAB` and :data:`CELL_REPORT_LAB` for *guest*.
 
-    *gcov*, when given, replaces the guest's ``toolchain.gcov``: a clang cell's
-    counters are read by llvm-cov 21, not the lab's gcov 4.7.
+    The guest's ``toolchain.gcov`` is *gcov* when given (a clang cell's counters are
+    read by llvm-cov 21), else the gcov wrapper under this run's kernels directory
+    (:func:`gcov_wrapper_path`), which a custom ``OTTO_KMODCOV_KERNELS_DIR`` moves.
 
     ``otto test --cov`` cleans and fetches every matched product on every
     ``[coverage]`` host of the lab, so a lab holding all five guests would reach
@@ -634,9 +1114,10 @@ def cell_overlay(root: Path, guest: str, gcov: "Path | None" = None) -> Path:
     document = tech1_document()
     elements = [e for e in document["elements"] if e["name"] in {"test1", "test3", guest}]
     for element in elements:
-        if gcov is not None and element["name"] == guest:
+        if element["name"] == guest:
+            reader = gcov if gcov is not None else gcov_wrapper_path(guest, KERNELS_DIR)
             for host in element["hosts"]:
-                host["toolchain"] = {**host.get("toolchain", {}), "gcov": str(gcov)}
+                host["toolchain"] = {**host.get("toolchain", {}), "gcov": str(reader)}
         element["labs"] = [
             *element["labs"],
             *(lab for lab, ids in labs.items() if element["name"] in ids),

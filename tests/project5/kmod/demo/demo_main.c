@@ -18,10 +18,10 @@
 
 #include "demo.h"
 #include "demo_compat.h"
+#ifndef OTTO_KMOD_KERNEL_GCOV
 #include "kmodcov.h"
-
 KMODCOV_DECLARE();
-
+#endif
 static struct demo_queue queue;
 static DEFINE_MUTEX(demo_lock);
 #ifdef CONFIG_DEBUG_FS

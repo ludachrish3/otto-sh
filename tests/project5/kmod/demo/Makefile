@@ -7,12 +7,20 @@
 KDIR ?= /lib/modules/$(shell uname -r)/build
 KMODCOV ?= $(abspath $(CURDIR)/../../build/lib)
 KBUILD_ARGS := $(KMAKEFLAGS)
+# OTTO_KMOD_COVERAGE=kernel (see Kbuild) links no library: kbuild is told of none.
+ifeq ($(OTTO_KMOD_COVERAGE),kernel)
+LIB_ARGS :=
+SYMBOLS_ARGS :=
+else
+LIB_ARGS := KMODCOV=$(KMODCOV)
+SYMBOLS_ARGS := KBUILD_EXTRA_SYMBOLS=$(KMODCOV)/Module.symvers
+endif
 ifneq ($(filter environment command line,$(origin CC)),)
 KBUILD_ARGS += CC="$(CC)"
 endif
 
 all:
-	$(MAKE) -C $(KDIR) M=$(CURDIR) KMODCOV=$(KMODCOV) KBUILD_EXTRA_SYMBOLS=$(KMODCOV)/Module.symvers $(KBUILD_ARGS) modules
+	$(MAKE) -C $(KDIR) M=$(CURDIR) $(LIB_ARGS) $(SYMBOLS_ARGS) $(KBUILD_ARGS) modules
 
 clean:
-	$(MAKE) -C $(KDIR) M=$(CURDIR) KMODCOV=$(KMODCOV) $(KBUILD_ARGS) clean
+	$(MAKE) -C $(KDIR) M=$(CURDIR) $(LIB_ARGS) $(KBUILD_ARGS) clean

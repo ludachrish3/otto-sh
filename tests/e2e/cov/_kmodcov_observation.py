@@ -32,7 +32,14 @@ from pathlib import Path
 
 import pytest
 
-from tests._fixtures.kmodcov_matrix import BED, BUILD, GUEST, required_attribution, surface_for
+from tests._fixtures.kmodcov_matrix import (
+    CLEARANCE,
+    METHODS,
+    PARAM_VENUES,
+    base_guest,
+    cleared,
+    surface_for,
+)
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.conformance._observation import failure_summary, outcome_of, today
 from tests.e2e.cov._project5_build import TOOLCHAINS_KEY
@@ -40,22 +47,6 @@ from tests.e2e.cov._project5_build import TOOLCHAINS_KEY
 FORMAT = 1
 OBSERVATION = "observation"
 DEFAULT_OBSERVATIONS_DIR = CHECKOUT_ROOT / "reports" / "kmodcov-observations"
-
-BED_PARAM = "built_with"
-BUILD_FIXTURE = "kernel_build"
-GUEST_FIXTURE = "kmodcov_guest"
-
-ATTRIBUTION_FINDINGS = (
-    CHECKOUT_ROOT
-    / "docs"
-    / "superpowers"
-    / "specs"
-    / "2026-12-10-kmodcov-kernels-2-6-16-spike"
-    / "FINDINGS-5-attribution.md"
-)
-"""The note whose first line clears the 2.6.16 guest cells; a record names it only then."""
-CLEARED = "2.6.16 cells: CLEARED"
-"""What that first line begins with while the note clears them (``CLEARED TO RUN, ...``)."""
 
 _PHASE_REPORTS = pytest.StashKey["dict[str, object]"]()
 _RUN = pytest.StashKey["dict[str, object]"]()
@@ -100,10 +91,12 @@ def run_id(config) -> str:
 def profile_of_item(item) -> "tuple[str, str] | None":
     """``(profile, venue)`` for *item*, or None when it measures no column.
 
-    A bed item carries the compiler in its callspec (the ``built_with``
-    parameter, whose value is the NAME); a build item carries the kernel in
-    its callspec (the ``kernel_build`` fixture's parameter, whose value is
-    the column id).
+    An item carries its column in its callspec, as the parameter of the first
+    fixture of :data:`~tests._fixtures.kmodcov_matrix.PARAM_VENUES` it takes:
+    a bed item the compiler NAME (``built_with``), a build item the kernel
+    column id (``kernel_build``), a guest item its column id
+    (``kmodcov_guest``), a methods item its twin's id
+    (``kmodcov_methods_guest``). That map also names the venue.
 
     Placement by fixture/param alone is not the whole answer: a nodeid the
     surface table (:data:`~tests._fixtures.kmodcov_matrix.SURFACES`) does not
@@ -120,13 +113,11 @@ def profile_of_item(item) -> "tuple[str, str] | None":
     """
     callspec = getattr(item, "callspec", None)
     params = callspec.params if callspec is not None else {}
-    if BED_PARAM in params:
-        placed = str(params[BED_PARAM]), BED
-    elif BUILD_FIXTURE in params:
-        placed = str(params[BUILD_FIXTURE]), BUILD
-    elif GUEST_FIXTURE in params:
-        placed = str(params[GUEST_FIXTURE]), GUEST
-    else:
+    placed = next(
+        ((str(params[name]), venue) for name, venue in PARAM_VENUES.items() if name in params),
+        None,
+    )
+    if placed is None:
         return None
     surface = surface_for(contract_of(item.nodeid))
     if surface is None:
@@ -139,14 +130,6 @@ def profile_of_item(item) -> "tuple[str, str] | None":
     return placed
 
 
-def attribution_cleared(findings: Path = ATTRIBUTION_FINDINGS) -> bool:
-    """Whether *findings*' first line clears the 2.6.16 cells; an absent note does not."""
-    if not findings.is_file():
-        return False
-    lines = findings.read_text(encoding="utf-8").splitlines()
-    return bool(lines) and lines[0].startswith(CLEARED)
-
-
 def observation_record(
     *,
     item,
@@ -154,7 +137,6 @@ def observation_record(
     venue: str,
     outcome: str,
     summary: "str | None",
-    findings: Path = ATTRIBUTION_FINDINGS,
 ) -> dict:
     """The JSON-able document for one placed item's outcome.
 
@@ -166,11 +148,18 @@ def observation_record(
     outcome, not a bug -- see the null-provenance test -- and is carried
     through as ``None`` rather than guessed.
 
-    A column whose cells stand on an attribution note (the 2.6.16 guests) gets
-    ``"attribution"`` naming it, but only while *findings*' first line clears
-    those cells: the record then says which note it was measured under.
+    A methods record also carries its base guest's provenance
+    (``base_release``, ``base_compiler_version``), read off the same stash
+    under the base guest's id: the comparison ran on both kernels, and the
+    collator requires both.
+
+    A column whose cells stand on a clearance note
+    (:data:`~tests._fixtures.kmodcov_matrix.CLEARANCE`) gets ``"attribution"``
+    naming it, but only while that note clears the column: the record then
+    says which note it was measured under.
     """
-    tc = (item.config.stash.get(TOOLCHAINS_KEY, None) or {}).get(profile)
+    toolchains = item.config.stash.get(TOOLCHAINS_KEY, None) or {}
+    tc = toolchains.get(profile)
     record = {
         "kind": OBSERVATION,
         "format": FORMAT,
@@ -184,10 +173,14 @@ def observation_record(
         "as_of": today(),
         "run_id": run_id(item.config),
     }
+    if venue == METHODS:
+        base = toolchains.get(base_guest(profile))
+        record["base_release"] = base.kernel_release if base is not None else None
+        record["base_compiler_version"] = base.compiler_version if base is not None else None
     if summary is not None:
         record["failure_summary"] = summary
-    note = required_attribution(profile)
-    if note is not None and attribution_cleared(findings):
+    note = CLEARANCE.get(profile)
+    if note is not None and cleared(profile):
         record["attribution"] = note
     return record
 

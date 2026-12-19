@@ -1,10 +1,11 @@
 # The kmodcov guests
 
-`otto_kmodcov` is proven on kernels far older than any lab VM runs: 2.6.16, 2.6.25 and
-2.6.32. A module built for one of those kernels loads only into that kernel, so the
-proof needs a running kernel of each version. Five small QEMU guests behind `test1`
-are those kernels. Each boots a pinned `bzImage` with a BusyBox initramfs, and otto
-reaches it through `test1` like the {doc}`BusyBox guests <busybox-bed>`.
+`otto_kmodcov` is proven on kernels far older than any lab VM runs, 2.6.16, 2.6.25 and
+2.6.32, and on newer ones from 3.13 to 6.17. A module built for one kernel loads only
+into that kernel, so the proof needs a running kernel of each version. Seventeen small
+QEMU guests behind `test1` are those kernels: the five 2.6 guests, and from 3.13 on each
+guest with its `-gcov` twin, the same kernel built with the kernel's own gcov. Each
+boots a pinned `bzImage` with a BusyBox initramfs, and otto reaches it through `test1` like the {doc}`BusyBox guests <busybox-bed>`.
 
 This page covers what the guests are, where they sit on `test1`, how long they live
 and how they are provisioned. How the images are built and published is in
@@ -19,16 +20,31 @@ and how they are provisioned. How the images are built and published is in
 | `kg2625-64` | 2.6.25.20, x86_64 | `qemu-system-x86_64` | 203.0.113.74 | `kgeth-3` (203.0.113.73) | 2462 |
 | `kg2625-32` | 2.6.25.20, i386 | `qemu-system-i386` | 203.0.113.78 | `kgeth-4` (203.0.113.77) | 2463 |
 | `kg2632-64` | 2.6.32.71, x86_64 | `qemu-system-x86_64` | 203.0.113.82 | `kgeth-5` (203.0.113.81) | 2464 |
+| `kg313-64` | 3.13.11, x86_64 | `qemu-system-x86_64` | 203.0.113.130 | `kgeth-6` (203.0.113.129) | 2465 |
+| `kg313-64-gcov` | 3.13.11, x86_64 | `qemu-system-x86_64` | 203.0.113.134 | `kgeth-7` (203.0.113.133) | 2466 |
+| `kg44-64` | 4.4.302, x86_64 | `qemu-system-x86_64` | 203.0.113.138 | `kgeth-8` (203.0.113.137) | 2467 |
+| `kg44-64-gcov` | 4.4.302, x86_64 | `qemu-system-x86_64` | 203.0.113.142 | `kgeth-9` (203.0.113.141) | 2468 |
+| `kg54-64` | 5.4.302, x86_64 | `qemu-system-x86_64` | 203.0.113.146 | `kgeth-10` (203.0.113.145) | 2469 |
+| `kg54-64-gcov` | 5.4.302, x86_64 | `qemu-system-x86_64` | 203.0.113.150 | `kgeth-11` (203.0.113.149) | 2470 |
+| `kg515-64` | 5.15.227, x86_64 | `qemu-system-x86_64` | 203.0.113.154 | `kgeth-12` (203.0.113.153) | 2471 |
+| `kg515-64-gcov` | 5.15.227, x86_64 | `qemu-system-x86_64` | 203.0.113.158 | `kgeth-13` (203.0.113.157) | 2472 |
+| `kg515-32` | 5.15.227, i386 | `qemu-system-i386` | 203.0.113.162 | `kgeth-14` (203.0.113.161) | 2473 |
+| `kg515-32-gcov` | 5.15.227, i386 | `qemu-system-i386` | 203.0.113.166 | `kgeth-15` (203.0.113.165) | 2474 |
+| `kg617-64` | 6.17.13, x86_64 | `qemu-system-x86_64` | 203.0.113.170 | `kgeth-16` (203.0.113.169) | 2475 |
+| `kg617-64-gcov` | 6.17.13, x86_64 | `qemu-system-x86_64` | 203.0.113.174 | `kgeth-17` (203.0.113.173) | 2476 |
 
-The lab host id is the guest id with `-qemu` added (`kg2616-64-qemu`). All five are in
+The lab host id is the guest id with `-qemu` added (`kg2616-64-qemu`). All seventeen are in
 the lab `kmodcov` of `tech1` with `test1`, and in no other lab, so the conformance suite,
 which crosses the `unix`, `busybox` and `embedded` labs, never reaches them. Each entry
 declares `telnet`, `ssh` and `console`, the `shell` and `nc` transfers, `root`/`otto`, and
-the gcov 4.7 wrapper as its gcov.
+as its gcov the wrapper of the column its modules build in: the gcov 4.7 wrapper for the
+2.6 guests, and for the newer ones the wrapper
+[the guest-tree build columns](../../developing/kmodcov-provisioning.md#the-guest-tree-build-columns) names.
 
 ## Addresses and ports
 
-The guests share `203.0.113.64/27`, cut into one /30 per guest; `test1`'s side of each
+The five 2.6 guests share `203.0.113.64/27` and the newer guests `203.0.113.128/26`, each
+block cut into one /30 per guest; `test1`'s side of each
 /30 is the lower address. The kernel takes its address from the command line
 (`otto.ip=`, `otto.mask=`, `otto.gw=`), so one initramfs per word size serves every
 guest of that size. The addresses are routable from `test1` and nowhere else.
@@ -39,11 +55,11 @@ impairs these guests yet; declaring them would also add the TAPs to every lab `t
 loads in, `unix` and `busybox` among them. otto reaches each guest through the hop.
 
 Each guest's ttyS0 is a telnet listener on `127.0.0.1:<console port>` on `test1`, which
-otto's `console` term dials through the hop. QEMU's telnet listener did not escape a 0xFF
-byte on the BusyBox bed. Whether these guests' consoles escape it is not measured yet,
-so their entries leave `escapes_iac` at its default; it must be measured before the
-console term is relied on here. The QEMU monitor is the socket
-`/run/kmodcov-guests/<id>.mon`.
+otto's `console` term dials through the hop. QEMU's telnet listener does not escape a
+0xFF byte: a guest that writes `MARKA\377MARKB\377\377MARKC` to ttyS0 reaches the
+listener as exactly those bytes, measured on a 2.6.32 and a 6.17 guest. Every guest runs
+the same QEMU listener, so every entry declares `escapes_iac: false`. The QEMU monitor is
+the socket `/run/kmodcov-guests/<id>.mon`.
 
 On these guests the serial terminal is not used for logins or results, only read as the
 kernel log; telnet and ssh are. On 2.6.16 under QEMU 7.0, a write to an idle serial
@@ -89,16 +105,23 @@ crash stays visible as a stopped unit and its console log. The template has no
 lists it as `static`, not `disabled`, and `make vm-health` reports a guest whose unit is
 not running with the status `STOPPED` and `on demand` beside it, without failing.
 
-The machine options are the ones the images were proven with by the image build's
-smoke: 256 MB, two CPUs as two sockets (2.6.16 brings up only one CPU of a two-core
-socket) and an e1000 NIC. ACPI stays on: `kg2632-64` calibrates its clock through it.
+The machine is the one the images were proven with by the image build's smoke: two
+CPUs as two sockets (2.6.16 brings up only one CPU of a two-core socket) and an e1000
+NIC. ACPI stays on: `kg2632-64` calibrates its clock through it. The memory (256 MB
+unless the entry says otherwise) and the kernel command line are the guest's values in
+`scripts/kmodcov_guests/recipe.json`, and the fetch helper's `test1_run_sh` renders each
+guest's `run.sh` from them, so the smoke and `test1` cannot drift apart.
 
 ## Measured on `test1`
 
 Measured on 2026-12-14 by `tests/e2e/cov/test_kmodcov_guest_access_e2e.py`, which boots
 each guest through `tests/e2e/cov/_kmodcov_guests.py`. The clock starts on `test1` just
 after `systemctl start` has returned, so QEMU is already forked, and stops at the guest's
-telnet `login:`, polled about once a second (`reports/kmodcov-guests/boot-to-login.txt`):
+telnet `login:`, polled about once a second (`reports/kmodcov-guests/boot-to-login.txt`).
+A test gets the guest only once its ssh port accepts a connection too: the daemon makes its
+host key at first start, and on 6.17 the port refuses for a second or more after the prompt
+(measured 2026-12-19: prompt at 15.3 s, port open at 16.6 s). On the 5.15 and 6.17 guests the daemon then
+greets each connection after 5.1 s, which an ssh client waits out. The boot times:
 
 | Guest | Start to `login:`, over its measured boots |
 | --- | --- |
@@ -107,6 +130,28 @@ telnet `login:`, polled about once a second (`reports/kmodcov-guests/boot-to-log
 | `kg2625-64` | 3.1 s (2 boots) |
 | `kg2625-32` | 3.0 to 3.1 s (2 boots) |
 | `kg2632-64` | 18.1 to 20.5 s (3 boots) |
+
+The newer guests were measured the same way on 2026-12-19, two boots each, one guest
+at a time (`reports/kmodcov-guests/access-samples/samples.txt`). All 24 boots reached
+`login:`:
+
+| Guest | Start to `login:`, over its two boots |
+| --- | --- |
+| `kg313-64` | 27.5 to 32.8 s |
+| `kg313-64-gcov` | 28.6 to 31.6 s |
+| `kg44-64` | 28.7 to 30.4 s |
+| `kg44-64-gcov` | 25.7 to 28.7 s |
+| `kg54-64` | 23.2 to 24.6 s |
+| `kg54-64-gcov` | 23.4 to 23.6 s |
+| `kg515-64` | 17.5 to 17.7 s |
+| `kg515-64-gcov` | 17.9 s |
+| `kg515-32` | 8.2 s |
+| `kg515-32-gcov` | 8.2 s |
+| `kg617-64` | 14.8 to 15.2 s |
+| `kg617-64-gcov` | 14.9 to 15.1 s |
+
+The slowest boot, 32.8 s, is well inside the suite's 120 s login budget
+(`LOGIN_BUDGET_S` in `tests/e2e/cov/_kmodcov_guests.py`).
 
 `test1` has 2.3 GB of memory. Each running guest took 60 to 110 MB of it, not its full
 256 MB, since QEMU maps guest memory only as the guest touches it. With 1, 2 and 3
@@ -139,6 +184,47 @@ coverage pass alone (start to `login:`, push, `otto test --cov` and the report, 
 gives about 14 to 15 s on a 2.6.16 or 2.6.25 guest and about 30 s on `kg2632-64`, plus
 the build; that sum was not measured as a run of its own.
 
+On the newer guests each cell is one pytest session, measured on 2026-12-19, with the
+gcc of the guest's build column through kbuild and with clang 21 without it. Every
+session passed all thirteen tests. The setup is the first test's setup as pytest
+reports it: the builds on the dev VM and the boot (and, for `kg617-64`, staging its
+build tree); the log does not split it further.
+
+| Guest | gcc session (setup) | clang session (setup) |
+| --- | --- | --- |
+| `kg313-64` | 120 s (68 s) | 100 s (54 s) |
+| `kg44-64` | 228 s (108 s) | 185 s (76 s) |
+| `kg54-64` | 239 s (123 s) | 183 s (79 s) |
+| `kg515-64` | 216 s (86 s) | 184 s (66 s) |
+| `kg515-32` | 109 s (60 s) | 88 s (46 s) |
+| `kg617-64` | 217 s (95 s) | 186 s (77 s) |
+
+The twelve sessions add up to about 34 minutes.
+
+### Both coverage methods, one twin at a time
+
+Each `-gcov` twin runs one session: the module method on its base guest first, then
+the demo rebuilt for the kernel's gcov and the kernel method on the twin, each guest
+booted in turn and driven through the same phases by `otto test --cov`, and then the
+two stores compared. Measured on 2026-12-19, every pair passed with no difference outside the
+declared method exceptions:
+
+| Twin | Session |
+| --- | --- |
+| `kg313-64-gcov` | 147 s |
+| `kg44-64-gcov` | 237 s |
+| `kg54-64-gcov` | 249 s |
+| `kg515-64-gcov` | 200 s |
+| `kg515-32-gcov` | 119 s |
+| `kg617-64-gcov` | 203 s |
+
+The six pairs add up to about 19 minutes. Almost all of each session is the setup:
+both builds, both boots, and the `otto test --cov` runs with their reports; the
+comparison itself takes under 0.01 s.
+
+The long attribution runs, many boots per guest to attribute any kernel warning or
+leak to the library or to the kernel, have not been run on the 3.13 to 6.17 guests.
+
 ## On `test1`
 
 | Path | What it holds |
@@ -166,8 +252,8 @@ It fetches each image through `tests/_fixtures/kmodcov_guests.py`, which reads i
 sha256 from `tests/_fixtures/kmodcov_guest_pins.json` and refuses any other bytes. A
 re-run downloads only a file whose hash is not the pin, replaces a copy only when it
 differs (written beside it under a temporary name, then renamed), adds only missing
-TAPs (and refuses a device of a TAP's name that is not a tap owned by `vagrant`), writes the unit and reloads systemd. It enables and
-starts nothing.
+TAPs (and refuses a device of a TAP's name that is not a tap owned by `vagrant`), writes
+the unit and reloads systemd. It enables and starts nothing.
 
 The guest table lives twice, in the provisioner and in
 `tests/_fixtures/lab_data/tech1/lab.jsonnet`;
@@ -176,11 +262,12 @@ The guest table lives twice, in the provisioner and in
 ### Without `vagrant`
 
 Once Vagrant has rendered it, the provisioner is plain shell, run as root on `test1`. It
-reads two files under `/vagrant`, the checkout as `test1` mounts it: the fetch helper
-`tests/_fixtures/kmodcov_guests.py` and its pin file
-`tests/_fixtures/kmodcov_guest_pins.json`. Where `vagrant` is not at hand, copy the block
+reads three files under `/vagrant`, the checkout as `test1` mounts it: the fetch helper
+`tests/_fixtures/kmodcov_guests.py`, its pin file
+`tests/_fixtures/kmodcov_guest_pins.json`, and the guest build recipe
+`scripts/kmodcov_guests/recipe.json`. Where `vagrant` is not at hand, copy the block
 between `inline: <<-SHELL` and `SHELL` in the Vagrantfile's `provision_kmodcov_guests`
 into a file, undo Ruby's escaping (each `\\` becomes `\`),
-make sure `test1` sees those two files at the same paths, and run it with
+make sure `test1` sees those three files at the same paths, and run it with
 `sudo bash <file>`. It is idempotent, so running it again changes nothing that is already
 right.

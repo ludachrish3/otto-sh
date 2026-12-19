@@ -108,6 +108,123 @@ def release_of(gid: str, recipe: "dict | None" = None) -> str:
     return kernel_entry(load_guest_recipe() if recipe is None else recipe, gid)["version"]
 
 
+MACHINE_OPTIONS: "tuple[str, ...]" = (
+    "-m",
+    "256",
+    # Two sockets, not QEMU's default of two cores in one: 2.6.16 reads the
+    # MP table and brings up one CPU of a two-core socket.
+    "-smp",
+    "2,sockets=2,cores=1,threads=1",
+    "-nographic",
+    "-no-reboot",
+)
+"""The machine a guest boots on, at the default memory: the build smoke's and, through
+:func:`test1_run_sh`, test1's kmodcov-guest units'."""
+
+GUEST_NIC = "e1000"
+"""The NIC model the guest kernels' configs carry a driver for."""
+
+GUEST_HOME = "/home/vagrant/kmodcov-guests"
+"""Where test1 keeps each guest's kernel, initramfs, ``run.sh`` and ``tap.env``."""
+
+
+def machine_options(kernel: dict) -> "list[str]":
+    """Return :data:`MACHINE_OPTIONS` with *kernel*'s smoke memory (MB) as ``-m``."""
+    options = list(MACHINE_OPTIONS)
+    options[options.index("-m") + 1] = str(kernel.get("smoke", {}).get("memory_mb", 256))
+    return options
+
+
+def kernel_cmdline(
+    gid: str,
+    kernel: dict,
+    *,
+    ip: str = "10.0.2.15",
+    mask: str = "255.255.255.0",
+    gw: str = "10.0.2.2",
+) -> str:
+    """Return the kernel command line a guest boots with: its address, then the entry's.
+
+    The defaults are QEMU's user-mode network, which the build smoke boots on; test1
+    passes the guest's TAP addresses.
+    """
+    line = f"console=ttyS0 panic=1 otto.ip={ip} otto.mask={mask} otto.gw={gw} otto.host={gid}"
+    extra = " ".join(kernel.get("cmdline", []))
+    return f"{line} {extra}" if extra else line
+
+
+def installed_assets(gid: str, recipe: "dict | None" = None) -> "list[str]":
+    """Return the assets test1 installs to boot guest *gid*: its kernel, then its initramfs.
+
+    No module build tree: test1 boots guests and builds nothing for them.
+    """
+    return [f"{gid}.bzImage", f"initramfs-{word_of(gid, recipe)}.cpio.gz"]
+
+
+def qemu_binary(gid: str, recipe: "dict | None" = None) -> str:
+    """Return the QEMU system emulator guest *gid*'s kernel runs under."""
+    arch = kernel_entry(load_guest_recipe() if recipe is None else recipe, gid)["arch"]
+    return "qemu-system-i386" if arch == "i386" else "qemu-system-x86_64"
+
+
+def test1_run_sh(
+    gid: str,
+    *,
+    hop_ip: str,
+    guest_ip: str,
+    tap: str,
+    port: int,
+    recipe: "dict | None" = None,  # noqa: PT028 -- a helper named for test1, not a test
+) -> str:
+    """Return the ``run.sh`` test1's unit execs to boot guest *gid* on its TAP.
+
+    The machine is the build smoke's (:func:`machine_options`, so the recipe's memory),
+    with the guest on its own /30 behind *tap*. ACPI stays on, since kg2632-64
+    calibrates its clock through it. The console is a telnet listener on loopback
+    *port* (the console term speaks telnet), and every byte of it is also appended to
+    the serial log, each boot behind a marker line.
+    """
+    entry = kernel_entry(load_guest_recipe() if recipe is None else recipe, gid)
+    home = f"{GUEST_HOME}/{gid}"
+    log = f"/var/log/kmodcov-guests/{gid}.serial"
+    # One line per option, its value (if any) on the same line.
+    machine: "list[str]" = []
+    for word in machine_options(entry):
+        if word.startswith("-") or not machine:
+            machine.append(word)
+        else:
+            machine[-1] += f" {word}"
+    lines = [
+        *machine,
+        f"-kernel {home}/bzImage",
+        f"-initrd {home}/initramfs",
+        f'-append "{kernel_cmdline(gid, entry, ip=guest_ip, mask="255.255.255.252", gw=hop_ip)}"',
+        f"-netdev tap,id=n0,ifname={tap},script=no,downscript=no",
+        f"-device {GUEST_NIC},netdev=n0",
+        (
+            f"-chardev socket,id=con0,host=127.0.0.1,port={port},server=on,wait=off,telnet=on,"
+            f"logfile={log},logappend=on"
+        ),
+        "-serial chardev:con0",
+        f"-monitor unix:/run/kmodcov-guests/{gid}.mon,server,nowait",
+    ]
+    head = [
+        "#!/bin/sh",
+        (
+            f"# Boot kmodcov guest {gid} on TAP {tap} "
+            f"(telnet {guest_ip}:23, console 127.0.0.1:{port})."
+        ),
+        f'echo "=== kmodcov-guest {gid} boot $(date -u +%Y-%m-%dT%H:%M:%SZ) ===" >> {log}',
+        f"exec {qemu_binary(gid, recipe)} \\",
+    ]
+    body = " \\\n".join(f"    {line}" for line in lines)
+    return "\n".join(head) + "\n" + body + "\n"
+
+
+# Named for the host it serves; pytest would otherwise collect it where a test imports it.
+test1_run_sh.__test__ = False  # type: ignore[attr-defined]
+
+
 def _load_pins() -> dict:
     return json.loads(_PINS.read_text())
 
@@ -120,6 +237,36 @@ def published_guests() -> "tuple[str, ...]":
     """
     assets = _load_pins()["assets"]
     return tuple(g for g in guest_ids(load_guest_recipe()) if f"{g}.bzImage" in assets)
+
+
+_TREE_ID_EXCEPTIONS = {"kg2632-64": "2.6.32-guest"}
+"""Guests whose tree id the rule cannot give: ``2.6.32`` alone names the source column."""
+
+
+def tree_id(gid: str, recipe: "dict | None" = None) -> str:
+    """Return the id of guest *gid*'s module build tree in ``make kmodcov``'s kernel set.
+
+    ``<version>-<isa>``, with ``-<variant>`` after it for a variant: the version is
+    three numbers for a 2.6 kernel (``2.6.16-x86_64``) and two after it
+    (``5.15-i386-gcov``), since the bare version and ``<version>-amd64`` already name
+    columns. kg2632-64's tree is ``2.6.32-guest``.
+    """
+    if gid in _TREE_ID_EXCEPTIONS:
+        return _TREE_ID_EXCEPTIONS[gid]
+    entry = kernel_entry(load_guest_recipe() if recipe is None else recipe, gid)
+    numbers = entry["version"].split(".")
+    version = ".".join(numbers[:3] if numbers[:2] == ["2", "6"] else numbers[:2])
+    variant = f"-{entry['variant']}" if "variant" in entry else ""
+    return f"{version}-{entry['arch']}{variant}"
+
+
+def provisionable_trees() -> "list[str]":
+    """Return the tree ids of every published guest, variants included, in recipe order.
+
+    A provisioning run given no id fetches these; read from the pins on each call.
+    """
+    recipe = load_guest_recipe()
+    return [tree_id(g, recipe) for g in published_guests()]
 
 
 def __getattr__(name: str) -> "tuple[str, ...]":
@@ -252,15 +399,48 @@ def guest(gid: str, cache: "Path | None" = None) -> GuestImages:
     )
 
 
-def main(argv: "list[str]") -> int:
-    """``kmodcov_guests.py asset|input <name>``: print the verified local path of one file.
+_USAGE = (
+    "usage: kmodcov_guests.py asset|input <name> | installed-assets <gid> | "
+    "run-sh <gid> <hop ip> <guest ip> <tap> <port> | provisionable-trees\n"
+)
 
-    What ``scripts/provision_kmodcov_kernels.sh`` fetches through, so the
-    shell side has the same one source and the same pin check.
+
+def main(argv: "list[str]") -> int:
+    """The shell side's one way in: fetch a file, or describe how test1 boots a guest.
+
+    ``asset|input <name>`` prints the verified local path of one file, what
+    ``scripts/provision_kmodcov_kernels.sh`` and test1's provisioner fetch through, so
+    the shell side has the same one source and the same pin check.
+    ``installed-assets <gid>`` prints :func:`installed_assets`, one per line, and
+    ``run-sh <gid> <hop ip> <guest ip> <tap> <port>`` prints :func:`test1_run_sh`, and
+    ``provisionable-trees`` prints :func:`provisionable_trees`, one per line.
     """
-    if len(argv) != 2 or argv[0] not in ("asset", "input"):
-        sys.stderr.write("usage: kmodcov_guests.py asset|input <name>\n")
+    arity = {"asset": 2, "input": 2, "installed-assets": 2, "run-sh": 6, "provisionable-trees": 1}
+    if not argv or arity.get(argv[0]) != len(argv):
+        sys.stderr.write(_USAGE)
         return 2
+    if argv[0] == "provisionable-trees":
+        try:
+            text = "".join(f"{tree}\n" for tree in provisionable_trees())
+        except (KeyError, ValueError, RuntimeError, OSError) as exc:
+            sys.stderr.write(f"provisionable-trees: {exc}\n")
+            return 1
+        sys.stdout.write(text)
+        return 0
+    if argv[0] in ("installed-assets", "run-sh"):
+        try:
+            if argv[0] == "installed-assets":
+                text = "".join(f"{name}\n" for name in installed_assets(argv[1]))
+            else:
+                hop_ip, guest_ip, tap, port = argv[2:]
+                text = test1_run_sh(
+                    argv[1], hop_ip=hop_ip, guest_ip=guest_ip, tap=tap, port=int(port)
+                )
+        except (KeyError, ValueError, RuntimeError, OSError) as exc:
+            sys.stderr.write(f"{argv[1]}: {exc}\n")
+            return 1
+        sys.stdout.write(text)
+        return 0
     fetch = asset if argv[0] == "asset" else input_asset
     try:
         sys.stdout.write(f"{fetch(argv[1])}\n")

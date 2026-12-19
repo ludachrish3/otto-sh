@@ -2265,8 +2265,9 @@ EOF
     end
 
     # The old-kernel kmodcov guests on test1 (docs/architecture/subsystems/
-    # kmodcov-guests.md): five QEMU guests, one per kernel the kmodcov suite
-    # proves, each on its own /30 through a TAP. Booted on demand by the suite
+    # kmodcov-guests.md): seventeen QEMU guests, one per kernel the kmodcov
+    # suite proves (from 3.13 on, each base then its kernel-gcov twin), each on
+    # its own /30 through a TAP. Booted on demand by the suite
     # through the kmodcov-guest@<id> template, never at boot, so nothing here is
     # enabled or started. Images come from the pinned release only, through
     # tests/_fixtures/kmodcov_guests.py, which reads and checks
@@ -2318,20 +2319,39 @@ ip link set "$1" up
 EOF
             chmod 0755 /usr/local/sbin/kmodcov-guest-tap
 
-            # id:arch:test1 address:guest address:tap:console port. The lab's
-            # copy is kmodcovGuests in tests/_fixtures/lab_data/tech1/lab.jsonnet;
-            # tests/unit/host/test_kmodcov_guest_lab_entries.py holds the two equal
-            # and each arch to scripts/kmodcov_guests/recipe.json.
-            for entry in "kg2616-64:x86_64:203.0.113.65:203.0.113.66:kgeth-1:2460" \
-                         "kg2616-32:i386:203.0.113.69:203.0.113.70:kgeth-2:2461" \
-                         "kg2625-64:x86_64:203.0.113.73:203.0.113.74:kgeth-3:2462" \
-                         "kg2625-32:i386:203.0.113.77:203.0.113.78:kgeth-4:2463" \
-                         "kg2632-64:x86_64:203.0.113.81:203.0.113.82:kgeth-5:2464"; do
-                IFS=: read -r id arch hip gip tap port <<< "$entry"
-                case "$id" in *-32) word=32 ;; *) word=64 ;; esac
+            # id:test1 address:guest address:tap:console port. The lab's copy is
+            # kmodcovGuests in tests/_fixtures/lab_data/tech1/lab.jsonnet;
+            # tests/unit/host/test_kmodcov_guest_lab_entries.py holds the two equal.
+            # Everything else about a guest (its assets, QEMU binary, memory and
+            # kernel command line) the fetch helper reads from
+            # scripts/kmodcov_guests/recipe.json.
+            for entry in "kg2616-64:203.0.113.65:203.0.113.66:kgeth-1:2460" \
+                         "kg2616-32:203.0.113.69:203.0.113.70:kgeth-2:2461" \
+                         "kg2625-64:203.0.113.73:203.0.113.74:kgeth-3:2462" \
+                         "kg2625-32:203.0.113.77:203.0.113.78:kgeth-4:2463" \
+                         "kg2632-64:203.0.113.81:203.0.113.82:kgeth-5:2464" \
+                         "kg313-64:203.0.113.129:203.0.113.130:kgeth-6:2465" \
+                         "kg313-64-gcov:203.0.113.133:203.0.113.134:kgeth-7:2466" \
+                         "kg44-64:203.0.113.137:203.0.113.138:kgeth-8:2467" \
+                         "kg44-64-gcov:203.0.113.141:203.0.113.142:kgeth-9:2468" \
+                         "kg54-64:203.0.113.145:203.0.113.146:kgeth-10:2469" \
+                         "kg54-64-gcov:203.0.113.149:203.0.113.150:kgeth-11:2470" \
+                         "kg515-64:203.0.113.153:203.0.113.154:kgeth-12:2471" \
+                         "kg515-64-gcov:203.0.113.157:203.0.113.158:kgeth-13:2472" \
+                         "kg515-32:203.0.113.161:203.0.113.162:kgeth-14:2473" \
+                         "kg515-32-gcov:203.0.113.165:203.0.113.166:kgeth-15:2474" \
+                         "kg617-64:203.0.113.169:203.0.113.170:kgeth-16:2475" \
+                         "kg617-64-gcov:203.0.113.173:203.0.113.174:kgeth-17:2476"; do
+                IFS=: read -r id hip gip tap port <<< "$entry"
                 install -d -o vagrant -g vagrant "$D/$id"
-                for pair in "$id.bzImage:bzImage" "initramfs-$word.cpio.gz:initramfs"; do
-                    asset=${pair%%:*}; dest="$D/$id/${pair#*:}"
+                # set -e does not see a failure inside a for list, so ask once
+                # on its own first: an unknown id stops the provisioner here.
+                python3 -I "$FETCH" installed-assets "$id" > /dev/null
+                for asset in $(python3 -I "$FETCH" installed-assets "$id"); do
+                    case "$asset" in
+                        initramfs-*) dest="$D/$id/initramfs" ;;
+                        *) dest="$D/$id/bzImage" ;;
+                    esac
                     src=$(sudo -u vagrant python3 "$FETCH" asset "$asset")
                     # A temp name in the same directory, then a rename: a guest never
                     # boots a half-copied image.
@@ -2344,31 +2364,17 @@ EOF
                 /usr/local/sbin/kmodcov-guest-tap "$tap" "$hip"
                 printf 'TAP=%s\\nHOP_IP=%s\\n' "$tap" "$hip" > "$D/$id/tap.env"
 
-                # The machine options are the ones the images were proven with
-                # (scripts/build_kmodcov_guest_images.py smoke): two sockets, not
-                # two cores in one, since 2.6.16 brings up one CPU of a two-core
-                # socket; ACPI left on, since kg2632-64 calibrates its clock
-                # through it. The console is a telnet listener on loopback (the
-                # console term speaks telnet) and every byte of it is also
-                # appended to the log file, each boot behind a marker line.
-                cat > "$D/$id/run.sh" <<EOF
-#!/bin/sh
-# Boot kmodcov guest $id on TAP $tap (telnet $gip:23, console 127.0.0.1:$port).
-echo "=== kmodcov-guest $id boot \\$(date -u +%Y-%m-%dT%H:%M:%SZ) ===" >> /var/log/kmodcov-guests/$id.serial
-exec qemu-system-${arch} \\\\
-    -m 256 \\\\
-    -smp 2,sockets=2,cores=1,threads=1 \\\\
-    -nographic \\\\
-    -no-reboot \\\\
-    -kernel $D/$id/bzImage \\\\
-    -initrd $D/$id/initramfs \\\\
-    -append "console=ttyS0 panic=1 otto.ip=${gip} otto.mask=255.255.255.252 otto.gw=${hip} otto.host=$id" \\\\
-    -netdev tap,id=n0,ifname=$tap,script=no,downscript=no \\\\
-    -device e1000,netdev=n0 \\\\
-    -chardev socket,id=con0,host=127.0.0.1,port=$port,server=on,wait=off,telnet=on,logfile=/var/log/kmodcov-guests/${id}.serial,logappend=on \\\\
-    -serial chardev:con0 \\\\
-    -monitor unix:/run/kmodcov-guests/$id.mon,server,nowait
-EOF
+                # The boot script is the fetch helper's test1_run_sh: the machine
+                # the images were proven with by the build smoke, on this guest's
+                # TAP, with its console on loopback and logged. Replaced the same
+                # way as an image.
+                python3 -I "$FETCH" run-sh "$id" "$hip" "$gip" "$tap" "$port" > "$D/$id/run.sh.part"
+                if ! cmp -s "$D/$id/run.sh.part" "$D/$id/run.sh"; then
+                    install -m 0755 -o vagrant -g vagrant "$D/$id/run.sh.part" "$D/$id/run.sh.new"
+                    mv -f "$D/$id/run.sh.new" "$D/$id/run.sh"
+                fi
+                rm -f "$D/$id/run.sh.part"
+                # Unchanged content skips the install, so restate owner and mode.
                 chown vagrant:vagrant "$D/$id/run.sh"
                 chmod 0755 "$D/$id/run.sh"
             done

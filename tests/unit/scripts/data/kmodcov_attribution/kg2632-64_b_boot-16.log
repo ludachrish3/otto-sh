@@ -1,0 +1,17 @@
+HOST_BEFORE utc=2026-12-12T18:11:35Z loadavg=0.96 0.94 0.76 1/643 529726 | Mem: 7791 2437 1254 3 4304 5354 | Swap: 3773 2002 1771
+Booting from ROM..Linux version 2.6.32.71 (otto@otto) (gcc version 4.7.3 (Ubuntu/Linaro 4.7.3-2ubuntu1~12.04) ) #1 SMP PREEMPT Fri Dec 11 00:00:00 UTC 2026
+Command line: console=ttyS0 panic=1 otto.ip=10.0.2.15 otto.mask=255.255.255.0 otto.gw=10.0.2.2 otto.host=kg2632-64
+Kernel command line: console=ttyS0 panic=1 otto.ip=10.0.2.15 otto.mask=255.255.255.0 otto.gw=10.0.2.2 otto.host=kg2632-64
+kmemleak: Kernel memory leak detector initialized
+kmemleak: Automatic memory scanning thread started
+AK_HB 1 step=boot 0: uart:16550A port:000003F8 irq:4 tx:0 rx:0 RTS|CTS|DTR|DSR|CD
+AT START kernel=2.6.32.71 arch=x86_64 set=b
+AT load_hello
+AT RC insmod_hello=0
+AT unload_hello
+AT RC rmmod_hello=0
+AT END
+/etc/attrib.sh: line 24: can't create /dev/ttyS0: Interrupted system call
+Power down.
+HOST_AFTER utc=2026-12-12T18:11:53Z loadavg=0.89 0.93 0.76 1/656 529755 | Mem: 7791 2431 1260 3 4304 5360 | Swap: 3773 2002 1771
+HARNESS_END boot=16 qemu_rc=0 exited_by_itself=True

@@ -19,6 +19,13 @@ from pathlib import Path
 
 import pytest
 
+from tests._fixtures.kmodcov_guests import guest_ids, load_guest_recipe
+from tests._fixtures.kmodcov_toolchain import (
+    TODAYS_KERNEL_IDS,
+    default_build_trees,
+    guest_toolchain,
+    tree_inventory,
+)
 from tests._fixtures.kmodcov_unmirrored import unmirrored_script
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -73,12 +80,16 @@ GUEST_TREES = {
 }
 
 
+TOOLCHAINS = {tc.tree_id: tc for tc in (guest_toolchain(g) for g in guest_ids(load_guest_recipe()))}
+"""Every guest tree the script knows, published or not: tree id -> its toolchain."""
+
+
 def test_list_prints_id_image_compiler_and_tree_per_line():
     for row in listed():
         kernel_id, image, cc, tree = row[:4]
-        if kernel_id in GUEST_TREES:
+        if kernel_id in TOOLCHAINS:
             assert len(row) == 6, row
-            assert image == "otto-kmodcov-kernel:2.6.32", row
+            assert image == TOOLCHAINS[kernel_id].image, row
         else:
             assert len(row) == 4, row
             assert image == f"otto-kmodcov-kernel:{kernel_id}", row
@@ -87,9 +98,18 @@ def test_list_prints_id_image_compiler_and_tree_per_line():
 
 
 def test_list_names_the_guest_tree_ids():
-    """Each guest tree's row: id, the 2.6.32 image, gcc 4.7, the tree, kbuild's ARCH, and
-    where its bytes are pinned."""
+    """Each guest tree's row: id, its column's image, its compiler, the tree, kbuild's ARCH,
+    and where its bytes are pinned; the 2.6 trees' rows are the 2.6.32 image and gcc 4.7."""
     rows = {row[0]: row for row in listed()}
+    for kernel_id, tc in TOOLCHAINS.items():
+        assert rows[kernel_id] == [
+            kernel_id,
+            tc.image,
+            tc.cc.split()[0],
+            f"{tc.guest}-buildtree",
+            tc.isa,
+            "kmodcov_guest_pins.json",
+        ]
     for kernel_id, (gid, arch) in GUEST_TREES.items():
         assert rows[kernel_id] == [
             kernel_id,
@@ -101,8 +121,10 @@ def test_list_names_the_guest_tree_ids():
         ]
 
 
-def test_list_ids_equal_the_makefile_default_minus_the_cross_build():
-    assert [row[0] for row in listed()] == [k for k in makefile_kernel_ids() if k != CROSS]
+def test_list_ids_are_the_tree_inventory_and_the_default_build_is_in_the_makefile_default():
+    assert [row[0] for row in listed()] == tree_inventory()
+    assert set(default_build_trees()) <= set(makefile_kernel_ids())
+    assert [k for k in makefile_kernel_ids() if k != CROSS] == list(TODAYS_KERNEL_IDS)
 
 
 def test_the_2_6_32_column_builds_with_gcc_4_7_and_the_headers_columns_with_the_release_gcc():
@@ -110,7 +132,7 @@ def test_the_2_6_32_column_builds_with_gcc_4_7_and_the_headers_columns_with_the_
     assert by_id["2.6.32"][2] == "gcc-4.7"
     assert by_id["2.6.32"][3] == "src/linux-2.6.32.71"
     for kernel_id, row in by_id.items():
-        if kernel_id != "2.6.32" and kernel_id not in GUEST_TREES:
+        if kernel_id != "2.6.32" and kernel_id not in TOOLCHAINS:
             assert row[2] == "gcc", row
             assert re.fullmatch(r"root/usr/src/linux-headers-\d+\.\d+\.\d+-\d+-generic", row[3]), (
                 row
@@ -503,6 +525,12 @@ RECIPE_HASHES = {
     "5.4": "d510a930f2745553ed722917824b858c3cf6eb368507845239ac62b37bb356dd",
     "5.15": "c03d39cccab745127c04c3f7616e320dd6223ae6cbe42920319a3e0d78bd8375",
     "6.17": "bcfd69106834fdeb99e4bc13f040611f6132dbf58848917e388b67d0f2d360ba",
+    "3.13-amd64": "15236826912768d837aae08e482c752a91a1c476b696a6db7517b635227cfa35",
+    "4.4-amd64": "db877074f056030a248a6c764217130beb471f69f8ae3a4f76e4a8884ebbfd60",
+    "5.4-amd64": "418be78f23a9e432e3beb9cd16269086980e4dddddcf3242b7a8db26be4526fc",
+    "5.15-amd64": "39ab424a0e7ec8842e3a5ffbc40e01f26d21e5817e704dd853ccc27bfe03ee6a",
+    # The published 6.17 guests' source records name this recipe: it never changes.
+    "6.17-amd64": "faa799d8cea4072d20b234fd226a6be851375a782078654ba0102bde84912bb1",
 }
 AMD64 = ["3.13-amd64", "4.4-amd64", "5.4-amd64", "5.15-amd64", "6.17-amd64"]
 
@@ -511,6 +539,28 @@ def test_every_guest_build_column_is_mirrored():
     for column in AMD64:
         done = _sourced('column_ready "$1"', column)
         assert done.returncode == 0, done.stderr
+
+
+def _track(calls: Path, *, commit_signal: str = "") -> str:
+    """A docker stub's head: log every call, and keep the temporary tags it holds.
+
+    ``image inspect`` of a ``-tmp-`` tag answers from that record and is not logged;
+    ``commit`` and a successful ``build -t`` create the tag, ``rmi`` removes it.
+    *commit_signal*, when given, is sent to the stub's parent just before ``commit``
+    returns success.
+    """
+    tags = f"{calls}.tags"
+    return (
+        'case "$1 $2" in "image inspect") case "$3" in *-tmp-*)\n'
+        f'  grep -qxF "$3" {tags} 2>/dev/null; exit $? ;; esac ;; esac\n'
+        f'echo "$@" >> {calls}\n'
+        'case "$1" in\n'
+        f'  commit) for a in "$@"; do last=$a; done; echo "$last" >> {tags}\n'
+        + (f"    kill -{commit_signal} $PPID\n" if commit_signal else "")
+        + "    ;;\n"
+        f'  rmi) grep -vxF "$2" {tags} > {tags}.n 2>/dev/null; mv {tags}.n {tags} ;;\n'
+        "esac\n"
+    )
 
 
 def _sourced(
@@ -623,7 +673,7 @@ def _docker_stub(tmp_path: Path, inspect_id: "str | dict[str, str] | None") -> P
     else:
         answer = f'echo "{inspect_id}"; exit 0' if inspect_id else "exit 1"
     (tmp_path / "docker").write_text(
-        f'#!/bin/sh\necho "$@" >> {calls}\n'
+        "#!/bin/sh\n" + _track(calls) + f""
         f'case "$1 $2" in "image inspect")\n{answer} ;; esac\nexit 0\n'
     )
     (tmp_path / "docker").chmod(0o755)
@@ -713,8 +763,19 @@ def _build_amd64(
     return done, (tmp_path / "calls").read_text().splitlines()
 
 
+_LABELS = r"--label otto\.kmodcov\.kernels=[0-9a-f]{12} --label otto\.kmodcov\.run=\S+ "
+
+
+def _tmp_tag(lines: "list[str]", column: str) -> str:
+    """The run's own temporary tag, as its commit names it."""
+    (commit,) = [line for line in lines if line.startswith("commit ")]
+    tag = commit.split()[-1]
+    assert re.fullmatch(rf"otto-kmodcov-kernel:{re.escape(column)}-tmp-[0-9a-f-]+", tag), tag
+    return tag
+
+
 _RUN = re.compile(
-    r"run --name (otto-kmodcov-build-5\.4-amd64-\S+) --pull never --network none "
+    r"run --name (otto-kmodcov-build-5\.4-amd64-\S+) " + _LABELS + r"--pull never --network none "
     r"--platform linux/amd64 -v /ctx:/ctx:ro (\S+) sh -c dpkg -i /ctx/\*\.deb"
 )
 
@@ -726,10 +787,13 @@ def test_the_amd64_image_is_built_from_the_base_id_with_no_registry_access(tmp_p
     (m,) = [m for m in map(_RUN.fullmatch, lines) if m]
     name = m.group(1)
     assert m.group(2) == _BASE
+    tmp = _tmp_tag(lines, "5.4-amd64")
     assert (
-        f"commit --change LABEL otto.kmodcov.recipe={'f' * 64} {name} otto-kmodcov-kernel:5.4-amd64"
+        f"commit --change LABEL otto.kmodcov.recipe={'f' * 64} "
+        f"--change LABEL otto.kmodcov.run= otto.kmodcov.kernels= {name} {tmp}"
     ) in lines
-    assert lines[-1] == f"rm {name}"
+    # Promoted only after it passed; only the run's own temporary tag is removed.
+    assert lines[-3:] == [f"rm {name}", f"tag {tmp} otto-kmodcov-kernel:5.4-amd64", f"rmi {tmp}"]
     assert not any(line.split()[0] in ("pull", "build", "buildx") for line in lines)
 
 
@@ -778,21 +842,23 @@ def test_each_build_names_its_own_container(tmp_path):
 def test_a_failing_run_commits_nothing_and_still_removes_its_container(tmp_path):
     calls = tmp_path / "calls"
     (tmp_path / "docker").write_text(
-        f'#!/bin/sh\necho "$@" >> {calls}\n[ "$1" = run ] && exit 3\nexit 0\n'
+        "#!/bin/sh\n" + _track(calls) + '[ "$1" = run ] && exit 3\nexit 0\n'
     )
     (tmp_path / "docker").chmod(0o755)
     done, lines = _build_amd64(tmp_path)
     assert done.returncode != 0
     assert not any(line.startswith("commit ") for line in lines)
     (m,) = [m for m in map(_RUN.fullmatch, lines) if m]
+    # The commit never happened, so no temporary tag of this run's exists to remove.
     assert lines[-1] == f"rm {m.group(1)}"
+    assert not any(line.startswith(("tag ", "rmi ")) for line in lines)
 
 
 def _pull_stub(tmp_path: Path, pulled_id: str) -> Path:
     """A docker whose first `image inspect` finds nothing and whose later ones find *pulled_id*."""
     calls = tmp_path / "calls"
     (tmp_path / "docker").write_text(
-        f'#!/bin/sh\necho "$@" >> {calls}\n'
+        "#!/bin/sh\n" + _track(calls) + f""
         'case "$1 $2" in "image inspect")\n'
         f'  [ -e {tmp_path}/pulled ] || exit 1; echo "{pulled_id}"; exit 0 ;;\n'
         f'"pull "*) touch {tmp_path}/pulled ;;\nesac\nexit 0\n'
@@ -920,6 +986,7 @@ def test_a_guest_tree_id_without_binfmt_is_refused(tmp_path):
 def test_usage_names_the_guest_build_columns():
     out = _run(["--help"], path="/usr/bin:/bin").stdout
     assert "guest build columns: 3.13-amd64 4.4-amd64 5.4-amd64 5.15-amd64 6.17-amd64" in out
+    assert "module-build columns: 6.17-amd64-gnu" in out
 
 
 def _fetch_without_pulling(tmp_path: Path, body: "bytes | None", sum_of: bytes):
@@ -964,3 +1031,519 @@ def test_without_pulling_a_present_file_that_is_not_its_pin_is_refused(tmp_path)
     assert done.returncode != 0
     assert "x.deb" in done.stderr
     assert not curled
+
+
+# ---- 6.17-amd64-gnu: the 6.17 guests' module-build column -------------------------
+
+GNU = "6.17-amd64-gnu"
+
+
+def test_the_gnu_column_is_6_17_amd64_s_base_and_debs():
+    for n in (2, 3, 4, 5):
+        got = _sourced(f'column_field "$1" {n}', GNU).stdout
+        assert got == _sourced(f'column_field "$1" {n}', "6.17-amd64").stdout, n
+    ids = _sourced('base_ids_for "$1"', GNU).stdout
+    assert ids == _sourced('base_ids_for "$1"', "6.17-amd64").stdout
+    for fn in ("downloads_for", "context_pins_for", "packages_for"):
+        got = _sourced(f'set -euo pipefail; {fn} "$1"', GNU)
+        assert got.returncode == 0, got.stderr
+        assert got.stdout, fn
+        assert got.stdout == _sourced(f'{fn} "$1"', "6.17-amd64").stdout, fn
+    tree = _sourced('set -euo pipefail; out=$(tree_pins_for "$1"); printf "[%s]" "$out"', GNU)
+    assert tree.stdout == "[]"
+    assert not (SCRIPT.parent / "kmodcov_guests" / "toolchains" / f"{GNU}.debs").exists()
+    done = _sourced('column_ready "$1"', GNU)
+    assert done.returncode == 0, done.stderr
+
+
+def test_the_gnu_column_s_recipe_puts_the_gnu_layer_before_dpkg():
+    text = _sourced('dockerfile_for "$1" ignored', GNU).stdout
+    lines = text.splitlines()
+    plain = _sourced('dockerfile_for "$1" ignored', "6.17-amd64").stdout.splitlines()
+    assert lines[0] == plain[0]
+    assert "FROM" not in text
+    assert "apt-get" not in text
+    layer = next(i for i, line in enumerate(lines) if "/usr/bin/gnuln" in line)
+    assert "/usr/local/gnubin" in lines[layer]
+    # absolute /usr/bin/<tool> paths (a `#!/usr/bin/env` line) bypass PATH: those links move too
+    assert '/usr/lib/cargo/*) /usr/bin/gnuln -sf "$g" "/usr/bin/$t"' in lines[layer]
+    assert any(line.startswith("ENV PATH=/usr/local/gnubin:") for line in lines[:layer])
+    assert lines.index("dpkg -i /ctx/*.deb") > layer
+    recipe = _sourced('recipe_for "$1"', GNU).stdout.strip()
+    assert re.fullmatch(r"[0-9a-f]{64}", recipe)
+    assert recipe not in RECIPE_HASHES.values()
+
+
+def test_the_gnu_column_is_not_a_make_kmodcov_column():
+    assert GNU not in {row[0] for row in listed()}
+
+
+def _gnu_docker(tmp_path: Path, smoke: str, previous: str = "") -> Path:
+    """A docker that records every call; `docker wait` on the smoke container does *smoke*.
+
+    ok: prints 0; fail: prints 1; hang: sleeps past any bound the test gives the smoke;
+    nostart: the detached smoke run itself fails. `image inspect` prints *previous*.
+    """
+    calls = tmp_path / "calls"
+    wait = {"ok": "echo 0", "fail": "echo 1", "hang": "sleep 30", "nostart": "echo 0"}[smoke]
+    start = "exit 1" if smoke == "nostart" else "echo cid"
+    (tmp_path / "docker").write_text(
+        "#!/bin/sh\n" + _track(calls) + f""
+        f'case "$1 $2" in "image inspect") echo "{previous}"; exit 0 ;; esac\n'
+        f'case "$*" in *"/usr/bin/env true") {start}; exit 0 ;; esac\n'
+        f'case "$1" in wait) {wait}; exit 0 ;; esac\nexit 0\n'
+    )
+    (tmp_path / "docker").chmod(0o755)
+    return calls
+
+
+def _build_gnu(tmp_path: Path, smoke: str, seconds: int = 5, previous: str = ""):
+    calls = _gnu_docker(tmp_path, smoke, previous)
+    done = _sourced(
+        f'BASE_IDS=("{GNU}|{_BASE}|{_CONFIG}"); GNU_SMOKE_SECONDS={seconds}; '
+        'build_amd64_image "$1" "$2" /ctx "$3"',
+        GNU,
+        "f" * 64,
+        _BASE,
+        path=f"{tmp_path}:/usr/bin:/bin",
+        env={"OTTO_KMODCOV_NO_PULL": "1"},
+    )
+    return done, calls.read_text().splitlines()
+
+
+_GNU_PATH = "/usr/local/gnubin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+
+def _smoke_name(lines: "list[str]") -> str:
+    (smoke,) = [line for line in lines if line.endswith("/usr/bin/env true")]
+    assert re.fullmatch(
+        r"run -d --name otto-kmodcov-smoke-\S+ " + _LABELS + r"--pull never --network none "
+        rf"--platform linux/amd64 otto-kmodcov-kernel:{re.escape(GNU)}-tmp-[0-9a-f-]+ "
+        r"/usr/bin/env true",
+        smoke,
+    ), smoke
+    return smoke.split()[3]
+
+
+def test_the_gnu_image_runs_the_layer_then_dpkg_then_the_check_with_no_registry_access(
+    tmp_path,
+):
+    done, lines = _build_gnu(tmp_path, "ok")
+    assert done.returncode == 0, done.stderr
+    (run,) = [line for line in lines if line.startswith("run --name otto-kmodcov-build-")]
+    head = (
+        f"--pull never --network none --platform linux/amd64 -e PATH={_GNU_PATH} "
+        f"-v /ctx:/ctx:ro {_BASE} sh -c "
+    )
+    assert head in run
+    script = run.split(" sh -c ", 1)[1]
+    gnuln = script.index("/usr/bin/gnuln")
+    dpkg = script.index("dpkg -i /ctx/*.deb")
+    check = script.index("still links to")
+    assert gnuln < dpkg < check
+    name = run.split()[2]
+    (commit,) = [line for line in lines if line.startswith("commit ")]
+    assert f"--change ENV PATH={_GNU_PATH} " in commit
+    assert "--change LABEL otto.kmodcov.recipe=" + "f" * 64 in commit
+    tmp = _tmp_tag(lines, GNU)
+    assert commit.endswith(f"{name} {tmp}")
+    smoke = _smoke_name(lines)
+    after = lines[lines.index(f"rm {name}") + 1 :]
+    assert after[1:] == [
+        f"wait {smoke}",
+        f"rm -f {smoke}",
+        f"tag {tmp} otto-kmodcov-kernel:{GNU}",
+        f"rmi {tmp}",
+    ]
+    assert not any(line.split()[0] in ("pull", "build", "buildx", "kill") for line in lines)
+
+
+def test_a_gnu_image_whose_env_fails_is_not_kept(tmp_path):
+    done, lines = _build_gnu(tmp_path, "fail")
+    assert done.returncode == 1
+    assert "/usr/bin/env true failed (exit 1)" in done.stderr
+    smoke = _smoke_name(lines)
+    tmp = _tmp_tag(lines, GNU)
+    assert lines[-3:] == [f"wait {smoke}", f"rm -f {smoke}", f"rmi {tmp}"]
+    assert not any(line.startswith("tag ") for line in lines)
+
+
+def test_a_gnu_image_that_hangs_is_killed_by_name_and_not_kept(tmp_path):
+    done, lines = _build_gnu(tmp_path, "hang", seconds=1)
+    assert done.returncode == 1
+    assert "the image hangs under emulation" in done.stderr
+    smoke = _smoke_name(lines)
+    assert lines[-4:] == [
+        f"wait {smoke}",
+        f"kill {smoke}",
+        f"rm -f {smoke}",
+        f"rmi {_tmp_tag(lines, GNU)}",
+    ]
+
+
+def test_a_smoke_that_cannot_start_is_removed_and_not_kept(tmp_path):
+    done, lines = _build_gnu(tmp_path, "nostart")
+    assert done.returncode == 1
+    assert "could not start /usr/bin/env true" in done.stderr
+    smoke = _smoke_name(lines)
+    assert lines[-2:] == [f"rm -f {smoke}", f"rmi {_tmp_tag(lines, GNU)}"]
+    assert not any(line.startswith("wait ") for line in lines)
+
+
+def test_a_failed_smoke_leaves_the_shared_tag_and_its_image_alone(tmp_path):
+    previous = "sha256:" + "9" * 64
+    done, lines = _build_gnu(tmp_path, "fail", previous=previous)
+    assert done.returncode == 1
+    tmp = _tmp_tag(lines, GNU)
+    assert [line for line in lines if line.startswith(("rmi ", "tag "))] == [f"rmi {tmp}"]
+
+
+def test_a_failed_gnu_build_runs_no_smoke(tmp_path):
+    calls = tmp_path / "calls"
+    (tmp_path / "docker").write_text(
+        "#!/bin/sh\n" + _track(calls) + 'case "$1" in run) exit 1 ;; esac\nexit 0\n'
+    )
+    (tmp_path / "docker").chmod(0o755)
+    done = _sourced(
+        f'BASE_IDS=("{GNU}|{_BASE}|{_CONFIG}"); build_amd64_image "$1" "$2" /ctx "$3"',
+        GNU,
+        "f" * 64,
+        _BASE,
+        path=f"{tmp_path}:/usr/bin:/bin",
+    )
+    assert done.returncode == 1
+    lines = calls.read_text().splitlines()
+    # No smoke, nothing tagged, nothing removed: the run never created its temporary tag.
+    assert [line.split()[0] for line in lines] == ["run", "rm"]
+
+
+# The layer and the check, run for real by sh on a stand-in root: every absolute path they
+# name is moved under *root*, and gnu<tool>/Rust tools are stand-in files. What this cannot
+# show is how the real tools behave under qemu-user; the real build measures that.
+
+
+def _in_root(text: str, root: Path) -> str:
+    return text.replace("/usr/", f"{root}/usr/")
+
+
+def _stand_in_root(tmp_path: Path, *, gnu: bool = True, readlink: bool = True) -> Path:
+    root = tmp_path / "root"
+    usr_bin = root / "usr" / "bin"
+    cargo = root / "usr" / "lib" / "cargo" / "bin" / "coreutils"
+    usr_bin.mkdir(parents=True)
+    cargo.mkdir(parents=True)
+    for tool, real in (("gnumkdir", "mkdir"), ("gnuln", "ln")) + (
+        (("gnureadlink", "readlink"),) if readlink else ()
+    ):
+        # A wrapper, not a link: a multi-call coreutils binary picks its tool by the
+        # name it is run under and refuses one it does not know.
+        (usr_bin / tool).write_text(
+            f'#!/bin/sh\nexec {shutil.which(real, path="/usr/bin:/bin")} "$@"\n'
+        )
+        (usr_bin / tool).chmod(0o755)
+    usr_sbin = root / "usr" / "sbin"
+    usr_sbin.mkdir()
+    for tool in ("ls", "env", "chroot", "b3sum"):  # b3sum has no GNU program
+        (cargo / tool).write_text("rust\n")
+        (usr_bin / tool).symlink_to(cargo / tool)
+    if gnu:
+        for tool in ("ls", "env"):
+            (usr_bin / f"gnu{tool}").write_text("gnu\n")
+        (usr_sbin / "gnuchroot").write_text("gnu\n")
+    (usr_bin / "perl").write_text("not a link\n")
+    return root
+
+
+def _shell_var(name: str) -> str:
+    return _sourced(f'printf %s "${name}"').stdout
+
+
+def _run_sh(script: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["sh", "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+
+
+def test_the_layer_repoints_every_rust_link_and_the_check_then_passes(tmp_path):
+    root = _stand_in_root(tmp_path)
+    layer = _run_sh(_in_root(_shell_var("GNU_LAYER"), root))
+    assert layer.returncode == 0, layer.stderr
+    usr_bin = root / "usr" / "bin"
+    for tool in ("ls", "env"):
+        assert str((usr_bin / tool).readlink()) == str(usr_bin / f"gnu{tool}")
+        assert str((root / "usr" / "local" / "gnubin" / tool).readlink()) == str(
+            usr_bin / f"gnu{tool}"
+        )
+    sbin = root / "usr" / "sbin" / "gnuchroot"
+    assert str((usr_bin / "chroot").readlink()) == str(sbin)
+    assert str((root / "usr" / "local" / "gnubin" / "chroot").readlink()) == str(sbin)
+    assert str((usr_bin / "b3sum").readlink()).startswith(f"{root}/usr/lib/cargo/")
+    check = _run_sh(_in_root(_shell_var("GNU_CHECK"), root))
+    assert check.returncode == 0, check.stderr
+
+
+def test_the_check_names_a_rust_link_left_behind(tmp_path):
+    root = _stand_in_root(tmp_path)
+    check = _run_sh(_in_root(_shell_var("GNU_CHECK"), root))
+    assert check.returncode == 1
+    # the first Rust link not on the list; b3sum, listed, passes
+    cargo = f"{root}/usr/lib/cargo/bin/coreutils"
+    assert check.stderr == (
+        f"{root}/usr/bin/chroot still links to {cargo}/chroot,"
+        " a Rust tool that crashes or hangs under qemu-user and is not in GNU_RUST_ONLY\n"
+    )
+
+
+def test_the_check_refuses_a_rust_tool_neither_replaced_nor_listed(tmp_path):
+    root = _stand_in_root(tmp_path)
+    assert _run_sh(_in_root(_shell_var("GNU_LAYER"), root)).returncode == 0
+    cargo = root / "usr" / "lib" / "cargo" / "bin" / "coreutils"
+    (cargo / "relpath").write_text("rust\n")
+    (root / "usr" / "bin" / "relpath").symlink_to(cargo / "relpath")
+    check = _run_sh(_in_root(_shell_var("GNU_CHECK"), root))
+    assert check.returncode == 1
+    assert check.stderr == (
+        f"{root}/usr/bin/relpath still links to {cargo}/relpath, a Rust tool that crashes or"
+        " hangs under qemu-user and is not in GNU_RUST_ONLY\n"
+    )
+
+
+def test_the_rust_only_list_is_the_measured_one():
+    assert _shell_var("GNU_RUST_ONLY").split() == [
+        "b3sum",
+        "hashsum",
+        "sha3-224sum",
+        "sha3-256sum",
+        "sha3-384sum",
+        "sha3-512sum",
+        "sha3sum",
+        "shake128sum",
+        "shake256sum",
+    ]
+
+
+def test_the_layer_refuses_a_base_without_gnu_tools(tmp_path):
+    root = _stand_in_root(tmp_path, gnu=False)
+    for tool in ("gnumkdir", "gnuln", "gnureadlink"):  # its own helpers, out of its glob
+        (root / "usr" / "bin" / tool).rename(root / "usr" / "bin" / tool.replace("gnu", "x"))
+    layer = _run_sh(
+        _in_root(_shell_var("GNU_LAYER"), root)
+        .replace(f"{root}/usr/bin/gnumkdir", f"{root}/usr/bin/xmkdir")
+        .replace(f"{root}/usr/bin/gnuln", f"{root}/usr/bin/xln")
+        .replace(f"{root}/usr/bin/gnureadlink", f"{root}/usr/bin/xreadlink")
+    )
+    assert layer.returncode == 1
+    assert f"no {root}/usr/bin/gnu<tool> or {root}/usr/sbin/gnu<tool> in the base" in (layer.stderr)
+    assert not (root / "usr" / "local" / "gnubin" / "*").exists()
+
+
+def test_the_layer_refuses_a_link_gnureadlink_cannot_read(tmp_path):
+    root = _stand_in_root(tmp_path, readlink=False)
+    layer = _run_sh(_in_root(_shell_var("GNU_LAYER"), root))
+    assert layer.returncode == 1
+    assert "gnureadlink failed on" in layer.stderr
+    assert str((root / "usr" / "bin" / "env").readlink()).startswith(f"{root}/usr/lib/cargo/")
+
+
+def _docker_recorder(bin_dir: Path, log: Path, inspect_rc: int) -> None:
+    """A docker that logs its arguments; `container inspect` answers *inspect_rc*."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    stub = bin_dir / "docker"
+    stub.write_text(
+        f'#!/bin/sh\necho "$*" >> {log}\n'
+        f'[ "$1 $2" = "container inspect" ] && exit {inspect_rc}\nexit 0\n'
+    )
+    stub.chmod(0o755)
+
+
+def test_the_container_name_is_scoped_by_the_kernels_directory():
+    names = []
+    for root in ("/a/kernels", "/b/kernels"):
+        done = _sourced('prep_container "$1"', "2.6.32", env={"OTTO_KMODCOV_KERNELS_DIR": root})
+        assert done.returncode == 0, done.stderr
+        digest = hashlib.sha256(root.encode()).hexdigest()[:12]
+        assert done.stdout == f"otto-kmodcov-prep-{digest}-2.6.32\n"
+        names.append(done.stdout)
+    assert names[0] != names[1]
+
+
+@pytest.mark.parametrize("left_over", [True, False])
+def test_a_stale_prep_container_is_removed_before_the_run(tmp_path: Path, left_over: bool):
+    log = tmp_path / "docker.log"
+    _docker_recorder(tmp_path / "bin", log, 0 if left_over else 1)
+    done = _sourced(
+        'remove_stale_container "$1"',
+        "otto-kmodcov-prep-x-2.6.32",
+        path=f"{tmp_path / 'bin'}:/usr/bin:/bin",
+    )
+    assert done.returncode == 0, done.stderr
+    calls = log.read_text().splitlines()
+    assert calls[0] == "container inspect otto-kmodcov-prep-x-2.6.32"
+    if left_over:
+        assert calls[1:] == ["rm -f otto-kmodcov-prep-x-2.6.32"]
+        assert "otto-kmodcov-prep-x-2.6.32" in done.stderr
+        assert "stale" in done.stderr
+    else:
+        assert calls[1:] == []
+        assert done.stderr == ""
+
+
+def test_prepare_tree_removes_a_stale_container_just_before_its_run():
+    text = SCRIPT.read_text(encoding="utf-8")
+    body = text[text.index("prepare_tree() {") : text.index("\nfetch_pinned() {")]
+    lines = body.splitlines()
+    (run,) = [i for i, line in enumerate(lines) if "docker run" in line]
+    assert 'remove_stale_container "$name"' in lines[run - 2]
+    assert "mapfile -t labels < <(container_labels)" in lines[run - 1]
+    assert '--name "$name"' in lines[run]
+
+
+def _build_stub(tmp_path: Path, *, current: str, build_rc: int) -> Path:
+    """A docker for build_image's `docker build` path: the shared tag carries recipe *current*.
+
+    `image inspect` answers the label read with *current*, the id read with ``old-id`` before
+    a tag and ``new-id`` after one; `build` exits *build_rc*.
+    """
+    calls = tmp_path / "calls"
+    (tmp_path / "docker").write_text(
+        "#!/bin/sh\n" + _track(calls) + ""
+        'case "$*" in\n'
+        "  build*)\n"
+        + (
+            f'    for a in "$@"; do [ "$prev" = -t ] && echo "$a" >> {calls}.tags; prev=$a; done\n'
+            if build_rc == 0
+            else ""
+        )
+        + f"    exit {build_rc} ;;\n"
+        f'  *"otto.kmodcov.recipe"*) echo "{current}"; exit 0 ;;\n'
+        f'  "image inspect"*) [ -e {tmp_path}/tagged ] && echo new-id || echo old-id; exit 0 ;;\n'
+        f"  tag*) touch {tmp_path}/tagged ;;\n"
+        "esac\nexit 0\n"
+    )
+    (tmp_path / "docker").chmod(0o755)
+    return calls
+
+
+def _docker_build_image(tmp_path: Path, *, build_rc: int):
+    calls = _build_stub(tmp_path, current="stale", build_rc=build_rc)
+    root = tmp_path / "k"
+    (root / "5.4" / "_downloads").mkdir(parents=True)
+    done = _sourced(
+        f'ROOT={root}; context_pins_for() {{ :; }}; build_image "$1" "$2"',
+        "5.4",
+        "f" * 64,
+        path=f"{tmp_path}:/usr/bin:/bin",
+    )
+    lines = calls.read_text().splitlines()
+    (build,) = [line for line in lines if line.startswith("build ")]
+    tmp = build.split(" -t ", 1)[1].split()[0]
+    assert re.fullmatch(r"otto-kmodcov-kernel:5\.4-tmp-[0-9a-f-]+", tmp), tmp
+    return done, lines, tmp
+
+
+def test_a_failed_docker_build_removes_nothing_it_did_not_create(tmp_path):
+    done, lines, _ = _docker_build_image(tmp_path, build_rc=1)
+    assert done.returncode == 1
+    assert [line for line in lines if line.startswith(("rmi ", "tag "))] == []
+
+
+def test_an_interrupt_after_the_commit_removes_the_temporary_tag_this_run_created(tmp_path):
+    calls = tmp_path / "calls"
+    (tmp_path / "docker").write_text("#!/bin/sh\n" + _track(calls) + "exit 0\n")
+    (tmp_path / "docker").chmod(0o755)
+    done = _sourced(
+        'begin_temp_tag 5.4; docker commit c "$TEMP_TAG"; echo "$TEMP_TAG"; kill -INT $$; '
+        "echo survived",
+        path=f"{tmp_path}:/usr/bin:/bin",
+    )
+    tag = done.stdout.splitlines()[0]
+    assert "survived" not in done.stdout
+    assert calls.read_text().splitlines() == [f"commit c {tag}", f"rmi {tag}"]
+
+
+@pytest.mark.parametrize("signal", ["TERM", "INT"])
+def test_a_signal_racing_the_commit_still_removes_the_temporary_tag(tmp_path, signal):
+    """The stub signals its parent just before the commit returns success."""
+    calls = tmp_path / "calls"
+    (tmp_path / "docker").write_text(
+        "#!/bin/sh\n" + _track(calls, commit_signal=signal) + "exit 0\n"
+    )
+    (tmp_path / "docker").chmod(0o755)
+    done = _sourced(
+        _with_base('build_amd64_image "$1" "$2" /ctx "$3"'),
+        "5.4-amd64",
+        "f" * 64,
+        _BASE,
+        path=f"{tmp_path}:/usr/bin:/bin",
+        env={"OTTO_KMODCOV_NO_PULL": "1"},
+    )
+    assert done.returncode == 130
+    lines = calls.read_text().splitlines()
+    tmp = _tmp_tag(lines, "5.4-amd64")
+    assert lines[-1] == f"rmi {tmp}"
+    assert not (tmp_path / "calls.tags").read_text().strip()
+
+
+def test_an_interrupt_before_anything_was_created_removes_nothing(tmp_path):
+    calls = tmp_path / "calls"
+    (tmp_path / "docker").write_text("#!/bin/sh\n" + _track(calls) + "exit 0\n")
+    (tmp_path / "docker").chmod(0o755)
+    _sourced("begin_temp_tag 5.4; kill -INT $$", path=f"{tmp_path}:/usr/bin:/bin")
+    assert not calls.exists()
+
+
+def test_temporary_tags_are_unique_per_call():
+    done = _sourced('begin_temp_tag 5.4; a=$TEMP_TAG; begin_temp_tag 5.4; echo "$a $TEMP_TAG"')
+    first, second = done.stdout.split()
+    assert first != second
+
+
+def test_an_image_s_inherited_run_labels_never_match_a_stop_filter(monkeypatch, tmp_path):
+    """The commit empties both labels; the stop path filters on key=<non-empty value>."""
+    import tests.e2e.cov._kmodcov_cells as cells
+
+    monkeypatch.setattr(cells, "KERNELS_DIR", tmp_path / "kernels")
+    neutral = _sourced('echo "$NEUTRAL_LABELS"').stdout.strip()
+    assert neutral == "LABEL otto.kmodcov.run= otto.kmodcov.kernels="
+    inherited = dict(kv.split("=", 1) for kv in neutral.split()[1:])
+    for wanted in cells.run_labels("r-1"):
+        key, value = wanted.split("=", 1)
+        assert value
+        assert inherited[key] != value
+
+
+def test_a_stale_recipe_rebuild_promotes_then_retires_exactly_the_id_it_replaced(tmp_path):
+    done, lines, tmp = _docker_build_image(tmp_path, build_rc=0)
+    assert done.returncode == 0, done.stderr
+    assert [line for line in lines if line.startswith(("rmi ", "tag "))] == [
+        f"tag {tmp} otto-kmodcov-kernel:5.4",
+        f"rmi {tmp}",
+        "rmi old-id",
+    ]
+
+
+def test_every_container_carries_the_kernels_digest_and_the_callers_run(tmp_path):
+    root = str(tmp_path / "kernels")
+    done = _sourced(
+        "container_labels", env={"OTTO_KMODCOV_KERNELS_DIR": root, "OTTO_KMODCOV_RUN": "r-1"}
+    )
+    digest = hashlib.sha256(root.encode()).hexdigest()[:12]
+    assert done.stdout.splitlines() == [
+        "--label",
+        f"otto.kmodcov.kernels={digest}",
+        "--label",
+        "otto.kmodcov.run=r-1",
+    ]
+    text = SCRIPT.read_text(encoding="utf-8")
+    # The script's own runs; the generated wrapper's `exec docker run` runs later, elsewhere.
+    runs = [
+        line
+        for line in text.splitlines()
+        if line.strip().startswith(("docker run", "if ! docker run"))
+    ]
+    assert len(runs) == 3, runs
+    assert all('"${labels[@]}"' in line for line in runs), runs

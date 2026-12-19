@@ -50,6 +50,8 @@ from pathlib import Path
 import pytest
 
 from tests._ambient_env import ambient
+from tests._fixtures.kmodcov_toolchain import guest_toolchain, supported_trees
+from tests.e2e.cov._kmodcov_cells import debugfs_symbols, missing_tree_hint
 from tests.e2e.cov._project5_build import (
     CTORS_SECTION,
     DEFAULT_KERNELS_DIR,
@@ -68,6 +70,7 @@ from tests.e2e.cov._project5_build import (
     column_prerequisite_error,
     elf_sections,
     init_array_symbols,
+    isa_nm,
     kernel_column,
     kernel_release,
     note_toolchain,
@@ -185,8 +188,11 @@ def _assert_fixture_untouched(kernel_build: KernelBuild) -> None:
 
 
 @pytest.fixture(scope="module", params=KERNELS, ids=KERNELS)
-def kernel_build(request, tmp_path_factory) -> KernelBuild:
+def kernel_build(request, tmp_path_factory, kmodcov_tree_stager) -> KernelBuild:
     """The library and the demo built for this parameter's kernel."""
+    if request.param in supported_trees():
+        # A guest's published tree: staged like the cells' (a no-op unless staging is on).
+        kmodcov_tree_stager.hold([request.param])
     fixture_state = snapshot_tree(DEMO_SRC)
     column = kernel_column(request.param, kernels_dir=KERNELS_DIR, cross_kdir=CROSS_KDIR)
     compiler = f"{column.env.get('CROSS_COMPILE', '')}gcc"
@@ -198,6 +204,8 @@ def kernel_build(request, tmp_path_factory) -> KernelBuild:
         compiler_present=column.image is not None or shutil.which(compiler) is not None,
         objcopy_present=shutil.which(ISA_OBJCOPY["x86_64"]) is not None,
     )
+    if problem is not None and request.param in supported_trees() and not tree_prepared(column):
+        problem += missing_tree_hint()
     assert problem is None, problem
     root = tmp_path_factory.mktemp(f"kmodcov_{column.id.replace('.', '_')}")
     release = kernel_release(column.tree)
@@ -322,7 +330,7 @@ def _assert_the_2_6_16_link_shape(kernel_build: KernelBuild) -> None:
     ``__ksymtab_`` entries), at least one of them; and the demo depends on nothing."""
     # 2.6.16's modpost writes no Module.symvers for an external module either, so the
     # library's exports are read off its own export table: one __ksymtab_<name> each.
-    nm = ISA_OBJCOPY[kernel_build.column.isa].replace("objcopy", "nm")
+    nm = isa_nm(kernel_build.column.isa)
     exported = {
         name.removeprefix("__ksymtab_")
         for name in _host([nm, str(kernel_build.lib_ko)]).split()
@@ -444,10 +452,10 @@ def test_a_ctors_convention_demo_is_bracketed_too(kernel_build):
 
 def test_the_library_references_no_debugfs_symbol(kernel_build):
     """The library's control files are sysfs: nothing it links against is debugfs."""
-    nm = ISA_OBJCOPY[kernel_build.column.isa].replace("objcopy", "nm")
+    nm = isa_nm(kernel_build.column.isa)
     undefined = _host([nm, "-u", str(kernel_build.lib_ko)]).split()
     assert undefined, "nm -u listed nothing: not a module that links against the kernel"
-    assert [s for s in undefined if s.startswith("debugfs_")] == []
+    assert debugfs_symbols(undefined) == []
 
 
 GUEST_KERNELS = [k for k in KERNELS if k in GUEST_TREES]
@@ -458,16 +466,18 @@ GUEST_KERNELS = [k for k in KERNELS if k in GUEST_TREES]
 if GUEST_KERNELS:
 
     @pytest.mark.parametrize("kernel_id", GUEST_KERNELS)
-    def test_the_gcov47_wrapper_runs(kernel_id, tmp_path):
-        """The gcov 4.7 wrapper the provisioning script writes for the guest-tree columns runs.
+    def test_the_tree_gcov_wrapper_runs(kernel_id, tmp_path):
+        """The gcov wrapper the provisioning script writes for a guest tree's column runs.
 
-        Collected only for the guest-tree ids in OTTO_KMODCOV_KERNELS: a run without
-        them has no such row at all, rather than one that passes on nothing.
+        It reports the gcc version that column pins. Collected only for the guest-tree
+        ids in OTTO_KMODCOV_KERNELS: a run without them has no such row at all, rather
+        than one that passes on nothing.
         """
-        wrapper = KERNELS_DIR / "gcov-4.7-wrapper"
+        toolchain = guest_toolchain(GUEST_TREES[kernel_id][0])
+        wrapper = KERNELS_DIR / toolchain.wrapper
         assert wrapper.is_file(), f"[{kernel_id}] no {wrapper}; run `{PROVISION} {kernel_id}`"
         run = subprocess.run(
             [str(wrapper), "--version"], cwd=tmp_path, capture_output=True, text=True, check=False
         )
         assert run.returncode == 0, run.stderr
-        assert "4.7.3" in run.stdout, run.stdout
+        assert toolchain.gcc_version in run.stdout, run.stdout

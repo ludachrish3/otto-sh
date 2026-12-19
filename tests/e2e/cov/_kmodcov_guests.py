@@ -2,7 +2,8 @@
 
 The guests (docs/architecture/subsystems/kmodcov-guests.md) are on demand: each is
 the instance ``kmodcov-guest@<id>`` of a template nothing enables. :func:`guest_session`
-starts that instance through otto on test1, waits for the guest's telnet ``login:``,
+starts that instance through otto on test1, waits for the guest's telnet ``login:``
+and, where the lab entry lists ssh, for the ssh port to accept a connection,
 and on exit stops the unit and copies the guest's console log next to the run's
 other results. A guest that does not answer raises :class:`GuestStopped`; there is
 no restart path, so a crash stays visible as a stopped unit and its console log.
@@ -39,33 +40,43 @@ CONSOLE_LOG_DIR = Path("/var/log/kmodcov-guests")
 RELEASES = {g: release_of(g) for g in GUESTS}
 """The ``uname -r`` each guest's kernel reports."""
 
-# Runs on test1 (python3): argv is the guest address, the unit and the budget.
+# Runs on test1 (python3): argv is the guest address, the unit, the budget, the
+# telnet port and the ssh port (0: the guest has no ssh daemon).
 # Until one deadline (every wait is cut to what is left of it), about once a
 # second it asks systemd whether the unit still runs ("STOPPED <state>" the
-# moment it does not) and dials the guest's telnetd for its ``login:``
-# ("LOGIN <seconds>"). A connection that opens and closes before the prompt is
-# the guest still booting, not a fault: telnetd may be up before inetd's child
-# can serve, so the dial is repeated until the deadline ("TIMEOUT").
+# moment it does not) and dials the guest's telnetd for its ``login:``. A
+# connection that opens and closes before the prompt is the guest still
+# booting, not a fault: telnetd may be up before inetd's child can serve, so
+# the dial is repeated until the deadline ("TIMEOUT"). With an ssh port it then
+# dials that port until it accepts a connection ("NOSSH" at the deadline): the
+# daemon makes its host key at first start, and on 6.17 that leaves the port
+# refusing for a second or more after the prompt. Accepting is the whole test:
+# the daemon greets a connection only after 5 s (measured on 5.15 and 6.17),
+# which a client waits out.
+# "LOGIN <seconds>" carries the time of the telnet prompt either way.
 _WAIT_FOR_LOGIN = r"""
 import socket, subprocess, sys, time
 ip, unit, budget = sys.argv[1], sys.argv[2], float(sys.argv[3])
+telnet_port, ssh_port = int(sys.argv[4]), int(sys.argv[5])
 start = time.monotonic()
 deadline = start + budget
 left = lambda: deadline - time.monotonic()
-while left() > 0:
+
+def running():
     state = subprocess.run(["systemctl", "is-active", unit], capture_output=True,
                            text=True).stdout.strip()
     if state != "active":
         print("STOPPED", state or "?")
         sys.exit(0)
+
+def greeting(port, want):
     try:
-        s = socket.create_connection((ip, 23), timeout=max(0.1, min(2, left())))
+        s = socket.create_connection((ip, port), timeout=max(0.1, min(2, left())))
     except OSError:
-        time.sleep(max(0, min(1, left())))
-        continue
+        return False
     s.settimeout(1)
     seen, until = b"", min(time.monotonic() + 5, deadline)
-    while time.monotonic() < until and b"login:" not in seen:
+    while time.monotonic() < until and want not in seen:
         try:
             chunk = s.recv(256)
         except OSError:
@@ -75,11 +86,25 @@ while left() > 0:
         if chunk:
             seen += chunk
     s.close()
-    if b"login:" in seen:
-        print("LOGIN", round(time.monotonic() - start, 1))
+    return want in seen
+
+def accepts(port):
+    try:
+        socket.create_connection((ip, port), timeout=max(0.1, min(2, left()))).close()
+    except OSError:
+        return False
+    return True
+
+login = None
+while left() > 0:
+    running()
+    if login is None and greeting(telnet_port, b"login:"):
+        login = round(time.monotonic() - start, 1)
+    if login is not None and (not ssh_port or accepts(ssh_port)):
+        print("LOGIN", login)
         sys.exit(0)
     time.sleep(max(0, min(1, left())))
-print("TIMEOUT")
+print("TIMEOUT" if login is None else "NOSSH")
 """
 
 
@@ -110,6 +135,11 @@ def selected_guests() -> "list[str]":
             f"OTTO_KMODCOV_GUESTS names {', '.join(unknown)}; the guests are {', '.join(GUESTS)}"
         )
     return names or list(GUESTS)
+
+
+def ssh_port_of(guest_id: str) -> int:
+    """The port the boot wait dials for the ssh daemon; 0 where the lab entry lists no ssh."""
+    return 22 if "ssh" in host_data(guest_id)["valid_terms"] else 0
 
 
 def hop_host() -> UnixHost:
@@ -150,7 +180,7 @@ def _hop(cmd: str, *, timeout: float = 30.0) -> "tuple[int, str]":
 
 @contextlib.contextmanager
 def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]:
-    """Boot *guest_id*, wait for its telnet login, yield it; stop it and keep its console log.
+    """Boot *guest_id*, wait until its declared logins answer, yield it; stop it, keep its log.
 
     A unit that is already active is refused, never reused: its kernel log and
     boot time would not be this boot's, and it is not this session's to stop.
@@ -169,7 +199,15 @@ def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]
         if rc != 0:
             raise GuestStopped(guest_id, f"did not start ({unit}: rc={rc} {out!r})", console_log)
         probe = "python3 -c " + " ".join(
-            shlex.quote(a) for a in (_WAIT_FOR_LOGIN, ip, unit, str(LOGIN_BUDGET_S))
+            shlex.quote(a)
+            for a in (
+                _WAIT_FOR_LOGIN,
+                ip,
+                unit,
+                str(LOGIN_BUDGET_S),
+                "23",
+                str(ssh_port_of(guest_id)),
+            )
         )
         rc, out = _hop(probe, timeout=LOGIN_BUDGET_S + 30)
         verdict = out.strip().split()
@@ -177,6 +215,7 @@ def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]
             why = {
                 "STOPPED": f"stopped before its telnet login ({unit} is {' '.join(verdict[1:])})",
                 "TIMEOUT": f"gave no telnet login within {LOGIN_BUDGET_S:.0f} s",
+                "NOSSH": f"gave a telnet login but refused ssh for {LOGIN_BUDGET_S:.0f} s",
             }.get(verdict[0] if verdict else "", f"could not be probed (rc={rc} {out!r})")
             raise GuestStopped(guest_id, why, console_log)
         yield GuestSession(
