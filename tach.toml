@@ -1285,6 +1285,14 @@ layer = "foundation"
 depends_on = []
 
 [[modules]]
+path = "otto.interpreter_identity"
+layer = "foundation"
+# The one answer to "which interpreter is this" (its build, by value) for every
+# cache and record that only one interpreter may reuse. An interpreter that
+# cannot import otto runs the file itself, so it imports only sys.
+depends_on = []
+
+[[modules]]
 path = "otto.output_dir"
 layer = "foundation"
 # The one resolver of a library call's output directory: an explicit dest,

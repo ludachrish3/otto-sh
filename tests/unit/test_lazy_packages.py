@@ -195,6 +195,7 @@ def _lazy_tables(path: Path) -> dict[str, list[str]]:
 
 def test_the_lazy_package_scan_finds_the_known_packages():
     """A scan that finds nothing would make the drift guard pass vacuously."""
+    inits = _lazy_package_inits()
     assert {
         "otto",
         "otto._webassets",
@@ -224,8 +225,10 @@ def test_the_lazy_package_scan_finds_the_known_packages():
         "otto.suite",
         "otto.testing",
         "otto.tunnel",
-    } <= {_package_of(p) for p in _lazy_package_inits()}
-    assert {_facade_of(p) for p in _lazy_modules()} == {"otto.bootstrap", "otto.context"}
+    } <= {_package_of(p) for p in inits}
+    modules = _lazy_modules()
+    assert {_facade_of(p) for p in modules} == {"otto.bootstrap", "otto.context"}
+    assert inits + modules == _LAZY_FACADES
 
 
 def _binds_nothing(tree: ast.Module) -> bool:
@@ -282,7 +285,12 @@ def _allowed_eager_names(package: str, tree: ast.Module) -> set[str]:
     return set()
 
 
-@pytest.mark.parametrize("path", _lazy_package_inits(), ids=_package_of)
+# Build the parameter lists together. Runtime census checks still scan independently.
+_LAZY_INITS = _lazy_package_inits()
+_LAZY_FACADES = _LAZY_INITS + _lazy_modules()
+
+
+@pytest.mark.parametrize("path", _LAZY_INITS, ids=_package_of)
 def test_a_lazy_init_binds_no_public_name_eagerly_beyond_its_allowance(path):
     """A lazy init's public names come from its table, bar the allowed few.
 
@@ -297,7 +305,7 @@ def test_a_lazy_init_binds_no_public_name_eagerly_beyond_its_allowance(path):
     assert not extra, f"{package} binds these public names eagerly: {extra}"
 
 
-@pytest.mark.parametrize("path", _lazy_package_inits() + _lazy_modules(), ids=_facade_of)
+@pytest.mark.parametrize("path", _LAZY_FACADES, ids=_facade_of)
 def test_type_checking_imports_and_the_lazy_table_agree(path):
     """The block type checkers and Sphinx read and the table the runtime reads name the same things.
 
@@ -359,7 +367,7 @@ def _eager_bindings(body: list[ast.stmt]) -> set[str]:
     return names
 
 
-@pytest.mark.parametrize("path", _lazy_package_inits() + _lazy_modules(), ids=_facade_of)
+@pytest.mark.parametrize("path", _LAZY_FACADES, ids=_facade_of)
 def test_every_lazy_init_defines_getattr_and_dir(path):
     """The resolver, and the ``dir()`` that shows what it resolves.
 
@@ -372,7 +380,7 @@ def test_every_lazy_init_defines_getattr_and_dir(path):
     assert {"__getattr__", "__dir__"} <= defined, sorted({"__getattr__", "__dir__"} - defined)
 
 
-@pytest.mark.parametrize("path", _lazy_package_inits(), ids=_package_of)
+@pytest.mark.parametrize("path", _LAZY_INITS, ids=_package_of)
 def test_every_lazy_init_declares_all_as_a_literal_list_of_its_public_names(path):
     """``__all__`` is a literal list naming exactly the public lazy and eager names.
 

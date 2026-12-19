@@ -120,11 +120,13 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - uses: ./.github/actions/hostless-setup
+        id: setup
         with:
           python: "3.10"
+          bytecode-scope: ${{ matrix.session }}
 
       - name: Run ${{ matrix.session }} under Python 3.10
-        run: uv run nox -s ${{ matrix.session }}-3.10
+        run: uv run nox -s ${{ matrix.session }}-3.10 -- -o "$(uv run python scripts/coverage_data_only.py)"
 
       # upload-artifact with `if-no-files-found: error` would also catch a
       # missing file, but this names the failure for what it is.
@@ -151,6 +153,13 @@ jobs:
         if: matrix.session == 'tests_hostless_unit'
         run: uv run nox -s templating_cpp
 
+      # Last, after every step that compiles: .github/actions/bytecode-save.
+      - name: Save the bytecode cache (main, once a week)
+        uses: ./.github/actions/bytecode-save
+        with:
+          key: ${{ steps.setup.outputs.bytecode-save-key }}
+          dir: ${{ steps.setup.outputs.bytecode-dir }}
+
   # THE CHANGED-TEST REPEAT, one job per hostless family beside its lane job.
   # A test that fails only sometimes is caught here, on the pull request that
   # adds or changes it, not on `main` under someone else's landing (#1044;
@@ -168,8 +177,9 @@ jobs:
   # Each include row runs one repeat session (`repeat`), which repeats a lane's
   # selection over the test files the pull request adds or modifies (the
   # session itself is defined in noxfile.py), and names the lane leg it repeats
-  # (`session`, a row of `tests-primary`). No step reads `session`: it is the
-  # key tests/unit/test_changed_repeat_lanes.py pairs each row with its lane on.
+  # (`session`, a row of `tests-primary`). `session` is the key
+  # tests/unit/test_changed_repeat_lanes.py pairs each row with its lane on,
+  # and the setup step restores that lane's bytecode cache by it.
   # Depth 2: on a pull request the checkout is the merge commit, and the repeat
   # reads its diff against the first parent.
   #
@@ -206,6 +216,7 @@ jobs:
       - uses: ./.github/actions/hostless-setup
         with:
           python: "3.10"
+          bytecode-scope: ${{ matrix.session }}
 
       - name: Repeat the test files this pull request adds or changes
         run: uv run nox -s ${{ matrix.repeat }}-3.10
@@ -225,11 +236,20 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - uses: ./.github/actions/hostless-setup
+        id: setup
         with:
           python: "3.15"
+          bytecode-scope: ${{ matrix.session }}
 
       - name: Run ${{ matrix.session }} under Python 3.15
         run: uv run nox -s ${{ matrix.session }}-3.15
+
+      # Last, after every step that compiles: .github/actions/bytecode-save.
+      - name: Save the bytecode cache (main, once a week)
+        uses: ./.github/actions/bytecode-save
+        with:
+          key: ${{ steps.setup.outputs.bytecode-save-key }}
+          dir: ${{ steps.setup.outputs.bytecode-dir }}
 
   # The canary legs' changed-test repeat, shaped as `repeat-primary` is, with
   # its limit.
@@ -255,6 +275,7 @@ jobs:
       - uses: ./.github/actions/hostless-setup
         with:
           python: "3.15"
+          bytecode-scope: ${{ matrix.session }}
 
       - name: Repeat the test files this pull request adds or changes
         run: uv run nox -s ${{ matrix.repeat }}-3.15
@@ -275,11 +296,20 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - uses: ./.github/actions/hostless-setup
+        id: setup
         with:
           python: ${{ matrix.python }}
+          bytecode-scope: tests_hostless_unit
 
       - name: Run tests under Python ${{ matrix.python }}
         run: uv run nox -s tests_hostless_unit-${{ matrix.python }}
+
+      # Last, after every step that compiles: .github/actions/bytecode-save.
+      - name: Save the bytecode cache (main, once a week)
+        uses: ./.github/actions/bytecode-save
+        with:
+          key: ${{ steps.setup.outputs.bytecode-save-key }}
+          dir: ${{ steps.setup.outputs.bytecode-dir }}
 
   # The interior legs' changed-test repeat, shaped as `repeat-primary` is: the
   # one leg per Python is the unit session, so the row is the Python alone.
@@ -302,6 +332,7 @@ jobs:
       - uses: ./.github/actions/hostless-setup
         with:
           python: ${{ matrix.python }}
+          bytecode-scope: tests_hostless_unit
 
       - name: Repeat the test files this pull request adds or changes
         run: uv run nox -s tests_changed_repeat_unit-${{ matrix.python }}
@@ -408,6 +439,7 @@ jobs:
 
       - uses: ./.github/actions/hostless-setup
         with:
+          compilers: "false"
           python: "3.10"
 
       - name: Regenerate the host record under Python 3.10 and compare it with the committed one
@@ -1060,12 +1092,17 @@ jobs:
 
       - uses: ./.github/actions/hostless-setup
         with:
+          compilers: "false"
           python: ${{ matrix.python }}
 
       # ImageVersion is in the runner's process environment, not the `env` context.
-      - name: The runner image version, for the cache key
-        id: img
-        run: echo "v=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Identify the base records before measurement
+        id: records
+        env:
+          TAG: ${{ needs.budget-scope.outputs.tag }}
+        run: |
+          provenance=$(uv run python scripts/import_budget_delta.py base-cache-key --base "$TAG" --minor "${{ matrix.python }}")
+          echo "key=budget-base-$TAG-$provenance-$RUNNER_OS-$RUNNER_ARCH-$ImageVersion" >> "$GITHUB_OUTPUT"
 
       # Restore and save are split so the base's records are kept even when the
       # leg stops on growth (actions/cache saves only on success); one key.
@@ -1073,17 +1110,17 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: reports/budget/${{ needs.budget-scope.outputs.tag }}
-          key: budget-base-${{ needs.budget-scope.outputs.tag }}-${{ matrix.python }}-${{ hashFiles('scripts/import_budget.py', 'scripts/uv_env.py', 'tests/_fixtures/**') }}-${{ runner.os }}-${{ steps.img.outputs.v }}
+          key: ${{ steps.records.outputs.key }}
 
       - name: Measure the merge-base and the head under Python ${{ matrix.python }}
         run: uv run python scripts/import_budget_delta.py measure --minors "${{ matrix.python }}" --base-rev "${{ needs.budget-scope.outputs.base }}"
 
       - name: Keep the base's records for the next run, whatever this one concluded
-        if: always()
+        if: always() && steps.records.outputs.key != ''
         uses: actions/cache/save@v6
         with:
           path: reports/budget/${{ needs.budget-scope.outputs.tag }}
-          key: budget-base-${{ needs.budget-scope.outputs.tag }}-${{ matrix.python }}-${{ hashFiles('scripts/import_budget.py', 'scripts/uv_env.py', 'tests/_fixtures/**') }}-${{ runner.os }}-${{ steps.img.outputs.v }}
+          key: ${{ steps.records.outputs.key }}
 
       - name: Keep the records (the other environment's numbers for a local run)
         if: always()

@@ -51,7 +51,7 @@ ROLES = (
     "root-credential-refused",
 )
 """What a kind of user is to the recipes, read from its facts (``_facts.kind_facts``) and
-the world, never from its name (:func:`role_of`)."""
+the world, never from its name (:meth:`ScenarioRoles.role_of`)."""
 
 VERBS = ("run", "exec")
 
@@ -66,21 +66,6 @@ def _verb(verb: str, **options: Any) -> Recipe:
         return await getattr(host, verb)(baseline_command(scenario), **extra)
 
     return call
-
-
-def password_for(scenario: Scenario, kind: UserKind) -> tuple[str, tuple[tuple[str, str], ...]]:
-    """The password a call supplies for *kind*, and how the record names it.
-
-    For a user otto holds no credential for, the world's own password of
-    theirs (the call is its only holder); for anyone else, a password of the
-    call's own, so the record shows which of the two was typed.
-    """
-    if role_of(scenario, kind) in UNCREDENTIALED and kind.account is not None:
-        world = scenario.build_world(kind.variant)
-        own = world.passwords.get((kind.account, "su"))
-        if own is not None:
-            return own, ((own, f"{kind.account}-supplied"),)
-    return SUPPLIED, ((SUPPLIED, "supplied"),)
 
 
 def _inside_as_user(verb: str, account: str, password: str | None, **options: Any) -> Recipe:
@@ -138,16 +123,16 @@ def user_kinds(scenario: Scenario) -> list[UserKind]:
     return [k for k in scenario.kinds if k.account is not None]
 
 
-def _roles(scenario: Scenario) -> tuple[tuple[UserKind, str | None], ...]:
+def _roles(scenario: Scenario, kinds: list[UserKind]) -> dict[UserKind, str | None]:
     """Each kind of user of *scenario* with its role, read from its facts and the world."""
-    facts = {k: kind_facts(scenario, k) for k in user_kinds(scenario)}
+    facts = {k: kind_facts(scenario, k) for k in kinds}
     login = next((f for f in facts.values() if f.get("login")), {})
-    out = []
+    out = {}
     for kind, fact in facts.items():
         account = scenario.build_world(kind.variant).accounts.get(kind.account or "")
         role = None if account is None or not fact else _role(fact, account, login, kind, scenario)
-        out.append((kind, role))
-    return tuple(out)
+        out[kind] = role
+    return out
 
 
 def _role(
@@ -175,51 +160,70 @@ def _role(
     return "own-credential"
 
 
-def block_kinds(
-    scenario: Scenario, blocks: tuple[tuple[str, bool], ...]
-) -> list[tuple[str, bool, UserKind | None]]:
-    """The kind each ``as_user()`` block (role, with a password) is opened as, or ``None``.
+class ScenarioRoles:
+    """Resolve the world's user roles once for one batch of recipes."""
 
-    A host with no accounts (a device) opens every block as its one kind, so what otto
-    does with ``as_user()`` there is recorded; a block that names the same row as one
-    before it is made once."""
-    kinds = user_kinds(scenario)
-    no_accounts = not scenario.build_world("base").accounts
-    fallback = kinds[0] if no_accounts and len(kinds) == 1 else None
-    out, seen = [], set()
-    for role, with_password in blocks:
-        kind = kind_with(scenario, role) or fallback
-        key = (kind.kind if kind is not None else role, with_password)
-        if key not in seen:
-            seen.add(key)
-            out.append((role, with_password, kind))
-    return out
+    def __init__(self, scenario: Scenario) -> None:
+        self.scenario = scenario
+        self.kinds = user_kinds(scenario)
+        self.by_kind = _roles(scenario, self.kinds)
+
+    def block_kinds(
+        self, blocks: tuple[tuple[str, bool], ...]
+    ) -> list[tuple[str, bool, UserKind | None]]:
+        """The kind each ``as_user()`` block (role, with a password) is opened as, or ``None``.
+
+        A host with no accounts (a device) opens every block as its one kind, so what otto
+        does with ``as_user()`` there is recorded; a block that names the same row as one
+        before it is made once."""
+        kinds = self.kinds
+        no_accounts = not self.scenario.build_world("base").accounts
+        fallback = kinds[0] if no_accounts and len(kinds) == 1 else None
+        out, seen = [], set()
+        for role, with_password in blocks:
+            kind = self.kind_with(role) or fallback
+            key = (kind.kind if kind is not None else role, with_password)
+            if key not in seen:
+                seen.add(key)
+                out.append((role, with_password, kind))
+        return out
+
+    def role_of(self, kind: UserKind) -> str | None:
+        """*kind*'s role (:data:`ROLES`), or ``None`` where the host has no accounts or creds."""
+        return self.by_kind.get(kind)
+
+    def kind_with(self, *roles: str) -> UserKind | None:
+        """The first kind of user of *scenario* whose role is one of *roles*."""
+        return next((k for k, role in self.by_kind.items() if role in roles), None)
+
+    def kinds_with(self, roles: tuple[str, ...]) -> list[UserKind]:
+        """Every kind of user of *scenario* whose role is one of *roles*, in order."""
+        return [k for k, role in self.by_kind.items() if role in roles]
+
+    def password_for(self, kind: UserKind) -> tuple[str, tuple[tuple[str, str], ...]]:
+        """The password a call supplies for *kind*, and how the record names it.
+
+        For a user otto holds no credential for, the world's own password of
+        theirs (the call is its only holder); for anyone else, a password of the
+        call's own, so the record shows which of the two was typed.
+        """
+        if self.role_of(kind) in UNCREDENTIALED and kind.account is not None:
+            world = self.scenario.build_world(kind.variant)
+            own = world.passwords.get((kind.account, "su"))
+            if own is not None:
+                return own, ((own, f"{kind.account}-supplied"),)
+        return SUPPLIED, ((SUPPLIED, "supplied"),)
 
 
-def role_of(scenario: Scenario, kind: UserKind) -> str | None:
-    """*kind*'s role (:data:`ROLES`), or ``None`` where the host has no accounts or creds."""
-    return dict(_roles(scenario)).get(kind)
-
-
-def kind_with(scenario: Scenario, *roles: str) -> UserKind | None:
-    """The first kind of user of *scenario* whose role is one of *roles*."""
-    return next((k for k, role in _roles(scenario) if role in roles), None)
-
-
-def kinds_with(scenario: Scenario, roles: tuple[str, ...]) -> list[UserKind]:
-    """Every kind of user of *scenario* whose role is one of *roles*, in order."""
-    return [k for k, role in _roles(scenario) if role in roles]
-
-
-def _verb_calls(scenario: Scenario, verb: str) -> list[Call]:
-    kinds = user_kinds(scenario)
+def _verb_calls(users: ScenarioRoles, verb: str) -> list[Call]:
+    kinds = users.kinds
     out = [Call(verb, verb, None, "baseline", "", _verb(verb))]
     out += [Call(f"{verb}-user-{k.kind}", verb, k.kind, "user", "", _verb(verb)) for k in kinds]
     out.append(Call(f"{verb}-sudo", verb, None, "sudo", "", _verb(verb, sudo=True)))
     out.append(
         Call(f"{verb}-terminal-false", verb, None, "terminal", "", _verb(verb, terminal=False))
     )
-    out += _as_user_calls(scenario, verb)
+    out += _as_user_calls(users, verb)
     out += [
         Call(
             f"{verb}-sudo-user-{k.kind}",
@@ -229,7 +233,7 @@ def _verb_calls(scenario: Scenario, verb: str) -> list[Call]:
             "sudo authenticates the acting user: whose password it asks once a user is named",
             _verb(verb, sudo=True),
         )
-        for k in kinds_with(scenario, SUDO_USER_KINDS)
+        for k in users.kinds_with(SUDO_USER_KINDS)
     ]
     out += [
         Call(
@@ -240,7 +244,7 @@ def _verb_calls(scenario: Scenario, verb: str) -> list[Call]:
             "a switch of user is typed at a terminal: what a named user gets without one",
             _verb(verb, terminal=False),
         )
-        for k in kinds_with(scenario, NO_TERMINAL_KINDS)
+        for k in users.kinds_with(NO_TERMINAL_KINDS)
     ]
     out.append(not_made(f"{verb}-expects", verb, EXPECTS_ALONE))
     out.append(
@@ -256,7 +260,7 @@ def _verb_calls(scenario: Scenario, verb: str) -> list[Call]:
     return out
 
 
-def _as_user_calls(scenario: Scenario, verb: str) -> list[Call]:
+def _as_user_calls(users: ScenarioRoles, verb: str) -> list[Call]:
     """Inside ``as_user()``: the spec's four blocks, then ``user=`` inside one."""
     out = []
     blocks = (
@@ -265,12 +269,12 @@ def _as_user_calls(scenario: Scenario, verb: str) -> list[Call]:
         ("chain", True),
         ("no-credential", True),
     )
-    for role, with_password, kind in block_kinds(scenario, blocks):
+    for role, with_password, kind in users.block_kinds(blocks):
         suffix = "-password" if with_password else ""
         if kind is None or kind.account is None:
             out.append(not_made(f"{verb}-in-as-user-{role}{suffix}", verb, KIND_NOT_DECLARED))
             continue
-        password, secrets = password_for(scenario, kind) if with_password else (None, ())
+        password, secrets = users.password_for(kind) if with_password else (None, ())
         out.append(
             Call(
                 f"{verb}-in-as-user-{kind.kind}{suffix}",
@@ -285,8 +289,8 @@ def _as_user_calls(scenario: Scenario, verb: str) -> list[Call]:
                 supplied="as-user-block" if with_password else None,
             )
         )
-    block = kind_with(scenario, "chain")
-    named = kind_with(scenario, "own-credential")
+    block = users.kind_with("chain")
+    named = users.kind_with("own-credential")
     if block is not None and named is not None and block.account is not None:
         out.append(
             Call(
@@ -307,12 +311,12 @@ def _as_user_calls(scenario: Scenario, verb: str) -> list[Call]:
     return out
 
 
-def _handle_calls(scenario: Scenario) -> list[Call]:
+def _handle_calls(users: ScenarioRoles) -> list[Call]:
     out = [
         Call("handle-run", "handle", None, "baseline", "", _handle(None, None, None), setup=True)
     ]
-    for kind in user_kinds(scenario):
-        password, secrets = password_for(scenario, kind)
+    for kind in users.kinds:
+        password, secrets = users.password_for(kind)
         for method in ("switch_user", "as_user"):
             name = method.replace("_", "-")
             out.append(
@@ -361,10 +365,10 @@ def _handle_calls(scenario: Scenario) -> list[Call]:
     return out
 
 
-def _histories(scenario: Scenario) -> list[Call]:
+def _histories(users: ScenarioRoles) -> list[Call]:
     out = []
     for role in ("own-credential", "chain"):
-        kind = kind_with(scenario, role)
+        kind = users.kind_with(role)
         if kind is None:
             out.append(not_made(f"exec-user-{role}-twice", "exec", KIND_NOT_DECLARED))
             continue
@@ -380,7 +384,7 @@ def _histories(scenario: Scenario) -> list[Call]:
                 history=(first,),
             )
         )
-    first, then = kind_with(scenario, "own-credential"), kind_with(scenario, "chain")
+    first, then = users.kind_with("own-credential"), users.kind_with("chain")
     if first is not None and then is not None and first.account and then.account:
         out.append(
             Call(
@@ -402,10 +406,11 @@ def _histories(scenario: Scenario) -> list[Call]:
 def calls(scenario: Scenario) -> list[Call]:
     """``run``, ``exec`` and a named handle, each option alone, the combinations, the histories."""
     out: list[Call] = []
+    users = ScenarioRoles(scenario)
     for verb in VERBS:
-        out += _verb_calls(scenario, verb)
-    out += _handle_calls(scenario)
-    out += _histories(scenario)
+        out += _verb_calls(users, verb)
+    out += _handle_calls(users)
+    out += _histories(users)
     return out
 
 

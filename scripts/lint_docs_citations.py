@@ -306,6 +306,8 @@ MAINTAINER_TARGETS = frozenset(
         "typecheck-python",
         "typecheck-ts",
         "unit-outliers",
+        "test-cache-status",
+        "test-cache-clear",
         "validate",
         "validate-python",
         "validate-ts",

@@ -41,7 +41,7 @@ from ._store import (
     scenario_text,
 )
 from .calls import ENABLED_BACKENDS, Call, all_calls, calls_for, raised_by_recipe, watching
-from .calls_command import ROLES, kind_with
+from .calls_command import ROLES, ScenarioRoles
 from .scenarios import Scenario, scenarios
 
 
@@ -364,7 +364,8 @@ def not_run(scenario: Scenario, calls: list[Call]) -> dict[str, list[str]]:
     made_verbs = {call.verb for call in calls}
     for verb in sorted(verbs_of_host(scenario) - made_verbs):
         grouped.setdefault(NOT_SIMULATED, []).append(verb)
-    missing = [role for role in ROLES if kind_with(scenario, role) is None]
+    users = ScenarioRoles(scenario)
+    missing = [role for role in ROLES if users.kind_with(role) is None]
     if missing:
         grouped[KINDS_NOT_DECLARED] = missing
     offered = [

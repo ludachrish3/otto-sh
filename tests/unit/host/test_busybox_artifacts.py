@@ -1820,6 +1820,13 @@ def _runs(steps: "list[dict]") -> str:
     return "\n".join(str(s.get("run", "")) for s in steps)
 
 
+_BYTECODE_CACHE_STEPS = (
+    "Restore the bytecode cache",
+    "Save the bytecode cache (main)",
+)
+"""The bytecode cache's two steps (the setup action's restore, bytecode-save's save)."""
+
+
 def _cache_steps(steps: "list[dict]") -> "list[dict]":
     # Any cache action, not just `actions/cache`: the negative guard below has
     # to catch a `buildjet/cache` or similar landing in `busybox` as well.
@@ -1882,7 +1889,14 @@ def test_every_lane_that_runs_the_unit_tree_caches_the_artifacts_it_only_consume
     """
     workflow, job = workflow_job
     steps = _workflow_jobs()[workflow_job]
-    caches = _cache_steps(steps)
+    # The suite's bytecode cache is another cache of these lanes (restored by
+    # the same setup action, pinned in tests/unit/test_ci_gate_admission.py);
+    # every cache step that is not that one must be the artifacts'.
+    caches = [step for step in _cache_steps(steps) if step.get("name") not in _BYTECODE_CACHE_STEPS]
+    # Exactly those two, once each: a further cache step on the bytecode
+    # directory is not exempt by sharing their path.
+    named = [step.get("name") for step in _cache_steps(steps)]
+    assert all(named.count(name) <= 1 for name in _BYTECODE_CACHE_STEPS), named
     assert len(caches) == 1, (
         f"{workflow} `{job}` runs the unit tree and must cache the BusyBox artifacts it "
         f"consumes — found {len(caches)} cache step(s). A cold cache puts the artifact "

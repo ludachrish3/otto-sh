@@ -116,9 +116,9 @@ def pytest_collection_modifyitems(config, items) -> None:  # type: ignore[no-unt
 
 import os
 import sys
-import tempfile
 from pathlib import Path
 
+from tests._fixtures import suite_caches
 
 # ---------------------------------------------------------------------------
 # Bytecode hermeticity: NO test process writes __pycache__ into src/otto.
@@ -161,26 +161,20 @@ from pathlib import Path
 # The prefix lives OUTSIDE the checkout (beside ~/.cache/otto/busybox), which
 # is what keeps it out of .gitignore, `make clean` and the uv_build sdist/wheel
 # — a cache directory inside src/otto would ship. Paths are mirrored under the
-# prefix by absolute source path, so worktrees never collide.
+# prefix by absolute source path, so worktrees never collide, and the prefix is
+# one tree per pytest, named by a digest of its code
+# (suite_caches.bytecode_prefix), so a pytest changed under the same version
+# never runs the test modules another one rewrote.
 #
 # Pinned by pytest_sessionfinish below.
 # ---------------------------------------------------------------------------
-def _resolve_pycache_prefix() -> str:
-    """Where this session's bytecode cache goes: an inherited value, else a cache dir."""
-    inherited = os.environ.get("PYTHONPYCACHEPREFIX")
-    if inherited:
-        return inherited
-    try:
-        base = Path(os.environ.get("XDG_CACHE_HOME") or "~/.cache").expanduser()
-    except RuntimeError:
-        # No $HOME and no pwd entry for this uid (scratch container, pruned
-        # passwd file). This runs at conftest IMPORT, so an escaping exception
-        # aborts the whole session rather than failing a test.
-        base = Path(tempfile.gettempdir())
-    return str(base / "otto" / "pytest-pycache")
+# The cache is the suite's ``bytecode`` cache (tests/_fixtures/suite_caches.py):
+# switched off, the session compiles into a private directory instead, which
+# the process that made it removes in pytest_unconfigure. suite_caches (imported
+# at the top) imports only the standard library, like paths.py below.
 
 
-_PYCACHE_PREFIX = _resolve_pycache_prefix()
+_PYCACHE_PREFIX, _PYCACHE_PREFIX_IS_PRIVATE = suite_caches.session_bytecode_prefix()
 os.environ["PYTHONPYCACHEPREFIX"] = _PYCACHE_PREFIX
 sys.pycache_prefix = _PYCACHE_PREFIX
 
@@ -486,6 +480,12 @@ def pytest_unconfigure(config):  # type: ignore[no-untyped-def]
     invocation._FORGET_OBSERVER = None  # test support seam
     if hasattr(faulthandler, "unregister"):
         faulthandler.unregister(signal.SIGINT)
+    if _PYCACHE_PREFIX_IS_PRIVATE:
+        # The ``bytecode`` cache is off: this process made the directory (its
+        # workers inherited it), so it removes it once they are gone.
+        import shutil
+
+        shutil.rmtree(_PYCACHE_PREFIX, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
@@ -2092,8 +2092,14 @@ def hermetic_monitor_dist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     return static_dir
 
 
+@pytest.fixture(scope="session")
+def _absent_webassets_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One never-created path per pytest process (per xdist worker), under basetemp."""
+    return tmp_path_factory.mktemp("absent-webassets") / "void"
+
+
 @pytest.fixture
-def neutralized_webassets(tmp_path: Path) -> Iterator[Path]:
+def neutralized_webassets(_absent_webassets_dir: Path) -> Iterator[Path]:
     """Point every registered webasset consumer at a nonexistent directory.
 
     ``otto._webassets.ALL`` is the single registry of in-package build
@@ -2101,9 +2107,22 @@ def neutralized_webassets(tmp_path: Path) -> Iterator[Path]:
     module-global that resolves one — ``otto.monitor.server._STATIC_DIR``,
     ``otto.coverage.renderer.spa_renderer.STATIC_DIR`` — is listed in
     ``tests/_fixtures/webassets.py``'s ``CONSUMERS``. This fixture monkeypatches
-    every entry there to a path under ``tmp_path`` that is guaranteed absent, so
-    a test that requests it exercises exactly the "no build artifact" path
-    regardless of whether this checkout happens to have run ``make web``.
+    every entry there to a path that is guaranteed absent, so a test that
+    requests it exercises exactly the "no build artifact" path regardless of
+    whether this checkout happens to have run ``make web``.
+
+    The absent path is ONE per worker (``_absent_webassets_dir``), never a
+    ``tmp_path`` of the test's own. This fixture is autouse for the whole
+    unit tree, so a ``tmp_path`` request here made a directory for every
+    test, including the ones that never touch the filesystem; and pytest
+    numbers each new one by listing every directory the worker already made,
+    so the cost of a test grew with the count of tests before it (#1988:
+    2.1 ms of a no-op test's 4.7 ms at 3,000 tests on a worker). Nothing is
+    ever made at the shared path, and the teardown fails the test that makes
+    something there, by name: left in place it would be a bundle every later
+    test on the worker could see. The body is
+    :func:`tests._fixtures.webassets.neutralized`, split out so
+    ``tests/unit/test_webassets_guard.py`` can drive that teardown.
 
     Requested directly by a test that wants an explicit void; activated
     unconditionally for the whole unit tree by ``tests/unit/conftest.py``'s
@@ -2130,17 +2149,9 @@ def neutralized_webassets(tmp_path: Path) -> Iterator[Path]:
     rest of the worker's life (surfaced as mix-dependent logger-test failures
     the first time this fixture went tree-wide).
     """
-    import importlib
+    from tests._fixtures.webassets import neutralized
 
-    from tests._fixtures.webassets import CONSUMERS
-
-    mp = pytest.MonkeyPatch()
-    void = tmp_path / "_absent_webassets"
-    for module_name, attr in CONSUMERS:
-        module = importlib.import_module(module_name)
-        mp.setattr(module, attr, void / module_name.rpartition(".")[2])
-    yield void
-    mp.undo()
+    yield from neutralized(_absent_webassets_dir)
 
 
 _LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain"})

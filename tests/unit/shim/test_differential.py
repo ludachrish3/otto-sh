@@ -25,6 +25,7 @@ from otto.config.project import PYTEST_CONFIG_NAMES
 from tests._fixtures.completion_sites import completion_nodes
 from tests._fixtures.entry_runner import bash_tab
 from tests._fixtures.shim_project import make_shim_project
+from tests._fixtures.verb_menu import stable_verb_menu
 
 EXPECTED_HANDOVER_REASONS = {
     "live",  # a completer that must run product code (a live source)
@@ -197,7 +198,8 @@ def _bootstrapped(monkeypatch, ottopath: str, home: Path, seed):
             result = bs.bootstrap()
         assert not result.errors, result.errors
         projects = result.projects
-        write_completion_cache(projects)  # the write entry() makes
+        with stable_verb_menu():
+            write_completion_cache(projects)  # the write entry() makes
         seed(projects)
 
         def _no_child():
@@ -588,16 +590,14 @@ def _compare(cli, cases, monkeypatch, envs=ENVS) -> tuple[int, dict[str, int]]:
     class, for the caller to hold against its own floor and expected classes.
     The shim decodes each distinct cache text once (:class:`_DecodeOnce`).
     """
-    from otto.cli import expose
-
-    real_iter_exposed_verbs = expose.iter_exposed_verbs
-    menu = list(real_iter_exposed_verbs())
-    monkeypatch.setattr(expose, "iter_exposed_verbs", lambda: list(menu))
     memo = _DecodeOnce()
     monkeypatch.setattr(sc, "_load_cache", memo.load)
     answered = 0
     reasons: dict[str, int] = {}
     mismatches: list[str] = []
+    # No verb-menu memo here: the comparison is the test. Typer's side must
+    # discover per completion line as the product does, or a discovery that
+    # depends on the line is frozen at its first answer and compares equal.
     for (words, cword), env in itertools.product(cases, envs):
         got, reason = _shim(words, cword, env)
         if got is None:
@@ -610,14 +610,35 @@ def _compare(cli, cases, monkeypatch, envs=ENVS) -> tuple[int, dict[str, int]]:
                 f"{words!r} cword={cword} env={env}\n  shim : {got!r}\n  typer: {expected!r}"
             )
         answered += 1
-    # One real call per chunk, and one at the end: the menu the Typer side answered
-    # from must still be the real menu, or the chunk compared against a stale one.
-    assert list(real_iter_exposed_verbs()) == menu, "the real verb menu changed during the chunk"
     # A TAB that wrote to its cache can be what made later cases mismatch: say so first.
     memo.assert_unmutated()
     assert not mismatches, "\n".join(mismatches[:40]) + f"\n… {len(mismatches)} mismatches"
     assert memo.decodes > 0, "the shim never read its cache through sc._load_cache"
     return answered, reasons
+
+
+def test_the_verb_menu_refuses_a_class_change_and_rediscovers_it_next_time():
+    from otto.utils import cli_exposed
+
+    class Host:
+        async def ping(self):
+            pass
+
+    def change_menu():
+        with stable_verb_menu(enabled=True):
+            assert expose.collect_exposed_methods(Host) == {}
+            cli_exposed(Host.ping)
+
+    with pytest.raises(AssertionError, match="verbs changed on"):
+        change_menu()
+
+    with stable_verb_menu(enabled=True):
+        assert expose.collect_exposed_methods(Host) == {"ping": "ping"}
+
+    with stable_verb_menu(enabled=False):
+        assert expose.collect_exposed_methods(Host) == {"ping": "ping"}
+        del Host.ping
+        assert expose.collect_exposed_methods(Host) == {}
 
 
 def test_the_decode_memo_sees_a_rewrite_that_keeps_the_size_and_the_mtime(tmp_path):
@@ -1839,3 +1860,32 @@ def test_dropped_cold_table_answers_without_handover(scoped_world, monkeypatch):
     got, reason = _shim("otto test ", 2, {})
     assert got is None
     assert reason.startswith("no test-names cache for ")
+
+
+def test_the_comparison_runs_on_live_discovery(monkeypatch):
+    """`_compare` must not hold the verb-menu memo: a memo there froze Typer's side.
+
+    A product change that made verb discovery depend on the completion line
+    produced 24 mismatches without the memo and none with it (review of #1988).
+    """
+    discover = expose.collect_exposed_methods
+    menu = expose.iter_exposed_verbs
+    seen = []
+
+    def shim(words, cword, env):
+        seen.append(expose.collect_exposed_methods is discover)
+        sc._load_cache.__self__.decodes += 1  # stand in for the shim's cache read
+        return ["x"], None
+
+    def typer(cli, words, cword, env, monkeypatch):
+        seen.append(expose.iter_exposed_verbs is menu)
+        return ["x"]
+
+    monkeypatch.setattr(sys.modules[__name__], "_shim", shim)
+    monkeypatch.setattr(sys.modules[__name__], "_typer", typer)
+    monkeypatch.setattr(_DecodeOnce, "assert_unmutated", lambda self: None)
+
+    answered, _ = _compare(None, [(["otto", ""], 1)], monkeypatch, envs=[{}])
+
+    assert answered == 1
+    assert seen == [True, True]
