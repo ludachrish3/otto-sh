@@ -761,14 +761,17 @@ async def check_link(
     # Each host's pass runs in a sandbox namespace of its own on that host, so
     # the hosts are checked at once, one command at a time on each.
     hosts = await on_every_host(
-        _check_host(
-            lab,
-            lab_host(lab, host_id),
-            group,
-            {p.netdev: resolved.addresses[p] for p in group if p in resolved.addresses},
-            wanted,
-        )
-        for host_id, group in by_host.items()
+        (
+            _check_host(
+                lab,
+                lab_host(lab, host_id),
+                group,
+                {p.netdev: resolved.addresses[p] for p in group if p in resolved.addresses},
+                wanted,
+            )
+            for host_id, group in by_host.items()
+        ),
+        lanes=list(by_host),
     )
     if not live:
         return report(hosts)
