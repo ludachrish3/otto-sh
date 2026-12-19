@@ -79,9 +79,9 @@ def test_no_workspace_key_can_be_the_xdir_dirname(roots):
 
 @pytest.mark.parametrize("case", ["set", "empty", "unset", "tilde"])
 def test_home_dir_is_one_answer_through_both_entry_points(tmp_path, monkeypatch, case):
-    """``otto_home()`` and the completion shim's cache path derive the home one way."""
-    from otto._shim_complete import locate_cache
+    """``otto_home()`` and the completion shim's workspace derive the home one way."""
     from otto.home_root import home_dir, otto_home
+    from otto.subcache import locate_workspace_dir
 
     monkeypatch.setenv("HOME", str(tmp_path / "user"))
     project = tmp_path / "proj"
@@ -98,5 +98,5 @@ def test_home_dir_is_one_answer_through_both_entry_points(tmp_path, monkeypatch,
         monkeypatch.setenv("OTTO_HOME", environ["OTTO_HOME"])
 
     assert str(otto_home()) == home_dir(environ)
-    assert Path(locate_cache(environ)).parent.parent == Path(home_dir(environ))
+    assert Path(locate_workspace_dir(environ)).parent == Path(home_dir(environ))
     assert "~" not in home_dir(environ)

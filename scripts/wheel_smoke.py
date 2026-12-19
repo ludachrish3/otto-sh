@@ -254,13 +254,21 @@ _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _NOT_DEPENDENCIES = {"otto", "__future__"} | set(sys.stdlib_module_names)
 
 
+_INTERPRETER_FACTS = ("sys.version_info", "sys.builtin_module_names")
+"""What a gate may name for this script to judge it: facts of the running interpreter."""
+
+
 def _gate(test: ast.expr) -> "bool | None":
-    """Evaluate a ``sys.version_info`` gate on this interpreter; ``None`` for any other test."""
+    """Evaluate an interpreter gate on this interpreter; ``None`` for any other test.
+
+    An interpreter gate names :data:`_INTERPRETER_FACTS`: the version, or whether
+    a module is built in (``"_sha2" in sys.builtin_module_names``).
+    """
     text = ast.unparse(test)
-    if "sys.version_info" not in text:
+    if not any(fact in text for fact in _INTERPRETER_FACTS):
         return None
     try:
-        return bool(eval(text, {"sys": sys}))  # noqa: S307 -- a version comparison from otto's source
+        return bool(eval(text, {"sys": sys}))  # noqa: S307 -- an interpreter gate from otto's source
     except Exception:  # noqa: BLE001 -- a gate that names anything else is not judged
         return None
 
@@ -286,8 +294,8 @@ def _handles_import_error(handler: ast.ExceptHandler) -> bool:
 def _skipped(node: ast.AST, parents: "dict[ast.AST, ast.AST]") -> bool:
     """Say whether otto never runs import *node* here.
 
-    That is: under ``if TYPE_CHECKING:``, or on the branch of a
-    ``sys.version_info`` gate this interpreter does not take (``if`` body or
+    That is: under ``if TYPE_CHECKING:``, or on the branch of an interpreter
+    gate (:func:`_gate`) this interpreter does not take (``if`` body or
     ``else``).
     """
     child, parent = node, parents.get(node)
@@ -327,7 +335,7 @@ def third_party_statements(source: str) -> "list[ImportLine]":
 
     Module-level and function-local alike; one statement per imported module,
     so ``import os, requests`` yields ``import requests``. The standard
-    library, otto itself, ``TYPE_CHECKING`` blocks and a version gate's
+    library, otto itself, ``TYPE_CHECKING`` blocks and an interpreter gate's
     untaken branch are left out.
     """
     tree = ast.parse(source)

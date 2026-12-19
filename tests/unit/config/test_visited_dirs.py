@@ -1,10 +1,10 @@
 """A file ADDED to a watched directory moves ITS directory's own stat digest.
 
-The discriminating claim under test is narrower than "the section digest
-moves": a reader that stores ``(path, mtime_ns, size)`` triples for a FROZEN
+The discriminating claim under test is narrower than "an input moves": a
+reader that stores ``(path, mtime_ns, size)`` triples for a FROZEN
 key-path list (never re-globbing) must still see a new file arrive, purely
 through the directory entry's own mtime. `test_a_new_lab_file_in_a_globbed_
-directory_moves_the_names_digest` freezes the key list before the write and
+directory_moves_its_directory_s_digest` freezes the key list before the write and
 re-hashes only those frozen paths, so it cannot pass via the new file
 entering a re-run glob's match list — only via the glob root's directory
 entry changing.
@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from otto.config import completion_cache as _cc
-from otto.config.cache_sections import section_by_name, section_digest, writer_key_paths
+from otto.config.cache_sections import entry_key_paths
 from tests._fixtures.labdata import write_lab_json
 from tests._fixtures.project_scaffold import make_project
 
@@ -79,18 +79,18 @@ def test_walkers_report_visited_directories(tmp_path):
     four distinct code paths, none of them redundant with another.
     """
     project = _project(tmp_path)
-    names = set(writer_key_paths(section_by_name("names"), [project]))
+    names = set(entry_key_paths([project]))
     assert {
         project.root / "lab",  # bare directory entry
         project.root / "solo",  # `.json` entry's parent
         project.root / "extra",  # glob's non-glob root
         project.root / "extra" / "nested",  # a glob match's parent
     } <= names
-    # No test file keys `names`, so no tests directory does either.
+    # No test file is a key path, so no tests directory is either.
     assert project.root / "tests" not in names
 
 
-def test_a_new_lab_file_in_a_globbed_directory_moves_the_names_digest(tmp_path):
+def test_a_new_lab_file_in_a_globbed_directory_moves_its_directory_s_digest(tmp_path):
     """A file added directly under `extra/` moves ITS directory entry's
     stat digest — proven by freezing the key-path list before the write and
     re-hashing only those frozen paths, so the new file (absent from the
@@ -105,7 +105,7 @@ def test_a_new_lab_file_in_a_globbed_directory_moves_the_names_digest(tmp_path):
     # having changed — backdating guarantees the write must move it.
     t = time.time_ns() - 2_000_000_000
     os.utime(project.root / "extra", ns=(t, t))
-    keys = sorted(set(writer_key_paths(section_by_name("names"), [project])))
+    keys = sorted(set(entry_key_paths([project])))
     before = [_hash_path(p) for p in keys]
     write_lab_json(project.root / "extra" / "more.json", [], declare_labs=False)
     after = [_hash_path(p) for p in keys]
@@ -115,11 +115,13 @@ def test_a_new_lab_file_in_a_globbed_directory_moves_the_names_digest(tmp_path):
 
 
 def test_a_new_nested_test_file_moves_no_digest(tmp_path):
-    """No test file keys the `names` section — nested or not, as file or as
+    """No test file is a lab key path — nested or not, as file or as
     directory — so a new one moves nothing: test names live in the per-file
     tables, which see it through its directory's stat.
     """
     project = _project(tmp_path)
-    names_before = section_digest(section_by_name("names"), [project])
+    keys = entry_key_paths([project])
+    before = [_hash_path(p) for p in keys]
     (project.root / "tests" / "sub" / "test_new.py").write_text("def test_c():\n    pass\n")
-    assert section_digest(section_by_name("names"), [project]) == names_before
+    assert entry_key_paths([project]) == keys
+    assert [_hash_path(p) for p in keys] == before

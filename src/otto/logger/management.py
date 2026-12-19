@@ -1486,7 +1486,8 @@ def remove_old_logs(
     pruning never fails the command.
 
     When the budget is exceeded the scan stops early and resumes on the next
-    call, bounding the per-run cost on large/slow (e.g. NFS) trees.
+    call, bounding the per-run cost on large/slow (e.g. NFS) trees. The run
+    dir this command just made is passed over unasked: it cannot be old.
     """
     from ..utils import is_real_dir
 
@@ -1517,6 +1518,8 @@ def remove_old_logs(
             if time.monotonic() - start > time_budget:
                 budget_hit = True
                 break
+            if output_dir == _state.last_output_dir:
+                continue  # this command's own run, just made: never old, so never asked
             if not _is_old_run_dir(output_dir, oldest):
                 continue
             if not logged_deletion:

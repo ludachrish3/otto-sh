@@ -493,16 +493,17 @@ per-class host verbs ({doc}`../../cli/host/index`) plus registry-backed
 option values ({doc}`../../cli/host/connections`), and `--lab`
 ({doc}`../lifecycle`).
 
-The consistent rule behind all of them: a keystroke answered from the cache
-**never runs user code**, and one that finds the cache missing or stale runs
-it once, to rebuild the cache. Registry names come from the completion cache
+The consistent rule behind all of them: a keystroke **never runs user
+code**. A TAB answers from the cache whatever its age; a background process
+runs the user code to rebuild what is stale or missing, and a TAB that finds
+a record missing waits for it, bounded. Registry names come from the completion cache
 ({doc}`completion-cache`); host ids and lab names are read from `lab.json` data;
 test names come from each project's per-file table of what pytest last
 collected, which runs and listings keep up to date. Test names are the one
 case that genuinely needs a live pytest collection, and it is handled without
 breaking that rule: when a table must be seeded or refreshed, the collection
-runs in a disposable, timeout-bounded *subprocess*, and later completions read
-its result from the cache ({doc}`completion-cache`, "The test-names cache").
+runs in the background refresher, a timeout-bounded *subprocess*, and
+completions read its result from the cache ({doc}`completion-cache`, "The test-names cache").
 
 ## Where the code lives
 

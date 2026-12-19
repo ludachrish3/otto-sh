@@ -1,7 +1,6 @@
 """The click tree, serialised for the shim: every site classified, nothing left silently live."""
 
 import json
-import time
 from pathlib import Path
 
 import pytest
@@ -9,6 +8,7 @@ import typer
 
 from otto.cli.main import PENDING_SUBCMD_ARGS_KEY
 from otto.config.completion_tree import serialize_tree
+from otto.subcache import full_row
 
 
 def _cli():
@@ -39,7 +39,7 @@ def test_choice_values_are_spelled_as_typer_completes_them():
     ) -> None: ...
 
     tree = serialize_tree(typer.main.get_command(app), pending_key=PENDING_SUBCMD_ARGS_KEY).tree
-    sources = {p["name"]: p["source"] for p in tree["commands"]["go"]["params"]}
+    sources = {p["name"]: p["source"] for p in map(full_row, tree["commands"]["go"]["params"])}
     assert sources["mode"] == {"kind": "static", "values": ["fast", "Safe"], "case_sensitive": True}
     assert sources["level"] == {"kind": "static", "values": ["lo", "HI"], "case_sensitive": False}
     assert sources["modes"] == sources["mode"]
@@ -59,7 +59,7 @@ def test_root_options_and_commands_are_serialised_in_menu_order():
     assert list(tree["commands"]) == [
         n for n in cli.list_commands(ctx) if not getattr(cli.get_command(ctx, n), "hidden", False)
     ]
-    lab = next(p for p in tree["params"] if "--lab" in p["flags"])
+    lab = next(p for p in map(full_row, tree["params"]) if "--lab" in p["flags"])
     assert lab == {
         "flags": ["--lab", "-l"],
         "name": "labs",
@@ -69,19 +69,19 @@ def test_root_options_and_commands_are_serialised_in_menu_order():
         "sep": "+",
         "source": {"kind": "payload", "key": "offered_labs", "sort": True, "sep": "+"},
     }
-    pair = next(p for p in tree["params"] if "--field" in p["flags"])
+    pair = next(p for p in map(full_row, tree["params"]) if "--field" in p["flags"])
     assert pair["flags"] == ["--field", "--debug"]
     assert pair["takes_value"] is False
-    xdir = next(p for p in tree["params"] if "--xdir" in p["flags"])
+    xdir = next(p for p in map(full_row, tree["params"]) if "--xdir" in p["flags"])
     # a Path: Typer offers nothing for a path fragment
     assert xdir["source"] == {"kind": "none"}
-    assert "--help" in {f for p in tree["params"] for f in p["flags"]}
+    assert "--help" in {f for p in map(full_row, tree["params"]) for f in p["flags"]}
     # Stub-proof: a `--pending-subcmd-args` mishap resolves every child as a
     # STUB (help-only, `--help` alone) instead of the real command — the
     # tree would still look plausible and `unregistered` would stay empty
     # (a stub has no completer sites to miss), so this pins that `run`'s own
     # option actually made it into the tree, not just its ever-present `--help`.
-    run_flags = {f for p in tree["commands"]["run"]["params"] for f in p["flags"]}
+    run_flags = {f for p in map(full_row, tree["commands"]["run"]["params"]) for f in p["flags"]}
     assert "--list-instructions" in run_flags
 
 
@@ -93,7 +93,7 @@ def test_host_node_carries_per_class_verb_views():
     tree = serialize_tree(_cli(), pending_key=PENDING_SUBCMD_ARGS_KEY).tree
     host = tree["commands"]["host"]
     assert host["scoped_by"] == "host_id"
-    host_id = host["params"][0]
+    host_id = full_row(host["params"][0])
     assert host_id["flags"] == []
     assert host_id["nargs"] == 1
     assert host_id["source"]["kind"] == "payload"
@@ -104,7 +104,7 @@ def test_host_node_carries_per_class_verb_views():
     unix_only = exposed_cli_names(UnixHost) - exposed_cli_names(ZephyrHost)
     assert unix_only <= set(host["commands"]) - set(views["zephyr"])
     put = views["unix"]["put"]
-    files, dest = [p for p in put["params"] if not p["flags"]]
+    files, dest = [p for p in map(full_row, put["params"]) if not p["flags"]]
     assert files["nargs"] == -1
     assert files["source"] == {"kind": "none"}  # Paths, not Files
     assert dest["source"] == {"kind": "live"}
@@ -127,8 +127,8 @@ def test_the_serialiser_sees_typers_vendored_click():
 def test_tests_and_markers_sites_are_classified():
     tree = serialize_tree(_cli(), pending_key=PENDING_SUBCMD_ARGS_KEY).tree
     test_node = tree["commands"]["test"]
-    by_flag = {f: p for p in test_node["params"] for f in p["flags"]}
-    (names,) = [p for p in test_node["params"] if p["name"] == "names"]
+    by_flag = {f: p for p in map(full_row, test_node["params"]) for f in p["flags"]}
+    (names,) = [p for p in map(full_row, test_node["params"]) if p["name"] == "names"]
     assert names["flags"] == []
     assert names["nargs"] == -1
     assert names["source"] == {"kind": "tests"}
@@ -145,7 +145,7 @@ def test_user_options_are_host_scoped_login_sources_per_verb_and_family():
 
     def source(view, verb):
         node = views[view][verb]
-        return next(p for p in node["params"] if "--user" in p["flags"])["source"]
+        return next(p for p in map(full_row, node["params"]) if "--user" in p["flags"])["source"]
 
     any_ = {
         "kind": "payload",
@@ -219,37 +219,50 @@ def test_the_writers_contexts_carry_the_whole_universe_marker():
 # --- the host-class views carry their candidates ---------------------------------------
 
 
-def _written_cache(root: Path) -> "tuple[dict, dict[str, str], Path]":
-    """The shim project under *root*, its cache written by a real ``otto --help``.
+def _built_records(root: Path) -> "tuple[dict, dict[str, str]]":
+    """The shim project under *root*, its sub-caches built by the real refresher.
 
-    Returns the cache as stored, the environment that wrote it, and its file.
+    Returns the composed command tree and the option candidates' uses, as the
+    records hold them, and the environment that built them.
     """
+    from otto import subcache
     from tests._fixtures.shim_project import make_shim_project
-    from tests._fixtures.warm_tab import cli_env, run_otto
+    from tests._fixtures.subcache_records import warm_subcaches
+    from tests._fixtures.warm_tab import cli_env
 
     env = cli_env(make_shim_project(root), root / "home")
-    written = run_otto(env, "--help")
-    assert written.returncode == 0, written.stdout + written.stderr
-    (path,) = (root / "home").rglob("completion_cache.json")
-    return json.loads(path.read_text()), env, path
+    warm_subcaches(env, tables=False)
+    directory = subcache.schema_dir(subcache.locate_workspace_dir(env))
+
+    def payload(sub_id: str) -> dict:
+        record = subcache.read_record(subcache.record_path(directory, sub_id))
+        assert record is not None, sub_id
+        return record.payload
+
+    registered = payload("registered")
+    tree = subcache.compose_tree(
+        payload("builtin")["tree"], {**registered, **payload("host_views")}
+    )
+    candidates = registered["option_candidates"]
+    return {"tree": tree, "uses": candidates["uses"], "rows": candidates["rows"]}, env
 
 
 @pytest.fixture(scope="module")
 def shim_cache(tmp_path_factory):
-    """The shim project's written cache (read only: a test that changes it writes its own)."""
-    data, _env, _path = _written_cache(tmp_path_factory.mktemp("shim"))
+    """The shim project's records, composed (read only)."""
+    data, _env = _built_records(tmp_path_factory.mktemp("shim"))
     return data
 
 
 def _classes_of(node: dict, data: dict) -> "set[str]":
     """The class names of the candidate uses *node* names."""
-    uses = data["sections"]["names"]["payload"]["option_candidates"]["uses"]
+    uses = data["uses"]
     return {uses[i]["key"].rpartition(":")[2] for i in node.get("candidates", [])}
 
 
 def test_a_host_class_views_verb_names_the_uses_that_cover_it(shim_cache):
     """A view's verb names the uses covering ``host`` and ``host <verb>``, as the union does."""
-    tree = shim_cache["sections"]["shim"]["payload"]["tree"]
+    tree = shim_cache["tree"]
     views = tree["host_classes"]
     assert _classes_of(views["shimos"]["blink"], shim_cache) == {"_HostOpts", "_BlinkOpts"}
     assert _classes_of(views["unix"]["exec"], shim_cache) == {"_HostOpts", "_HostExec"}
@@ -266,7 +279,7 @@ def test_a_host_class_views_verb_names_the_uses_that_cover_it(shim_cache):
 
 def test_a_view_names_the_built_in_class_a_verb_is_inherited_from(shim_cache):
     """``shimos`` inherits ``ls`` unchanged, overrides ``exec`` and adds ``blink``."""
-    views = shim_cache["sections"]["shim"]["payload"]["tree"]["host_classes"]
+    views = shim_cache["tree"]["host_classes"]
     assert isinstance(views["shimos"]["ls"].get("inherits"), str)
     assert "inherits" not in views["shimos"]["exec"]
     assert "inherits" not in views["shimos"]["blink"]
@@ -328,28 +341,141 @@ def test_a_built_in_name_a_project_replaced_is_never_named():
 
 def test_a_view_holds_no_candidate_row(shim_cache):
     """The rows live in ``names["option_candidates"]`` only: a view's verb names them by index."""
-    blink = shim_cache["sections"]["shim"]["payload"]["tree"]["host_classes"]["shimos"]["blink"]
-    flags = {f for p in blink["params"] for f in p["flags"]}
+    blink = shim_cache["tree"]["host_classes"]["shimos"]["blink"]
+    flags = {f for p in map(full_row, blink["params"]) for f in p["flags"]}
     assert not {"--trace", "--color"} & flags
     assert blink["candidates"]
     assert all(isinstance(i, int) for i in blink["candidates"])
-    rows = shim_cache["sections"]["names"]["payload"]["option_candidates"]["rows"]
+    rows = shim_cache["rows"]
     assert any(row["name"] == "trace" for row in rows["shimsut_init:_HostOpts"])
 
 
-def test_a_version_35_cache_is_not_served(tmp_path):
-    """A v35 cache's views carry no candidates: the shim refuses it, and the next run rebuilds."""
-    from otto import _shim_complete as sc
-    from tests._fixtures.warm_tab import run_otto, shim_answer
+def test_an_old_layout_cache_file_is_never_read_by_a_tab(tmp_path):
+    """A v35 ``completion_cache.json`` beside the sub-caches: the TAB reads only its records.
 
-    data, env, path = _written_cache(tmp_path)
-    data["schema"] = 35
-    path.write_text(json.dumps(data))
-    with pytest.raises(sc.Handover, match="schema") as raised:
-        sc.servable_shim(data, time.time())
-    assert raised.value.stale
-    assert shim_answer(env, "otto host dut2 blink --").items is None  # a miss
-    rebuilt = run_otto(env, "--help")
-    assert rebuilt.returncode == 0, rebuilt.stdout + rebuilt.stderr
-    assert json.loads(path.read_text())["schema"] == 39
+    The schema bump carries nothing over (migration: the old file is ignored), so a
+    stale old file can neither answer a TAB nor stop the sub-caches answering it.
+    """
+    from otto.config.cache_maintenance import LEGACY_FILE_NAMES
+    from otto.subcache import locate_workspace_dir
+    from tests._fixtures.warm_tab import shim_answer
+
+    _data, env = _built_records(tmp_path)
+    path = Path(locate_workspace_dir(env)) / LEGACY_FILE_NAMES[0]  # completion_cache.json
+    path.write_text(json.dumps({"schema": 35, "sections": {}}))
     assert "--trace" in (shim_answer(env, "otto host dut2 blink --").items or [])
+    assert json.loads(path.read_text())["schema"] == 35, "the TAB never wrote the old file"
+
+
+# --- split_tree / compose_tree -----------------------------------------------------------
+
+
+def _node(name: str, *children: dict, **fields) -> dict:
+    return {
+        "name": name,
+        "params": [],
+        "commands": {child["name"]: child for child in children},
+        "group": bool(children),
+        **fields,
+    }
+
+
+def _tree() -> dict:
+    """otto with built-in ``run`` and ``host``, a project verb, an instruction and a host verb."""
+    flash = _node("flash", admission="owner", owners=["proj"])
+    verb = _node("proj-verb", _node("sub"), admission="owner", owners=["proj"])
+    blink = _node("blink")
+    tree = _node(
+        "otto",
+        _node("cache", candidates=[0], candidates_at=1),
+        _node("run", flash),
+        verb,
+        _node("host", blink, scoped_by="host_id"),
+    )
+    tree["host_classes"] = {"Lamp": {"blink": blink}}
+    return tree
+
+
+def test_split_keeps_otto_s_own_nodes_and_hands_the_rest_to_registered():
+    from otto.config.completion_tree import split_tree
+
+    builtin, registered = split_tree(_tree())
+
+    assert list(builtin["commands"]) == ["cache", "run", "host"]
+    assert builtin["commands"]["run"]["commands"] == {}
+    assert builtin["commands"]["host"]["commands"] == {}
+    assert "candidates" not in builtin["commands"]["cache"]
+    assert "host_classes" not in builtin
+    assert registered["grafts"] == {
+        "": {"order": ["cache", "run", "proj-verb", "host"], "nodes": {"proj-verb": ANY_NODE}},
+        "run": {"order": ["flash"], "nodes": {"flash": ANY_NODE}},
+        "host": {"order": ["blink"], "nodes": {"blink": ANY_NODE}},
+    }
+    assert registered["node_candidates"] == {"cache": {"candidates": [0], "candidates_at": 1}}
+    assert registered["host_class_views"] == {"Lamp": {"blink": _node("blink")}}
+
+
+class _AnyNode:
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, dict) and "name" in other
+
+    __hash__ = None  # type: ignore[assignment]  # equal to many dicts: unhashable, as they are
+
+    def __repr__(self) -> str:
+        return "<any node>"
+
+
+ANY_NODE = _AnyNode()
+
+
+def test_compose_gives_back_the_split_tree_in_its_order():
+    from otto.config.completion_tree import split_tree
+    from otto.subcache import compose_tree
+
+    tree = _tree()
+    builtin, registered = split_tree(tree)
+    composed = compose_tree(builtin, json.loads(json.dumps(registered)))
+
+    assert composed == tree
+    assert list(composed["commands"]) == list(tree["commands"])
+
+
+def test_compose_copies_only_the_nodes_on_a_path_to_a_change():
+    from otto.config.completion_tree import split_tree
+    from otto.subcache import compose_tree
+
+    builtin, registered = split_tree(_tree())
+    before = json.dumps(builtin, sort_keys=True)
+    composed = compose_tree(builtin, registered)
+
+    assert json.dumps(builtin, sort_keys=True) == before, "builtin is never mutated"
+    untouched = _node("other")
+    builtin["commands"]["other"] = untouched
+    assert compose_tree(builtin, registered)["commands"]["other"] is untouched
+    assert composed is not builtin
+
+
+def test_a_built_in_command_the_stored_order_does_not_name_is_kept_last():
+    """A newer ``builtin`` beside an older ``registered``: its new command is not lost."""
+    from otto.config.completion_tree import split_tree
+    from otto.subcache import compose_tree
+
+    builtin, registered = split_tree(_tree())
+    builtin["commands"]["new"] = _node("new")
+
+    composed = compose_tree(builtin, registered)
+
+    assert list(composed["commands"]) == ["cache", "run", "proj-verb", "host", "new"]
+
+
+def test_a_stored_row_leaves_its_default_fields_out_and_a_reader_puts_them_back():
+    """Every TAB reads whole tree records: a row stores only what differs from the defaults."""
+    from otto.subcache import PARAM_ROW_DEFAULTS
+
+    tree = serialize_tree(_cli(), pending_key=PENDING_SUBCMD_ARGS_KEY).tree
+    (help_row,) = [p for p in tree["params"] if "--help" in p["flags"]]
+    assert set(help_row) == {"flags", "name", "takes_value"}
+    assert full_row(help_row) == {**help_row, **PARAM_ROW_DEFAULTS}
+    lab = next(p for p in tree["params"] if "--lab" in p["flags"])
+    assert "nargs" not in lab, "the default nargs is left out"
+    assert lab["multiple"] is True, "a value that differs is kept"

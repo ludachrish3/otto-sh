@@ -34,6 +34,13 @@ Known reaches no static rule sees, each kept on purpose:
   defined the prompt it is handed (``prompt.__module__``), which for
   ``typer.prompt`` is the vendored ``termui``. lifecycle sits below
   otto.config, so it cannot import this module; it names no Typer module.
+* This module replaces the vendored ``Command.get_help_option_names`` with
+  :func:`_declared_help_option_names` when it is imported: the same names,
+  in their declared order rather than a set's. Every invocation imports
+  this module before any command is built (the root group is a
+  :class:`QuietCompletionGroup`). The patch is process-wide: every click
+  command in the process, otto's or a plugin's, lists its help names in
+  declared order once this module is imported.
 * ``otto._shim_complete`` mirrors the vendored parser without importing it;
   the differential test (``tests/unit/shim/test_differential.py``) holds the
   two together.
@@ -85,6 +92,12 @@ from typer._click.shell_completion import (
     get_completion_class,
 )
 
+# Typer's registration of its completion classes, which it runs only while it
+# builds a command's completion parameters. ``completion_words`` reads a TAB's
+# words before any command is built, so it registers them itself. No upstream
+# request yet (#1118).
+from typer._completion_classes import completion_init
+
 # The shells Typer completes for, one completion class each. ``typer.completion``
 # binds the name only as an incidental import of its own, not as an export. No
 # upstream request yet (#1118).
@@ -103,11 +116,13 @@ __all__ = [
     "QuietCompletionGroup",
     "ShellComplete",
     "Shells",
+    "TabWords",
     "UsageError",
     "add_completion_class",
     "autocompletion_of",
     "built_spellings",
     "carrier",
+    "completion_words",
     "context_param_name",
     "get_completion_class",
     "get_current_context",
@@ -253,13 +268,32 @@ def built_spellings(param: Parameter) -> "list[str]":
     """Return the words that select the built option *param*; an argument has none.
 
     The one reading of a built parameter's spellings, its secondary ones
-    (``--no-<name>``) included. An option is a ``TyperOption``, the class
-    Typer builds every option as; anything else (a ``TyperArgument``) is
-    selected by position and has no spelling.
+    (``--no-<name>``) included, in the order the option declared them, the
+    help option's too (:func:`_declared_help_option_names`). An option is a
+    ``TyperOption``, the class Typer builds every option as; anything else
+    (a ``TyperArgument``) is selected by position and has no spelling.
     """
     if not isinstance(param, TyperOption):
         return []
     return [*param.opts, *param.secondary_opts]
+
+
+def _declared_help_option_names(self: Command, ctx: Context) -> "list[str]":
+    """Return the context's help names no parameter of *self* claims, in their declared order.
+
+    Replaces the vendored ``Command.get_help_option_names``, which returns the
+    same names out of a ``set``: in the process's hash order. The help option
+    is built from them, so ``-h``/``--help`` reached a TAB, and every
+    completion record serialised from the tree, in an order that changed
+    from one process to the next on identical inputs. The names are the
+    same; only their order is fixed, to the one ``help_option_names``
+    declares.
+    """
+    claimed = {word for param in self.params for word in (*param.opts, *param.secondary_opts)}
+    return [name for name in dict.fromkeys(ctx.help_option_names) if name not in claimed]
+
+
+Command.get_help_option_names = _declared_help_option_names
 
 
 def autocompletion_of(param: Parameter) -> Any | None:
@@ -292,6 +326,42 @@ def pending_subcommand_args(ctx: Any) -> list[str]:
     yet (#1118).
     """
     return [*ctx._protected_args, *ctx.args]  # noqa: SLF001 — the one reader of Typer's split
+
+
+@dataclasses.dataclass(frozen=True)
+class TabWords:
+    """The words of one TAB, as its shell's completion class reads them."""
+
+    args: list[str]
+    """The words before the one being completed, the program name excluded."""
+
+    incomplete: str
+    """The word being completed, as typed so far."""
+
+
+def completion_words(instruction: str) -> "TabWords | None":
+    """Return the words of the TAB the completion *instruction* asks for.
+
+    *instruction* is the completion variable's value (``complete_zsh``, Typer's
+    ``<action>_<shell>`` order); each shell sends its words differently, and
+    its own completion class reads them (``ShellComplete.get_completion_args``),
+    so no shell's spelling is restated here. ``None`` for an instruction that
+    is not a TAB (``source_bash``) or a shell no class serves. Typer publishes
+    no way to look a class up, and registers its classes only once it builds a
+    command, so they are registered here when absent. No upstream request yet
+    (#1118).
+    """
+    action, _, shell = instruction.partition("_")
+    if action != "complete":
+        return None
+    if get_completion_class(shell) is None:
+        completion_init()  # what Typer registers once it builds a command, idempotent
+    completer = get_completion_class(shell)
+    if completer is None:
+        return None
+    # Reading the words touches no command: the class is built with none.
+    args, incomplete = completer(None, {}, "", "").get_completion_args()  # ty: ignore[invalid-argument-type]
+    return TabWords(list(args), incomplete)
 
 
 class _QuietCompletion(ShellComplete):

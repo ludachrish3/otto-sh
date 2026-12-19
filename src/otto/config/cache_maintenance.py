@@ -1,22 +1,27 @@
 """Pure maintenance layer for otto's per-workspace caches: walk, clear, prune.
 
 ``otto_home()`` shards by :func:`otto.config.home.workspace_key`, and every
-key directory holds up to two REBUILDABLE cache files
-(:data:`otto.config.completion_cache.CACHE_FILENAME`,
-:data:`otto.config.remote_completion_cache.REMOTE_CACHE_FILENAME`), the two
-REBUILDABLE directories otto's pytest sessions write
-(:data:`SESSION_DIR_NAMES`: their bytecode and pytest's cache), and
-possibly an ``env/`` directory that is a REAL virtualenv from ``otto env
-create``. That venv must survive any maintenance pass by construction, not by
-a case that happens to notice it -- so this module never removes a directory
-except with :func:`os.rmdir <pathlib.Path.rmdir>` (via ``Path.rmdir``), which
-*refuses* to touch a non-empty directory. ``shutil.rmtree`` never appears
-here; if that ever changes, an env-bearing workspace could vanish trunk and
-venv together, and the boundary test in this module's test suite catches
-exactly that mutation. The two session directories are emptied bottom-up by
-:func:`_remove_tree` -- ``unlink`` for what is not a directory, ``rmdir`` for
-what is, never following a symlink -- starting from their fixed names only,
-so ``env/`` is never reached.
+key directory holds otto's REBUILDABLE caches: the completion sub-caches
+under ``completion/`` (:data:`otto.home_root.SCHEMA_DIRNAME`), one directory
+of records per installation (``v<schema>-<hash>``, :func:`otto.home_root.schema_dir`)
+beside the refresher's lock and requests; the remote-listing cache
+(:data:`REMOTE_FILE_NAME`); the files of the one-file cache from before the
+sub-caches (:data:`LEGACY_FILE_NAMES`), which nothing reads any more; the two
+directories otto's pytest sessions write (:data:`SESSION_DIR_NAMES`: their
+bytecode and pytest's cache); and possibly an ``env/`` directory that is a
+REAL virtualenv from ``otto env create``. That venv must survive any
+maintenance pass by construction, not by a case that happens to notice it --
+so this module never removes a workspace directory except with
+:func:`os.rmdir <pathlib.Path.rmdir>` (via ``Path.rmdir``), which *refuses*
+to touch a non-empty directory. ``shutil.rmtree`` never appears here; if that
+ever changes, an env-bearing workspace could vanish trunk and venv together,
+and the boundary test in this module's test suite catches exactly that
+mutation. The directories a pass does remove (a session directory, an entry
+of ``completion/``) are emptied bottom-up by :func:`_remove_tree` --
+``unlink`` for what is not a directory, ``rmdir`` for what is, never
+following a symlink -- starting from their fixed names only, so ``env/`` is
+never reached. A running refresher's lock and requests are left where they
+are (:func:`otto.subcache_refresh.running`).
 
 The second half of the safety argument is the matcher: :data:`_KEY_RE` is the
 one place that decides whether a directory under ``home`` is a workspace this
@@ -56,6 +61,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..home_root import SCHEMA_DIRNAME
+
 _KEY_RE = re.compile(r"[0-9a-f]{8}-.+")
 """Matches a live `workspace_key` directory name: 8 hex chars, dash, slug.
 
@@ -64,29 +71,40 @@ docstring. Kept narrow on purpose: widening it to something like `.+` is
 exactly the mutation `test_prune_ignores_non_matching_names` exists to catch.
 """
 
-CACHE_FILE_NAMES = [
+REMOTE_FILE_NAME = "remote_completion_cache.json"
+"""The remote-listing cache's file in a workspace: pruned by its own age, as any cache file.
+
+A literal so this module reads standalone, pinned equal to
+:data:`otto.config.remote_completion_cache.REMOTE_CACHE_FILENAME` by
+`test_cache_file_names_match_the_source_constants` (a module-level `assert`
+would be elided under `python -O`)."""
+
+LEGACY_FILE_NAMES = [
     "completion_cache.json",
-    "remote_completion_cache.json",
     "completion_cache.names.ok",
     "completion_cache.tests.ok",
+    ".completion_collect.lock",
+    ".completion_collect.failed",
 ]
-"""The four prune-target filenames, one per workspace directory.
+"""The one-file completion cache's files from before the sub-caches: the cache, its two
+markers, and the stored-tables collect child's lock and cooldown.
 
-Written as literals (not `[CACHE_FILENAME, REMOTE_CACHE_FILENAME,
-*MARKER_FILENAMES.values()]`) so this list reads standalone. The two marker
-files are derived state the shim recreates on its next validating pass, never
-handmade -- so `clear` and `prune` remove them right along with the cache
-files they vouch for. Deliberately NOT pinned by a module-level `assert`:
-that would be elided entirely under `python -O`, silently disarming the one
-check that would catch this list drifting from its four source constants.
-`test_cache_file_names_matches_the_source_constants` in this module's test
-suite is the pin instead -- it runs every time, `-O` or not.
-"""
+No otto reads them any more (the sub-caches carried nothing over from them),
+so `clear` and `prune` remove them whatever their age."""
+
+_SCHEMA_DIR_RE = re.compile(r"v[0-9]+(-[0-9a-f]{8})?")
+"""Matches an installation's records directory in ``completion/`` (``otto.home_root.schema_dir``).
+
+``v<schema>-<hash>`` (:func:`otto.home_root.store_name`), and the bare ``v<schema>`` of
+an otto from before the hash, which prune ages out like any other.
+
+Pinned to that join by `test_the_schema_dir_matcher_matches_the_schema_dir`; every
+other entry there (the refresher's lock and requests, observations) is bookkeeping."""
 
 SESSION_DIR_NAMES = ["pycache", "pytest-cache"]
 """The directories otto's pytest sessions write in a workspace: bytecode, and pytest's cache.
 
-Literals for the same reason as :data:`CACHE_FILE_NAMES`; pinned equal to
+Literals for the same reason as :data:`REMOTE_FILE_NAME`; pinned equal to
 :data:`otto.config.home.PYCACHE_DIRNAME` and
 :data:`otto.config.home.PYTEST_CACHE_DIRNAME` by
 `test_session_dir_names_match_the_home_constants`. They go with the
@@ -100,7 +118,7 @@ Its records (``otto.labs.last_good``) are rebuildable diagnostics keyed by
 source, not by workspace, so only the home-wide :func:`prune` (``otto cache
 prune`` and ``otto cache clear --all``) removes them; bare
 :func:`clear_workspace` never leaves its workspace. A literal for the same
-reason as :data:`CACHE_FILE_NAMES`; pinned equal to
+reason as :data:`REMOTE_FILE_NAME`; pinned equal to
 :data:`otto.config.home.LAB_NAMES_CACHE_DIRNAME` by
 `test_lab_names_dirname_matches_the_home_constant`."""
 
@@ -118,35 +136,6 @@ DECLARED_LISTS_MAX_AGE_SECONDS = 86_400
 
 Pinned equal to :data:`otto.config.declared_cache.MAX_AGE_SECONDS` by
 `test_declared_dirname_matches_the_home_constant`."""
-
-MARKER_FILENAMES = {"names": "completion_cache.names.ok", "tests": "completion_cache.tests.ok"}
-"""The two markers beside the cache, each an mtime and nothing else.
-
-``names``: a fresh one lets the shim skip its stat pass of the ``names`` key
-set. ``tests``: when the test tables were last checked; a test-name TAB starts
-the collect child once it is older than the shim's check window
-(``otto._shim_complete.CHECK_WINDOW_SECONDS``). Pinned equal to
-`otto._shim_complete.MARKER_FILENAMES` by tests/unit/shim."""
-
-
-def marker_path(cache_dir: Path, which: str) -> Path:
-    """Return the *which* marker (``names`` or ``tests``) in the cache's *cache_dir*.
-
-    otto.config's one join of a marker's path. The shim has its own
-    (``otto._shim_complete.marker_path``), since ``otto.config`` may not import
-    the shim; tests/unit/shim pins the two equal for every marker.
-    """
-    return cache_dir / MARKER_FILENAMES[which]
-
-
-SHIM_WINDOW_SECONDS = 60
-"""How long the ``names`` marker is trusted (Chris, 2026-09-04: one minute). Mirrored in
-otto._shim_complete."""
-
-CHECK_WINDOW_SECONDS = 10 * 60
-"""How long a check of the test tables holds: a test-name TAB starts the collect child
-once the ``tests`` marker is older (Chris, 2026-09-28: ten minutes). Mirrored in
-otto._shim_complete."""
 
 _ENV_DIRNAME = "env"
 
@@ -356,22 +345,206 @@ def _remove_files(workspace: Path, names: "list[str]") -> MaintenanceReport:
     return report
 
 
+def _schema_dirs(workspace: Path) -> "list[Path]":
+    """Return each installation's directory of records in *workspace*'s ``completion/``, sorted.
+
+    Only real directories whose name :data:`_SCHEMA_DIR_RE` matches; empty
+    when ``completion/`` is not a real directory or cannot be listed.
+    """
+    completion = workspace / SCHEMA_DIRNAME
+    if not _is_real_dir(completion):
+        return []
+    try:
+        entries = sorted(completion.iterdir())
+    except OSError:
+        return []
+    return [e for e in entries if _SCHEMA_DIR_RE.fullmatch(e.name) and _is_real_dir(e)]
+
+
+def _last_used(schema: Path) -> "float | None":
+    """When *schema*'s directory of records was last written, or ``None`` when unreadable.
+
+    Its own mtime: every record and sidecar is written by a rename into it
+    (``otto.atomic_file.write_then_rename``), and a TAB in use has its records
+    checked, and so rewritten, at least every check window.
+    """
+    try:
+        return schema.lstat().st_mtime
+    except OSError:
+        return None
+
+
+def prune_schema_dirs(
+    workspace: Path,
+    max_age: float,
+    now: float,
+    *,
+    dry_run: bool = False,
+    report: "MaintenanceReport | None" = None,
+) -> "list[Path]":
+    """Remove each installation's records directory unwritten for *max_age* seconds.
+
+    The age is :func:`_last_used`'s at *now*, so the directory of another
+    installation sharing the home (another version, location or schema) that
+    is still in use stays, and so does this installation's while it is in use.
+    Returns the directories removed (under *dry_run*, that would be); with
+    *report*, each is added to it with its bytes. One that cannot be removed
+    in full is left out.
+    """
+    removed = []
+    for schema in _schema_dirs(workspace):
+        written = _last_used(schema)
+        if written is None or now - written < max_age:
+            continue
+        size = _tree_bytes(schema)
+        freed = size if dry_run else _remove_tree(schema)
+        if freed is None:
+            continue
+        removed.append(schema)
+        if report is not None:
+            report.files_removed.append(schema)
+            report.bytes_freed += freed
+    return removed
+
+
+def _clear_completion(
+    workspace: Path,
+    *,
+    dry_run: bool,
+    report: MaintenanceReport,
+    failures: "list[Path]",
+    already: "Sequence[Path]" = (),
+    own: bool = True,
+) -> bool:
+    """Remove everything in *workspace*'s ``completion/`` but a running refresher's lock, requests.
+
+    Every installation's records, sidecars, failure files and publication locks,
+    the refresher's state, observations and leftovers of a killed write or
+    takeover; never a symlink followed. The workspace's refresher lock
+    decides what stays: the pass takes it (:func:`otto.subcache_refresh.take`,
+    which also takes over a lock whose refresher died) and holds it while it
+    removes, so no refresher starts mid-pass. It removes only the requests
+    it listed before it took the lock, each only while it is the file listed
+    (a TAB that files one again makes a new file:
+    :func:`otto.subcache_refresh.request`); one a TAB files from then on
+    stays, and the pass's release (:func:`otto.subcache_refresh.release_or_drain`,
+    on any exit) starts the refresher for it. *own* says *workspace* is this
+    otto's own workspace: for another one (``prune`` and ``clear --all``
+    walk every workspace), the release starts nothing, since a refresher
+    started here would resolve this otto's workspace, not that one; the
+    requests stay for that workspace's next TAB. The directory is removed once
+    empty. A lock it cannot take is a running refresher's (or another
+    host's, which only observation over time can judge stale): that lock,
+    its takeover markers and tombstones, and ``requests/`` stay, and the
+    refresher tolerates its records going under it
+    (``otto.config.subcache_store._publish``). Under *dry_run* nothing is
+    taken: :func:`otto.subcache_refresh.running` predicts it.
+
+    Each entry removed (or, under *dry_run*, that would be) is added to
+    *report* with its bytes; each that could not be is added to *failures*.
+    *already* lists the entries this pass has already removed (or, under
+    *dry_run*, reported): :func:`prune`'s records directories. A real pass no
+    longer finds them; a dry run skips them, so both report one list.
+    Returns whether ``completion/`` is (or would be) gone.
+    """
+    from ..subcache_refresh import (
+        LOCK_DIRNAME,
+        REQUESTS_DIRNAME,
+        release_or_drain,
+        running,
+        take,
+        workspace_lock,
+    )
+
+    completion = workspace / SCHEMA_DIRNAME
+    if not _is_real_dir(completion):
+        return False
+    lock = workspace_lock(str(workspace))
+    listed = _identities(_record_files(completion / REQUESTS_DIRNAME))
+    if dry_run:
+        held = running(str(workspace)) is not None
+        ours = None
+    else:
+        ours = take(lock, time.time())
+        held = ours is None
+    left = False
+    try:
+        try:
+            entries = sorted(completion.iterdir())
+        except OSError:
+            failures.append(completion)
+            return False
+        for entry in entries:
+            if entry in already:
+                continue
+            if entry.name == LOCK_DIRNAME or (
+                held and (entry.name == REQUESTS_DIRNAME or entry.name.startswith(LOCK_DIRNAME))
+            ):
+                continue
+            # The requests listed before the lock was taken go one by one, each only while
+            # it is the file listed: one filed from then on (anew, or again) is drained.
+            removals = (
+                [r for r in _record_files(entry) if listed.get(r) == _identity(r)]
+                if entry.name == REQUESTS_DIRNAME
+                else [entry]
+            )
+            for removal in removals:
+                if _is_real_dir(removal):
+                    size = _tree_bytes(removal)
+                    freed = size if dry_run else _remove_tree(removal)
+                else:
+                    freed = _size(removal) if dry_run else _remove_entry(removal)
+                if freed is None:
+                    failures.append(removal)
+                    left = True
+                    continue
+                report.files_removed.append(removal)
+                report.bytes_freed += freed
+            if entry.name == REQUESTS_DIRNAME and not dry_run:
+                try:
+                    entry.rmdir()
+                except OSError:  # a request filed meanwhile: the release below drains it
+                    left = True
+    finally:
+        # A request filed while the pass held the lock starts the refresher, as this otto
+        # would: in this otto's own workspace only (another's waits for its next TAB).
+        if ours is not None:
+            if not own:
+                lock.release(ours)
+                left = left or bool(_record_files(completion / REQUESTS_DIRNAME))
+            elif release_or_drain(lock, ours, str(workspace), os.environ):
+                left = True
+    if held or left:
+        return False
+    if dry_run:
+        return True
+    try:
+        completion.rmdir()
+    except OSError:  # something appeared meanwhile (a TAB's request): a later pass's
+        return False
+    return True
+
+
 def clear_workspace(workspace: Path) -> MaintenanceReport:
-    """Unconditionally remove the cache files and session directories in *workspace*.
+    """Unconditionally remove the caches and session directories in *workspace*.
 
     One directory only. No age check, and the workspace itself stays: this is
     the engine behind clearing the CURRENT workspace's cache (`otto cache
     clear`), which must keep existing regardless of what else lives in it.
-    A file this process can't actually remove (permissions, or a directory
-    sitting where a cache file's name is expected) is left exactly as it was,
-    never appears in `files_removed` and is listed in `failures`; a session
-    directory that is still there afterwards is not claimed either -- the
-    report only ever claims what really happened. A symlinked *workspace* is
-    refused outright, session directories included.
+    The legacy and remote cache files go, and everything under
+    ``completion/`` but a running refresher's lock and requests
+    (:func:`_clear_completion`). A file this process can't actually remove
+    (permissions, or a directory sitting where a cache file's name is
+    expected) is left exactly as it was, never appears in `files_removed` and
+    is listed in `failures`, as is an entry of ``completion/`` left in part;
+    a session directory that is still there afterwards is not claimed either
+    -- the report only ever claims what really happened. A symlinked
+    *workspace* is refused outright, session directories included.
     """
-    report = _remove_files(workspace, CACHE_FILE_NAMES)
+    report = _remove_files(workspace, [*LEGACY_FILE_NAMES, REMOTE_FILE_NAME])
     if not _is_real_dir(workspace):
         return report
+    _clear_completion(workspace, dry_run=False, report=report, failures=report.failures)
     for name in SESSION_DIR_NAMES:
         freed = _remove_tree(workspace / name)
         if freed is not None:
@@ -384,14 +557,16 @@ def iter_workspaces(home: Path) -> "list[WorkspaceInfo]":
     """Return one `WorkspaceInfo` per workspace directory under *home*.
 
     Sorted oldest-cache-first (by `oldest_cache_mtime`, ascending), with
-    `None` mtimes -- a workspace with no cache files at all -- sorted last,
-    since there is no age to compare them by. Sorting on `oldest_cache_mtime`
-    rather than `newest_cache_mtime` is deliberate: `prune` decides per FILE
-    (see its own docstring), so the STALEST file in a workspace is what makes
-    it prune-worthy, and a caller sorting/rendering by "how prune-worthy is
-    this workspace" needs the two to agree -- `otto cache info`
-    renders `oldest_cache_mtime` in its age column, and a workspace's rank in
-    this list must match the number printed next to it, not a different one.
+    `None` mtimes -- a workspace with no cache at all -- sorted last, since
+    there is no age to compare them by. A cache's age is its file's mtime, or
+    a records directory's (:func:`_last_used`), the ages `prune` decides by.
+    Sorting on `oldest_cache_mtime` rather than `newest_cache_mtime` is
+    deliberate: `prune` decides per cache (see its own docstring), so the
+    STALEST one in a workspace is what makes it prune-worthy, and a caller
+    sorting/rendering by "how prune-worthy is this workspace" needs the two
+    to agree -- `otto cache info` renders `oldest_cache_mtime` in its age
+    column, and a workspace's rank in this list must match the number printed
+    next to it, not a different one.
 
     A workspace this process cannot read (permissions, most often) is
     OMITTED from the result rather than raising or appearing as a degraded
@@ -401,31 +576,26 @@ def iter_workspaces(home: Path) -> "list[WorkspaceInfo]":
     show every other workspace fine.
     """
     infos = []
+    known = [*LEGACY_FILE_NAMES, REMOTE_FILE_NAME, SCHEMA_DIRNAME, *SESSION_DIR_NAMES, _ENV_DIRNAME]
     for ws in _candidates(home):
         try:
             cache_bytes = 0
-            newest_mtime: "float | None" = None
-            oldest_mtime: "float | None" = None
-            for name in CACHE_FILE_NAMES:
-                f = ws / name
+            mtimes: list[float] = []
+            for name in [*LEGACY_FILE_NAMES, REMOTE_FILE_NAME]:
                 try:
-                    st = f.lstat()
+                    st = (ws / name).lstat()
                 except OSError:
                     continue
                 cache_bytes += st.st_size
-                if newest_mtime is None or st.st_mtime > newest_mtime:
-                    newest_mtime = st.st_mtime
-                if oldest_mtime is None or st.st_mtime < oldest_mtime:
-                    oldest_mtime = st.st_mtime
+                mtimes.append(st.st_mtime)
+            mtimes.extend(m for d in _schema_dirs(ws) if (m := _last_used(d)) is not None)
             cache_bytes += sum(
-                size for name in SESSION_DIR_NAMES if (size := _tree_bytes(ws / name)) is not None
+                size
+                for name in [SCHEMA_DIRNAME, *SESSION_DIR_NAMES]
+                if (size := _tree_bytes(ws / name)) is not None
             )
             has_env = (ws / _ENV_DIRNAME).is_dir()
-            extra_entries = sum(
-                1
-                for entry in ws.iterdir()
-                if entry.name not in [*CACHE_FILE_NAMES, *SESSION_DIR_NAMES, _ENV_DIRNAME]
-            )
+            extra_entries = sum(1 for entry in ws.iterdir() if entry.name not in known)
         except OSError:
             continue
         infos.append(
@@ -433,14 +603,46 @@ def iter_workspaces(home: Path) -> "list[WorkspaceInfo]":
                 path=ws,
                 key=ws.name,
                 cache_bytes=cache_bytes,
-                newest_cache_mtime=newest_mtime,
-                oldest_cache_mtime=oldest_mtime,
+                newest_cache_mtime=max(mtimes, default=None),
+                oldest_cache_mtime=min(mtimes, default=None),
                 has_env=has_env,
                 extra_entries=extra_entries,
             )
         )
     infos.sort(key=lambda i: (i.oldest_cache_mtime is None, i.oldest_cache_mtime or 0.0))
     return infos
+
+
+def _prune_files(
+    ws: Path, cutoff: float, *, dry_run: bool, age_blind: bool, report: MaintenanceReport
+) -> "set[str] | None":
+    """Remove *ws*'s legacy files and, older than *cutoff*, its remote cache file.
+
+    Returns the names removed (under *dry_run*, that would be); ``None`` when
+    the remote file is young and kept. A file that cannot be removed is left
+    for the workspace's rmdir to see.
+    """
+    removed: set[str] = set()
+    young = False
+    for name in [*LEGACY_FILE_NAMES, REMOTE_FILE_NAME]:
+        f = ws / name
+        try:
+            st = f.lstat()
+        except OSError:
+            continue
+        # A legacy file is dead whatever its age: no otto reads it any more.
+        if name == REMOTE_FILE_NAME and not (age_blind or st.st_mtime < cutoff):
+            young = True
+            continue
+        if not dry_run:
+            try:
+                f.unlink(missing_ok=True)
+            except OSError:
+                continue
+        report.files_removed.append(f)
+        report.bytes_freed += st.st_size
+        removed.add(name)
+    return None if young else removed
 
 
 def prune(
@@ -450,29 +652,34 @@ def prune(
     dry_run: bool = False,
     age_blind: bool = False,
 ) -> MaintenanceReport:
-    """Remove cache files older than *max_age_days* across every workspace under *home*.
+    """Remove caches older than *max_age_days* across every workspace under *home*.
 
-    A workspace's session directories (:data:`SESSION_DIR_NAMES`) go with
-    its cache: they are removed wherever the pass keeps no young cache file,
-    a workspace holding them and no cache file at all included. Such a
-    workspace loses its ``pycache/`` on every prune, by intent: with no cache
-    file there is nothing to tell a workspace in use from an abandoned one,
-    and bytecode is recompiled on the next import.
+    Per workspace: the legacy files (:data:`LEGACY_FILE_NAMES`) whatever their
+    age; the remote cache file when it is older than the cutoff; each
+    installation's directory of sub-caches nothing has written within it
+    (:func:`prune_schema_dirs`), and once none is left the rest of
+    ``completion/`` but a running refresher's lock and requests
+    (:func:`_clear_completion`). A workspace's session directories
+    (:data:`SESSION_DIR_NAMES`) go with its cache: they are removed wherever
+    the pass keeps no young cache, a workspace holding them and no cache at
+    all included. Such a workspace loses its ``pycache/`` on every prune, by
+    intent: with no cache there is nothing to tell a workspace in use from an
+    abandoned one, and bytecode is recompiled on the next import.
 
-    ``age_blind=True`` drops the age check entirely -- every cache file goes
-    regardless of mtime -- which is the engine behind
+    ``age_blind=True`` drops the age check entirely -- every cache goes
+    regardless of age -- which is the engine behind
     ``otto cache clear --all``. ``dry_run=True`` reports exactly what would
     happen (including which directories would empty out and get `rmdir`'d)
     without touching the filesystem.
 
     A workspace directory is `rmdir`'d -- never `rmtree`'d -- once emptying
-    it of cache files leaves nothing behind. The safety here is not a
+    it of caches leaves nothing behind. The safety here is not a
     pre-check that predicts emptiness and only then calls `rmdir`: it is
     calling `rmdir` UNCONDITIONALLY (outside `dry_run`, and only for a
-    workspace that actually had a cache file to act on) and trusting the
+    workspace that actually had a cache to act on) and trusting the
     OSError it raises on a non-empty directory. An `env/` virtualenv makes
     that call fail every time, so an env-bearing workspace always survives
-    with its cache files gone and the directory intact. Swap that call for
+    with its caches gone and the directory intact. Swap that call for
     `shutil.rmtree` and this stops being true -- `rmtree` does not refuse a
     non-empty directory, it deletes it, env and all.
 
@@ -489,48 +696,44 @@ def prune(
     :data:`DECLARED_LISTS_DIRNAME`, aged over :data:`DECLARED_LISTS_MAX_AGE_SECONDS`
     or *max_age_days*, whichever is younger.
     """
-    cutoff = time.time() - max_age_days * 86400
+    now = time.time()
+    max_age = max_age_days * 86400
+    cutoff = now - max_age
     report = MaintenanceReport()
     for dirname, dir_cutoff in (
         (LAB_NAMES_DIRNAME, cutoff),
-        (
-            DECLARED_LISTS_DIRNAME,
-            max(cutoff, time.time() - DECLARED_LISTS_MAX_AGE_SECONDS),
-        ),
+        (DECLARED_LISTS_DIRNAME, max(cutoff, now - DECLARED_LISTS_MAX_AGE_SECONDS)),
     ):
         _prune_records(
             home / dirname, cutoff=dir_cutoff, dry_run=dry_run, age_blind=age_blind, report=report
         )
     for ws in _candidates(home):
-        touched = False
-        young_here = False
-        removed_names_here: "set[str]" = set()
-        for name in CACHE_FILE_NAMES:
-            f = ws / name
-            try:
-                st = f.lstat()
-            except OSError:
-                continue
+        removed_names = _prune_files(
+            ws, cutoff, dry_run=dry_run, age_blind=age_blind, report=report
+        )
+        young_here = removed_names is None
+        removed_names_here = removed_names or set()
+        touched = young_here or bool(removed_names_here)
+        if _is_real_dir(ws / SCHEMA_DIRNAME):
             touched = True
-            if not (age_blind or st.st_mtime < cutoff):
-                report.retained_young.append(ws)
+            schemas = _schema_dirs(ws)
+            gone = (
+                []
+                if age_blind
+                else prune_schema_dirs(ws, max_age, now, dry_run=dry_run, report=report)
+            )
+            if len(gone) < len(schemas) and not age_blind:
                 young_here = True
-                continue
-            if dry_run:
-                report.files_removed.append(f)
-                report.bytes_freed += st.st_size
-                removed_names_here.add(name)
-                continue
-            try:
-                f.unlink(missing_ok=True)
-            except OSError:
-                continue  # left in place; the rmdir attempt below will see it
-            report.files_removed.append(f)
-            report.bytes_freed += st.st_size
-            removed_names_here.add(name)
-        if not young_here:
+            # prune reports a file it could not remove through the workspace's rmdir
+            elif _clear_completion(
+                ws, dry_run=dry_run, report=report, failures=[], already=gone, own=_is_own(ws)
+            ):
+                removed_names_here.add(SCHEMA_DIRNAME)
+        if young_here:
+            report.retained_young.append(ws)
+        else:
             # The session directories go with the workspace's cache: with no
-            # cache file at all, on every prune (see the docstring).
+            # cache at all, on every prune (see the docstring).
             for name in SESSION_DIR_NAMES:
                 d = ws / name
                 size = _tree_bytes(d)
@@ -564,6 +767,37 @@ def prune(
     report.retained_young = _dedupe(report.retained_young)
     report.retained_nonempty = _dedupe(report.retained_nonempty)
     return report
+
+
+def _is_own(workspace: Path) -> bool:
+    """Whether *workspace* is this otto's own workspace home (where a refresher it starts runs)."""
+    from .home import workspace_home
+
+    try:
+        return workspace.samefile(workspace_home())
+    except (OSError, ValueError):
+        return False
+
+
+def _identity(path: Path) -> "tuple[int, int, int, int] | None":
+    """Return what tells the request file at *path* from another filed there later; ``None``: none.
+
+    Its inode, modification time and inode change time. Not the refresher
+    lock's identity (``otto.subcache_refresh._identity``: inode and change
+    time), which must hold across writes inside the lock: a request filed
+    again a moment after the one listed can reuse its inode within one tick
+    of the change-time clock, and only its modification time then differs.
+    """
+    try:
+        st = path.lstat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _identities(paths: "list[Path]") -> "dict[Path, tuple[int, int, int, int] | None]":
+    """Return each of *paths*' :func:`_identity`, by path."""
+    return {path: _identity(path) for path in paths}
 
 
 def _record_files(directory: Path) -> "list[Path]":

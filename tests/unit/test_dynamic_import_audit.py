@@ -722,7 +722,12 @@ CURRENT_LANDING = "P9b"
 # otto._agent_skills (the bundled agent skills' install and check, a foundation
 # leaf over otto.errors) makes it 84. otto.cancel_safe (the bounded awaits and the
 # cancelling gather, a stdlib-only foundation leaf that otto.host, otto.monitor and
-# otto.result's Results.gather share) makes it 85.
+# otto.result's Results.gather share) makes it 85. otto.atomic_file (a stdlib-only
+# mirror of otto.utils.atomic_write_bytes for the completion leaves) and otto.subcache
+# (the TAB-completion sub-cache registry, record format and reader, a stdlib-only
+# leaf the shim reads) make it 87. otto.subcache_refresh (the one refresher per
+# workspace: its lock, requests and spawn, a stdlib-only leaf a TAB reaches after its
+# answer) makes it 88.
 LAYERED_AT = {
     "P1a": 19,
     "P1b": 35,
@@ -734,7 +739,7 @@ LAYERED_AT = {
     "P7": 55,
     "P8": 56,
     "P9a": 62,
-    "P9b": 85,
+    "P9b": 88,
 }
 CYCLE_AT = {
     "P1a": 22,
@@ -1242,10 +1247,10 @@ def test_the_landing_anchor_allows_a_landing_in_progress_only() -> None:
     assert landing_problems(43, 13, "P4") == []
     assert "bump CURRENT_LANDING to P5" in landing_problems(48, 11, "P3")[0]
     assert landing_problems(70, 0, "P9a") == []
-    assert "bump CURRENT_LANDING to P9b" in landing_problems(85, 0, "P9a")[0]
-    assert landing_problems(85, 0, "P9b") == []
-    for counts in [[84, 0], [86, 0], [85, 1]]:
-        assert "the last landing, has exactly [85, 0]" in landing_problems(*counts, "P9b")[0]
+    assert "bump CURRENT_LANDING to P9b" in landing_problems(88, 0, "P9a")[0]
+    assert landing_problems(88, 0, "P9b") == []
+    for counts in [[87, 0], [89, 0], [88, 1]]:
+        assert "the last landing, has exactly [88, 0]" in landing_problems(*counts, "P9b")[0]
     assert "'P0' is not one of LANDINGS" in landing_problems(19, 22, "P0")[0]
 
 

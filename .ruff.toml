@@ -61,7 +61,10 @@ ignore = [
 "**/__init__.py" = ["F401"]
 "src/otto/_shim.py" = ["PTH"]  # the console-script shim: os.path by design — pathlib costs file syscalls on every command
 "src/otto/_shim_complete.py" = ["PTH"]  # the completion shim: os.path by design — pathlib costs file syscalls on every TAB
-"src/otto/home_root.py" = ["PTH"]  # the home derivation on the warm completion path: os.path by design, the TAB must not import pathlib
+"src/otto/home_root.py" = ["PTH", "SIM105"]  # the home derivation on the warm completion path: os.path by design, the TAB must not import pathlib
+"src/otto/subcache.py" = ["PTH", "SIM105"]  # the sub-cache leaf a TAB reads: os.path by design, and no contextlib (each costs file syscalls per TAB)
+"src/otto/subcache_refresh.py" = ["PTH", "SIM105", "PERF203"]  # the refresher lock a TAB takes after its answer: os.path and no contextlib (file syscalls per TAB); each lock step tolerates its own OSError
+"src/otto/atomic_file.py" = ["PTH", "SIM105"]  # the write-then-rename core the completion leaves share: no pathlib or contextlib on a TAB
 
 [lint.flake8-tidy-imports.banned-api]
 "typing.final".msg = "use typing_extensions.final: the dump child reads it from the source (keyword-only design §4.2)"

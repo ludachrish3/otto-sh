@@ -210,10 +210,11 @@ nothing.
 Test-name and `-m` completion read the same test-names cache a run
 uses, so they offer what pytest collected, inherited and generated tests
 included; nothing but pytest ever reads a test file for it. The process
-answering a keystroke never runs user code: a cold cache is seeded, and a
-warm one refreshed, by a disposable, time-bounded child process. What a user
+answering a keystroke never runs user code: a cold table is seeded, and a
+warm one refreshed, by the completion cache's background refresher, a
+time-bounded child process. What a user
 sees is on {doc}`../../cli/test/selection` ("Tab-completing names"), and how
-the per-file tables, the check window and the child work is on
+the per-file tables, the check window and the refresher work is on
 {doc}`completion-cache` ("The test-names cache"). The path from `otto init` to a
 first run is in {doc}`../../setup/running-tests`.
 

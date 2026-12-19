@@ -3,9 +3,10 @@
 Spec ``docs/superpowers/specs/2026-10-17-649-project-vocabulary-design.md``
 (A repeated root collapses). Every case starts from the ORIGINAL ``OTTOPATH``
 value and runs through every reader: the env settings, discovery, both
-child-environment builders (the shim's, stdlib only, and the product's), and
-the workspace each side keys (the shim's ``locate_cache`` and the product's
-``workspace_home``). All of them must agree. The kept spelling expands ``~``
+child-environment builders (the refresher's, stdlib only,
+``otto.subcache_refresh.child_environ``, and the product's), and
+the workspace each side keys (the shim's ``otto.subcache.locate_workspace_dir``
+and the product's ``workspace_home``). All of them must agree. The kept spelling expands ``~``
 and joins a relative entry to the cwd, and nothing else: ``<link>/..`` stays as
 written, because ``abspath`` would fold it lexically to a different directory
 than the filesystem names.
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from otto import _shim_complete as sc
+from otto import subcache, subcache_refresh
 from otto.bootstrap import invalidate
 from otto.config import completion_cache as cc
 from otto.config.env import load_otto_env
@@ -56,14 +57,14 @@ def _discovered() -> list[str]:
 
 def _views(world: Path) -> dict[str, list[str]]:
     settings = [str(p) for p in OttoEnvSettings().ottopath]
-    shim = sc._child_environ(dict(os.environ))["OTTOPATH"].split(os.pathsep)
     command = cc._collect_child_command(world / ".home")
     assert command is not None, "the venv has an otto console script"
     product = command.env["OTTOPATH"].split(os.pathsep)
+    refresher = subcache_refresh.child_environ(dict(os.environ), ["builtin"], "g")["OTTOPATH"]
     return {
         "settings": settings,
         "discovery": _discovered(),
-        "shim child": shim,
+        "refresher child": refresher.split(os.pathsep),
         "product child": product,
     }
 
@@ -88,7 +89,7 @@ def test_every_reader_keeps_the_first_spelling_of_each_root(world, monkeypatch, 
     assert _views(world) == {
         "settings": want,
         "discovery": want,
-        "shim child": want,
+        "refresher child": want,
         "product child": want,
     }
 
@@ -97,27 +98,31 @@ def test_every_reader_keeps_the_first_spelling_of_each_root(world, monkeypatch, 
 def test_both_sides_key_one_workspace_from_the_original_value(world, monkeypatch, case):
     original = _original(case, world)
     monkeypatch.setenv("OTTOPATH", original)
-    shim = sc.locate_cache({"OTTOPATH": original, "OTTO_HOME": str(world / "home")})
-    assert shim == str(workspace_home() / sc.CACHE_FILENAME)
+    shim = subcache.locate_workspace_dir({"OTTOPATH": original, "OTTO_HOME": str(world / "home")})
+    assert shim == str(workspace_home())
     kept = [Path(e.format(w=world)) for e in CASES[case][1]]
-    assert Path(shim).parent.name == workspace_key(kept) == sc.workspace_key([str(p) for p in kept])
+    assert Path(shim).name == workspace_key(kept) == subcache.workspace_key([str(p) for p in kept])
 
 
 @pytest.mark.parametrize("var", ["OTTO_XDIR", "OTTO_HOME"])
-def test_a_symlink_dotdot_home_or_xdir_keeps_its_spelling_in_both_children(world, monkeypatch, var):
+def test_a_symlink_dotdot_home_or_xdir_keeps_its_spelling_in_every_child(world, monkeypatch, var):
     monkeypatch.setenv("OTTOPATH", "a")
     monkeypatch.setenv(var, "inner-link/..")
     want = f"{world}/inner-link/.."
     command = cc._collect_child_command(world / ".home")
     assert command is not None
-    assert (sc._child_environ(dict(os.environ))[var], command.env[var]) == (want, want)
+    refresher = subcache_refresh.child_environ(dict(os.environ), ["builtin"], "g")
+    assert (refresher[var], command.env[var]) == (want, want)
     # what the filesystem names, which abspath's lexical fold (to the world) would not
     assert os.path.realpath(want) == os.path.realpath(world / "a")
 
 
-def test_an_empty_workspace_is_named_no_projects():
+def test_an_empty_workspace_is_named_no_projects(world):
     assert workspace_key([]).endswith("-no-projects")
-    assert sc.workspace_key([]).endswith("-no-projects")
+    assert subcache.workspace_key([]) == workspace_key([])
+    assert subcache.locate_workspace_dir({"OTTO_HOME": str(world / "home")}) == str(
+        world / "home" / workspace_key([])
+    )
 
 
 def test_empty_entries_drop_and_an_unknown_user_tilde_stays_literal(world, monkeypatch):

@@ -37,6 +37,7 @@ root-fixture-vs-local-activation split.
 """
 
 import itertools
+import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -140,6 +141,37 @@ def _no_off_loopback_dials(refuse_off_loopback_dials: list[str]) -> None:
     design, and ``tests/e2e`` holds subprocess tests this in-process patch
     cannot reach anyway. See the root fixture for the mechanism and scope.
     """
+
+
+@pytest.fixture(autouse=True)
+def _one_tab_per_test() -> Iterator[None]:
+    """Each test is its own TAB: what a TAB's process keeps for its one TAB is reset after it.
+
+    A real TAB is a process of its own, so the completion modules keep a
+    TAB's state per process: the refresher it started and that refresher's
+    readiness pipe (``otto.subcache_refresh``), the view the shim handed over
+    (``otto._shim_complete``) and a setting found unknown (``otto.home_root``).
+    In-process tests run many TABs in one process, so each test settles them:
+    a refresher a test started in a real process is stopped and reaped (no
+    ``ResourceWarning`` for it at exit), and the rest is put back. Only a
+    module a test loaded is touched; none is imported here.
+    """
+    yield
+    refresh = sys.modules.get("otto.subcache_refresh")
+    if refresh is not None:
+        refresh._set_readiness(None)
+        for child in refresh._started:
+            if isinstance(child, subprocess.Popen):
+                if child.poll() is None:
+                    child.kill()
+                child.wait()
+        refresh._started.clear()
+    shim = sys.modules.get("otto._shim_complete")
+    if shim is not None:
+        shim._handed.clear()
+    root = sys.modules.get("otto.home_root")
+    if root is not None:
+        root.setting_resolved()
 
 
 @pytest.fixture(scope="session")

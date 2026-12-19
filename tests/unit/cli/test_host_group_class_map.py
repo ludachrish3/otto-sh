@@ -8,6 +8,7 @@ import otto.cli.expose as expose_module
 from otto.cli.expose import HostGroup, cached_host_class_for_id, exposed_cli_names
 from otto.host.embedded_host import ZephyrHost
 from otto.host.unix_host import UnixHost
+from tests._fixtures.subcache_records import PayloadView
 
 
 def _ctx(host_id: str | None) -> SimpleNamespace:
@@ -74,14 +75,18 @@ def test_cold_cache_collector_runs_once_per_process(monkeypatch):
     assert len(calls) == 1
 
 
-def test_non_dict_mapping_falls_back_to_discovery_without_raising(monkeypatch):
-    """A malformed (non-dict) `host_classes_by_id` value must not raise — fall back to discovery."""
+def test_non_dict_mapping_yields_none_and_never_discovers(monkeypatch):
+    """A malformed (non-dict) `host_classes_by_id` value must not raise, nor load the lab.
+
+    With a view installed a TAB never goes live (``otto.cli.completers.cached_names_value``):
+    the value fails its check, so no class is known.
+    """
     import otto.config.completion_cache as cc
 
     monkeypatch.setattr(expose_module, "_discovered_host_classes", None)
     monkeypatch.setattr(
         "otto.registry.get_completion_names",
-        lambda: {"host_classes_by_id": ["not", "a", "dict"]},
+        lambda: PayloadView(host_classes_by_id=["not", "a", "dict"]),
     )
     monkeypatch.setattr(
         "otto.config.project.discover", lambda: SimpleNamespace(projects=["discovered"])
@@ -91,7 +96,7 @@ def test_non_dict_mapping_falls_back_to_discovery_without_raising(monkeypatch):
         "collect_host_classes_by_id",
         lambda projects: {"u1": "unix"} if projects == ["discovered"] else {},
     )
-    assert cached_host_class_for_id("u1") is UnixHost
+    assert cached_host_class_for_id("u1") is None
 
 
 def test_non_str_class_name_yields_none(monkeypatch):

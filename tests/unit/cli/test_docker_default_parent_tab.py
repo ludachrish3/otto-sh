@@ -1,39 +1,28 @@
-"""A TAB reads the default parent from the STORED names cache, never by loading a lab."""
+"""A TAB reads the default parent from the ``labs_hosts`` sub-cache, never by loading a lab."""
 
-from unittest.mock import MagicMock, patch
+import time
+from unittest.mock import patch
 
 import pytest
 
-from otto import registry
+from otto import registry, subcache
 from otto.cli import docker as docker_cli
-from otto.config import completion_cache as cc
 from tests._fixtures.clickctx import chain
-from tests._fixtures.project_scaffold import touch_settings
+from tests._fixtures.subcache_records import write_fake_record
 
 
 @pytest.fixture
-def stored_names(tmp_path, monkeypatch):
-    """Write a real cache carrying the map, read it back, install it as the TAB snapshot."""
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    project = MagicMock()
-    project.name = "sut"  # a scope record stores the name
-    project.root = tmp_path / "sut"
-    project.root.mkdir()
-    touch_settings(project.root)
-    project.init = []
-    project.libs = []
-    project.tests = []
-    project.settings = {}
-    cc.write_cache(
-        [project],
-        instructions=[],
-        hosts=[],
-        docker_default_parent_by_lab={"east": "test3", "west": "alt2"},
+def stored_names(tmp_path):
+    """Write a ``labs_hosts`` record carrying the map, and install a view over it as the TAB's."""
+    write_fake_record(
+        str(tmp_path),
+        "labs_hosts",
+        {"docker_default_parent_by_lab": {"east": "test3", "west": "alt2"}},
+        built_at=time.time(),
+        checked_at=time.time(),
     )
-    view = cc.read_cache([project])
-    assert view is not None
     saved = registry.get_completion_names()
-    registry.set_completion_names(view)
+    registry.set_completion_names(subcache.NamesView(str(tmp_path), time.time()))
     try:
         yield
     finally:

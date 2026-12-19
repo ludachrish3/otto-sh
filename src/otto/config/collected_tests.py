@@ -1,7 +1,8 @@
 """What each test file holds, per project, validated by one ``stat`` per path.
 
-The completion cache's reserved ``__collected_tests__`` namespace holds one
-**table** per project, keyed by the project's absolute ``root``::
+Each project's **table** is the payload of its own completion sub-cache,
+``tests-<key>`` (:func:`otto.subcache.table_id` of the project's absolute
+``root``), as ``{"root": <root>, "table": <the table>}``::
 
     {"schema_version": 6,
      "generated_at": 1727400000,
@@ -52,9 +53,10 @@ installed or removed, the cheapest honest proxy for "the plugin set
 changed"), and the python, pytest and otto versions. ``generated_at`` is when
 a collection of the whole tree last built the table. The console-script shim
 reads the same records without this module (``otto._shim_complete``), and
-without a ``stat`` of anything they track: it checks only ``env``, and
-leaves the :func:`classify` pass to the collect child it starts once a check
-is due.
+without a ``stat`` of anything they track: it checks only ``env``'s
+interpreter, venv, installation and settings, and leaves the pytest configs
+(the record's inputs, :func:`table_inputs`) and the :func:`classify` pass to
+the refresher it queues once the table's check window lapses.
 
 :func:`classify` validates a table with one ``stat`` per stored file and
 directory (plus the few ``env`` paths) and no listing, and says which files
@@ -67,9 +69,9 @@ test names, running nothing: a cold table (none, another ``env``, or older
 than the TTL) is seeded by a whole-tree collection, a warm one re-reads what
 moved, and a table whose only news is deleted files drops their records
 without a session. :func:`read_tables`
-and :func:`write_tables` move tables in and out of the cache file under the
-same rules as every reserved namespace: one read, an atomic replace, and
-everything else in the file carried forward.
+and :func:`write_tables` move tables in and out of their records, one record
+per project, each read once and replaced atomically
+(``otto.config.subcache_store.write_record``).
 
 This module imports neither pytest nor the run module, so a completer can
 read and validate a table: every collection is ``otto.suite.run``'s.
@@ -88,18 +90,17 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 from . import corpus_snapshot
 from .completion_cache import (
     CACHE_TTL_SECONDS,
-    COLLECTED_TESTS_KEY,
     CONFTEST_FILENAME,
-    _atomic_write_json,
-    _cache_path,
     ancestor_conftests,
 )
 from .project import pytest_config_paths, selectable_names
 from .scope import TOML_SETTINGS_PATH
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
+    from types import ModuleType
 
+    from ..subcache import NamesView
     from .project import Project
 
 RECORDS_SCHEMA_VERSION = 6
@@ -107,7 +108,7 @@ RECORDS_SCHEMA_VERSION = 6
 
 1-3 were one whole-corpus entry per digest of the test tree; one may still
 sit in the same namespace, under a digest rather than a path, until the next
-write prunes it (:func:`write_tables`). 4 told a record pytest wrote from one
+write pruned it. 4 told a record pytest wrote from one
 a static scan of the source wrote; only pytest writes records now. The
 console-script shim mirrors this number (``otto._shim_complete.TABLE_SCHEMA``).
 """
@@ -275,8 +276,8 @@ def _is_stat(value: object) -> bool:
 
 
 def _is_str_list(value: object) -> TypeGuard[list[str]]:
-    """Report whether *value* is a list of str: :func:`~otto.pre_lab_scope.valid_str_list`."""
-    from ..pre_lab_scope import valid_str_list
+    """Report whether *value* is a list of str: :func:`otto.subcache.valid_str_list`."""
+    from ..subcache import valid_str_list
 
     return valid_str_list(value)
 
@@ -354,40 +355,32 @@ def table_from_json(root: Path, raw: object) -> ProjectTable | None:
     )
 
 
-# --- the cache file ------------------------------------------------------------
-
-
-def _load_cache_file(cache_path: Path | None) -> dict[str, Any]:
-    """Read the whole cache file as a dict; ``{}`` when it is missing or unreadable."""
-    if cache_path is None:
-        return {}
-    try:
-        loaded = json.loads(cache_path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
-
-
-def _namespace(data: dict[str, Any]) -> dict[str, Any]:
-    namespace = data.get(COLLECTED_TESTS_KEY)
-    return dict(namespace) if isinstance(namespace, dict) else {}
+# --- the table records -------------------------------------------------------
 
 
 def read_tables(
     projects: "Iterable[Project]", *, home: Path | None = None
 ) -> dict[str, ProjectTable]:
-    """Every project's stored table, keyed by ``str(root)``, from one read of the cache file.
+    """Every project's stored table, keyed by ``str(root)``, each from its own record.
 
-    A project with no table, a table from another schema or a malformed one is
-    simply absent from the result. *home* is the workspace home
-    (:func:`otto.config.home.workspace_home`) when the caller has it: looking
-    it up resolves every project root.
+    A project's table is the sub-cache ``tests-<key>`` (:func:`otto.subcache.table_id`),
+    its payload ``{"root", "table"}``. A project with no table, a table from
+    another schema or a malformed one is simply absent from the result. *home*
+    is the workspace home (:func:`otto.config.home.workspace_home`) when the
+    caller has it: looking it up resolves every project root.
     """
-    namespace = _namespace(_load_cache_file(_cache_path(home)))
+    from ..subcache import read_record, record_path, table_id
+    from .completion_cache import subcache_dir
+
+    directory = subcache_dir(home)
     tables: dict[str, ProjectTable] = {}
+    if directory is None:
+        return tables
     for project in projects:
         key = str(project.root)
-        table = table_from_json(project.root, namespace.get(key))
+        record = read_record(record_path(str(directory), table_id(key)))
+        raw = None if record is None else record.payload.get("table")
+        table = table_from_json(project.root, raw)
         if table is not None:
             tables[key] = table
     return tables
@@ -398,82 +391,75 @@ def read_table(project: "Project") -> ProjectTable | None:
     return read_tables([project]).get(str(project.root))
 
 
-def _is_live(key: object) -> bool:
-    """Whether a namespace key is the ``root`` of a project that is still there."""
-    return isinstance(key, str) and Path(key).is_absolute() and Path(key).is_dir()
+def table_inputs(table: ProjectTable) -> "list[list[Any]]":
+    """Return the inputs a table's record stores in its sidecar: each pytest config's stat triple.
+
+    As the collection that wrote the table saw them (its ``env``'s
+    ``configs``, an absent file ``[path, None, None]``), so the refresher's
+    input check (:func:`otto.subcache.moved_input`) finds a config edited,
+    added or removed at the table's next check window. A TAB does not stat
+    them: it checks only the interpreter, the venv, the installation and the
+    settings (``otto._shim_complete._env_moved``).
+    """
+    return [
+        [path, *(pair if pair is not None else (None, None))]
+        for path, pair in table.env["configs"].items()
+    ]
+
+
+def unpublishable(table: ProjectTable) -> str | None:
+    """Return why *table* must not be stored, or ``None``: it offers no test, and a file errored.
+
+    A collection whose test modules all failed to import (a library not on
+    the path, a syntax error) records each file's error and no test. Stored,
+    that table would answer every TAB with nothing until a file changed; not
+    stored, the previous table keeps answering, and the refresher's build
+    records the first error as its failure
+    (:func:`otto.config.subcache_builders.build_table_by_id`).
+    A project with no tests and no error is stored: that empty answer is true.
+    """
+    if table.names:
+        return None
+    errors = [(path, record.error) for path, record in table.files.items() if record.error]
+    if not errors:
+        return None
+    path, error = errors[0]
+    more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
+    return f"no test collected: {path}: {error}{more}"
 
 
 def write_tables(tables: list[ProjectTable], *, home: Path | None = None) -> None:
-    """Store *tables* in the cache file, in one atomic replace.
+    """Store each of *tables* as its project's ``tests-<key>`` record, built and checked now.
 
-    Only the tables' own keys in ``__collected_tests__`` change: other live
-    projects' tables and the rest of the file are carried forward as they are.
-    A key that names no directory now is dropped: a project whose ``root``
-    was removed or renamed, or a whole-corpus entry an older otto stored
-    under a digest. The console-script shim parses the whole file on every
-    TAB, so a table no project can use again is pure cost. No inventory gate,
-    unlike the sections: a table depends on no inventory, so it is never an
-    entry that could not be read back. *home* as for :func:`read_tables`.
+    The one writer of a table record (an ``otto test`` run, a listing, the
+    refresher's table build): every writer classified the whole table first,
+    so the write is also its check. Another project's table is another
+    record, never touched. A table :func:`unpublishable` refuses is not
+    written: the record on disk stays. *home* as for :func:`read_tables`.
     """
-    cache_path = _cache_path(home)
-    if cache_path is None or not tables:
+    from ..subcache import table_id
+    from .completion_cache import subcache_dir, workspace_cache_home
+    from .subcache_store import write_record
+
+    directory = subcache_dir(workspace_cache_home(home))
+    if directory is None or not tables:
         return
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    data = _load_cache_file(cache_path)
-    namespace = {key: raw for key, raw in _namespace(data).items() if _is_live(key)}
+    now = time.time()
     for table in tables:
-        namespace[str(table.root)] = table.to_json()
-    data[COLLECTED_TESTS_KEY] = namespace
-    _atomic_write_json(cache_path, data)
-    mark_tables_checked(cache_path.parent)
-
-
-def mark_tables_checked(cache_dir: Path) -> bool:
-    """Record that the tables beside *cache_dir*'s cache file were just checked.
-
-    Touches the ``tests`` marker, which starts the check window
-    (:data:`~otto.config.cache_maintenance.CHECK_WINDOW_SECONDS`): until it
-    lapses, a test-name TAB starts no collect child
-    (:func:`tables_check_due`). Every writer of a table classified the whole
-    table before it wrote (an ``otto test`` run, an unfiltered listing, the
-    collect child), and the child marks a check that found everything
-    current and wrote nothing. The table's own ``generated_at``, and so its
-    TTL, moves only on a whole-tree collection.
-
-    Returns whether the marker was written. A caller that only records a
-    check can ignore it: with no marker, the next TAB checks again, which is
-    only early.
-    """
-    from .cache_maintenance import marker_path
-
-    marker = marker_path(cache_dir, "tests")
-    # Not Path.touch: it swallows a refused utime and reports success.
-    try:
-        os.utime(marker, None)
-    except FileNotFoundError:
-        try:
-            marker.open("a").close()
-        except OSError:
-            return False
-    except OSError:
-        return False
-    return True
-
-
-def tables_check_due(cache_dir: Path) -> bool:
-    """Whether the tables beside *cache_dir*'s cache file are due a check by the collect child.
-
-    Due when the ``tests`` marker is missing, dated after now (the clock
-    stepped back), or older than the check window; see
-    :func:`mark_tables_checked`.
-    """
-    from .cache_maintenance import CHECK_WINDOW_SECONDS, marker_path
-
-    try:
-        age = time.time() - marker_path(cache_dir, "tests").stat().st_mtime
-    except OSError:
-        return True
-    return not 0 <= age < CHECK_WINDOW_SECONDS
+        if unpublishable(table) is not None:
+            continue
+        root = str(table.root)
+        write_record(
+            directory,
+            table_id(root),
+            {"root": root, "table": table.to_json()},
+            inputs=table_inputs(table),
+            ttl_seconds=CACHE_TTL_SECONDS,
+            build_seconds=0.0,
+            reason=None,
+            previous=None,
+            now=now,
+        )
 
 
 # --- env ---------------------------------------------------------------------
@@ -539,7 +525,7 @@ def current_env(project: "Project") -> dict[str, Any]:
         "prefix": install.prefix,
         "pytest": install.pytest,
         "otto": install.otto,
-        "site_packages": {site: _stat_pair(Path(site)) for site in install.site_packages},
+        "site_packages": {str(site): _stat_pair(site) for site in site_packages_dirs()},
         "configs": {str(path): _stat_pair(path) for path in configs},
         "settings": _stat_pair(project.root / TOML_SETTINGS_PATH),
     }
@@ -775,9 +761,110 @@ def tracked_dependency(path: str) -> bool:
     ``PYTHONPATH`` directory.
     """
     parts = Path(path).parts
-    if "site-packages" in parts or "dist-packages" in parts:
+    if any(part in parts for part in _SITE_PARTS):
         return False
     return not path.startswith(_STDLIB)
+
+
+def site_packages_dirs() -> list[Path]:
+    """Return the site-packages directories whose stats stand for every installed distribution.
+
+    The directories holding pytest's and otto's distributions (read once per
+    process, :func:`_installation`): an install, upgrade or removal there
+    moves the directory's mtime, so its one stat covers every file
+    :func:`tracked_dependency` leaves untracked under it. A test table's
+    ``env`` (:func:`current_env`) and the ``registered`` completion
+    sub-cache's inputs both stat these.
+    """
+    return [Path(site) for site in _installation().site_packages]
+
+
+_SITE_PARTS = ("site-packages", "dist-packages")
+"""The directory names :func:`tracked_dependency` leaves to their directory's stat."""
+
+
+def loaded_site_dirs(modules: "Mapping[str, ModuleType]") -> list[Path]:
+    """Return each site directory one of *modules* was loaded from, sorted, once.
+
+    The other half of :func:`tracked_dependency`'s rule: a module under a
+    ``site-packages`` or ``dist-packages`` directory gets no stat of its own,
+    so the directory it came from must be statted, whichever site it is (a
+    user site, a system site a venv sees), not only the ones holding pytest
+    and otto (:func:`site_packages_dirs`).
+    """
+    dirs: set[Path] = set()
+    for module in list(modules.values()):
+        file = _own_attribute(module, "__file__")
+        if not isinstance(file, str) or not Path(file).is_absolute():
+            continue
+        parts = Path(file).parts
+        for index, part in enumerate(parts):
+            if part in _SITE_PARTS:
+                dirs.add(Path(*parts[: index + 1]))
+                break
+    return sorted(dirs)
+
+
+def loaded_module_files(modules: "Mapping[str, ModuleType]") -> list[Path]:
+    """Return the file of each of *modules* that :func:`tracked_dependency` tracks, sorted, once.
+
+    The files a stat can see move: outside the standard library and every
+    ``site-packages`` / ``dist-packages`` directory (those are covered by the
+    interpreter's version and the directories' own stats). A module loaded
+    from a ``.pyc`` alone is named by its ``.pyc``; a built-in, frozen or
+    namespace module (no ``__file__``) by nothing. The completion sub-caches'
+    "what code was loaded" inputs: ``builtin``'s (otto's own modules, in an
+    editable install) and ``registered``'s (what the init modules loaded).
+    """
+    files: set[str] = set()
+    for module in list(modules.values()):
+        file = _own_attribute(module, "__file__")
+        if isinstance(file, str) and Path(file).is_absolute() and tracked_dependency(file):
+            files.add(file)
+    return [Path(file) for file in sorted(files)]
+
+
+def loaded_package_dirs(modules: "Mapping[str, ModuleType]") -> list[Path]:
+    """Return the directory of each of *modules* that is a package, by the same rule, sorted, once.
+
+    Each ``__path__`` entry :func:`tracked_dependency` tracks, namespace
+    packages' included: where a module that appears in the package would be
+    found. A directory's mtime moves when an entry is created, removed or
+    renamed, so its stat sees a new module that no loaded file names (an
+    init package that imports every module it finds in itself). The sibling
+    of :func:`loaded_module_files`, which names the files already loaded.
+    """
+    dirs = {
+        entry
+        for module in list(modules.values())
+        for entry in _package_path(module)
+        if isinstance(entry, str) and Path(entry).is_absolute() and tracked_dependency(entry)
+    }
+    return [Path(entry) for entry in sorted(dirs)]
+
+
+def _own_attribute(module: Any, name: str) -> Any:
+    """Return *name* from *module*'s own namespace, else ``None``; never runs its code.
+
+    ``getattr`` would call a module-level ``__getattr__`` (PEP 562) for an
+    attribute the module lacks, which is the module's own code and may raise
+    anything; ``sys.modules`` may also hold objects that are no module at all.
+    """
+    try:
+        return vars(module).get(name)
+    except TypeError:  # no __dict__
+        return None
+
+
+def _package_path(module: "ModuleType") -> list[Any]:
+    """Return *module*'s ``__path__`` entries: none for a plain module or one that will not list."""
+    path = _own_attribute(module, "__path__")
+    if path is None:
+        return []
+    try:
+        return list(path)
+    except Exception:  # noqa: BLE001 - a module's __path__ is its own code; one that raises names nothing
+        return []
 
 
 def _missing_dependencies(
@@ -1003,9 +1090,8 @@ def projects_at_roots(
 ) -> "list[Project]":
     """Return the *projects* whose root is one of *roots*, in order; every one when ``None``.
 
-    THE choice of the projects a test-name TAB collects or reads tables of:
-    :func:`completion_view` and the live collect child (:func:`live_collect_main`)
-    both make it, by the ``str`` root a project's table is keyed by.
+    THE choice of the projects the live collect child (:func:`live_collect_main`)
+    collects, by the ``str`` root a project's table is keyed by.
     """
     if roots is None:
         return list(projects)
@@ -1014,61 +1100,52 @@ def projects_at_roots(
 
 
 def completion_view(
-    projects: "list[Project]", *, roots: "Sequence[str] | None" = None
+    names: "NamesView | None", *, roots: "Sequence[str] | None" = None
 ) -> CompletionView:
     """Test names and markers for a TAB, answered as the console-script shim answers one.
 
-    Each project's table is read and its ``env`` compared (:func:`current_env`:
-    a handful of ``stat`` calls, whatever the corpus size); nothing a table
-    tracks is stat'ed. A project with no table, another ``env`` or an expired
-    table is cold: this waits once for the collect child
-    (:func:`otto.config.completion_cache.run_collect_child`, bounded, locked,
-    with a cooldown after a failure) and answers from what it wrote, and
-    never offers a cold table. Every other table offers what each record
-    held when pytest last read it (:attr:`ProjectTable.names`), so a file
-    added, edited or deleted since shows up one check late. The check is the
-    collect child's: when one is due (:func:`tables_check_due`), the child
-    is asked for, detached, once the answer is written
-    (:func:`otto.config.completion_cache.request_collect_refresh`).
+    With *names* (the completion fast path's view of the sub-caches), each
+    root's table is read from its record by the shim's own reader
+    (:func:`otto._shim_complete.table_view`): nothing a table tracks is
+    stat'ed, and a table that is absent, of another schema or written by
+    another interpreter or venv offers nothing and is noted
+    missing on the view, which the entry queues for the refresher after the
+    answer. The bounded first build happened before the answer, when the
+    TAB's words were read (``otto.cli.main._cached_names_payload``).
 
-    With the cache off (no cache file) there are no tables to read: the
-    names and markers come from a live collection instead
+    With no view installed (the full path) the tables are read the same way,
+    from a view of this workspace's sub-caches (:func:`otto.subcache.open_view`); nothing
+    is built or queued.
+    With the cache off there are no tables to read: the names and markers come
+    from a live collection instead
     (:func:`otto.config.completion_cache.run_live_collect_child`), and a
     collection that fails offers nothing.
 
     With *roots* (the roots of the projects taking part), only those
-    projects (:func:`projects_at_roots`) are read, waited for or collected
-    live: another project's table is never checked, its being cold never
-    waits. With no project at all at *roots* no table could answer, so the
-    view is empty and nothing is read, collected or asked for, a due check
-    included.
+    projects' tables are read, or collected live; with ``None``, every
+    project's (:func:`otto._shim_complete.every_root`). With *roots* empty no
+    project takes part, so no table could answer: nothing is read or collected.
     """
-    from .completion_cache import request_collect_refresh, run_collect_child, run_live_collect_child
-
-    projects = projects_at_roots(projects, roots)
-    if roots is not None and not projects:
+    if roots is not None and not roots:
         return CompletionView(names=[], markers=[])
-    cache_path = _cache_path()
-    if cache_path is None:
-        live = run_live_collect_child(roots)
-        return CompletionView(names=[], markers=[]) if live is None else CompletionView(**live)
+    if names is None:
+        from ..subcache import locate_workspace_dir, open_view
 
-    def warm() -> list[ProjectTable | None]:
-        """Each project's table, or ``None`` for a cold one."""
-        stored = read_tables(projects)
-        tables: list[ProjectTable | None] = []
-        for project in projects:
-            table = stored.get(str(project.root))
-            cold = table is None or table.env != current_env(project) or _expired(table)
-            tables.append(None if cold else table)
-        return tables
+        names = open_view(locate_workspace_dir(os.environ), os.environ, time.time())
+        if names is None:
+            from .completion_cache import run_live_collect_child
 
-    tables = warm()
-    if any(table is None for table in tables) and run_collect_child():
-        tables = warm()
-    if tables_check_due(cache_path.parent):
-        request_collect_refresh()
-    return _view_of(tables)
+            live = run_live_collect_child(roots)
+            return CompletionView(names=[], markers=[]) if live is None else CompletionView(**live)
+    from .._shim_complete import Handover, every_root, table_view
+
+    if roots is None:
+        try:
+            roots = every_root(names)
+        except Handover:
+            roots = ()
+    tests = table_view(names, list(roots))
+    return CompletionView(names=tests.names, markers=tests.markers)
 
 
 def _view_of(tables: "Iterable[ProjectTable | None]") -> CompletionView:
@@ -1113,21 +1190,6 @@ def _deadline(seconds: float, on_expiry: Callable[[], None]) -> "Generator[None,
         if outer[0]:
             left = max(outer[0] - (time.monotonic() - started), 0.001)
             signal.setitimer(signal.ITIMER_REAL, left, outer[1])
-
-
-def _expire_collect_child(lock: Path) -> None:
-    """End a collect child that ran past its cap: stamp the cooldown, free the lock, exit 1.
-
-    ``os._exit``: the child is mid-collection, possibly inside an import, and
-    nothing it holds is worth unwinding, but for a cache write it may have
-    been in the middle of: its temporary file is removed first.
-    """
-    from .completion_cache import discard_own_temporary_files, stamp_collect_cooldown
-
-    discard_own_temporary_files()
-    stamp_collect_cooldown("timed out")
-    lock.unlink(missing_ok=True)
-    os._exit(1)
 
 
 @dataclass
@@ -1195,54 +1257,4 @@ def live_collect_main(
         )
         view = _view_of(collected.tables)
         json.dump({"names": view.names, "markers": view.markers}, channel)
-    return 0
-
-
-def collect_child_main(
-    load_projects: "Callable[[], list[Project]]",
-    refresh: "Callable[[list[Project]], list[ProjectTable | None]]",
-) -> int:
-    """Bring every project's table up to date, printing nothing: the collect child's whole job.
-
-    Run by :func:`otto.cli.main.entry` in a process of its own, spawned by a
-    completer: waited for when a table is cold, detached when a check of
-    the tables is due. It takes the collect lock first (and exits at once
-    when another process holds it), then arms its deadline
-    (:data:`~otto.config.completion_cache.COLLECT_TIMEOUT_SECONDS`), and only
-    then calls *load_projects*, the bootstrap that imports the projects' init
-    modules: a burst of TABs starts one child that does the work, and a hung
-    init module is stopped like a hung collection. *refresh* is the run's
-    own (``otto.suite.run._refresh_tables``): it seeds a cold table, re-reads
-    what moved in a warm one and leaves a current one as it is. The check
-    is recorded either way (:func:`mark_tables_checked`). A project whose table
-    it could not bring up to date, a directory whose listing did not finish
-    included, stamps the cooldown, as does any other failure, so the next
-    TAB neither waits nor spawns again for a while. Returns the exit code.
-    """
-    from .completion_cache import (
-        COLLECT_LOCK_FILENAME,
-        COLLECT_OWNER_ENV_VAR,
-        _acquire_collect_lock,
-        collect_cooldown_active,
-        stamp_collect_cooldown,
-    )
-
-    cache_path = _cache_path()
-    if cache_path is None or collect_cooldown_active():
-        return 0
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    lock = cache_path.parent / COLLECT_LOCK_FILENAME
-    if not _acquire_collect_lock(lock, owner=os.environ.get(COLLECT_OWNER_ENV_VAR, "")):
-        return 0
-    try:
-        collected = _collect_within_cap(load_projects, refresh, lambda: _expire_collect_child(lock))
-        if collected.failed:
-            stamp_collect_cooldown(f"could not collect project {collected.failed[0]!r}")
-            return 1
-    except Exception as exc:  # noqa: BLE001 — a child that failed says so with its exit code
-        stamp_collect_cooldown(f"{type(exc).__name__}: {exc}")
-        return 1
-    finally:
-        lock.unlink(missing_ok=True)
-    mark_tables_checked(cache_path.parent)
     return 0

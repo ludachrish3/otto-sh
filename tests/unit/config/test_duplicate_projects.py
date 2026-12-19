@@ -116,7 +116,17 @@ def test_help_still_works_beside_a_refused_name(tmp_path):
 
 
 def test_completion_still_works_beside_a_refused_name(tmp_path):
-    comp = {"_OTTO_COMPLETE": "complete_bash", "COMP_WORDS": "otto ", "COMP_CWORD": "1"}
+    from otto.subcache import BUILD_TIMEOUT_ENV_VAR
+    from tests._fixtures.warm_tab import BUILD_TIMEOUT_SECONDS
+
+    comp = {
+        "_OTTO_COMPLETE": "complete_bash",
+        "COMP_WORDS": "otto ",
+        "COMP_CWORD": "1",
+        # A cold home: the TAB waits for the first build as long as a loaded test
+        # machine needs, not the user's two seconds (tests/_fixtures/warm_tab.cli_env).
+        BUILD_TIMEOUT_ENV_VAR: str(BUILD_TIMEOUT_SECONDS),
+    }
     proc = _run(tmp_path, _twins_and_other(tmp_path), cmd=_OTTO, extra=comp)
     assert proc.returncode == 0, proc.stderr
     assert "run" in proc.stdout.split()

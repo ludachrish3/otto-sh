@@ -327,6 +327,12 @@ UNIT_TREES = {
     "instructions": ["tests/unit"],
     "instruction_catalog": ["tests/unit"],
     "home_root": ["tests/unit"],
+    # the TAB's sub-cache records, their refresher and the atomic write they share: read by
+    # the shim and written by the CLI's test runs, docker and tunnel verbs; the e2e shim and
+    # completion trees drive a TAB through the installed binary
+    "subcache": ["tests/unit", "tests/e2e/config", "tests/e2e/cli"],
+    "subcache_refresh": ["tests/unit", "tests/e2e/config", "tests/e2e/cli"],
+    "atomic_file": ["tests/unit"],
     "layout": ["tests/unit"],
     "output_dir": ["tests/unit"],
     "params": ["tests/unit"],

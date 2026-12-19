@@ -45,6 +45,38 @@ def completion_source(**source: Any) -> Callable[[_F], _F]:
     return mark
 
 
+def cached_names_value(key: str, live: "Callable[[], Any]") -> Any:
+    """Return completion payload *key*: the installed view's value, else what *live* answers.
+
+    THE read of a completion payload key, by every completer and by the root
+    group's cached stubs. With a view of the completion sub-caches installed
+    (the fast paths, ``otto.cli.main._cached_names_payload``) the value its
+    sub-cache holds, checked as it is read by the key's validator
+    (``otto.config.completion_cache.NAMES_KEYS``); a key whose sub-cache is
+    absent (a TAB past its first-build deadline) or whose value does not pass
+    reads as the key's empty value, never live: a fast path never bootstraps
+    and never builds. A value that does not pass makes its record unreadable
+    (:meth:`otto.subcache.NamesView.mark_unreadable`), queued for the
+    refresher after the answer as an absent one is. With none installed (the
+    cache off, or the full path after a miss), *live* answers. ``owners`` is read per owned key, by
+    :func:`offered_values`.
+    """
+    from ..registry import get_completion_names
+
+    names = get_completion_names()
+    if names is None:
+        return live()
+    from ..config.completion_cache import NAMES_KEYS, names_value
+    from ..subcache import key_readable
+
+    spec = NAMES_KEYS[key]
+    value = names_value(names, key)
+    if key_readable(key, value):
+        return value
+    names.mark_unreadable(key)  # built as an absent record is, and queued after the answer
+    return None if spec.default is None else spec.default()
+
+
 def selected_lab_names(ctx: typer.Context) -> list[str]:
     """Return the lab(s) selected for this completion, or ``[]`` if none.
 
@@ -106,14 +138,23 @@ def _payload_owners(
 ) -> "dict[str, list[str | None]]":
     """Return *key*'s owner map, under *qualifier* when given: the cache's, else its collector's.
 
-    An installed cache's ``owners`` holds every owned key
-    (``otto.pre_lab_scope.valid_owners``), so it is read as it is.
+    With a view installed, the map is read from the sub-cache that holds it
+    (``owners.<key>``) through the view, which refuses an absent or unusable
+    one as it reads it and marks its record for the build
+    (:meth:`otto.subcache.NamesView.get`, the one decision); a refused map
+    owns nothing, so the values are offered unfiltered.
     """
     from ..registry import get_completion_names
 
-    cached = (get_completion_names() or {}).get("owners")
-    if isinstance(cached, dict):
-        table = cached[key]
+    names = get_completion_names()
+    if names is not None:
+        # Each owned key's map from the sub-cache that holds it, refused by the view
+        # as it reads it (``otto.subcache.NamesView``, the one decision, which marks
+        # its record for the build): none is then read as owning nothing.
+        owners = names.get("owners")
+        table = owners.get(key) if owners is not None else None
+        if not isinstance(table, dict):
+            table = {}
     else:
         from ..config.completion_cache import PAYLOAD_OWNERS
 
@@ -122,7 +163,7 @@ def _payload_owners(
 
             projects = get_projects
         table = PAYLOAD_OWNERS[key](projects())
-    if qualifier is not None:
+    if qualifier is not None and isinstance(table, dict):
         table = table.get(qualifier, {})
     return table if isinstance(table, dict) else {}
 
@@ -180,29 +221,20 @@ def _host_ids_in_lab(ctx: typer.Context) -> list[str]:
     del bootstrap
     from ..config.completion_cache import collect_host_ids
     from ..declared import get_projects
-    from ..registry import get_completion_names
 
     labs = selected_lab_names(ctx)
-    cached = get_completion_names()
-
     if labs:
-        # Lab selected → offer only that lab's hosts. Prefer the per-lab cache
-        # map; fall through to a live, lab-scoped scan on cache miss. The
-        # built-in hosts belong to every lab, so seed them here (the buckets
-        # store pure membership) — matching collect_host_ids' live behaviour.
-        by_lab = cached.get("hosts_by_lab") if cached is not None else None
-        if isinstance(by_lab, dict):
-            from ..host.builtin_hosts import builtin_host_ids
+        # Lab selected → offer only that lab's hosts. The per-lab cache map
+        # when installed; else a live, lab-scoped scan. The built-in hosts
+        # belong to every lab, so seed them here (the buckets store pure
+        # membership) — matching collect_host_ids' live behaviour.
+        by_lab = cached_names_value("hosts_by_lab", lambda: None)
+        if by_lab is None:
+            return collect_host_ids(get_projects(), lab_names=labs)
+        from ..host.builtin_hosts import builtin_host_ids
 
-            return sorted(
-                set(builtin_host_ids()).union(
-                    *(by_lab.get(lab, []) for lab in labs),
-                )
-            )
-        return collect_host_ids(get_projects(), lab_names=labs)
-    if cached is not None and isinstance(cached.get("hosts"), list):
-        return list(cached["hosts"])
-    return collect_host_ids(get_projects())
+        return sorted(set(builtin_host_ids()).union(*(by_lab.get(lab, []) for lab in labs)))
+    return list(cached_names_value("hosts", lambda: collect_host_ids(get_projects())))
 
 
 @dataclass(frozen=True)
@@ -287,15 +319,13 @@ def host_user_completer(flavour: str) -> Callable[[typer.Context, str], list[str
         del bootstrap
         from ..config.completion_cache import collect_logins_by_host
         from ..declared import get_projects
-        from ..registry import get_completion_names
 
         request = host_group_request(ctx)
         if not request.host_id:
             return []
-        cached = get_completion_names()
-        by_host = cached.get("logins_by_host") if cached is not None else None
-        if not isinstance(by_host, dict):
-            by_host = collect_logins_by_host(get_projects())
+        by_host = cached_names_value(
+            "logins_by_host", lambda: collect_logins_by_host(get_projects())
+        )
         entries = by_host.get(request.host_id, [])
         return filter_logins(
             entries if isinstance(entries, list) else [],

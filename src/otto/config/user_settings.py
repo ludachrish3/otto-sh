@@ -54,10 +54,16 @@ _memo: dict[Path, "UserSettingsModel | None"] = {}
 _stat_memo: dict[Path, "os.stat_result | None"] = {}
 
 
+# The homes whose switch-off sentinel this process has already written or found
+# current (_mirror_cache_off), forgotten with the file's memo.
+_mirrored_off: set[str] = set()
+
+
 def clear_user_settings_memo() -> None:
     """Forget the memoized default-path read, so the next load reads the file again."""
     _memo.clear()
     _stat_memo.clear()
+    _mirrored_off.clear()
 
 
 def _stat_file(p: Path) -> "os.stat_result | None":
@@ -88,7 +94,9 @@ def user_settings_path() -> Path:
     Pure in the same sense as ``otto_home()`` itself: a read-only
     code path may ask where the file *would* be without one appearing.
     """
-    return otto_home() / "settings.toml"
+    from ..home_root import USER_SETTINGS_FILENAME
+
+    return otto_home() / USER_SETTINGS_FILENAME
 
 
 def load_user_settings(*, path: "Path | None" = None) -> "UserSettingsModel | None":
@@ -195,14 +203,59 @@ def cache_enabled() -> CacheSetting:
     the source: a broken file must not leave caches the user meant to disable
     running. Not memoized itself — :func:`load_user_settings` is the
     per-process memo.
+
+    A resolution to *off* is mirrored into the completion cache's sentinel
+    (``_mirror_cache_off``), so a hand edit of the file reaches the TAB
+    path at the next full otto command; *on* touches nothing (a stale
+    sentinel is removed by its reader, :func:`otto.home_root.cache_disabled`).
+    Either way the setting is known again in this process
+    (:func:`otto.home_root.setting_resolved`).
     """
     try:
         settings = load_user_settings()
     except ValueError as e:
-        return CacheSetting(on=False, source=str(e))
-    if settings is None or settings.cache is None:
-        return CacheSetting(on=_cache_on(settings), source="default")
-    return CacheSetting(on=_cache_on(settings), source=f"settings.toml: {user_settings_path()}")
+        setting = CacheSetting(on=False, source=str(e))
+    else:
+        source = "default" if settings is None or settings.cache is None else None
+        setting = CacheSetting(
+            on=_cache_on(settings), source=source or f"settings.toml: {user_settings_path()}"
+        )
+    if not setting.on:
+        _mirror_cache_off()
+    from ..home_root import setting_resolved
+
+    setting_resolved()
+    return setting
+
+
+def _mirror_cache_off() -> None:
+    """Write the completion cache's switch-off sentinel unless it is already current.
+
+    The setting is the source of truth; the sentinel lets a TAB, which never
+    reads the settings file, see *off* with one ``stat``. It records this
+    process's one observation of the file (:func:`user_settings_stat`), so it
+    cannot disagree with the setting resolved from it. Once per home per
+    process, best effort: a home that cannot be written keeps whatever it
+    has, and the setting still governs every full command.
+    """
+    from ..home_root import cache_disabled, write_cache_disabled
+
+    home = otto_home()
+    key = str(home)
+    if key in _mirrored_off:
+        return
+    _mirrored_off.add(key)
+    st = user_settings_stat()
+    if st is None:
+        # Not a settings file (a directory, a FIFO), yet a path the reader can stat
+        # as it does a file (otto.home_root.cache_disabled): recorded against that.
+        try:
+            st = user_settings_path().stat()
+        except OSError:  # absent or unreadable: nothing to record against
+            return
+    with contextlib.suppress(OSError):
+        if cache_disabled(key) is not True:
+            write_cache_disabled(key, st.st_mtime_ns, st.st_size)
 
 
 def _edit_user_settings(
@@ -253,7 +306,11 @@ def set_cache_enabled(enabled: bool) -> CacheSetting:
     :class:`~otto.models.settings.UserSettingsModel`, and replaces the file
     atomically. The memo is dropped whether or not anything was written, so
     the returned :func:`cache_enabled` is what the next caller sees, even
-    after an edit made behind the memo's back.
+    after an edit made behind the memo's back. The completion cache's
+    switch-off sentinel follows: turning the cache off writes it (through
+    that :func:`cache_enabled`, the one writer), turning it on removes it
+    (:func:`otto.home_root.clear_cache_disabled`), so the next TAB reads the
+    sub-caches without first finding a stale sentinel.
     """
     import tomlkit
 
@@ -272,6 +329,10 @@ def set_cache_enabled(enabled: bool) -> CacheSetting:
         return True
 
     _edit_user_settings(change)
+    if enabled:
+        from ..home_root import clear_cache_disabled
+
+        clear_cache_disabled(str(otto_home()))
     return cache_enabled()
 
 

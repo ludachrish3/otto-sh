@@ -26,10 +26,13 @@ from pathlib import Path
 
 import pytest
 
+from otto import subcache
 from otto.config import collected_tests as tr
 from otto.config import completion_cache as cc
+from otto.config.completion_cache import subcache_dir
 from otto.config.scope import TOML_SETTINGS_PATH
 from tests._fixtures.project_scaffold import make_project
+from tests._fixtures.subcache_records import rewrite_record, write_fake_record
 
 _T = tr.RecordedTest
 
@@ -226,7 +229,15 @@ def test_every_record_says_when_it_was_read(project):
     assert all(before <= at <= int(time.time()) for at in stamps)
 
 
-def test_a_table_round_trips_through_the_cache_file(project):
+def _table_record(project) -> "subcache.Record | None":
+    """*project*'s table record (``tests-<key>``) in this workspace's sub-cache directory."""
+    directory = subcache_dir()
+    assert directory is not None
+    path = subcache.record_path(str(directory), subcache.table_id(str(project.root)))
+    return subcache.read_record(path)
+
+
+def test_a_table_round_trips_through_its_record(project):
     table = _table(project)
     tr.write_tables([table])
     back = tr.read_table(project)
@@ -234,7 +245,11 @@ def test_a_table_round_trips_through_the_cache_file(project):
     assert back.files == table.files
     assert back.dirs == table.dirs
     assert back.env == table.env
-    raw = json.loads(cc._cache_path().read_text())[cc.COLLECTED_TESTS_KEY][str(project.root)]
+    record = _table_record(project)
+    assert record is not None
+    assert record.payload["root"] == str(project.root)
+    assert record.ttl_seconds == cc.CACHE_TTL_SECONDS
+    raw = record.payload["table"]
     assert raw["schema_version"] == tr.RECORDS_SCHEMA_VERSION == 6
     assert all("source" not in record for record in raw["files"].values())
     # Only the records are stored: every reader, the shim included, derives
@@ -257,89 +272,61 @@ def test_a_table_round_trips_through_the_cache_file(project):
 )
 def test_a_table_from_another_schema_or_malformed_reads_as_empty(project, mangle):
     tr.write_tables([_table(project)])
-    path = cc._cache_path()
-    data = json.loads(path.read_text())
-    mangle(data[cc.COLLECTED_TESTS_KEY][str(project.root)])
-    path.write_text(json.dumps(data))
+    rewrite_record(subcache.table_id(str(project.root)), lambda p: mangle(p["table"]))
     assert tr.read_table(project) is None
 
 
-def test_writing_a_table_keeps_everything_else_in_the_file(project, tmp_path):
-    """Other sections, other namespaces and a live project's table ride along untouched."""
-    path = cc._cache_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    other = tmp_path / "other-sut"
-    other.mkdir()
-    other_project = {"schema_version": 5, "files": {}}
-    path.write_text(
-        json.dumps(
-            {
-                "schema": cc.SCHEMA_VERSION,
-                "sections": {"names": {"payload": {}}},
-                cc.COLLECTED_TESTS_KEY: {str(other): other_project},
-                cc.DYNAMIC_TUNNELS_KEY: {"x": 1},
-            }
-        )
-    )
+def test_writing_a_table_touches_no_other_record(project, tmp_path):
+    """Each table is a record of its own: writing one leaves every other record as it was."""
     tr.write_tables([_table(project)])
-    data = json.loads(path.read_text())
-    assert data["sections"] == {"names": {"payload": {}}}
-    assert data[cc.DYNAMIC_TUNNELS_KEY] == {"x": 1}
-    namespace = data[cc.COLLECTED_TESTS_KEY]
-    assert namespace[str(other)] == other_project
-    assert str(project.root) in namespace
+    other = type("R", (), {"root": tmp_path / "other-sut"})()
+    (tmp_path / "other-sut").mkdir()
+    directory = subcache_dir()
+    assert directory is not None
+    write_fake_record(
+        str(directory),
+        subcache.table_id(str(other.root)),
+        {"root": str(other.root), "table": {"schema_version": 5, "files": {}}},
+        built_at=1.0,
+        checked_at=1.0,
+    )
+    before = Path(subcache.record_path(str(directory), subcache.table_id(str(other.root))))
+    stamp = before.read_bytes()
+    tr.write_tables([_table(project)])
+    assert before.read_bytes() == stamp
+    assert _table_record(project) is not None
 
 
 def test_writing_a_table_starts_the_check_window(project):
-    """Every writer classified the whole table first (a run, a listing, the collect
-    child), so the write restarts the window the shim's background check waits out."""
-    from otto.config.cache_maintenance import MARKER_FILENAMES
+    """Every writer classified the whole table first (a run, a listing, the refresher),
+    so the write restarts the window a TAB's view waits out before queuing a check."""
+    from tests._fixtures.subcache_records import rewrite_record
 
-    marker = cc._cache_path().parent / MARKER_FILENAMES["tests"]
     tr.write_tables([_table(project)])
-    assert marker.is_file()
-    then = time.time() - 3600
-    os.utime(marker, (then, then))
+    rewrite_record(subcache.table_id(str(project.root)), checked_at=time.time() - 3600)
     tr.write_tables([_table(project)])
-    assert time.time() - marker.stat().st_mtime < 60
+    record = _table_record(project)
+    assert record is not None
+    assert time.time() - record.checked_at < 60
 
 
-def test_writing_a_table_prunes_the_tables_of_projects_that_are_gone(project, tmp_path):
-    """The shim parses the whole file on every TAB: a table no project can use is dropped.
-
-    A key that is no directory now (a project root removed or renamed) and a key
-    that is no path at all (a whole-corpus entry an older otto stored under a
-    digest) both go at the next write; a live project's table stays.
-    """
-    path = cc._cache_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    live = tmp_path / "live-sut"
-    live.mkdir()
-    namespace = {
-        "f" * 64: {"schema_version": 3, "generated_at": 1, "names": ["test_old"]},
-        str(tmp_path / "removed-sut"): {"schema_version": 5, "files": {}},
-        str(live): {"schema_version": 5, "files": {}},
-    }
-    path.write_text(json.dumps({cc.COLLECTED_TESTS_KEY: namespace}))
-    tr.write_tables([_table(project)])
-    kept = json.loads(path.read_text())[cc.COLLECTED_TESTS_KEY]
-    assert sorted(kept) == sorted([str(live), str(project.root)])
-
-
-def test_read_tables_reads_every_project_from_one_open(project, tmp_path, monkeypatch):
+def test_read_tables_reads_one_record_per_project(project, tmp_path, monkeypatch):
     tr.write_tables([_table(project)])
     opened: list[str] = []
-    real = Path.read_text
+    real = subcache.read_record
 
-    def read_text(self, *a, **k):
-        opened.append(str(self))
-        return real(self, *a, **k)
+    def read_record(path):
+        opened.append(Path(path).name)
+        return real(path)
 
-    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(subcache, "read_record", read_record)
     missing = type("R", (), {"root": tmp_path / "never"})()
     tables = tr.read_tables([project, missing])
     assert list(tables) == [str(project.root)]
-    assert opened == [str(cc._cache_path())]
+    assert opened == [
+        f"{subcache.table_id(str(project.root))}.json",
+        f"{subcache.table_id(str(tmp_path / 'never'))}.json",
+    ]
 
 
 def test_the_installation_is_where_pytest_really_is():
@@ -754,14 +741,6 @@ def test_a_whole_tree_merge_takes_what_the_collection_listed(project):
     assert after.is_current
     assert _names(after.fresh, project) == ["tests/conftest.py", "tests/test_top.py"]
     assert set(updated.dirs) == {str(tests), str(tests / "sub")}
-
-
-def test_a_rebuild_leaves_the_records_alone(project):
-    tr.write_tables([_table(project)])
-    before = json.loads(cc._cache_path().read_text())[cc.COLLECTED_TESTS_KEY]
-    cc.write_cache([project], [], [])
-    after = json.loads(cc._cache_path().read_text())[cc.COLLECTED_TESTS_KEY]
-    assert after == before
 
 
 # --- dependencies: files a record's tests come from, outside the file itself ------

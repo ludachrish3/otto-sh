@@ -22,7 +22,7 @@ you run them:
 ```text
 ~/.otto/
   <hash8>-<slug>/                   # the workspace home
-    completion_cache.json
+    completion/                     # the completion cache: one small file per sub-cache
     remote_completion_cache.json
     pycache/                        # bytecode of what otto's pytest sessions import
     pytest-cache/                   # pytest's cache for otto test runs

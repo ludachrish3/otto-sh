@@ -3,10 +3,10 @@
 A warm `otto <TAB>` has to run bootstrap and load Typer (which vendors
 click) and rich before it can print a single candidate — none of which the
 answer itself needs. `otto._shim` is a second, much smaller entry point
-that answers a bash TAB straight from the completion cache, standard
-library only, whenever the cache's own bookkeeping says it still describes
-the world. Anything it cannot answer that way runs today's path unchanged;
-see
+that answers a bash TAB straight from the completion sub-caches, standard
+library only, from the records its words need, whatever their age, and
+without a stat of anything they were built from. Anything it cannot answer
+that way runs the full CLI in the same process; see
 {doc}`Shell completion <../../cli/shell-completion>` and
 {doc}`the cache page <../../cli/cache/index>` for the user-facing
 behavior this subsystem serves.
@@ -39,45 +39,31 @@ mirrors, so a change to one side is a deliberate change to both.
 
 ## The entry
 
-`shim` is one of the completion cache's two sections, written in the same
-rebuild as `names`. What the sections are, how they stay fresh, and who
-rebuilds them is on {doc}`completion-cache`. The shim reads these fields of
-its payload (built by `otto.config.completion_tree.build_shim_payload`):
+The shim reads the completion cache's sub-caches: one record file each,
+under `<workspace>/completion/v<schema>-<hash>/`, this otto installation's
+directory. Which records a TAB opens, how it serves a stale one, and how long
+it waits for a missing one are on {doc}`completion-cache`, "The TAB path";
+the shim does that through `otto.subcache.NamesView` and
+`otto.subcache.answer_with_builds`, the same reader the Typer path uses.
 
-- `keys` — the `names` key set as `[path, mtime_ns, size]` triples
-  (`stat_triple`), directories included, so the shim sees a new or removed
-  file by its directory's mtime without running any glob; plus two keys
-  only the shim stats: each project's `.otto/`, so a new products or
-  dev-tools list file is seen without discovering, and the user settings
-  file;
-- `inventory` — the inventory's freshness as a stat check can verify it:
-  `none`, `stat` with the triples of the files a file-derived backend read,
-  or `opaque`, which always hands over (`inventory_block`);
-- `tables` — the project roots whose tables in the test-names cache a
-  test-name or `-m` TAB reads, in order (a TAB reads only those of the
-  projects the run keeps; next section);
-- `tree` — described next.
+At a test-name or `-m` site the shim answers from those projects' tables,
+with the names and markers pytest last recorded. It checks that each table
+is this venv's (its interpreter, venv, installation and settings), but stats
+nothing the table tracks, its pytest config files included; the check of
+those runs in the refresher, at most once per ten-minute window
+({doc}`completion-cache`, "The test-names cache").
 
-The payload holds no TTL. The shim enforces the taint and the `ttl_seconds`
-the writer stored with the `shim` entry and with the `names` entry it also
-serves from, as every reader of a section does ({doc}`completion-cache`,
-"Freshness").
-
-At a test-name or `-m` site the shim answers from those projects' tables in
-the test-names cache (the cache file's `__collected_tests__` namespace),
-with the names and markers pytest last recorded. It checks each table's
-`env` and age, but stats nothing the table tracks; the check of the test
-files runs in a background process, at most once per check window. How the
-tables are written, checked and refreshed is on {doc}`completion-cache`
-("The test-names cache").
-
-When a check fails because the cache itself is stale, the hand-over carries
-`stale=True` and the TAB that finds it rebuilds the cache
-({doc}`completion-cache`, "Who reads, who refreshes").
+A hand-over is never about the cache's freshness: the shim hands over only a
+TAB it does not model ("The resolver", below) or every TAB with the cache
+off. The Typer path that answers a handed-over TAB is given the view the shim
+read, so it reads no record twice.
 
 ## The tree
 
-The tree is the bootstrapped command graph, serialised once per cache write.
+The tree is the bootstrapped command graph, serialised by the refresher's
+build and stored in two records: otto's own tree in `builtin`, and what the
+projects and plugins add to it in `registered` (`grafts`, `node_candidates`),
+composed again at answer time.
 A `Node` is `{name, params, commands, group}`; `group` is the *parser's*
 shape, not "has subcommands" — it records whether the underlying class is a
 `TyperGroup` or a leaf `TyperCommand`, which is what actually decides how
@@ -87,10 +73,10 @@ separator, and a `Source` describing how to answer it (`static`, `payload`,
 `tests`, `markers`, `observed`, `echo`, `none`, or `live`). `otto test`'s `NAMES` is a
 variadic positional with a `tests` source and no separator, so each word
 completes one test name. Host verbs get their own
-layer: the root node carries a `host_classes` map from each host class name
-to that class's verb nodes, since a verb shared across classes can have a
-different signature per class; the resolver picks the right map once it
-knows the typed host id's class. A `payload` source may also be
+layer: the `host_views` record holds a map from each host class name to
+that class's verb nodes, since a verb shared across classes can have a
+different signature per class; the resolver opens it, and picks the right
+map, once it knows the typed host id's class. A `payload` source may also be
 `host_scoped`: the resolver keeps the typed host id and the host group's
 `--term`, and the source reads that host's bucket of `logins_by_host`
 (`--user` on the host verbs), filtered by the source's `flavour` and the
@@ -127,7 +113,8 @@ always right.
 
 A TAB offers only what the run's projects contribute
 ({ref}`project-scope-help` is the rule), and the shim decides that from the
-`names` payload's scope metadata ({doc}`completion-cache`, "The sections")
+cached scope metadata (`project_scopes` and the owner maps;
+{doc}`completion-cache`, "What each payload key holds")
 without loading a lab. Every decision in it (splitting `-I`/`-E`, normalising
 names, the pre-lab verdict over `lab_patterns`, the required closure, and
 admission by kind) is made in one place, `otto.pre_lab_scope`, a standard-library
@@ -147,7 +134,7 @@ every descent as it carries `root_lab_values`, and returns the leaf's
   `owners[key]`, or with one the run keeps;
 - a test-name or `-m` site (`_kept_roots`, mirroring
   `otto.cli.completers.offered_roots`) reads only the kept projects' tables,
-  so a dropped project's cold table never sends the TAB over, and with no
+  so a dropped project's missing table is never waited for, and with no
   kept project no table is read and no check of them is asked for;
 - under a node recorded `"scoped": false`, none of the three filters
   (`_filtering`, mirroring `otto.cli.invoke.scoping_applies`).
@@ -160,39 +147,32 @@ before TAB followed the run's projects. A TAB that can drop a project, an
 `-E` or a lab selected in a workspace that declares a scope, imports it: one
 more module.
 `tests/unit/test_shim.py` pins the leaf as the shim's only deferred
-first-party import, beside `subprocess`. Scope metadata the leaf's validators
-refuse hands the TAB over as stale.
+first-party import but one, `otto.subcache_refresh` (with `subprocess`), which
+only a TAB that builds a missing record imports. Scope metadata the
+payload checks refuse reads as absent, and its record is rebuilt.
 
-Two small decisions are kept as named mirrors instead of calls, because
-importing the leaf for them would cost a TAB that otherwise needs no leaf:
+Two small decisions the shim needs whatever the scope live in the
+completion leaf it always loads (`otto.subcache`), not in the scope leaf:
 
-- `_NORMALIZE_RE`, the slug normalisation of `workspace_key`, the same
-  decision as `otto.pre_lab_scope.normalize`; pinned by
-  `tests/unit/shim/test_resolver.py`.
-- `valid_str_list`, the leaf's element-by-element check of the lists a
-  `-l` or `-m` TAB reads whatever the projects declare (`offered_labs`,
-  `labs`, `builtin_markers`); pinned by `tests/unit/shim/test_scope_filter.py`.
-  Which lab list `-l` reads is the leaf's `lab_universe_offered`, asked only
-  when an `-I` word is on the line.
+- `_NORMALIZE_RE`, the slug normalisation of `workspace_key`, a mirror of
+  `otto.pre_lab_scope.normalize`; `tests/unit/shim/test_resolver.py` pins
+  the whole key against `otto.config.home.workspace_key`.
+- `valid_str_list`, the element-by-element check of the lists a `-l` or `-m`
+  TAB reads whatever the projects declare (`offered_labs`, `labs`,
+  `builtin_markers`): one of the payload checks every reader asks
+  (`otto.subcache.PAYLOAD_CHECKS`). Which lab list `-l` reads is the scope
+  leaf's `lab_universe_offered`, asked only when an `-I` word is on the line.
 
 ## The window
 
-A successful validation pass of the `names` key set leaves a marker file
-beside the cache (`otto.config.cache_maintenance.MARKER_FILENAMES`); a
-marker fresher than the
-cache, not dated after the current time, and under `SHIM_WINDOW_SECONDS` (60)
-old lets the next TAB skip the stat pass entirely. A marker dated in the
-future — the clock stepped back — is not trusted: it would pass the
-fresher-than-the-cache check against every rewrite, and its window would last
-the size of the step plus the minute. Because the marker must be at least as
-new as the cache's own mtime, rewriting the cache invalidates it
-automatically — nothing has to remember to delete it. The marker
-lifecycle under the cache commands is on {doc}`../../cli/cache/index`.
-
-The second marker, `tests`, is not a window over a stat pass: it records when
-the test-names cache was last checked, and a test-name TAB starts the next check
-once it is `CHECK_WINDOW_SECONDS` (ten minutes) old ({doc}`completion-cache`,
-"The collect child").
+There is no window over a stat pass any more: a TAB stats nothing a record
+tracks. Each record has a check window instead (60 seconds; ten minutes for
+a test table), and the first TAB after it lapses queues the refresher's
+check of that record's inputs. A change to a tracked file therefore reaches
+TAB about a minute, plus one TAB, plus the rebuild, after it is made. The
+rules, and what the cache can miss and for how long, are on
+{doc}`completion-cache` ("The check window", "What it can miss, and for how
+long").
 
 **Known inequalities**, beyond the window itself:
 
@@ -214,28 +194,46 @@ once it is `CHECK_WINDOW_SECONDS` (ten minutes) old ({doc}`completion-cache`,
 A TAB's file-operation cost is decided by the path that answers it, not by
 the kind of its parameter. There are two families of path:
 
-- **The shim answers** from the cache once it has validated it. The
-  validation is either the `names` stat pass or the test-names tables, and
-  what the source kind does after that (`payload`, `static`, `none`,
-  `observed`, `tests`, `markers`) is in-memory work over data the validation
-  already loaded.
+- **The shim answers** from the sub-cache records its words need, read
+  whatever their age and without a stat of anything they track; what the source kind
+  does after that (`payload`, `static`, `none`, `observed`, `tests`,
+  `markers`) is in-memory work over the records already read.
 - **The full CLI answers** after a hand-over. Its cost is whatever the
   completer does once it runs.
 
 The import budget (`scripts/import_budget.py`; what it counts and how its
-ceilings work is on {doc}`../startup-performance`) measures one warm surface
-for each of these cost profiles. Each is gated in every Python minor's
-ceilings file. `unix+templated` is two labs [combined with
+ceilings work is on {doc}`../startup-performance`) measures each kind of TAB
+in each state its sub-caches can be in (`TAB_KINDS`, `Surface.subcache_state`):
+
+- **window** (`completion_<kind>_warm`): every record the TAB reads is inside
+  its check window, so it opens them and starts nothing;
+- **due** (`completion_project_due`): `registered` is past its window, so the
+  TAB answers, then queues it for the refresher; the refresher's own count is
+  printed as `tracked_refresher_due`;
+- **missing** (`completion_<kind>_cold`): a fresh home, so the TAB has the
+  refresher build what it reads and waits for it (with the build's deadline
+  lifted, so the answer is the built one); the refresher's count is printed
+  beside the TAB's.
+
+The TAB's own counts are gated in every Python minor's ceilings file,
+the bytes it reads from the cache (`cache_read_bytes`) among them. `unix+templated` is two labs [combined with
 `+`](../../cli/selecting-a-lab.md#combining-labs-with-): the generated project's json `unix`
 lab and the `templated` lab its jsonnet source renders, so one answer holds a host
 from each.
 
 | Surface | The TAB | What it measures |
 |---|---|---|
-| `completion_project_warm` | `otto <TAB>` | the shim's command menu after the `names` stat pass; it stands for every command-name, option-name and host-verb menu |
-| `completion_host_warm` | `otto -l unix+templated host <TAB>` | a `payload` site the shim answers, with a jsonnet lab source in the `names` key set |
-| `completion_test_warm` | `otto test T<TAB>` | a test-name site the shim answers from the test-names tables, starting no collect child |
-| `completion_docker_observed_warm` | `otto docker logs --parent test1 <TAB>` | an `observed` site the shim answers from `__docker_observed__` |
+| `completion_project_warm` | `otto <TAB>` | the shim's command menu from `builtin` and `registered` |
+| `completion_labs_warm` | `otto -l <TAB>` | the lab names, from `labs_hosts` |
+| `completion_host_warm` | `otto -l unix+templated host <TAB>` | a `payload` site the shim answers, with a host the jsonnet lab source renders |
+| `completion_host_verbs_warm` | `otto host test1 <TAB>` | a host's verbs, from its class's view in `host_views` |
+| `completion_instructions_warm` | `otto run <TAB>` | the project's instructions, from `registered` |
+| `completion_options_warm` | `otto test --<TAB>` | a verb's options, from the command tree |
+| `completion_instruction_options_warm` | `otto run with-option --<TAB>` | an instruction's own option, from `registered` |
+| `completion_test_warm` | `otto test T<TAB>` | a test-name site the shim answers from the project's test table, starting no refresher |
+| `completion_docker_observed_warm` | `otto docker logs --parent test1 <TAB>` | an `observed` site the shim answers from the `docker_observed` record |
+| `completion_project_due` | `otto <TAB>` | the same menu with `registered` past its window: the answer, then the queue |
+| `completion_<kind>_cold` | each window TAB but `docker_observed`'s, on a fresh home | the bounded build: the TAB that started the refresher and waited for it |
 | `completion_project_handover` | `otto tunnel remove <TAB>` | a `live` site: the hand-over and the completer behind it |
 | `completion_hosts_past_sep_handover` | `otto tunnel add --hosts` past its first comma (the measured TAB types `test1,`) | a list past its separator: the hand-over, host discovery and the narrowing to test1's segment |
 | `completion_remote_path_hit` | `otto host budget-ssh get <TAB>` | a remote path whose listing is cached: bootstrap, the reservation gate (no `[reservations]`), the lab and the cached listing |
@@ -244,14 +242,17 @@ from each.
 **A count is kept only from the path it names.** Each surface's measured
 run must prove which path answered and what it answered, or its count
 neither gates nor is recorded. A shim surface proves that the full CLI never
-loaded (`SHIM_DENY`) and that the run took the `names` stat leg rather than
-the marker window's skip; a hand-over surface proves that its completer's
-module loaded. Every TAB surface but `completion_project_handover` checks
-its answer, and every one checks that `completion_cache.json` (and the
-remote-path sidecar) did not change across the run, so a TAB that found the
-cache stale and rebuilt it cannot pass as the warm path. Each check is a
-`Surface` field in the script (`expect_not_loaded`, `expect_loaded`,
-`expect_answer`, `expect_answer_exact`, `stat_leg`, `cache_unchanged`).
+loaded (`SHIM_DENY`); a window surface also that the TAB started no refresher
+(`WINDOW_DENY`: neither `otto.subcache_refresh` nor `subprocess` loaded), a
+due one that it did, and a cold one that the refresher ran (its
+`refresher.json` written by the run). A hand-over surface proves that its
+completer's module loaded. Every TAB surface but `completion_project_handover`
+checks its answer, and every warm one checks that no sub-cache record or
+publication lock (and no remote-path sidecar) changed across the run, so a
+TAB that built or refreshed a record cannot pass as the warm path. Each check
+is a `Surface` field in the script (`expect_not_loaded`, `expect_loaded`,
+`expect_answer`, `expect_answer_exact`, `window_leg`, `cache_unchanged`,
+`subcache_state`).
 `completion_host_warm`'s rendered host (`expect_answer_templated`) is asked
 only of an interpreter that loads a jsonnet binding; on one with none (CPython
 3.15 on aarch64 today) the result notes the dropped line in `proofs_skipped`,
@@ -305,7 +306,7 @@ surface that is:
 
 The test also fails on a listed site that no longer exists or no longer
 hands over. `VARIANT_SURFACES` names the measured completion surfaces no site
-maps to (`completion_project_warm`, `completion_remote_path_hit_reserved`),
+maps to (the menus, the due and cold states, `completion_remote_path_hit_reserved`),
 so a surface that nothing reaches fails too. Adding a surface is in
 [Contributing](../../contributing.md#the-import-budget).
 
@@ -344,7 +345,6 @@ to change, and a change to one side is a change to both:
   from its own parse of `COMP_WORDS`.
 - **Host-class verbs:** the serialised per-class views the shim reads, and
   `HostGroup.scoped_names` (`otto.cli.expose`), which the full CLI calls.
-- **Staleness:** the shim's stat pass and the Python readers' digests.
 - **The run's projects:** only the plumbing ("The run's projects", above):
   `otto.cli.invoke.offered_scope` and `_offer_scope`,
   `otto.cli.invoke.offered_names` and `_offered_commands`,
@@ -363,15 +363,18 @@ The names without a module are in `otto._shim_complete`.
 ## Where the code lives
 
 - `otto._shim` — console-script entry point; decides `--version`, a bash
-  TAB, or a hand-off to `otto.cli.main.entry`.
-- `otto._shim_complete` — the resolver: locate the cache, validate it, parse
-  `COMP_WORDS`, answer. Standard library only.
+  TAB, or a hand-off to `otto.cli.main.entry`, and queues what the answer
+  found due once it is written.
+- `otto._shim_complete` — the resolver: locate the workspace, parse
+  `COMP_WORDS`, read the records the words need, answer. Standard library
+  only.
+- `otto.subcache` — the sub-cache reader the shim and the Typer path share
+  (`NamesView`, `answer_with_builds`, `compose_tree`, `PAYLOAD_CHECKS`).
+  Standard library only.
+- `otto.subcache_refresh` — the refresher lock, requests and spawn, imported
+  only by a TAB that queues or builds a record.
 - `otto.config.completion_tree` — the tree serialiser (`serialize_tree`,
-  `build_shim_payload`, `inventory_block`); slow (write) path only.
-- `otto.config.cache_sections` — the `shim` section's registration, its
-  digest composed from `names` ({doc}`completion-cache`).
-- `otto.config.cache_maintenance` — the marker filenames and the `names`
-  window constant, and the `clear`/`prune` walk that removes them.
+  `split_tree`); the refresher's build only.
 - `tests/unit/shim/test_differential.py` — the equality proof.
 - `scripts/import_budget.py` — the TAB surfaces and the site map
   ("What a TAB costs, and how it is measured", above).

@@ -33,12 +33,12 @@ tab-completion values. A backend opts in by implementing the optional
 that can't list users simply omit it and `--holder` still accepts free-form
 input.
 
-The values are cached with the same policy as host ids (otto's completion cache,
-invalidated by the settings fingerprint and `otto cache clear`), except that a
-project that configures a reservation backend gets a short cache lifetime
-(minutes, not a day). A missing or expired cache is rebuilt by the next TAB
-(or root `otto --help`), which asks the backend once; a backend that fails
-to list users yields no suggestions rather than an error.
+The values are kept in otto's completion cache for five minutes at a time.
+A TAB answers from what is kept, and once they are older the cache's
+background refresher asks the backend again; the first TAB, with nothing kept
+yet, waits for that answer a couple of seconds at most. A backend that fails
+to list users yields no suggestions rather than an error, and
+`otto cache clear` drops what is kept.
 
 Real situations where `--holder` is the right tool:
 

@@ -12,9 +12,7 @@ too. ``-l <TAB>`` itself offers the writer's ``offered_labs``, whatever
 """
 
 import json
-import os
 import subprocess
-import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -28,6 +26,7 @@ from otto.config import collected_tests as ct
 from otto.config import completion_cache as cc
 from otto.config.completion_cache import ObservedDockerState
 from tests._fixtures.clickctx import chain
+from tests._fixtures.subcache_records import PayloadView
 
 pytestmark = pytest.mark.usefixtures("scope_world")
 
@@ -72,8 +71,10 @@ def _names(**keys: Any) -> "dict[str, Any]":
 def warm(monkeypatch):
     """Install *names* as the completion snapshot: ``warm(names)``."""
 
-    def install(names: "dict[str, Any]") -> None:
-        monkeypatch.setattr("otto.registry.get_completion_names", lambda: names)
+    def install(names: "dict[str, Any]") -> PayloadView:
+        view = PayloadView(names)
+        monkeypatch.setattr("otto.registry.get_completion_names", lambda: view)
+        return view
 
     return install
 
@@ -261,125 +262,15 @@ def test_an_installed_caches_owners_answer_even_an_empty_map(warm, no_collector)
     assert tab(_ctx("docker", "build", labs=["beta1"]), "") == ["a-img", "b-img"]
 
 
-# --- test names: the kept projects' tables, and nothing of the others ----------
-
-
-def _table(*names: str, env: int = 1) -> SimpleNamespace:
-    return SimpleNamespace(env={"v": env}, names=list(names), markers=[f"m_{n}" for n in names])
-
-
-@pytest.fixture
-def tables(monkeypatch, tmp_path):
-    """``a``'s table is cold (another ``env``), ``b``'s and ``lib``'s warm; records each check.
-
-    The tables were last checked just now (a fresh ``tests`` marker beside the
-    cache), so no check is due until a test dates the marker (:func:`_date_check`).
-    """
-    checked: "list[str]" = []
-    stored = {
-        "/projects/a": _table("test_a", env=0),
-        "/projects/b": _table("test_b"),
-        "/projects/lib": _table("test_lib"),
-    }
-
-    def read_tables(projects):
-        return {str(p.root): stored[str(p.root)] for p in projects if str(p.root) in stored}
-
-    def current_env(project):
-        checked.append(project.name)
-        return {"v": 1}
-
-    def wait() -> bool:
-        checked.append("waited")
-        return False
-
-    def spawn() -> None:
-        checked.append("spawned")
-
-    monkeypatch.setattr(ct, "_cache_path", lambda: tmp_path / "cache.json")
-    monkeypatch.setattr(ct, "read_tables", read_tables)
-    monkeypatch.setattr(ct, "current_env", current_env)
-    monkeypatch.setattr(ct, "_expired", lambda table: False)
-    _date_check(tmp_path, "fresh")
-    monkeypatch.setattr(cc, "run_collect_child", wait)
-    monkeypatch.setattr(cc, "request_collect_refresh", spawn)
-    monkeypatch.setattr("otto.registry.get_completion_names", lambda: None)
-    return checked
-
-
-def _date_check(cache_dir, when: str) -> None:
-    """Date the tables' last check beside *cache_dir*: ``fresh``, ``expired`` or ``missing``."""
-    from otto.config.cache_maintenance import CHECK_WINDOW_SECONDS, marker_path
-
-    marker = marker_path(cache_dir, "tests")
-    if when == "missing":
-        marker.unlink(missing_ok=True)
-        return
-    marker.touch()
-    if when == "expired":
-        then = time.time() - CHECK_WINDOW_SECONDS - 60
-        os.utime(marker, (then, then))
-
-
-@pytest.mark.parametrize("when", ["missing", "expired"])
-def test_no_kept_project_asks_for_no_check(tables, tmp_path, when):
-    from otto.cli.test import _markers_completer, _names_completer
-    from otto.suite.markers import OTTO_MARKERS
-
-    _date_check(tmp_path, when)
-    # No project's patterns match `zeta1`: no table could answer, so none is checked.
-    ctx = _ctx("test", labs=["zeta1"])
-    assert _names_completer(ctx, "") == []
-    assert _markers_completer(_ctx("test", labs=["zeta1"]), "") == sorted(OTTO_MARKERS)
-    assert tables == []
-    # Positive control: a project that takes part has the due check asked for.
-    assert _names_completer(_ctx("test", labs=["beta1"]), "") == ["test_b"]
-    assert tables == ["b", "spawned"]
-
-
-def test_a_dropped_projects_test_names_are_not_offered(tables):
-    from otto.cli.test import _names_completer
-
-    assert _names_completer(_ctx("test", labs=["beta1"]), "") == ["test_b"]
-
-
-def test_dropped_cold_table_neither_waits_nor_spawns(tables):
-    from otto.cli.test import _names_completer
-
-    assert _names_completer(_ctx("test", labs=["beta1"]), "") == ["test_b"]
-    # a's cold table: its environment is not even checked, so nothing waits or spawns.
-    assert tables == ["b"]
-    # Without the lab, a takes part, and its cold table is waited for once.
-    tables.clear()
-    _names_completer(_ctx("test"), "")
-    assert tables == ["a", "b", "lib", "waited"]
-
-
-def test_required_dropped_project_payloads_hidden(tables, warm, no_collector):
-    from otto.cli.test import _names_completer
-
+def test_required_dropped_project_payloads_hidden(warm, no_collector):
     # a keeps lib in sight (its standalone instructions run), but the walk and
-    # `otto test` skip lib: none of its test names or docker names are offered.
+    # `otto test` skip lib: none of its test tables or docker names are offered.
+    # The test names themselves are read through the shim's table reader, so the
+    # differential holds them (tests/unit/shim/test_differential.py, scoped_world).
     assert offered_roots(_ctx("test", labs=["alpha1"])) == ["/projects/a"]
-    assert "test_lib" not in _names_completer(_ctx("test", labs=["alpha1"]), "")
-    assert tables == ["a", "waited"]
     warm(_names(owners={"docker_use_cases": {"lib-uc": ["lib"], "a-uc": ["a"]}}))
     ctx = _ctx("docker", "compose", "up", labs=["alpha1"])
     assert offered_values(ctx, "docker_use_cases", ["a-uc", "lib-uc"]) == ["a-uc"]
-
-
-def test_builtin_markers_survive_zero_kept_tables(tables):
-    from otto.cli.test import _markers_completer
-    from otto.suite.markers import OTTO_MARKERS
-
-    # No project's patterns match `zeta1`: no table is read, otto's markers remain.
-    ctx = _ctx("test", labs=["zeta1"])
-    assert offered_roots(ctx) == []
-    assert _markers_completer(ctx, "") == sorted(OTTO_MARKERS)
-    assert tables == []
-    assert _markers_completer(_ctx("test", labs=["beta1"]), "") == sorted(
-        {"m_test_b", *OTTO_MARKERS}
-    )
 
 
 # --- the cache-off live child ------------------------------------------------
@@ -391,13 +282,13 @@ def test_cache_off_live_child_collects_kept_roots_only(monkeypatch):
 
     started: "list[dict[str, str]]" = []
 
-    def wait_for_child(command, *, stdout):
+    def wait_for_child(command):
         started.append(command.env)
         return subprocess.CompletedProcess(
             command.argv, 0, stdout=json.dumps({"names": ["test_b"], "markers": []})
         )
 
-    monkeypatch.setattr(ct, "_cache_path", lambda: None)
+    monkeypatch.setattr("otto.subcache.open_view", lambda *_args: None)  # the cache is off
     monkeypatch.setattr(cc, "_wait_for_child", wait_for_child)
     monkeypatch.setattr("otto.registry.get_completion_names", lambda: None)
     monkeypatch.delenv(cc.COLLECT_ROOTS_ENV_VAR, raising=False)
@@ -466,21 +357,24 @@ def test_a_cold_lab_tab_under_an_include_asks_every_lab(monkeypatch):
 
 
 @pytest.mark.parametrize("bad", [["alpha1", 3], "alpha1", [None]])
-def test_malformed_labs_under_an_include_fall_back_to_the_live_answer(warm, monkeypatch, bad):
+def test_malformed_labs_under_an_include_offer_nothing_and_never_go_live(warm, monkeypatch, bad):
+    """With a view installed a TAB never loads the lab: a value that fails its check is empty."""
     from otto.cli.main import lab_completer
 
     monkeypatch.setattr(cc, "collect_lab_names", lambda projects: ["live1"])
-    warm(_names(labs=bad, offered_labs=["alpha1"]))
-    assert lab_completer(_ctx(include=["a"]), "") == ["live1"]
+    view = warm(_names(labs=bad, offered_labs=["alpha1"]))
+    assert lab_completer(_ctx(include=["a"]), "") == []
+    assert view.unreadable == ["labs"], "its record is unreadable: built as an absent one is"
 
 
 @pytest.mark.parametrize("bad", [["alpha1", 3], "alpha1", [None], [["alpha1"]]])
-def test_malformed_offered_labs_fall_back_to_the_live_answer(warm, monkeypatch, bad):
+def test_malformed_offered_labs_offer_nothing_and_never_go_live(warm, monkeypatch, bad):
     from otto.cli.main import lab_completer
 
     monkeypatch.setattr(cc, "collect_offered_lab_names", lambda projects: ["live1"])
-    warm(_names(offered_labs=bad))
-    assert lab_completer(_ctx(), "") == ["live1"]
+    view = warm(_names(offered_labs=bad))
+    assert lab_completer(_ctx(), "") == []
+    assert view.unreadable == ["offered_labs"]
 
 
 @pytest.mark.parametrize("key", ["labs", "offered_labs", "builtin_markers"])

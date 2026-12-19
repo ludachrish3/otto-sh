@@ -1157,17 +1157,21 @@ def _reset_user_settings_memo(_hermetic_otto_home: None):
     ``_hermetic_otto_home`` is ONE directory per xdist worker, so every test
     on a worker shares the same memo key and the same ``settings.toml`` path:
     a read cached by, or a file left behind by, an earlier test (say
-    ``[cache] enabled = false``) would answer for this one. The file is
+    ``[cache] enabled = false``) would answer for this one. The file, and
+    the completion cache's switch-off sentinel beside it, are
     removed before and after every test, so no test anywhere
     can leave it for the next. It requests ``_hermetic_otto_home`` so the
     unlink can never reach the real ``~/.otto/settings.toml``, whatever order
     the autouse fixtures happen to run in.
     """
     from otto.config.user_settings import clear_user_settings_memo, user_settings_path
+    from otto.home_root import DISABLED_SENTINEL
 
     def reset() -> None:
         clear_user_settings_memo()
         user_settings_path().unlink(missing_ok=True)
+        # The completion cache's switch-off sentinel, which `otto cache disable` writes beside it.
+        (user_settings_path().parent / DISABLED_SENTINEL).unlink(missing_ok=True)
 
     reset()
     yield

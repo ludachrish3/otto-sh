@@ -15,7 +15,9 @@ from pathlib import Path
 
 import pytest
 
+from otto.subcache import SPECS, locate_workspace_dir, schema_dir
 from tests._fixtures.generated_project import generate_project
+from tests._fixtures.subcache_records import rewrite_record, warm_subcaches
 from tests._fixtures.warm_tab import (
     TYPER_ENTRY,
     cli_env,
@@ -174,12 +176,6 @@ def broken_project(tmp_path):
     return project, cli_env(project, tmp_path / "home")
 
 
-def _cache_file(home: Path) -> Path:
-    found = list(home.rglob("completion_cache.json"))
-    assert found, f"no completion cache under {home}"
-    return found[0]
-
-
 def test_cold_cache_help_still_lists_third_party_commands(plugin_project):
     """Cache-or-load: a cold cache must fall back to a full load, never degrade.
 
@@ -205,6 +201,7 @@ def test_warm_help_is_byte_identical_to_cold_help(plugin_project):
     _project, env = plugin_project
     cold = run_otto(env, "--help")
     assert cold.returncode == 0, cold.stderr
+    warm_subcaches(env, tables=False)  # the records root help reads, built by the refresher
     warm = run_otto(env, "--help")
     assert warm.returncode == 0, warm.stderr
 
@@ -232,6 +229,7 @@ def test_warm_help_runs_no_user_code(plugin_project):
     marker = _arm_marker(project)
     run_otto(env, "--help")
     assert marker.is_file(), "the cold run did not import the init module at all"
+    warm_subcaches(env, tables=False)  # the refresher's bootstrap imports it too
     marker.unlink()
 
     run_otto(env, "--help")
@@ -243,7 +241,7 @@ def test_every_root_help_spelling_takes_the_fast_path(plugin_project, argv):
     """Bare ``otto``, ``--help`` and ``-h`` all render the root screen."""
     project, env = plugin_project
     marker = _arm_marker(project)
-    run_otto(env, "--help")  # seed
+    warm_subcaches(env, tables=False)  # seed: the records root help reads
     marker.unlink()
 
     result = run_otto(env, *argv)
@@ -261,55 +259,25 @@ def test_subcommand_help_still_takes_the_full_path(plugin_project, argv):
     """
     project, env = plugin_project
     marker = _arm_marker(project)
-    run_otto(env, "--help")  # seed the cache so the fast path is available at all
+    warm_subcaches(env, tables=False)  # seed the records so the fast path is available at all
     marker.unlink()
 
     run_otto(env, *argv)
     assert marker.is_file(), f"{argv} took the root-help fast path"
 
 
-def test_a_broken_init_module_writes_a_tainted_cache(broken_project):
-    """Bootstrap errors must not be cached away.
-
-    A contained init failure means the collected names are partial. The
-    broken file's stats are stable until someone edits it, so the digest
-    would never move — an untainted write would serve that partial screen
-    silently and forever. Both halves are asserted: the taint reaches disk,
-    and the NEXT run consequently takes the full path (which is observable
-    because the full path re-prints the framed warning).
-    """
-    _project, env = broken_project
-    first = run_otto(env, "--help")
-    assert first.returncode == 0, first.stderr
-    assert "failed to load genproject_instructions" in first.stderr
-
-    data = json.loads(_cache_file(Path(env["OTTO_HOME"])).read_text())
-    assert data["sections"]["names"]["tainted"] is True
-    assert data["sections"]["shim"]["tainted"] is True
-
-    second = run_otto(env, "--help")
-    assert second.returncode == 0, second.stderr
-    assert "failed to load genproject_instructions" in second.stderr, (
-        "the tainted names section was served — the warning went silent"
-    )
-    # And the screen stayed complete: the command registered before the raise
-    # is still listed, because the full load ran again.
-    assert "before-boom" in second.stdout
-
-
 def _corrupt_names(env: dict, key: str, value) -> None:
-    """Seed the cache, then replace one key of its ``names`` payload.
+    """Build the records, then replace one key of the sub-cache that holds it.
 
-    The digest is over the project's FILES, so editing the payload leaves the
-    section perfectly valid — which is the point: the shape check is the only
-    thing standing between a corrupt entry and click's help/completion
+    The record's inputs are the project's FILES, so editing the payload leaves
+    it perfectly current — which is the point: the shape check is the only
+    thing standing between a corrupt record and click's help/completion
     pipeline.
     """
-    assert run_otto(env, "--help").returncode == 0
-    cache = _cache_file(Path(env["OTTO_HOME"]))
-    data = json.loads(cache.read_text())
-    data["sections"]["names"]["payload"][key] = value
-    cache.write_text(json.dumps(data))
+    warm_subcaches(env, tables=False)
+    [holder] = [spec.id for spec in SPECS if key in spec.keys]
+    directory = schema_dir(locate_workspace_dir(env))
+    rewrite_record(holder, lambda payload: payload.update({key: value}), directory=directory)
 
 
 @pytest.mark.parametrize(
@@ -323,12 +291,12 @@ def _corrupt_names(env: dict, key: str, value) -> None:
     ],
 )
 def test_a_corrupt_names_payload_falls_back_to_the_full_load(plugin_project, commands):
-    """A malformed ``commands`` must cost a bootstrap, not a traceback.
+    """A malformed ``commands`` must cost root help a bootstrap, not a traceback.
 
     The root group iterates ``commands`` — and indexes into each entry — deep
     inside click's help pipeline, outside any containment ``entry()`` can
-    offer, so the shape is checked one level DEEP at the point the snapshot is
-    installed.
+    offer, so help checks the shape one level DEEP before it installs the
+    view (``otto.cli.main.HELP_CHECKED_KEYS``).
 
     ``commands`` ONLY: root help never touches ``instructions`` (it belongs
     to ``otto run``), so parametrizing this test over it would add a case
@@ -361,143 +329,42 @@ def _complete(env: dict, comp_words: str, comp_cword: str) -> subprocess.Complet
 
 
 @pytest.mark.parametrize(
-    (
-        "key",
-        "value",
-        "comp_words",
-        "comp_cword",
-        "expected",
-        "compare_to_control",
-        "project_fixture",
-    ),
+    ("key", "value", "comp_words", "unoffered"),
     [
+        pytest.param("commands", {"plug": "x"}, "otto ", "plug", id="commands-not-a-list"),
         pytest.param(
-            "commands",
-            {"plug": "x"},
-            "otto ",
-            "1",
-            "plug",
-            False,
-            "plugin_project",
-            id="commands-not-a-list",
+            "commands", ["plug", "other"], "otto ", "plug", id="commands-list-of-non-dicts"
         ),
-        pytest.param(
-            "commands",
-            ["plug", "other"],
-            "otto ",
-            "1",
-            "plug",
-            False,
-            "plugin_project",
-            id="commands-list-of-non-dicts",
-        ),
-        # `instructions` reaches `_attach_cached_stubs`, which iterates it
-        # RAW — a different consumer from `commands`, on a different argv,
-        # and one root help never exercises. It compares against a control
-        # run of the SAME completion against the clean warm cache: "no crash"
-        # is not the property that matters here, "same answer as an
-        # uncorrupted cache" is. That comparison only HAS power while the
-        # control is non-empty — it lists `install`.
-        pytest.param(
-            "instructions",
-            "nope",
-            "otto run ",
-            "2",
-            "install",
-            True,
-            "plugin_project",
-            id="instructions-not-a-list",
-        ),
+        # `instructions` reaches `_with_cached_stubs`, which iterates it RAW — a
+        # different consumer from `commands`, on a different argv.
+        pytest.param("instructions", "nope", "otto run ", "install", id="instructions-not-a-list"),
     ],
 )
 def test_a_corrupt_names_payload_never_tracebacks_into_the_shell(
-    request, key, value, comp_words, comp_cword, expected, compare_to_control, project_fixture
+    plugin_project, key, value, comp_words, unoffered
 ):
-    """THE SIBLING SITE. Completion must fall through, never crash the shell.
+    """THE SIBLING SITE. The Typer path's completion must answer, never crash the shell.
 
-    ``entry()``'s completion branch and its root-help branch read the same
-    section for the same reasons; the first cut of this task shape-checked
-    only one of them, and the unchecked one was the branch whose own comment
-    reads "Completion must never traceback into the shell". A corrupt cache
-    turned a silent fallback into a rendered rich traceback and an empty
-    completion list, mid-TAB.
+    Through ``entry()`` itself: the shim answers ``otto <TAB>`` from the tree,
+    never from ``commands``.
 
-    Parametrized over EVERY key the fast path hands to a raw iterator, each
-    on the argv that reaches it, against the project named by *project_fixture*.
-    *expected* is the name the fallback bootstrap must then produce. For
-    ``instructions``, *compare_to_control* proves the stronger
-    property directly: the corrupted run's stdout is BYTE-IDENTICAL to a clean
-    run of the exact same completion, i.e. the fallback bootstrap produced the
-    SAME answer a warm-but-uncorrupted cache would have, not merely "rc 0 and
-    no traceback".
-
-    EVERY control must be non-empty or that comparison is decorative — it can
-    only catch a name appearing, never a name being lost, and losing names is
-    the regression direction a degraded serve produces.
+    ``entry()``'s completion branch reads the same records as its root-help
+    branch; a TAB checks each key as it reads it
+    (``otto.cli.completers.cached_names_value``), and one that does not pass
+    reads as empty: the TAB offers none of that key's names, and loads nothing
+    live (the sub-caches' rule: a TAB never bootstraps). The positive control
+    is the same TAB over the sound record, which offers the name.
     """
-    _project, env = request.getfixturevalue(project_fixture)
-    control = None
-    if compare_to_control:
-        run_otto(env, "--help")  # warm the cache before it is corrupted
-        control = _complete(env, comp_words, comp_cword)
-
+    project, env = plugin_project
+    marker = _arm_marker(project)
+    warm_subcaches(env, tables=False)
+    assert unoffered in typer_tab(env, comp_words), "control: offered from a sound record"
     _corrupt_names(env, key, value)
+    marker.unlink(missing_ok=True)
 
-    result = _complete(env, comp_words, comp_cword)
-    assert result.returncode == 0, result.stderr
-    assert "Traceback" not in result.stderr
-    if expected is not None:
-        assert expected in result.stdout, (
-            f"the fallback bootstrap should have produced {expected!r}: {result.stdout!r}"
-        )
-    if control is not None:
-        assert result.stdout == control.stdout, (
-            "a corrupted cache produced different completion output than an "
-            "uncorrupted one — the fallback bootstrap must be indistinguishable "
-            f"to the user: corrupted={result.stdout!r} control={control.stdout!r}"
-        )
-
-
-def test_a_tainted_cache_is_not_rewritten_on_every_invocation(broken_project):
-    """A tainted entry is never served, so rewriting it is pure cost.
-
-    And it is not a one-off: the entry the write replaces is byte-for-byte
-    the entry that was just refused, so a workspace with a broken init module
-    would rewrite the cache on EVERY invocation, forever — defeating the skip
-    Task 5 shipped, on Task 5's own rationale (a write on a network
-    filesystem needs a commit and invalidates client cache), at exactly the
-    moment a user is TABbing repeatedly to work out what broke.
-    """
-    _project, env = broken_project
-    run_otto(env, "--help")
-    cache = _cache_file(Path(env["OTTO_HOME"]))
-    first = cache.stat().st_mtime_ns
-
-    second = run_otto(env, "--help")
-    # The warning still prints — the taint keeps the FULL PATH, and only the
-    # redundant write is skipped.
-    assert "failed to load genproject_instructions" in second.stderr
-    assert cache.stat().st_mtime_ns == first, "a tainted entry was rewritten unchanged"
-
-
-def test_editing_the_broken_init_still_rewrites_the_tainted_cache(broken_project):
-    """...and the skip must not defeat invalidation.
-
-    The other direction of the pair, mirroring Task 5's. Touching the broken
-    file moves the ``names`` digest (it is a resolved init path), so the
-    stored entry is no longer current and the write has to land — otherwise
-    fixing the file could never take effect.
-    """
-    project, env = broken_project
-    run_otto(env, "--help")
-    cache = _cache_file(Path(env["OTTO_HOME"]))
-    first = cache.stat().st_mtime_ns
-
-    init = project / "pylib" / "genproject_instructions.py"
-    init.write_text(init.read_text() + "\n# edited, still broken\n")
-
-    run_otto(env, "--help")
-    assert cache.stat().st_mtime_ns != first, "a moved digest did not rewrite the tainted entry"
+    offered = typer_tab(env, comp_words)  # exit 0 and no traceback, or it fails
+    assert unoffered not in offered, offered
+    assert not marker.exists(), "a corrupt record made the TAB load the project"
 
 
 def test_completion_serves_names_despite_a_stale_tests_section(plugin_project):
@@ -516,7 +383,7 @@ def test_completion_serves_names_despite_a_stale_tests_section(plugin_project):
     """
     project, env = plugin_project
     marker = _arm_marker(project)
-    run_otto(env, "--help")  # seed
+    warm_subcaches(env, tables=False)  # what both readers read, built by the refresher
     assert marker.is_file()
     marker.unlink()
 
@@ -563,7 +430,7 @@ def test_the_typer_fast_path_completes_the_test_verbs_flags(tmp_path):
         _TEST_VERB_INIT + f"\nopen({str(marker)!r}, 'a').close()\n"
     )
     env = cli_env(project, tmp_path / "home")
-    run_otto(env, "--help")  # seed
+    warm_subcaches(env, tables=False)  # seed: the records the TAB reads
     assert marker.is_file()
     marker.unlink()
 
@@ -684,7 +551,7 @@ def test_the_typer_fast_path_completes_a_covering_flag_on_cov_and_on_a_plugin_co
     project = generate_project(tmp_path, files=4, dirs=1)
     marker = _armed(project, _COVERING_INIT)
     env = cli_env(project, tmp_path / "home")
-    run_otto(env, "--help")  # seed
+    warm_subcaches(env, tables=False)  # seed: the records the TAB reads
     assert marker.is_file()
     marker.unlink()
 
@@ -707,7 +574,7 @@ def test_a_warm_tab_and_a_cold_tab_agree_where_the_live_command_would_stop(tmp_p
 
     words = "otto plug nest leaf --"
     cold = cold_tab(env, tmp_path / "cold-home", words)
-    run_otto(env, "--help")  # seed
+    warm_subcaches(env, tables=False)  # seed: the records the TAB reads
     warm = typer_tab(env, words)
     assert warm == cold
     assert warm.count("--debug-level") == 1, warm
@@ -740,7 +607,7 @@ def test_a_cold_tab_and_a_warm_tab_give_the_same_flags_under_a_selection(tmp_pat
         selection: cold_tab(env, tmp_path / f"cold-home-{i}", words)
         for i, (selection, words) in enumerate(lines.items())
     }
-    run_otto(env, "--help")  # seed
+    warm_subcaches(env, tables=False)  # seed: the records the TAB reads
     for selection, words in lines.items():
         warm = typer_tab(env, words)
         assert every & set(warm) == _SELECTED[selection], (selection, warm)
@@ -789,7 +656,7 @@ def test_a_reused_class_is_offered_warm_on_every_command_that_uses_it(tmp_path, 
     """
     env, lines = _REUSE_WORLDS[reuse](tmp_path)
     cold = {words: cold_tab(env, tmp_path / "cold-home", words) for words in lines}
-    run_otto(env, "--help")  # seed
+    warm_subcaches(env, tables=False)  # seed: the records the TAB reads
     for words in lines:
         warm = typer_tab(env, words)
         assert "--reach" in warm, (words, warm)
@@ -823,7 +690,7 @@ def test_a_repeated_switch_is_offered_again_after_it_is_given_on_every_path(tmp_
     words = "otto plug nest leaf --feature --"
     cold = cold_tab(env, tmp_path / "cold-home", words)
     assert {"--feature", "--no-feature"} <= set(cold), cold
-    run_otto(env, "--help")  # seed
+    warm_subcaches(env, tables=False)  # seed: the records the TAB reads
     assert without_installers(typer_tab(env, words)) == without_installers(cold)
     assert without_installers(shim_tab(env, words)) == without_installers(cold)
 
@@ -872,7 +739,7 @@ def test_an_instruction_that_does_not_accept_is_offered_no_registered_flag_on_ev
     cold = cold_tab(env, tmp_path / "cold-home", words)
     assert "--reach" not in cold, cold
     assert "--reach" in cold_tab(env, tmp_path / "cold-home-heat", "otto run heat --")
-    run_otto(env, "--help")  # seed
+    warm_subcaches(env, tables=False)  # seed: the records the TAB reads
     # Typer's completion installers stay apart on a `run` leaf. Refs #1383
     assert without_installers(typer_tab(env, words)) == without_installers(cold)
     assert without_installers(shim_tab(env, words)) == without_installers(cold)
@@ -898,7 +765,7 @@ container completer falls back to the default parent, which a cold TAB outside
 
 @pytest.fixture(scope="module")
 def shim_world(tmp_path_factory) -> "tuple[dict, Path]":
-    """The shim fixture project with a written cache, and its init marker unarmed."""
+    """The shim fixture project with a written cache and sub-caches, and its init marker unarmed."""
     from tests._fixtures.shim_project import make_shim_project
 
     root = tmp_path_factory.mktemp("shim-world")
@@ -908,6 +775,7 @@ def shim_world(tmp_path_factory) -> "tuple[dict, Path]":
     init.write_text(init.read_text() + f"\nopen({str(marker)!r}, 'a').close()\n")
     env = cli_env(project, root / "home")
     assert run_otto(env, "--help").returncode == 0  # seed
+    warm_subcaches(env)  # what the shim reads, built by the refresher's own bootstrap
     assert marker.is_file()
     marker.unlink()
     return env, marker

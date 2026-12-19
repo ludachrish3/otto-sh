@@ -117,6 +117,18 @@ def test_expand_lab_files_dedupes_keeping_first_seen_order(tmp_path: Path) -> No
     assert found == [d / "lab.json", d / "extra.json"]
 
 
+def test_expand_lab_files_resolves_nothing_for_a_single_file(tmp_path, monkeypatch) -> None:
+    """One file cannot repeat itself: no ``lstat`` per path component is paid to ask."""
+    d = tmp_path / "lab"
+    write_lab_json(d / "lab.json", [HOST])
+
+    def refuse(self, strict=False):
+        raise AssertionError(f"resolved {self}")
+
+    monkeypatch.setattr(Path, "resolve", refuse)
+    assert expand_lab_files([d], rule=JSON_FILE_RULE) == [d / "lab.json"]
+
+
 def test_duplicate_element_across_files_of_one_source_errors(tmp_path: Path) -> None:
     write_lab_json(tmp_path / "one.json", [HOST], declare_labs=False)
     write_lab_json(tmp_path / "two.json", [dict(HOST, ip="10.0.0.9")], declare_labs=False)

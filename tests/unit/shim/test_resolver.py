@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from otto import _shim_complete as sc
+from otto import subcache
 
 
 def _param(flags, name, *, takes_value=True, multiple=False, nargs=1, source=None, sep=None):
@@ -190,9 +191,7 @@ NAMES = {
         ],
     },
 }
-TESTS = sc.TestNames(
-    names=["test_a", "test_b", "test_gen"], markers=["deep", "slow", "smoke"], check_due=False
-)
+TESTS = sc.TestNames(names=["test_a", "test_b", "test_gen"], markers=["deep", "slow", "smoke"])
 ROOT_OPTIONS = ["--lab", "-l", "--field", "--debug", "--xdir", "-x", "--out", "-o", "--help", "-h"]
 
 
@@ -200,7 +199,7 @@ def _answer(words: str, cword: int, env: dict | None = None, tests: "sc.TestName
     parts = sc.split_arg_string(words)
     args, frag = parts[1:cword], (parts[cword] if cword < len(parts) else "")
     tree = _tree()
-    res = sc.resolve(tree, args, NAMES["host_classes_by_id"])
+    res = sc.resolve(tree, args, NAMES["host_classes_by_id"].get)
     return sc.complete(tree, res, frag, env or {}, sc.Payloads(NAMES, tests))
 
 
@@ -425,7 +424,7 @@ def test_a_required_node_key_is_indexed_never_guessed():
     tree = _tree()
     del tree["name"]
     with pytest.raises(KeyError):
-        sc.resolve(tree, ["-l", "east", "host"], NAMES["host_classes_by_id"])
+        sc.resolve(tree, ["-l", "east", "host"], NAMES["host_classes_by_id"].get)
 
 
 def test_site_of():
@@ -467,7 +466,7 @@ def test_workspace_key_matches_the_product(tmp_path: Path, monkeypatch):
         [str(app_web), str(app_core)],
     ]
     for corpus in corpora:
-        assert sc.workspace_key(corpus) == workspace_key([Path(p) for p in corpus])
+        assert subcache.workspace_key(corpus) == workspace_key([Path(p) for p in corpus])
 
 
 def _covered_leaf():
@@ -496,7 +495,7 @@ def _covered_leaf():
 
 def _at(leaf, candidates, run_scope=None):
     """A walk standing on *leaf*, reading *candidates* under *run_scope*."""
-    return sc.Resolution(leaf, candidates=candidates, run_scope=run_scope)
+    return sc.Resolution(leaf, candidates=lambda: candidates, run_scope=run_scope)
 
 
 def test_candidate_rows_are_unioned_after_the_nodes_own_params():
@@ -505,7 +504,7 @@ def test_candidate_rows_are_unioned_after_the_nodes_own_params():
     flags = [p["flags"] for p in sc._options(leaf, _at(leaf, candidates))]
     assert flags == [["--own"], ["--a"], ["--c", "-c"], ["--help", "-h"]]
     tree = {"name": "otto", "group": True, "params": [], "commands": {"leaf": leaf}}
-    res = sc.resolve(tree, ["leaf", "-c", "x"], {}, candidates)
+    res = sc.resolve(tree, ["leaf", "-c", "x"], {}.get, lambda: candidates)
     assert res.option_values == {"c": "x"}
     assert sc.complete(tree, res, "--", {}, sc.Payloads({})) == ["--own", "--a", "--help"]
 
@@ -547,10 +546,10 @@ def test_a_use_of_a_project_the_run_drops_offers_nothing_on_the_walk_or_in_the_a
     dropped = _Kept({"q"})
     flags = [p["flags"] for p in sc._options(leaf, _at(leaf, candidates, dropped))]
     assert flags == [["--own"], ["--a"], ["--help", "-h"]]
-    res = sc.resolve(tree, ["leaf", "--a", "x"], {}, candidates, dropped)
+    res = sc.resolve(tree, ["leaf", "--a", "x"], {}.get, lambda: candidates, dropped)
     assert sc.complete(tree, res, "--", {}, sc.Payloads({})) == ["--own", "--help"]
     with pytest.raises(sc.Handover, match="unknown option '-c'"):
-        sc.resolve(tree, ["leaf", "-c", "x"], {}, candidates, dropped)
+        sc.resolve(tree, ["leaf", "-c", "x"], {}.get, lambda: candidates, dropped)
     kept = _Kept({"p"})
     flags = [p["flags"] for p in sc._options(leaf, _at(leaf, candidates, kept))]
     assert flags == [["--own"], ["--a"], ["--c", "-c"], ["--help", "-h"]]

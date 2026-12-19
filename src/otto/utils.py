@@ -204,6 +204,31 @@ def kept_path_spelling(entry: str) -> str:
     return path if os.path.isabs(path) else os.path.join(os.getcwd(), path)  # noqa: PTH109, PTH117, PTH118
 
 
+_CLOCK_REALTIME_COARSE = 5
+"""Linux's ``CLOCK_REALTIME_COARSE`` id (``<linux/time.h>``), which :mod:`time` does not name."""
+
+
+def file_clock_ns() -> int:
+    """Return now on the clock a file's mtime is stamped from, never later than that clock.
+
+    Linux stamps a written file from the coarse realtime clock: the last
+    tick, up to a tick behind :func:`time.time_ns`. A bootstrap start read
+    from the fine clock would date a file written just after it, in the same
+    tick, as written before it (an edit the bootstrap may not have loaded,
+    stored as if it had); read from the coarse clock, every later write is
+    dated at or after it. A file written in the same tick just before the
+    start is dated at it too, and is stored as unknown: one more rebuild,
+    the safe side. Elsewhere, or where that clock cannot be read, the fine
+    clock.
+    """
+    if sys.platform == "linux":
+        try:
+            return time.clock_gettime_ns(_CLOCK_REALTIME_COARSE)
+        except OSError:
+            pass
+    return time.time_ns()
+
+
 @functools.cache
 def root_key(path: str) -> str:
     """Return the comparison key of a root in its kept spelling: its ``os.path.realpath``.
@@ -333,7 +358,9 @@ def atomic_write_bytes(
 
     *pending*: a set the temporary's name sits in while it exists, for a
     caller that may leave by ``os._exit`` mid-write and must remove the
-    temporary first (``otto.config.completion_cache``).
+    temporary first. No caller passes it now; it goes with its mirror
+    (``otto.atomic_file.write_then_rename``), whose differential test drives
+    both, in one change.
 
     *exclusive*: create *path* only if it does not exist. The complete
     temporary is hard-linked into place, which fails rather than replaces

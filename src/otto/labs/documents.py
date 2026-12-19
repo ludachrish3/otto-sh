@@ -149,7 +149,17 @@ def expand_lab_files(
     seen: set[Path] = set()
 
     def add(candidate: Path) -> None:
-        """Append *candidate* unless some earlier entry already named that file."""
+        """Append *candidate* unless some earlier entry already named that file.
+
+        Each candidate is resolved only once a second one arrives: a source
+        that names one file (the common case) pays no ``lstat`` per path
+        component to be told it does not repeat itself.
+        """
+        if not found:
+            found.append(candidate)
+            return
+        if not seen:
+            seen.add(found[0].resolve())
         key = candidate.resolve()
         if key in seen:
             logger.debug(f"lab path {candidate} already contributed by an earlier entry")

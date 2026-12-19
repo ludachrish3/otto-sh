@@ -3,14 +3,12 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 from otto.config import completion_cache as cc
 from otto.config.completion_cache import collect_logins_by_host
 from otto.config.project import Project
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.labdata import json_lab_sources, write_lab_json
-from tests._fixtures.project_scaffold import touch_settings
 
 _CREDS = [
     {"login": "u", "password": "hunter2"},
@@ -68,41 +66,14 @@ def test_empty_without_projects():
     assert collect_logins_by_host([]) == {}
 
 
-def test_write_and_read_round_trip_and_no_password_is_written(tmp_path, monkeypatch):
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    mock_project = MagicMock()
-    mock_project.name = "sut"  # a scope record stores the name
-    mock_project.root = tmp_path / "sut"
-    mock_project.root.mkdir()
-    touch_settings(mock_project.root)
-    mock_project.init = []
-    mock_project.libs = []
-    mock_project.tests = []
-    mock_project.settings = {}
-    entries = {"u1": [{"login": "u", "protocols": [], "proxy": False}]}
-    cc.write_cache([mock_project], instructions=[], hosts=["u1"], logins_by_host=entries)
-    out = cc.read_cache([mock_project])
-    assert out is not None
-    assert out["logins_by_host"] == entries
-    raw = cc._cache_path().read_text()
-    assert "hunter2" not in raw
-    assert "toor" not in raw
-    assert json.loads(raw)["schema"] == cc.SCHEMA_VERSION
-
-
-def test_read_cache_rejects_a_malformed_login_map(tmp_path, monkeypatch):
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path))
-    mock_project = MagicMock()
-    mock_project.name = "sut"  # a scope record stores the name
-    mock_project.root = tmp_path / "sut"
-    mock_project.root.mkdir()
-    touch_settings(mock_project.root)
-    mock_project.init = []
-    mock_project.libs = []
-    mock_project.tests = []
-    mock_project.settings = {}
-    cc.write_cache([mock_project], instructions=[], hosts=[])
-    data = json.loads(cc._cache_path().read_text())
-    data["sections"]["names"]["payload"]["logins_by_host"] = ["not", "a", "dict"]
-    cc._cache_path().write_text(json.dumps(data))
-    assert cc.read_cache([mock_project]) is None
+def test_the_login_map_holds_no_password_and_passes_its_check(tmp_path):
+    """The ``labs_hosts`` record's ``--user`` map: logins only, never a secret, and a valid map."""
+    project = _project(
+        tmp_path, [{"ip": "1.1.1.1", "element": "u1", "labs": ["e"], "creds": _CREDS}]
+    )
+    entries = collect_logins_by_host([project])
+    stored = json.dumps(entries)
+    assert "hunter2" not in stored
+    assert "toor" not in stored
+    assert cc.names_key_valid({"logins_by_host": entries}, "logins_by_host")
+    assert not cc.names_key_valid({"logins_by_host": ["not", "a", "dict"]}, "logins_by_host")

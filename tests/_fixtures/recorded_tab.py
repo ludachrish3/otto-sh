@@ -9,12 +9,14 @@ The TAB itself travels in the environment the caller passes, as a shell sends
 it: ``_OTTO_COMPLETE``, ``COMP_WORDS`` and ``COMP_CWORD``, beside ``OTTOPATH``
 and ``OTTO_HOME``.
 
-- :func:`record_cold_tab` records the TAB as it finds the home (a cold cache
-  hands over and rebuilds it).
-- :func:`record_warm_tab` first establishes the warm starting state every
-  recording shares, then proves the TAB took the stat leg.
-- :func:`prime_tab` is one unrecorded TAB after a seed, so the ``names``
-  marker exists before the first recording.
+- :func:`record_cold_tab` records the TAB as it finds the home (a missing
+  sub-cache is built by the refresher while the TAB waits, bounded).
+- :func:`record_warm_tab` first primes the same TAB (:func:`prime_tab`), then
+  proves the recorded one took the window leg, as the harness's window surfaces
+  do: it built nothing and queued nothing.
+- :func:`prime_tab` is one unrecorded TAB, so every sub-cache it reads
+  exists before the first recording.
+- :func:`settle` waits until no refresher holds the workspace's lock.
 - :func:`assert_same_cost` compares two recordings' file work.
 """
 
@@ -25,7 +27,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from otto import _shim_complete
+from otto import subcache
 from tests._fixtures.budget_harness import load_harness
 
 _CHILD = """
@@ -66,7 +68,13 @@ _PRIME = "import sys\nsys.argv = ['otto']\nfrom otto import _shim\n_shim.main()\
 """The same TAB through the same entry, unrecorded."""
 
 _HARNESS = load_harness()
-"""The import-budget harness, which owns the warm stat leg's staging and verdict."""
+"""The import-budget harness, which owns the wait for a refresher after a seed."""
+
+WINDOW_LEG_DENY = frozenset(_HARNESS.WINDOW_DENY) - frozenset(_HARNESS.SHIM_DENY)
+"""What only a TAB that started the refresher imports: the harness's window-leg proof."""
+
+SETTLE_SECONDS = 60.0
+"""How long :func:`settle` waits for a refresher a TAB started to finish."""
 
 COST_FIELDS = ("opens", "listdirs", "sockets", "stats")
 """The file work :func:`assert_same_cost` compares, each as a multiset of paths or events."""
@@ -115,45 +123,50 @@ def record_cold_tab(tmp_path: Path, env: dict[str, str], name: str) -> RecordedT
     return _record(tmp_path, env, name)
 
 
-def _cache_dir(env: dict[str, str]) -> str:
-    """The directory of the cache the TAB in *env* reads, where its markers live."""
-    return str(Path(_shim_complete.locate_cache(env)).parent)
+def settle(env: dict[str, str]) -> None:
+    """Wait until no refresher holds the lock of the workspace the TAB in *env* reads.
 
-
-def tab_marker(env: dict[str, str], which: str) -> Path:
-    """The *which* marker (``names`` or ``tests``) of the cache the TAB in *env* reads."""
-    return Path(_shim_complete.marker_path(_cache_dir(env), which))
+    A TAB that built a missing sub-cache past its deadline, or queued a due
+    one, leaves the refresher running; the next recording must not race it.
+    """
+    _HARNESS.settle_refresher(env, SETTLE_SECONDS)  # the harness's own wait after a seed
 
 
 def record_warm_tab(
     tmp_path: Path, env: dict[str, str], name: str, *, inject: str = ""
 ) -> RecordedTab:
-    """Record a warm TAB from the one starting state, and prove it took the stat leg.
+    """Record a warm TAB from the one starting state, and prove it took the window leg.
 
-    The harness stages the leg and judges it (``stage_stat_leg`` and
-    ``stat_leg_ending`` in ``scripts/import_budget.py``), the same pair its
-    warm surfaces use: the ``names`` marker backdated, the ``tests`` one
-    fresh, and the TAB must create or touch the ``names`` marker.
+    The starting state: the same TAB run once unrecorded and any refresher it
+    started waited out (:func:`prime_tab`), so every sub-cache the TAB's words
+    read exists. The proof is the import-budget harness's window leg
+    (``WINDOW_DENY`` in ``scripts/import_budget.py``): the TAB loaded neither
+    :mod:`otto.subcache_refresh`, which only a TAB that found a sub-cache
+    missing (the bounded build) or due (the queue behind the answer)
+    imports, nor ``subprocess``, which only starting the refresher does, so
+    it read records inside their windows and nothing else.
     """
-    stamp = _HARNESS.stage_stat_leg(_cache_dir(env))
+    prime_tab(env)
     tab = _record(tmp_path, env, name, inject=inject)
-    ending = _HARNESS.stat_leg_ending(stamp)
-    assert ending is None, ending
+    started = WINDOW_LEG_DENY & set(tab.modules)
+    assert not started, f"the TAB built or queued a sub-cache ({started}): not the window leg"
     return tab
 
 
 def prime_tab(env: dict[str, str]) -> None:
-    """Run the TAB *env* carries once, unrecorded, so the ``names`` marker exists after a seed.
+    """Run the TAB *env* carries once, unrecorded, and wait out the refresher it started.
 
-    Otherwise the first recording is the one that opens the marker to create
-    it, and every later one only touches it.
+    Afterwards every sub-cache the TAB reads exists and is inside its check
+    window, so the first recording is a warm one.
     """
     done = subprocess.run(
         [sys.executable, "-c", _PRIME], env=env, capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, done.stderr
-    names = tab_marker(env, "names")
-    assert names.exists(), f"the priming TAB left no names marker ({names})"
+    settle(env)
+    directory = subcache.schema_dir(subcache.locate_workspace_dir(env))
+    builtin = Path(subcache.record_path(directory, "builtin"))
+    assert builtin.exists(), f"the priming TAB left no builtin sub-cache ({builtin})"
 
 
 def assert_same_cost(a: RecordedTab, b: RecordedTab) -> None:
