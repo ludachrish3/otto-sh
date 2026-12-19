@@ -458,7 +458,7 @@ def proxied_cell(
         switch_user=switch_user,
         switch_user_direct=switch_user is not None,
         switch_user_stand_in=False,
-        switch_user_may_sudo=facts.switch_user_may_sudo,
+        switch_user_sudo=facts.switch_user_sudo,
         proxy_users=proxy_users_on(transformed, term, family=family),
         login_stand_in=stand_in,
         login=leg_login,
@@ -473,8 +473,9 @@ class CellSudo:
     password_sudo: bool
     """:attr:`~tests.conformance._resolved.ResolvedCell.password_sudo`."""
 
-    switch_user_may_sudo: bool
-    """:attr:`~tests.conformance._resolved.ResolvedCell.switch_user_may_sudo`."""
+    switch_user_sudo: "SudoFact | None"
+    """:attr:`~tests.conformance._resolved.ResolvedCell.switch_user_sudo`: the second
+    user's whole fact, ``None`` where the cell has no second user."""
 
     login_sudo: "SudoFact | None"
     """:attr:`~tests.conformance._resolved.ResolvedCell.login_sudo`."""
@@ -507,7 +508,7 @@ def cell_sudo(
         return None
     return CellSudo(
         password_sudo=asked and own is not None and own.may_sudo and own.asks_password,
-        switch_user_may_sudo=other is not None and other.may_sudo,
+        switch_user_sudo=other,
         login_sudo=own,
     )
 
@@ -714,6 +715,24 @@ def switch_user_on(entry: "dict[str, Any]", term: str, *, family: str) -> "str |
         if cred.get("password"):
             return name
     return None
+
+
+def root_cred_on(entry: "dict[str, Any]", term: str, *, family: str) -> bool:
+    """Whether *entry* declares root over *term* with a password, so ``user="root"`` can be
+    answered.
+
+    Read off the lab entry, as :func:`switch_user_on` is: a cred that applies to
+    *term*, names ``root``, carries a password and no ``proxy``. Where none is
+    declared otto refuses ``user="root"`` once ``su`` asks for a password
+    (``LoginProxyError``), by design. A local or embedded host has none.
+    """
+    if family != UNIX:
+        return False
+    return any(
+        cred.get("login") == ROOT_LOGIN and cred.get("password") and "proxy" not in cred
+        for cred in entry.get("creds", [])
+        if term in cred.get("protocols", [term])
+    )
 
 
 def proxy_users_on(entry: "dict[str, Any]", term: str, *, family: str) -> "tuple[ProxyUser, ...]":

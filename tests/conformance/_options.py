@@ -28,10 +28,19 @@ from otto.host.host import BaseHost, ShellCommand
 from otto.host.identity import ROOT_LOGIN
 from otto.host.privilege import SUDO_PROMPT_SHAPE
 from otto.logger.mode import LogMode
+from otto.result import CommandResult
 from otto.utils import Status
-from tests.conformance._entry import EXEC, issue
+from tests.conformance._cells import RUNNER_LOCAL_KINDS
+from tests.conformance._entry import EXEC, RUN, issue
 from tests.conformance._log import logged_output, records_containing
-from tests.conformance._resolved import ResolvedCell, SudoFact
+from tests.conformance._resolved import (
+    ELEVATION,
+    PROXY,
+    STAND_IN,
+    ResolvedCell,
+    SudoFact,
+    Target,
+)
 from tests.conformance._sample import cell_label
 
 REFUSED_USER = "otto-cf-nobody"
@@ -41,6 +50,121 @@ REFUSED_USER = "otto-cf-nobody"
 def fresh_token() -> str:
     """A word no shell prints by itself, fresh per call."""
     return f"otto-cf-{secrets.token_hex(4)}"
+
+
+Got = CommandResult | BaseException
+"""What a call gave back: its value, or an error a judge reads."""
+
+
+def completed(got: CommandResult) -> bool:
+    """Whether *got* did not run out of time.
+
+    A plain result the frame read as never run (rc -1, not timed out) is
+    completed: its record arrived, which is a traced shell's known break.
+    """
+    return not got.timed_out
+
+
+def answered(result: CommandResult) -> str:
+    """*result* as a failure message shows it: its status, whether it timed out, its value."""
+    timed = ", timed out" if result.timed_out else ""
+    return f"answered {result.retcode}{timed} {result.output!r}"
+
+
+def described(got: Got) -> str:
+    """*got* as a failure message shows it: :func:`answered`, or the error's class and text."""
+    if isinstance(got, BaseException):
+        return f"raised {type(got).__name__}: {got}"
+    return answered(got)
+
+
+def _account_word(account: str) -> str:
+    """A pattern for *account* as a word of its own, never inside another name."""
+    return rf"(?<![\w-]){re.escape(account)}(?![\w-])"
+
+
+def naming_another(text: str, account: str, other: str = "") -> str:
+    """*text* with every mention of *account* as a word of its own naming *other* instead
+    (:data:`REFUSED_USER` by default): a control's refusal about another account."""
+    renamed = re.sub(_account_word(account), other or REFUSED_USER, text)
+    if renamed == text:
+        raise ValueError(f"{text!r} does not name {account!r}")
+    return renamed
+
+
+NO_PASSWORD_SENTENCE = ": becoming '{account}' asked for a password and this cred has none."
+"""otto's refusal to become an account whose cred has no password, as
+``otto.host.login_proxy`` words it after the host's id."""
+
+SUDO_REFUSED_SENTENCE = ": sudo refused '{account}'."
+"""otto's refusal when sudo turned the account's password down while otto probed sudo's
+form, as ``otto.host.privilege`` words it after the host's name."""
+
+CREDENTIAL_REFUSED_SENTENCE = "password refused for {account} on "
+"""otto's refusal when a credential prompt came back after its one answer, as
+``otto.host.session`` words it, at the start of the message. Raised for ANY refused
+credential prompt, ``su``'s as well as ``sudo``'s: the sentence cannot tell them apart."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Refusal:
+    """An error a call owes instead of answering: its class, the account refused, and the
+    product sentences that name it.
+
+    THE ONE REFUSAL MATCHER, for every judge that reads a product refusal. A
+    sentence is a template with ``{account}`` where the product puts the
+    account; the error matches where its text holds one sentence filled with
+    :attr:`account`, in that position (a sentence starting the template is
+    matched at the start of the text). So an error of the right class about
+    another account, naming this account elsewhere (in a host id, say), is
+    not this refusal.
+    """
+
+    raises: "type[BaseException]"
+    account: str
+    sentences: "tuple[str, ...]"
+
+    def _patterns(self) -> "list[str]":
+        patterns = []
+        for sentence in self.sentences:
+            before, _, after = sentence.partition("{account}")
+            body = re.escape(before) + re.escape(self.account) + re.escape(after)
+            patterns.append("^" + body if not before.startswith(":") else body)
+        return patterns
+
+    def matches(self, error: "BaseException | None") -> bool:
+        """Whether *error* is this refusal."""
+        if not isinstance(error, self.raises):
+            return False
+        text = str(error)
+        return any(re.search(pattern, text) for pattern in self._patterns())
+
+    def spoken(self, host_id: str) -> str:
+        """The refusal's first sentence as otto says it about *host_id* (its advice left out)."""
+        sentence = self.sentences[0].format(account=self.account)
+        return f"{host_id}{sentence}" if sentence.startswith(":") else sentence + host_id
+
+    def __str__(self) -> str:
+        said = " or ".join(repr(one.format(account=self.account)) for one in self.sentences)
+        return f"{self.raises.__name__} saying {said}"
+
+
+def owed_refusal(owed: "object") -> "Refusal | None":
+    """The refusal *owed* says the call raises, if it is a :class:`Denied` that raises one:
+    THE ONE SELECTION of a refusal from what an arm or a part owes."""
+    return owed.refusal() if isinstance(owed, Denied) else None
+
+
+def caught_refusal(error: Exception, refusal: "Refusal | None") -> Exception:
+    """*error*, where it is of *refusal*'s class, for the judge to read; else raised as itself.
+
+    THE ONE POLICY for an error a refused call raises: of the owed class, it is
+    judged (and fails the item where it is not :meth:`Refusal.matches`);
+    of any other class, it propagates.
+    """
+    if refusal is not None and isinstance(error, refusal.raises):
+        return error
+    raise error
 
 
 @dataclasses.dataclass(frozen=True)
@@ -88,17 +212,35 @@ class Denied:
     raises: "type[Exception] | None" = None
     """The error the call raises instead of answering; ``None`` where it answers."""
 
+    def refusal(self) -> "Refusal | None":
+        """The error the call owes, naming :attr:`login`; ``None`` where it answers."""
+        if self.raises is None:
+            return None
+        return Refusal(
+            self.raises, self.login, (SUDO_REFUSED_SENTENCE, CREDENTIAL_REFUSED_SENTENCE)
+        )
+
 
 def value_mismatch(
-    expected: "Answer | Denied", value: str, retcode: int, *, exact: bool = False
+    expected: "Answer | Denied",
+    value: str,
+    retcode: int,
+    *,
+    timed_out: bool,
+    exact: bool = False,
 ) -> "str | None":
     """Why *value* and *retcode* are not what *expected* owes; ``None`` if they are.
 
     The one judgment of a value a user or sudo arm gives back, shared by
-    ``exec-options`` (:func:`arm_mismatch`) and ``frame-identity``. A sudo
-    value (:attr:`Answer.sudo_prompted` set, or :class:`Denied`) is compared
-    whole; any other value ends with the word, or with *exact* is the word.
+    ``exec-options`` (:func:`arm_mismatch`), ``frame-identity`` and the
+    identity contract. A call that ran out of time (*timed_out*) owes
+    nothing it could pass: the value and status of a call that did not
+    complete are never an answer or a refusal. A sudo value
+    (:attr:`Answer.sudo_prompted` set, or :class:`Denied`) is compared whole;
+    any other value ends with the word, or with *exact* is the word.
     """
+    if timed_out:
+        return f"timed out with ({value!r}, {retcode}): the call did not complete"
     lines = value.split("\n")
     if isinstance(expected, Denied):
         refusal = rf"{re.escape(expected.login)} is not in the sudoers file\."
@@ -151,6 +293,11 @@ class OptionArm:
     For a two-option arm both may be refused, and the refusal names either.
     """
 
+    elevates_as: "Target | None" = None
+    """The account whose ``sudo`` the arm elevates through, where it names one:
+    :func:`run_arm` first has that account's sudo ask again
+    (:func:`forget_sudo_timestamp`)."""
+
     token: "str | None" = None
     """A refusal arm's command prints this fresh word, so a record holding it
     means the command was typed (:attr:`Outcome.recorded`)."""
@@ -174,6 +321,12 @@ class Outcome:
 
     succeeded: bool = False
     """The call's result was ``Status.Success`` with ``retcode`` 0."""
+
+    retcode: "int | None" = None
+    """The result's own status; ``None`` when the call raised."""
+
+    timed_out: bool = False
+    """The result ran out of time."""
 
     recorded: "list[str]" = dataclasses.field(default_factory=list)
     """Every record of otto's loggers, at any level, that held the arm's
@@ -213,46 +366,151 @@ def _refusal(
     )
 
 
+def elevation_owed(
+    word: str, fact: "SudoFact | None", *, account: str, asked: bool, on_exec: bool
+) -> "Answer | Denied":
+    """What a ``sudo=True`` call owes when *account* runs it: the one rule, for any account.
+
+    Where *fact* says *account* may not sudo, :class:`Denied` (raising
+    :exc:`~otto.host.errors.PasswordRefusedError` on *on_exec*). Else *word*,
+    behind otto's prompt line where sudo asks *account* its password (*asked*,
+    and the fact says it asks): on ``run`` always, on ``exec`` only where sudo
+    asks every time (:attr:`~tests.conformance._resolved.SudoFact.keeps_timestamp`
+    False), since ``exec`` answers the password while probing sudo's form
+    (measured on the bed, 2026-12-11: leg test1 gave bare ``root`` on ``exec``,
+    the prompt line then ``root`` on ``run``; leg test3, which asks every time,
+    gave the prompt line on both). A missing fact is a sudo that never asks.
+    """
+    if fact is not None and not fact.may_sudo:
+        return Denied(account, raises=PasswordRefusedError if on_exec else None)
+    prompted = (
+        asked and fact is not None and fact.asks_password and not (on_exec and fact.keeps_timestamp)
+    )
+    return Answer(word, sudo_prompted=prompted)
+
+
 def sudo_arm(resolved: ResolvedCell, whoami: str) -> OptionArm:
     """The ``sudo=True`` arm *resolved*'s facts decide, on a host that honours sudo.
 
-    Where the login may not sudo (:attr:`~tests.conformance._resolved.ResolvedCell.login_sudo`),
-    :class:`Denied`; else root, behind a prompt line where sudo asks the login
-    its password (:attr:`~tests.conformance._resolved.ResolvedCell.password_sudo`).
-    A cell with no fact is one sudo never asks (a root login, or the stand-in
-    ``sudo``), so its arm is root with no prompt line; a cell that says sudo
-    asks and has no fact is refused, since what sudo then does is unknown.
+    :func:`elevation_owed` for the cell's login
+    (:attr:`~tests.conformance._resolved.ResolvedCell.login_sudo`; asked where
+    :attr:`~tests.conformance._resolved.ResolvedCell.password_sudo`). A cell
+    that says sudo asks and has no fact is refused, since what sudo then does
+    is unknown.
     """
-    on_exec = resolved.entry == EXEC
-    fact = _known_sudo(resolved)
-    if fact is not None and not fact.may_sudo:
-        refused = Denied(resolved.login or "", raises=PasswordRefusedError if on_exec else None)
-        return OptionArm("sudo", {"sudo": True}, whoami, refused)
-    return OptionArm(
-        "sudo", {"sudo": True}, whoami, Answer(ROOT_LOGIN, sudo_prompted=sudo_prompts(resolved))
+    return OptionArm("sudo", {"sudo": True}, whoami, login_elevation_owed(resolved, ROOT_LOGIN))
+
+
+def login_elevation_owed(resolved: ResolvedCell, word: str) -> "Answer | Denied":
+    """:func:`elevation_owed` for *resolved*'s own login running ``sudo=True``, answering *word*."""
+    return elevation_owed(
+        word,
+        _known_sudo(resolved),
+        account=resolved.login or "",
+        asked=resolved.password_sudo,
+        on_exec=resolved.entry == EXEC,
     )
 
 
-def sudo_prompts(resolved: ResolvedCell) -> bool:
-    """Whether a ``sudo=True`` value on *resolved*'s entry carries otto's sudo prompt line.
+def named_targets(resolved: ResolvedCell) -> "list[Target]":
+    """The targets reached by name: every one but root, which is reached by elevation.
 
-    On ``run`` wherever sudo asks the login its password
-    (:attr:`~tests.conformance._resolved.ResolvedCell.password_sudo`). On
-    ``exec`` only where sudo also asks every time
-    (:attr:`~tests.conformance._resolved.SudoFact.keeps_timestamp` False):
-    ``exec`` first probes sudo's form and answers the password there, so where
-    sudo keeps its timestamp the command itself is not asked (measured on the
-    bed, 2026-12-11: leg test1 gave bare ``root`` on ``exec``, the prompt line
-    then ``root`` on ``run``; leg test3, which asks every time, gave the
-    prompt line on both).
+    THE ONE SELECTION of the users a ``user=`` or ``as_user()`` road names, for
+    the options table (:func:`identity_roads`) and the identity contract.
     """
-    if not resolved.password_sudo:
-        return False
-    if resolved.entry != EXEC:
-        return True
-    fact = _known_sudo(resolved)
-    assert fact is not None, "password_sudo holds only where the login's fact is known"
-    return not fact.keeps_timestamp
+    return [target for target in resolved.targets if target.reached_by != ELEVATION]
+
+
+def proves_files(resolved: ResolvedCell, target: "Target | None" = None) -> bool:
+    """Whether file permissions are proved for *target* (or the login) on *resolved*.
+
+    Not on a cell that runs on the runner, whose elevation is a stand-in; not
+    where the login or *target* is a stand-in; not where the login is unknown,
+    since the file it is refused is the login's. Also whether ``sudo`` naming
+    *target* is a real one, which may ask *target* its password.
+    """
+    return (
+        resolved.kind not in RUNNER_LOCAL_KINDS
+        and not resolved.login_stand_in
+        and resolved.login is not None
+        and (target is None or target.reached_by != STAND_IN)
+    )
+
+
+def second_user_target(resolved: ResolvedCell) -> "Target | None":
+    """The second user's target, where its sudo fact is known."""
+    return next(
+        (
+            t
+            for t in resolved.targets
+            if t.user == resolved.switch_user and t.reached_by != PROXY and t.sudo is not None
+        ),
+        None,
+    )
+
+
+def target_elevation_owed(resolved: ResolvedCell, target: Target, word: str) -> "Answer | Denied":
+    """:func:`elevation_owed` for ``sudo=True`` naming *target*, answering *word*.
+
+    Asked its password where *target*'s sudo is a real one (:func:`proves_files`).
+    """
+    return elevation_owed(
+        word,
+        target.sudo,
+        account=target.user,
+        asked=proves_files(resolved, target),
+        on_exec=resolved.entry == EXEC,
+    )
+
+
+async def forget_sudo_timestamp(
+    host: BaseHost,
+    resolved: ResolvedCell,
+    label: str,
+    owed: "Answer | Denied",
+    fact: "SudoFact | None",
+    *,
+    account: "str | None" = None,
+) -> None:
+    """Have sudo ask again before a ``run`` call judged to owe its prompt line; a fixture step.
+
+    *owed* is what the judged call owes and *fact* is the sudo fact of the
+    account that elevates: the login, or *account* where the call names one,
+    whose own timestamp the vocabulary's reset command must clear, so the step
+    runs as it. Only where *owed* is a prompted answer, sudo keeps its
+    timestamp, and the call goes down ``run``: an earlier elevated call has
+    then answered the password, and the judged one would print no prompt
+    line. ``exec`` is left alone, since what it owes already counts the
+    timestamp (:func:`elevation_owed`).
+    """
+    command = resolved.vocabulary.forget_sudo_command
+    prompted = isinstance(owed, Answer) and bool(owed.sudo_prompted)
+    if not (prompted and resolved.entry == RUN and fact is not None and fact.keeps_timestamp):
+        return
+    assert command is not None, f"{label}: the vocabulary names no command that resets sudo"
+    kwargs: "dict[str, Any]" = {"user": account} if account is not None else {}
+    got = await issue(host, resolved, command, **kwargs)
+    ok = not got.timed_out and got.retcode == 0
+    assert ok, f"{label}: `{command}` as {account or 'the login'} {answered(got)}"
+
+
+def sudo_user_arm(resolved: ResolvedCell, whoami: str) -> "OptionArm | None":
+    """``sudo=True`` with ``user=`` the second user, where that user's sudo fact is known.
+
+    Owes :func:`target_elevation_owed` for the second user: root, behind
+    otto's prompt line where its sudo asks, or :class:`Denied` where it may
+    not sudo.
+    """
+    target = second_user_target(resolved)
+    if target is None:
+        return None
+    return OptionArm(
+        "sudo+user",
+        {"sudo": True, "user": target.user},
+        whoami,
+        target_elevation_owed(resolved, target, ROOT_LOGIN),
+        elevates_as=target,
+    )
 
 
 def _known_sudo(resolved: ResolvedCell) -> "SudoFact | None":
@@ -272,20 +530,38 @@ def _known_sudo(resolved: ResolvedCell) -> "SudoFact | None":
     return fact
 
 
-def user_arms(other: str, whoami: str) -> "tuple[OptionArm, OptionArm]":
-    """The ``user=`` arm and the ``as_user()`` arm for the second user *other*."""
-    return (
-        OptionArm("user", {"user": other}, whoami, Answer(other)),
-        OptionArm("as_user", {}, whoami, Answer(other), scope_user=other),
-    )
+USER_ROAD, AS_USER_ROAD = "user", "as_user"
+NAMED_ROADS = (USER_ROAD, AS_USER_ROAD)
+"""The roads that reach a user by name, in the order they are asked: ``user=`` on the
+call, then an ``as_user()`` scope. THE ONE DESCRIPTION: the options table
+(:func:`user_arms`) and the identity contract each build their own road type from it."""
+
+
+def user_arms(other: str, whoami: str, *, named: bool = False) -> "tuple[OptionArm, OptionArm]":
+    """The ``user=`` arm and the ``as_user()`` arm for *other*, in :data:`NAMED_ROADS` order.
+
+    Named ``user`` and ``as_user`` for the cell's second user; with *named*,
+    ``user=OTHER`` and ``as_user=OTHER``, for a user beside it (a proxy user).
+    """
+    suffix = f"={other}" if named else ""
+    built = {
+        USER_ROAD: OptionArm(f"{USER_ROAD}{suffix}", {"user": other}, whoami, Answer(other)),
+        AS_USER_ROAD: OptionArm(
+            f"{AS_USER_ROAD}{suffix}", {}, whoami, Answer(other), scope_user=other
+        ),
+    }
+    first, second = (built[road] for road in NAMED_ROADS)
+    return first, second
 
 
 def identity_roads(resolved: ResolvedCell, host: BaseHost) -> "list[OptionArm]":
     """The honoured roads to another user on *resolved*, built by this table's own builders.
 
-    ``user=`` and ``as_user()`` the second user and ``user=`` each user the lab
-    declares reached through a proxy, where the family honours a user;
-    ``sudo=True`` where it honours sudo (:func:`sudo_arm`). A refused road is
+    ``user=`` and ``as_user()`` each user the cell can reach by name
+    (:attr:`~tests.conformance._resolved.ResolvedCell.targets`: the second
+    user, then each user the lab declares reached through a proxy), where the
+    family honours a user; ``sudo=True`` where it honours sudo
+    (:func:`sudo_arm`), which is how root is reached here. A refused road is
     ``exec-options``' promise, not asked here.
     """
     whoami = resolved.vocabulary.whoami_command
@@ -293,12 +569,8 @@ def identity_roads(resolved: ResolvedCell, host: BaseHost) -> "list[OptionArm]":
         return []
     roads: "list[OptionArm]" = []
     if honours_user(host):
-        if resolved.switch_user is not None:
-            roads += user_arms(resolved.switch_user, whoami)
-        roads += [
-            OptionArm(f"user={proxy.login}", {"user": proxy.login}, whoami, Answer(proxy.login))
-            for proxy in resolved.proxy_users
-        ]
+        for target in named_targets(resolved):
+            roads += user_arms(target.user, whoami, named=target.reached_by == PROXY)
     if honours_sudo(host):
         roads.append(sudo_arm(resolved, whoami))
     return roads
@@ -373,15 +645,8 @@ def arms(resolved: ResolvedCell, host: BaseHost, *, login: "str | None") -> "lis
             ]
     if not (sudo_ok and user_ok):
         built.append(_refusal("sudo+user", {"sudo": True, "user": REFUSED_USER}, resolved, host))
-    elif (
-        whoami is not None
-        and other is not None
-        and resolved.switch_user_may_sudo
-        and resolved.sudo_user_omission is None
-    ):
-        built.append(
-            OptionArm("sudo+user", {"sudo": True, "user": other}, whoami, Answer(ROOT_LOGIN))
-        )
+    elif whoami is not None and (sudo_user := sudo_user_arm(resolved, whoami)) is not None:
+        built.append(sudo_user)
     return built
 
 
@@ -401,17 +666,17 @@ def unrun_notes(resolved: ResolvedCell, host: BaseHost, *, login: "str | None") 
         honoured_users
         and resolved.switch_user is not None
         and honours_sudo(host)
-        and not resolved.switch_user_may_sudo
+        and second_user_target(resolved) is None
     ):
-        notes.append("the second user may not run sudo here, so sudo+user is not run")
+        notes.append("what sudo does for the second user is unknown here, so sudo+user is not run")
     if (
         honoured_users
         and resolved.switch_user is not None
         and honours_sudo(host)
-        and resolved.switch_user_may_sudo
-        and resolved.sudo_user_omission is not None
+        and not resolved.switch_user_may_sudo
+        and second_user_target(resolved) is not None
     ):
-        notes.append(resolved.sudo_user_omission)
+        notes.append("the second user may not run sudo here, so sudo+user owes sudo's refusal")
     if (
         honoured_users
         and resolved.switch_user is not None
@@ -419,10 +684,7 @@ def unrun_notes(resolved: ResolvedCell, host: BaseHost, *, login: "str | None") 
         and resolved.switch_user_may_sudo
         and resolved.switch_user_stand_in
     ):
-        notes.append(
-            "sudo+user is proved by the stand-in sudo only: the suite does not yet answer "
-            "sudo's password for a second user on a device"
-        )
+        notes.append("sudo+user is proved by the stand-in sudo only on this cell")
     if honoured_users and resolved.switch_user_stand_in:
         notes.append(
             f"the second user {resolved.switch_user!r} is a stand-in: `su - USER` sets the "
@@ -441,14 +703,39 @@ async def _plain_answer(host: BaseHost, resolved: ResolvedCell, token: str) -> s
     return (await issue(host, resolved, command)).output
 
 
+async def issue_as(
+    host: BaseHost,
+    resolved: ResolvedCell,
+    command: "str | ShellCommand",
+    *,
+    scope_user: "str | None" = None,
+    after_scope: bool = False,
+    **kwargs: Any,
+) -> Any:
+    """Issue *command* through *resolved*'s entry with *kwargs*, inside ``as_user(scope_user)``
+    where one is named, or just after leaving it (*after_scope*).
+
+    THE ONE DISPATCH of a call down a road to a user, for the options arms and
+    the identity contract's roads.
+    """
+    if scope_user is None:
+        return await issue(host, resolved, command, **kwargs)
+    async with host.as_user(user=scope_user):
+        if not after_scope:
+            return await issue(host, resolved, command, **kwargs)
+    return await issue(host, resolved, command, **kwargs)
+
+
 async def issue_arm(host: BaseHost, resolved: ResolvedCell, arm: OptionArm) -> Any:
     """Issue *arm*'s call through *resolved*'s entry, inside its ``as_user()`` scope if any."""
-    if arm.scope_user is None:
-        return await issue(host, resolved, arm.command, **arm.kwargs)
-    async with host.as_user(user=arm.scope_user):
-        if not arm.after_scope:
-            return await issue(host, resolved, arm.command, **arm.kwargs)
-    return await issue(host, resolved, arm.command, **arm.kwargs)
+    return await issue_as(
+        host,
+        resolved,
+        arm.command,
+        scope_user=arm.scope_user,
+        after_scope=arm.after_scope,
+        **arm.kwargs,
+    )
 
 
 async def run_arm(host: BaseHost, resolved: ResolvedCell, arm: OptionArm) -> Outcome:
@@ -462,21 +749,37 @@ async def run_arm(host: BaseHost, resolved: ResolvedCell, arm: OptionArm) -> Out
     record of otto's loggers that holds it during the call is kept: a refusal
     that typed its command shows there, on every venue. Only
     :exc:`~otto.host.errors.UnsupportedOptionError` is caught: any other
-    failure is the cell's, raised as it came.
+    failure is the cell's, raised as it came, but the error a :class:`Denied`
+    arm owes. An arm that elevates as a named account first has that
+    account's sudo ask again (:attr:`OptionArm.elevates_as`).
     """
+    if arm.elevates_as is not None and isinstance(arm.expected, (Answer, Denied)):
+        await forget_sudo_timestamp(
+            host,
+            resolved,
+            f"{cell_label(resolved)}: {arm.name}",
+            arm.expected,
+            arm.elevates_as.sudo,
+            account=arm.elevates_as.user,
+        )
     token = fresh_token()
     before = await _plain_answer(host, resolved, token)
     raised: "BaseException | None" = None
     value: "str | None" = None
     succeeded = False
+    retcode: "int | None" = None
+    timed_out = False
     with logged_output(host) as logged, records_containing(arm.token or token) as recorded:
         try:
             result = await issue_arm(host, resolved, arm)
         except UnsupportedOptionError as refused:
             raised = refused
+        except Exception as error:  # noqa: BLE001 - caught_refusal re-raises any other class
+            raised = caught_refusal(error, owed_refusal(arm.expected))
         else:
             value = result.output
             succeeded = (result.status, result.retcode) == (Status.Success, 0)
+            retcode, timed_out = result.retcode, result.timed_out
     after = await _plain_answer(host, resolved, token)
     return Outcome(
         value=value,
@@ -484,6 +787,8 @@ async def run_arm(host: BaseHost, resolved: ResolvedCell, arm: OptionArm) -> Out
         logged=[found.text for found in logged],
         typed_nothing=before == after and token in before,
         succeeded=succeeded,
+        retcode=retcode,
+        timed_out=timed_out,
         recorded=list(recorded) if arm.token is not None else [],
     )
 
@@ -510,15 +815,25 @@ def arm_mismatch(arm: OptionArm, outcome: Outcome) -> "str | None":
         if not outcome.typed_nothing:
             wrong.append("the next plain command answered differently, so something was typed")
         return f"{arm.name}: {'; '.join(wrong)}" if wrong else None
+    refusal = owed_refusal(arm.expected)
+    if refusal is not None:
+        if refusal.matches(outcome.raised):
+            return None
+        got = f"raised {outcome.raised!r}" if outcome.raised is not None else repr(outcome.value)
+        return f"{arm.name}: {got}, expected {refusal}"
     if outcome.raised is not None:
         return f"{arm.name}: raised {outcome.raised!r}, expected {arm.expected!r}"
     assert outcome.value is not None
     if isinstance(arm.expected, Denied):
-        why = value_mismatch(arm.expected, outcome.value, 0 if outcome.succeeded else 1)
+        assert outcome.retcode is not None
+        why = value_mismatch(
+            arm.expected, outcome.value, outcome.retcode, timed_out=outcome.timed_out
+        )
         return None if why is None else f"{arm.name}: {why}"
     if not outcome.succeeded:
         return f"{arm.name}: the call did not succeed (value {outcome.value!r})"
-    if (why := value_mismatch(arm.expected, outcome.value, 0)) is not None:
+    why = value_mismatch(arm.expected, outcome.value, 0, timed_out=outcome.timed_out)
+    if why is not None:
         return f"{arm.name}: {why}"
     if arm.expected.logged_nothing and outcome.logged:
         return f"{arm.name}: a log=NEVER command logged {outcome.logged!r}"
@@ -531,9 +846,8 @@ async def measured_login(host: BaseHost, resolved: ResolvedCell) -> "str | None"
     if whoami is None:
         return None
     result = await issue(host, resolved, whoami)
-    why = (
-        f"{cell_label(resolved)}: `{whoami}` answered {result.output!r} (retcode {result.retcode})"
-    )
+    why = f"{cell_label(resolved)}: `{whoami}` {answered(result)}"
+    assert completed(result), why
     assert result.retcode == 0, why
     assert result.output, why
     return result.output.splitlines()[-1]

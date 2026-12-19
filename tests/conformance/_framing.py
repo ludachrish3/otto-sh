@@ -549,6 +549,7 @@ async def remove_keeping_value(
     removals: "list[tuple[CommandResult, str]]",
     *,
     on_run: bool = False,
+    sudo: bool = False,
 ) -> None:
     """Issue a cleanup *command* and keep its value for :func:`judge_removals`.
 
@@ -559,12 +560,14 @@ async def remove_keeping_value(
     so a leak in a cleanup fails the item even when the body raised before
     :func:`judge_removals` was reached. Through ``exec`` by default; *on_run*
     sends it on the ``run`` session the body already holds, so a cleanup
-    opens no session of its own.
+    opens no session of its own. With *sudo* it is issued elevated, for a
+    file only root may remove.
     """
+    elevated = {"sudo": True} if sudo else {}
     if on_run:
-        result = (await host.run(command)).only  # value judged by judge_removals
+        result = (await host.run(command, **elevated)).only  # value judged by judge_removals
     else:
-        result = await host.exec(command)  # value judged by judge_removals
+        result = await host.exec(command, **elevated)  # value judged by judge_removals
     _judged(result, "a cleanup", command, read_back=None, record=True)
     removals.append((result, command))
 

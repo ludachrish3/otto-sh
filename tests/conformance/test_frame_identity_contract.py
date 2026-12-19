@@ -16,24 +16,30 @@ every item by the capture every item of this tree runs inside.
 The roads and what each owes are the options table's own
 (:func:`~tests.conformance._options.identity_roads`, judged by
 :func:`~tests.conformance._options.value_mismatch`): exactly the user, where
-``user=`` or ``as_user()`` reach one; for ``sudo=True``, exactly ``root``,
+``user=`` or ``as_user()`` reach one (the second user, and each user reached
+through a proxy); for ``sudo=True``, exactly ``root``,
 behind one line of otto's sudo prompt where sudo asks the login its
 password, and where the device's sudo asks and then refuses the login
 (:attr:`~tests.conformance._resolved.SudoFact.may_sudo`), on ``run`` the prompt
 line, sudo's refusal and status 1, and on ``exec`` otto's ``PasswordRefusedError``
-(:class:`~tests.conformance._options.Denied`; the prompt line's entry rule is
-:func:`~tests.conformance._options.sudo_prompts`). A road the family declares refused is
+(:class:`~tests.conformance._options.Denied`, naming the login; the prompt line's entry
+rule is :func:`~tests.conformance._options.elevation_owed`). A road the family declares refused is
 ``exec-options``' promise and is not asked here.
 
 Two roads are asked on the ``run`` entry's item alone, since neither goes
 through the entry: the named handle after ``switch_user`` (not on a console
 that serves one client, as ``test_frame_session_contract.py`` says), and
-the confinement of a user reached through a proxy. Confinement: the login
-places a file in the cell's remote directory, mode 600, and reads it back
-exactly; the proxy user is refused it; after ``chmod 644`` the proxy user
-reads it exactly, so the refusal is shown to be the mode's doing. That needs
-the login to be a real account, so it is not asked where the login is the
-hermetic stand-in (:attr:`~tests.conformance._resolved.ResolvedCell.login_stand_in`).
+the confinement of a user reached through a proxy. Confinement: a file of
+the login's, mode 600, is placed in the cell's remote directory as root
+through the cell's setup road (:func:`~tests.conformance._owned_files.owned_file`,
+which proves its owner, its mode and root's read of it); the proxy user is
+refused it, by the reader's own refusal naming that file
+(:func:`~tests.conformance._owned_files.judge_refused`); once it is open to
+all the proxy user reads it exactly
+(:func:`~tests.conformance._owned_files.judge_read`), so the refusal is shown
+to be the mode's doing. That needs real file permissions and a real, known
+login, so it is asked only where
+:func:`~tests.conformance._options.proves_files` says so.
 
 On the proxied leg a call that names no user must answer the leg's login
 (:attr:`~tests.conformance._resolved.ResolvedCell.login`): the one proof on
@@ -53,31 +59,41 @@ import pytest
 
 from otto.host.host import BaseHost
 from otto.result import CommandResult
-from otto.testing import OutputCase
-from tests.conformance._console_safety import opens_a_single_client_console
-from tests.conformance._entry import RUN, issue, opened
+from tests.conformance._entry import PROXIED, RUN, issue, opened
 from tests.conformance._frame_stimuli import (
     assert_a_spliced_marker_is_refused,
     assert_refused,
     minted_marker_case,
 )
-from tests.conformance._framing import (
-    clean,
-    ids_since,
-    judge_removals,
-    remove_keeping_value,
+from tests.conformance._framing import ids_since
+from tests.conformance._identity import (
+    run_on_handle,
+    switched_handle,
+    switches_a_handle,
+    whoami_case,
 )
 from tests.conformance._mints import mint_mark
 from tests.conformance._options import (
-    Denied,
     OptionArm,
-    fresh_token,
-    honours_user,
+    Refusal,
+    answered,
+    caught_refusal,
+    described,
     identity_roads,
     issue_arm,
+    owed_refusal,
+    proves_files,
     value_mismatch,
 )
 from tests.conformance._output_cases import mismatches
+from tests.conformance._owned_files import (
+    judge_read,
+    judge_refused,
+    opened_up,
+    owned_file,
+    read_command,
+    setup_host,
+)
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
@@ -92,40 +108,22 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     return resolved.switch_user is not None or bool(resolved.proxy_users)
 
 
-def whoami_case(resolved: ResolvedCell, user: str) -> OutputCase:
-    """The vocabulary's who-am-I command, whose exact value as *user* is *user*."""
-    whoami = resolved.vocabulary.whoami_command
-    assert whoami is not None, (
-        f"{cell_label(resolved)}: its vocabulary has no command that names the user, but the "
-        f"cell has a second user or a proxy user"
-    )
-    return OutputCase(id=f"as {user}", command=whoami, writes=f"{user}\n".encode())
-
-
-async def raised_instead(
-    error: "type[Exception]", call: "Awaitable[CommandResult]"
-) -> "str | None":
-    """Why awaiting *call* did not raise *error*; ``None`` if it did."""
+async def raised_instead(refusal: Refusal, call: "Awaitable[CommandResult]") -> "str | None":
+    """Why awaiting *call* did not raise *refusal* (:meth:`Refusal.matches`); ``None`` if it
+    did. An error of another class propagates as itself
+    (:func:`~tests.conformance._options.caught_refusal`)."""
     try:
         result = await call
-    except error:
-        return None
-    return f"answered {result.output!r} ({result.retcode}) instead of raising {error.__name__}"
-
-
-def switches_a_handle(resolved: ResolvedCell, host: BaseHost) -> bool:
-    """Whether the named-handle road is asked: on the ``run`` item, where a handle may open."""
-    return (
-        resolved.entry == RUN
-        and resolved.switch_user is not None
-        and honours_user(host)
-        and not opens_a_single_client_console(resolved)
-    )
+    except Exception as error:  # noqa: BLE001 - caught_refusal re-raises any other class
+        caught = caught_refusal(error, refusal)
+        return None if refusal.matches(caught) else f"{described(caught)}, not {refusal}"
+    return f"{answered(result)} instead of raising {refusal}"
 
 
 def confined_users(resolved: ResolvedCell) -> "list[str]":
-    """The proxy users whose confinement is asked: on the ``run`` item, with a real login."""
-    if resolved.entry != RUN or resolved.login_stand_in:
+    """The proxy users whose confinement is asked: on the ``run`` item, where file
+    permissions are proved (:func:`~tests.conformance._options.proves_files`)."""
+    if resolved.entry != RUN or not proves_files(resolved):
         return []
     return [proxy.login for proxy in resolved.proxy_users]
 
@@ -135,36 +133,26 @@ async def assert_confined(
 ) -> None:
     """*proxy_user* is refused a mode-600 file of the login's, and reads it once it is 644.
 
-    The login places the file (``umask 077``) and reads it back exactly, so
-    it exists and is the login's to read; the proxy user is refused it; after
-    ``chmod 644`` the proxy user reads it exactly, so the refusal was the
-    mode's and an otto that ran the read as the login or as root could not
-    pass. The removal goes through the ``run`` session the body holds, in a
-    ``finally`` whose value is judged only once the body has passed.
+    The file is placed, proved and removed as root through the cell's setup
+    road (:func:`~tests.conformance._owned_files.owned_file`), never by the
+    road under test; the proxy user is refused it, by the reader's refusal of
+    that path; once it is open to all the proxy user reads it exactly, so the
+    refusal was the mode's and an otto that ran the read as the login or as
+    root could not pass.
     """
     label = cell_label(resolved)
-    token = fresh_token()
-    path = scratch / f"{fresh_token()}.secret"
-    read = f"cat {path}"
-    removals: "list[tuple[CommandResult, str]]" = []
-    try:
-        placed = await issue(host, resolved, f"(umask 077; printf '%s\\n' {token} > {path})")
-        assert (placed.output, placed.retcode) == ("", 0), f"{label}: placing: {placed.output!r}"
-        own = await issue(host, resolved, read)
-        assert (own.output, own.retcode) == (token, 0), f"{label}: the login read {own.output!r}"
+    owner = resolved.login
+    assert owner is not None, f"{label}: confinement needs the cell's login"
+    async with (
+        setup_host(host, resolved) as setup,
+        owned_file(setup, resolved, scratch, owner=owner) as file,
+    ):
+        read = read_command(resolved.vocabulary, file.path)
         denied = await issue(host, resolved, read, user=proxy_user)
-        opened_up = await issue(host, resolved, f"chmod 644 {path}")
-        assert opened_up.retcode == 0, f"{label}: chmod answered {opened_up.output!r}"
+        await opened_up(setup, resolved, file)
         allowed = await issue(host, resolved, read, user=proxy_user)
-    finally:
-        await remove_keeping_value(host, f"rm -f {path}", removals, on_run=True)
-    assert denied.retcode != 0, f"{label}: {proxy_user} read a mode-600 file of the login's"
-    assert token not in denied.output, f"{label}: {proxy_user} was shown {denied.output!r}"
-    assert (allowed.output, allowed.retcode) == (token, 0), (
-        f"{label}: {proxy_user} could not read the file once it was 644: {allowed.output!r} "
-        f"({allowed.retcode}), so the refusal was not the mode's doing"
-    )
-    judge_removals(removals, label)
+    judge_refused(denied, file, label, f"{proxy_user}, at mode 600,")
+    judge_read(allowed, file, label, f"{proxy_user}, open to all,")
 
 
 @pytest.mark.entries("run", "exec")
@@ -184,29 +172,30 @@ async def test_each_way_in_keeps_the_frame_hidden(
     async with opened(resolved_cell) as host:
         roads = identity_roads(resolved_cell, host)
         wrong: "list[str]" = []
-        if resolved_cell.login is not None:
-            case = whoami_case(resolved_cell, resolved_cell.login)
+        leg_login = resolved_cell.login if resolved_cell.leg == PROXIED else None
+        if leg_login is not None:
+            case = whoami_case(resolved_cell, leg_login)
             got = await issue(host, resolved_cell, case.command)
             wrong += [f"no user named: {why}" for why in mismatches([got], [case])]
         for road in roads:
             assert not isinstance(road.expected, type), road
-            if isinstance(road.expected, Denied) and road.expected.raises is not None:
-                why = await raised_instead(
-                    road.expected.raises, issue_arm(host, resolved_cell, road)
-                )
+            refusal = owed_refusal(road.expected)
+            if refusal is not None:
+                why = await raised_instead(refusal, issue_arm(host, resolved_cell, road))
                 wrong += [] if why is None else [f"{road.name}: {why}"]
                 continue
             got = await issue_arm(host, resolved_cell, road)
-            why = value_mismatch(road.expected, got.output, got.retcode, exact=True)
+            why = value_mismatch(
+                road.expected, got.output, got.retcode, timed_out=got.timed_out, exact=True
+            )
             wrong += [] if why is None else [f"{road.name}: {why}"]
         handle = switches_a_handle(resolved_cell, host)
         if handle:
             other = resolved_cell.switch_user
             assert other is not None
             case = whoami_case(resolved_cell, other)
-            async with host.open_session(SESSION_NAME) as session:
-                await session.switch_user(user=other)
-                got = clean((await session.run(case.command)).only, resolved_cell, case.command)
+            async with switched_handle(host, SESSION_NAME, other) as session:
+                got = await run_on_handle(session, resolved_cell, case.command)
             wrong += [f"switch_user: {why}" for why in mismatches([got], [case])]
         assert not wrong, f"{label}: {wrong}"
         confined = confined_users(resolved_cell)
@@ -215,11 +204,7 @@ async def test_each_way_in_keeps_the_frame_hidden(
     note_observable(
         f"the user reached down {', '.join(road.name for road in roads)}"
         + (", switch_user on a named handle" if handle else "")
-        + (
-            f"; the leg's login {resolved_cell.login!r} with no user named"
-            if resolved_cell.login
-            else ""
-        )
+        + (f"; the leg's login {leg_login!r} with no user named" if leg_login else "")
         + (
             f"; {', '.join(confined)} refused a mode-600 file and let read it at 644"
             if confined

@@ -260,6 +260,14 @@ SURFACES: "tuple[Surface, ...]" = (
         ),
     ),
     Surface(
+        id="identity-command",
+        title="identity: a command runs as the user it names, and only as them",
+        contract=(
+            "tests/conformance/test_identity_command_contract.py"
+            "::test_a_command_runs_as_the_user_it_names"
+        ),
+    ),
+    Surface(
         id="typed-input",
         title="typed input: a command reaches the shell byte for byte, or is refused whole",
         contract=(

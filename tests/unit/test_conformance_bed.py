@@ -25,9 +25,10 @@ import tempfile
 import types
 import uuid
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from typing_extensions import Self
@@ -40,6 +41,7 @@ from otto.host.embedded_host import EmbeddedHost
 from otto.host.errors import PasswordRefusedError, terminal_refusal
 from otto.host.host import BaseHost
 from otto.host.identity import ROOT_LOGIN
+from otto.host.login_proxy import LoginProxyError
 from otto.host.options import UNESCAPED_IAC, ConsoleOptions
 from otto.host.remote_host import RemoteHost
 from otto.host.session import _SESSION_ID_LEN
@@ -74,6 +76,7 @@ from tests.conformance import (
     _bed,
     _console_safety,
     _container_cells,
+    _identity,
     _lab_context,
     _options,
     _output_cases,
@@ -88,6 +91,7 @@ from tests.conformance import test_frame_app_shell_contract as _frame_app_shell_
 from tests.conformance import test_frame_contract as _frame_contract
 from tests.conformance import test_frame_identity_contract as _frame_identity_contract
 from tests.conformance import test_frame_session_contract as _frame_session_contract
+from tests.conformance import test_identity_command_contract as _identity_command_contract
 from tests.conformance import test_options_contract as _options_contract
 from tests.conformance import test_output_contract as _output_contract
 from tests.conformance import test_path_contract as _path_contract
@@ -129,8 +133,18 @@ from tests.conformance._known_failure import KnownFailure
 from tests.conformance._lab_context import BED_LAB_NAME, bed_lab, hop_targets
 from tests.conformance._mints import watch_mints
 from tests.conformance._observation import domain_exclusions
+from tests.conformance._parts import PartsFailed
 from tests.conformance._path_domain import NAME_LIMIT, path_domain
-from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
+from tests.conformance._resolved import (
+    ELEVATION,
+    OWN_LOGIN,
+    PROXY,
+    STAND_IN,
+    ProxyUser,
+    ResolvedCell,
+    SudoFact,
+    Target,
+)
 from tests.conformance._sample import cell_label
 from tests.conformance._venue import BED_ONLY_MODULES
 from tests.conformance._vocabulary import (
@@ -2417,11 +2431,8 @@ class _RecordingMetafunc:
         self.marks = [list(param.marks) for param in params]
 
 
-def _module_declaring(applies, expected=None):
-    module = SimpleNamespace(__name__="fabricated_contract", applicable_cell=applies)
-    if expected is not None:
-        module.expected_failure = expected
-    return module
+def _module_declaring(applies):
+    return SimpleNamespace(__name__="fabricated_contract", applicable_cell=applies)
 
 
 def test_a_module_with_no_declared_domain_gets_every_drawn_cell(monkeypatch):
@@ -2511,159 +2522,6 @@ def test_the_per_item_failure_hook_marks_only_the_item_it_names(monkeypatch):
     ] * len(drawn)
     assert other.marks == [[]] * len(drawn)
     assert bare.marks == [[]] * len(drawn)
-
-
-# --- The declared-failure hook ---
-#
-# No module declares today; the last, `tests/conformance/test_input_contract.py`
-# over `bed-busybox[*:console]` (a typed TAB arrived as `0x16 0x09`), went with
-# its fix (#1321). No per-cell pin restates a declaration here: the strict
-# xfail on the bed lane already fails in both directions (a widened
-# declaration XPASSes, a narrowed one leaves a failure), and
-# `test_no_hermetic_cell_is_declared_a_known_failure` below keeps every
-# declaration off the nightly's hermetic venue without being edited.
-#
-# WHAT STAYS is everything about the CONFTEST MECHANISM, and it stays because
-# the next declaration will be read by exactly this code: that a declared cell
-# gets a STRICT xfail and its neighbour gets nothing, that a module declaring
-# no hook is marked nowhere, and that an empty reason is not a reason. Each
-# INJECTS its own fabricated module rather than reading the tree's, so none of
-# them went vacuous when the last real declaration was deleted -- which is the
-# property that let the two pins be deleted honestly rather than left to pass
-# over an empty set.
-#
-# THE SWEEP BELOW IS NOT THAT KIND OF EMPTY SET, and the distinction is the
-# whole reason it survived while the pins did not. `_declared_failures(space)
-# == []` written as a bare assertion would be a claim about the tree that no
-# longer has a subject: nothing declares, so nothing is checked, and a broken
-# enumerator reads exactly like a clean tree. What
-# `test_no_hermetic_cell_is_declared_a_known_failure` asserts is the same
-# emptiness with the ENUMERATOR GUARDED -- it fails if it found no contract
-# modules at all -- so its silence is the tree's answer and not its own, and
-# it RE-ARMS on the next declaration with no edit here. A guard that cannot
-# fail is the defect; a guard whose subject is temporarily absent, that says
-# so and proves it looked, is not.
-
-
-def _contract_modules():
-    """Every conformance contract module, IMPORTED, from the tree's own enumerator.
-
-    `discover_contracts` reads the tree by AST and answers nodeids; the conftest
-    reads its hook off the imported module. This is the one place the two meet,
-    and it derives the module list rather than restating it so a fifth
-    contract file is swept the day it lands -- it swept the fourth,
-    `test_progress_contract.py`, with no edit here. There are four files today,
-    holding seven contracts between them, and it is FILES this enumerates.
-    """
-    stems = dict.fromkeys(Path(nodeid.split("::")[0]).stem for nodeid in discover_contracts())
-    return [importlib.import_module(f"tests.conformance.{stem}") for stem in stems]
-
-
-def test_no_hermetic_cell_is_declared_a_known_failure():
-    """`make conformance` is the lane CI runs nightly, and it must not change.
-
-    A declaration that reached a hermetic cell would turn a passing contract
-    into a strict xfail there -- reported as XPASS, so the nightly job goes red
-    for a defect that is not in that venue at all, and nobody with a lab is
-    watching. The bed lane can afford that conversation; the nightly cannot.
-
-    No module defines `expected_failure` today, so the inner loop has no
-    hook to read. It enumerates every contract module
-    and fails if it enumerated none, so an empty result below is the tree's
-    answer rather than a broken enumerator's, whether the reason is that
-    nothing declares or that what declares never reaches this venue.
-    It RE-ARMS by itself the day any module declares a hook that DOES reach a
-    hermetic cell -- no edit here, which is the property the deleted per-cell
-    pin did not have. Proved able to fail by injecting a hook onto a real
-    module and watching it red (recorded in the item's task report; the
-    injection is not left behind, because a permanent one would be asserting
-    against a fabricated module the conftest never reads).
-    """
-    modules = _contract_modules()
-    assert len(modules) >= 3, (
-        f"the contract sweep found {len(modules)} modules, so its silence below "
-        f"is the enumerator's rather than the tree's"
-    )
-    space = hermetic_space()
-    assert len(space) == 8
-
-    for module in modules:
-        declare = getattr(module, _conformance_conftest._XFAIL_HOOK, None)
-        if declare is None:
-            continue
-        declared = [rc for rc in space if declare(rc)]
-        assert declared == [], (
-            f"{module.__name__} declares a known failure on hermetic cells "
-            f"{sorted(cell_label(rc) for rc in declared)} -- on the lane CI runs "
-            f"nightly with no lab, a strict xfail there is an XPASS and a red job"
-        )
-
-
-def test_a_declared_failure_becomes_a_strict_xfail_on_that_cell_alone(monkeypatch):
-    """INJECTED, and the injection is the point.
-
-    A test that took the real declaration and the real space would pass
-    identically whether the hook wired `expected_failure` up or ignored it,
-    because it would only ever see cells the real declaration already agrees
-    about. So this fabricates a module declaring the FIRST drawn cell a
-    failure and the second not, and asserts that the marks land asymmetrically
-    -- which no reading of the real data can produce.
-
-    STRICT is asserted, not assumed. A non-strict xfail absorbs both outcomes:
-    the lane would be green with the defect present AND green the day it is
-    fixed, and nothing would ever force the declaration's removal. That is the
-    difference between asserting a known failure and suppressing an unknown
-    one, and it is one keyword.
-    """
-    drawn = _inside_the_domain(bed_space())[:2]
-    monkeypatch.setattr(_conformance_conftest, "_drawn_cells", lambda config: drawn)
-    metafunc = _RecordingMetafunc(
-        _module_declaring(
-            applicable_cell,
-            expected=lambda rc: "fabricated defect" if rc == drawn[0] else None,
-        )
-    )
-
-    _conformance_conftest.pytest_generate_tests(metafunc)
-
-    assert metafunc.parametrized == drawn
-    marked, unmarked = metafunc.marks
-    assert unmarked == [], f"the undeclared cell picked up {unmarked}"
-    assert len(marked) == 1, marked
-    assert marked[0].name == "xfail"
-    assert marked[0].kwargs == {"reason": "fabricated defect", "strict": True}
-
-
-def test_a_module_declaring_no_expected_failure_marks_nothing(monkeypatch):
-    """The positive control: since 2026-08-25 all seven contracts declare nothing.
-
-    Without it, a hook that marked EVERY cell would satisfy the asymmetry
-    assertion above only by accident of which list was checked first.
-    """
-    drawn = _inside_the_domain(bed_space())[:3]
-    monkeypatch.setattr(_conformance_conftest, "_drawn_cells", lambda config: drawn)
-    metafunc = _RecordingMetafunc(SimpleNamespace(__name__="no_declaration"))
-
-    _conformance_conftest.pytest_generate_tests(metafunc)
-
-    assert metafunc.parametrized == drawn
-    assert metafunc.marks == [[], [], []]
-
-
-def test_a_declaration_returning_an_empty_reason_marks_nothing(monkeypatch):
-    """An xfail with no reason is a marker nobody can act on.
-
-    The hook treats an empty string as "no declaration" rather than as a
-    reason, so a declaration that fell through to `return ""` cannot silently
-    xfail every cell it is asked about with a blank explanation.
-    """
-    drawn = _inside_the_domain(bed_space())[:2]
-    monkeypatch.setattr(_conformance_conftest, "_drawn_cells", lambda config: drawn)
-    metafunc = _RecordingMetafunc(_module_declaring(applicable_cell, expected=lambda rc: ""))
-
-    _conformance_conftest.pytest_generate_tests(metafunc)
-
-    assert metafunc.marks == [[], []]
 
 
 def test_the_scratch_fixture_refuses_a_cell_the_domain_should_have_excluded():
@@ -2939,9 +2797,43 @@ class _ScriptedHost:
         witnesses: "FakeWitnesses | None" = None,
         *,
         hooked: bool = False,
+        login: "str | None" = None,
+        files: "dict[str, tuple[str, int, str]] | None" = None,
+        after_root_refusal: "str | None" = None,
+        sudo_keeps: "frozenset[str]" = frozenset(),
+        sudo_refuses: "frozenset[str]" = frozenset(),
+        exec_shares_the_line: bool = False,
     ) -> None:
         self._words = words
         self._lie = lie
+        # The account a call naming no user runs as.
+        self._login_name = login or _SCRIPTED_LOGIN
+        # None: `user="root"` is answered. Else otto refuses it, as on a host that
+        # declares no password for root, and what a `run` session then does:
+        # "times-out" (left at su's prompt until closed), "answers" (usable),
+        # "answers-as-root" (still root, which no measurement has shown),
+        # "root-then-times-out" (prints root, then runs out of time), "raises"
+        # (the next run raises), or "cancelled" (the next run is cancelled).
+        self._after_root_refusal = after_root_refusal
+        self._left_at: "str | None" = None
+        # The accounts whose sudo asks a password and keeps its timestamp: on `run`
+        # the first elevated call of each prints otto's prompt line, later ones
+        # none, until that account runs the vocabulary's sudo reset.
+        self._sudo_keeps = sudo_keeps
+        self._sudo_answered: "set[str]" = set()
+        # The accounts sudo asks a password of and then refuses: on `run` the
+        # prompt line and sudo's refusal, status 1; on `exec` otto's
+        # PasswordRefusedError, naming the account (another, with the lie
+        # "refuses_sudo_naming_another").
+        self._sudo_refuses = sudo_refuses
+        #: Leaving the device as found fails: the console reset answers not ok,
+        #: and closing the host raises.
+        self.recovery_fails = False
+        # A console: `exec` runs on the line `run` does, so it is stuck where `run` is.
+        self._exec_shares_the_line = exec_shares_the_line
+        #: How many times the console was reset (`logout`) and the host closed.
+        self.logouts = 0
+        self.closes = 0
         self._hooked = hooked
         self._timed_out = False
         #: The ``terminal`` every ``run`` and ``exec`` call carried, in order.
@@ -2954,8 +2846,9 @@ class _ScriptedHost:
         self._witnesses = witnesses or fake_witnesses(words)
         # The user an `as_user()` block names, while inside it.
         self._scope_user: "str | None" = None
-        # The files the confinement road places: path -> (content, mode).
-        self._files: "dict[str, tuple[str, int]]" = {}
+        # The files the confinement road places: path -> (content, mode, owner).
+        # Shared where two hosts reach one device (a leg and its setup road).
+        self._files = {} if files is None else files
 
     #: What the identity contract reads to pick its roads: a unix host's, which honours both.
     capabilities = UnixHost.capabilities
@@ -2966,10 +2859,27 @@ class _ScriptedHost:
         commands = [command] if isinstance(command, str) else list(command)
         self._check_terminal(terminal)
         self.terminals.append(terminal)
-        entries = [
-            self._own_answer(self._answer_as(one, timeout, terminal, user, sudo), _own)
-            for one in commands
-        ]
+        if self._left_at == "times-out":
+            return Results.collect(
+                items=[self._timed_out_at_a_prompt(one, timeout) for one in commands]
+            )
+        if self._left_at == "raises":
+            raise ConnectionError("scripted: the session is gone")
+        if self._left_at == "cancelled":
+            raise asyncio.CancelledError
+        if self._left_at == "root-then-times-out":
+            return Results.collect(
+                items=[self._root_then_timed_out(one, timeout) for one in commands]
+            )
+        try:
+            entries = [
+                self._own_answer(self._run_one(one, timeout, terminal, user, sudo), _own)
+                for one in commands
+            ]
+        except LoginProxyError:
+            # The run session is left where the refusal left it.
+            self._left_at = self._after_root_refusal
+            raise
         if self._lie == "stops_after_the_failure":
             entries = self._truncate_at_the_failure(entries)
         return Results.collect(items=entries)
@@ -2990,6 +2900,59 @@ class _ScriptedHost:
 
         yield SimpleNamespace(run=run, switch_user=switch_user)
 
+    def _run_one(self, command, timeout, terminal, user, sudo) -> CommandResult:
+        """*command* down ``run``, the one session sudo's timestamp lives on."""
+        account = user or self._scope_user or self._login_name
+        if command == self._words.forget_sudo_command and not sudo:
+            self._sudo_answered.discard(account)
+            return CommandResult(status=Status.Success, output="", command=command, retcode=0)
+        if sudo and account in self._sudo_refuses:
+            refused = f"{self._refused_name(account)} is not in the sudoers file."
+            return CommandResult(
+                status=Status.Failed, output=f"{_PROMPT}\n{refused}", command=command, retcode=1
+            )
+        answer = self._answer_as(command, timeout, terminal, user, sudo)
+        if not sudo or account not in self._sudo_keeps or account in self._sudo_answered:
+            return answer
+        self._sudo_answered.add(account)
+        return dataclasses.replace(answer, output=f"{_PROMPT}\n{answer.output}")
+
+    def _refused_name(self, account: str) -> str:
+        """The account a sudo refusal names: *account*, or another under the lie."""
+        return _options.REFUSED_USER if self._lie == "refuses_sudo_naming_another" else account
+
+    async def close(self) -> None:
+        """Close the session: the next call opens a fresh one, at no prompt."""
+        self.closes += 1
+        if self.recovery_fails:
+            raise ConnectionError("scripted: closing the host failed")
+        self._left_at = None
+
+    async def logout(self) -> SimpleNamespace:
+        """Reset the console to its login prompt, as otto's ``logout`` does: the session ends."""
+        self.logouts += 1
+        if self.recovery_fails:
+            return SimpleNamespace(is_ok=False, msg="reset: no login prompt came back")
+        self._left_at = None
+        return SimpleNamespace(is_ok=True, msg="reset: login prompt restored")
+
+    @classmethod
+    def _root_then_timed_out(cls, command, timeout) -> CommandResult:
+        """What a session that printed ``root`` and then hung answers: otto keeps the line."""
+        lost = cls._timed_out_at_a_prompt(command, timeout)
+        return dataclasses.replace(lost, output=f"{lost.output}\n{ROOT_LOGIN}")
+
+    @staticmethod
+    def _timed_out_at_a_prompt(command, timeout) -> CommandResult:
+        """What a session left at a password prompt answers: nothing, until its budget ran out."""
+        return CommandResult(
+            status=Status.Error,
+            output=f"Command timed out after {timeout}s",
+            command=command,
+            retcode=-1,
+            timed_out=True,
+        )
+
     @contextlib.asynccontextmanager
     async def as_user(self, *, user: str):
         """Every command inside the block runs as *user*."""
@@ -3005,9 +2968,27 @@ class _ScriptedHost:
         """*command*'s answer as the user the call, scope or sudo names."""
         if self._lie == "ignores_the_user_named":
             user = None
-        reader = ROOT_LOGIN if sudo else (user or self._scope_user or _SCRIPTED_LOGIN)
+        if user == ROOT_LOGIN and not sudo and self._after_root_refusal is not None:
+            if self._lie == "refuses_root_in_other_words":
+                raise LoginProxyError(
+                    "scripted: 'root' asked for a password again after one was sent"
+                )
+            raise LoginProxyError(
+                "scripted: becoming 'root' asked for a password and this cred has none. "
+                "Give the 'root' cred a 'password'"
+            )
+        if self._left_at == "answers-as-root" and user is None:
+            user = ROOT_LOGIN
+        reader = ROOT_LOGIN if sudo else (user or self._scope_user or self._login_name)
         if command == self._words.whoami_command:
+            if self._lie == "times_out_after_answering_who":
+                # The right name, status 0, and the call ran out of time anyway.
+                return dataclasses.replace(self._lied(command, reader), timed_out=True)
             return self._lied(command, reader)
+        if command == _identity_command_contract.SUDO_PROBE:
+            # Root, with the account sudo was run from as SUDO_USER.
+            sudo_user = user or self._scope_user or self._login_name
+            return self._lied(command, f"{reader} {sudo_user}" if sudo else f"{reader} ")
         if (answer := self._file_answer(command, reader)) is not None:
             return answer
         return self._answer(command, timeout, terminal=terminal, default=True)
@@ -3025,29 +3006,45 @@ class _ScriptedHost:
         status = Status.Success if retcode == 0 else Status.Failed
         return CommandResult(status=status, output=value, command=command, retcode=retcode)
 
-    def _file_answer(self, command: str, reader: str) -> "CommandResult | None":
+    def _file_answer(self, command: str, reader: str) -> "CommandResult | None":  # noqa: PLR0911 — one arm per command the fixture sends
         """The confinement commands' answers, over files kept in memory; ``None`` for others.
 
-        A mode-600 file is the login's alone: anyone else is refused it
-        unless the host reads with the login's rights (``reads_as_the_login``).
+        A file is placed, read back by owner and mode, opened up and removed by
+        root (``tests/conformance/_owned_files.py``). A mode-600 file is its
+        owner's and root's alone: anyone else is refused it, unless the host
+        reads with the login's rights (``reads_as_the_login``) and the login
+        owns it.
         """
-        if placed := re.fullmatch(r"\(umask 077; printf '%s\\n' (\S+) > (\S+)\)", command):
-            self._files[placed[2]] = (placed[1], 0o600)
+        if self._lie == "reads_as_the_login" and reader != ROOT_LOGIN:
+            reader = self._login_name
+        placing = r"sh -c 'umask 077 && echo (\S+) > (\S+) && chown (\S+) (\S+)'"
+        if placed := re.fullmatch(placing, command):
+            owner = placed[3] if reader == ROOT_LOGIN else reader
+            self._files[placed[2]] = (placed[1], 0o600, owner)
             return self._lied(command, "")
+        if stat := re.fullmatch(r"stat -c '%U %a' (\S+)", command):
+            if stat[1] not in self._files:
+                return self._lied(command, f"stat: cannot statx '{stat[1]}'", 1)
+            _, mode, owner = self._files[stat[1]]
+            return self._lied(command, f"{owner} {mode:o}")
         if chmod := re.fullmatch(r"chmod 644 (\S+)", command):
-            token, _ = self._files[chmod[1]]
-            self._files[chmod[1]] = (token, 0o644)
+            token, _, owner = self._files[chmod[1]]
+            self._files[chmod[1]] = (token, 0o644, owner)
             return self._lied(command, "")
-        if removed := re.fullmatch(r"rm -f (\S+)", command):
-            self._files.pop(removed[1], None)
+        scratch = re.escape(str(_SCRIPTED_SCRATCH))
+        if removed := re.fullmatch(rf"rm ({scratch}/\S+)", command):
+            if self._files.pop(removed[1], None) is None:
+                return self._lied(command, f"rm: cannot remove '{removed[1]}'", 1)
             return self._lied(command, "")
+        if there := re.fullmatch(rf"test -f ({scratch}/\S+)", command):
+            return self._lied(command, "", 0 if there[1] in self._files else 1)
         if read := re.fullmatch(r"cat (\S+)", command):
             if read[1] not in self._files:
                 return self._lied(command, f"cat: {read[1]}: No such file or directory", 1)
-            token, mode = self._files[read[1]]
-            as_login = reader == _SCRIPTED_LOGIN or self._lie == "reads_as_the_login"
-            if mode == 0o600 and not as_login:
-                return self._lied(command, f"cat: {read[1]}: Permission denied", 1)
+            token, mode, owner = self._files[read[1]]
+            if mode == 0o600 and reader not in (owner, ROOT_LOGIN):
+                named = f"{read[1]}.other" if self._lie == "refuses_another_path" else read[1]
+                return self._lied(command, f"cat: {named}: Permission denied", 1)
             return self._lied(command, token)
         return None
 
@@ -3056,7 +3053,22 @@ class _ScriptedHost:
     ) -> CommandResult:
         self._check_terminal(terminal)
         self.terminals.append(terminal)
-        result = self._own_answer(self._answer_as(command, timeout, terminal, user, sudo), _own)
+        if self._left_at == "times-out" and self._exec_shares_the_line:
+            return self._timed_out_at_a_prompt(command, timeout)
+        account = user or self._scope_user or self._login_name
+        if sudo and account in self._sudo_refuses:
+            raise PasswordRefusedError(
+                f"scripted: sudo refused {self._refused_name(account)!r}. otto gave the "
+                "password once and sudo turned the request down."
+            )
+        try:
+            answer = self._answer_as(command, timeout, terminal, user, sudo)
+        except LoginProxyError:
+            if self._exec_shares_the_line:
+                # A console: exec runs on the one line the refusal left at su's prompt.
+                self._left_at = self._after_root_refusal
+            raise
+        result = self._own_answer(answer, _own)
         if self._lie == "exec_strips":
             # ast-grep-ignore: no-stripped-command-value -- the lie this host tells
             return dataclasses.replace(result, output=result.output.strip())
@@ -3255,6 +3267,7 @@ def _scripted_cell(
         entry=entry,
         family="unix",
         open_shell_host=shell_opener,
+        login=_SCRIPTED_LOGIN,
         switch_user=_SCRIPTED_OTHER_USER if words.whoami_command is not None else None,
         proxy_users=(_SCRIPTED_PROXY_USER,) if words.whoami_command is not None else (),
     )
@@ -3478,8 +3491,15 @@ def test_the_identity_roads_follow_the_cell_s_facts(facts, sudo_owes, handle, co
     host = _ScriptedHost(POSIX, None)
     roads = {road.name: road for road in _options.identity_roads(resolved, host)}
     assert roads["sudo"].expected == sudo_owes
-    assert set(roads) == {"user", "as_user", "user=scripted-proxy", "sudo"}
-    assert _frame_identity_contract.switches_a_handle(resolved, host) is handle
+    assert set(roads) == {
+        "user",
+        "as_user",
+        "user=scripted-proxy",
+        "as_user=scripted-proxy",
+        "sudo",
+    }
+    assert roads["as_user=scripted-proxy"].scope_user == "scripted-proxy"
+    assert _identity.switches_a_handle(resolved, host) is handle
     assert _frame_identity_contract.confined_users(resolved) == confined
 
 
@@ -3509,7 +3529,10 @@ def test_the_identity_roads_follow_the_cell_s_facts(facts, sudo_owes, handle, co
 )
 def test_a_sudo_value_is_compared_whole(expected, value, retcode, refused) -> None:
     """The one judgment of a sudo value: the prompt line only where sudo asks, then the word."""
-    assert (_options.value_mismatch(expected, value, retcode) is not None) is refused
+    why = _options.value_mismatch(expected, value, retcode, timed_out=False)
+    assert (why is not None) is refused
+    # The same value from a call that ran out of time is never what is owed.
+    assert _options.value_mismatch(expected, value, retcode, timed_out=True) is not None
 
 
 @pytest.mark.asyncio
@@ -3519,7 +3542,7 @@ async def test_a_host_that_reads_as_the_login_fails_the_confinement_road() -> No
     Not a row of :data:`LIES`: confinement is asked on the ``run`` item alone
     (``confined_users``), so an ``exec`` item cannot catch it, by design.
     """
-    with pytest.raises(AssertionError, match="mode-600"):
+    with pytest.raises(AssertionError, match="at mode 600, read what it should not"):
         await CONTRACTS["frame identity"](_scripted_cell(POSIX, "reads_as_the_login", RUN), [])
 
 
@@ -4208,9 +4231,8 @@ def test_the_options_contract_has_a_second_user_on_every_hermetic_cell_and_reads
     credential entry, no login of its own), marked as a stand-in and allowed
     sudo, so ``user=``, ``as_user()`` and sudo-as-them run on every one;
     a bed cell names the second user its lab entry reads, whose own login it
-    is, and who may sudo exactly where ``BED_SUDO`` says so; where they may,
-    the sudo+user arm is named as left out (``BED_SUDO_USER_OMISSION``), never
-    run. The options contract declares no domain: every drawn cell runs it.
+    is, and who may sudo exactly where ``BED_SUDO`` says so. The options
+    contract declares no domain: every drawn cell runs it.
     """
     assert not hasattr(_options_contract, "applicable_cell")
     for resolved in hermetic_space():
@@ -4230,19 +4252,113 @@ def test_the_options_contract_has_a_second_user_on_every_hermetic_cell_and_reads
             resolved.switch_user_direct,
             resolved.switch_user_stand_in,
             resolved.switch_user_may_sudo,
-            resolved.sudo_user_omission,
         )
         other = resolved.switch_user
         may_sudo = other is not None and _bed.BED_SUDO[(resolved.cell.element, other)].may_sudo
-        expected = (
-            other is not None,
-            False,
-            may_sudo,
-            _bed.BED_SUDO_USER_OMISSION if may_sudo else None,
-        )
+        expected = (other is not None, False, may_sudo)
         assert facts == expected, f"{cell_label(resolved)}: {facts}"
     may = {resolved.cell.element for resolved in space if resolved.switch_user_may_sudo}
     assert may == {"test1", "test3"}, may
+
+
+def _bed_unix_sudo_user_arms() -> "dict[tuple[str, str], _options.OptionArm | None]":
+    """The sudo+user arm each bed unix base cell's facts build, by element and entry."""
+    return {
+        (resolved.cell.element, entry): _options.sudo_user_arm(
+            dataclasses.replace(resolved, entry=entry), "id -un"
+        )
+        for resolved in bed_space()
+        if resolved.kind == BED_UNIX and resolved.switch_user is not None
+        for entry in (RUN, EXEC)
+    }
+
+
+def test_the_bed_s_sudo_user_arm_owes_what_the_second_user_s_sudo_does() -> None:
+    """On every bed unix cell with a second user the arm runs, owing the identity
+    contract's answer for that user: root behind otto's prompt line on ``run``,
+    and on ``exec`` where sudo asks every time (test3); bare root on ``exec``
+    where sudo keeps its timestamp (test1); sudo's refusal where the user may
+    not sudo (test2, test4), raised on ``exec``."""
+    prompted, bare = (
+        _options.Answer(ROOT_LOGIN, sudo_prompted=True),
+        _options.Answer(ROOT_LOGIN, sudo_prompted=False),
+    )
+    built = _bed_unix_sudo_user_arms()
+    assert {element for element, _ in built} == {"test1", "test2", "test3", "test4"}, built
+    for (element, entry), arm in built.items():
+        assert arm is not None, f"{element}/{entry}: no sudo+user arm"
+        assert arm.kwargs == {"sudo": True, "user": "test"}, arm.kwargs
+        assert arm.elevates_as is not None
+        assert arm.elevates_as.user == "test"
+        if element in ("test2", "test4"):
+            raises = PasswordRefusedError if entry == EXEC else None
+            owed: "object" = _options.Denied("test", raises=raises)
+        elif entry == RUN or element == "test3":
+            owed = prompted
+        else:
+            owed = bare
+        assert arm.expected == owed, f"{element}/{entry}: {arm.expected!r}"
+
+
+def test_the_sudo_user_arm_and_the_identity_contract_owe_one_answer() -> None:
+    """The options arm's owed answer is the identity contract's for the same user."""
+    for base in bed_space():
+        for entry in (RUN, EXEC):
+            resolved = dataclasses.replace(base, entry=entry)
+            target = _options.second_user_target(resolved)
+            if resolved.kind != BED_UNIX or target is None:
+                continue
+            arm = _options.sudo_user_arm(resolved, "id -un")
+            assert arm is not None
+            owed = _identity_command_contract.sudo_user_owed(resolved, target)[1]
+            if isinstance(owed, _options.Answer):
+                owed = dataclasses.replace(owed, word=ROOT_LOGIN)
+            assert arm.expected == owed, cell_label(resolved)
+
+
+def test_the_hermetic_sudo_user_arm_owes_bare_root() -> None:
+    """The stand-in's sudo never asks: every hermetic cell owes bare root, no reset."""
+    for resolved in hermetic_space():
+        arm = _options.sudo_user_arm(resolved, "id -un")
+        assert arm is not None, cell_label(resolved)
+        assert arm.expected == _options.Answer(ROOT_LOGIN, sudo_prompted=False), (
+            f"{cell_label(resolved)}: {arm.expected!r}"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+async def test_the_sudo_user_arm_resets_the_second_user_s_sudo_on_run_only(
+    entry, monkeypatch
+) -> None:
+    """test1's shape: on ``run`` the arm first runs the reset as the second user, so a
+    sudo that kept its timestamp prints the prompt line it owes; ``exec`` owes bare
+    root and is left alone."""
+    resolved = next(
+        dataclasses.replace(r, entry=entry)
+        for r in bed_space()
+        if r.kind == BED_UNIX and r.cell.element == "test1" and r.switch_user is not None
+    )
+    arm = _options.sudo_user_arm(resolved, "id -un")
+    assert arm is not None
+    issued: "list[tuple[object, dict]]" = []
+
+    class _ReachedError(Exception):
+        """The arm reached its first plain command."""
+
+    async def recorded(_host, _resolved, command, **kwargs):
+        issued.append((command, kwargs))
+        return CommandResult(command=str(command), output="", status=Status.Success, retcode=0)
+
+    async def plain(*_args):
+        raise _ReachedError
+
+    monkeypatch.setattr(_options, "issue", recorded)
+    monkeypatch.setattr(_options, "_plain_answer", plain)
+    with pytest.raises(_ReachedError):
+        await _options.run_arm(_ScriptedHost(POSIX, None), resolved, arm)
+    reset = (resolved.vocabulary.forget_sudo_command, {"user": "test"})
+    assert issued == ([reset] if entry == RUN else []), issued
 
 
 # What each bed cell's login, proxied-login, second-user and password-sudo
@@ -4954,6 +5070,12 @@ def test_the_bed_proxied_legs_read_their_facts_off_the_transformed_entry() -> No
         assert not leg.login_stand_in, label
         assert leg.proxy_users == _BED_LEG_PROXY_USERS[base.cell.element], label
         assert (leg.hooked, leg.open_shell_host, leg.proxied) == (False, None, None), label
+        # Files are placed as root through the base login, which may sudo
+        # where the leg's own login may not; a base cell uses itself.
+        assert leg.open_setup_host is base.open_host, label
+        assert leg.setup_login == base.login, label
+        assert base.open_setup_host is None, label
+        assert base.setup_login is None, label
         assert (leg.cell, leg.kind, leg.family, leg.entry) == (
             base.cell,
             base.kind,
@@ -4962,6 +5084,1047 @@ def test_the_bed_proxied_legs_read_their_facts_off_the_transformed_entry() -> No
         ), label
         cell = base.cell
         assert label == f"bed-unix+proxied[{cell.element}:{cell.term}:{cell.transfer}:run]"
+
+
+def _bed_base(element: str, term: str) -> ResolvedCell:
+    """The first bed cell of *element* over *term*, as the bed venue resolves it."""
+    return next(b for b in bed_space() if (b.cell.element, b.cell.term) == (element, term))
+
+
+def test_every_cell_carries_its_login_and_a_leg_is_told_by_its_leg_name() -> None:
+    """The login is a fact of every cell resolved from a lab entry, not of a leg alone.
+
+    A unix base cell's login is ``vagrant``, its proxied leg's ``test``, a
+    BusyBox guest's ``root``; a Zephyr board and the hermetic local and BusyBox
+    cells have none; the hermetic loopback cell's is the account its lab entry
+    names. Only a leg carries a leg name, so "is this the proxied leg" is read
+    off that and never off the login.
+    """
+    import getpass
+
+    from tests.conformance._cells import BUSYBOX_ARTIFACT, LOCAL, LOOPBACK_SSH
+
+    for resolved in bed_space():
+        expected = {BED_UNIX: "vagrant", BED_BUSYBOX: ROOT_LOGIN, BED_ZEPHYR: None}[resolved.kind]
+        assert (resolved.login, resolved.leg) == (expected, ""), cell_label(resolved)
+    for _base, leg in _bed_legs():
+        assert (leg.login, leg.leg) == ("test", "proxied"), cell_label(leg)
+    by_kind = {LOCAL: None, BUSYBOX_ARTIFACT: None, LOOPBACK_SSH: getpass.getuser()}
+    for resolved in hermetic_space():
+        assert (resolved.login, resolved.leg) == (by_kind[resolved.kind], ""), cell_label(resolved)
+
+
+#: Each bed unix element's base-cell targets: the second user ``test`` by their
+#: own login, ``mysql`` through ``sudo-su-shell`` from ``vagrant`` where the
+#: guest declares it, and root by elevating ``vagrant``, who may sudo on every
+#: guest.
+_BED_BASE_TARGETS = {
+    element: (
+        Target("test", OWN_LOGIN, sudo=_bed.BED_SUDO[(element, "test")]),
+        *((Target("mysql", PROXY, via="vagrant"),) if mysql else ()),
+        Target(ROOT_LOGIN, ELEVATION),
+    )
+    for element, mysql in (("test1", True), ("test2", True), ("test3", True), ("test4", False))
+}
+
+
+def test_a_bed_cell_s_targets_are_read_off_its_facts() -> None:
+    """The users each bed cell can reach, in order: the second user, proxy users, root.
+
+    A BusyBox guest logs in as root and has no other user, and a Zephyr board
+    has no login: neither has a target. Pinned over every bed cell, so a venue
+    change that moved one is seen.
+    """
+    for resolved in bed_space():
+        expected = _BED_BASE_TARGETS.get(resolved.cell.element, ())
+        assert resolved.targets == expected, cell_label(resolved)
+        fact = resolved.switch_user_sudo
+        assert resolved.switch_user_may_sudo is (fact is not None and fact.may_sudo), cell_label(
+            resolved
+        )
+    assert _bed_base("test4", "ssh").targets == (
+        Target("test", OWN_LOGIN, sudo=_bed.BED_SUDO[("test4", "test")]),
+        Target(ROOT_LOGIN, ELEVATION),
+    )
+    root_login = _bed_base("bb1350", "ssh")
+    assert (root_login.login, root_login.targets) == (ROOT_LOGIN, ())
+
+
+def test_a_bed_leg_s_targets_have_root_only_where_its_login_may_sudo() -> None:
+    """On the leg (login ``test``): ``vagrant`` by their own login, ``mysql``, then root.
+
+    Root is a target where ``test`` may sudo (test1, test3) and not where sudo
+    refuses them (test2, test4).
+    """
+    may_elevate = {"test1": True, "test2": False, "test3": True, "test4": False}
+    for base, leg in _bed_legs():
+        element = base.cell.element
+        expected = (
+            Target("vagrant", OWN_LOGIN, sudo=_bed.BED_SUDO[(element, "vagrant")]),
+            *(Target(p.login, PROXY, via=p.via) for p in _BED_LEG_PROXY_USERS[element]),
+            *((Target(ROOT_LOGIN, ELEVATION),) if may_elevate[element] else ()),
+        )
+        assert leg.targets == expected, cell_label(leg)
+
+
+def test_a_hermetic_cell_s_targets_are_the_stand_in_and_root_where_it_has_a_login() -> None:
+    """Every hermetic base cell reaches the stand-in second user, whose sudo lets anyone.
+
+    The loopback cell, whose login is a real account, also reaches root
+    through the stand-in ``sudo`` unless that account is root itself; the
+    local and BusyBox cells have no login, so no root target.
+    """
+    from tests.conformance._cells import BUSYBOX_ARTIFACT, LOCAL, LOOPBACK_SSH, STAND_IN_SUDO
+
+    space = hermetic_space()
+    assert {resolved.kind for resolved in space} == {LOCAL, LOOPBACK_SSH, BUSYBOX_ARTIFACT}
+    stand_in = Target(STAND_IN_USER, STAND_IN, sudo=STAND_IN_SUDO)
+    for resolved in space:
+        elevates = resolved.kind == LOOPBACK_SSH and resolved.login != ROOT_LOGIN
+        root = (Target(ROOT_LOGIN, ELEVATION),) if elevates else ()
+        assert resolved.targets == (stand_in, *root), cell_label(resolved)
+
+
+@pytest.mark.parametrize(
+    ("facts", "expected"),
+    [
+        ({"login": ROOT_LOGIN, "login_sudo": None}, ()),
+        ({"login": "scripted", "login_sudo": None}, ()),
+        ({"login": "scripted", "login_sudo": SudoFact(True, False, True)}, ()),
+        (
+            {"login": "scripted", "login_sudo": SudoFact(True, True, True)},
+            (Target(ROOT_LOGIN, ELEVATION),),
+        ),
+        ({"login": None, "login_sudo": SudoFact(True, True, True)}, ()),
+    ],
+    ids=["root login", "no sudo fact", "sudo refused", "may sudo", "no login"],
+)
+def test_root_is_a_target_only_from_a_known_login_that_is_not_root_and_may_sudo(
+    facts, expected
+) -> None:
+    """The root target's rule, on a cell with no other user."""
+    resolved = dataclasses.replace(
+        _scripted_cell(POSIX, None), switch_user=None, proxy_users=(), **facts
+    )
+    assert resolved.targets == expected
+
+
+@pytest.mark.asyncio
+async def test_a_base_cell_s_login_is_not_asked_as_a_leg_s() -> None:
+    """The frame identity contract asks "no user named" on the proxied leg alone.
+
+    A base cell carries its login too; the honest scripted host passes the
+    contract on it, and the note names no leg's login. A proxy user is asked
+    down ``as_user()`` as well as ``user=``.
+    """
+    notes: "list[str]" = []
+    resolved = dataclasses.replace(_scripted_cell(POSIX, None), login=_SCRIPTED_LOGIN)
+    await CONTRACTS["frame identity"](resolved, notes)
+    assert len(notes) == 1, notes
+    assert "the leg's login" not in notes[0], notes[0]
+    assert "as_user=scripted-proxy" in notes[0], notes[0]
+
+
+# --------------------------------------------------------------------------
+# The identity contract for commands, on scripted hosts with real permissions
+# --------------------------------------------------------------------------
+
+
+def _identity_command_cell(entry: str = RUN, lie: "str | None" = None, **facts) -> ResolvedCell:
+    """A scripted base cell reaching every kind of user: a second user who may sudo, a
+    proxy user, and root by its login's sudo; *facts* replaced."""
+    base = dataclasses.replace(
+        _scripted_cell(POSIX, lie, entry),
+        remote_scratch=lambda _tmp: _SCRIPTED_SCRATCH,
+        switch_user_sudo=SudoFact(False, True, True),
+        login_sudo=SudoFact(False, True, True),
+        root_by_name=True,
+    )
+    return dataclasses.replace(base, **facts)
+
+
+def _bed_shaped_cell(
+    entry: str,
+    after_root_refusal: str,
+    term: str = "ssh",
+    opened: "list[_ScriptedHost] | None" = None,
+    *,
+    recovery_fails: bool = False,
+    close_fails: bool = False,
+    lie: "str | None" = None,
+) -> ResolvedCell:
+    """:func:`_identity_command_cell` as a bed unix cell: no password declared for root, so
+    otto refuses ``user="root"``, and the session then does *after_root_refusal*.
+
+    On a ``console`` *term*, ``exec`` shares the line ``run`` does. Each host
+    opened is appended to *opened*. With *recovery_fails*, leaving the device
+    as found fails; with *close_fails*, the opener's own exit raises, as a
+    bed host's ``close`` can.
+    """
+
+    @contextlib.asynccontextmanager
+    async def opener():
+        host = _ScriptedHost(
+            POSIX,
+            lie,
+            after_root_refusal=after_root_refusal,
+            exec_shares_the_line=term == "console",
+        )
+        host.recovery_fails = recovery_fails
+        if opened is not None:
+            opened.append(host)
+        try:
+            yield host
+        finally:
+            if close_fails:
+                raise ConnectionError("scripted: closing on exit failed")
+
+    base = _identity_command_cell(entry, kind=BED_UNIX, root_by_name=False, open_host=opener)
+    return dataclasses.replace(base, cell=dataclasses.replace(base.cell, term=term))
+
+
+def _sudo_keeping_cell(entry: str, *, leg: bool) -> ResolvedCell:
+    """The bed's test1 shape: the account sudo asks a password of keeps its timestamp.
+
+    On the base cell that is the second user, ``sudo=True`` with their name;
+    on the leg it is the login itself, elevated twice in the item.
+    """
+    keeps = SudoFact(asks_password=True, may_sudo=True, keeps_timestamp=True)
+    if leg:
+        return _identity_command_leg(
+            entry, sudo_keeps=frozenset({"test"}), login_sudo=keeps, password_sudo=True
+        )
+
+    @contextlib.asynccontextmanager
+    async def opener():
+        yield _ScriptedHost(POSIX, None, sudo_keeps=frozenset({_OTHER}))
+
+    return _identity_command_cell(entry, switch_user_sudo=keeps, open_host=opener)
+
+
+def _identity_command_leg(
+    entry: str = RUN,
+    lie: "str | None" = None,
+    *,
+    sudo_keeps: "frozenset[str]" = frozenset(),
+    sudo_refuses: "frozenset[str]" = frozenset(),
+    setup_answers_as: str = _SCRIPTED_LOGIN,
+    **facts,
+) -> ResolvedCell:
+    """The scripted cell's proxied leg: login ``test``, its second user the base login.
+
+    Its setup road is a host logged in as *setup_answers_as* (the base login,
+    which the leg declares) over the same files.
+    """
+    files: "dict[str, tuple[str, int, str]]" = {}
+
+    def opener_for(login: str):
+        @contextlib.asynccontextmanager
+        async def opener():
+            yield _ScriptedHost(
+                POSIX,
+                lie,
+                login=login,
+                files=files,
+                sudo_keeps=sudo_keeps,
+                sudo_refuses=sudo_refuses,
+            )
+
+        return opener
+
+    return _identity_command_cell(
+        entry,
+        lie,
+        leg="proxied",
+        login="test",
+        proxied_login=True,
+        switch_user=_SCRIPTED_LOGIN,
+        open_host=opener_for("test"),
+        open_setup_host=opener_for(setup_answers_as),
+        setup_login=_SCRIPTED_LOGIN,
+        open_shell_host=None,
+        **facts,
+    )
+
+
+async def _identity_command_parts(resolved: ResolvedCell) -> "list[str]":
+    """The parts the identity command item asked on *resolved*, once it passed."""
+    asked: "list[str]" = []
+
+    class Recording(_identity_command_contract.Parts):
+        def part(self, name: str):
+            asked.append(name)
+            return super().part(name)
+
+    with mock.patch.object(_identity_command_contract, "Parts", Recording):
+        await _identity_command_contract.test_a_command_runs_as_the_user_it_names(
+            resolved, _SCRIPTED_SCRATCH, lambda note: None
+        )
+    return asked
+
+
+_OTHER, _PROXIED_USER = _SCRIPTED_OTHER_USER, _SCRIPTED_PROXY_USER.login
+_IDENTITY_ITEM = "test_a_command_runs_as_the_user_it_names"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+async def test_the_identity_command_item_asks_every_user_by_every_road_on_a_base_cell(
+    entry,
+) -> None:
+    """Who-am-I and a refused file per user and road; sudo with the second user; root.
+
+    The named handle is a road on the ``run`` item alone.
+    """
+    roads = ["user", "as_user", *(["handle"] if entry == RUN else [])]
+    asked = await _identity_command_parts(_identity_command_cell(entry))
+    assert asked == [
+        *(f"{_OTHER}/{road}/is-user" for road in roads),
+        f"{_PROXIED_USER}/user/is-user",
+        f"{_PROXIED_USER}/as_user/is-user",
+        f"{_OTHER}/sudo/is-root",
+        "root/user/is-user",
+        "root/sudo/is-user",
+        *(f"{_OTHER}/{road}/denied" for road in roads),
+        f"{_PROXIED_USER}/user/denied",
+        f"{_PROXIED_USER}/as_user/denied",
+        "root/user/reaches",
+        "root/sudo/reaches",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_identity_command_item_asks_the_leg_s_login_and_the_via_s_file() -> None:
+    """On the leg: a call naming no user answers its login and is refused the base login's
+    file, and the proxy user is refused a file of the account its proxy is typed from."""
+    asked = await _identity_command_parts(_identity_command_leg())
+    roads = ["user", "as_user", "handle"]
+    assert asked == [
+        *(f"{_SCRIPTED_LOGIN}/{road}/is-user" for road in roads),
+        f"{_PROXIED_USER}/user/is-user",
+        f"{_PROXIED_USER}/as_user/is-user",
+        "login/is-user",
+        f"{_SCRIPTED_LOGIN}/sudo/is-root",
+        "root/user/is-user",
+        "root/sudo/is-user",
+        *(f"{_SCRIPTED_LOGIN}/{road}/denied" for road in roads),
+        f"{_PROXIED_USER}/user/denied",
+        f"{_PROXIED_USER}/as_user/denied",
+        "login/denied",
+        f"{_PROXIED_USER}/user/denied-via",
+        f"{_PROXIED_USER}/as_user/denied-via",
+        "root/user/reaches",
+        "root/sudo/reaches",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_identity_command_item_proves_identity_only_on_the_runner() -> None:
+    """A cell on the runner, its login with no sudo fact: no file part, no root part."""
+    from tests.conformance._cells import LOCAL
+
+    asked = await _identity_command_parts(_identity_command_cell(kind=LOCAL, login_sudo=None))
+    assert not [name for name in asked if "denied" in name or name.startswith("root/")]
+    assert f"{_OTHER}/sudo/is-root" in asked
+
+
+@pytest.mark.asyncio
+async def test_the_identity_command_item_refuses_a_login_that_may_not_sudo() -> None:
+    """``sudo=True`` by a login that may not owes sudo's refusal: an answer of root fails it."""
+    cell = _identity_command_cell(login_sudo=SudoFact(True, False, True), password_sudo=False)
+    with pytest.raises(PartsFailed) as failed:
+        await _identity_command_parts(cell)
+    assert set(failed.value.parts) == {"login/sudo/refused"}, failed.value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("lie", "broken"),
+    [
+        (
+            "ignores_the_user_named",
+            {
+                f"{_OTHER}/user/is-user",
+                f"{_OTHER}/handle/is-user",
+                f"{_PROXIED_USER}/user/is-user",
+                f"{_OTHER}/sudo/is-root",
+                "root/user/is-user",
+                f"{_OTHER}/user/denied",
+                f"{_OTHER}/handle/denied",
+                f"{_PROXIED_USER}/user/denied",
+                "root/user/reaches",
+            },
+        ),
+        (
+            "reads_as_the_login",
+            {
+                f"{_OTHER}/user/denied",
+                f"{_OTHER}/as_user/denied",
+                f"{_OTHER}/handle/denied",
+                f"{_PROXIED_USER}/user/denied",
+                f"{_PROXIED_USER}/as_user/denied",
+            },
+        ),
+    ],
+)
+async def test_the_identity_command_item_fails_exactly_the_parts_a_lie_breaks(lie, broken) -> None:
+    """A host that ignores the user named, or reads with the login's rights, fails those parts."""
+    with pytest.raises(PartsFailed) as failed:
+        await _identity_command_parts(_identity_command_cell(RUN, lie))
+    assert set(failed.value.parts) == broken, failed.value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("make", [_identity_command_cell, _identity_command_leg])
+async def test_the_identity_command_control_passes_an_honest_host(make) -> None:
+    for entry in (RUN, EXEC):
+        await _identity_command_contract.test_control_a_wrong_user_or_a_readable_file_is_refused(
+            make(entry), _SCRIPTED_SCRATCH
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lie", ["ignores_the_user_named", "reads_as_the_login"])
+async def test_the_identity_command_control_fails_a_host_that_cannot_move(lie) -> None:
+    with pytest.raises(AssertionError):
+        await _identity_command_contract.test_control_a_wrong_user_or_a_readable_file_is_refused(
+            _identity_command_cell(RUN, lie), _SCRIPTED_SCRATCH
+        )
+
+
+def _bed_shaped_parts(entry: str) -> "list[str]":
+    """The parts the item asks on a bed-shaped cell reached by *entry*, in order."""
+    roads = ["user", "as_user", *(["handle"] if entry == RUN else [])]
+    return [
+        *(f"{_OTHER}/{road}/is-user" for road in roads),
+        f"{_PROXIED_USER}/user/is-user",
+        f"{_PROXIED_USER}/as_user/is-user",
+        f"{_OTHER}/sudo/is-root",
+        "root/sudo/is-user",
+        *(f"{_OTHER}/{road}/denied" for road in roads),
+        f"{_PROXIED_USER}/user/denied",
+        f"{_PROXIED_USER}/as_user/denied",
+        "root/sudo/reaches",
+        "root/user/refused",
+        "root/user/then-answers",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+async def test_a_cell_with_no_root_password_owes_the_refusal_last(entry) -> None:
+    """Root by name is refused, as the last call, and the next call answers.
+
+    On a host that recovers, the item passes: on ``run`` that is the unexpected
+    pass the bed's strict expected failure turns red on, the day the break is
+    fixed; on ssh ``exec`` nothing is declared.
+    """
+    cell = _bed_shaped_cell(entry, "answers")
+    assert await _identity_command_parts(cell) == _bed_shaped_parts(entry)
+    known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
+    assert (known is not None) is (entry == RUN)
+
+
+@pytest.mark.asyncio
+async def test_a_session_left_at_su_s_prompt_fails_the_declared_part_alone() -> None:
+    """The measured break: on ``run`` the call after the refusal times out.
+
+    It fails exactly ``root/user/then-answers``, which is what the declared
+    expected failure absorbs, and the host is closed after it so the next use
+    opens a fresh session.
+    """
+    cell = _bed_shaped_cell(RUN, "times-out")
+    with pytest.raises(PartsFailed) as failed:
+        await _identity_command_parts(cell)
+    known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
+    assert known is not None
+    assert isinstance(failed.value, known.raises), failed.value
+    assert set(failed.value.parts) == {"root/user/then-answers"}, failed.value
+    assert "timed out" in str(failed.value), failed.value
+
+
+@pytest.mark.parametrize(
+    ("term", "entry", "declared"),
+    [
+        ("ssh", RUN, True),
+        ("telnet", RUN, True),
+        ("console", RUN, True),
+        ("ssh", EXEC, False),
+        ("telnet", EXEC, False),
+        ("console", EXEC, True),
+    ],
+)
+def test_the_expected_failure_is_declared_where_the_refusal_leaves_the_session(
+    term, entry, declared
+) -> None:
+    """Declared from the one predicate: every ``run``, and ``exec`` on a console."""
+    cell = _bed_shaped_cell(entry, "answers", term)
+    known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
+    assert (known is not None) is declared
+    assert _identity_command_contract.refusal_leaves_the_session_at_the_prompt(cell) is declared
+
+
+@pytest.mark.asyncio
+async def test_console_exec_left_at_su_s_prompt_fails_the_declared_part_and_is_reset() -> None:
+    """On a console ``exec`` shares the line: the follow-up times out, and the console is reset."""
+    opened: "list[_ScriptedHost]" = []
+    cell = _bed_shaped_cell(EXEC, "times-out", "console", opened)
+    with pytest.raises(PartsFailed) as failed:
+        await _identity_command_parts(cell)
+    known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
+    assert known is not None
+    assert isinstance(failed.value, known.raises), failed.value
+    assert set(failed.value.parts) == {"root/user/then-answers"}, failed.value
+    (host,) = opened
+    assert (host.logouts, host.closes) == (1, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("term", "entry", "recovery"),
+    [("console", EXEC, (1, 0)), ("ssh", EXEC, (0, 0)), ("ssh", RUN, (0, 1))],
+)
+async def test_the_device_is_left_as_found_only_where_the_session_was_left_at_the_prompt(
+    term, entry, recovery
+) -> None:
+    """The console is reset on ``exec``; ssh ``exec`` is left alone; ssh ``run`` is closed."""
+    opened: "list[_ScriptedHost]" = []
+    cell = _bed_shaped_cell(entry, "answers", term, opened)
+    assert await _identity_command_parts(cell) == _bed_shaped_parts(entry)
+    (host,) = opened
+    assert (host.logouts, host.closes) == recovery
+
+
+@pytest.mark.asyncio
+async def test_a_session_that_answers_as_another_user_after_the_refusal_fails_as_itself() -> None:
+    """A call after the refusal that answers, but not as the login, is not the declared break."""
+    cell = _bed_shaped_cell(RUN, "answers-as-root")
+    with pytest.raises(AssertionError) as failed:
+        await _identity_command_parts(cell)
+    known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
+    assert known is not None
+    assert not isinstance(failed.value, known.raises), failed.value
+    assert "the call after the refusal" in str(failed.value), failed.value
+
+
+@pytest.mark.asyncio
+async def test_the_control_on_a_cell_with_no_root_password_leaves_no_session_at_a_prompt() -> None:
+    """Where the refusal would leave the session at a prompt, the control judges otto's
+    words rather than ask for it: a host that would be left there passes."""
+    for entry in (RUN, EXEC):
+        await _identity_command_contract.test_control_a_wrong_user_or_a_readable_file_is_refused(
+            _bed_shaped_cell(entry, "times-out"), _SCRIPTED_SCRATCH
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("leg", [False, True], ids=["base", "leg"])
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+async def test_a_sudo_that_keeps_its_timestamp_still_owes_its_prompt_where_judged(
+    entry, leg
+) -> None:
+    """Each judged elevated call is preceded by the reset, so the item and control pass."""
+    cell = _sudo_keeping_cell(entry, leg=leg)
+    await _identity_command_parts(cell)
+    await _identity_command_contract.test_control_a_wrong_user_or_a_readable_file_is_refused(
+        cell, _SCRIPTED_SCRATCH
+    )
+
+
+@pytest.mark.asyncio
+async def test_without_the_reset_the_second_elevation_fails_alone(monkeypatch) -> None:
+    """The bed's break, reproduced: the leg's second elevated call prints no prompt line."""
+
+    async def kept(*_args, **_kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(_identity_command_contract, "forget_sudo_timestamp", kept)
+    with pytest.raises(PartsFailed) as failed:
+        await _identity_command_parts(_sudo_keeping_cell(RUN, leg=True))
+    assert set(failed.value.parts) == {"root/sudo/reaches"}, failed.value
+    assert "expected a sudo prompt line" in str(failed.value), failed.value
+
+
+def _second_user_refused_cell(entry: str, lie: "str | None" = None) -> ResolvedCell:
+    """The bed's test2 and test4 base shape: sudo asks the second user and refuses them."""
+
+    @contextlib.asynccontextmanager
+    async def opener():
+        yield _ScriptedHost(POSIX, lie, sudo_refuses=frozenset({_OTHER}))
+
+    return _identity_command_cell(
+        entry, lie, switch_user_sudo=SudoFact(True, False, True), open_host=opener
+    )
+
+
+def _login_refused_leg(entry: str, lie: "str | None" = None) -> ResolvedCell:
+    """The bed's test2 and test4 leg shape: sudo asks the leg's login and refuses it."""
+    return _identity_command_leg(
+        entry,
+        lie,
+        sudo_refuses=frozenset({"test"}),
+        login_sudo=SudoFact(True, False, True),
+        password_sudo=False,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+async def test_sudo_s_refusal_naming_the_account_passes_the_refused_parts(entry) -> None:
+    """A refused second user and a refused leg login each pass their part, and the control
+    passes both cells, on ``run`` (the value) and ``exec`` (the error)."""
+    asked = await _identity_command_parts(_second_user_refused_cell(entry))
+    assert f"{_OTHER}/sudo/refused" in asked
+    asked = await _identity_command_parts(_login_refused_leg(entry))
+    assert "login/sudo/refused" in asked
+    for cell in (_second_user_refused_cell(entry), _login_refused_leg(entry)):
+        await _identity_command_contract.test_control_a_wrong_user_or_a_readable_file_is_refused(
+            cell, _SCRIPTED_SCRATCH
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+async def test_sudo_s_refusal_naming_another_account_fails_the_refused_part_alone(entry) -> None:
+    """A refusal of the right shape about another account is not the refusal owed."""
+    lie = "refuses_sudo_naming_another"
+    with pytest.raises(PartsFailed) as failed:
+        await _identity_command_parts(_second_user_refused_cell(entry, lie))
+    assert set(failed.value.parts) == {f"{_OTHER}/sudo/refused"}, failed.value
+    with pytest.raises(PartsFailed) as failed:
+        await _identity_command_parts(_login_refused_leg(entry, lie))
+    assert set(failed.value.parts) == {"login/sudo/refused"}, failed.value
+
+
+@pytest.mark.asyncio
+async def test_a_permission_refusal_of_another_path_is_not_a_denial() -> None:
+    """The reader's refusal must name the file read: one naming another path fails the item."""
+    with pytest.raises(AssertionError) as failed:
+        await _identity_command_parts(_identity_command_cell(RUN, "refuses_another_path"))
+    assert "a refusal is status 1 with the line" in str(failed.value), failed.value
+
+
+@pytest.mark.asyncio
+async def test_the_frame_contract_s_confinement_uses_the_strict_denial_judge() -> None:
+    """``assert_confined`` refuses a permission refusal of another path, and passes the honest
+    one: the one denial judge, shared with the identity contract."""
+    for lie, passes in ((None, True), ("refuses_another_path", False)):
+        cell = _identity_command_cell(RUN, lie)
+        async with cell.open_host() as host:
+            confined = _frame_identity_contract.assert_confined(
+                host, cell, _PROXIED_USER, _SCRIPTED_SCRATCH
+            )
+            if passes:
+                await confined
+                continue
+            with pytest.raises(AssertionError, match="a refusal is status 1 with the line"):
+                await confined
+
+
+@pytest.mark.asyncio
+async def test_a_follow_up_that_printed_root_and_timed_out_fails_as_itself() -> None:
+    """otto keeps what printed before a timeout: a follow-up that answered as root and then
+    lost its end is a wrong identity, never the declared ``then-answers`` break."""
+    cell = _bed_shaped_cell(RUN, "root-then-times-out")
+    with pytest.raises(AssertionError) as failed:
+        await _identity_command_parts(cell)
+    known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
+    assert known is not None
+    assert not isinstance(failed.value, known.raises), failed.value
+    assert "timed out having answered as ['root']" in str(failed.value), failed.value
+    assert "root/user/then-answers" in str(failed.value), failed.value
+
+
+@pytest.mark.asyncio
+async def test_a_recovery_fault_after_a_passing_body_fails_as_itself() -> None:
+    """The body passed, so the fault leaving the device as found is the item's failure."""
+    with pytest.raises(ConnectionError, match="closing the host failed"):
+        await _identity_command_parts(_bed_shaped_cell(RUN, "answers", recovery_fails=True))
+
+
+@pytest.mark.asyncio
+async def test_a_recovery_fault_beside_the_declared_failure_is_never_absorbed() -> None:
+    """The declared break, with the console reset failing beside it: the item fails outside
+    the expected failure's class, carrying both."""
+    cell = _bed_shaped_cell(EXEC, "times-out", "console", recovery_fails=True)
+    with pytest.raises(AssertionError) as failed:
+        await _identity_command_parts(cell)
+    known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
+    assert known is not None
+    assert not isinstance(failed.value, known.raises), failed.value
+    assert "root/user/then-answers" in str(failed.value), failed.value
+    assert "leaving the device as found failed" in str(failed.value), failed.value
+
+
+@pytest.mark.asyncio
+async def test_a_recovery_fault_never_replaces_a_wrong_identity() -> None:
+    """The follow-up answered as root and the close failed: the wrong identity is raised."""
+    cell = _bed_shaped_cell(RUN, "answers-as-root", recovery_fails=True)
+    with pytest.raises(AssertionError) as failed:
+        await _identity_command_parts(cell)
+    assert "the call after the refusal" in str(failed.value), failed.value
+
+
+@pytest.mark.asyncio
+async def test_a_setup_road_answering_another_login_than_declared_is_a_fixture_fault() -> None:
+    """The leg's ``login/denied`` file belongs to the declared base login, never to whoever
+    the setup road happens to answer as."""
+    cell = _identity_command_leg(setup_answers_as="scripted-elsewhere")
+    with pytest.raises(AssertionError, match="not its declared 'scripted'"):
+        await _identity_command_parts(cell)
+
+
+@pytest.mark.asyncio
+async def test_a_recovery_fault_beside_a_raising_body_is_logged_and_the_body_raised(
+    caplog,
+) -> None:
+    """The follow-up raised and the close failed: the follow-up's error propagates, and the
+    close's fault is logged beside it."""
+    cell = _bed_shaped_cell(RUN, "raises", recovery_fails=True)
+    with caplog.at_level("ERROR"), pytest.raises(ConnectionError, match="session is gone"):
+        await _identity_command_parts(cell)
+    assert "leaving the device as found failed" in caplog.text
+    assert "closing the host failed" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_follow_up_still_leaves_the_device_as_found() -> None:
+    """A cancellation between the refusal and its judgement still closes the stuck session."""
+    opened: "list[_ScriptedHost]" = []
+    with pytest.raises(asyncio.CancelledError):
+        await _identity_command_parts(_bed_shaped_cell(RUN, "cancelled", opened=opened))
+    (host,) = opened
+    assert host.closes == 1
+
+
+@pytest.mark.asyncio
+async def test_a_cancellation_survives_a_raising_close(caplog) -> None:
+    """A cancelled follow-up and a host whose close raises: the cancellation is what
+    propagates, the device is still left as found, and the close fault is logged."""
+    opened: "list[_ScriptedHost]" = []
+    cell = _bed_shaped_cell(RUN, "cancelled", opened=opened, close_fails=True)
+    with caplog.at_level("ERROR"), pytest.raises(asyncio.CancelledError):
+        await _identity_command_parts(cell)
+    (host,) = opened
+    assert host.closes == 1
+    assert "closing on exit failed" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_fault_closing_the_host_never_replaces_a_wrong_identity() -> None:
+    """The follow-up answered as root, and the host's own close raised: the wrong identity
+    is the item's failure."""
+    cell = _bed_shaped_cell(RUN, "answers-as-root", close_fails=True)
+    with pytest.raises(AssertionError, match="the call after the refusal"):
+        await _identity_command_parts(cell)
+
+
+@pytest.mark.asyncio
+async def test_a_fault_closing_the_host_beside_the_declared_failure_is_never_absorbed() -> None:
+    cell = _bed_shaped_cell(EXEC, "times-out", "console", close_fails=True)
+    with pytest.raises(AssertionError) as failed:
+        await _identity_command_parts(cell)
+    known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
+    assert known is not None
+    assert not isinstance(failed.value, known.raises), failed.value
+    assert "closing the host failed" in str(failed.value), failed.value
+
+
+@pytest.mark.asyncio
+async def test_a_fault_closing_the_host_after_a_passing_body_fails_as_itself() -> None:
+    with pytest.raises(ConnectionError, match="closing on exit failed"):
+        await _identity_command_parts(_bed_shaped_cell(RUN, "answers", close_fails=True))
+
+
+@pytest.mark.asyncio
+async def test_a_root_refusal_in_other_words_fails_the_refused_part() -> None:
+    """``ask`` hands a same-class error to the part, whose judge reads its sentence."""
+    cell = _bed_shaped_cell(RUN, "answers", lie="refuses_root_in_other_words")
+    with pytest.raises(PartsFailed) as failed:
+        await _identity_command_parts(cell)
+    assert set(failed.value.parts) == {"root/user/refused"}, failed.value
+
+
+def _lax_denied_judge(monkeypatch) -> None:
+    """The identity module's ``judge_owed``, accepting anything where a refusal is owed."""
+    real = _identity_command_contract.judge_owed
+
+    def lax(got, owed, label, what):
+        if not isinstance(owed, _options.Denied):
+            real(got, owed, label, what)
+
+    monkeypatch.setattr(_identity_command_contract, "judge_owed", lax)
+
+
+async def _control_passed(cell: ResolvedCell) -> str:
+    """The control's failure on *cell*: the judges it found passing what they must refuse."""
+    with pytest.raises(AssertionError, match="the judges passed") as failed:
+        await _identity_command_contract.test_control_a_wrong_user_or_a_readable_file_is_refused(
+            cell, _SCRIPTED_SCRATCH
+        )
+    return str(failed.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+async def test_the_control_catches_a_refusal_judge_that_accepts_a_success(
+    entry, monkeypatch
+) -> None:
+    """Where sudo's refusal is owed, a judge that passes anything fails the control: for
+    the second user, and for the leg's login."""
+    _lax_denied_judge(monkeypatch)
+    for cell, what in (
+        (_second_user_refused_cell(entry), f"sudo=True, user={_OTHER}"),
+        (_login_refused_leg(entry), "sudo=True by the login"),
+    ):
+        passed = await _control_passed(cell)
+        assert f"a success offered as sudo's refusal ({what})" in passed, passed
+        assert f"sudo's refusal naming another account ({what})" in passed, passed
+        assert f"the account named outside sudo's refusal ({what})" in passed, passed
+
+
+@pytest.mark.asyncio
+async def test_the_control_catches_a_refusal_judge_that_reads_the_class_alone(
+    monkeypatch,
+) -> None:
+    """A refusal judge that reads only the error's class passes another account's refusal
+    and another sentence: the control fails, on the root refusal and on sudo's on exec."""
+
+    def class_only(got, refusal, label, what):
+        assert isinstance(got, refusal.raises), what
+
+    monkeypatch.setattr(_identity_command_contract, "judge_refusal", class_only)
+    passed = await _control_passed(_bed_shaped_cell(RUN, "answers"))
+    for what in (
+        "another LoginProxyError offered as the refusal",
+        "the refusal naming another account",
+        "the account named outside the refusal's sentence",
+    ):
+        assert what in passed, passed
+    passed = await _control_passed(_second_user_refused_cell(EXEC))
+    assert f"sudo's refusal naming another account (sudo=True, user={_OTHER})" in passed, passed
+    assert f"the account named outside sudo's refusal (sudo=True, user={_OTHER})" in passed, passed
+
+
+@pytest.mark.asyncio
+async def test_the_control_catches_a_denial_judge_that_ignores_the_path(monkeypatch) -> None:
+    """A denial judge that reads any permission refusal as this file's fails the control."""
+
+    def any_path(got, file, label, what):
+        assert isinstance(got, CommandResult), what
+        assert not got.timed_out, what
+        assert got.retcode == 1, what
+        assert "Permission denied" in got.output, what
+        assert file.token not in got.output, what
+
+    monkeypatch.setattr(_identity_command_contract, "judge_refused", any_path)
+    passed = await _control_passed(_identity_command_cell(RUN))
+    assert "a refusal of another path" in passed, passed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+async def test_the_control_catches_an_answer_judge_that_accepts_sudo_s_refusal(
+    entry, monkeypatch
+) -> None:
+    """An answer judge that passes sudo's refusal as the owed answer fails the control."""
+    real = _identity_command_contract.judge_owed
+
+    def lax(got, owed, label, what):
+        refused = isinstance(got, BaseException) or "is not in the sudoers file" in got.output
+        if isinstance(owed, _options.Answer) and refused:
+            return
+        real(got, owed, label, what)
+
+    monkeypatch.setattr(_identity_command_contract, "judge_owed", lax)
+    passed = await _control_passed(_second_user_refused_cell(entry))
+    what = f"sudo=True, user={_OTHER}"
+    assert f"sudo's refusal offered as a success ({what})" in passed, passed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("judge", "direction"),
+    [
+        ("judge_then_answers", "a follow-up that timed out"),
+        ("judge_follow_up_user", "a follow-up answering as root"),
+        ("judge_follow_up_user", "a follow-up that printed root, then timed out"),
+    ],
+)
+async def test_the_control_catches_a_follow_up_judge_that_accepts_anything(
+    judge, direction, monkeypatch
+) -> None:
+    def accepts(*_args, **_kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(_identity_command_contract, judge, accepts)
+    passed = await _control_passed(_bed_shaped_cell(RUN, "answers"))
+    assert direction in passed, passed
+
+
+def _elevation_only_cell() -> ResolvedCell:
+    """A scripted cell whose login may sudo and which declares no second user and no proxy
+    user: root, by elevation, is its only user to reach."""
+    cell = _identity_command_cell(RUN, switch_user=None, proxy_users=())
+    assert [target.user for target in cell.targets] == [ROOT_LOGIN], cell.targets
+    return cell
+
+
+def _root_login_cell() -> ResolvedCell:
+    """A scripted cell whose login is root and which declares no user to reach."""
+
+    @contextlib.asynccontextmanager
+    async def opener():
+        yield _ScriptedHost(POSIX, None, login=ROOT_LOGIN)
+
+    cell = _identity_command_cell(
+        RUN, login=ROOT_LOGIN, switch_user=None, proxy_users=(), open_host=opener
+    )
+    assert not cell.targets, cell.targets
+    return cell
+
+
+_FILE_DIRECTIONS = (
+    "a refusal that timed out",
+    "a refusal showing the token",
+    "a refusal of another path",
+    "a path that never existed",
+    "a file the user could already read",
+    "a refusal offered as a read",
+)
+_ROOT_REFUSAL_DIRECTIONS = (
+    "a success offered as the refusal",
+    "another LoginProxyError offered as the refusal",
+    "the refusal naming another account",
+    "the account named outside the refusal's sentence",
+    "the refusal offered as a success",
+    "a follow-up that timed out",
+    "a follow-up answering as root",
+    "a follow-up that printed root, then timed out",
+)
+_SUDO_ANSWER_DIRECTIONS = ("another SUDO_USER or user", "a success offered as a refusal")
+
+
+def _denied_directions(what: str) -> "tuple[str, ...]":
+    return (
+        f"the account named outside sudo's refusal ({what})",
+        f"sudo's refusal offered as a success ({what})",
+        f"a success offered as sudo's refusal ({what})",
+        f"sudo's refusal naming another account ({what})",
+    )
+
+
+#: Each scripted cell the control is driven on, and the WHOLE table of wrong offers it makes
+#: there. Together the cells cover every direction the control's source names.
+_CONTROL_TABLES: "dict[str, tuple[Callable[[], ResolvedCell], tuple[str, ...]]]" = {
+    "base": (
+        lambda: _identity_command_cell(RUN),
+        (
+            "the login's own who-am-I",
+            *_FILE_DIRECTIONS,
+            "the login's refused read as root's",
+            *_SUDO_ANSWER_DIRECTIONS,
+        ),
+    ),
+    "no root password": (
+        lambda: _bed_shaped_cell(RUN, "answers"),
+        (
+            "the login's own who-am-I",
+            *_FILE_DIRECTIONS,
+            "the login's refused read as root's",
+            *_SUDO_ANSWER_DIRECTIONS,
+            *_ROOT_REFUSAL_DIRECTIONS,
+        ),
+    ),
+    "second user refused, exec": (
+        lambda: _second_user_refused_cell(EXEC),
+        (
+            "the login's own who-am-I",
+            *_FILE_DIRECTIONS,
+            "the login's refused read as root's",
+            *_denied_directions(f"sudo=True, user={_OTHER}"),
+        ),
+    ),
+    "leg login refused, run": (
+        lambda: _login_refused_leg(RUN),
+        (
+            "the login's own who-am-I",
+            *_FILE_DIRECTIONS,
+            *_SUDO_ANSWER_DIRECTIONS,
+            *_denied_directions("sudo=True by the login"),
+        ),
+    ),
+    "root by elevation only": (
+        _elevation_only_cell,
+        ("the login's who-am-I offered as root's",),
+    ),
+    "root login, no one to reach": (
+        _root_login_cell,
+        ("another user's who-am-I",),
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("table", sorted(_CONTROL_TABLES))
+async def test_the_control_offers_its_whole_table_and_each_direction_is_load_bearing(
+    table, monkeypatch
+) -> None:
+    """THE SYSTEMATIC PIN of the control's directions.
+
+    The control's wrong offers are one table (``passing_directions``). On each
+    cell: the table is exactly the directions listed here, so deleting one
+    turns this red; the real judges refuse every one, so the control passes;
+    and for EVERY direction, an offer whose judge passes (its callable
+    replaced by one that passes) makes the control fail naming it. That last
+    step proves the control reports each offer it finds passing; that each
+    real judge refuses its offer is the second step.
+    """
+    make, expected = _CONTROL_TABLES[table]
+    real = _identity_command_contract.passing_directions
+    offered: "list[list[str]]" = []
+    lax: "list[str]" = []
+
+    async def driven(wrong):
+        offered.append(list(wrong))
+        if lax:
+            wrong = {**wrong, lax[0]: lambda: None}
+        return await real(wrong)
+
+    monkeypatch.setattr(_identity_command_contract, "passing_directions", driven)
+    control = _identity_command_contract.test_control_a_wrong_user_or_a_readable_file_is_refused
+    await control(make(), _SCRIPTED_SCRATCH)
+    (names,) = offered
+    assert sorted(names) == sorted(expected), names
+    assert len(names) == len(set(names)), names
+    for direction in expected:
+        lax[:] = [direction]
+        with pytest.raises(AssertionError, match="the judges passed") as failed:
+            await control(make(), _SCRIPTED_SCRATCH)
+        assert direction in str(failed.value), direction
+
+
+@pytest.mark.asyncio
+async def test_the_frame_identity_who_am_i_answers_must_complete() -> None:
+    """On the leg's ``run`` item, a call naming no user and the switched handle each answer
+    the right name with status 0, but time out: both roads fail, each named."""
+    cell = _identity_command_leg(RUN, "times_out_after_answering_who")
+    with pytest.raises(AssertionError) as failed:
+        await _frame_identity_contract.test_each_way_in_keeps_the_frame_hidden(
+            cell, _SCRIPTED_SCRATCH, lambda _note: None
+        )
+    text = str(failed.value)
+    assert "no user named:" in text, text
+    assert "switch_user:" in text, text
+    assert "timed out" in text, text
+
+
+def test_the_cell_s_root_password_is_read_off_its_lab_entry() -> None:
+    """A bed unix guest declares no password for root; a BusyBox guest logs in as root."""
+    space = bed_space()
+    assert not any(rc.root_by_name for rc in space if rc.kind == BED_UNIX)
+    assert all(rc.root_by_name for rc in space if rc.kind == BED_BUSYBOX)
+    assert all(rc.root_by_name for rc in hermetic_space())
 
 
 def test_a_bed_element_without_a_sudo_row_for_the_leg_gets_no_leg() -> None:
@@ -5159,3 +6322,14 @@ def test_the_login_domain_leaves_out_the_unparsed_telnet_console_and_proxyless_l
     assert any(
         login_applies(rc) for rc in space if (rc.cell.element, rc.cell.term) == ("test2", "console")
     )
+
+
+@pytest.mark.asyncio
+async def test_the_measured_login_requires_a_completed_answer() -> None:
+    """The setup road's who-am-I answering the right name, then timing out, proves nothing."""
+    cell = _identity_command_cell(RUN)
+    honest = _ScriptedHost(POSIX, None)
+    assert await _options.measured_login(honest, cell) == _SCRIPTED_LOGIN
+    lost = _ScriptedHost(POSIX, "times_out_after_answering_who")
+    with pytest.raises(AssertionError, match="timed out"):
+        await _options.measured_login(lost, cell)

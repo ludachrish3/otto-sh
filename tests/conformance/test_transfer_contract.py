@@ -204,31 +204,27 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
 
 
 # ==========================================================================
-# NO CELL IS DECLARED A KNOWN FAILURE HERE, and one was
+# NO CELL IS DECLARED A KNOWN FAILURE HERE
 # ==========================================================================
-# From 2026-08-21 to 2026-08-25 this module declared an `expected_failure`
-# hook that marked the five `bed-busybox[*:telnet:nc]` cells `xfail(strict=True)`
-# -- twenty items once the positive controls landed beside the contracts --
-# against otto's registered `nc-transfer` gap: the PUT listener was spelled
-# `nc -l -w <secs> <port>`, an OpenBSD-ism the applet does not parse -- it
-# reads the lone port as a HOST and dies with `bad address` (1.16.1) or binds
-# an ephemeral port in silence (1.35.0), and otto saw both as
-# `Remote nc listener on port <port> not ready`. The universal `nc -l -p PORT`
-# spelling closed that gap and the declaration was repaid in the same change,
-# so those cells assert this contract outright now, like every other drawn
-# cell. See
+# Every drawn cell asserts this contract outright, the five
+# `bed-busybox[*:telnet:nc]` cells included: the PUT listener is spelled
+# `nc -l -p PORT`, which every `nc` the bed carries parses. The OpenBSD-only
+# `nc -l -w <secs> <port>` is not used: the BusyBox applet reads its lone port
+# as a HOST and dies with `bad address` (1.16.1) or binds an ephemeral port in
+# silence (1.35.0), which otto would report as
+# `Remote nc listener on port <port> not ready`. See
 # `docs/superpowers/specs/2026-08-25-nc-universal-spelling-design.md`.
 #
-# The conftest MECHANISM that read the hook is untouched and still waiting for
-# the next declaration (`tests/conformance/conftest.py`'s `_XFAIL_HOOK`, pinned
-# by `tests/unit/test_conformance_bed.py`), so re-declaring is one function
-# here and nothing else.
+# A known failure is declared per item and per exception, never per cell
+# (`tests/conformance/conftest.py`'s `_ITEM_XFAIL_HOOK`,
+# pinned by `tests/unit/test_conformance_bed.py`), so re-declaring is one
+# `expected_item_failure` function here and nothing else.
 #
-# WHAT THE CROSSING IS STILL FOR, which outlived the declaration: a contract
-# that holds over `shell` and breaks over `nc` ON THE SAME HOST is invisible to
-# any per-host suite, and `tests/integration/host/` parametrizes one transport
-# per backend. The (term, transfer) crossing is the only place that difference
-# can be seen -- and it is the place the fix above is measured.
+# WHAT THE CROSSING IS FOR: a contract that holds over `shell` and breaks over
+# `nc` ON THE SAME HOST is invisible to any per-host suite, and
+# `tests/integration/host/` parametrizes one transport per backend. The
+# (term, transfer) crossing is the only place that difference can be seen, and
+# it is where the `nc` listener's spelling is measured on every device.
 # ==========================================================================
 
 
@@ -736,13 +732,12 @@ async def test_put_and_get_into_a_missing_directory_tell_the_truth(
 # which is right: a cell where the contract is not asserted needs no evidence
 # that it could go red.
 #
-# THERE WAS A SECOND until 2026-08-25 (see the note under `applicable_cell`),
-# and what it did to the controls is worth recording because the next
-# declaration will do the same: `expected_failure` marked the five
-# `bed-busybox` `nc` cells xfail(strict=True), and because each control has to
-# PUT a file before it can demonstrate anything, it took this module's
-# expected-xfail count from the contracts' 10 items to 20. A control is only
-# as applicable as the contract it is about -- `tests/conformance/_controls.py`.
+# A known failure is declared per item, never per cell (see the note under
+# `applicable_cell`), for what a whole-cell declaration does to the controls:
+# it marks them xfail(strict=True) with the cell, and because each control has
+# to PUT a file before it can demonstrate anything, every control on the cell
+# becomes one more expected failure beside the contract items. A control is only as applicable as
+# the contract it is about -- `tests/conformance/_controls.py`.
 
 
 @pytest.mark.positive_control("transfer-roundtrip")

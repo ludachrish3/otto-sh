@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from otto.host.host import BaseHost
+from otto.host.identity import ROOT_LOGIN
 from tests._fixtures.profiles import Cell
 from tests.conformance._vocabulary import Vocabulary
 
@@ -73,6 +74,43 @@ class SudoFact:
     keeps_timestamp: bool
     """Whether sudo, once answered, does not ask again for a while (sudo's default
     timestamp); False where it asks every time (``timestamp_timeout=0``)."""
+
+
+def may_sudo(fact: "SudoFact | None") -> bool:
+    """Whether the account *fact* describes may run sudo; False where there is no fact."""
+    return fact is not None and fact.may_sudo
+
+
+OWN_LOGIN = "own-login"
+"""A target reached as an account with a login of its own (a proxy-less cred)."""
+
+PROXY = "proxy"
+"""A target reached only through a login proxy the lab entry declares."""
+
+ELEVATION = "elevation"
+"""root, reached by elevating the cell's login."""
+
+STAND_IN = "stand-in"
+"""The hermetic venue's simulated user: a name ``id`` reports, with no account behind it."""
+
+
+@dataclass(frozen=True)
+class Target:
+    """A user a cell's login can reach other than itself, as the cell's facts declare it."""
+
+    user: str
+    """The account's name."""
+
+    reached_by: str
+    """How the cell reaches it: :data:`OWN_LOGIN`, :data:`PROXY`, :data:`ELEVATION` or
+    :data:`STAND_IN`."""
+
+    sudo: "SudoFact | None" = None
+    """What sudo does for this account, from the venue's table; ``None`` where the venue
+    has no fact for it (a proxy user, and root, who needs none)."""
+
+    via: "str | None" = None
+    """The account a :data:`PROXY` target's proxy is typed from; ``None`` for any other."""
 
 
 @dataclass(frozen=True)
@@ -197,16 +235,11 @@ class ResolvedCell:
     or profile of theirs. A contract that proves more about the user than their
     identity does not run its user arm on such a cell."""
 
-    switch_user_may_sudo: bool = False
-    """Whether :attr:`switch_user` may run ``sudo``: a fact of the device, set by
-    the venue from its table (``tests/conformance/_bed.py``, ``BED_SUDO``; the
-    hermetic stand-in's ``sudo`` lets anyone)."""
-
-    sudo_user_omission: "str | None" = None
-    """Why ``exec-options``' sudo+user arm is not run on this cell although
-    :attr:`switch_user_may_sudo` holds, in a reader's words; None runs it. A
-    coverage omission named as one, never a false fact about the device
-    (``tests/conformance/_bed.py``, ``BED_SUDO_USER_OMISSION``)."""
+    switch_user_sudo: "SudoFact | None" = None
+    """What sudo does for :attr:`switch_user`: a fact of the device, set by the venue
+    from its table (``tests/conformance/_bed.py``, ``BED_SUDO``; the hermetic
+    stand-in's ``sudo`` lets anyone, ``tests/conformance/_cells.py``,
+    ``STAND_IN_SUDO``). ``None`` where the cell has no second user."""
 
     open_shell_host: "Callable[[], AbstractAsyncContextManager[BaseHost]] | None" = None
     """The same host as :attr:`open_host`, built with a registered marking
@@ -233,15 +266,74 @@ class ResolvedCell:
     that proves more about the login than its identity does not run there."""
 
     login: "str | None" = None
-    """The account a leg's session ends up as, read off its transformed lab entry
-    (:func:`~tests.conformance._entry.login_on`): what ``id -un`` must answer on
-    the leg. ``None`` on a cell that is not a leg."""
+    """The account this cell's session ends up as, read off its lab entry (a leg's
+    off its transformed entry) by :func:`~tests.conformance._entry.login_on`: what
+    ``id -un`` must answer with no user named. Set on every cell a venue resolves
+    from a lab entry, base cell and leg alike. ``None`` where there is no lab
+    entry login: a local host, an embedded board, and a container, entered as its
+    image's default user. Whether a cell is a leg is :attr:`leg`, never this."""
 
     login_sudo: "SudoFact | None" = None
     """What sudo does for the cell's login on this device, from the venue's table
     (:func:`~tests.conformance._entry.cell_sudo`). ``None`` where the table has
-    no row because none is needed: a root login, a host with no login, or a
-    venue that keeps no table (the hermetic base cells, whose stand-in ``sudo``
-    never asks). :attr:`password_sudo` means sudo asks the login's password and
-    then runs; a login that is asked and then refused (``may_sudo`` False) has
-    ``password_sudo`` False and says so here."""
+    no row because none is needed: a root login, a host with no login, or a cell
+    whose venue keeps no table for it (a container, the ftp jail). The hermetic
+    cells with a login carry the stand-in ``sudo``'s fact, which never asks
+    (``tests/conformance/_cells.py``, ``STAND_IN_SUDO``). The root target
+    (:attr:`targets`) is read from this. :attr:`password_sudo` means sudo asks
+    the login's password and then runs; a login that is asked and then refused
+    (``may_sudo`` False) has ``password_sudo`` False and says so here."""
+
+    root_by_name: bool = False
+    """Whether ``user="root"`` can be answered on this cell: on the bed, whether its lab
+    entry declares root with a password over the term
+    (:func:`~tests.conformance._entry.root_cred_on`); True on every hermetic cell,
+    whose stand-in ``su`` asks no password. Where False, otto refuses the call by
+    design. A leg keeps its base cell's answer: the transform moves no root cred."""
+
+    open_setup_host: "Callable[[], AbstractAsyncContextManager[BaseHost]] | None" = None
+    """How a contract reaches this cell's device to place and remove files as root,
+    apart from the host it judges; ``None`` means through the judged host itself.
+
+    ``None`` on a base cell, whose own login is the setup road, so a console
+    that serves one client never gets a second. On a bed leg it is its base
+    cell's :attr:`open_host`: the leg's own login may be unable to elevate
+    (test2 and test4 refuse ``test``), and the base login can. A hermetic leg
+    gets none: its login is the stand-in, and no contract places a file
+    there."""
+
+    setup_login: "str | None" = None
+    """The login :attr:`open_setup_host` declares, where it is set: on a bed leg, its base
+    cell's :attr:`login`. A contract that asks the setup road who it is judges the
+    answer against this, never adopts it."""
+
+    @property
+    def switch_user_may_sudo(self) -> bool:
+        """Whether :attr:`switch_user` may run ``sudo``: a read of :attr:`switch_user_sudo`."""
+        return may_sudo(self.switch_user_sudo)
+
+    @property
+    def targets(self) -> "tuple[Target, ...]":
+        """The users this cell's login can reach other than itself, derived from its facts.
+
+        The second user (:attr:`switch_user`; :data:`STAND_IN` where it is the
+        hermetic stand-in, else :data:`OWN_LOGIN`, since a venue names no other
+        kind), then each proxy user in cred order (:attr:`proxy_users`), then root
+        (:data:`ELEVATION`) where the cell's login is known, is not root, and may
+        sudo (:attr:`login_sudo`). A cell whose login is root, or that has none,
+        has no root target. Derived on every read, so it can never disagree with
+        the fields it is read from.
+        """
+        found: "list[Target]" = []
+        if self.switch_user is not None:
+            found.append(
+                Target(
+                    self.switch_user,
+                    STAND_IN if self.switch_user_stand_in else OWN_LOGIN,
+                    sudo=self.switch_user_sudo,
+                )
+            )
+        found += [Target(proxy.login, PROXY, via=proxy.via) for proxy in self.proxy_users]
+        if self.login is not None and self.login != ROOT_LOGIN and may_sudo(self.login_sudo):
+            found.append(Target(ROOT_LOGIN, ELEVATION))
+        return tuple(found)
