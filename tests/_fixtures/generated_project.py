@@ -171,6 +171,12 @@ async def noop() -> CommandResult:
 
 
 @instruction()
+async def with_option(count: int = 1) -> CommandResult:
+    """Budget instruction with one option, so ``otto run with-option --<TAB>`` completes one."""
+    return CommandResult(status=Status.Success, command="with_option", retcode=0)
+
+
+@instruction()
 async def local_true() -> CommandResult:
     """Budget local-session run: a real dispatch that opens a persistent
     LocalHost session and runs one command through it, so the surface
@@ -197,6 +203,7 @@ def generate_project(
     ssh_lab_port: int | None = None,
     templated_lab: bool = False,
     reservations: bool = False,
+    init_modules: int = 1,
 ) -> Path:
     """Write a project under *root*; return the path for ``OTTOPATH``.
 
@@ -222,7 +229,13 @@ def generate_project(
 
     *reservations* declares ``[reservations]`` with the ``json`` backend, read
     from :data:`RESERVATIONS_FILE` under the project, which lists nobody.
+
+    *init_modules* is how many files the init loads: the init module and
+    ``init_modules - 1`` library modules beside it in its lib dir, each a
+    one-line module it imports. The default is the init module alone.
     """
+    if init_modules < 1:
+        raise ValueError(f"init_modules counts the init module itself: {init_modules} < 1")
     # Through `make_project`, not a hand-rolled write: `.otto/settings.toml`
     # has exactly one spelling in the suite (tests/_fixtures/project_scaffold.py), and
     # `tests/unit/test_project_scaffold_policy.py` enforces it.
@@ -238,7 +251,10 @@ def generate_project(
         # the fixture root keeps the lab's reads out of the `workspace` counter.
         extra += _LAB_SOURCE.format(lab=BUDGET_PROJECT_LAB)
         init_body = _REALISTIC_INIT
+    libs = [f"{name}_lib{i}" for i in range(1, init_modules)]
+    init_body = "".join(f"import {lib}  # noqa: F401\n" for lib in libs) + init_body
     project_files = {f"pylib/{name}_instructions.py": init_body}
+    project_files.update({f"pylib/{lib}.py": f"VALUE = {i}\n" for i, lib in enumerate(libs)})
     if ssh_lab_port is not None:
         extra += _LAB_SOURCE.format(lab=root / name / "budget_lab")
         project_files["budget_lab/lab.json"] = _budget_ssh_lab(ssh_lab_port)

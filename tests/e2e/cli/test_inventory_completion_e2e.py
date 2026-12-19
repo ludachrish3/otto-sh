@@ -17,10 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from otto.config.completion_cache import CACHE_FILENAME
-from otto.config.home import workspace_key
+from otto.subcache import BUILD_TIMEOUT_ENV_VAR, locate_workspace_dir, record_path, schema_dir
 from tests._fixtures.labdata import write_lab_json
 from tests._fixtures.project_scaffold import make_project
+from tests._fixtures.recorded_tab import settle
 from tests.e2e._otto_subprocess import run_otto
 
 pytestmark = pytest.mark.hostless
@@ -84,6 +84,7 @@ def _tab(project: Path, xdir: Path) -> set[str]:
             "_OTTO_COMPLETE": "complete_bash",
             "COMP_WORDS": "otto -l site host ",
             "COMP_CWORD": "4",
+            BUILD_TIMEOUT_ENV_VAR: "60",  # a loaded machine must not turn the first TAB partial
         },
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -91,8 +92,19 @@ def _tab(project: Path, xdir: Path) -> set[str]:
     return {line.split(",", 1)[-1] for line in result.stdout.splitlines() if line}
 
 
-def _cache_file(project: Path, xdir: Path) -> Path:
-    return xdir / "otto-home" / workspace_key([project]) / CACHE_FILENAME
+def _hosts_record(project: Path, xdir: Path) -> Path:
+    """The ``labs_hosts`` sub-cache record a host TAB reads, once its refresher let go."""
+    env = {"OTTOPATH": str(project), "OTTO_HOME": str(xdir / "otto-home")}
+    settle(env)
+    return Path(record_path(schema_dir(locate_workspace_dir(env)), "labs_hosts"))
+
+
+def _cache_info(project: Path, xdir: Path) -> str:
+    """``otto cache info`` once the ``labs_hosts`` record a host TAB built is written."""
+    assert _hosts_record(project, xdir).is_file()
+    info = run_otto(["cache", "info"], xdir=xdir, roots=project)
+    assert info.returncode == 0, info.stdout + info.stderr
+    return info.stdout
 
 
 def test_a_user_file_inventory_with_a_supplement_completes_cold_and_warm(tmp_path: Path) -> None:
@@ -100,21 +112,20 @@ def test_a_user_file_inventory_with_a_supplement_completes_cold_and_warm(tmp_pat
 
     cold = _tab(project, xdir)
     assert {"dut1", "plain"} <= cold, cold
-    cache_file = _cache_file(project, xdir)
-    assert cache_file.is_file(), "the cold TAB must have written the cache"
-    written = cache_file.stat().st_mtime_ns
+    record = _hosts_record(project, xdir)
+    assert record.is_file(), "the cold TAB must have had its sub-cache built"
+    written = record.stat().st_mtime_ns
 
     warm = _tab(project, xdir)
     assert {"dut1", "plain"} <= warm, warm
-    # Served FROM the entry, not rebuilt behind an identical candidate list:
+    # Served FROM the record, not rebuilt behind an identical candidate list:
     # a rebuild rewrites the file.
-    assert cache_file.stat().st_mtime_ns == written, "the warm TAB rewrote the cache"
+    assert _hosts_record(project, xdir).stat().st_mtime_ns == written, "the warm TAB rebuilt"
 
-    info = run_otto(["cache", "info"], xdir=xdir, roots=project)
-    assert info.returncode == 0, info.stdout + info.stderr
-    assert "completion names: fresh" in info.stdout
-    assert "hosts offered: 3 — dut1 local plain" in info.stdout  # `local` is the builtin host
-    assert "dropped: none" in info.stdout
+    info = _cache_info(project, xdir)
+    assert "labs_hosts: present" in info
+    assert "hosts offered: 3 — dut1 local plain" in info  # `local` is the builtin host
+    assert "dropped: none" in info
 
 
 def test_cache_info_names_the_reference_that_did_not_build(tmp_path: Path) -> None:
@@ -125,9 +136,8 @@ def test_cache_info_names_the_reference_that_did_not_build(tmp_path: Path) -> No
     assert "dut1" in offered, offered
     assert "dut2" not in offered, offered
 
-    info = run_otto(["cache", "info"], xdir=xdir, roots=project)
-    assert info.returncode == 0, info.stdout + info.stderr
-    assert "hosts offered: 3 — dut1 local plain" in info.stdout
-    assert "dropped: 1 — not offered, and why:" in info.stdout
-    assert f"[invsut] {project / 'hosts.json'}: element 'dut2' hosts[0]: " in info.stdout
-    assert "ghost" in info.stdout
+    info = _cache_info(project, xdir)
+    assert "hosts offered: 3 — dut1 local plain" in info
+    assert "dropped: 1 — not offered, and why:" in info
+    assert f"[invsut] {project / 'hosts.json'}: element 'dut2' hosts[0]: " in info
+    assert "ghost" in info

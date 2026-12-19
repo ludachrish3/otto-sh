@@ -5,8 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from otto.subcache import BUILD_TIMEOUT_ENV_VAR
 from tests._fixtures.labdata import lab_json_v2, write_lab_json
 from tests._fixtures.project_scaffold import make_project
+from tests._fixtures.recorded_tab import settle
 from tests.e2e._otto_subprocess import run_otto
 
 pytestmark = pytest.mark.hostless
@@ -158,8 +160,10 @@ def test_host_completion_offers_the_union_without_warning_into_the_shell(tmp_pat
             "_OTTO_COMPLETE": "complete_bash",
             "COMP_WORDS": "otto -l site host ",
             "COMP_CWORD": "4",
+            BUILD_TIMEOUT_ENV_VAR: "60",  # a loaded machine must not turn the first TAB partial
         },
     )
+    settle({"OTTOPATH": str(project), "OTTO_HOME": str(xdir / "otto-home")})
 
     assert result.returncode == 0, result.stdout + result.stderr
     names = {line.split(",", 1)[-1] for line in result.stdout.splitlines() if line}

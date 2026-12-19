@@ -1,12 +1,16 @@
-"""The `__docker_observed__` namespace: what the daemon last said, per host, two TTLs."""
+"""The `__docker_observed__` namespace: what the daemon last said, per host, two TTLs.
 
-import json
+It is the one payload key of the ``docker_observed`` sub-cache, a record of its own."""
+
 import time
 
 import pytest
 
+from otto import subcache
 from otto.config import completion_cache as cc
+from otto.config.completion_cache import subcache_dir
 from tests._fixtures.project_scaffold import make_project
+from tests._fixtures.subcache_records import rewrite_record
 
 
 @pytest.fixture
@@ -21,8 +25,10 @@ def projects(tmp_path, monkeypatch):
     return discover().projects
 
 
-def _raw(path):
-    return json.loads(path.read_text())
+def _record(sub_id: str) -> "subcache.Record | None":
+    directory = subcache_dir()
+    assert directory is not None
+    return subcache.read_record(subcache.record_path(str(directory), sub_id))
 
 
 def test_record_then_read_returns_what_was_recorded(projects):
@@ -97,12 +103,15 @@ def test_hosts_are_independent(projects):
     assert cc.read_docker_observed_hosts(projects) == ["alt2", "test3"]
 
 
-def test_the_namespace_sits_beside_the_other_reserved_keys_and_keeps_them(projects):
+def test_the_namespace_is_its_own_record_beside_the_tunnels_one(projects):
     cc.record_tunnel_ids(projects, ["t1"])
     cc.record_docker_images(projects, "test3", refs=["a:1"], ids=["i"])
-    raw = _raw(cc._cache_path())
-    assert raw[cc.DYNAMIC_TUNNELS_KEY]
-    entry = raw[cc.DOCKER_OBSERVED_KEY]
+    tunnels, observed = _record("tunnels"), _record("docker_observed")
+    assert tunnels is not None
+    assert observed is not None
+    assert tunnels.payload[cc.DYNAMIC_TUNNELS_KEY]
+    assert list(observed.payload) == [cc.DOCKER_OBSERVED_KEY]
+    entry = observed.payload[cc.DOCKER_OBSERVED_KEY]
     assert entry["schema_version"] == cc.DOCKER_OBSERVED_SCHEMA_VERSION
     assert set(entry["hosts"]["test3"]["images"]) == {"observed_at", "refs", "ids"}
     assert cc.read_tunnel_ids(projects) == ["t1"]
@@ -129,19 +138,15 @@ def test_the_namespace_sits_beside_the_other_reserved_keys_and_keeps_them(projec
     ids=["not-a-dict", "other-schema", "no-stamp", "string-stamp", "refs-not-a-list"],
 )
 def test_a_malformed_entry_reads_empty_and_never_raises(projects, broken):
-    cc.record_docker_images(projects, "seed", refs=["s:1"], ids=["s"])  # creates the file
-    path = cc._cache_path()
-    raw = _raw(path)
-    raw[cc.DOCKER_OBSERVED_KEY] = broken
-    path.write_text(json.dumps(raw))
+    cc.record_docker_images(projects, "seed", refs=["s:1"], ids=["s"])  # creates the record
+    rewrite_record("docker_observed", lambda p: p.__setitem__(cc.DOCKER_OBSERVED_KEY, broken))
     assert cc.read_docker_observed(projects, "test3") == cc.ObservedDockerState([], [], [], [])
 
 
 def test_an_ephemeral_fingerprint_writes_nothing(projects, monkeypatch):
     monkeypatch.setattr(cc, "_fingerprint_is_ephemeral", lambda _projects: True)
     cc.record_docker_images(projects, "test3", refs=["a:1"], ids=["i"])
-    path = cc._cache_path()
-    assert not path.is_file() or cc.DOCKER_OBSERVED_KEY not in _raw(path)
+    assert _record("docker_observed") is None
 
 
 def test_the_two_ttls_and_the_cap_are_the_specs(projects):

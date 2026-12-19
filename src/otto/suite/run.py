@@ -1075,6 +1075,7 @@ def _run_pytest_session(
     run: "_RunSetup | None" = None,
     *,
     home: Path | None = None,
+    store: bool = True,
 ) -> _SessionOutcome:
     """Collect *project*'s tests in one inner pytest session, and write what it read into its table.
 
@@ -1138,7 +1139,7 @@ def _run_pytest_session(
         dirs=outcome.dirs,
         dep_stats=outcome.dep_stats,
     )
-    if table != selection.table:
+    if store and table != selection.table:
         write_tables([table], home=home)
     return dataclasses.replace(outcome, table=table)
 
@@ -1586,8 +1587,12 @@ class _Sessions:
         home: Path,
         ctx: "OttoContext | None" = None,
         not_searched: Sequence[str] = (),
+        *,
+        store: bool = True,
     ) -> None:
         self.projects = projects
+        self.store = store
+        """Whether a table a session updates is written (``False``: returned only)."""
         self.not_searched = list(not_searched)
         """The notices for the projects this run does not search, carried by its errors."""
         self.runs = runs
@@ -1649,7 +1654,7 @@ class _Sessions:
         candidates = None if c.whole_tree else sorted({*c.changed, *c.new})
         if candidates == [] and not c.candidate_dirs and run.known.table is not None:
             table = updated_table(run.project, run.known.table, c, {})
-            if table != run.known.table:
+            if self.store and table != run.known.table:
                 write_tables([table], home=self.home)
             run.known = _Known(table=table, classification=classify(run.project, table))
             return True
@@ -1711,7 +1716,7 @@ class _Sessions:
         sets :attr:`failed`: a run session's own exit code already fails the run.
         """
         outcome, self.interrupted = _guarded_pytest_session(
-            run.project, selection, setup, home=self.home
+            run.project, selection, setup, home=self.home, store=self.store
         )
         if self._clean_error is not None:
             raise self._clean_error
@@ -2096,7 +2101,7 @@ def run_tests(
 
 
 def _refresh_tables(
-    projects: "list[Project]", *, cold_only: bool = False
+    projects: "list[Project]", *, cold_only: bool = False, store: bool = True
 ) -> "list[ProjectTable | None]":
     """Bring each of *projects*' tables in the test-names cache up to date, running nothing.
 
@@ -2105,7 +2110,9 @@ def _refresh_tables(
     or installation, past its TTL) is seeded by one whole-tree
     ``--collect-only`` session, and a warm one re-reads only what moved. A
     table that is current is left as it is; with *cold_only*, so is every
-    warm one. Every table written is written as a run writes it.
+    warm one. Every table written is written as a run writes it; with
+    *store* ``False`` none is written, only returned (the refresher's table
+    build, which publishes it itself: ``otto.config.subcache_store.publish_built``).
 
     Returns the tables in the order of *projects*. ``None`` is a project whose
     table this could not bring up to date: its collection did not finish
@@ -2125,7 +2132,7 @@ def _refresh_tables(
         _ProjectRun(project=r, known=k)
         for r, k in zip(projects, _read_known(projects, home), strict=True)
     ]
-    sessions = _Sessions(projects, runs, [], _COLLECTING, home)
+    sessions = _Sessions(projects, runs, [], _COLLECTING, home, store=store)
     tables: list[ProjectTable | None] = []
     for run in runs:
         before = run.known.classification

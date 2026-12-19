@@ -312,12 +312,24 @@ because a program the command starts costs the same round trips: asyncssh's
 import, for example, starts `ldconfig` to look for a library. Only
 the kernel's virtual filesystems (`/proc`, `/sys`, `/dev`) are left out. Every
 other path counts, since the harness cannot know which of your mounts are
-remote. Each surface has two counters:
+remote. Each surface has two counters, and a TAB surface two more:
 
 - **`file_ops`** is the whole count.
 - **`workspace`** is the subset under the generated project and the surface's
   `OTTO_HOME`: what otto itself reads and writes there, plus the import
   system's probes of the project's lib directories.
+- **`cache_read_bytes`** (TAB surfaces) is the bytes read through descriptors
+  on files under `OTTO_HOME`, and **`cache_io_calls`** the read and write calls
+  on them. An open is one file operation whatever the file's size, so a TAB
+  that opened a record it does not need, or a record that grew, showed in no
+  count: the harness also traces `read`, `write`, `pread64` and `pwrite64`
+  with `strace -y`, which names each call's file, and counts those apart.
+
+A TAB may start the completion refresher (a missing or due sub-cache). The
+refresher, and everything it starts, is counted apart from the TAB: it is
+named by the pid in its `refresher.json`, and the trace's `clone` calls say
+what descends from it. The TAB's own count is gated; the refresher's is
+printed beside it (`tracked_refresher_due` for the due TAB).
 
 **Ceilings.** Each counter is gated by a ceiling: a recorded baseline plus
 headroom. The baselines are stored per surface and per Python minor, in
@@ -422,48 +434,49 @@ How to run the budget and regenerate its ceilings is in
 To measure what the cache saves on your own project, or to run without it,
 see [Turning the cache off](../cli/cache/index.md#turning-the-cache-off).
 
-A cache only pays for itself on a network filesystem if *validating* it
+A cache only pays for itself on a network filesystem if *reading* it
 touches asymptotically fewer files than *rebuilding* it — otherwise you've
 traded one round-trip cost for another with bookkeeping on top. otto's
-completion cache is built around that constraint: it lives in **one file**,
-so a warm read is **one open** — the floor for anything stored on a network
-mount at all.
+completion cache is built around that constraint: it is a set of small
+records, one per sub-cache, and a TAB opens only the few its words need
+and stats nothing they were built from. Checking whether a record still
+holds (a stat per file it was built from) happens in a background
+refresher, at most once a minute per record, never on the keystroke.
 
-That floor only holds if the file is reachable locally in the first place.
-It lives under `$OTTO_HOME` (default `~/.otto`), and on plenty of NFS
+That floor only holds if the records are reachable locally in the first place.
+They live under `$OTTO_HOME` (default `~/.otto`), and on plenty of NFS
 deployments `$HOME` sits on the very mount you're trying to get off of — at
-which point the "one open" is a network round trip like any other. See
+which point each open is a network round trip like any other. See
 [When `$HOME` is on NFS](#when-home-is-on-nfs) below for the measured cost
 of that and the relocation experiment it motivates.
 [`otto cache`](../cli/cache/index.md) (`info` / `clear` / `prune`) is the
 management story for what accumulates under the home — worth knowing
 precisely because `actimeo`/`nocto` (above) raise the odds of a stale
-stat-based digest going unnoticed for longer.
+stat going unnoticed for longer.
 
-What determines whether that one open is enough is what validating it has
-to touch. Root help and most TABs validate only the cache's `names` section,
-which is keyed on the files that can register something — including the
-`lab.json` the `actimeo`/`nocto` section above warns can go stale — and not
-on the test corpus. So a warm `otto --help` costs roughly **O(key set)**, not
-O(corpus). A test-name TAB in bash costs the same whatever the corpus size:
-it answers from the names pytest last collected and stats only a handful of
-paths that decide collection for a whole project (its pytest configs, its
-settings file, the installed packages' directory). Checking every test file
-costs a stat per file, so otto does it where that cost is paid anyway or
-off the keystroke: in `otto test`'s own runs, which import test files
-regardless, and in a background process a TAB starts at most every ten
-minutes. The price is that a TAB can offer names up to one check out of
-date; a run never does. The key sets, the digests, the test-names cache and
-when each is rebuilt are described on {doc}`subsystems/completion-cache`.
+So a warm `otto --help` costs the same however many files your projects
+have: it opens the two records it lists (`registered` and `projects`). A
+TAB opens the records its words need, and never more than a handful. A
+test-name TAB in bash costs the same whatever the corpus size: it answers
+from the names pytest last collected and stats only a handful of paths that
+say the table is this venv's (its settings file, the installed packages'
+directory). The pytest config files are inputs of the table's record,
+checked with the test files. Checking every test file costs a stat per
+file, so otto does it where that cost is paid anyway or off the keystroke:
+in `otto test`'s own runs, which import test files regardless, and in the
+background refresher, at most every ten minutes. The price is that a TAB can
+offer names up to one check out of date; a run never does. The sub-caches,
+their inputs and when each is rebuilt are described on
+{doc}`subsystems/completion-cache`.
 
-A cached payload isn't always worth writing, and otto skips it rather than
-paying for it anyway in two cases: no projects were discovered to register
-anything from, or the workspace's host inventory can't report a stable
-freshness fingerprint to validate against later. `otto --version` is a
-third, simpler case — it touches neither the cache nor the corpus, because
-there's nothing in either one worth opening a file for. The cache is a
-lever that pays automatically when it can; it is never a tax charged on
-invocations that can't use it.
+A record that can't be trusted for long is not trusted for long rather than
+not written: the labs and hosts of a workspace whose host inventory can't
+report a stable freshness fingerprint, or whose lab source is not
+file-backed, are written with a five-minute TTL and rebuilt in the
+background after it. `otto --version` touches neither the cache nor the
+corpus, because there's nothing in either one worth opening a file for. The
+cache is a lever that pays automatically when it can; it is never a tax
+charged on invocations that can't use it.
 
 That includes every ordinary command. Previously, every command checked the
 cache after bootstrap, whether it read the cache or not, and imported every
@@ -472,14 +485,16 @@ was 431 of `otto host test1 exec whoami`'s path syscalls, and it grew by about
 four syscalls per test file: 239, 2,239 and 8,239 at 0, 500 and 2,000 nested
 test files, which is about 8 s per command at a 1 ms round trip. The test
 files brought in pytest, about 125 of that command's 851 modules. Now an
-ordinary command does no completion-cache I/O whatever the corpus size, and
-loads no test file: only `otto test`'s pytest session imports them. On the import budget's generated
+ordinary command's completion-cache I/O is one `stat` of each of the two
+records its bootstrap could fill (it writes one only when it is missing or
+a day old), whatever the corpus size, and it loads no test file: only `otto test`'s pytest session imports them. On the import budget's generated
 project (50 test files, CPython 3.10) the ordinary-dispatch surface went from 584
 to 466 non-stdlib modules, from 118 to 20 stat calls inside the workspace, and
 from 3,256 to 2,641 stat calls in total.
 
-The rebuild itself got cheaper at the same time, which matters because a TAB
-that finds the cache stale pays for it. A rebuild used to stat each nested
+The rebuild itself got cheaper at the same time. It no longer costs a TAB
+(the refresher pays it in the background), but it decides how soon a TAB
+catches up. A rebuild used to stat each nested
 test file about four times and list each directory five times. It then
 walked the corpus once, for a static scan of the test names. Now it does not
 read the corpus at all: test names come only from pytest's collections, so
@@ -499,83 +514,85 @@ the one directory you didn't get to relocate just by moving your checkout.
 A warm `otto --help` touches the home exactly **three** times for an *empty*
 home — no user `settings.toml`, no cached inventory backend, the same
 configuration the import budget measures (see [What holds these
-numbers in place](#what-holds-these-numbers-in-place)): a fresh, empty
-`OTTO_HOME` per surface. Those three: one `open` — reading
-`completion_cache.json` whole, once, the floor described
-[above](#the-caches-economics-on-a-network-filesystem) — and two `stat`s:
-one confirming that file exists before the open, and one probing for an
-optional user-level `~/.otto/settings.toml`. That probe runs on invocations
-that consult the completion cache, not simply whenever a project is active —
-`otto --version` has one active and still touches the home zero times,
-because it [never opens the cache at
-all](#the-caches-economics-on-a-network-filesystem) — whether or not the
-settings file is there, finding out it isn't *is* the stat. All three are
-gated, not just measured: they fall in the import budget's `workspace`
-counter, which covers every path under the surface's `$OTTO_HOME` as well as
-inside the project (see [What holds these numbers in
+numbers in place](#what-holds-these-numbers-in-place)): a fresh
+`OTTO_HOME` per surface. Those three: one `stat` of the cache's switch-off
+sentinel (`completion.disabled`, absent while the cache is on), then one
+`open` each of the two records the screen lists, `registered` and
+`projects`. `otto --version` touches the home zero times, because it
+[never opens the cache at all](#the-caches-economics-on-a-network-filesystem).
+These touches are gated, not just measured: they fall in the import
+budget's `workspace` counter, which covers every path under the surface's
+`$OTTO_HOME` as well as inside the project (see [What holds these numbers in
 place](#what-holds-these-numbers-in-place)). That counter is a ceiling, so it
-bounds the home's touches rather than pinning each one. A cold invocation, with no
-valid cache to validate, cannot use the floor at all and pays the rebuild
-instead (write path included).
+bounds the home's touches rather than pinning each one. A warm TAB is the
+same shape: the sentinel's `stat` and one `open` per record its words need,
+five workspace operations in all for `otto <TAB>`. A cold invocation, with
+no record to read, waits a bounded time for the refresher to build one, or,
+for help, loads live.
 
-That three-touch figure is a floor, not a ceiling: a present settings file
-turns its probing `stat` into a `stat` *and* an `open` — four touches — and a
-configured, cached `[inventory]` backend adds the biggest one of all, because
-its [snapshot
-cache](../extend/inventory-backends.md#opting-into-the-snapshot-cache)
-content-hashes the stored snapshot against
-`<home>/inventory-cache/<slug>.meta.json` on every invocation that consults
-the cache — cold reads and completion, not just a warm `otto --help` — the
-largest home-side read there is, and the adder an NFS-home operator most
-needs to plan around.
+That figure is a floor, not a ceiling for the home as a whole: the
+refresher reads the user settings file and, with a configured, cached
+`[inventory]` backend, content-hashes the stored snapshot against
+`<home>/inventory-cache/<slug>.meta.json` ([snapshot
+cache](../extend/inventory-backends.md#opting-into-the-snapshot-cache)),
+the largest home-side read there is, and so does every command that
+resolves the inventory. That is the adder an NFS-home operator most needs
+to plan around; a TAB, which reads neither, does not pay it.
 
 ### Shared-home safety
 
 Nothing here assumes the home has one machine to itself. otto is safe to
 point several machines at the same NFS-mounted `$OTTO_HOME` because of how
-the cache is written and validated, not because of care taken at any one
-site:
+the cache is written, checked and locked, not because of care taken at any
+one site. How each piece works is on {doc}`subsystems/completion-cache`;
+what matters for a shared home:
 
-- **Key-file freshness digests are stat-based, not content-based.** Each
-  cache section's fingerprint folds in every key file's path, mtime, and
-  size — never its bytes. NFS mtime and size are server state: every client
-  sees the same values for the same file (modulo the attribute-cache
-  staleness `actimeo`/`nocto` already cover, above), so a digest computed on
-  the machine that wrote the cache and a digest computed on a different
-  machine reading it agree without either one re-reading the source files.
-  (The one content-based link in the chain is a cached inventory backend's
-  snapshot hash — a raw-byte sha256, not a stat — and it agrees cross-machine
-  at least as well: see [Opting into the snapshot
+- **Each otto installation keeps its own records.** The sub-caches live in
+  a directory named for the cache schema, the otto version and where otto
+  is installed (`completion/v<schema>-<hash>/`), so two installations
+  sharing a home (two releases, or two virtualenvs) never rebuild and
+  overwrite each other's records. `otto cache info` shows which directory
+  this otto reads; `otto cache prune` removes one once no otto has written
+  to it for its age limit.
+- **Inputs are compared by stat, not by content.** A record's inputs are
+  each file's path, mtime and size — never its bytes. NFS mtime and size are
+  server state: every client sees the same values for the same file (modulo
+  the attribute-cache staleness `actimeo`/`nocto` already cover, above), so
+  a check on one machine agrees with the build another machine made without
+  either one re-reading the source files. (The one content-based link in
+  the chain is a cached inventory backend's snapshot hash — a raw-byte
+  sha256, not a stat — and it agrees cross-machine at least as well: see
+  [Opting into the snapshot
   cache](../extend/inventory-backends.md#opting-into-the-snapshot-cache).)
-- **Writes are atomic.** Every cache write lands in a tempfile beside the
-  target and `os.replace`s it into place; a reader — on any machine — sees
-  either the complete old file or the complete new one, never a partial
-  write straddling the two.
-- **The read-validate-serve path takes no locks**, so there is no lock
-  daemon involved and nothing for one to wedge. Two machines racing a write
-  settle by last-`replace`-wins: both versions were independently valid
-  documents, and the loser's update is superseded, not corrupted. The one
-  exception lives outside this path: tab-time test collection guards itself
-  with a short-lived `.completion_collect.lock`, a plain `O_EXCL` file
-  create with staleness-steal — still no lock daemon, just atomic file
-  creation instead of a read.
-- **Two otto installations sharing one project re-collect its tests.** Each
-  project's table in the test-names cache records the Python, virtualenv and installed packages
-  that wrote it, and a table another installation wrote vouches for
-  nothing. So two installations (two virtualenvs, or two machines whose
-  local virtualenvs differ) that run against the same projects with the same
-  `$OTTO_HOME` replace each other's tables, and each one's next run or TAB
-  after the other's collects the whole test tree again. Give each
-  installation its own `OTTO_HOME` to avoid it.
-- **A stale read of the cache file costs a rebuild, never a wrong
-  screen.** Under `nocto` or a high `actimeo`, a client can hold attributes
-  past the point another machine wrote a newer cache. That just makes the
-  digest comparison miss, so the worst case is one redundant rebuild, never
-  stale data served as current. The dangerous direction runs the other
-  way — stale attributes on a *source* file, not the cache — and this page
-  already flags it: see [NFS mount options](#nfs-mount-options-actimeo-and-nocto)
-  above, where a peer's edit can go unseen until the attribute cache
-  expires, bounded on the outside by the cache's own day-long TTL.
+- **Writes are atomic.** Every record and its inputs are written to a
+  temporary file beside the target and `os.replace`d into place; a reader on
+  any machine sees either the complete old record or the complete new one,
+  never a partial write straddling the two. No reader takes a lock.
+- **One refresher per workspace, across hosts.** The refresher's lock is a
+  directory made by `mkdir`, atomic on every NFS version, so there is no
+  lock daemon to wedge; a lock left by a refresher that died on another host
+  is recovered after two minutes without a heartbeat
+  ([The refresher lock, and what happens when a refresher
+  dies](subsystems/completion-cache.md#the-refresher-lock-and-what-happens-when-a-refresher-dies)).
+- **Clock skew between hosts is bounded**, never a rebuild on every TAB; the
+  one edit it can hide (an NFS server clock behind the client's) waits for
+  the 24-hour TTL
+  ([What it can miss](subsystems/completion-cache.md#what-it-can-miss-and-for-how-long)).
+- **Two machines with the same otto at the same path share records.** The
+  directory name cannot tell apart two machines that each installed the
+  same otto release at the same path (an identical `/opt/otto-venv` on each),
+  so they share one directory. Their records track the site-packages
+  directories at that path, whose contents (and so whose stats) differ from
+  one machine to the other, so each rebuilds `registered` and
+  the test tables after the other has, and a test-name TAB after the other's
+  build collects the whole test tree again. Install otto at a different path
+  on each, or give each its own `OTTO_HOME`, to avoid it.
+- **Stale attributes on a source file delay a change, never corrupt the
+  cache.** Under `nocto` or a high `actimeo`, a client can hold a source
+  file's attributes past another machine's edit, so the check sees no move
+  until the attribute cache expires; see [NFS mount
+  options](#nfs-mount-options-actimeo-and-nocto) above. The cache's own
+  24-hour TTL bounds it on the outside.
 
 ### Accumulation
 
@@ -585,7 +602,7 @@ nothing removes a workspace's cache directory on its own, and every distinct
 forever. Inspecting, clearing, and bounding that by age is
 [`otto cache`](../cli/cache/index.md)'s job — see that page for `info`,
 `clear`, `prune`, and the safety argument for why pruning can never touch
-anything but the two cache files.
+anything but the caches it names.
 
 ### The `OTTO_HOME` relocation experiment
 

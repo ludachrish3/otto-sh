@@ -204,7 +204,7 @@ from tests._fixtures.fake_project import fake_project
 from otto.config import completion_cache as cc
 
 root, settings = Path(sys.argv[1]), json.loads(sys.argv[2])
-digest = cc._inventory_fingerprint([fake_project("p", root=root, settings=settings)])
+digest = cc.inventory_decision([fake_project("p", root=root, settings=settings)])
 loaded = [m for m in json.loads(sys.argv[3]) if m in sys.modules]
 print(json.dumps({"text": digest.text, "cacheable": digest.cacheable, "loaded": loaded}))
 """

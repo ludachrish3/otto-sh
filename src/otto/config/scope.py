@@ -1946,9 +1946,10 @@ def lists_dir(root: Path) -> Path:
     """Return the directory holding the default list files of the project at *root*: ``.otto/``.
 
     Its entries decide which default files exist: discovery lists it once
-    (:func:`present_defaults`), and the TAB shim, which never discovers, keys
-    its stat instead (an entry created, removed or renamed moves its mtime)
-    to see one appear or go (``otto.config.cache_sections.shim_only_key_paths``).
+    (:func:`present_defaults`), and the completion sub-caches, whose refresher
+    never lists it, record its stat as an input instead (an entry created,
+    removed or renamed moves its mtime) to see one appear or go
+    (``otto.config.subcache_builders``).
     """
     return root / TOML_SETTINGS_PATH.parent
 

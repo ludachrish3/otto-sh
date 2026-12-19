@@ -49,7 +49,7 @@ import typer
 from rich import print as rprint
 from rich.text import Text
 
-from .completers import completion_source, offered_values
+from .completers import cached_names_value, completion_source, offered_values
 from .invoke import fail, print_error
 
 if TYPE_CHECKING:
@@ -132,14 +132,11 @@ def _docker_host_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     del bootstrap
     from ..config.completion_cache import collect_docker_capable_host_ids
     from ..declared import get_projects
-    from ..registry import get_completion_names
     from .completers import lab_scoped_host_ids, selected_lab_names
 
-    cached = get_completion_names()
-    if cached is not None and isinstance(cached.get("docker_hosts"), list):
-        ids = cached["docker_hosts"]
-    else:
-        ids = collect_docker_capable_host_ids(get_projects())
+    ids = cached_names_value(
+        "docker_hosts", lambda: collect_docker_capable_host_ids(get_projects())
+    )
 
     if selected_lab_names(ctx):
         in_lab = set(lab_scoped_host_ids(ctx))
@@ -167,27 +164,14 @@ def _use_case_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     del bootstrap
     from ..config.completion_cache import collect_docker_use_case_names
     from ..declared import get_projects
-    from ..registry import get_completion_names
 
-    cached = get_completion_names()
-    if cached is not None and isinstance(cached.get("docker_use_cases"), list):
-        names = cached["docker_use_cases"]
-    else:
-        names = collect_docker_use_case_names(get_projects())
+    names = cached_names_value(
+        "docker_use_cases", lambda: collect_docker_use_case_names(get_projects())
+    )
 
     return sorted(
         n for n in offered_values(ctx, "docker_use_cases", names) if n.startswith(incomplete)
     )
-
-
-def _names_or(key: str, collect: "Callable[[], Any]") -> Any:
-    """Return the cached ``names`` entry for *key*, else the collector's live answer (cold run)."""
-    from ..registry import get_completion_names
-
-    cached = get_completion_names()
-    if cached is not None and key in cached:
-        return cached[key]
-    return collect()
 
 
 @completion_source(kind="payload", key="docker_images", sort=True)
@@ -206,7 +190,9 @@ def _image_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     from ..declared import get_projects
 
     try:
-        names = _names_or("docker_images", lambda: collect_docker_image_names(get_projects()))
+        names = cached_names_value(
+            "docker_images", lambda: collect_docker_image_names(get_projects())
+        )
         return sorted(
             n for n in offered_values(ctx, "docker_images", names) if n.startswith(incomplete)
         )
@@ -239,7 +225,7 @@ def _service_completer(ctx: typer.Context, incomplete: str) -> list[str]:
         )
         if not isinstance(use_case, str) or not use_case:
             return []
-        by_use_case = _names_or(
+        by_use_case = cached_names_value(
             "docker_services_by_use_case",
             lambda: collect_docker_services_by_use_case(get_projects()),
         )
@@ -267,7 +253,9 @@ def _active_project_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     from ..declared import get_projects
 
     try:
-        names = _names_or("active_projects", lambda: collect_active_project_names(get_projects()))
+        names = cached_names_value(
+            "active_projects", lambda: collect_active_project_names(get_projects())
+        )
         return sorted(
             n for n in offered_values(ctx, "active_projects", names) if n.startswith(incomplete)
         )

@@ -19,7 +19,6 @@ import pytest
 
 from tests._fixtures.env_guard import preserved_env_var
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests._fixtures.user_settings import set_cache_enabled
 
 
 @pytest.fixture(autouse=True)
@@ -321,7 +320,13 @@ def _tab(tmp_path, env, name):
 
 
 def test_warm_tab_is_answered_without_the_cli_or_config_packages(tmp_path):
-    """The whole point: the second TAB loads otto, otto._shim, otto._shim_complete, nothing else."""
+    """The whole point: a warm TAB loads otto, the shim and the sub-cache reader, nothing else.
+
+    The first TAB finds its sub-caches missing and waits for the refresher to
+    build them (``otto.subcache_refresh``); it never loads the CLI either.
+    """
+    from otto.subcache import BUILD_TIMEOUT_ENV_VAR
+    from tests._fixtures.recorded_tab import settle
     from tests._fixtures.shim_project import make_shim_project
 
     project = make_shim_project(tmp_path)
@@ -330,9 +335,12 @@ def test_warm_tab_is_answered_without_the_cli_or_config_packages(tmp_path):
         "OTTO_HOME": str(tmp_path / "home"),
         "COMP_WORDS": "otto host ",
         "COMP_CWORD": "2",
+        BUILD_TIMEOUT_ENV_VAR: "60",
     }
     cold, cold_modules, err = _tab(tmp_path, env, "cold.py")
-    assert "otto.cli.main" in cold_modules["final"], err
+    assert "otto.subcache_refresh" in cold_modules["final"], err
+    assert "otto.cli.main" not in cold_modules["final"], err
+    settle({**os.environ, **env})
     warm, warm_modules, err = _tab(tmp_path, env, "warm.py")
     assert warm == cold, (warm, cold)
     assert {m for m in warm_modules["final"] if m.startswith("otto")} == {
@@ -340,6 +348,7 @@ def test_warm_tab_is_answered_without_the_cli_or_config_packages(tmp_path):
         "otto._shim",
         "otto._shim_complete",
         "otto.home_root",
+        "otto.subcache",
     }, err
     # The resolver's own imports: no dataclasses (+inspect) and no pathlib; `typing`
     # is already loaded by otto/__init__ (TYPE_CHECKING), so it is free.
@@ -352,6 +361,10 @@ def test_warm_tab_is_answered_without_the_cli_or_config_packages(tmp_path):
     # where the baseline happens to be fatter while saying nothing about the shim.
     added = set(warm_modules["final"]) - set(warm_modules["baseline"])
     assert {"dataclasses", "pathlib", "inspect"}.isdisjoint(added), err
+    # The workspace key's digest comes from the built-in SHA-256 module: `hashlib`
+    # would read its source and OpenSSL's configuration, four file operations a TAB.
+    if {"_sha2", "_sha256"} & set(sys.builtin_module_names):
+        assert "hashlib" not in added, err
     assert cold.endswith("\n")
     assert "dut1" in cold.split()
 
@@ -433,30 +446,33 @@ def _shim_imports(filename: str) -> tuple:
 _FIRST_PARTY = f"{_SHIM_PACKAGE}."
 
 
-def test_the_resolver_imports_exactly_the_eight_cheap_stdlib_modules():
+def test_the_resolver_imports_only_cheap_stdlib_modules():
     """`otto/_shim_complete.py` imports these and nothing else, deferred or not.
 
     Every name here is either already loaded by the time the shim runs or costs
     a handful of syscalls. The two the list exists to exclude are `dataclasses`
     (which drags in `inspect`, `dis`, `ast`) and `pathlib`; `os.path` does the
     resolver's path work instead, which is why this file carries a per-file
-    `PTH` exemption in .ruff.toml. Two imports are deferred: `subprocess`, since
-    only the refresh behind a test-name TAB starts a process, after the answer;
-    and `otto.pre_lab_scope`, the stdlib-only scope rule, which only a TAB that
-    a project's declared scope or an `-I`/`-E` word can filter reaches.
+    `PTH` exemption in .ruff.toml. `collections.abc` only under `TYPE_CHECKING`.
+    Two imports are deferred: `otto.pre_lab_scope`, the stdlib-only scope rule,
+    which only a TAB that a project's declared scope or an `-I`/`-E` word can
+    filter reaches; and `otto.subcache_refresh`, the bounded build, which only
+    a TAB that finds a sub-cache missing reaches.
 
-    First-party imports have their own exact allowlist: `otto.home_root`, the
-    one derivation of otto's home, which imports only `os` and `typing` at
-    module level and `pathlib` only inside its `Path`-returning functions
-    (pinned by the next test), so reaching it costs the TAB one small file.
+    First-party imports have their own exact allowlist: `otto.subcache`, the
+    sub-cache reader, a stdlib leaf (pinned by
+    `test_the_subcache_leaves_import_only_their_allowed_modules`).
     """
     module_level, deferred = _shim_imports("_shim_complete.py")
+    _runtime, typing_only = _module_level_imports_outside_type_checking("_shim_complete.py")
 
-    stdlib = {name for name in module_level if not name.startswith(_FIRST_PARTY)}
-    first_party = module_level - stdlib
-    assert stdlib == {"hashlib", "json", "os", "re", "shlex", "sys", "time", "typing"}
-    assert first_party == {"otto.home_root"}
-    assert deferred == {"subprocess", "otto.pre_lab_scope"}
+    runtime = module_level - typing_only
+    stdlib = {name for name in runtime if not name.startswith(_FIRST_PARTY)}
+    first_party = runtime - stdlib
+    assert stdlib == {"os", "shlex", "sys", "time", "typing"}
+    assert typing_only <= {"collections"}
+    assert first_party == {"otto.subcache"}
+    assert deferred == {"otto.pre_lab_scope", "otto.subcache_refresh"}
 
 
 def _module_level_imports_outside_type_checking(filename: str) -> "tuple[set, set]":
@@ -480,6 +496,8 @@ def test_home_root_imports_only_os_and_typing():
     `os` and `typing` at module level, `pathlib` only under `TYPE_CHECKING`
     (for annotations) and inside the functions that return a `Path`. `home_dir`,
     the one the shim calls, works in `os.path` and so pays for nothing more.
+    `otto.atomic_file` only inside the completion cache's switch-off sentinel's
+    writer, which runs only when the cache setting resolves off.
     """
     module_level, deferred = _shim_imports("home_root.py")
     runtime, typing_only = _module_level_imports_outside_type_checking("home_root.py")
@@ -487,7 +505,7 @@ def test_home_root_imports_only_os_and_typing():
     assert runtime == {"os", "typing"}
     assert typing_only <= {"pathlib", "collections"}
     assert module_level == runtime | typing_only
-    assert deferred == {"pathlib"}
+    assert deferred == {"pathlib", "otto.atomic_file"}
 
 
 def test_pre_lab_scope_imports_only_re_and_typing():
@@ -505,11 +523,48 @@ def test_pre_lab_scope_imports_only_re_and_typing():
     assert not deferred
 
 
+_LEAF_BANNED = frozenset({"dataclasses", "pathlib", "contextlib", "inspect"})
+"""Each costs file operations per TAB (see the `otto._shim_complete` docstring)."""
+
+_SUBCACHE_LEAF_FIRST_PARTY = frozenset({"otto.home_root", "otto.atomic_file"})
+
+
+@pytest.mark.parametrize(
+    ("filename", "first_party_allowed"),
+    [
+        # the bounded build is handed in by its caller: the refresher imports this leaf
+        ("subcache.py", frozenset({"otto.home_root"})),
+        ("subcache_refresh.py", _SUBCACHE_LEAF_FIRST_PARTY | {"otto.subcache"}),
+        ("atomic_file.py", frozenset()),
+    ],
+)
+def test_the_subcache_leaves_import_only_their_allowed_modules(filename, first_party_allowed):
+    """The sub-cache leaves a TAB reaches import the standard library and their allowed siblings.
+
+    `otto.subcache` may reach `otto.home_root` only, `otto.subcache_refresh`
+    that, `otto.atomic_file` and `otto.subcache`; `otto.atomic_file`
+    imports the standard library only. None of
+    them imports `dataclasses`, `pathlib`, `contextlib` or `inspect`, at
+    module level or deferred.
+    """
+    module_level, deferred = _shim_imports(filename)
+    _runtime, typing_only = _module_level_imports_outside_type_checking(filename)
+    imported = (module_level - typing_only) | deferred
+    first_party = {name for name in imported if name.startswith(_FIRST_PARTY)}
+
+    assert first_party <= first_party_allowed
+    builtin_sha = {"_sha2", "_sha256"}  # `_sha2` is 3.12's name; 3.10's list predates it
+    assert not (imported - first_party) - set(sys.stdlib_module_names) - builtin_sha
+    assert not imported & _LEAF_BANNED
+    assert typing_only <= {"collections"}
+
+
 def test_the_shim_entry_imports_only_stdlib_at_module_level():
     """`otto/_shim.py` is imported on EVERY invocation, so its module level is bare.
 
     Everything otto costs is deferred into the branch that needs it: the resolver
-    and the version reader on the answered paths, and `otto.cli.main` — the whole
+    and the version reader on the answered paths, the refresher's queue (and
+    `time`) only once an answer found a sub-cache due, and `otto.cli.main` — the whole
     framework — only once the shim has decided to hand over; `otto.cli.skill`
     alone for `otto skill`, which loads no project. Pinning both halves
     says which names may appear at all, and that none of them is paid up front.
@@ -522,7 +577,9 @@ def test_the_shim_entry_imports_only_stdlib_at_module_level():
         "otto._terminal",
         "otto.cli.main",
         "otto.cli.skill",
+        "otto.subcache_refresh",
         "otto.version",
+        "time",
     }
 
 
@@ -546,25 +603,33 @@ def test_a_candidate_stdout_cannot_encode_falls_through_to_the_full_path(monkeyp
 
     _shim.main()  # no SystemExit(0), and no UnicodeEncodeError
 
-    assert fell_through == [{"cache_stale": False}]
+    assert fell_through == [{}]
     assert stdout.buffer.getvalue() == b""
 
 
-def test_a_stale_handover_reaches_entry_as_cache_stale(monkeypatch):
+def test_the_due_subcaches_are_queued_only_after_the_answer_is_written(monkeypatch, capsys):
+    """An answer that found sub-caches due is written first; the queue follows, never before."""
     import otto._shim as shim
     from otto import _shim_complete as sc
+    from otto import subcache_refresh
 
-    seen = []
+    events = []
     monkeypatch.setenv("_OTTO_COMPLETE", "complete_bash")
     monkeypatch.setattr(
         sc,
         "answer_or_reason",
-        lambda environ: sc.Outcome(None, "stale: /x changed", stale=True),
+        lambda environ: sc.Outcome(["run"], refresh={"registered": "expired"}, workspace="/ws"),
     )
-    monkeypatch.setattr("otto.cli.main.entry", lambda **kw: seen.append(kw))
+
+    def queue(workspace, ids, environ, now):
+        events.append(("queue", workspace, ids, capsys.readouterr().out))
+
+    monkeypatch.setattr(subcache_refresh, "queue", queue)
     monkeypatch.setattr(shim.sys, "argv", ["otto"])
-    shim.main()
-    assert seen == [{"cache_stale": True}]
+    with pytest.raises(SystemExit) as done:
+        shim.main()
+    assert done.value.code == 0
+    assert events == [("queue", "/ws", ["registered"], "run\n")]
 
 
 def test_a_non_bash_shell_takes_the_full_path(tmp_path):
@@ -656,53 +721,3 @@ def test_an_unrelated_first_entry_is_kept(tmp_path, monkeypatch):
     sys.path.insert(0, str(tmp_path / "elsewhere"))
     _shim._drop_script_dir()
     assert sys.path[0] == str(tmp_path / "elsewhere")
-
-
-def test_a_settings_edit_makes_the_shim_hand_over(tmp_path, monkeypatch):
-    """The user settings file keys the names section: editing it stales the shim's entry.
-
-    The names marker is backdated past the window so the shim re-stats the key
-    set rather than trusting the marker.
-    """
-    import json
-    import time
-    from pathlib import Path
-
-    import otto.config.project as config_project
-    from otto import _shim_complete as sc
-    from otto import bootstrap
-    from otto.cli.main import PENDING_SUBCMD_ARGS_KEY, app
-    from otto.config import completion_cache as cc
-    from otto.config.completion_tree import build_shim_payload
-    from tests._fixtures.generated_project import generate_project
-
-    project = generate_project(tmp_path, files=3, dirs=1, top_level=1)
-    monkeypatch.setenv("OTTOPATH", str(project))
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("_OTTO_COMPLETE", "complete_bash")
-    monkeypatch.setenv("COMP_WORDS", "otto ho")
-    monkeypatch.setenv("COMP_CWORD", "1")
-    bootstrap.invalidate()
-    try:
-        projects = config_project.discover().projects
-        cc.write_cache(
-            projects,
-            [],
-            ["local"],
-            shim=build_shim_payload(projects, app=app, pending_key=PENDING_SUBCMD_ARGS_KEY),
-        )
-        cache = Path(sc.locate_cache(dict(os.environ)))
-        marker = cache.parent / sc.MARKER_FILENAMES["names"]
-        # Warm: a first TAB stamps the marker; the entry is served.
-        assert sc.answer_or_reason(dict(os.environ)).items is not None
-        old = time.time() - 10 * sc.WINDOW_SECONDS
-        os.utime(marker, (old, old))
-        assert json.loads(cache.read_text())  # the entry is intact
-
-        set_cache_enabled(True)
-
-        outcome = sc.answer_or_reason(dict(os.environ))
-        assert outcome.items is None
-        assert outcome.stale is True
-    finally:
-        bootstrap.invalidate()

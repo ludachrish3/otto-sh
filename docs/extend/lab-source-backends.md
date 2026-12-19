@@ -113,14 +113,19 @@ just make it a decision rather than an omission.
   sources rather than complete only within this one. A backend that already
   knows its concrete lab names sets `labs` and leaves `lab_patterns` empty.
 
-  Otto also bounds how long it will wait for your backend during completion
-  (2 seconds by default). If yours is legitimately slower, raise
-  `OTTO_COMPLETION_HOST_TIMEOUT`; otto logs a warning naming it rather than
-  hanging the user's shell. Completion then offers none of your backend's
-  hosts, and that incomplete answer stays in the completion cache for at most
-  five minutes ({doc}`../architecture/subsystems/completion-cache`,
-  "Freshness"). A source that is regularly slower than the default should have
-  the timeout raised, not rely on the cache asking again every five minutes.
+  Otto also bounds how long it will wait for your backend when it builds
+  the completion cache (2 seconds by default). If yours is legitimately
+  slower, raise `OTTO_COMPLETION_HOST_TIMEOUT`; otto logs a warning naming
+  it rather than hanging the build. Completion then offers none of your
+  backend's hosts, and that incomplete answer stays in the completion cache
+  for at most five minutes ({doc}`../architecture/subsystems/completion-cache`,
+  "A host source that misses its deadline"). The cache is built in the
+  background, so the deadline costs a TAB nothing, except the first TAB in
+  a workspace with no cache yet, which waits for that build up to
+  `OTTO_COMPLETION_BUILD_TIMEOUT` (2 seconds by default) and answers with
+  what is there. A source that is regularly slower than the default should
+  have the host timeout raised, not rely on the cache asking again every
+  five minutes.
 
 ### Named inventories: the view capabilities
 
@@ -436,13 +441,14 @@ change, but only if it knows which files those are. A config model tells it
 by defining `prepared_facts()`, returning an object whose `file_inputs` is a
 tuple of anchored paths: directories (their `lab.json` is read), `.json`
 files, or globs over `.json` files, by the json backend's rule. Otto
-fingerprints those files, and the directories they were found in, when it
-writes the cache.
+records the stat of those files, and of the directories they were found in,
+when it builds the cache's labs and hosts, and the background check rebuilds
+them when one moves.
 
 Return a [`LabSourceFacts`](../api/labs.rst) to say it in full: its
 `file_rule` is a [`LabFileRule`](../api/labs.rst) (the file `suffix`, and
 the `directory_file` a directory entry contributes), which otto lists your
-files by when it fingerprints them; omitted, it is `JSON_FILE_RULE`:
+files by when it records them; omitted, it is `JSON_FILE_RULE`:
 
 ```python
 from otto.labs import LabFileRule, LabSourceFacts
@@ -456,8 +462,10 @@ def prepared_facts(self) -> LabSourceFacts:
 ```
 
 A source whose config model defines no `prepared_facts()` is not file-backed:
-nothing it reads can invalidate the cache, so otto gives every entry written
-for the workspace the short TTL (five minutes). A source whose backend is not
+nothing it reads can invalidate the cache, so otto gives the workspace's labs
+and hosts the short TTL (five minutes) and rebuilds them in the background
+after it. The rest of the cache (commands, instructions, projects) keeps its
+day. A source whose backend is not
 registered yet is reported as unprepared (`otto cache info`), and
 `otto init`'s doctor names it as checked after init.
 

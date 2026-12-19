@@ -1,82 +1,79 @@
-"""Answer a bash TAB from the completion cache with the standard library alone.
+"""Answer a bash TAB from the completion sub-caches with the standard library alone.
 
-Specified in section 4 of the shim-completion spec. This
-module is imported by ``otto._shim`` BEFORE anything else in otto, on every TAB,
-so it imports ``hashlib``, ``json``, ``os``, ``re``, ``shlex``, ``sys``, ``time``
-and ``typing`` (already loaded by ``otto/__init__``, so free), plus one sibling,
-:mod:`otto.home_root` (the one derivation of otto's home, which itself imports
-only ``os`` and ``typing``), and nothing else: not
+Specified in section 4 of the shim-completion spec, on the sub-cache layout of
+the TAB-cache design (2026-12-16, "The TAB path"). This module is imported by
+``otto._shim`` BEFORE anything else in otto, on every TAB, so it imports ``os``,
+``shlex``, ``sys``, ``time`` and ``typing`` (already loaded by ``otto/__init__``,
+so free), plus two siblings: :mod:`otto.home_root` (the one derivation of otto's
+home, which itself imports only ``os`` and ``typing``) and :mod:`otto.subcache`
+(the sub-caches' registry and reader, a stdlib leaf), and nothing else: not
 ``dataclasses`` (which drags in ``inspect``, ``dis`` and ``ast``; measured +74 file
 syscalls per TAB on an NFS home) and not ``pathlib`` (``os.path`` by design;
-``.ruff.toml`` exempts this file from ``PTH``). ``subprocess`` is imported only by
-:func:`spawn_refresh`, after the answer is written, and :mod:`otto.pre_lab_scope` (the
-scope rule, which imports only ``re`` and ``typing``) only by a TAB the run's projects
-can filter (a declared ``lab_patterns``, or an ``-I``/``-E`` word), or whose walk
-reaches a command node that records a ``scoped`` value other than ``false``.
-``tests/unit/test_shim.py`` pins
-the warm module set; the shim's budget surfaces deny the module roots named by
-``SHIM_DENY`` in ``scripts/import_budget.py``. Every function that mirrors
-product code names what it mirrors; change both or neither:
+``.ruff.toml`` exempts this file from ``PTH``). :mod:`otto.subcache_refresh`
+(and ``subprocess`` with it) is imported only when a sub-cache is missing (the
+bounded build, :func:`otto.subcache.answer_with_builds`) or, by ``otto._shim``,
+after the answer is written when one is due. :mod:`otto.pre_lab_scope` (the
+scope rule, which imports only ``re`` and ``typing``) is imported only by a TAB
+the run's projects can filter (an ``-E`` word, or a selected lab while a
+project declares ``lab_patterns``), or whose walk reaches a command node that
+records a ``scoped`` value other than ``false``. ``tests/unit/test_shim.py``
+pins the warm module set; the shim's budget surfaces deny the module roots
+named by ``SHIM_DENY`` in ``scripts/import_budget.py``. Every function that
+mirrors product code names what it mirrors; change both or neither:
 ``tests/unit/shim/test_differential.py`` is the net.
 
-A test-name or ``-m`` TAB (a *tests site*) is answered from each project's per-file
-table (``otto.config.collected_tests``), which pytest's collections write, with
-the names pytest last recorded, and without a ``stat`` of anything the table
-tracks: its file operations do not grow with the corpus. Once
-:data:`CHECK_WINDOW_SECONDS` have passed since the tables were last checked, the
-collect child is started behind the answer; it stats what they track and
-re-reads what moved (design 2026-09-27 §9.2, as Chris revised it on
-2026-09-28). A project with no table, a table whose ``env`` moved or one past its
-TTL hands over: only a pytest collection can seed it.
+A TAB opens only the sub-cache records its words need (:class:`otto.subcache.NamesView`:
+``builtin`` and ``registered`` for the walk, ``labs_hosts`` for a host id or a
+lab name, ``projects`` only when something can be filtered or a test-name site
+needs the roots, a project's ``tests-<key>`` table for its test names) and
+stats nothing they track. A record is served whatever its age; one past its
+TTL or its check window is queued for the background refresher after the
+answer is written (``otto._shim``). A missing one is built by the refresher
+while the TAB waits, bounded (:data:`otto.subcache.FIRST_BUILD_DEADLINE_SECONDS`,
+:data:`otto.subcache.TABLE_FIRST_BUILD_DEADLINE_SECONDS` for a test table);
+past the deadline the TAB answers with what is there. A test table whose
+interpreter, venv or installation moved (another venv wrote it) vouches for
+nothing and counts as missing; its pytest configs are the refresher's to check.
 
 The parser mirrored here is Typer's vendored click (``typer._click``); each rule
 is cited by the function it lives in there.
 
 Any case this module cannot answer raises :class:`Handover`; the caller then runs
-today's path in-process, which is always right.
+today's path in-process, which is always right. The cache switched off
+(``otto cache disable``) hands every TAB over.
 """
 
 # Spec: docs/superpowers/specs/2026-09-04-shim-completion-design.md, section 4.
 
-import hashlib
-import json
 import os
-import re
 import shlex
 import sys
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .home_root import HOME_ENV_VAR, home_dir
+from .subcache import (
+    BUILD_TIMEOUT_ENV_VAR,
+    DOCKER_OBSERVED_KEY,
+    FIRST_BUILD_DEADLINE_SECONDS,
+    OWNED_PAYLOAD_KEYS,
+    SPECS,
+    TABLE_FIRST_BUILD_DEADLINE_SECONDS,
+    NamesView,
+    answer_with_builds,
+    full_row,
+    key_readable,
+    locate_workspace_dir,
+    seconds_from_env,
+    table_id,
+    valid_entry_scope,
+    workspace_roots,
+)
 
-CACHE_FILENAME = "completion_cache.json"
-SCHEMA = 39
-"""Must equal ``otto.config.completion_cache.SCHEMA_VERSION`` (pinned by tests/unit/shim)."""
-WINDOW_SECONDS = 60
-"""How long the ``names`` marker vouches for the ``names`` key set."""
-CHECK_WINDOW_SECONDS = 10 * 60
-"""How long after the test tables were last checked a TAB starts the next check (Chris,
-2026-09-28). The ``tests`` marker records the check: the collect child's start, and every
-write of a table (each writer classified the whole table first)."""
-MARKER_FILENAMES = {"names": "completion_cache.names.ok", "tests": "completion_cache.tests.ok"}
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
 
-
-def marker_path(cache_dir: str, which: str) -> str:
-    """Return the path of the *which* marker (``names`` or ``tests``) in the cache's *cache_dir*.
-
-    The shim's one spelling of where a marker lives; ``scripts/import_budget.py`` backdates
-    and checks the same file through it. ``otto.config``, which may not import the shim,
-    joins through ``otto.config.cache_maintenance.marker_path``, pinned equal by tests/unit/shim.
-    """
-    return os.path.join(cache_dir, MARKER_FILENAMES[which])
-
-
-TABLES_KEY = "__collected_tests__"
 TABLE_SCHEMA = 6
 """``otto.config.collected_tests.RECORDS_SCHEMA_VERSION``."""
-TABLE_TTL_SECONDS = 24 * 60 * 60
-"""``otto.config.completion_cache.CACHE_TTL_SECONDS``, which a table's ``generated_at`` obeys."""
-DOCKER_OBSERVED_KEY = "__docker_observed__"
 DOCKER_OBSERVED_SCHEMA = 1
 """``otto.config.completion_cache.DOCKER_OBSERVED_SCHEMA_VERSION``."""
 DOCKER_OBSERVED_CONTAINERS_TTL_SECONDS = 15 * 60
@@ -84,66 +81,19 @@ DOCKER_OBSERVED_IMAGES_TTL_SECONDS = 24 * 60 * 60
 """The two TTLs of ``__docker_observed__``, each sub-entry judged against its own."""
 SETTINGS_RELPATH = os.path.join(".otto", "settings.toml")
 """``otto.config.scope.TOML_SETTINGS_PATH``: the ``settings`` stat of a table's ``env``."""
-COLLECT_LOCK_FILENAME = ".completion_collect.lock"
-COLLECT_LOCK_STALE_SECONDS = 15 + 30
-COLLECT_COOLDOWN_FILENAME = ".completion_collect.failed"
-COLLECT_COOLDOWN_SECONDS = 60
-DUMP_TESTS_ENV_VAR = "_OTTO_DUMP_TEST_NAMES"
-DUMP_TESTS_STORED = "1"
-"""``otto.config.completion_cache.DUMP_TESTS_STORED``: the child's stored-tables mode."""
-UNREADABLE_SIZE = "unreadable"
-"""``otto.config.completion_tree.UNREADABLE_SIZE``: a stored triple's size slot for a path
-that could not be stat'ed (``[path, None, "unreadable"]``; absent is ``[path, None, None]``)."""
-COLLECT_OWNER_ENV_VAR = "_OTTO_COLLECT_OWNER"
-OTTOPATH_VAR = "OTTOPATH"
-_CHILD_PATH_VARS = (OTTOPATH_VAR, "OTTO_XDIR", HOME_ENV_VAR)
-_NORMALIZE_RE = re.compile(r"[-_.]+")
-"""Mirrors ``otto.pre_lab_scope.normalize``, for :func:`workspace_key`'s slug; change both."""
-_PATH_LIST_SEP = re.compile(re.escape(os.pathsep))
-"""``otto.utils._PATH_LIST_SEP``: path lists split on ``os.pathsep`` only."""
 _MARKER_KEYWORDS = frozenset({"and", "or", "not"})
 
 
 # A control-flow signal the caller catches, not an error: no "Error" suffix.
 class Handover(Exception):  # noqa: N818
-    """The shim cannot answer this TAB; the reason is for `otto cache info` and tests.
+    """The shim cannot answer this TAB; the reason is for tests and the hand-over's caller."""
 
-    ``stale`` is True when the CACHE is what failed (missing, expired, or a key
-    path moved; on a tests site, a project's test table missing, expired or its
-    ``env`` moved), so the full path should rebuild or seed it; False when the
-    cache is fine and this TAB is simply one the shim does not model.
-    """
-
-    def __init__(self, reason: str, *, stale: bool = False) -> None:
+    def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
-        self.stale = stale
 
 
 # --- mirrors -----------------------------------------------------------------
-
-
-def kept_path_spelling(entry: str) -> str:
-    """Mirror ``otto.utils.kept_path_spelling``, verbatim."""
-    path = os.path.expanduser(entry)
-    return path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
-
-
-def collapse_path_list(entries: list[str]) -> list[str]:
-    """Mirror ``otto.utils.collapse_path_list`` in behaviour.
-
-    The product caches each key in ``otto.utils.root_key``; this stdlib-only copy does not.
-    """
-    if len(entries) <= 1:
-        return list(entries)
-    seen: set[str] = set()
-    kept: list[str] = []
-    for entry in entries:
-        key = os.path.realpath(entry)
-        if key not in seen:
-            seen.add(key)
-            kept.append(entry)
-    return kept
 
 
 def split_arg_string(string: str) -> list[str]:
@@ -159,26 +109,6 @@ def split_arg_string(string: str) -> list[str]:
     except ValueError:
         out.append(lex.token)
     return out
-
-
-def workspace_key(roots: list[str]) -> str:
-    """Mirror ``otto.config.home.workspace_key`` over raw ``OTTOPATH`` entries.
-
-    The product sorts ``Path`` objects, which compare component-wise
-    (``PurePath.__lt__``); a plain string sort orders by raw characters and so
-    disagrees whenever a character below ``/`` (0x2F) -- notably ``-`` or ``.``
-    -- appears where the shorter path ends a segment (e.g. ``a-b`` sorts before
-    ``a/b`` as strings, but as components ``a`` < ``a-b`` puts ``a/b`` first).
-    Splitting on ``os.sep`` before sorting reproduces the component-wise order
-    without importing ``pathlib``.
-    """
-    resolved = sorted(
-        {os.path.realpath(os.path.expanduser(d)) for d in roots}, key=lambda p: p.split(os.sep)
-    )
-    digest = hashlib.sha256("\n".join(resolved).encode()).hexdigest()
-    names = "-".join(os.path.basename(p) for p in resolved)
-    slug = _NORMALIZE_RE.sub("-", names.lower()) if resolved else "no-projects"
-    return f"{digest[:8]}-{slug[:40]}"
 
 
 def complete_separated_list(candidates: list[str], incomplete: str, sep: str = ",") -> list[str]:
@@ -257,12 +187,13 @@ class Resolution:
         root_include: list[str] | None = None,
         root_exclude: list[str] | None = None,
         term: str | None = None,
-        candidates: "dict[str, Any] | None" = None,
+        candidates: "Callable[[], dict[str, Any] | None] | None" = None,
         run_scope: "_RunScope | None" = None,
         unscoped: bool = False,
     ) -> None:
         self.node = node
-        # the names payload's ``option_candidates``: the rows a node's "candidates" name
+        # reads the names payload's ``option_candidates`` (the rows a node's
+        # "candidates" name), called only once a node on the walk names some
         self.candidates = candidates
         # the run's projects, one for every descent of a TAB; None keeps every use
         self.run_scope = run_scope
@@ -295,7 +226,7 @@ class _RunScope:
 
     __slots__ = ("asked", "environ", "names", "scope")
 
-    def __init__(self, names: dict[str, Any], environ: dict[str, str]) -> None:
+    def __init__(self, names: Any, environ: dict[str, str]) -> None:
         self.names = names
         self.environ = environ
         self.asked = False
@@ -315,7 +246,8 @@ def _params(node: dict[str, Any], res: Resolution) -> list[dict[str, Any]]:
     Mirrors the completion offer's union (``otto.cli.invoke._offer``): the
     node's own parameters first, then, for each use index the node lists
     under ``"candidates"``, the rows recorded under that use's ``key`` in
-    *res*' ``candidates`` (the ``names`` payload's ``option_candidates``), a
+    *res*' ``candidates`` (the ``names`` payload's ``option_candidates``, read
+    only here, once the node names a use), a
     row whose name or any spelling is already taken left out (the first name
     and the first spelling win). The rows go at the node's ``candidates_at``,
     the place the writer recorded for them (``otto.config._typer.attached_position``,
@@ -330,11 +262,15 @@ def _params(node: dict[str, Any], res: Resolution) -> list[dict[str, Any]]:
     the command (:func:`_filtering` is not asked). A ``project`` that is
     neither a name nor ``None`` is a stale cache.
     """
-    own = node["params"]
+    own = [full_row(p) for p in node["params"]]
     picked = node.get("candidates")
-    candidates = res.candidates
-    if not picked or not candidates:
+    if not picked or res.candidates is None:
         return own
+    candidates = res.candidates()
+    if not candidates:
+        return own
+    if not key_readable("option_candidates", candidates):
+        raise _bad_metadata("option_candidates")
     scope: Any = res.run_scope.of(res) if res.run_scope is not None else None
     leaf = None  # the scope rule, imported only when there is a scope to apply
     if scope is not None:
@@ -347,8 +283,6 @@ def _params(node: dict[str, Any], res: Resolution) -> list[dict[str, Any]]:
     for index in picked:
         use = uses[index]
         project = use["project"]
-        if project is not None and not isinstance(project, str):
-            raise _bad_metadata("option_candidates")
         if leaf is not None and not leaf.admitted((project,), scope, kind=leaf.ADMIT_WALK):
             continue
         for row in rows.get(use["key"], []):
@@ -356,7 +290,7 @@ def _params(node: dict[str, Any], res: Resolution) -> list[dict[str, Any]]:
                 continue
             names.add(row["name"])
             words.update(row["flags"])
-            added.append(row)
+            added.append(full_row(row))
     return [*own[:at], *added, *own[at:]]
 
 
@@ -411,11 +345,18 @@ def _match_option(
 
 
 def _view(
-    tree: dict[str, Any], node: dict[str, Any], res: Resolution, classes: dict[str, str]
+    tree: dict[str, Any],
+    node: dict[str, Any],
+    res: Resolution,
+    host_class: "Callable[[str], str | None]",
 ) -> dict[str, Any]:
-    """Pick *node*'s subcommand map: the host's class view when the typed id's class is known."""
+    """Pick *node*'s subcommand map: the host's class view when the typed id's class is known.
+
+    *host_class* looks a host id's class up (``host_classes_by_id``); it is
+    called only once a host id is typed at a node ``scoped_by`` it.
+    """
     if node.get("scoped_by") and res.host_id is not None:
-        view = tree.get("host_classes", {}).get(classes.get(res.host_id))
+        view = tree.get("host_classes", {}).get(host_class(res.host_id))
         if isinstance(view, dict):
             return view
     return node["commands"]
@@ -424,13 +365,14 @@ def _view(
 def resolve(
     tree: dict[str, Any],
     args: list[str],
-    classes: dict[str, str],
-    candidates: "dict[str, Any] | None" = None,
+    host_class: "Callable[[str], str | None]",
+    candidates: "Callable[[], dict[str, Any] | None] | None" = None,
     run_scope: "_RunScope | None" = None,
 ) -> Resolution:
     """Walk the complete words before the fragment; every unknown construct hands over.
 
-    *candidates* is the names payload's ``option_candidates``: a node's
+    *host_class* looks a typed host id's class up (:func:`_view`).
+    *candidates* reads the names payload's ``option_candidates``: a node's
     parameters are its own and the rows of the uses it names that the run
     keeps (:func:`_params`, under *run_scope*; ``None`` keeps every use), on
     the walk and in the answer. So a flag of a project that takes no part
@@ -512,7 +454,7 @@ def resolve(
             index += 1
         if index >= total:
             break
-        child = _descend(tree, res, args[index], classes)
+        child = _descend(tree, res, args[index], host_class)
         if child is None:
             break  # the context stays on this group; click ignores the leftover words
         res = child
@@ -545,7 +487,7 @@ def _consume_positional(res: Resolution, word: str) -> None:
 
 
 def _descend(
-    tree: dict[str, Any], res: Resolution, word: str, classes: dict[str, str]
+    tree: dict[str, Any], res: Resolution, word: str, host_class: "Callable[[str], str | None]"
 ) -> "Resolution | None":
     """Resolve *word* as this group's subcommand (``TyperGroup.resolve_command``).
 
@@ -555,7 +497,7 @@ def _descend(
         # No command is named `--x`, so resolve_command returns None and (under
         # resilient parsing) the context STAYS on this group. Modelled, not unknown.
         return None
-    child = _view(tree, res.node, res, classes).get(word)
+    child = _view(tree, res.node, res, host_class).get(word)
     if child is None:
         raise Handover(f"unknown command {word!r}")
     if child.get("scoped", False) is not False:
@@ -599,31 +541,28 @@ def _note_value(res: Resolution, param: dict[str, Any], value: str) -> None:
 
 
 class TestNames:
-    """What the test tables offer a tests site, and whether a check of them is due."""
+    """What the test tables offer a tests site."""
 
-    __slots__ = ("check_due", "markers", "names")
+    __slots__ = ("markers", "names")
 
-    def __init__(self, names: list[str], markers: list[str], check_due: bool) -> None:
+    def __init__(self, names: list[str], markers: list[str]) -> None:
         self.names = names  # sorted, each once
         self.markers = markers  # sorted, each once
-        self.check_due = check_due  # the collect child should stat what the tables track
 
 
 class Payloads:
-    """Payloads an answer reads: ``names`` always; the test tables' answer on a tests site."""
+    """Payloads an answer reads: ``names`` always; the test tables' answer on a tests site.
 
-    __slots__ = ("names", "observed", "scope", "tests")
+    ``names`` is the TAB's :class:`otto.subcache.NamesView` (any mapping with
+    ``get`` and ``[]`` reads the same: the tests' plain dicts), so a key's
+    sub-cache is opened only when the answer reads it.
+    """
 
-    def __init__(
-        self,
-        names: dict[str, Any],
-        tests: TestNames | None = None,
-        observed: Any = None,
-        scope: Any = None,
-    ) -> None:
+    __slots__ = ("names", "scope", "tests")
+
+    def __init__(self, names: Any, tests: TestNames | None = None, scope: Any = None) -> None:
         self.names = names
         self.tests = tests
-        self.observed = observed  # the raw ``__docker_observed__`` namespace, or None
         # the run's offer (:func:`_offer_scope`); None filters nothing
         self.scope = scope
 
@@ -636,18 +575,8 @@ class Payloads:
 # that something can filter.
 
 _CHECKED_LISTS = frozenset({"labs", "offered_labs", "builtin_markers"})
-"""The ``names`` lists checked element by element, as ``otto.config.completion_cache.NAMES_KEYS``
-checks them (:func:`valid_str_list`)."""
-
-
-def valid_str_list(obj: object) -> bool:
-    """Mirror ``otto.pre_lab_scope.valid_str_list``, verbatim: a list of str, element by element.
-
-    A named mirror rather than a call: a ``-l`` or ``-m`` TAB reads these lists
-    whatever the run's projects declare, and must cost what its profile's
-    measured TAB costs, which imports no leaf. Pinned equal by tests/unit/shim.
-    """
-    return isinstance(obj, list) and all(isinstance(x, str) for x in obj)
+"""The ``names`` lists offered as they are stored, each checked element by element
+(:func:`otto.subcache.key_readable`)."""
 
 
 def _lab_list_key(res: "Resolution | None") -> str:
@@ -666,27 +595,31 @@ def _lab_list_key(res: "Resolution | None") -> str:
 
 
 def _bad_metadata(what: str) -> Handover:
-    """Return the hand-over for scope metadata the leaf's validators refuse: a stale cache."""
-    return Handover(f"malformed scope metadata: {what}", stale=True)
+    """Return the hand-over for stored metadata :data:`otto.subcache.PAYLOAD_CHECKS` refuses.
+
+    Through a :class:`~otto.subcache.NamesView` (every TAB) it never fires:
+    the view checks each key as it reads it, by the same table, and reads a
+    refused one as absent with its record marked for the build. It guards a
+    payload handed in as a plain mapping.
+    """
+    return Handover(f"malformed scope metadata: {what}")
 
 
 def _check_entry_scope(node: dict[str, Any]) -> None:
     """Hand over unless *node*'s ``admission``/``owners``/``scoped`` fields are usable."""
-    from . import pre_lab_scope
-
-    if not pre_lab_scope.valid_entry_scope(node):
+    if not valid_entry_scope(node):
         raise _bad_metadata(f"command {node.get('name')!r}")
 
 
-def _str_list(names: dict[str, Any], key: str) -> list[str]:
+def _str_list(names: Any, key: str) -> list[str]:
     """Return the ``names`` list *key* (one of :data:`_CHECKED_LISTS`), checked element-wise."""
     value = names.get(key, [])
-    if not valid_str_list(value):
+    if not key_readable(key, value):
         raise _bad_metadata(key)
     return value
 
 
-def _offer_scope(names: dict[str, Any], res: Resolution, environ: dict[str, str]) -> Any:
+def _offer_scope(names: Any, res: Resolution, environ: dict[str, str]) -> Any:
     """Return the run's :class:`~otto.pre_lab_scope.OfferScope`; ``None`` keeps every project.
 
     Mirrors ``otto.cli.invoke.offered_scope``: the leaf's ``offer_scope`` over
@@ -695,20 +628,23 @@ def _offer_scope(names: dict[str, Any], res: Resolution, environ: dict[str, str]
     reached (whether that command's entries and values are filtered is
     :func:`_filtering`'s to say; its flags always are, :func:`_params`).
     Asked once per TAB, through :class:`_RunScope`. ``None`` is the leaf's
-    ``OfferScope(None, None)``. When nothing can be dropped (:func:`_can_drop`)
-    the leaf is not imported at all, nor are the records validated: an
-    unfiltered answer reads none of them.
+    ``OfferScope(None, None)``. With no ``-E`` word and no lab selected
+    nothing can be dropped, so the records are not even read (their
+    ``projects`` sub-cache is not opened); otherwise their ``lab_patterns``
+    decide (:func:`_can_drop`). When nothing can be dropped the leaf is not
+    imported at all, nor are the records validated: an unfiltered answer
+    reads none of them.
     """
-    records = names.get("project_scopes")
-    if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
-        raise _bad_metadata("project_scopes")
     labs = selected_labs(res.root_lab_values, environ)
+    if not res.root_exclude and not labs:
+        return None
+    records = names.get("project_scopes")
+    if not key_readable("project_scopes", records):
+        raise _bad_metadata("project_scopes")
     if not _can_drop(records, labs, res):
         return None
     from . import pre_lab_scope
 
-    if not pre_lab_scope.valid_records(records):
-        raise _bad_metadata("project_scopes")
     scope = pre_lab_scope.offer_scope(
         records,
         labs=labs,
@@ -746,30 +682,31 @@ def _filtering(scope: Any, res: "Resolution | None") -> Any:
 
 
 def _offered_values(
-    names: dict[str, Any], key: str, values: list[str], scope: Any, qualifier: "str | None" = None
+    names: Any, key: str, values: list[str], scope: Any, qualifier: "str | None" = None
 ) -> list[str]:
     """Return the *values* of ``names`` key *key* no project outside *scope*'s ``kept`` owns.
 
     Mirrors ``otto.cli.completers.offered_values``: a value is offered when it
     is unowned or one of its owners is kept (``ADMIT_WALK``). The owners are
     ``owners[key]``, one level down under *qualifier* for a by-use-case key;
-    a key that is not an owned payload's owns nothing. An ``owners`` the
-    leaf's validator refuses (a key missing among them) hands over, as the
-    Python reader does not install it. With no filter (*scope* ``None``) the
-    *values* return before ``owners`` is validated, on purpose: an unfiltered
-    answer reads no owner, so its words are the same either way, and checking
-    would import the leaf on every TAB nothing filters.
+    a key that is not an owned payload's owns nothing. Only *key*'s owner map
+    is read (``owners`` is a per-key view, each map in the sub-cache that holds
+    its key); one the leaf's validator refuses, or that is missing, hands
+    over. With no filter (*scope* ``None``) the *values* return before any
+    owner is read, on purpose: an unfiltered answer reads no owner, so its
+    words are the same either way, and checking would import the leaf on
+    every TAB nothing filters.
     """
     if scope is None:
         return values
     from . import pre_lab_scope
 
-    if key not in pre_lab_scope.OWNED_PAYLOAD_KEYS:
+    if key not in OWNED_PAYLOAD_KEYS:
         return values
-    owners = names.get("owners")
-    if not pre_lab_scope.valid_owners(owners):
+    lookup = getattr(names.get("owners"), "get", None)  # a per-key view, or a plain map
+    table = lookup(key) if callable(lookup) else None
+    if table is None or not key_readable(f"owners.{key}", table):
         raise _bad_metadata("owners")
-    table = owners[key]
     if qualifier is not None:
         table = table.get(qualifier, {})
     walk = pre_lab_scope.ADMIT_WALK
@@ -777,7 +714,7 @@ def _offered_values(
 
 
 def _offered_commands(
-    names: dict[str, Any], commands: list[str], view: dict[str, Any], scope: Any
+    names: Any, commands: list[str], view: dict[str, Any], scope: Any
 ) -> list[str]:
     """Return the *commands* of the menu *view* that *scope* admits, in order.
 
@@ -802,17 +739,34 @@ def _offered_commands(
     return shown
 
 
-def _kept_roots(names: dict[str, Any], scope: Any, res: Resolution) -> "list[str] | None":
-    """Return the roots whose test tables the command *res* reached offers; ``None``: every one.
+def every_root(names: Any) -> list[str]:
+    """Return every project's root, in project order, as ``project_scopes`` lists them.
 
-    Mirrors ``otto.cli.completers.offered_roots``.
+    The roots a test-name site reads tables of when nothing is filtered, for
+    the shim (:func:`_kept_roots`) and the Typer path
+    (``otto.config.collected_tests.completion_view``) alike. Raises
+    :class:`Handover` when the records are malformed.
     """
+    records = names.get("project_scopes")
+    if not key_readable("project_scopes", records):
+        raise _bad_metadata("project_scopes")
+    return [r["root"] for r in records]
+
+
+def _kept_roots(names: Any, scope: Any, res: Resolution) -> list[str]:
+    """Return the roots whose test tables the command *res* reached offers, in project order.
+
+    Mirrors ``otto.cli.completers.offered_roots``: with no filter, every
+    project's root (:func:`every_root`).
+    """
+    roots = every_root(names)
     scope = _filtering(scope, res)
     if scope is None:
-        return None
+        return roots
+    records = names.get("project_scopes")
     from . import pre_lab_scope
 
-    return pre_lab_scope.kept_roots(names["project_scopes"], scope.kept)
+    return pre_lab_scope.kept_roots(records, scope.kept)
 
 
 def site_of(source: dict[str, Any]) -> str:
@@ -820,7 +774,7 @@ def site_of(source: dict[str, Any]) -> str:
     return "tests" if source.get("kind") in ("tests", "markers") else "names"
 
 
-def _lab_host_set(names: dict[str, Any], labs: list[str], always: list[str]) -> set[str]:
+def _lab_host_set(names: Any, labs: list[str], always: list[str]) -> set[str]:
     """Mirror ``lab_scoped_host_ids`` with a lab selected: built-ins plus the labs' buckets."""
     by_lab = names.get("hosts_by_lab", {})
     hosts = set(always)
@@ -849,7 +803,7 @@ def _link_attaches(row: dict[str, Any], scoped: "set[str] | None", labs: list[st
 
 
 def _host_logins(
-    source: dict[str, Any], names: dict[str, Any], host_id: str | None, term: str | None
+    source: dict[str, Any], names: Any, host_id: str | None, term: str | None
 ) -> list[str]:
     """Mirror ``otto.cli.completers.filter_logins`` for the typed host, before the prefix cut.
 
@@ -875,7 +829,7 @@ def _host_logins(
 
 def _payload_values(
     source: dict[str, Any],
-    names: dict[str, Any],
+    names: Any,
     labs: list[str],
     host_id: str | None = None,
     term: str | None = None,
@@ -958,7 +912,7 @@ def _observed_hosts(observed: Any) -> dict[str, Any]:
     return hosts if isinstance(hosts, dict) else {}
 
 
-def _default_parent(names: dict[str, Any], labs: list[str]) -> "str | None":
+def _default_parent(names: Any, labs: list[str]) -> "str | None":
     """Return the parent the verb defaults to, from the names cache (the rule already ran there).
 
     A selected lab with no entry (the rule refuses for it) makes the answer ``None``.
@@ -1033,7 +987,7 @@ def _observed_entry_values(
 
 def _host_observed(source: dict[str, Any], payloads: Payloads, host: str, now: float) -> list[str]:
     """Return one host's fresh observed values for the site's key (containers or images)."""
-    entry = _observed_hosts(payloads.observed).get(host)
+    entry = _observed_hosts(payloads.names.get(DOCKER_OBSERVED_KEY)).get(host)
     if source["key"] == "containers":
         sub = entry.get("containers") if isinstance(entry, dict) else None
         found, ids = _fresh_sub_entry(
@@ -1100,6 +1054,11 @@ def _source_values(
     if kind == "payload":
         sep = source.get("sep")
         if sep and source.get("live_past_sep") and sep in frag:
+            # Read the value's record first: the Typer pass this hands over to
+            # answers from it, so an absent one is built within the deadline.
+            key = source.get("key")
+            if isinstance(key, str):
+                payloads.names.get(key)
             raise Handover("list fragment past its first separator")
         values = _payload_values(
             source,
@@ -1185,7 +1144,7 @@ def complete(
         return _source_values(param, frag, labs, payloads, res=res, now=now)
     # TyperGroup.shell_complete: visible subcommands by prefix, then Command.shell_complete's
     # option names for a non-alphanumeric fragment (given non-multiple options excluded).
-    view = _view(tree, res.node, res, payloads.names.get("host_classes_by_id", {}))
+    view = _view(tree, res.node, res, _host_class_lookup(payloads.names))
     items = _offered_commands(
         payloads.names,
         [name for name in view if name.startswith(frag)],
@@ -1203,145 +1162,14 @@ def complete(
     return items
 
 
-# --- locate and validate (spec sections 4.1-4.2) --------------------------------
+def _host_class_lookup(names: Any) -> "Callable[[str], str | None]":
+    """Return the lookup of a host id's class: ``host_classes_by_id``, read at the first call."""
 
+    def host_class(host_id: str) -> "str | None":
+        found = names.get("host_classes_by_id", {})
+        return found.get(host_id) if isinstance(found, dict) else None
 
-def locate_cache(environ: dict[str, str]) -> str:
-    """Locate ``<OTTO_HOME or ~/.otto>/<workspace_key>/completion_cache.json`` from *environ*."""
-    raw = environ.get(OTTOPATH_VAR, "")
-    roots = collapse_path_list([kept_path_spelling(p) for p in _PATH_LIST_SEP.split(raw) if p])
-    if not roots:
-        raise Handover("no OTTOPATH roots")
-    return os.path.join(home_dir(environ), workspace_key(roots), CACHE_FILENAME)
-
-
-def servable_shim(data: Any, now: float) -> dict[str, Any]:
-    """Return the shim payload iff the file, schema, taint and TTL allow (spec 4.2 step 1)."""
-    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
-        raise Handover("schema mismatch", stale=True)
-    sections = data.get("sections")
-    if not isinstance(sections, dict):
-        raise Handover("no sections", stale=True)
-    shim = sections.get("shim")
-    if not isinstance(shim, dict) or not isinstance(shim.get("payload"), dict):
-        raise Handover("no shim section", stale=True)
-    _check_live(shim, now)
-    names = sections.get("names")
-    if not isinstance(names, dict) or not isinstance(names.get("payload"), dict):
-        raise Handover("no names section", stale=True)
-    # The shim serves `names` data too, so that entry must be live by its own stamps:
-    # an expired names entry is never served, whatever the shim entry says.
-    _check_live(names, now)
-    return shim["payload"]
-
-
-def _check_live(entry: dict[str, Any], now: float) -> None:
-    """Hand over unless *entry* is untainted and inside its stored TTL.
-
-    Mirrors the Python reader (``completion_cache._section_payload_if_fresh``
-    over ``cache_sections.stored_ttl_seconds``): the TTL is the one the writer
-    decided and stored (``write_sections``), never decided here, and only a
-    non-bool ``int`` is a TTL; a bool or a float is a miss.
-    """
-    if entry.get("tainted"):
-        raise Handover("tainted")
-    at = entry.get("generated_at")
-    ttl = entry.get("ttl_seconds")
-    if not isinstance(ttl, int) or isinstance(ttl, bool):
-        raise Handover("expired", stale=True)
-    if not isinstance(at, (int, float)) or now - at > ttl:
-        raise Handover("expired", stale=True)
-
-
-def _stat_pass(triples: list[Any]) -> None:
-    """Hand over unless every key path is in the class, and stat, it was stored with.
-
-    Mirrors ``otto.config.corpus_snapshot.classify``: a stat is absent on
-    ``ENOENT`` or ``ENOTDIR`` only, and unreadable on any other ``OSError``
-    (``ELOOP``, ``EACCES``, ...). A key stored as absent (``[path, None,
-    None]``) or unreadable (``[path, None, UNREADABLE_SIZE]``) that is still
-    in that class is unchanged; a change of class, or of a real stat's mtime
-    or size, hands over.
-    """
-    for path, mtime_ns, size in triples:
-        try:
-            st = os.stat(path)
-        except (FileNotFoundError, NotADirectoryError):
-            if mtime_ns is None and size is None:
-                continue
-            raise Handover(f"stale: {path} is gone", stale=True) from None
-        except OSError:
-            if mtime_ns is None and size == UNREADABLE_SIZE:
-                continue
-            raise Handover(f"stale: {path} cannot be read", stale=True) from None
-        if mtime_ns is None:
-            raise Handover(f"stale: {path} appeared", stale=True)
-        if st.st_mtime_ns != mtime_ns or st.st_size != size:
-            raise Handover(f"stale: {path} changed", stale=True)
-
-
-def _inventory_pass(block: Any) -> None:
-    kind = block.get("kind") if isinstance(block, dict) else None
-    if kind == "none":
-        return
-    if kind == "stat":
-        _stat_pass(block.get("files", []))
-        return
-    raise Handover("opaque inventory")
-
-
-def _marker_fresh(marker: str, cache_mtime_ns: int, now: float) -> bool:
-    try:
-        st = os.stat(marker)
-    except OSError:
-        return False
-    # A marker dated after `now` (the clock stepped back) is not "under a minute old".
-    return st.st_mtime_ns >= cache_mtime_ns and 0 <= now - st.st_mtime < WINDOW_SECONDS
-
-
-def _touch(marker: str) -> bool:
-    """Touch *marker*, creating it if need be; ``False`` when it cannot be written."""
-    # No contextlib.suppress: that import would be paid on every TAB.
-    try:
-        os.utime(marker, None)
-    except FileNotFoundError:
-        try:
-            with open(marker, "a", encoding="utf-8"):
-                pass
-        except OSError:
-            return False
-    except OSError:
-        return False
-    return True
-
-
-def _check_names(payload: dict[str, Any], cache_dir: str, cache_mtime_ns: int, now: float) -> str:
-    """Check the ``names`` key set and the inventory, unless the marker window vouches for them."""
-    marker = marker_path(cache_dir, "names")
-    if _marker_fresh(marker, cache_mtime_ns, now):
-        return "marker"
-    _stat_pass(payload["keys"])
-    _inventory_pass(payload.get("inventory"))
-    _touch(marker)
-    return "stat"
-
-
-def validate_keys(cache_path: Any, data: dict[str, Any], now: float) -> str:
-    """Validate the ``names`` key set (spec 4.2 steps 2-3).
-
-    Returns ``"stat"`` if it needed a full stat pass (after which its marker
-    is touched), else ``"marker"``.
-    """
-    payload = servable_shim(data, now)
-    cache_path = str(cache_path)
-    # The caller READ the file before this stat, so a rewrite landing between the
-    # two makes this mtime the NEW entry's while `data` is the old one, and a
-    # marker written after it looks fresh: one TAB can be answered from data up to
-    # the window old. That is the window's own contract -- a fresh marker vouches
-    # for nothing newer than WINDOW_SECONDS anyway -- and the next TAB re-stats,
-    # so closing it would cost a second read for a staleness the design accepts.
-    cache_mtime_ns = os.stat(cache_path).st_mtime_ns
-    return _check_names(payload, os.path.dirname(cache_path), cache_mtime_ns, now)
+    return host_class
 
 
 # --- the test tables (design 2026-09-27 §9.2) -------------------------------------
@@ -1367,266 +1195,73 @@ def _python_version() -> str:
     return f"{major}.{minor}.{micro}"
 
 
-def _env_pass(root: str, env: dict[str, Any], stat: Any) -> None:
-    """Mirror ``classify``'s ``env`` comparison (``collected_tests.current_env``), by stat.
+def _env_moved(root: str, env: dict[str, Any], stat: Any) -> "str | None":
+    """Whether the table's *env* is this interpreter's: what moved, or ``None`` when it holds.
 
-    The interpreter's own fields are compared by value: the Python version,
-    and ``sys.prefix``, the venv (worktree venvs share one Python and one
-    ``OTTO_HOME``, and each keeps its own table). The pytest and otto versions
-    are not read here (that needs the installed distributions' metadata):
-    installing either moves the stat of the site-packages directory it lands
-    in, which is.
+    The identity half of ``classify``'s ``env`` comparison
+    (``collected_tests.current_env``). The interpreter's own fields are
+    compared by value: the Python version, and ``sys.prefix``, the venv
+    (worktree venvs share one Python and one ``OTTO_HOME``, and each keeps its
+    own table, so a venv switch is never served another venv's). The pytest
+    and otto versions are not read here (that needs the installed
+    distributions' metadata): installing either moves the stat of the
+    site-packages directory it lands in, which is. The pytest config files
+    are not stat'ed: they are the table record's inputs
+    (``collected_tests.table_inputs``), checked by the refresher at the
+    table's check window as the test files are.
     """
     for field, now in (("python", _python_version()), ("prefix", sys.prefix)):
         if env.get(field) != now:
-            raise Handover(f"test-names cache env moved: {field}", stale=True)
+            return field
     watched = [
         *env["site_packages"].items(),
-        *env["configs"].items(),
         (os.path.join(root, SETTINGS_RELPATH), env["settings"]),
     ]
     for path, before in watched:
         if stat(path) != before:
-            raise Handover(f"test-names cache env moved: {path}", stale=True)
+            return path
+    return None
 
 
-def _tables(
-    data: dict[str, Any], payload: dict[str, Any], now: float, roots: "list[str] | None" = None
-) -> list[Any]:
-    """Every project's table, in the order the payload lists the projects; a cold one hands over.
+def table_view(names: NamesView, roots: list[str]) -> TestNames:
+    """Answer a tests site from the tables of the projects at *roots*, statting nothing they track.
 
-    With *roots*, only those projects' tables: another project's is never
-    read, so its being cold never hands over.
+    Mirrors ``collected_tests.completion_view`` for warm tables. Each root's
+    table is its own sub-cache (``tests-<key>``), opened here and nowhere
+    else. Every table offers what pytest last recorded in it, so a file
+    edited, added or deleted since shows up one check later: the O(corpus)
+    stat pass is the refresher's (``classify``), queued once the table's
+    check window lapses. Every table's interpreter and venv are checked here
+    (:func:`_env_moved`), a handful of ``stat`` calls whatever the corpus
+    size, because a table another interpreter or venv wrote vouches for
+    nothing: it counts
+    as missing (:meth:`~otto.subcache.NamesView.mark_missing`), so the
+    refresher builds it within the TAB's deadline, as does one from another
+    table schema. A missing table offers nothing.
     """
-    namespace = data.get(TABLES_KEY)
-    namespace = namespace if isinstance(namespace, dict) else {}
-    tables = []
-    for root in payload["tables"]:
-        if roots is not None and root not in roots:
-            continue
-        table = namespace.get(root)
-        if not isinstance(table, dict) or table.get("schema_version") != TABLE_SCHEMA:
-            raise Handover(f"no test-names cache for {root}", stale=True)
-        at = table.get("generated_at")
-        if not isinstance(at, int) or now - at > TABLE_TTL_SECONDS:
-            raise Handover(f"test-names cache expired for {root}", stale=True)
-        tables.append((root, table))
-    return tables
-
-
-def _check_age(marker: str, now: float) -> float | None:
-    """Seconds since the tables were last checked, or ``None`` with no record of it.
-
-    A marker dated after *now* (the clock stepped back) is no record.
-    """
-    try:
-        age = now - os.stat(marker).st_mtime
-    except OSError:
-        return None
-    return age if age >= 0 else None
-
-
-def table_view(
-    cache_path: str, data: dict[str, Any], now: float, roots: "list[str] | None" = None
-) -> TestNames:
-    """Answer a tests site from the tables, statting nothing they track.
-
-    With *roots* (the projects taking part, :func:`_kept_roots`), only those
-    projects' tables are read; with no table at *roots* the answer is empty
-    and no check is due, since no table could answer.
-
-    Mirrors ``collected_tests.completion_view`` for a warm table.
-    Every record offers what pytest last recorded in it, so a file edited,
-    added or deleted since shows up one check later: the O(corpus) stat pass
-    is the detached collect child's (``classify``), started when
-    :data:`CHECK_WINDOW_SECONDS` have passed since the tables were last
-    checked (:attr:`TestNames.check_due`). Every table's ``env`` is checked
-    here, a handful of ``stat`` calls whatever the corpus size, because a
-    table another interpreter, venv or pytest config wrote vouches for
-    nothing.
-    """
-    payload = data["sections"]["shim"]["payload"]
-    tables = _tables(data, payload, now, roots)
-    if roots is not None and not tables:
-        return TestNames([], [], False)
-    names: set[str] = set()
+    found_names: set[str] = set()
     markers: set[str] = set()
-    for root, table in tables:
-        _env_pass(root, table["env"], _stat_pair)
+    for root in roots:
+        record = names.table(root)
+        if record is None:
+            continue
+        table = record.payload.get("table")
+        if (
+            not isinstance(table, dict)
+            or table.get("schema_version") != TABLE_SCHEMA
+            or _env_moved(root, table["env"], _stat_pair) is not None
+        ):
+            names.mark_missing(table_id(root))
+            continue
         markers.update(table["registered_markers"])
-        for record in table["files"].values():
-            markers.update(record["markers"])
-            for classes, name in record["tests"]:
-                names.update(selectable_names(classes, name))
-    marker = marker_path(os.path.dirname(cache_path), "tests")
-    age = _check_age(marker, now)
-    return TestNames(sorted(names), sorted(markers), age is None or age >= CHECK_WINDOW_SECONDS)
-
-
-# --- the check behind the answer (design 2026-09-27 §9.2, Chris 2026-09-28) ------
-
-
-def _younger_than(path: str, seconds: float, now: float) -> bool:
-    """Mirror ``otto.config.completion_cache._younger_than`` (one ``stat``)."""
-    try:
-        return now - os.stat(path).st_mtime <= seconds
-    except OSError:
-        return False
-
-
-def _child_environ(environ: dict[str, str]) -> dict[str, str]:
-    """Mirror ``otto.config.completion_cache._collect_child_command``'s environment."""
-    env = dict(environ)
-    for var in ("_OTTO_COMPLETE", "COMP_WORDS", "COMP_CWORD"):
-        env.pop(var, None)
-    for var in _CHILD_PATH_VARS:
-        if env.get(var):
-            paths = [kept_path_spelling(p) for p in _PATH_LIST_SEP.split(env[var]) if p]
-            if var == OTTOPATH_VAR:
-                paths = collapse_path_list(paths)
-            env[var] = os.pathsep.join(paths)
-    env[DUMP_TESTS_ENV_VAR] = DUMP_TESTS_STORED
-    env[COLLECT_OWNER_ENV_VAR] = f"{os.getpid()}-{time.monotonic_ns()}"
-    return env
-
-
-_started: list[Any] = []
-"""The detached children this process started, held so none is reported as a leak."""
-
-
-def spawn_refresh(cache_dir: str, environ: dict[str, str], now: float | None = None) -> bool:
-    """Start the collect child detached; ``True`` when one started. Never raises.
-
-    Mirrors ``otto.config.completion_cache.spawn_collect_child``: skipped
-    while a collect child holds a fresh lock (the lock's ``stat`` first, so a
-    burst of TABs starts one child) and during the cooldown after a failure.
-    The child is the venv's ``otto`` in the collect mode, in its own session,
-    with ``/dev/null`` for every stream and no inherited descriptors; it
-    stats what the tables track, re-reads what moved and rewrites the tables
-    for the next TAB. Starting it touches the ``tests`` marker, which starts
-    the next :data:`CHECK_WINDOW_SECONDS`, so the TABs of a burst start one;
-    a marker that cannot be touched starts no child at all.
-    Called after the answer is written, which is why ``subprocess`` is
-    imported here.
-    """
-    now = time.time() if now is None else now
-    lock = os.path.join(cache_dir, COLLECT_LOCK_FILENAME)
-    if _younger_than(lock, COLLECT_LOCK_STALE_SECONDS, now):
-        return False
-    cooldown = os.path.join(cache_dir, COLLECT_COOLDOWN_FILENAME)
-    if _younger_than(cooldown, COLLECT_COOLDOWN_SECONDS, now):
-        return False
-    otto_bin = os.path.join(os.path.dirname(sys.executable), "otto")
-    if not os.path.exists(otto_bin):
-        return False
-    if not _touch(marker_path(cache_dir, "tests")):
-        # With no record of this check, every TAB of a burst would start one.
-        return False
-    import subprocess
-
-    try:
-        child = subprocess.Popen(  # noqa: S603 — venv otto binary, fixed argv, no shell
-            [otto_bin],
-            env=_child_environ(environ),
-            cwd=os.path.abspath(cache_dir),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
-        )
-    except (subprocess.SubprocessError, OSError):
-        return False
-    _started.append(child)
-    return True
+        for entry in table["files"].values():
+            markers.update(entry["markers"])
+            for classes, name in entry["tests"]:
+                found_names.update(selectable_names(classes, name))
+    return TestNames(sorted(found_names), sorted(markers))
 
 
 # --- entry ---------------------------------------------------------------------
-
-
-def _load_cache(cache_path: str) -> dict[str, Any]:
-    """Read and decode the cache file: one open, one read, nothing else.
-
-    Its own function so the shim-versus-Typer differential can decode each
-    distinct cache text once across thousands of TABs; a real TAB is one
-    process and reads the file once whatever this is.
-    """
-    with open(cache_path, encoding="utf-8") as fh:
-        return json.load(fh)
-
-
-def _answer_items(environ: dict[str, str], now: float) -> tuple[list[str], str | None]:
-    """Compute the candidates for this TAB and the cache dir to refresh, or raise :class:`Handover`.
-
-    The second item is ``None`` unless a tests site found the tables' check due.
-    """
-    if environ.get("_OTTO_COMPLETE") != "complete_bash":
-        raise Handover("not bash")
-    words = split_arg_string(environ.get("COMP_WORDS", ""))
-    cword = int(environ.get("COMP_CWORD", "1"))
-    args = words[1:cword]
-    frag = words[cword] if cword < len(words) else ""
-    cache_path = locate_cache(environ)
-    try:
-        data = _load_cache(cache_path)
-    except OSError:
-        raise Handover("no cache file", stale=True) from None
-    payload = servable_shim(data, now)
-    names = data["sections"]["names"]["payload"]
-    run_scope = _RunScope(names, environ)
-    res = resolve(
-        payload["tree"],
-        args,
-        names.get("host_classes_by_id", {}),
-        names.get("option_candidates"),
-        run_scope,
-    )
-    site = _site_for(res, frag)
-    cache_mtime_ns = os.stat(cache_path).st_mtime_ns  # see validate_keys for the race
-    _check_names(payload, os.path.dirname(cache_path), cache_mtime_ns, now)
-    scope = run_scope.of(res)  # once per TAB: the walk's, when a node there asked
-    tests = (
-        table_view(cache_path, data, now, _kept_roots(names, scope, res))
-        if site == "tests"
-        else None
-    )
-    observed = data.get(DOCKER_OBSERVED_KEY)
-    payloads = Payloads(names, tests, observed, scope)
-    items = complete(payload["tree"], res, frag, environ, payloads, now=now)
-    refresh = os.path.dirname(cache_path) if tests is not None and tests.check_due else None
-    return items, refresh
-
-
-class Outcome:
-    """What the shim decided for one TAB: the candidates, or ``None`` and the reason."""
-
-    __slots__ = ("items", "reason", "refresh", "stale")
-
-    def __init__(
-        self,
-        items: list[str] | None,
-        reason: str = "",
-        stale: bool = False,
-        refresh: str | None = None,
-    ) -> None:
-        self.items = items
-        self.reason = reason  # empty when answered; for `otto cache info` and tests otherwise
-        self.stale = stale  # True iff the CACHE (not just this TAB) needs a rebuild
-        # The cache dir whose collect child to start once the answer is written
-        # (spawn_refresh); None when nothing the answer read has moved.
-        self.refresh = refresh
-
-
-def answer_or_reason(environ: dict[str, str], now: float | None = None) -> Outcome:
-    """Compute the candidates for this TAB, or ``None`` and why the shim hands over."""
-    try:
-        items, refresh = _answer_items(environ, time.time() if now is None else now)
-    except Handover as e:
-        return Outcome(None, e.reason, e.stale)
-    except Exception as e:  # noqa: BLE001
-        # a TAB never tracebacks; the full path decides
-        return Outcome(None, f"error: {type(e).__name__}: {e}")
-    return Outcome(items, refresh=refresh)
 
 
 def _site_for(res: Resolution, frag: str) -> str:
@@ -1635,59 +1270,269 @@ def _site_for(res: Resolution, frag: str) -> str:
     return site_of(param["source"]) if kind == "param" and param is not None else "names"
 
 
-def inspect_shim(cache_path: Any, now: float | None = None) -> str:
-    """Describe, for ``otto cache info``, whether the NEXT names-site TAB would be served."""
-    now = time.time() if now is None else now
-    try:
-        try:
-            with open(str(cache_path), encoding="utf-8") as fh:
-                data = json.load(fh)
-        except FileNotFoundError:
-            raise Handover("no cache file", stale=True) from None
-        how = validate_keys(cache_path, data, now)
-        if how == "stat":
-            return "served (validated now)"
-        marker = marker_path(os.path.dirname(str(cache_path)), "names")
-        ago = int(now - os.stat(marker).st_mtime)
-    except Handover as e:
-        return f"handing over — {e.reason}"
-    except Exception as e:  # noqa: BLE001
-        return f"handing over — error: {type(e).__name__}: {e}"
-    return f"served (validated {ago}s ago)"
+def _walk(
+    names: NamesView, tree: dict[str, Any], args: list[str], run_scope: _RunScope
+) -> Resolution:
+    """Resolve *args* over *tree* as the TAB's answer does: the one walk of the words."""
+    return resolve(
+        tree,
+        args,
+        _host_class_lookup(names),
+        lambda: names.get("option_candidates"),
+        run_scope,
+    )
 
 
-def inspect_tests(cache_path: Any, now: float | None = None) -> str:
-    """Describe, for ``otto cache info``, what the NEXT test-name TAB would do.
+def answer_from(
+    names: NamesView, args: list[str], frag: str, environ: dict[str, str], now: float
+) -> list[str]:
+    """Compute one TAB's candidates from *names*; ``[]`` while ``builtin`` is missing.
 
-    The same checks such a TAB runs (the ``names`` key set, then the test
-    tables' ``env``), so a passing stat pass of the ``names`` key set touches
-    the ``names`` marker as a TAB would; the ``tests`` marker is only read.
-    The answer is served, with when the tables were last checked and when
-    the next check is due, or handed over, and why. Whether a due check
-    starts at once is the collect child's lock and cooldown to say, reported
-    on their own line.
+    The tree is composed from ``builtin`` and ``registered``
+    (:meth:`~otto.subcache.NamesView.tree`); every other sub-cache is opened
+    only when the walk or the answer reads one of its keys. A walk that
+    cannot go on while a sub-cache is missing (a project's command, whose node
+    ``registered`` holds) answers nothing rather than hand over: the caller
+    builds what is missing and asks again (:func:`otto.subcache.answer_with_builds`).
     """
-    now = time.time() if now is None else now
+    tree = names.tree()
+    if tree is None:
+        return []
     try:
+        run_scope = _RunScope(names, environ)
+        res = _walk(names, tree, args, run_scope)
+        scope = run_scope.of(res)  # once per TAB: the walk's, when a node there asked
+        tests = (
+            table_view(names, _kept_roots(names, scope, res))
+            if _site_for(res, frag) == "tests"
+            else None
+        )
+        return complete(tree, res, frag, environ, Payloads(names, tests, scope), now=now)
+    except Handover:
+        if names.missing:
+            return []
+        raise
+
+
+class Outcome:
+    """What the shim decided for one TAB: the candidates, or ``None`` and the reason."""
+
+    __slots__ = ("items", "reason", "refresh", "workspace")
+
+    def __init__(
+        self,
+        items: list[str] | None,
+        reason: str = "",
+        refresh: "dict[str, str] | None" = None,
+        workspace: str = "",
+    ) -> None:
+        self.items = items
+        self.reason = reason  # empty when answered; for tests and the hand-over otherwise
+        # The sub-caches the answer found due, each with why: queued for the
+        # refresher once the answer is written (``otto._shim``).
+        self.refresh: dict[str, str] = {} if refresh is None else refresh
+        self.workspace = workspace  # the workspace home the answer read
+
+
+def _answer(environ: dict[str, str], now: float) -> Outcome:
+    if environ.get("_OTTO_COMPLETE") != "complete_bash":
+        raise Handover("not bash")
+    words = split_arg_string(environ.get("COMP_WORDS", ""))
+    cword = int(environ.get("COMP_CWORD", "1"))
+    args = words[1:cword]
+    frag = words[cword] if cword < len(words) else ""
+    read: list[NamesView] = []
+
+    def answer_reading(names: NamesView, *rest: Any) -> list[str]:
+        read[:] = [names]
+        return answer_from(names, *rest)
+
+    started = time.monotonic()
+    try:
+        answer = answer_words(args, frag, environ, now, answer=answer_reading, started=started)
+    except Handover:
+        # The Typer path answers next, from what was read and on what is left of the deadline.
+        _handed[:] = [Handed(view, started) for view in read]
+        raise
+    if answer is None:
+        raise Handover("cache off")
+    return Outcome(answer.items, refresh=dict(answer.view.due), workspace=answer.workspace)
+
+
+def probe_from(
+    names: NamesView, args: list[str], frag: str, environ: dict[str, str], now: float
+) -> list[str]:
+    """:func:`answer_from`, where a case the shim cannot answer is ``[]`` instead of a hand-over.
+
+    The Typer path's pass (``otto.cli.main``): it answers through click, so
+    what it needs from this module is the sub-caches the words read, opened
+    and built as a bash TAB's are, never the shim's own answer. A value no
+    reader can use was refused by the view as it read it, its record marked
+    for the build as an absent one is (:data:`otto.subcache.PAYLOAD_CHECKS`).
+    Never raises.
+    """
+    try:
+        return answer_from(names, args, frag, environ, now)
+    except Exception:  # noqa: BLE001 — a probe never fails: click answers, from what is there
+        return []
+
+
+class WordsAnswer:
+    """What :func:`answer_words` computed: the items, the view its last pass read, the workspace."""
+
+    __slots__ = ("items", "view", "workspace")
+
+    def __init__(self, items: list[str], view: NamesView, workspace: str) -> None:
+        self.items = items
+        self.view = view
+        self.workspace = workspace
+
+
+def answer_words(
+    args: list[str],
+    frag: str,
+    environ: dict[str, str],
+    now: float,
+    *,
+    answer: "Callable[[NamesView, list[str], str, dict[str, str], float], list[str]]" = answer_from,
+    handed: "Handed | None" = None,
+    started: "float | None" = None,
+) -> "WordsAnswer | None":
+    """Answer the TAB words *args* and *frag* from the sub-caches, building missing ones, bounded.
+
+    THE TAB's read of the sub-caches, for the shim and the Typer path alike
+    (``otto.cli.main._cached_names_payload``): the workspace
+    (:func:`~otto.subcache.locate_workspace_dir`), the deadlines
+    (:data:`~otto.subcache.FIRST_BUILD_DEADLINE_SECONDS`, or
+    :data:`~otto.subcache.TABLE_FIRST_BUILD_DEADLINE_SECONDS` for a test
+    table, both under :data:`~otto.subcache.BUILD_TIMEOUT_ENV_VAR`), the
+    prefetch and the bounded build (:func:`otto.subcache.answer_with_builds`).
+    *answer* computes a pass's items (:func:`answer_from`, or
+    :func:`probe_from` for the Typer path, which answers through click).
+    *handed* is what the shim left when it handed this TAB over
+    (:func:`take_handed`): the view it read, so the Typer path reads no
+    record twice, and when the TAB started, so its deadlines are the ones
+    the shim began, never begun again. *started* is that instant
+    (``time.monotonic()``) for a first reader; default now.
+    ``None`` when the cache is off.
+    """
+    workspace = locate_workspace_dir(environ)
+    if handed is not None:
+        started = handed.started
+    elif started is None:
+        started = time.monotonic()
+    found = answer_with_builds(
+        lambda names: answer(names, args, frag, environ, now),
+        workspace,
+        environ,
+        now,
+        await_build=_await_build,
+        prefetch=lambda names: _prefetch(names, args, frag, environ),
+        deadline_at=started
+        + seconds_from_env(environ, BUILD_TIMEOUT_ENV_VAR, FIRST_BUILD_DEADLINE_SECONDS),
+        table_deadline_at=started
+        + seconds_from_env(environ, BUILD_TIMEOUT_ENV_VAR, TABLE_FIRST_BUILD_DEADLINE_SECONDS),
+        carry=None if handed is None else handed.view,
+    )
+    return None if found is None else WordsAnswer(found.items, found.view, workspace)
+
+
+class Handed:
+    """What the shim leaves the Typer path when it hands a TAB over: one TAB, one session.
+
+    *view* is the view its last pass read; *started* is when the TAB's
+    answer began (``time.monotonic()``), so the deadlines carry over.
+    """
+
+    __slots__ = ("started", "view")
+
+    def __init__(self, view: NamesView, started: float) -> None:
+        self.view = view
+        self.started = started
+
+
+_handed: "list[Handed]" = []
+"""What the shim left when it handed the TAB over, until the Typer path takes it
+(:func:`take_handed`)."""
+
+
+def take_handed() -> "Handed | None":
+    """Return, once, what the shim left when it handed this process's TAB over.
+
+    The full CLI answers the TAB the shim handed over in the same process
+    (``otto.cli.main._cached_names_payload``); the records the shim read are
+    served to it unread (:meth:`otto.subcache.NamesView.carry`), and it waits
+    only for what is left of the shim's deadlines. ``None`` when the shim
+    handed nothing over, or it was taken already.
+    """
+    return _handed.pop() if _handed else None
+
+
+def _await_build(
+    workspace_dir: str,
+    ids: list[str],
+    environ: "Mapping[str, str]",
+    deadline_at: float,
+    **wait: Any,
+) -> bool:
+    """Have the refresher build *ids* (``otto.subcache_refresh.await_build``), imported here.
+
+    Only a TAB that found a sub-cache missing loads the refresher's module.
+    """
+    from .subcache_refresh import await_build
+
+    return await_build(workspace_dir, ids, environ, deadline_at, **wait)
+
+
+def _prefetch(names: NamesView, args: list[str], frag: str, environ: dict[str, str]) -> list[str]:
+    """Return what a cold TAB on *args* has built with what it found missing, in one refresher.
+
+    Every fixed sub-cache the refresher builds, and, when the words reach a
+    test-name site, the test table of each project the answer would read
+    there (:func:`_tables_reached`): what a later pass of this TAB could
+    find missing, so it never needs a second refresher. A test table named
+    here also puts the pass's wait on the table deadline
+    (:func:`otto.subcache.answer_with_builds`).
+    """
+    ids = [spec.id for spec in SPECS if spec.refreshable]
+    ids += [table_id(root) for root in _tables_reached(names, args, frag, environ)]
+    return ids
+
+
+def _tables_reached(
+    names: NamesView, args: list[str], frag: str, environ: dict[str, str]
+) -> list[str]:
+    """Return the roots whose test tables the answer to *args* reads, judged by its own walk.
+
+    Over *names* (the pass's view, so no record is read twice) the words are
+    resolved as :func:`answer_from` resolves them: at a test-name site, the
+    projects the run keeps (:func:`_kept_roots`, the answer's own scope), so
+    an excluded project's table is never built for it; elsewhere none
+    (``otto host test <TAB>`` reaches a host site). Without a tree
+    (``builtin`` absent: the first TAB of a cold workspace) or a walk that
+    cannot go on until a missing record is built, the words cannot be
+    resolved; the ``test`` word anywhere among them is then the hint, a
+    superset that at most builds a table early: every workspace root.
+    """
+    tree = names.tree()
+    if tree is not None:
         try:
-            with open(str(cache_path), encoding="utf-8") as fh:
-                data = json.load(fh)
-        except FileNotFoundError:
-            raise Handover("no cache file", stale=True) from None
-        validate_keys(cache_path, data, now)
-        found = table_view(str(cache_path), data, now)
+            run_scope = _RunScope(names, environ)
+            res = _walk(names, tree, args, run_scope)
+            if _site_for(res, frag) != "tests":
+                return []
+            return _kept_roots(names, run_scope.of(res), res)
+        except Handover:
+            pass
+    return workspace_roots(environ) if "test" in args else []
+
+
+def answer_or_reason(environ: dict[str, str], now: float | None = None) -> Outcome:
+    """Compute the candidates for this TAB, or ``None`` and why the shim hands over."""
+    try:
+        return _answer(environ, time.time() if now is None else now)
     except Handover as e:
-        return f"handing over — {e.reason}"
+        return Outcome(None, e.reason)
     except Exception as e:  # noqa: BLE001
-        return f"handing over — error: {type(e).__name__}: {e}"
-    count = len(found.names)
-    noun = "name" if count == 1 else "names"
-    age = _check_age(marker_path(os.path.dirname(str(cache_path)), "tests"), now)
-    if age is None:
-        when = "no check recorded, a check is due"
-    elif found.check_due:
-        when = f"last checked {int(age)}s ago, a check is due"
-    else:
-        left = int(CHECK_WINDOW_SECONDS - age)
-        when = f"checked {int(age)}s ago, the next check is due in {left}s"
-    return f"served ({count} {noun}; {when})"
+        # a TAB never tracebacks; the full path decides
+        return Outcome(None, f"error: {type(e).__name__}: {e}")

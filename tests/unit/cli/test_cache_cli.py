@@ -20,11 +20,12 @@ report for the six-mutation sweep these assertions were built to catch.
 """
 
 import os
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from tests._fixtures.cache_workspace import OLD, YOUNG, _mk_workspace
+from tests._fixtures.cache_workspace import OLD, SUBCACHES, YOUNG, _mk_workspace
 from tests._fixtures.user_settings import set_cache_enabled
 
 runner = CliRunner()
@@ -45,15 +46,19 @@ def test_clear_bare_clears_only_current_workspace(tmp_path, monkeypatch):
     project = tmp_path / "project"
     project.mkdir()
     monkeypatch.setenv("OTTOPATH", str(project))
-    current = _mk_workspace(home, workspace_key([project]), cache_age=YOUNG, sidecar=True)
-    other = _mk_workspace(home, "99999999-other", cache_age=YOUNG)
+    current = _mk_workspace(
+        home, workspace_key([project]), cache_age=YOUNG, legacy=True, sidecar=True
+    )
+    other = _mk_workspace(home, "99999999-other", cache_age=YOUNG, legacy=True)
 
     result = runner.invoke(cache_app, ["clear"])
 
     assert result.exit_code == 0
     assert not (current / "completion_cache.json").exists()
     assert not (current / "remote_completion_cache.json").exists()
+    assert not (current / SUBCACHES).exists()
     assert (other / "completion_cache.json").is_file()
+    assert (other / SUBCACHES).is_dir()
     assert current.exists()  # bare clear never removes the dir
 
 
@@ -298,14 +303,14 @@ def test_prune_default_60d_and_flags(tmp_path, monkeypatch):
     result = runner.invoke(cache_app, ["prune"])
     assert result.exit_code == 0
     assert not old.exists()
-    assert (young / "completion_cache.json").is_file()
+    assert (young / SUBCACHES).is_dir()
     # young's cache file is well under the 60d cutoff -> retained_young ->
     # the kept count must say so, and say WHY (young, not non-empty).
     assert "1 workspace(s) kept: 1 young" in result.output
 
     dry = runner.invoke(cache_app, ["prune", "--age", "1", "--dry-run"])
     assert dry.exit_code == 0
-    assert (young / "completion_cache.json").is_file()  # dry-run removed nothing
+    assert (young / SUBCACHES).is_dir()  # dry-run removed nothing
     assert "dddddddd-young" in dry.output  # but reported it
     assert "would remove" in dry.output  # tensed as hypothetical, not done
     # [Fix round 2] EVERY clause in the summary line must be tensed under
@@ -396,6 +401,7 @@ def test_enable_with_no_settings_says_default(tmp_path, monkeypatch):
 def test_disable_leaves_every_workspace_in_place(tmp_path, monkeypatch):
     """Off bypasses the cache; it deletes nothing. Old files stay until `clear` / `prune`."""
     from otto.cli.cache import cache_app
+    from otto.home_root import DISABLED_SENTINEL
 
     home = _home(monkeypatch, tmp_path)
     one = _mk_workspace(home, "aaaaaaaa-one", cache_age=OLD, session_dirs=True)
@@ -404,8 +410,10 @@ def test_disable_leaves_every_workspace_in_place(tmp_path, monkeypatch):
     result = runner.invoke(cache_app, ["disable"])
     assert result.exit_code == 0, result.output
     assert result.output.splitlines()[0].startswith("cache: off (")
-    after = sorted(p.relative_to(home) for p in home.rglob("*") if p.name != "settings.toml")
+    switch = {"settings.toml", DISABLED_SENTINEL}  # the setting and the completion cache's sentinel
+    after = sorted(p.relative_to(home) for p in home.rglob("*") if p.name not in switch)
     assert after == before
+    assert (home / DISABLED_SENTINEL).exists()
     assert "removed" not in result.output
 
 
@@ -489,7 +497,7 @@ def test_clear_and_prune_work_when_off(tmp_path, monkeypatch):
     assert not cleared.exists()
     pruned = _mk_workspace(home, "eeeeeeee-off", cache_age=OLD, sidecar=True)
     assert runner.invoke(cache_app, ["prune", "--dry-run"]).exit_code == 0
-    assert (pruned / "completion_cache.json").is_file()
+    assert (pruned / SUBCACHES).is_dir()
     assert runner.invoke(cache_app, ["prune"]).exit_code == 0
     assert not pruned.exists()
 
@@ -513,7 +521,7 @@ def _read_only_workspace(home):
 
     if os.geteuid() == 0:
         pytest.skip("root ignores directory modes")
-    ws = _mk_workspace(home, "ffffffff-ro", cache_age=OLD)
+    ws = _mk_workspace(home, "ffffffff-ro", cache_age=None, legacy=True)
     ws.chmod(0o500)
     return ws
 
@@ -656,3 +664,93 @@ def test_bare_clear_exits_1_naming_a_declared_list_it_could_not_remove(tmp_path,
     assert result.exit_code == 1, result.output
     assert f"could not remove {record}" in result.stderr
     assert "nothing to remove" not in result.output
+
+
+# ── the switch: one global sentinel the TAB reads ──────────────────────────────
+
+
+def _with_records(home, name):
+    """A workspace *name* under *home* holding this schema's ``builtin`` record."""
+    from otto.home_root import schema_dir
+    from tests._fixtures.subcache_records import write_fake_record
+
+    ws = home / name
+    now = __import__("time").time()
+    write_fake_record(schema_dir(str(ws)), "builtin", {"tree": {}}, built_at=now, checked_at=now)
+    return ws
+
+
+def test_disable_writes_one_global_sentinel_and_no_workspace_is_read_after_it(
+    tmp_path, monkeypatch
+):
+    from otto import subcache
+    from otto.cli.cache import cache_app
+    from otto.home_root import DISABLED_SENTINEL, record_path, schema_dir
+
+    home = _home(monkeypatch, tmp_path)
+    workspaces = [_with_records(home, "aaaaaaaa-one"), _with_records(home, "bbbbbbbb-two")]
+    environ = {"OTTO_HOME": str(home)}
+    assert all(subcache.open_view(str(ws), environ, 0.0) is not None for ws in workspaces)
+
+    assert runner.invoke(cache_app, ["disable"]).exit_code == 0
+
+    assert [p.name for p in home.iterdir() if p.is_file()].count(DISABLED_SENTINEL) == 1
+    assert not any((ws / DISABLED_SENTINEL).exists() for ws in workspaces)
+    opened: list[str] = []
+    monkeypatch.setattr(subcache, "NamesView", lambda directory, _now: opened.append(directory))
+    for ws in workspaces:
+        assert subcache.open_view(str(ws), environ, 0.0) is None
+        assert Path(record_path(schema_dir(str(ws)), "builtin")).is_file(), "records stay"
+    assert opened == []
+
+
+def test_enable_removes_the_sentinel(tmp_path, monkeypatch):
+    from otto import subcache
+    from otto.cli.cache import cache_app
+    from otto.home_root import DISABLED_SENTINEL, cache_disabled
+
+    home = _home(monkeypatch, tmp_path)
+    ws = _with_records(home, "aaaaaaaa-one")
+    assert runner.invoke(cache_app, ["disable"]).exit_code == 0
+    assert (home / DISABLED_SENTINEL).exists()
+
+    assert runner.invoke(cache_app, ["enable"]).exit_code == 0
+
+    assert not (home / DISABLED_SENTINEL).exists()
+    assert cache_disabled(str(home)) is False  # one stat: on, not "unknown"
+    assert subcache.open_view(str(ws), {"OTTO_HOME": str(home)}, 0.0) is not None
+
+
+def test_a_hand_edited_disable_is_seen_by_the_next_refresher(tmp_path, monkeypatch):
+    """No `otto cache disable` ran: the refresher resolves the setting, writes the sentinel
+    and builds nothing; the records stay, unread by the next TAB."""
+    from otto import subcache
+    from otto import subcache_refresh as sr
+    from otto.config import refresher
+    from otto.config.home import workspace_home
+    from otto.home_root import DISABLED_SENTINEL
+
+    home = _home(monkeypatch, tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setenv("OTTOPATH", str(project))
+    ws = workspace_home()
+    _with_records(ws.parent, ws.name)
+    set_cache_enabled(False)  # by hand: the file alone, no sentinel
+    assert not (home / DISABLED_SENTINEL).exists()
+    lock = sr.workspace_lock(str(ws))
+    generation = lock.claim(os.getpid())
+    assert generation is not None
+    monkeypatch.setenv(sr.GENERATION_ENV_VAR, generation)
+    monkeypatch.setenv(sr.REFRESH_IDS_ENV_VAR, "builtin")
+    monkeypatch.setattr(os, "nice", lambda _increment: 0)
+
+    def no_bootstrap():
+        raise AssertionError("the cache is off: nothing is built")
+
+    assert refresher.refresher_main(no_bootstrap, lambda _projects: None) == 0
+
+    assert (home / DISABLED_SENTINEL).exists()
+    assert lock.owner() is None, "the claim it was handed is freed"
+    assert (ws / SUBCACHES / "builtin.json").is_file()
+    assert subcache.open_view(str(ws), {"OTTO_HOME": str(home)}, 0.0) is None

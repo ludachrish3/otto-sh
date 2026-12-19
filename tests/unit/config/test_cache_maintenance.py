@@ -1,10 +1,11 @@
 import os
 import time
+from pathlib import Path
 
 import pytest
 
 from otto.config.home import workspace_key
-from tests._fixtures.cache_workspace import OLD, SESSION_DIR_BYTES, YOUNG, _mk_workspace
+from tests._fixtures.cache_workspace import OLD, SESSION_DIR_BYTES, SUBCACHES, YOUNG, _mk_workspace
 
 
 def test_matcher_accepts_a_real_workspace_key(tmp_path):
@@ -14,7 +15,7 @@ def test_matcher_accepts_a_real_workspace_key(tmp_path):
     real_key = workspace_key([tmp_path / "some-project"])
     ws = _mk_workspace(tmp_path, real_key)
     report = prune(tmp_path)
-    assert ws / "completion_cache.json" in report.files_removed
+    assert ws / SUBCACHES in report.files_removed
 
 
 def test_prune_age_boundary(tmp_path):
@@ -23,8 +24,8 @@ def test_prune_age_boundary(tmp_path):
     old = _mk_workspace(tmp_path, "aaaaaaaa-old", cache_age=OLD)
     young = _mk_workspace(tmp_path, "bbbbbbbb-young", cache_age=YOUNG)
     report = prune(tmp_path, max_age_days=60)
-    assert old / "completion_cache.json" in report.files_removed
-    assert (young / "completion_cache.json").is_file()
+    assert old / SUBCACHES in report.files_removed
+    assert (young / SUBCACHES).is_dir()
     assert young in report.retained_young
     assert not old.exists()  # emptied -> rmdir'd
     assert old in report.dirs_removed
@@ -35,7 +36,7 @@ def test_prune_never_touches_an_env_bearing_dir_itself(tmp_path):
 
     ws = _mk_workspace(tmp_path, "cccccccc-active", cache_age=OLD, env=True)
     report = prune(tmp_path)
-    assert not (ws / "completion_cache.json").exists()  # cache file goes
+    assert not (ws / SUBCACHES).exists()  # cache file goes
     assert (ws / "env" / "bin" / "python").exists()  # venv survives
     assert ws.exists()
     assert ws in report.retained_nonempty
@@ -78,22 +79,24 @@ def test_dry_run_removes_nothing_but_reports_everything(tmp_path):
 
     ws = _mk_workspace(tmp_path, "ffffffff-dry", cache_age=OLD)
     report = prune(tmp_path, dry_run=True)
-    assert ws / "completion_cache.json" in report.files_removed
+    assert ws / SUBCACHES in report.files_removed
     assert report.bytes_freed > 0
-    assert (ws / "completion_cache.json").is_file()
+    assert (ws / SUBCACHES).is_dir()
     assert ws.exists()
 
 
 def test_clear_workspace_is_single_dir_and_keeps_the_dir(tmp_path):
     from otto.config.cache_maintenance import clear_workspace
 
-    ws = _mk_workspace(tmp_path, "abababab-cur", cache_age=YOUNG, sidecar=True)
+    ws = _mk_workspace(tmp_path, "abababab-cur", cache_age=YOUNG, legacy=True, sidecar=True)
     report = clear_workspace(ws)
     assert sorted(p.name for p in report.files_removed) == [
         "completion_cache.json",
         "remote_completion_cache.json",
+        SUBCACHES.name,
     ]
     assert ws.exists()
+    assert not (ws / "completion").exists()
 
 
 def test_iter_workspaces_sorts_oldest_first_and_sees_env(tmp_path):
@@ -160,15 +163,24 @@ def test_missing_home_is_empty_not_an_error(tmp_path):
     assert prune(ghost).files_removed == []
 
 
-def test_cache_file_names_matches_the_source_constants():
+def test_cache_file_names_match_the_source_constants():
     """The module-level assert this used to be is elided under `python -O`;
     this test is the real pin, and it runs every time, `-O` or not."""
-    from otto.config.cache_maintenance import CACHE_FILE_NAMES, MARKER_FILENAMES
-    from otto.config.completion_cache import CACHE_FILENAME
+    from otto.config.cache_maintenance import REMOTE_FILE_NAME
     from otto.config.remote_completion_cache import REMOTE_CACHE_FILENAME
 
-    expected = [CACHE_FILENAME, REMOTE_CACHE_FILENAME, *MARKER_FILENAMES.values()]
-    assert expected == CACHE_FILE_NAMES
+    assert REMOTE_FILE_NAME == REMOTE_CACHE_FILENAME
+
+
+def test_the_schema_dir_matcher_matches_the_schema_dir(tmp_path):
+    """Couples the matcher to the LIVE schema directory join -- a rename breaks loudly."""
+    from otto.config.cache_maintenance import _SCHEMA_DIR_RE
+    from otto.home_root import SCHEMA_DIRNAME, schema_dir
+
+    path = Path(schema_dir(str(tmp_path)))
+    assert path.parent == tmp_path / SCHEMA_DIRNAME
+    assert _SCHEMA_DIR_RE.fullmatch(path.name)
+    assert path.relative_to(tmp_path) == SUBCACHES
 
 
 def test_prune_survives_a_directory_named_like_a_cache_file(tmp_path):
@@ -189,7 +201,7 @@ def test_prune_survives_a_directory_named_like_a_cache_file(tmp_path):
 
     assert bogus.is_dir()  # untouched
     assert bogus not in report.files_removed
-    assert other / "completion_cache.json" in report.files_removed  # walk continued
+    assert other / SUBCACHES in report.files_removed  # walk continued
 
 
 @pytest.mark.skipif(
@@ -202,7 +214,7 @@ def test_prune_survives_a_permission_denied_workspace(tmp_path):
     workspace, and the locked file must never be reported as removed."""
     from otto.config.cache_maintenance import prune
 
-    locked = _mk_workspace(tmp_path, "aaaaaaab-locked", cache_age=OLD)
+    locked = _mk_workspace(tmp_path, "aaaaaaab-locked", cache_age=None, legacy=True)
     other = _mk_workspace(tmp_path, "aaaaaaac-open", cache_age=OLD)
     locked.chmod(0o500)
     try:
@@ -212,7 +224,7 @@ def test_prune_survives_a_permission_denied_workspace(tmp_path):
 
     assert locked / "completion_cache.json" not in report.files_removed
     assert (locked / "completion_cache.json").is_file()
-    assert other / "completion_cache.json" in report.files_removed
+    assert other / SUBCACHES in report.files_removed
 
 
 @pytest.mark.skipif(
@@ -261,7 +273,7 @@ def test_prune_mixed_age_dir_lands_only_in_retained_young(tmp_path):
 
     ws = _mk_workspace(tmp_path, "cccccccb-mixed", cache_age=OLD, sidecar=True, sidecar_age=YOUNG)
     report = prune(tmp_path)
-    assert not (ws / "completion_cache.json").exists()
+    assert not (ws / SUBCACHES).exists()
     assert (ws / "remote_completion_cache.json").is_file()
     assert ws in report.retained_young
     assert ws not in report.retained_nonempty
@@ -284,9 +296,9 @@ def test_prune_mixed_age_dir_lands_only_in_retained_young_dry_run(tmp_path):
 
     ws = _mk_workspace(tmp_path, "cccccccc-mixedry", cache_age=OLD, sidecar=True, sidecar_age=YOUNG)
     report = prune(tmp_path, dry_run=True)
-    assert ws / "completion_cache.json" in report.files_removed  # would remove the stale primary
+    assert ws / SUBCACHES in report.files_removed  # would remove the stale primary
     assert (ws / "remote_completion_cache.json").is_file()  # sidecar untouched -- dry-run
-    assert (ws / "completion_cache.json").is_file()  # nothing actually removed under dry-run
+    assert (ws / SUBCACHES).is_dir()  # nothing actually removed under dry-run
     assert ws in report.retained_young
     assert ws not in report.retained_nonempty
     assert ws not in report.dirs_removed
@@ -428,11 +440,22 @@ def test_iter_workspaces_counts_the_session_dirs_as_cache(tmp_path):
     assert info.cache_bytes == len("{}") + SESSION_DIR_BYTES
 
 
+_CACHE_FILE_NAMES = [
+    "completion_cache.json",
+    "completion_cache.names.ok",
+    "completion_cache.tests.ok",
+    ".completion_collect.lock",
+    ".completion_collect.failed",
+    "remote_completion_cache.json",
+]
+"""Every cache file a workspace may hold, written out (the legacy ones and the remote one)."""
+
+
 def _fill_completion_dir(ws):
-    from otto.config.cache_maintenance import CACHE_FILE_NAMES, SESSION_DIR_NAMES
+    from otto.config.cache_maintenance import SESSION_DIR_NAMES
 
     ws.mkdir(parents=True, exist_ok=True)
-    for name in CACHE_FILE_NAMES:
+    for name in _CACHE_FILE_NAMES:
         (ws / name).write_text("x")
     for name in SESSION_DIR_NAMES:
         (ws / name).mkdir(exist_ok=True)
@@ -446,13 +469,15 @@ def test_clear_workspace_never_follows_a_cache_file_symlink_out(tmp_path):
     ws = tmp_path / "ws"
     ws.mkdir()
     (ws / "completion_cache.json").symlink_to(outside)
+    (ws / "completion").symlink_to(tmp_path)
     clear_workspace(ws)
     assert outside.read_text() == "keep"
     assert not (ws / "completion_cache.json").is_symlink()
+    assert (ws / "completion").is_symlink(), "a symlinked completion/ is never entered"
 
 
 def test_a_symlinked_workspace_is_refused_and_its_target_untouched(tmp_path):
-    from otto.config.cache_maintenance import CACHE_FILE_NAMES, SESSION_DIR_NAMES, clear_workspace
+    from otto.config.cache_maintenance import SESSION_DIR_NAMES, clear_workspace
 
     target = tmp_path / "target"
     _fill_completion_dir(target)
@@ -461,7 +486,7 @@ def test_a_symlinked_workspace_is_refused_and_its_target_untouched(tmp_path):
     report = clear_workspace(link)
     assert report.files_removed == []
     assert report.failures == []
-    assert all((target / n).is_file() for n in CACHE_FILE_NAMES)
+    assert all((target / n).is_file() for n in _CACHE_FILE_NAMES)
     assert all((target / n).is_dir() for n in SESSION_DIR_NAMES)
 
 
@@ -510,7 +535,7 @@ def test_prune_spares_otto_xdir(tmp_path):
     log = _populated_xdir(tmp_path)
     ws = _mk_workspace(tmp_path, workspace_key([tmp_path / "proj"]), cache_age=OLD)
     report = prune(tmp_path)
-    assert ws / "completion_cache.json" in report.files_removed  # the pass did run
+    assert ws / SUBCACHES in report.files_removed  # the pass did run
     assert log.read_text() == "kept\n"
 
 
@@ -521,7 +546,7 @@ def test_prune_age_blind_spares_otto_xdir(tmp_path):
     log = _populated_xdir(tmp_path)
     ws = _mk_workspace(tmp_path, workspace_key([tmp_path / "proj"]), cache_age=YOUNG)
     report = prune(tmp_path, age_blind=True)
-    assert ws / "completion_cache.json" in report.files_removed
+    assert ws / SUBCACHES in report.files_removed
     assert log.read_text() == "kept\n"
 
 
@@ -535,7 +560,7 @@ def test_clear_workspace_never_reaches_the_home_level(tmp_path, monkeypatch):
     assert workspace_home(roots) == ws
     log = _populated_xdir(tmp_path)
     report = clear_workspace(workspace_home(roots))
-    assert ws / "completion_cache.json" in report.files_removed
+    assert ws / SUBCACHES in report.files_removed
     assert log.read_text() == "kept\n"
 
 
@@ -613,5 +638,207 @@ def test_clear_workspace_never_reaches_the_lab_name_records(tmp_path):
     record = _lab_name_record(tmp_path, "rec.json", age=OLD)
     ws = _mk_workspace(tmp_path, workspace_key([tmp_path / "proj"]), cache_age=OLD)
     report = clear_workspace(ws)
-    assert ws / "completion_cache.json" in report.files_removed
+    assert ws / SUBCACHES in report.files_removed
     assert record.is_file()
+
+
+# ── the completion sub-caches: one directory per schema under completion/ ────
+
+
+def _dead_pid() -> int:
+    """A pid that was this host's and is gone (started, exited and reaped)."""
+    import subprocess
+    import sys
+
+    child = subprocess.Popen([sys.executable, "-c", ""])
+    child.wait()
+    return child.pid
+
+
+def _fill_subcaches(ws):
+    """Every kind of file a workspace's ``completion/`` holds besides a record, beside a record."""
+    from otto import subcache
+    from otto import subcache_refresh as sr
+    from otto.home_root import schema_dir, store_name
+    from tests._fixtures.subcache_records import write_fake_record
+
+    directory = schema_dir(str(ws))
+    write_fake_record(directory, "builtin", {}, built_at=time.time(), checked_at=time.time())
+    Path(subcache.failure_path(directory, "registered")).write_text('{"reason": "x", "at": 1}')
+    (Path(directory) / sr.STATE_FILENAME).write_text("{}")
+    (Path(directory) / "builtin.json.tmp-123").write_text("half a record")  # a killed write
+    assert sr.publication_lock(directory, "projects").claim(_dead_pid())
+    sr.request(str(ws), store_name(), ["holders"])
+    (Path(sr.completion_dir(str(ws))) / "observed-elsewhere.json").write_text("{}")
+    return Path(directory)
+
+
+def test_clear_removes_the_subcaches_and_the_legacy_files(tmp_path):
+    from otto import subcache_refresh as sr
+    from otto.config.cache_maintenance import LEGACY_FILE_NAMES, clear_workspace
+
+    ws = _mk_workspace(tmp_path, "abababab-cur", cache_age=None, subcaches={39: OLD})
+    for name in LEGACY_FILE_NAMES:
+        (ws / name).write_text("old layout")
+    _fill_subcaches(ws)
+    # A lock a refresher left when it died: unheld, so it goes too.
+    assert sr.workspace_lock(str(ws)).claim(_dead_pid())
+
+    report = clear_workspace(ws)
+
+    assert report.failures == []
+    assert sorted(p.name for p in ws.iterdir()) == []
+    assert ws / "completion" / "v39" in report.files_removed
+    assert ws / "completion_cache.json" in report.files_removed
+
+
+def test_prune_and_clear_leave_a_held_refresher_lock_alone(tmp_path):
+    """A running refresher keeps its lock and its requests; everything else under them goes."""
+    from otto import subcache_refresh as sr
+    from otto.config.cache_maintenance import clear_workspace, prune
+
+    ws = _mk_workspace(tmp_path, "abababab-cur", cache_age=None)
+    _fill_subcaches(ws)
+    lock = sr.workspace_lock(str(ws))
+    generation = lock.claim(os.getpid())
+    assert generation is not None
+    completion = Path(sr.completion_dir(str(ws)))
+
+    report = clear_workspace(ws)
+
+    assert report.failures == []
+    assert sorted(p.name for p in completion.iterdir()) == [sr.LOCK_DIRNAME, sr.REQUESTS_DIRNAME]
+    assert lock.still_mine(generation)
+    _fill_subcaches(ws)
+    prune(tmp_path, age_blind=True)
+    assert sorted(p.name for p in completion.iterdir()) == [sr.LOCK_DIRNAME, sr.REQUESTS_DIRNAME]
+    assert lock.still_mine(generation)
+    assert ws.exists()
+
+    lock.release(generation)
+    clear_workspace(ws)
+    assert not completion.exists()
+
+
+def test_prune_removes_a_schema_dir_unused_past_the_age_limit_and_keeps_the_current_one(tmp_path):
+    from otto.config.cache_maintenance import prune
+
+    ws = _mk_workspace(tmp_path, "abababab-two", cache_age=YOUNG, subcaches={39: OLD, 41: YOUNG})
+
+    report = prune(tmp_path, max_age_days=60)
+
+    assert not (ws / "completion" / "v39").exists()
+    assert ws / "completion" / "v39" in report.files_removed
+    assert (ws / SUBCACHES).is_dir()
+    assert (ws / "completion" / "v41").is_dir(), "another otto's schema, still in use, stays"
+    assert ws in report.retained_young
+
+
+def test_prune_schema_dirs_reports_and_removes_only_the_unused(tmp_path):
+    from otto.config.cache_maintenance import prune_schema_dirs
+
+    ws = _mk_workspace(tmp_path, "abababab-two", cache_age=YOUNG, subcaches={39: OLD})
+    now = time.time()
+
+    assert prune_schema_dirs(ws, 60 * 86400, now, dry_run=True) == [ws / "completion" / "v39"]
+    assert (ws / "completion" / "v39").is_dir()
+    assert prune_schema_dirs(ws, 60 * 86400, now) == [ws / "completion" / "v39"]
+    assert not (ws / "completion" / "v39").exists()
+    assert (ws / SUBCACHES).is_dir()
+
+
+def test_prune_removes_the_legacy_cache_file(tmp_path):
+    """The one-file cache nothing reads any more goes whatever its age."""
+    from otto.config.cache_maintenance import LEGACY_FILE_NAMES, prune
+
+    legacy_only = _mk_workspace(tmp_path, "abababab-old", cache_age=None)
+    in_use = _mk_workspace(tmp_path, "cdcdcdcd-use", cache_age=YOUNG)
+    for ws in (legacy_only, in_use):
+        for name in LEGACY_FILE_NAMES:
+            (ws / name).write_text("old layout")  # written just now: young
+
+    report = prune(tmp_path)
+
+    assert not legacy_only.exists()
+    assert legacy_only / "completion_cache.json" in report.files_removed
+    assert sorted(p.name for p in in_use.iterdir()) == ["completion"]
+    assert in_use in report.retained_young
+
+
+def test_iter_workspaces_counts_the_subcaches_by_their_schema_dirs(tmp_path):
+    from otto.config.cache_maintenance import iter_workspaces
+
+    ws = _mk_workspace(tmp_path, "abababab-two", cache_age=YOUNG, subcaches={39: OLD})
+    _fill_subcaches(ws)
+
+    [info] = iter_workspaces(tmp_path)
+
+    assert info.extra_entries == 0
+    assert time.time() - info.oldest_cache_mtime >= OLD
+    assert time.time() - info.newest_cache_mtime < OLD
+    assert info.cache_bytes > 0
+
+
+def test_a_refresher_starting_during_clear_finds_the_lock_held_and_the_pass_frees_it(
+    tmp_path, monkeypatch
+):
+    """The pass holds the workspace lock while it removes: a refresher can't start mid-pass
+    and lose its lock to the removal; it starts once the pass is done."""
+    from otto import subcache_refresh as sr
+    from otto.config import cache_maintenance as cm
+
+    ws = _mk_workspace(tmp_path, "abababab-cur", cache_age=None)
+    _fill_subcaches(ws)
+    lock = sr.workspace_lock(str(ws))
+    claims: list[object] = []
+    real_remove_tree = cm._remove_tree
+
+    def remove_tree(path):
+        if not claims:
+            claims.append(lock.claim(os.getpid()))  # a refresher starting mid-pass
+        return real_remove_tree(path)
+
+    monkeypatch.setattr(cm, "_remove_tree", remove_tree)
+
+    report = cm.clear_workspace(ws)
+
+    assert claims == [None], "the lock was held by the pass"
+    assert report.failures == []
+    assert not (ws / "completion").exists()
+    assert lock.claim(os.getpid()) is not None, "free again once the pass is done"
+
+
+def test_a_clear_that_fails_mid_pass_still_frees_the_lock(tmp_path, monkeypatch):
+    from otto import subcache_refresh as sr
+    from otto.config import cache_maintenance as cm
+
+    ws = _mk_workspace(tmp_path, "abababab-cur", cache_age=None)
+    _fill_subcaches(ws)
+
+    def broken(_path):
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(cm, "_remove_tree", broken)
+
+    with pytest.raises(RuntimeError, match="disk on fire"):
+        cm.clear_workspace(ws)
+
+    assert sr.workspace_lock(str(ws)).owner() is None
+    assert not Path(sr.workspace_lock(str(ws)).path).exists()
+
+
+@pytest.mark.parametrize("age_blind", [False, True])
+def test_a_dry_run_prune_reports_exactly_what_the_real_prune_removes(tmp_path, age_blind):
+    """Each schema directory once, with its bytes once: the dry run's list is the real one's."""
+    from otto.config.cache_maintenance import prune
+
+    _mk_workspace(tmp_path, "abababab-old", cache_age=OLD, subcaches={39: OLD}, sidecar=True)
+    _mk_workspace(tmp_path, "cdcdcdcd-mix", cache_age=YOUNG, subcaches={39: OLD})
+
+    dry = prune(tmp_path, dry_run=True, age_blind=age_blind)
+    real = prune(tmp_path, age_blind=age_blind)
+
+    assert len(dry.files_removed) == len(set(dry.files_removed)), dry.files_removed
+    assert sorted(dry.files_removed) == sorted(real.files_removed)
+    assert dry.bytes_freed == real.bytes_freed
+    assert sorted(dry.dirs_removed) == sorted(real.dirs_removed)

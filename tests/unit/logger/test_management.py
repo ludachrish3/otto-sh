@@ -751,6 +751,17 @@ def test_log_days_prunes_an_old_marked_run_dir(tmp_path):
     assert not old.exists()
 
 
+def test_log_days_never_prunes_the_run_dir_this_command_just_made(tmp_path):
+    """The prune passes over this command's own run unasked: it cannot be old."""
+    management.init_cli_logging(xdir=tmp_path, log_level="INFO", keep_days=7)
+    own = management.create_output_dir("test")
+    _aged(own)
+    old = _old_run(own.parent)
+    management.remove_old_logs(seconds=60)
+    assert own.is_dir(), "this command's own run is kept, whatever its mtime says"
+    assert not old.exists(), "an old run beside it is still pruned"
+
+
 def test_log_days_keeps_an_old_pattern_matching_dir_without_the_marker(tmp_path, monkeypatch):
     # `--xdir .`: the walk meets the project's own top-level directories.
     monkeypatch.chdir(tmp_path)

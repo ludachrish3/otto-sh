@@ -19,8 +19,9 @@ import pytest
 from otto import bootstrap
 from otto.config import collected_tests as ct
 from otto.config import completion_cache as cc
-from otto.config.cache_maintenance import CACHE_FILE_NAMES, MARKER_FILENAMES
+from otto.config.cache_maintenance import LEGACY_FILE_NAMES, REMOTE_FILE_NAME
 from otto.config.env import is_otto_env_var
+from otto.home_root import SCHEMA_DIRNAME
 from tests._fixtures.generated_project import generate_project
 from tests._fixtures.user_settings import set_cache_enabled
 
@@ -33,12 +34,7 @@ _LIVE_TESTS = (
     "class TestLive:\n    def test_live_two(self):\n        pass\n"
 )
 
-_EVERY_COMPLETION_FILE = {
-    *CACHE_FILE_NAMES,
-    *MARKER_FILENAMES.values(),
-    cc.COLLECT_LOCK_FILENAME,
-    cc.COLLECT_COOLDOWN_FILENAME,
-}
+_EVERY_COMPLETION_FILE = {*LEGACY_FILE_NAMES, REMOTE_FILE_NAME}
 
 
 @pytest.fixture
@@ -52,17 +48,18 @@ def off_project(tmp_path, monkeypatch):
     monkeypatch.setenv("OTTO_HOME", str(home))
     set_cache_enabled(False)
     bootstrap.invalidate()
-    assert cc._cache_path() is None
+    assert cc.workspace_cache_home() is None
     yield project, home
     bootstrap.invalidate()
 
 
-def _projects():
-    return bootstrap.get_projects()
-
-
 def _completion_files(home: Path) -> list[Path]:
-    return [p for p in home.rglob("*") if p.name in _EVERY_COMPLETION_FILE]
+    """Every completion file under *home*: the old ones by name, and any sub-cache record."""
+    return [
+        p
+        for p in home.rglob("*")
+        if p.name in _EVERY_COMPLETION_FILE or (p.is_file() and SCHEMA_DIRNAME in p.parts)
+    ]
 
 
 # ── (a) the real child answers ────────────────────────────────────────────────
@@ -70,7 +67,7 @@ def _completion_files(home: Path) -> list[Path]:
 
 def test_off_offers_live_names_and_markers_from_a_real_child(off_project):
     _project, home = off_project
-    view = ct.completion_view(_projects())
+    view = ct.completion_view(None)
     assert {"test_live_one", "TestLive", "TestLive::test_live_two", "test_x"} <= set(view.names)
     assert "live_only_mark" in view.markers
     assert _completion_files(home) == []
@@ -118,11 +115,14 @@ def two_projects(tmp_path, monkeypatch):
 
 
 def _settle(*, on: bool) -> ct.CompletionView:
-    """The answer a test-name TAB settles on: off is live every time; on, the TAB after the seed."""
+    """The answer a test-name TAB settles on: off is live every time; on, from the built tables."""
     set_cache_enabled(on)
-    assert (cc._cache_path() is not None) is on
-    view = ct.completion_view(_projects())
-    return ct.completion_view(_projects()) if on else view
+    assert (cc.subcache_dir() is not None) is on
+    if on:
+        from tests._fixtures.subcache_records import warm_subcaches
+
+        warm_subcaches(dict(os.environ))
+    return ct.completion_view(None)
 
 
 def test_output_at_exit_never_reaches_the_live_childs_answer(off_project):
@@ -332,7 +332,7 @@ def test_a_live_child_that_fails_is_an_empty_view(off_project, monkeypatch, run)
         return run(argv, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", spy)
-    view = ct.completion_view(_projects())
+    view = ct.completion_view(None)
     assert (view.names, view.markers) == ([], [])
     assert len(seen) == 1
     assert _completion_files(home) == [], "no cooldown is stamped: off writes nothing"
@@ -347,7 +347,7 @@ def test_the_live_child_is_bounded_captured_and_started_in_a_scratch_dir(off_pro
         return subprocess.CompletedProcess(argv, 0, stdout='{"names": ["n"], "markers": ["m"]}')
 
     monkeypatch.setattr(subprocess, "run", run)
-    view = ct.completion_view(_projects())
+    view = ct.completion_view(None)
     assert (view.names, view.markers) == (["n"], ["m"])
     [call] = seen
     assert call["env"][cc.DUMP_TESTS_ENV_VAR] == cc.DUMP_TESTS_LIVE
@@ -393,5 +393,5 @@ def test_a_scratch_dir_that_cannot_be_removed_keeps_the_childs_answer(off_projec
             argv, 0, stdout='{"names": ["n"], "markers": ["m"]}'
         ),
     )
-    view = ct.completion_view(_projects())
+    view = ct.completion_view(None)
     assert (view.names, view.markers) == (["n"], ["m"])

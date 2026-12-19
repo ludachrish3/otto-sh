@@ -10,6 +10,7 @@ of these pages.
 .. toctree::
    :maxdepth: 1
 
+   atomic_file
    check
    cli/index
    config
@@ -44,6 +45,8 @@ of these pages.
    registry
    reservations
    snmp
+   subcache
+   subcache_refresh
    suite/index
    templating
    tunnel

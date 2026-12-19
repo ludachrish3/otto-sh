@@ -4,9 +4,8 @@ A TAB never warns — a warning printed into a completing shell corrupts the
 candidate list — so every skip along the host-enumeration chain was silent
 until 2026-09-03, when four distinct "my host does not complete" causes were
 reproduced and none of them could be told apart from the shell. These pins
-cover each recording site, the ``names`` payload the records travel in, the
-section inspection ``otto cache info`` reads, and the inventory line it
-prints.
+cover each recording site, the ``labs_hosts`` TTL the records decide, and
+the inventory line ``otto cache info`` prints.
 
 ``OTTO_HOME`` is relocated inside every test for the reason
 ``test_completion_cache_inventory.py`` gives: ``build_inventory`` falls back
@@ -14,13 +13,9 @@ to ``~/.otto/settings.toml``.
 """
 
 import json
-import os
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
-
-import pytest
 
 import otto.config.completion_cache as cc
 from otto.inventory.config import BuiltBinding
@@ -111,7 +106,7 @@ def test_an_entry_whose_reference_cannot_resolve_is_dropped_by_place(tmp_path, m
 def test_a_broken_inventory_declaration_is_the_inventory_line_not_a_drop(tmp_path, monkeypatch):
     """Nothing is enumerated, and — the digest being ephemeral — nothing is written
     that could carry a drop; the case is ``describe_inventory``'s (the ``inventory``
-    line), with the blocker the standing line is worded on."""
+    line)."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     broken = {"backend": "json"}  # no path
     first = _project(tmp_path, broken, hosts=[_ref("dut-1", "dut")], name="first")
@@ -119,7 +114,7 @@ def test_a_broken_inventory_declaration_is_the_inventory_line_not_a_drop(tmp_pat
 
     assert cc.collect_host_drops([first, second]) == []
     described = cc.describe_inventory([first, second])
-    assert described.blocker == "is broken"
+    assert described.text.startswith("BROKEN")
     assert "parse failed: path: Field required" in described.text
 
 
@@ -183,152 +178,40 @@ def test_an_enumeration_that_raises_is_dropped_for_the_project(tmp_path, monkeyp
 # --- the payload ------------------------------------------------------------------
 
 
-def test_host_drops_ride_the_names_payload(tmp_path, monkeypatch):
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    project = _project(tmp_path, {}, hosts=[])
-    recorded = [{"project": "sut", "where": "somewhere", "reason": "some reason"}]
-
-    cc.write_cache([project], instructions=[], hosts=["dut"], host_drops=recorded)
-
-    assert cc.read_cache([project])["host_drops"] == recorded
-
-
 _DEADLINE = {"project": "sut", "where": "sut", "reason": "did not answer", "timed_out": True}
 _FAILED = {"project": "sut", "where": "sut", "reason": "host source failed", "timed_out": False}
 
 
-def _write_through_write_cache(project, drops):
-    cc.write_cache([project], instructions=[], hosts=["local"], host_drops=drops, shim={})
-
-
-def _write_through_write_section(project, drops):
-    from otto.config.cache_sections import write_section
-
-    write_section([project], "names", {"hosts": ["local"], "host_drops": drops})
-
-
-_WRITERS = [_write_through_write_cache, _write_through_write_section]
-
 #: The last schema whose writer stored a deadline answer for the full TTL (#744).
-_PRE_FIX_SCHEMA = 29
-
-
-def _stored_sections() -> dict:
-    path = cc._cache_path()
-    assert path is not None
-    return json.loads(path.read_text())
-
-
-@pytest.mark.parametrize("write", _WRITERS, ids=lambda w: w.__name__)
-def test_a_payload_from_a_host_enumeration_past_its_deadline_is_served_on_the_short_ttl(
-    tmp_path, monkeypatch, write
+def test_a_payload_from_a_host_enumeration_past_its_deadline_is_served_on_the_live_ttl(
+    tmp_path, monkeypatch
 ):
-    """Both writers reach the one decision: a deadline drop caps the TTL (#744).
+    """A deadline drop caps the ``labs_hosts`` TTL (#744).
 
     Stored with the normal TTL, the deadline's ``hosts: ["local"]`` left
     ``otto host <TAB>`` offering only ``local`` for a day. It is still an
     answer worth serving, as TAB after TAB would otherwise each pay the
-    deadline: it is served, and its stored TTL is the five-minute tier, so the
-    next TAB after that asks the source again.
+    deadline: it is served, on the five-minute tier, so it is rebuilt after.
     """
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    project = _project(tmp_path, {}, hosts=[])
-    assert cc._cache_ttl_seconds([project]) == cc.CACHE_TTL_SECONDS, "control: a file lab"
-
-    write(project, [_DEADLINE])
-
-    assert cc.read_sections([project], ["names"]) is not None, "a deadline answer is an answer"
-    status = cc.inspect_section([project], "names")
-    assert status.state == "fresh"
-    assert status.payload is not None
-    assert status.payload["host_drops"] == [_DEADLINE]
-    for name, entry in _stored_sections()["sections"].items():
-        assert entry["tainted"] is False, name
-        assert entry["ttl_seconds"] <= cc.UNFINGERPRINTED_CACHE_TTL_SECONDS, name
-
-
-@pytest.mark.parametrize("write", _WRITERS, ids=lambda w: w.__name__)
-def test_a_payload_with_only_ordinary_drops_keeps_the_normal_ttl(tmp_path, monkeypatch, write):
-    """A failed or skipped source is an answer, cached with its reason for the full TTL."""
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    project = _project(tmp_path, {}, hosts=[])
-
-    write(project, [_FAILED])
-
-    assert cc.inspect_section([project], "names").state == "fresh"
-    for name, entry in _stored_sections()["sections"].items():
-        assert entry["ttl_seconds"] == cc.CACHE_TTL_SECONDS, name
-
-
-def test_a_deadline_answer_expires_after_the_short_ttl_and_the_next_read_misses(
-    tmp_path, monkeypatch
-):
-    """Past the short TTL the entry is a miss, so the next TAB enumerates again (#744).
-
-    The clock is injected, not slept on: the read sees ``now`` one second past
-    the stored TTL.
-    """
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    project = _project(tmp_path, {}, hosts=[])
-    _write_through_write_cache(project, [_DEADLINE])
-    assert cc.read_cache([project]) is not None, "control: served inside the short TTL"
-
-    written = _stored_sections()["sections"]["names"]["generated_at"]
-    later = written + cc.UNFINGERPRINTED_CACHE_TTL_SECONDS + 1
-    monkeypatch.setattr(cc.time, "time", lambda: later)
-
-    assert cc.read_cache([project]) is None, "a deadline answer outlived the short TTL"
-    assert cc.inspect_section([project], "names").state == "expired"
-
-
-@pytest.mark.parametrize(("drop", "served"), [(_DEADLINE, False), (_FAILED, True)])
-def test_the_shim_enforces_the_ttl_the_writer_decided(tmp_path, monkeypatch, drop, served):
-    """The shim's TTL is the one ``write_sections`` stored, never one of its own (#744).
-
-    Past the short tier, the shim hands a deadline answer over (expired) and
-    keeps serving an ordinary one, whose entry holds the normal TTL.
-    """
-    from otto import _shim_complete as sc
+    from otto.config.subcache_builders import labs_hosts_ttl_seconds
+    from otto.subcache import DAY_TTL_SECONDS, LIVE_TTL_SECONDS
 
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, {}, hosts=[])
-    _write_through_write_cache(project, [drop])
-    data = _stored_sections()
-    written = data["sections"]["shim"]["generated_at"]
-
-    assert sc.servable_shim(data, now=written + 1) == {}, "control: served when fresh"
-    later = written + cc.UNFINGERPRINTED_CACHE_TTL_SECONDS + 1
-    if served:
-        assert sc.servable_shim(data, now=later) == {}
-    else:
-        with pytest.raises(sc.Handover, match="expired"):
-            sc.servable_shim(data, now=later)
+    assert labs_hosts_ttl_seconds([project], {"host_drops": []}) == DAY_TTL_SECONDS, "control"
+    deadline = {"hosts": ["local"], "host_drops": [_DEADLINE]}
+    assert labs_hosts_ttl_seconds([project], deadline) == LIVE_TTL_SECONDS
 
 
-def test_the_shim_hands_over_when_the_names_entry_it_serves_has_expired(tmp_path, monkeypatch):
-    """An expired ``names`` entry is never shim-served, whatever the shim entry says (#744).
-
-    The names entry holds the short deadline TTL and is past it; the shim
-    entry beside it is fresh on the normal day TTL. The shim serves ``names``
-    data, so it judges that entry by its own ``generated_at`` and
-    ``ttl_seconds`` too, as ``read_sections`` does.
-    """
-    from otto import _shim_complete as sc
+def test_a_payload_with_only_ordinary_drops_keeps_the_normal_ttl(tmp_path, monkeypatch):
+    """A failed or skipped source is an answer, kept with its reason for the full TTL."""
+    from otto.config.subcache_builders import labs_hosts_ttl_seconds
+    from otto.subcache import DAY_TTL_SECONDS
 
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, {}, hosts=[])
-    _write_through_write_cache(project, [_DEADLINE])
-    data = _stored_sections()
-    names = data["sections"]["names"]
-    assert names["ttl_seconds"] == cc.UNFINGERPRINTED_CACHE_TTL_SECONDS
-    later = names["generated_at"] + cc.UNFINGERPRINTED_CACHE_TTL_SECONDS + 1
-    shim = data["sections"]["shim"]
-    shim["ttl_seconds"] = cc.CACHE_TTL_SECONDS
-    shim["generated_at"] = later - 1
-
-    with pytest.raises(sc.Handover, match="expired") as raised:
-        sc.servable_shim(data, now=later)
-    assert raised.value.stale
+    payload = {"hosts": ["local"], "host_drops": [_FAILED]}
+    assert labs_hosts_ttl_seconds([project], payload) == DAY_TTL_SECONDS
 
 
 def test_one_enumeration_answers_both_host_collectors_even_past_the_deadline(tmp_path, monkeypatch):
@@ -375,100 +258,9 @@ def test_one_enumeration_answers_both_host_collectors_even_past_the_deadline(tmp
     assert len(calls) == 1, "a second collector enumerated again"
 
 
-def test_a_pre_fix_cache_holding_a_deadline_answer_is_not_served(tmp_path, monkeypatch):
-    """A cache the pre-fix schema (29) wrote from a deadline answer: dropped (#744).
-
-    Schema 29, the last one before the fix, stored ``hosts: ["local"]`` from a
-    host source that missed its deadline with the full TTL (a day). The bump
-    makes every such entry a miss rather than leaving it served until it
-    expires. 29 is that pre-fix schema, pinned on purpose: the assertion is
-    about it, not about whatever the schema is today.
-    """
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    project = _project(tmp_path, {}, hosts=[])
-    pre_fix = {k: v for k, v in _DEADLINE.items() if k != "timed_out"}
-    cc.write_cache([project], instructions=[], hosts=["local"], host_drops=[pre_fix])
-    assert cc.read_cache([project]) is not None, "control: a v30 entry like this is served"
-
-    path = cc._cache_path()
-    assert path is not None
-    data = json.loads(path.read_text())
-    data["schema"] = _PRE_FIX_SCHEMA
-    path.write_text(json.dumps(data))
-
-    assert cc.SCHEMA_VERSION > _PRE_FIX_SCHEMA
-    assert cc.read_cache([project]) is None
-
-
-def test_a_names_payload_missing_host_drops_still_reads_as_an_empty_list(tmp_path, monkeypatch):
-    """Older payload shape without the key: empty, not a miss and not a crash."""
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    project = _project(tmp_path, {}, hosts=[])
-    cc.write_cache([project], instructions=[], hosts=["dut"])
-    path = cc._cache_path()
-    assert path is not None
-    data = json.loads(path.read_text())
-    del data["sections"]["names"]["payload"]["host_drops"]
-    path.write_text(json.dumps(data))
-
-    assert cc.read_cache([project])["host_drops"] == []
-
-
-# --- inspect_section: what `otto cache info` reads ---------------------------------
-
-
-def test_inspect_reports_fresh_with_the_payload(tmp_path, monkeypatch):
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    project = _project(tmp_path, {}, hosts=[])
-    cc.write_cache([project], instructions=[], hosts=["dut"])
-
-    status = cc.inspect_section([project], "names")
-
-    assert status.state == "fresh"
-    assert status.payload is not None
-    assert status.payload["hosts"] == ["dut"]
-    assert status.generated_at is not None
-    assert time.time() - status.generated_at < 60
-
-
-def test_inspect_reports_stale_after_a_key_file_moves_and_keeps_the_payload(tmp_path, monkeypatch):
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    project = _project(tmp_path, {}, hosts=[])
-    cc.write_cache([project], instructions=[], hosts=["dut"])
-    lab_file = project.root / "lab" / "lab.json"
-    later = lab_file.stat().st_mtime + 10
-    os.utime(lab_file, (later, later))
-
-    status = cc.inspect_section([project], "names")
-
-    assert status.state == "stale"
-    assert status.payload is not None
-    assert status.payload["hosts"] == ["dut"]
-
-
-def test_inspect_reports_expired_tainted_outdated_unreadable_and_missing(tmp_path, monkeypatch):
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    project = _project(tmp_path, {}, hosts=[])
-    assert cc.inspect_section([project], "names").state == "missing"
-
-    cc.write_cache([project], instructions=[], hosts=["dut"], tainted=True)
-    assert cc.inspect_section([project], "names").state == "tainted"
-
-    cc.write_cache([project], instructions=[], hosts=["dut"])
-    path = cc._cache_path()
-    assert path is not None
-    data = json.loads(path.read_text())
-    data["sections"]["names"]["generated_at"] = time.time() - 2 * cc.CACHE_TTL_SECONDS
-    path.write_text(json.dumps(data))
-    assert cc.inspect_section([project], "names").state == "expired"
-
-    data["sections"]["names"]["generated_at"] = time.time()
-    data["schema"] = cc.SCHEMA_VERSION - 1
-    path.write_text(json.dumps(data))
-    assert cc.inspect_section([project], "names").state == "outdated"
-
-    path.write_text("{corrupt")
-    assert cc.inspect_section([project], "names").state == "unreadable"
+def test_a_payload_missing_host_drops_still_reads_as_an_empty_list():
+    """A record without the key: empty, not a miss and not a crash."""
+    assert cc.names_value({}, "host_drops") == []
 
 
 # --- describe_inventory --------------------------------------------------------------
@@ -484,17 +276,17 @@ def test_describe_inventory_names_each_case(tmp_path, monkeypatch):
     assert described.text.startswith("BROKEN")
     assert "parse failed: path: Field required" in described.text
     assert "no host completes" in described.text
-    assert described.blocker == "is broken"
 
     table = _json_inventory(tmp_path, _RECORD, name="declared")
     declared = _project(tmp_path, table, hosts=[], name="declared")
     described = cc.describe_inventory([declared])
     assert "inventory.json" in described.text
     assert "freshness" not in described.text
-    assert described.blocker is None
 
 
-def test_describe_inventory_says_when_completion_can_never_cache(tmp_path, monkeypatch):
+def test_describe_inventory_says_an_unfingerprinted_inventory_lives_the_live_ttl(
+    tmp_path, monkeypatch
+):
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, {}, hosts=[])
     unfingerprinted = SimpleNamespace(label="probe:live", fingerprint=lambda: None)
@@ -508,63 +300,21 @@ def test_describe_inventory_says_when_completion_can_never_cache(tmp_path, monke
     described = cc.describe_inventory([project])
 
     assert described.text.startswith("probe:live")
-    assert "never caches" in described.text
-    assert described.blocker == "cannot report freshness"
+    assert "cannot report freshness, so completion rebuilds its hosts after 5m" in described.text
 
 
-_PRE_SUPERSET_SCHEMA = 32
+def test_one_inventory_decision_asks_its_view_for_its_files_once(tmp_path):
+    """The record's inputs and its TTL read one answer: a provider that fails, then succeeds,
+    can never give a day's TTL to a record that tracks none of its files (#2171)."""
+    asked: list[int] = []
+    inventory_file = tmp_path / "inventory.json"
 
+    class Alternating:
+        def stat_paths(self):
+            asked.append(1)
+            return None if len(asked) == 1 else [inventory_file]
 
-def test_a_cache_with_the_narrower_by_lab_buckets_is_not_served(tmp_path, monkeypatch):
-    """Schema 32 stored by-lab buckets that left a host out of a lab ``--lab`` loads it in.
-
-    The payload's shape did not change, so only the bump makes the first TAB
-    after an upgrade rebuild instead of serving the narrower buckets for the
-    rest of their lifetime. Both copies of the stamp move together.
-    """
-    from otto import _shim_complete as shim
-
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    project = _project(tmp_path, {}, hosts=[])
-    cc.write_cache([project], instructions=[], hosts=["local"])
-    assert cc.read_cache([project]) is not None, "control: a current entry is served"
-
-    path = cc._cache_path()
-    assert path is not None
-    data = json.loads(path.read_text())
-    data["schema"] = _PRE_SUPERSET_SCHEMA
-    path.write_text(json.dumps(data))
-
-    assert cc.SCHEMA_VERSION > _PRE_SUPERSET_SCHEMA
-    assert shim.SCHEMA == cc.SCHEMA_VERSION
-    assert cc.read_cache([project]) is None
-
-
-_PRE_EVERY_CAPABLE_HOST_SCHEMA = 36
-
-
-def test_a_cache_offering_container_ids_under_targeted_parents_only_is_not_served(
-    tmp_path, monkeypatch
-):
-    """Schema 36 offered declared container ids only under the parents a scope targets.
-
-    Any docker-capable host can be a ``--parent`` or a ``docker_compose``
-    product's host, so the ids now sit under every one. The payload's shape
-    did not change; only the bump keeps a TAB from serving the narrower ids.
-    """
-    from otto import _shim_complete as shim
-
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    project = _project(tmp_path, {}, hosts=[])
-    cc.write_cache([project], instructions=[], hosts=["local"])
-    assert cc.read_cache([project]) is not None, "control: a current entry is served"
-
-    path = cc._cache_path()
-    assert path is not None
-    data = json.loads(path.read_text())
-    data["schema"] = _PRE_EVERY_CAPABLE_HOST_SCHEMA
-    path.write_text(json.dumps(data))
-
-    assert cc.SCHEMA_VERSION > _PRE_EVERY_CAPABLE_HOST_SCHEMA
-    assert shim.SCHEMA == cc.SCHEMA_VERSION
-    assert cc.read_cache([project]) is None
+    decision = cc.InventoryDecision(text="x", cacheable=True, view=Alternating())
+    assert decision.files().kind == "opaque"
+    assert decision.files().kind == "opaque", "the same answer, never asked again"
+    assert asked == [1]

@@ -906,8 +906,8 @@ def test_delta_reports_an_ending(tmp_path: Path, capsys):
 
 
 def test_delta_judges_a_base_row_whose_proof_was_skipped_and_says_so(tmp_path: Path, capsys):
-    """A base otto with no ``marker_path`` is still judged; the skipped proof is printed."""
-    skipped = [import_budget.SKIPPED_STAT_LEG]
+    """A base otto with no sub-caches to stage is still judged; the skipped proof is printed."""
+    skipped = [import_budget.SKIPPED_SUBCACHE_STATE]
     base = _side(tmp_path, "base")
     _edit(base / "3.10.json", lambda t: next(r for r in t if r["surface"] == REAL).update(
         proofs_skipped=skipped))  # fmt: skip
@@ -2398,7 +2398,8 @@ def test_the_harness_measures_an_otto_that_has_no_command_list_helper(tmp_path: 
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.split() == [
-        "tracked_init", "tracked_docker", "tracked_host_probe", "tracked_host_power",
+        "tracked_refresher_due", "tracked_init", "tracked_docker", "tracked_host_probe",
+        "tracked_host_power",
     ]  # fmt: skip
 
 

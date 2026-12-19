@@ -16,7 +16,6 @@ logs its run, so "nothing ran" is too.
 """
 
 import dataclasses
-import json
 import os
 from pathlib import Path
 
@@ -418,8 +417,60 @@ def test_a_directory_whose_conftest_breaks_is_tried_again_once_it_is_fixed(proje
     assert tr.classify(_the_project(), second).is_current
 
 
+def _table_payload(root: str) -> dict:
+    """The table the record of the project at *root* stores, as it is on disk."""
+    from otto import subcache
+    from otto.config.completion_cache import subcache_dir
+
+    directory = subcache_dir()
+    assert directory is not None
+    record = subcache.read_record(subcache.record_path(str(directory), subcache.table_id(root)))
+    assert record is not None
+    return record.payload["table"]
+
+
 def test_the_table_has_no_source_field(project, sessions):
     _seed(project, sessions)
-    raw = json.loads(cc._cache_path().read_text())[cc.COLLECTED_TESTS_KEY][str(project.root)]
+    raw = _table_payload(str(project.root))
     assert raw["schema_version"] == tr.RECORDS_SCHEMA_VERSION == 6
     assert all("source" not in record for record in raw["files"].values())
+
+
+# ── the refresher's refresh: returned, never written ─────────────────────────
+
+
+def test_the_refreshers_collection_writes_no_record(project, sessions):
+    """The refresher publishes the table itself, once, under its lock: the session writes none."""
+    from otto.cli.main import _refresh_test_tables
+
+    [table] = _refresh_test_tables([_the_project()])
+
+    assert table is not None
+    assert "test_b1" in table.names
+    assert sessions == [_WHOLE_TREE]
+    assert tr.read_table(_the_project()) is None, "nothing was written by the collection"
+
+
+def test_the_refreshers_deletion_only_refresh_writes_no_record(project, sessions):
+    """The run's no-session path (only deleted files) writes nothing for the refresher either."""
+    from otto.cli.main import _refresh_test_tables
+
+    seeded = _seed(project, sessions)
+    from otto.subcache import record_path, table_id
+
+    directory = cc.subcache_dir()
+    assert directory is not None
+    record = Path(record_path(str(directory), table_id(str(_the_project().root))))
+    before = record.read_bytes()
+    tests = project.root / "tests"
+    st = tests.stat()
+    (tests / "test_b.py").rename(tests / "test_b.px")
+    os.utime(tests, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    [table] = _refresh_test_tables([_the_project()])
+
+    assert sessions == []
+    assert table is not None
+    assert "test_b1" not in table.names
+    assert record.read_bytes() == before, "the stored table is the seeded one, byte for byte"
+    assert tr.read_table(_the_project()) == seeded

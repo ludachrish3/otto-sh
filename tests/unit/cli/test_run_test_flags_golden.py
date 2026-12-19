@@ -128,11 +128,10 @@ def capture(world: World, selections: "list[list[str]]" = SELECTIONS) -> "dict[s
     """Each of *selections*' commands: each one's help rows and its TAB answers.
 
     The caches are seeded first, so every TAB is answered warm and in any
-    order: the names cache by a first ``otto``, the test-names tables by the
-    first TAB that reads them (a cold table blocks that TAB until it is
-    written). Every selection probes the same tails, those of the command's
-    help with no selection (:func:`probed_tails`). The world's root is
-    written as ``<world>``.
+    order: each sub-cache, test-names tables included, by the first TAB that
+    reads it (a missing one blocks that TAB until it is built). Every selection
+    probes the same tails, those of the command's help with no selection
+    (:func:`probed_tails`). The world's root is written as ``<world>``.
     """
     seeded = run_otto(world.env, "--help")
     assert seeded.returncode == 0, seeded.stderr

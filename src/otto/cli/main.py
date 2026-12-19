@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     from ..config.project import Project
     from ..declared import BootstrapResult
     from ..instruction_catalog import InstructionAdmission
+    from ..subcache import NamesView
     from .registry import CommandSpec
 
 # TODO: Should rich help menus be optional?
@@ -220,13 +221,9 @@ def _username_completer(ctx: "typer.Context", incomplete: str) -> list[str]:  # 
     del bootstrap
     from ..config.completion_cache import collect_reservation_usernames
     from ..declared import get_projects
-    from ..registry import get_completion_names
+    from .completers import cached_names_value
 
-    cached = get_completion_names()
-    if cached is not None and isinstance(cached.get("usernames"), list):
-        names = cached["usernames"]
-    else:
-        names = collect_reservation_usernames(get_projects())
+    names = cached_names_value("usernames", lambda: collect_reservation_usernames(get_projects()))
     return sorted(n for n in names if n.startswith(incomplete))
 
 
@@ -256,27 +253,19 @@ def lab_completer(ctx: "typer.Context", incomplete: str) -> list[str]:
     from .. import bootstrap
 
     del bootstrap
-    from ..config.completion_cache import (
-        collect_lab_names,
-        collect_offered_lab_names,
-        names_key_valid,
-    )
+    from ..config.completion_cache import collect_lab_names, collect_offered_lab_names
     from ..declared import get_projects
     from ..labs.loader import LAB_SEPARATOR
     from ..pre_lab_scope import lab_universe_offered
-    from ..registry import get_completion_names
     from ..utils import complete_separated_list
+    from .completers import cached_names_value
     from .invoke import scope_selection
 
     if lab_universe_offered(scope_selection(ctx).include):
         key, collect = "labs", collect_lab_names
     else:
         key, collect = "offered_labs", collect_offered_lab_names
-    cached = get_completion_names()
-    if cached is not None and key in cached and names_key_valid(cached, key):
-        names = cached[key]
-    else:
-        names = collect(get_projects())
+    names = cached_names_value(key, lambda: collect(get_projects()))
     return complete_separated_list(sorted(names), incomplete, sep=LAB_SEPARATOR)
 
 
@@ -639,12 +628,12 @@ class _OttoGroup(QuietCompletionGroup):
         _, cache = self._caches()
         if spec.name not in cache:
             from ..registry import get_completion_names
+            from .completers import cached_names_value
             from .registry import resolve_spec_command
 
             loader = spec.loader
-            cached_names = get_completion_names()
             rows: list[dict[str, Any]] = []
-            if cached_names is not None and isinstance(loader, str):
+            if get_completion_names() is not None and isinstance(loader, str):
                 # Completion fast path: the registries are not populated, so
                 # `run` gains its cached instruction stubs before conversion.
                 # Every command's registered flags are attached from the
@@ -655,8 +644,8 @@ class _OttoGroup(QuietCompletionGroup):
                 # `run`'s module names its group (`INSTRUCTION_GROUP`); reading it off
                 # the module imports nothing more for any other command's TAB.
                 if getattr(module, "INSTRUCTION_GROUP", None) == spec.name:
-                    rows = cached_names.get("instructions", [])
-                    _attach_cached_stubs(sub_app, rows)
+                    rows = cached_names_value("instructions", list)
+                    sub_app = _with_cached_stubs(sub_app, rows)
                 spec = dataclasses.replace(spec, loader=sub_app)
             from .invoke import wrap_leaf_callbacks
 
@@ -668,14 +657,14 @@ class _OttoGroup(QuietCompletionGroup):
 
     @override
     def list_commands(self, ctx: Any) -> list[str]:
-        from ..registry import get_completion_names
+        from .completers import cached_names_value
         from .invoke import entry_admission, offered_names, registered_root_admission
         from .registry import CLI_COMMANDS
 
         static = [n for n in super().list_commands(ctx) if n not in CLI_COMMANDS]
         cached = [
             name
-            for c in (get_completion_names() or {}).get("commands", [])
+            for c in cached_names_value("commands", list)
             if (name := c.get("name")) and name not in CLI_COMMANDS
         ]
 
@@ -746,14 +735,10 @@ class _OttoGroup(QuietCompletionGroup):
         metadata only; stubs are never dispatched and dispatch resolves
         through CLI_COMMANDS on the slow path.
         """
-        from ..registry import get_completion_names
+        from .completers import cached_names_value
         from .registry import CommandSpec
 
-        cached = {
-            name: c
-            for c in (get_completion_names() or {}).get("commands", [])
-            if (name := c.get("name"))
-        }
+        cached = {name: c for c in cached_names_value("commands", list) if (name := c.get("name"))}
         entry = cached.get(cmd_name)
         if entry is None:
             return None
@@ -1136,26 +1121,35 @@ def _mark_leaf(callback: Any, record: "dict[str, Any]") -> None:
         setattr(callback, SCOPED_ATTR, False)
 
 
-def _attach_cached_stubs(
+def _with_cached_stubs(
     parent: typer.Typer,
     commands: list[dict[str, Any]],
-) -> None:
-    """Rebuild per-instruction stubs under ``parent`` from the cache.
+) -> typer.Typer:
+    """Return a copy of ``parent`` with a per-instruction stub rebuilt from each cached row.
 
-    Only built here: once ``parent`` is converted, each stub is marked with
-    its row's answers (:func:`_mark_cached`, from :meth:`_OttoGroup._real`),
-    so a TAB offers it registered flags only when the live instruction
-    accepts them, and ``otto run``'s menu hides it as the live one would be.
-    Imports are local so the cache module isn't pulled in during tests or
-    non-completion invocations that don't exercise this path.
+    ``parent`` itself (the module-level ``run_app``) is never touched: a stub
+    added to it would outlive the invocation that read the cache, and every
+    later command of the same process would find it in place of the
+    instruction its own bootstrap registered. Only built here: once the copy
+    is converted, each stub is marked with its row's answers
+    (:func:`_mark_cached`, from :meth:`_OttoGroup._real`), so a TAB offers it
+    registered flags only when the live instruction accepts them, and
+    ``otto run``'s menu hides it as the live one would be. Imports are local
+    so the cache module isn't pulled in during tests or non-completion
+    invocations that don't exercise this path.
     """
+    import copy
+
     from ..config.completion_stubs import build_stub_command
 
+    stubbed = copy.copy(parent)
+    stubbed.registered_groups = list(parent.registered_groups)
     for entry in commands:
         name = entry.get("name")
         if not name:
             continue
-        parent.add_typer(build_stub_command(name, entry.get("options") or []))
+        stubbed.add_typer(build_stub_command(name, entry.get("options") or []))
+    return stubbed
 
 
 def _judge_group_entries(spec: "CommandSpec", group: Any, *, quiet: bool = False) -> None:
@@ -1229,30 +1223,22 @@ only the fast path, never correctness.
 """
 
 
-def _cache_is_writable(projects: list["Project"]) -> bool:
-    """:func:`~otto.config.completion_cache.cache_is_writable`, imported only when asked.
-
-    ``entry()`` asks only on the paths that read the cache; an ordinary command
-    must not import the cache module just to skip it.
-    """
-    from ..config.completion_cache import cache_is_writable
-
-    return cache_is_writable(projects)
-
-
 RAW_ITERATED_NAMES_KEYS: tuple[str, ...] = ("commands", "instructions", "project_scopes", "owners")
-"""The ``names`` payload keys that reach a RAW reader and so must be shape-checked.
+"""The completion payload keys that reach a RAW reader and so must be shape-checked as read.
 
 ``_OttoGroup.list_commands`` / ``_OttoGroup._cached_stub`` iterate
-``commands`` directly; ``_attach_cached_stubs`` does the same for
+``commands`` directly; ``_with_cached_stubs`` does the same for
 ``instructions`` — both deep inside click's
 help/completion pipeline, well outside any containment ``entry()`` can offer.
 ``project_scopes`` is what a pre-lab offer is judged by, and ``owners`` (each
 owned payload value's projects) what it filters a payload by: a malformed
 record or owner map would answer every TAB and help screen wrongly rather
-than fail. ``_cached_names_payload`` checks each by its validator in
-``otto.config.completion_cache.NAMES_KEYS``; this is the only place the set
-is spelled.
+than fail. Each is checked by its validator in
+``otto.config.completion_cache.NAMES_KEYS`` as it is read
+(``otto.cli.completers.cached_names_value``; ``owners`` per owned key, by
+``otto.cli.completers.offered_values``), so a record that does not pass
+offers nothing instead of a traceback mid-TAB; this is the only place the
+set is spelled.
 
 (Literals, not ``:func:``/``:meth:`` roles: these are private module members
 that autodoc never documents, so a cross-reference role has no target to find
@@ -1284,16 +1270,17 @@ DELEGATED_NAMES_KEYS: frozenset[str] = frozenset(
         "builtin_markers",
     }
 )
-"""The remaining ``names`` payload keys. Each is consumed by a completer that
-does its own ``isinstance`` check and falls back to a live collection —
+"""The remaining completion payload keys. Each is read by a completer through
+``otto.cli.completers.cached_names_value``, which checks it as read and,
+with no view installed (the cache off), falls back to a live collection —
 verified, not assumed — except ``host_drops``, ``projects`` and ``links``,
-which no Typer completer reads at all. ``host_drops`` is
-the outlet's payload: read by ``otto cache info`` straight from the cache
-file. ``host_classes_by_id`` is consumed by
+which no Typer completer reads at all. ``host_drops`` is the outlet's
+payload: read by ``otto cache info`` straight from the ``labs_hosts``
+record. ``host_classes_by_id`` is consumed by
 ``otto.cli.expose.cached_host_class_for_id`` to scope a host
 verb's TAB menu without building the host; ``projects`` and ``links`` are
-consumed by the shim's resolver, which reads the whole payload behind one
-broad ``except`` and hands over — their Typer-side completers
+consumed by the shim's resolver, which reads them behind one broad
+``except`` and hands over — their Typer-side completers
 (``_project_completer`` and the link-id completer) stay live, spec §5 lists
 no change to them. ``logins_by_host`` is read by
 ``otto.cli.completers.host_user_completer``, which scopes a host verb's
@@ -1304,103 +1291,293 @@ verbs complete from (images, the services of a typed use-case, ``--project``).
 default to by the one rule (a lab the rule refuses is absent); the docker
 completers read it to scope a container id to the default parent.
 ``inventory_names`` is read by ``otto.cli.inventory``'s ``--inventory``
-completer, which falls back to the settings' declared names on a miss.
-``offered_labs`` (the labs ``-l`` offers, by the projects' lab patterns),
-``labs`` (every lab, which ``-l`` offers once an ``-I`` name is given) and
-``builtin_markers`` (otto's own marker names) are for the ``--lab`` completer
-and the shim's ``-m`` answer; each is a list of names checked element by
-element by its ``NAMES_KEYS`` validator, which the ``--lab`` completer asks
-before it reads the list (a malformed one answers live).
+completer. ``offered_labs`` (the labs ``-l`` offers, by the projects' lab
+patterns), ``labs`` (every lab, which ``-l`` offers once an ``-I`` name is
+given) and ``builtin_markers`` (otto's own marker names) are for the
+``--lab`` completer and the shim's ``-m`` answer; each is a list of names
+checked element by element by its ``NAMES_KEYS`` validator.
 ``option_candidates`` (every options class's completion rows, and each use
 of one) is read by the completion offer (``otto.cli.invoke.completion_candidates``),
-which checks it is a mapping and answers from the live registry otherwise, and
-by the shim, whose tree nodes name its uses by index. Test names are in no section:
-they live in the per-file test tables (``otto.config.collected_tests``).
+and by the shim, whose tree nodes name its uses by index. Test names are in
+no payload key: they live in the per-project test tables
+(``otto.config.collected_tests``).
 
-``tests/unit/config/test_cache_sections.py`` pins that
+``tests/unit/cli/test_subcache_typer_path.py`` pins that
 :data:`RAW_ITERATED_NAMES_KEYS` and this constant together equal
-``otto.config.completion_cache.NAMES_KEYS``, the key list the collector
-writes, so a key landing in the table without joining either constant fails
-that test by name instead of drifting in silently. (Literal, not derived from
-the table: deriving it would import the cache module whenever this one is
-imported, where today only the paths that read the cache import it.)
+``otto.config.completion_cache.NAMES_KEYS``, so a key landing in the table
+without joining either constant fails that test by name instead of drifting
+in silently. (Literal, not derived from the table: deriving it would import
+the cache module whenever this one is imported.)
 """
 
 
-class CachedNames(NamedTuple):
-    """What a fast path installs from one read of the cache (``_cached_names_payload``)."""
+HELP_SUBCACHES: tuple[str, ...] = ("registered", "projects")
+"""The sub-caches root help needs present, the commands it lists and its scope records.
 
-    names: "dict[str, Any]"
-    """The ``names`` section's payload, its raw-iterated keys checked."""
-
-    host_class_views: "dict[str, Any] | None"
-    """The ``shim`` tree's per-host-class verb views when that section was
-    servable in the same read, else ``None``: a project host class's own
-    verbs complete from them (``otto.cli.expose``'s ``HostGroup``)."""
+With either missing, help loads live (``entry()``'s full path): help is not
+a TAB, and a screen missing a project's commands would mislead.
+"""
 
 
-def _cached_names_payload(projects: "list[Project]") -> "CachedNames | None":
-    """Return the ``names`` section's payload, and the host-class views, if safe to install.
+HELP_CHECKED_KEYS: tuple[str, ...] = ("commands", "instructions", "project_scopes")
+"""The :data:`RAW_ITERATED_NAMES_KEYS` that :data:`HELP_SUBCACHES` hold, checked before help.
 
-    THE ONE READER for both fast paths — root help and completion. They are
-    siblings by construction (same section, same containment, same fallback),
-    and the shape check below is why they must not be spelled twice: the first
-    cut of this task applied it to root help only and left completion reading
-    the section raw, which turned a corrupt cache from a silent fallback into
-    a rendered traceback in the user's shell mid-TAB.
+A TAB reads each as it goes and a malformed one offers nothing; root help
+is cache-or-load, never a degraded screen, so it reads them up front, at no
+extra open, and the view's check of each (``otto.subcache.PAYLOAD_CHECKS``)
+decides. ``owners`` is read per owned key, each from its own sub-cache,
+and checked as read (``otto.cli.completers.offered_values``).
+"""
 
-    ``None`` on any miss — cold cache, moved digest, expired TTL, or a
-    section written while bootstrap reported errors (tainted). The caller
-    then takes the full load, which is the whole contract: cache-or-load,
-    never a degraded screen.
 
-    :data:`RAW_ITERATED_NAMES_KEYS` ARE CHECKED HERE, and
-    :data:`DELEGATED_NAMES_KEYS` are DELEGATED — the split is not arbitrary.
-    :func:`~otto.config.completion_cache.read_cache` type-checks every
-    key and remains a live reader today —
-    :func:`~otto.config.completion_cache.cache_is_stale` calls it
-    for the validity check — but a single-section read has no such
-    pass, so each key needs an owner here. The rows in
-    :data:`RAW_ITERATED_NAMES_KEYS` reach a RAW iterator deep inside click's
-    help/completion pipeline — :meth:`_OttoGroup.list_commands` /
-    :meth:`_OttoGroup._cached_stub` for ``commands``, :func:`_attach_cached_stubs`
-    for ``instructions`` — well outside any containment
-    ``entry()`` can offer, so a malformed one is a traceback in the user's
-    shell mid-TAB rather than a fallback; the scope records decide what
-    every pre-lab offer shows. Every key in
-    :data:`DELEGATED_NAMES_KEYS` reaches its reader inside a containment that
-    already falls back — a completer's own ``isinstance`` for most of them,
-    ``otto cache info``'s own reader for ``host_drops``, the shim's broad
-    ``except``-and-hand-over for ``projects`` and ``links`` (see that
-    constant's own note) — so re-checking them here would be a second
-    spelling of a rule that already has one.
+BOOTSTRAP_FILLS: tuple[str, ...] = ("registered", "projects")
+"""The sub-caches an ordinary command fills, which its bootstrap computed whole.
 
-    Each is checked by its own validator in
-    ``otto.config.completion_cache.NAMES_KEYS``, the one the wall applies, and
-    so DEEP, not just ``isinstance(list)``: ``["plug", "x"]`` is a list, and
-    every consumer of the rows immediately calls ``.get("name")`` on its items;
-    a row's scope fields and the scope records pass the
-    :mod:`otto.pre_lab_scope` validators the shim reads through.
+Written by ``_fill_subcaches``. Not ``labs_hosts``: a command that loaded
+one lab does not hold every lab's hosts.
+"""
 
-    The ``shim`` section is read in the same open as an optional one
-    (:func:`~otto.config.completion_cache.read_sections`): its digest is
-    composed from the ``names`` digest, so it costs no file operation, and
-    when it is not servable the views are ``None`` and ``names`` is served
-    alone. The views are not checked here: their one reader,
-    ``HostGroup``'s view lookup, checks each shape it reads.
+
+CACHE_COMMAND = "cache"
+"""``otto cache``: what it shows or removes is the cache as it was, so it fills nothing."""
+
+
+def _fills(args: "list[str]") -> bool:
+    """Whether the command the argv tail *args* runs fills the sub-caches its bootstrap computed.
+
+    Not a help screen (:func:`_asks_for_help`): root help that had to load
+    queues the refresher instead (:func:`_queue_help_fills`), and not
+    ``otto cache``
+    (:data:`CACHE_COMMAND`, the word anywhere before a ``--``): ``info``
+    reports, and ``prune --dry-run`` predicts, the records as they were, and
+    a fill first would create them, or renew a records directory's age. A
+    value that happens to read ``cache`` only skips one fill.
     """
-    from ..config.cache_sections import SHIM_SECTION
-    from ..config.completion_cache import names_key_valid, read_sections
+    if _asks_for_help(args):
+        return False
+    return (
+        CACHE_COMMAND not in args[: args.index("--")] if "--" in args else CACHE_COMMAND not in args
+    )
 
-    payloads = read_sections(projects, ["names"], optional=[SHIM_SECTION])
-    if payloads is None:
+
+def _asks_for_help(args: "list[str]") -> bool:
+    """Whether the argv tail *args* renders a help screen.
+
+    The root help screen (:data:`ROOT_HELP_ARGV`), or a help flag (each
+    spelling :data:`ROOT_HELP_ARGV` holds) anywhere before a ``--``. A
+    command's help screen is answered from what the bootstrap registered and
+    never needs the tree a fill would serialise: building it would cost the
+    screen every command's import (root help that loaded queues the
+    refresher instead: :func:`_queue_help_fills`). A value that happens to
+    read ``-h`` only skips one fill.
+    """
+    if args in ROOT_HELP_ARGV:
+        return True
+    flags = {flag for argv in ROOT_HELP_ARGV for flag in argv}
+    for arg in args:
+        if arg == "--":
+            return False
+        if arg in flags:
+            return True
+    return False
+
+
+def _due_fills(directory: "Path", now: float) -> "list[str]":
+    """Return the :data:`BOOTSTRAP_FILLS` ids in records *directory* missing or a day old at *now*.
+
+    THE gate of every write or request a loaded command makes for them: one
+    ``stat`` per record (``otto.config.completion_cache.fill_due``), nothing
+    read, nothing new loaded. A command fills what it returns
+    (:func:`_fill_subcaches`); root help that loaded queues it
+    (:func:`_queue_help_fills`).
+    """
+    from ..config.completion_cache import fill_due
+
+    return [sub_id for sub_id in BOOTSTRAP_FILLS if fill_due(directory, sub_id, now) is not None]
+
+
+def _queue_help_fills() -> None:
+    """Have the refresher build the :data:`BOOTSTRAP_FILLS` records root help had to load without.
+
+    Root help is cache or load: one that loaded found a record missing or
+    refused, and it never builds or writes one itself, which would cost the
+    screen every command's import (maintainer, 2026-12-18: the help file-op
+    budget). What :func:`_due_fills` returns goes to the refresher through
+    the path a TAB's answer queues through (``otto.subcache_refresh.queue``:
+    it starts one, or files a request for the one running), after the screen
+    is printed; the next help or TAB finds them built. Nothing due, nothing
+    queued: one ``stat`` per record.
+    """
+    import time
+
+    from ..config.completion_cache import workspace_cache_home
+    from ..home_root import schema_dir
+
+    workspace = workspace_cache_home()
+    if workspace is None:
+        return
+    now = time.time()
+    due = _due_fills(Path(schema_dir(str(workspace))), now)
+    if not due:
+        return
+    from ..subcache_refresh import queue
+
+    queue(str(workspace), due, os.environ, now)
+
+
+def _fill_subcaches(result: "BootstrapResult", started_ns: int) -> None:
+    """Write each :data:`BOOTSTRAP_FILLS` record that is missing or a day old, from *result*.
+
+    The bootstrap that just ran (it began at *started_ns*, on the file times'
+    clock) holds what the refresher would bootstrap to build them, so the
+    refresher's own builders build them from it and the refresher's publish
+    writes them (``otto.config.subcache_store.fill_if_due``). Asking costs
+    one ``stat`` per record and loads nothing new
+    (``otto.config.completion_cache.fill_due``); the builders and the writer
+    are imported only when one is due. Right after the bootstrap, before
+    anything judges or refuses an entry, as in the refresher, and with
+    stdout discarded: a module the build's walk imports prints nothing into
+    the command's output. A due record waits for its publication lock
+    (``PUBLISH_LOCK_WAIT_SECONDS``) when the refresher holds it. A failed
+    build is recorded and starts the refresher's cooldown, so the next
+    commands do not repeat it; anything else that fails is contained by the
+    caller, as nothing here is the command's.
+    """
+    import time
+
+    from ..config.completion_cache import subcache_dir
+
+    directory = subcache_dir()
+    if directory is None:
+        return
+    now = time.time()
+    due = _due_fills(directory, now)
+    if not due:
+        return
+    import contextlib
+    import functools
+    import io
+
+    from ..config.refresher import BuildContext
+    from ..config.subcache_builders import BUILDERS
+    from ..config.subcache_store import fill_if_due
+
+    errors = list(result.errors)
+
+    @functools.cache
+    def context() -> BuildContext:
+        # Built at the first build, so a due record in its cooldown costs no walk.
+        return BuildContext.ready(
+            result.projects,
+            errors,
+            _completion_collectors(result.projects),
+            bootstrap_started_ns=started_ns,
+        )
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        for sub_id in due:
+            build = BUILDERS[sub_id]
+            fill_if_due(directory, sub_id, lambda build=build: build(context()), now, errors=errors)
+
+
+class CachedNames(NamedTuple):
+    """What a fast path installs from the completion sub-caches (``_cached_names_payload``)."""
+
+    names: "NamesView"
+    """The view of the sub-caches, each payload key read from its record when first asked."""
+
+    workspace: str
+    """The workspace home the view reads (``otto.subcache.locate_workspace_dir``), for the queue."""
+
+
+def _cached_names_payload(*, for_help: bool) -> "CachedNames | None":
+    """Return the view of the completion sub-caches to install, or ``None`` for the full load.
+
+    THE ONE READER for both fast paths, root help and the Typer completion
+    path. Both read the sub-caches the shim reads, through the same
+    :class:`~otto.subcache.NamesView` and the same workspace
+    (:func:`~otto.subcache.locate_workspace_dir`), and both serve a record
+    whatever its age: one past its window or TTL is queued for the refresher
+    after the answer (``_queue_refresh``). ``None`` with the cache off
+    (:func:`otto.home_root.cache_disabled`): the full load answers live.
+
+    Help (*for_help*) reads only what its screen needs and builds nothing: with
+    a :data:`HELP_SUBCACHES` record missing, or a :data:`HELP_CHECKED_KEYS`
+    value that does not pass, it is ``None``, and the full load that follows
+    renders the screen. A TAB reads what its words need, through
+    the shim's own bounded read of them
+    (:func:`otto._shim_complete.answer_words`, with
+    :func:`~otto._shim_complete.probe_from`): a missing sub-cache is built by
+    the refresher within :data:`~otto.subcache.FIRST_BUILD_DEADLINE_SECONDS`;
+    past it the view answers with what is present, and nothing bootstraps.
+    click then answers from the view, opening what its completers ask for.
+
+    :data:`RAW_ITERATED_NAMES_KEYS` are checked as they are read
+    (:func:`otto.cli.completers.cached_names_value`); a record that does not
+    pass offers nothing rather than a traceback mid-TAB.
+    """
+    import time
+
+    from ..home_root import setting_unknown
+
+    if setting_unknown():
+        # The shim found the switch-off sentinel stale and removed it: its absence
+        # says nothing until the one switch resolves the setting, which mirrors it
+        # again when it is off.
+        from ..config.completion_cache import workspace_cache_home
+
+        workspace_cache_home()
+    environ = dict(os.environ)
+    now = time.time()
+    if for_help:
+        from ..subcache import locate_workspace_dir, open_view
+
+        workspace = locate_workspace_dir(environ)
+        view = open_view(workspace, environ, now)
+        if view is None:
+            return None
+        if any(view.record(sub_id) is None for sub_id in HELP_SUBCACHES):
+            return None
+        # The view refuses a value no reader can use as it reads it
+        # (``otto.subcache.PAYLOAD_CHECKS``), and the record that held it reads
+        # as absent: a screen missing a project's commands would mislead, so
+        # help then loads live.
+        for key in HELP_CHECKED_KEYS:
+            view.get(key)
+        if any(view.record(sub_id) is None for sub_id in HELP_SUBCACHES):
+            return None
+        return CachedNames(view, workspace)
+    from ..config._typer import completion_words
+    from ..config.completion_cache import COMPLETION_ENV_VAR
+
+    words = completion_words(environ.get(COMPLETION_ENV_VAR, ""))
+    if words is None:
         return None
-    payload = payloads["names"]
-    if not all(names_key_valid(payload, key) for key in RAW_ITERATED_NAMES_KEYS):
-        return None
-    tree = payloads.get(SHIM_SECTION, {}).get("tree")
-    views = tree.get("host_classes") if isinstance(tree, dict) else None
-    return CachedNames(payload, views if isinstance(views, dict) else None)
+    from .._shim_complete import answer_words, probe_from, take_handed
+
+    found = answer_words(
+        words.args, words.incomplete, environ, now, answer=probe_from, handed=take_handed()
+    )
+    return None if found is None else CachedNames(found.view, found.workspace)
+
+
+def _queue_refresh(cached: CachedNames) -> None:
+    """Queue what *cached*'s view found due or missing for the refresher, after the answer.
+
+    As the shim does once its answer is written (``otto._shim``): the one
+    refresher is started, or asked when it runs already, and never waited
+    for. A sub-cache still missing here is one a completer asked for past
+    the first-build deadline, or one no earlier pass knew of.
+    """
+    view = cached.names
+    ids = [*view.due, *view.missing]
+    if not ids:
+        return
+    import time
+
+    from ..subcache_refresh import queue
+
+    queue(cached.workspace, ids, os.environ, time.time(), read_at=view.now)
 
 
 def render_crash(exc: BaseException) -> None:
@@ -1461,45 +1638,18 @@ def print_traceback_if_debug() -> None:
         traceback.print_exc()
 
 
-def write_completion_cache(
-    projects: "list[Project]",
-    *,
-    digests: "dict[str, str] | None" = None,
-    tainted: bool = False,
-) -> None:
-    """Write the completion cache for *projects* from what this process has registered.
-
-    Every registered section (``otto.config.cache_sections.SECTIONS``) is
-    collected by its own collector, over one set of the CLI's collectors
-    (``_completion_collectors``), and the payloads are written in one atomic
-    update (``otto.config.completion_cache.write_sections``): the write and
-    the sections hold one definition of each payload. :func:`entry` calls it
-    after a bootstrap that found the cache stale; *digests* are the section
-    digests that check computed (``None`` recomputes them) and *tainted*
-    marks a write after a contained bootstrap error. An ``OSError`` from the
-    write propagates.
-    """
-    from ..config.cache_sections import SECTIONS
-    from ..config.completion_cache import write_sections
-
-    cli = _completion_collectors(projects)
-    payloads = {section.name: section.collect(projects, cli) for section in SECTIONS}
-    write_sections(projects, payloads, tainted=tainted, digests=digests)
-
-
 def _completion_collectors(projects: "list[Project]") -> "CliCollectors":
     """Return the CLI's walks of its own command tree, for a completion-cache rebuild.
 
-    ``otto.config`` writes the cache but never imports the CLI, so :func:`entry`,
-    the cache's writer, takes the walkers, the root app and the dispatch key from
-    here and hands them to every one of the cache's sections
-    (``otto.config.cache_sections.SECTIONS``), each collected by its own
-    collector.
+    ``otto.config`` builds the cache but never imports the CLI, so the
+    refresher and a command's fill (:func:`_fill_subcaches`) take the walkers,
+    the root app and the dispatch key from here and hand them to every
+    sub-cache builder (``otto.config.subcache_builders``).
 
-    The candidates are described once per returned instance: the ``names``
-    section stores them and every leaf of the ``shim`` section's tree names
-    the uses that cover it (``otto.cli.invoke.covering_uses``) by index into
-    that same list, so one write's two sections cannot disagree.
+    The candidates are described once per returned instance: the
+    ``registered`` sub-cache stores them and every leaf of the tree names the
+    uses that cover it (``otto.cli.invoke.covering_uses``) by index into that
+    same list, so the builders of one refresher cannot disagree.
 
     The two scope seams answer from the registries by dispatch's own readers,
     over every one of *projects*: an entry's owners are a root verb's
@@ -1561,7 +1711,20 @@ def _completion_collectors(projects: "list[Project]") -> "CliCollectors":
         node_admission=node_admission,
         node_scoped=node_scoped,
         builtin_markers=_builtin_marker_names,
+        refresh_tables=_refresh_test_tables,
     )
+
+
+def _refresh_test_tables(projects: "list[Project]") -> "list[Any]":
+    """Bring *projects*' test tables up to date as a run does (``suite.run._refresh_tables``).
+
+    Written by no session: the refresher's table build returns the table, and
+    its publication (``otto.config.subcache_store.publish_built``) is the one
+    write, under the refresher's lock and the record it judged.
+    """
+    from ..suite.run import _refresh_tables
+
+    return _refresh_tables(projects, store=False)
 
 
 def _builtin_marker_names() -> list[str]:
@@ -1571,82 +1734,75 @@ def _builtin_marker_names() -> list[str]:
     return sorted(OTTO_MARKERS)
 
 
-def entry(cache_stale: bool = False) -> None:
+def entry() -> None:
     """Console-script entry: composition root, then the Typer app.
 
     Completion invocations and the ROOT HELP SCREEN take the cache fast path
     (zero user code); everything else runs :func:`otto.bootstrap.bootstrap`
     before argv parsing so registered third-party commands exist when the root
     group is consulted. Contained user-code failures print one framed warning
-    line each; real command dispatch fails loud in the invoke preamble. Project
-    test files are not part of that bootstrap, and a cache rebuild never
-    reads them: test names come only from pytest's collections, which write
-    the per-file test tables.
+    line each; real command dispatch fails loud in the invoke preamble.
 
-    Root help is served from the ``names`` section alone
-    (:data:`ROOT_HELP_ARGV`): the screen is a list of command names and their
-    one-line helps, which the init trees determine. On
-    any miss it falls through to the same full bootstrap every other
-    invocation runs, so a cold cache still lists third-party commands.
-
-    Root help and completion are also the ONLY paths that check the cache's
-    validity and rebuild it on a miss. Every other invocation bootstraps and
-    dispatches without touching the completion cache at all — no read, no
-    validity check, no write: that check stats every key path, and a
-    command that never consults the cache has no business paying for it.
-
-    *cache_stale* is set by the bash shim when it handed this TAB over
-    because the cache itself is stale. The names fast path is then skipped,
-    so this invocation bootstraps and rebuilds, and the next TAB is answered
-    by the shim again.
+    Both fast paths read the completion sub-caches (``_cached_names_payload``),
+    which only the refresher builds and commands fill: neither checks an
+    input, and neither writes a record. Root help is served while the
+    commands and scope records it shows are present (:data:`HELP_SUBCACHES`);
+    on any miss it falls through to the same full bootstrap every other
+    invocation runs, so a cold cache still lists third-party commands. A TAB
+    has the refresher build what its words need within the first-build
+    deadline and answers from what is present after it, never bootstrapping;
+    with the cache off it takes the full load and answers live. Either path
+    queues what it found due once its answer is printed (``_queue_refresh``).
+    Root help that had to load queues the refresher for what it could not
+    answer from (``_queue_help_fills``). Every other invocation but a
+    help screen fills the sub-caches its bootstrap computed when they are
+    missing or a day old, right after it
+    (:data:`BOOTSTRAP_FILLS`), for one ``stat`` each when they are not.
     """
     import contextlib
 
     from .. import bootstrap as bs
     from ..config.completion_cache import (
         DUMP_TESTS_ENV_VAR,
-        DUMP_TESTS_LIVE,
-        discard_collect_refresh_request,
+        REFRESH_ENV_VAR,
         is_completion_mode,
-        spawn_requested_refresh,
     )
     from ..registry import get_completion_names, set_completion_names
 
+    if os.environ.get(REFRESH_ENV_VAR):
+        # The completion refresher, started detached by a TAB under the
+        # workspace lock it claimed: it checks and builds the sub-caches it was
+        # asked for and every request, and prints nothing
+        # (otto.config.refresher). It bootstraps only when a sub-cache needs
+        # the projects.
+        from ..config.refresher import refresher_main
+
+        raise SystemExit(refresher_main(bs.bootstrap, _completion_collectors))
+
     if os.environ.get(DUMP_TESTS_ENV_VAR):
-        # The collect child, spawned by a test-name completer: it seeds or
-        # refreshes the per-file test tables and prints nothing (collection
-        # never runs inside the completer, whose stdout is the shell's). It
-        # bootstraps as `otto test` does (libs on the path, init modules
-        # imported), so it collects what a run would, but only once it holds
-        # the collect lock and its deadline is armed. Any failure exits
-        # non-zero with the cooldown stamped, so the next TABs neither wait
-        # nor spawn again for a while; the waiting parent answers what the
-        # tables hold.
-        #
-        # With DUMP_TESTS_LIVE (the cache is off), the child is the live mode
-        # instead: it stores nothing and prints the names and markers for its
-        # waiting parent, of only the projects at the roots it was given.
+        # The live collect child, spawned by a test-name completer while the
+        # cache is off: it stores nothing and prints the names and markers for
+        # its waiting parent, of only the projects at the roots it was given
+        # (collection never runs inside the completer, whose stdout is the
+        # shell's). It bootstraps as `otto test` does (libs on the path, init
+        # modules imported), so it collects what a run would, once its
+        # deadline is armed. Any failure exits non-zero, and the waiting
+        # parent offers nothing.
+        from ..config.collected_tests import live_collect_main
+        from ..config.completion_cache import live_collect_roots
+        from ..suite.run import _refresh_tables
+
+        def load() -> "list[Project]":
+            return bs.bootstrap().projects
+
         code = 1
-        try:
-            from ..config.collected_tests import collect_child_main, live_collect_main
-            from ..config.completion_cache import live_collect_roots
-            from ..suite.run import _refresh_tables
-
-            def load() -> "list[Project]":
-                return bs.bootstrap().projects
-
-            if os.environ[DUMP_TESTS_ENV_VAR] == DUMP_TESTS_LIVE:
-                code = live_collect_main(load, _refresh_tables, roots=live_collect_roots())
-            else:
-                code = collect_child_main(load, _refresh_tables)
-        except Exception as exc:  # noqa: BLE001 — the child reports by exit code and cooldown only
-            with contextlib.suppress(Exception):
-                from ..config.completion_cache import stamp_collect_cooldown
-
-                stamp_collect_cooldown(f"{type(exc).__name__}: {exc}")
+        with contextlib.suppress(Exception):
+            code = live_collect_main(load, _refresh_tables, roots=live_collect_roots())
         raise SystemExit(code)
 
     completion = is_completion_mode()
+    cached: CachedNames | None = None
+    help_loaded = False  # root help that had to bootstrap: it queues the refresher after
     # A TAB's stdout is the shell's: from here to exit, what user code prints
     # (an init module on import or at exit, a completer during the TAB) goes
     # to /dev/null, and only the words click writes reach the shell. The
@@ -1657,39 +1813,27 @@ def entry(cache_stale: bool = False) -> None:
             from ..utils import answer_channel
 
             shell = answer.enter_context(answer_channel())
-            discard_collect_refresh_request()
-        reads_cache = completion or sys.argv[1:] in ROOT_HELP_ARGV
-        if completion and not cache_stale:
-            # Completion must never traceback into the shell: any discovery
-            # failure just leaves the cache unset and falls through to the
-            # slow path below.
-            #
-            # The `names` section: every completion source except `otto test`'s
-            # NAMES and `-m` is served from it. Those two read each project's test
-            # table (`otto.config.collected_tests.completion_view`), when they
-            # need it, so `otto ho<TAB>` never looks at the test tree.
-            #
-            # Through `_cached_names_payload`, exactly as root help does: the
-            # `suppress` above covers the READ, and nothing else — the payload it
-            # installs is consumed later, inside click, where a malformed
-            # `commands` list would traceback into the shell rather than fall
-            # through to the slow path.
+        if completion or sys.argv[1:] in ROOT_HELP_ARGV:
+            # Completion must never traceback into the shell, and a broken
+            # cache must cost root help a full load, not a traceback in front
+            # of the screen: any failure of the READ leaves nothing installed
+            # and falls through to the full path below. A completion's argv
+            # tail (`sys.argv[1:] == []`) coincides with a root-help tail, but
+            # a TAB is never the root help screen.
             with contextlib.suppress(Exception):
-                from ..config.project import discover
-
-                set_completion_names(*(_cached_names_payload(discover().projects) or (None,)))
-        elif not completion and sys.argv[1:] in ROOT_HELP_ARGV:
-            # Root help: the same names, the same reader, contained the same way —
-            # a broken cache must cost a full load, not a traceback in front of
-            # the help screen. Completion never reaches this branch: its argv
-            # tail (`sys.argv[1:] == []`) coincides with a root-help tail, but a
-            # bash TAB is never the root help screen.
-            with contextlib.suppress(Exception):
-                from ..config.project import discover
-
-                set_completion_names(*(_cached_names_payload(discover().projects) or (None,)))
+                cached = _cached_names_payload(for_help=not completion)
+            outer = get_completion_names()
+            set_completion_names(None if cached is None else cached.names)
+            # The snapshot is this invocation's: withdrawn however it ends, so
+            # an in-process caller's next entry() (a test, an embedding) starts
+            # with none installed, as a new process does, and an entry() nested
+            # in another's leaves the outer one's in place.
+            answer.callback(set_completion_names, outer)
 
         if get_completion_names() is None:
+            from ..utils import file_clock_ns
+
+            started_ns = file_clock_ns()
             try:
                 result = bs.bootstrap()
             except (FileNotFoundError, ValueError, bs.BootstrapError) as e:
@@ -1709,12 +1853,16 @@ def entry(cache_stale: bool = False) -> None:
                 # front of it is noise, not information.
                 typer.echo(f"error: {e}", err=True)
                 raise SystemExit(1) from e
+            if not completion and _fills(sys.argv[1:]):
+                with contextlib.suppress(Exception):
+                    _fill_subcaches(result, started_ns)
+            help_loaded = not completion and sys.argv[1:] in ROOT_HELP_ARGV
             from .registry import check_option_entries
 
             check_option_entries(result)
             _emit_bootstrap_findings(result, completion=completion)
-            # From here a resilient resolution judges a group's entries too (the
-            # rebuild's walk below, a TAB's parse), quietly under a TAB.
+            # From here a resilient resolution judges a group's entries too (a
+            # TAB's parse, quietly under a TAB).
             _set_resilient_judging(completion)
             answer.callback(_set_resilient_judging, None)
             if not completion:
@@ -1728,51 +1876,6 @@ def entry(cache_stale: bool = False) -> None:
                 set_entry_checker(partial(refuse_bad_entries, group_of=_resolved_command))
                 # Cleared however the invocation ends, the answer's stack unwinding.
                 answer.callback(set_entry_checker, None)
-
-            # Only the paths that READ the cache refresh it. Validating it stats
-            # every key path, and an ordinary command would pay that on every
-            # invocation for a cache it never consults: a round trip per file on
-            # a network filesystem. Completion and root help are the readers; a
-            # stale bash TAB reaches here with cache_stale set.
-            #
-            # Writability first: it costs no key-set stats, and when no entry could
-            # be stored (the cache is off, an inventory with no stable fingerprint)
-            # the validity check is skipped too. Off bypasses the cache and deletes
-            # nothing: old files stay until `otto cache clear` / `prune`.
-            if reads_cache and _cache_is_writable(result.projects):
-                from ..config.completion_cache import cache_is_stale
-                from ..config.corpus_snapshot import corpus_snapshot
-
-                # The validity check and the shim's stat triples ask about the same
-                # key paths; the scope makes that one stat per path.
-                with corpus_snapshot():
-                    # Filled by the validity check, consumed by the write: each
-                    # section's key set is hashed at most once per invocation, and
-                    # the scope makes each path's stat one syscall.
-                    section_digests: dict[str, str] = {}
-                    if cache_is_stale(result.projects, digests=section_digests):
-                        with contextlib.suppress(OSError):
-                            write_completion_cache(
-                                result.projects,
-                                digests=section_digests,
-                                # A contained bootstrap error means registration did not
-                                # finish, so what was just collected is a PARTIAL picture
-                                # of this workspace. Storing it untainted would serve that
-                                # partial answer from every later `--help` and TAB until
-                                # the TTL — and not even then in practice, because the
-                                # broken file's stats are stable until someone edits it,
-                                # so the digest never moves. Written-but-never-served is
-                                # what keeps the next run on the full path, where the
-                                # framed warning is printed again.
-                                #
-                                # Both sections, not just `names`. The taint is about the
-                                # WORKSPACE the collect ran against, and `errors` carries
-                                # discovery failures too: a project whose `settings.toml`
-                                # will not parse is absent from `result.projects` entirely,
-                                # so its instructions are missing from `names` and its
-                                # test table from the shim's `tables`.
-                                tainted=bool(result.errors),
-                            )
 
         from ..errors import OttoError
         from .invoke import print_error, record_entered_argv, render_instrumentation_refusal
@@ -1838,7 +1941,13 @@ def entry(cache_stale: bool = False) -> None:
             # The record belongs to this invocation: an in-process caller that
             # drives the app next (a test, an embedding) must not inherit it.
             record_entered_argv(None)
-            if completion:
-                # After the answer is printed: a completer that answered from a
-                # table with moved files asked for the refresh behind it.
-                spawn_requested_refresh()
+            if cached is not None:
+                # After the answer is printed: what the view found due (or
+                # missing) goes to the refresher, which no answer waits for.
+                with contextlib.suppress(Exception):
+                    _queue_refresh(cached)
+            elif help_loaded:
+                # Root help had to load: the records it could not answer from
+                # go to the refresher, after the screen.
+                with contextlib.suppress(Exception):
+                    _queue_help_fills()

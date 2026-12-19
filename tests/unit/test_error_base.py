@@ -543,6 +543,11 @@ _SWEEP_EXCLUSIONS = frozenset(
         # import nothing of otto (the per-TAB import budget), so OttoError is
         # unreachable there by design. Caught in-module; never escapes.
         "Handover",
+        # The completion refresher's per-build deadline, raised from SIGALRM
+        # possibly mid-import of an init module: a BaseException on purpose,
+        # in otto.errors.UNCONTAINABLE, so no containment seam and no
+        # `except Exception` absorbs it. Never an error a caller handles.
+        "RefreshTimeout",
         # read_json_file's decode signal. otto.models.base is the leaf that
         # imports no other otto module, so OttoError is unreachable there by
         # design. Both callers (JsonFileSource.read and the lab reader in

@@ -314,6 +314,9 @@ def _resolve_short_types(app, env, node, contnode):
 # Also covers module-alias refs (e.g. ``rt.LocalPortForward`` where ``rt``
 # is ``from . import options as rt`` in host/option_specs.py).
 _INTERNAL_ALIASES = {
+    # otto.subcache: the TAB's view of the sub-caches, named bare in the string
+    # annotations of otto.registry and otto.cli.main (imported for annotations only).
+    "NamesView": "otto.subcache.NamesView",
     # otto.host.remote_host
     "OsType": "otto.host.remote_host.OsType",
     # otto.pre_lab_scope: the per-project scope record alias, named bare in the

@@ -72,6 +72,20 @@ def test_surfaces_table_well_formed():
         "run_help_project",
         "dispatch_project_warm",
         "completion_project_warm",
+        "completion_labs_warm",
+        "completion_host_verbs_warm",
+        "completion_instructions_warm",
+        "completion_options_warm",
+        "completion_instruction_options_warm",
+        "completion_project_due",
+        "completion_project_cold",
+        "completion_labs_cold",
+        "completion_host_cold",
+        "completion_host_verbs_cold",
+        "completion_instructions_cold",
+        "completion_options_cold",
+        "completion_instruction_options_cold",
+        "completion_test_cold",
         "completion_project_handover",
         "completion_host_warm",
         "completion_test_warm",
@@ -108,6 +122,7 @@ def test_surfaces_table_well_formed():
         ),
         "tracked_host_probe",
         "tracked_host_power",
+        "tracked_refresher_due",
     }
     assert set(keys) == gated | tracked
     assert {s.key for s in harness.SURFACES if s.tracked} == tracked
@@ -219,6 +234,13 @@ def test_import_budget(surface, request):
         violations = harness.check_surface(surface, result, floor_file_ops=floor)
     assert not violations, "\n".join(violations)
     assert result["file_ops"]["total"] > 0, result["file_ops"]
+    # The sub-cache modules are new: no surface that existed before them may pay
+    # for them (help_project and completion_project_handover once did, through
+    # the cache switch, the host-enumeration deadline and the atomic write). A
+    # surface that reads the sub-caches is the one place this may change.
+    new_modules = {"otto.subcache", "otto.atomic_file", "otto.config.subcache_store"}
+    loaded = new_modules & set(result["modules"])
+    assert loaded <= _SUBCACHE_READERS.get(_reads_subcaches(surface), set()), surface.key
     if surface.key == "run_help_project":
         assert "otto.host.host" not in result["modules"]
     if surface.key in ("host_local_put", "host_local_get"):
@@ -228,11 +250,43 @@ def test_import_budget(surface, request):
         assert "ssh" not in result["file_ops"]["by_process"], result["file_ops"]["by_process"]
 
 
+_SUBCACHE_READERS = {
+    "tab": {"otto.subcache", "otto.atomic_file", "otto.config.subcache_store"},
+    "tables": {"otto.subcache"},
+    "help": {"otto.subcache", "otto.atomic_file"},
+}
+"""What each kind of sub-cache reader may load of the new modules: a TAB reads its
+records (and a handover's completer the ``tunnels`` and ``docker_observed`` ones); a
+test run reads and writes its projects' test tables, which are records too; root help
+reads the two records its screen needs and, when it had to load, queues the refresher
+as a TAB does (the lock's owner file is written by ``otto.atomic_file``), but never
+loads the records' writer (``otto.config.subcache_store``)."""
+
+_TABLE_READERS = frozenset({"test_project"})
+"""The surfaces that run a test session, which reads the test tables."""
+
+_ROOT_HELP_READERS = frozenset({"help_project", "help_project_warm"})
+"""The root-help surfaces over a project: cache-or-load reads the ``registered`` and
+``projects`` records before deciding (``otto.cli.main._cached_names_payload``)."""
+
+
+def _reads_subcaches(surface) -> "str | None":
+    """The kind of sub-cache reader *surface* is (a :data:`_SUBCACHE_READERS` key), or ``None``."""
+    if "_OTTO_COMPLETE" in dict(surface.env_extra):
+        return "tab"
+    if surface.key in _ROOT_HELP_READERS:
+        return "help"
+    return "tables" if surface.key in _TABLE_READERS else None
+
+
 def test_measure_reports_io_counts():
     """The payload's I/O is strace's file operations, in the shape the ceilings store."""
     result = harness.measure(["python"])
     ops = result["file_ops"]
-    assert set(ops) == {"total", "workspace", "by_bucket", "by_process", "by_path"}
+    assert set(ops) == {
+        "total", "workspace", "by_bucket", "by_process", "by_path",
+        "cache_read_bytes", "cache_io_calls", "cache_read_by_path",
+    }  # fmt: skip
     assert isinstance(ops["total"], int)
     assert isinstance(ops["workspace"], int)
     # Importing otto touches files. Zero here means strace observed nothing.
@@ -500,14 +554,14 @@ def test_project_bearing_surfaces_actually_find_the_generated_project():
     project (the shim answers ``--version``), and the warm surfaces answer from
     the cache. Every measurement is cold by construction (a fresh
     ``OTTO_HOME`` per call), so a cold ``--help`` takes the full load, and
-    the full load stats every path the ``names`` digest keys on. It reads no
-    test file (a rebuild does not), so the bound is a CONTROL: the same
-    command pointed at a project that does not exist, plus one operation per
-    ``names`` key path inside the generated project. A stat of the ``OTTO_HOME``
-    directory alone cannot clear it.
+    the full load reads every path discovery loads a project from (its
+    ``settings.toml`` and its ``.otto/``, the ``projects`` sub-cache's inputs).
+    It reads no test file, so the bound is a CONTROL: the same command pointed
+    at a project that does not exist, plus one operation per such path inside
+    the generated project. A stat of the ``OTTO_HOME`` directory alone cannot
+    clear it.
     """
-    from otto.config.cache_sections import section_by_name
-    from otto.config.project import Project
+    from otto.config.scope import TOML_SETTINGS_PATH, lists_dir
 
     surface = harness.surface_by_key("help_project")
     live = harness.measure_surface(surface)["file_ops"]["workspace"]
@@ -519,7 +573,7 @@ def test_project_bearing_surfaces_actually_find_the_generated_project():
         surface.argv, bootstrap=surface.bootstrap, real_entry=surface.real_entry, env=env
     )["file_ops"]["workspace"]
 
-    keys = set(section_by_name("names").key_paths([Project(root=project_root)]))
+    keys = {project_root / TOML_SETTINGS_PATH, lists_dir(project_root)}
     in_project = [p for p in keys if project_root in p.parents]
     assert in_project, "the generated project declares no settings or init module"
     assert live >= dead + len(in_project), (
@@ -623,23 +677,22 @@ def test_name_only_surfaces_execute_no_test_modules():
 
 
 def test_warm_help_of_a_project_without_an_inventory_loads_no_inventory_builder():
-    """Root help keys its cached names on the inventory; declaring none must cost nothing.
+    """Warm root help reads its records alone: it decides nothing about the inventory.
 
     The generated project declares no inventory, which is the common case.
-    Its warm ``otto --help`` used to import :mod:`otto.inventory.config`, and
+    Its warm ``otto --help`` once imported :mod:`otto.inventory.config`, and
     with it the inventory records and the host specifications, only to learn
-    that the view is empty (#455): about a fifth of the command's time. The
-    answer comes from :mod:`otto.inventory.declarations` now, which must be
-    what was loaded, or this run never asked.
+    that the view is empty (#455): about a fifth of the command's time. Then
+    :mod:`otto.inventory.declarations` answered; now the ``registered`` and
+    ``projects`` records do, whose inputs the refresher checks, so the screen
+    asks no inventory question at all. The positive control is that the run
+    read the records (it loaded :mod:`otto.subcache`).
     """
+    inventory = ("otto.inventory.declarations", "otto.inventory.config", "otto.models.inventory")
     mods = harness.measure_surface(harness.surface_by_key("help_project_warm"))["modules"]
-    assert "otto.inventory.declarations" in mods
-    builders = [
-        m
-        for m in mods
-        if m in ("otto.inventory.config", "otto.models.inventory", "otto.host.specs")
-    ]
-    assert builders == [], f"warm help loaded the inventory builder: {builders}"
+    assert "otto.subcache" in mods, "control: warm help read its records"
+    loaded = [m for m in mods if m in (*inventory, "otto.host.specs")]
+    assert loaded == [], f"warm help asked about the inventory: {loaded}"
 
 
 def test_help_io_does_not_scale_with_corpus_size():
@@ -1011,36 +1064,148 @@ def test_dispatch_io_does_not_scale_with_corpus_size():
 def test_cold_rebuild_does_not_scale_with_corpus_size():
     """A cold rebuild reads nothing of the test corpus: O(1), like every other help and TAB.
 
-    Cold ``help_project`` rebuilds the ``names`` and ``shim`` sections, whose key
-    sets are the settings, the init trees and the lab files. Test names come
-    only from pytest's collections (the per-file table), so a rebuild neither
-    walks nor stats a test file: between 50 files/5 dirs and 200 files/20
-    dirs its workspace I/O holds, with the same tolerance as the warm pins.
+    ``completion_project_cold``: a TAB on a fresh home has the refresher build
+    the sub-caches it reads, whose inputs are the settings, the init trees and
+    the lab files. Test names come only from pytest's collections (the test
+    tables, which ``otto <TAB>`` never reads), so neither the TAB nor the
+    refresher walks or stats a test file: between 50 files/5 dirs and 200
+    files/20 dirs the workspace I/O of the two together holds, with the same
+    tolerance as the warm pins.
     """
     import dataclasses
 
-    base = harness.surface_by_key("help_project")
+    base = harness.surface_by_key("completion_project_cold")
     small = dataclasses.replace(base, key="rebuild_small", project_files=50, project_dirs_count=5)
     large = dataclasses.replace(base, key="rebuild_large", project_files=200, project_dirs_count=20)
-    ops_small = harness.measure_surface(small)["file_ops"]
-    ops_large = harness.measure_surface(large)["file_ops"]
-    assert ops_large["workspace"] - ops_small["workspace"] <= 5, (
-        f"cold rebuild workspace I/O scales with corpus: "
-        f"{ops_small['workspace']} -> {ops_large['workspace']}"
+
+    def workspace(surface) -> int:
+        result = harness.measure_surface(surface)
+        assert harness.check_exit(surface, result) == [], surface.key
+        return result["file_ops"]["workspace"] + result["refresher_file_ops"]["workspace"]
+
+    ops_small, ops_large = workspace(small), workspace(large)
+    assert ops_large - ops_small <= 5, (
+        f"cold rebuild workspace I/O scales with corpus: {ops_small} -> {ops_large}"
     )
+
+
+def test_a_warm_tab_does_not_scale_with_the_init_file_count():
+    """A window TAB opens records, never the init files the records were built from.
+
+    ``completion_project_warm`` with an init that loads 5 files and one that
+    loads 50: the refresher stats them all at its check, and the TAB none,
+    with the tolerances of the corpus pins.
+    """
+    import dataclasses
+
+    base = harness.surface_by_key("completion_project_warm")
+    few = dataclasses.replace(base, key="init_few", init_modules=5)
+    many = dataclasses.replace(base, key="init_many", init_modules=50)
+    measured = {s.key: harness.measure_surface(s) for s in (few, many)}
+    for surface in (few, many):
+        assert harness.check_exit(surface, measured[surface.key]) == [], surface.key
+    ops_few, ops_many = measured["init_few"]["file_ops"], measured["init_many"]["file_ops"]
+    assert ops_many["workspace"] - ops_few["workspace"] <= 5, (ops_few, ops_many)
+    assert ops_many["total"] - ops_few["total"] <= 15, (ops_few["total"], ops_many["total"])
+
+
+def test_every_window_surface_proves_it_started_no_refresher():
+    """A window TAB that started the refresher measured a build or a queue, not the window leg."""
+    window = [s for s in harness.SURFACES if s.window_leg]
+    assert {s.key for s in window} >= {f"completion_{kind}_warm" for kind in harness.TAB_KINDS}
+    for surface in window:
+        assert {"subprocess", "otto.subcache_refresh"} <= set(surface.expect_not_loaded), (
+            surface.key
+        )
+        assert surface.cache_unchanged, surface.key
+        assert surface.subcache_state == "window", surface.key
+    shim_window = [
+        s
+        for s in harness.SURFACES
+        if s.key.startswith("completion_")
+        and s.subcache_state == "window"
+        and set(harness.SHIM_DENY) <= set(s.expect_not_loaded)
+    ]
+    assert all(s.window_leg for s in shim_window), "every warm TAB the shim answers"
+
+
+def test_a_cold_surface_proves_it_built_and_answered():
+    """A ``missing`` TAB must print its answer, so the build it waited for really finished.
+
+    Cold root help is ``missing`` too: it queues the refresher and waits for
+    nothing, so it is held only to having started one (:func:`harness._hands_off`,
+    the ``missing`` ending of ``measure_surface``)."""
+    cold = [s for s in harness.SURFACES if s.subcache_state == "missing"]
+    tabs = {f"completion_{kind}_cold" for kind in harness.TAB_KINDS}
+    assert {s.key for s in cold} == tabs | {"help_project"}
+    assert all(harness._hands_off(s) for s in cold)
+    assert not harness.surface_by_key("help_project").warm
+    for surface in (s for s in cold if s.key in tabs):
+        assert surface.expect_answer, surface.key
+        assert not surface.warm, surface.key
+        assert harness.TAB_BUILD_TIMEOUT in surface.env_extra, surface.key
+    # One measured: its refresher wrote refresher.json and is counted apart.
+    surface = harness.surface_by_key("completion_labs_cold")
+    result = harness.measure_surface(surface)
+    assert harness.check_exit(surface, result) == []
+    assert result["refresher_file_ops"]["total"] > 0
+
+
+def test_the_tab_build_timeout_names_otto_s_own_variable():
+    from otto.subcache import BUILD_TIMEOUT_ENV_VAR
+
+    assert harness.TAB_BUILD_TIMEOUT[0] == BUILD_TIMEOUT_ENV_VAR
+
+
+_PADDING_BODY = """
+import json
+from pathlib import Path
+from otto.config.completion_cache import _atomic_write_json, subcache_dir
+from otto.subcache import read_record, record_ids, record_path
+
+directory = str(subcache_dir())
+padded = 0
+for sub_id in record_ids(directory):
+    if sub_id == "labs_hosts" or sub_id.startswith("tests-"):
+        path = record_path(directory, sub_id)
+        record = read_record(path)
+        obj = record.to_json()
+        obj["payload"]["padding"] = "x" * 1_000_000
+        _atomic_write_json(Path(path), obj)
+        padded += 1
+print(json.dumps({"wrote": padded}))
+"""
+"""Grow the labs-and-hosts record and every test table by a megabyte each."""
+
+
+def test_a_tab_reads_only_the_sub_caches_its_words_need(monkeypatch):
+    """``otto run <TAB>``'s bytes read hold when an unrelated sub-cache grows by a megabyte."""
+    import dataclasses
+
+    monkeypatch.setitem(harness.POST_SEED_WRITERS, "padding", _PADDING_BODY)
+    base = harness.surface_by_key("completion_instructions_warm")
+    padded = dataclasses.replace(base, key="instructions_padded", post_seed="padding")
+    measured = {s.key: harness.measure_surface(s) for s in (base, padded)}
+    for surface in (base, padded):
+        assert harness.check_exit(surface, measured[surface.key]) == [], surface.key
+    plain = measured[base.key]["file_ops"]["cache_read_bytes"]
+    grown = measured[padded.key]["file_ops"]["cache_read_bytes"]
+    assert plain > 0
+    assert abs(grown - plain) < 1000, f"`otto run <TAB>` read {plain} B, then {grown} B"
 
 
 def test_a_test_name_tab_does_not_scale_with_corpus_size():
     """A test-name TAB answered by the shim is O(1) in the corpus: it never stats the test tree.
 
     ``completion_test_warm`` at two corpus sizes. Its seed is the same TAB on
-    a cold home: it hands over, and the full path rebuilds the sections and
-    waits once for the collect child's whole-tree table, which starts the
-    check window. The measured TAB is answered by the shim from that table:
-    it reads the table and stats the ``env`` (the pytest configs, the
-    settings, site-packages), and the check of what the table tracks is the
-    detached collect child's, once a window has lapsed. Each measurement's
-    verdict proves the shim answered and started no collect child. Between
+    a cold home: the refresher builds the sub-caches and the project's test
+    table while the TAB waits, which starts the table's check window. The
+    measured TAB is answered by the shim from that table: it reads the
+    table and stats its ``env``'s interpreter half (the settings and
+    site-packages; the pytest configs are the table record's inputs, which
+    only the refresher stats), and the check of what the table tracks is the
+    refresher's, once a window has lapsed. Each measurement's verdict proves
+    the shim answered. Between
     50 files/5 dirs and 200 files/20 dirs its I/O holds, with the tolerance
     the other O(1) pins use (Chris, 2026-09-28: a warm TAB's file ops must
     not grow with the corpus; on NFS each is a round trip).
@@ -2009,14 +2174,18 @@ def test_default_fields_check_nothing_new():
     assert surface.expect_answer_exact is None
     assert surface.seed_env_remove == ()
     assert surface.post_seed is None
-    assert (surface.cache_unchanged, surface.stat_leg) == (False, False)
-    proven = {s.key: (s.cache_unchanged, s.stat_leg) for s in harness.SURFACES}
+    assert (surface.cache_unchanged, surface.window_leg) == (False, False)
+    assert (surface.subcache_state, surface.counts_refresher, surface.init_modules) == (
+        "window",
+        False,
+        1,
+    )
+    proven = {s.key: (s.cache_unchanged, s.window_leg) for s in harness.SURFACES}
+    window = {f"completion_{kind}_warm": (True, True) for kind in harness.TAB_KINDS}
     assert {k: v for k, v in proven.items() if v != (False, False)} == {
-        "completion_project_warm": (True, True),
-        "completion_project_handover": (True, False),
-        "completion_host_warm": (True, True),
-        "completion_test_warm": (True, True),
+        **window,
         "completion_docker_observed_warm": (True, True),
+        "completion_project_handover": (True, False),
         "completion_hosts_past_sep_handover": (True, False),
         "completion_remote_path_hit": (True, False),
         "completion_remote_path_hit_reserved": (True, False),
@@ -2035,8 +2204,8 @@ def test_default_fields_check_nothing_new():
         "completion_remote_path_hit_reserved": ("_OTTO_COMPLETE", "COMP_WORDS", "COMP_CWORD"),
     }
     for s in harness.SURFACES:
-        if s.key.startswith("completion_"):
-            continue
+        if s.key.startswith("completion_") or s.counts_refresher:
+            continue  # a TAB, or the refresher a TAB started (it measures that TAB's run)
         assert s.expect_not_loaded == (), s.key
         assert s.expect_answer == (), s.key
         assert s.expect_answer_exact is None, s.key
@@ -2053,9 +2222,10 @@ def test_default_fields_check_nothing_new():
 
 def test_the_shim_surface_denies_the_shim_roots_and_names_its_answer():
     warm = harness.surface_by_key("completion_project_warm")
-    assert warm.expect_not_loaded == harness.SHIM_DENY
+    assert warm.expect_not_loaded == harness.WINDOW_DENY
     assert warm.expect_answer
     assert harness.SHIM_DENY == ("typer", "rich", "pydantic", "otto.cli", "otto.config")
+    assert (*harness.SHIM_DENY, "subprocess", "otto.subcache_refresh") == harness.WINDOW_DENY
 
 
 @pytest.mark.parametrize(

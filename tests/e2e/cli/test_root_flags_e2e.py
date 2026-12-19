@@ -44,6 +44,20 @@ def test_lab_show_depth_1(tmp_path: Path) -> None:
     assert_no_output_dir(tmp_path)  # queries lab state but touches no host — no run dir
 
 
+def _seed_cache_file(xdir: Path) -> Path:
+    """Write the workspace's ``completion_cache.json`` (the observed-state file); return it.
+
+    <xdir>/otto-home is the harness's own pinned layout (_otto_subprocess.py's
+    otto_subprocess_env) -- derived here rather than read back from an
+    OTTO_HOME override, so there is nothing to drift if that layout ever
+    changes an override would silently keep pointing at.
+    """
+    cache_file = xdir / "otto-home" / workspace_key([PROJECT_E2E]) / "completion_cache.json"
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    cache_file.write_text("{}")
+    return cache_file
+
+
 def test_cache_clear(tmp_path: Path) -> None:
     """`otto cache clear` removes the completion cache and reports what it removed.
 
@@ -52,10 +66,10 @@ def test_cache_clear(tmp_path: Path) -> None:
     old spelling is gone). No ``OTTO_HOME`` override needed: passing *xdir*
     already pins the harness's per-test home at ``<xdir>/otto-home``.
     """
-    # Seed a warm completion cache first — an unseeded workspace reports
-    # "nothing to remove", which contains neither "removed" nor "cache".
-    seed = run_otto(["--help"], xdir=tmp_path, roots=PROJECT_E2E)
-    assert seed.returncode == 0, seed.stderr
+    # Seed the workspace's cache file first (as a docker or tunnel listing
+    # writes it) — an unseeded workspace reports "nothing to remove", which
+    # contains neither "removed" nor "cache".
+    _seed_cache_file(tmp_path)
 
     r = run_otto(["cache", "clear"], xdir=tmp_path, roots=PROJECT_E2E)
     assert r.returncode == 0, r.stderr
@@ -66,15 +80,7 @@ def test_cache_clear(tmp_path: Path) -> None:
 
 def test_cache_prune_dry_run(tmp_path: Path) -> None:
     """`otto cache prune --dry-run` reports its plan without touching the filesystem."""
-    seed = run_otto(["--help"], xdir=tmp_path, roots=PROJECT_E2E)
-    assert seed.returncode == 0, seed.stderr
-
-    # <xdir>/otto-home is the harness's own pinned layout (_otto_subprocess.py's
-    # otto_subprocess_env) -- derived here rather than read back from an
-    # OTTO_HOME override, so there is nothing to drift if that layout ever
-    # changes an override would silently keep pointing at.
-    cache_file = tmp_path / "otto-home" / workspace_key([PROJECT_E2E]) / "completion_cache.json"
-    assert cache_file.exists()
+    cache_file = _seed_cache_file(tmp_path)
 
     # --age 0: the default 60-day cutoff would exempt a just-seeded cache
     # entirely, and the plan would list nothing.

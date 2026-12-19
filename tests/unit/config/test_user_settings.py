@@ -206,8 +206,9 @@ def test_the_memo_holds_one_entry_across_homes(tmp_path, monkeypatch):
 
 # The resolver, which also owns the tomlkit edit (`set_cache_enabled`).
 _CACHE_TABLE_READERS = {"config/user_settings.py"}
-# The only file that may call cache_enabled(): the one switch (the resolver only defines it).
+# The only files that may call cache_enabled(): the one switch (the resolver only defines it).
 _CACHE_ENABLED_CALLERS = {
+    # workspace_cache_home: the completion cache's one switch on the otto side.
     "config/completion_cache.py",
     # the declared-list render cache honours the same switch on its read and its write.
     "config/declared_cache.py",
@@ -256,6 +257,90 @@ def test_only_the_one_switch_calls_cache_enabled():
     }
     assert "config/completion_cache.py" in callers  # the guard sees the one switch
     assert callers <= _CACHE_ENABLED_CALLERS
+
+
+def test_only_the_resolver_writes_the_sentinel():
+    """The sentinel mirrors the setting, so only ``cache_enabled``'s module writes it."""
+    import ast
+
+    def called(node):
+        fn = node.func
+        return (isinstance(fn, ast.Name) and fn.id == "write_cache_disabled") or (
+            isinstance(fn, ast.Attribute) and fn.attr == "write_cache_disabled"
+        )
+
+    callers = {
+        rel
+        for rel, f in _src_files()
+        if any(isinstance(n, ast.Call) and called(n) for n in ast.walk(ast.parse(f.read_text())))
+    }
+    assert callers == {"config/user_settings.py"}
+
+
+def test_a_hand_edit_to_off_is_mirrored_by_the_next_resolution():
+    """A hand edit to `enabled = false`: the next ``cache_enabled()`` writes the sentinel."""
+    from otto.config.user_settings import cache_enabled
+    from otto.home_root import DISABLED_SENTINEL, cache_disabled
+
+    path = _own_file("[cache]\nenabled = false\n")
+    home = path.parent
+    assert not (home / DISABLED_SENTINEL).exists()
+
+    assert not cache_enabled().on
+    assert cache_disabled(str(home)) is True
+
+
+def test_resolving_on_touches_nothing(monkeypatch):
+    """With the cache on, ``cache_enabled()`` does not touch the sentinel at all."""
+    from otto import home_root
+    from otto.config.user_settings import cache_enabled
+
+    def refuse(*_a, **_kw):
+        raise AssertionError("a cache-on resolution touched the sentinel")
+
+    monkeypatch.setattr(home_root, "cache_disabled", refuse)
+    monkeypatch.setattr(home_root, "write_cache_disabled", refuse)
+    _own_file("[cache]\nenabled = true\n")
+    assert cache_enabled().on
+    assert cache_enabled().on
+
+
+def test_a_stale_sentinel_is_removed_by_its_reader_and_rewritten_only_while_off():
+    from otto.config.user_settings import cache_enabled, clear_user_settings_memo
+    from otto.home_root import DISABLED_SENTINEL, cache_disabled
+
+    path = _own_file("[cache]\nenabled = false\n")
+    home = path.parent
+    assert not cache_enabled().on
+    assert (home / DISABLED_SENTINEL).exists()
+
+    path.write_text("[cache]\nenabled = true\n")  # by hand: the sentinel is now stale
+    clear_user_settings_memo()
+    assert cache_enabled().on
+    assert (home / DISABLED_SENTINEL).exists()  # resolving on touched nothing
+    assert cache_disabled(str(home)) is None  # the reader (a TAB) drops it and hands over
+    assert not (home / DISABLED_SENTINEL).exists()
+
+    path.write_text("[cache]\nenabled = false\n# off again\n")
+    clear_user_settings_memo()
+    assert not cache_enabled().on
+    assert cache_disabled(str(home)) is True
+
+
+def test_the_off_mirror_is_checked_once_per_process(monkeypatch):
+    """A command that resolves the setting at every cache site reads the sentinel once."""
+    from otto import home_root
+    from otto.config.user_settings import cache_enabled
+
+    calls: list[str] = []
+    real = home_root.cache_disabled
+    monkeypatch.setattr(
+        home_root, "cache_disabled", lambda home: (calls.append(home), real(home))[1]
+    )
+    _own_file("[cache]\nenabled = false\n")
+    for _ in range(3):
+        assert not cache_enabled().on
+    assert len(calls) == 1
 
 
 def test_the_settings_stat_is_taken_once_and_survives_a_broken_file():

@@ -105,6 +105,12 @@ depends_on = ["otto.host", "otto.version", "otto.errors", "otto.result", "otto.c
 [[modules]]
 path = "otto.cli"
 layer = "entry"
+# otto.subcache: `otto cache info` lists the sub-cache records (record_ids),
+# and root help reads them (main._cached_names_payload). Function-local.
+# otto._shim_complete: a Typer TAB reads the sub-caches its words need through
+# the shim's own bounded read (answer_words), so both paths decide one way.
+# otto.subcache_refresh: the fast paths queue what they found due after the
+# answer (main._queue_refresh). Both function-local, stdlib-only leaves.
 # otto.session: the root callback and invoke.py render the library's typed
 # refusals and call its project, lab, dependency and logging decisions.
 # otto.inventory: inventory.py's `otto inventory` verbs build, query and cache
@@ -122,8 +128,6 @@ layer = "entry"
 # make_app factory, and this file was not updated alongside).
 # otto.invocation: the root callback installs the run's policy, and
 # ensure_lab_context builds the context on it.
-# otto._shim_complete: cache.py's inspect verbs read the shim's own answer
-# (inspect_shim, inspect_tests).
 # otto.labs: the `--lab` grammar (split_lab_names, LAB_SEPARATOR) is the lab
 # model's, in otto.labs.loader. Function-local, so no verb's `--help` loads it.
 # otto.layout: `otto cov report`'s default --dir and each run dir's cov/ (cov_dir,
@@ -136,7 +140,7 @@ layer = "entry"
 # through failure_reason, the one "error as a line" decision (a settings
 # ValidationError compacted). Function-local, in the error branch. A
 # foundation leaf: downward, no cycle.
-depends_on = ["otto._agent_skills", "otto._shim_complete", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.params", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.config.corpus_snapshot", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope", "otto.models.base"]
+depends_on = ["otto._agent_skills", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.params", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope", "otto.models.base", "otto.subcache", "otto._shim_complete", "otto.subcache_refresh"]
 
 [[modules]]
 path = "otto.config"
@@ -195,11 +199,28 @@ depends_on = [
     # otto.config.corpus_snapshot: the one stat classification every digest
     # and stored stat triple uses.
     "otto.config.corpus_snapshot",
-    # otto.home_root: the OTTO_HOME variable's name, beside its one reader.
-    "otto.home_root",
     # otto.templating: the completion cache abandons a template render that
     # outlives its budget through the templating core's cancellation seam.
     "otto.templating",
+    # otto.subcache: the sub-cache registry and record format that
+    # subcache_store writes through, imported inside its functions. A
+    # stdlib-only foundation leaf: no cycle.
+    "otto.subcache",
+    # otto.subcache_refresh: the refresher lock, requests and spawn that the
+    # refresher (otto.config.refresher) drains under and the store publishes
+    # under (imported inside its functions); the collect child's environment
+    # is its spawn_environ. A stdlib-only foundation leaf: no cycle.
+    "otto.subcache_refresh",
+    # otto.home_root: where the sub-cache records live (schema_dir,
+    # record_path) and the daily TTL, which completion_cache's subcache_dir
+    # and an ordinary command's fill gate (fill_due) read without loading
+    # otto.subcache. A stdlib leaf every surface already loads.
+    "otto.home_root",
+    # otto._shim_complete: a test-name completer reads each project's test
+    # table through the shim's own reader (collected_tests.completion_view:
+    # table_view, every_root), so both paths answer one way. Imported inside
+    # the function; a stdlib-only foundation leaf: no cycle.
+    "otto._shim_complete",
     # otto.pre_lab_scope: the completion cache validates the scope records and
     # entry scope fields it serves with the leaf's validators (the shim reads
     # through the same ones), and the tree writer marks its contexts with the
@@ -273,8 +294,10 @@ layer = "specs"
 # loads with it (§4.3). otto.models.base parses the file
 # (load_toml_settings), so a secret in it is wrapped from the parse on.
 # otto.config.corpus_snapshot classifies the file's stat, function-locally;
-# otto.utils writes `otto cache enable/disable`'s edit atomically.
-depends_on = ["otto.config.home", "otto.models", "otto.models.base", "otto.config.corpus_snapshot", "otto.utils"]
+# otto.utils writes `otto cache enable/disable`'s edit atomically;
+# otto.home_root names the file (USER_SETTINGS_FILENAME) and keeps the completion
+# cache's switch-off sentinel, which cache_enabled writes when it resolves off.
+depends_on = ["otto.config.home", "otto.models", "otto.models.base", "otto.config.corpus_snapshot", "otto.utils", "otto.home_root"]
 
 [[modules]]
 path = "otto.console"
@@ -1246,6 +1269,36 @@ layer = "foundation"
 depends_on = ["otto.errors"]
 
 [[modules]]
+path = "otto.atomic_file"
+layer = "foundation"
+# A mirror of otto.utils.atomic_write_bytes's write-then-rename for the completion
+# leaves, which may not import otto.utils (pinned by tests/unit/subcache/
+# test_atomic_file.py). A TAB may reach it, so it imports the standard library
+# only (tests/unit/test_shim.py).
+depends_on = []
+
+[[modules]]
+path = "otto.subcache"
+layer = "foundation"
+# The TAB-completion sub-caches: their registry, the record format, the reader's
+# due and stat rules and the bounded wait (a mirror of otto.utils.wait_for). The
+# completion shim reads it on a TAB, so it imports the standard library only
+# (tests/unit/test_shim.py), and otto.home_root: the switch-off sentinel, the home
+# and the OTTOPATH spelling that key the workspace a TAB reads.
+depends_on = ["otto.home_root"]
+
+[[modules]]
+path = "otto.subcache_refresh"
+layer = "foundation"
+# The one refresher per workspace: its NFS-safe directory lock (also each
+# record's publication lock), the requests, the cooldown and how a TAB starts
+# the detached refresher and waits for it. A TAB reaches it after its answer, so
+# it imports the standard library, otto.home_root (the path spelling every child
+# environment uses), otto.subcache (the schema layout and the bounded wait) and
+# otto.atomic_file (every tmp+rename) only (tests/unit/test_shim.py).
+depends_on = ["otto.home_root", "otto.subcache", "otto.atomic_file"]
+
+[[modules]]
 path = "otto.version"
 layer = "foundation"
 depends_on = []
@@ -1282,7 +1335,9 @@ layer = "foundation"
 # otto's home root and the default xdir ($OTTO_HOME/otto-xdir): the one reader
 # of OTTO_HOME. A leaf low enough for the host layer, imported by the
 # completion shim on every TAB, so it imports only os and typing at module level.
-depends_on = []
+# otto.atomic_file: the completion cache's switch-off sentinel is written through
+# it, inside the writer (only when the cache setting resolves off).
+depends_on = ["otto.atomic_file"]
 
 [[modules]]
 path = "otto.output_dir"
@@ -1296,11 +1351,12 @@ depends_on = ["otto.home_root", "otto.invocation", "otto.layout"]
 path = "otto._shim_complete"
 layer = "foundation"
 # The TAB answerer: standard library only, imported by the console shim before
-# anything else in otto on every TAB. `otto cache` inspects it. otto.home_root:
-# the one derivation of otto's home (os and typing only, like this module).
-# otto.pre_lab_scope: the scope rule (re and typing only), imported inside the
+# anything else in otto on every TAB. otto.pre_lab_scope: the scope rule (re and typing only), imported inside the
 # functions that filter a TAB by the run's projects, never at module level.
-depends_on = ["otto.home_root", "otto.pre_lab_scope"]
+# otto.subcache: the records a TAB reads (standard library and otto.home_root).
+# otto.subcache_refresh: the bounded build, imported only by a TAB that finds a
+# sub-cache missing.
+depends_on = ["otto.pre_lab_scope", "otto.subcache", "otto.subcache_refresh"]
 
 [[modules]]
 path = "otto._agent_skills"
@@ -1353,7 +1409,8 @@ depends_on = [
 path = "otto._shim"
 # The console entry: answers --version and a warm TAB before importing the CLI.
 layer = "entry"
-depends_on = ["otto.version", "otto._shim_complete", "otto._terminal", "otto.cli"]
+# otto.subcache_refresh: the due sub-caches are queued after the answer is written.
+depends_on = ["otto.version", "otto._shim_complete", "otto._terminal", "otto.cli", "otto.subcache_refresh"]
 
 [[modules]]
 path = "otto.__main__"

@@ -95,4 +95,4 @@ def test_the_realistic_init_imports_where_the_decorator_lives_beside_the_run_ver
         module.__dict__.update(attrs)
         monkeypatch.setitem(sys.modules, name, module)
     runpy.run_path(str(project / "pylib" / "genproject_instructions.py"))
-    assert registered == ["noop", "local_true"]
+    assert registered == ["noop", "with_option", "local_true"]

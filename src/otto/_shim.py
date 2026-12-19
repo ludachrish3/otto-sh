@@ -14,14 +14,14 @@ Both entry paths route here — the ``otto`` console script (``pyproject.toml``'
 path, so the two cannot diverge.
 
 A third trivial invocation is answered here too: a bash TAB
-(``_OTTO_COMPLETE=complete_bash``), served from the completion cache by
-``otto._shim_complete.answer_or_reason`` when the cache validates (the
-shim-completion spec). Nothing is written to stdout before that decision is
-made — the same rule the resolver itself follows. When the cache itself is what
-failed (not merely a TAB the shim does not model), the outcome's ``stale`` flag
-rides along to ``entry()`` so THIS TAB repairs the cache and the next one is
-answered from here again. A test-name TAB answered from a table whose files
-moved starts the collect child detached, after its answer is written.
+(``_OTTO_COMPLETE=complete_bash``), served from the completion sub-caches by
+``otto._shim_complete.answer_or_reason`` (the shim-completion spec, on the
+TAB-cache design of 2026-12-16). Nothing is written to stdout before that
+decision is made — the same rule the resolver itself follows. A TAB the shim
+does not model, or the cache switched off, falls through to ``entry()``. The
+sub-caches the answer found due are queued for the background refresher only
+after the answer is written (``otto.subcache_refresh.queue``): a TAB never
+waits on a refresh.
 
 ``otto skill ...`` is dispatched here as well, to ``otto.cli.skill`` alone: it
 installs files the wheel ships, so it must run when no project loads.
@@ -161,18 +161,16 @@ def main() -> None:
         print(f"otto version: {get_version()}")  # noqa: T201
         raise SystemExit(0)
 
-    cache_stale = False
     if os.environ.get("_OTTO_COMPLETE") == "complete_bash":
-        # A bash TAB: answered from the completion cache by the standard
-        # library alone when the cache validates
-        # (docs/superpowers/specs/2026-09-04-shim-completion-design.md);
+        # A bash TAB: answered from the completion sub-caches by the standard
+        # library alone (docs/superpowers/specs/2026-09-04-shim-completion-design.md,
+        # docs/superpowers/specs/2026-12-16-tab-cache-subcaches-design.md);
         # anything else falls through to the full path below, which is always
         # right.
-        from ._shim_complete import answer_or_reason, spawn_refresh
+        from ._shim_complete import answer_or_reason
 
         environ = dict(os.environ)
         outcome = answer_or_reason(environ)
-        cache_stale = outcome.stale
         text = None if outcome.items is None else "\n".join(outcome.items)
         if text is not None:
             try:
@@ -189,11 +187,16 @@ def main() -> None:
                 # same TAB the way click does.
                 pass
             else:
-                if outcome.refresh is not None:
-                    # A test-name TAB answered from a table with moved paths: the
-                    # collect child re-reads them, started only now that the
-                    # shell has its answer, and never waited for.
-                    spawn_refresh(outcome.refresh, environ)
+                if outcome.refresh:
+                    # Sub-caches served past their window or TTL: the one
+                    # refresher rebuilds them, started (or asked, when it runs
+                    # already) only now that the shell has its answer, and never
+                    # waited for.
+                    import time
+
+                    from .subcache_refresh import queue
+
+                    queue(outcome.workspace, list(outcome.refresh), environ, time.time())
                 raise SystemExit(0)
 
     # pydantic looks for its plugins on the first model build by opening
@@ -231,4 +234,4 @@ def main() -> None:
 
     from .cli.main import entry
 
-    entry(cache_stale=cache_stale)
+    entry()

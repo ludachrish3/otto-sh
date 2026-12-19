@@ -55,8 +55,11 @@ def stub_param_from_row(row: dict[str, Any]) -> inspect.Parameter:
     lands where the live parameter puts it, but it suggests no value. The one
     builder of a stub parameter from a row.
     """
+    from ..subcache import full_row  # a stored row leaves its default fields out
+
+    row = full_row(row)
     flags = list(row.get("flags") or ())
-    nargs = int(row.get("nargs", 1))
+    nargs = int(row["nargs"])
     word: Any = tuple[tuple([str] * nargs)] if nargs > 1 else str  # ty: ignore[invalid-type-form] — a type built at runtime
     default: Any = None
     if not flags:

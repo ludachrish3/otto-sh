@@ -243,7 +243,8 @@ def test_a_report_row_carries_the_harness_s_ending_verdict():
     row = harness.report_row(_ssh_exec(), lab_error)
     assert set(row) == {
         "surface", "tier", "file_ops", "workspace", "exit", "ending", "proofs_skipped",
-        "by_bucket", "by_process", "by_path",
+        "by_bucket", "by_process", "by_path", "cache_read_bytes", "cache_io_calls",
+        "cache_read_by_path", "refresher_file_ops",
     }  # fmt: skip
     assert row["proofs_skipped"] == []
     assert row["exit"] == 1
@@ -625,3 +626,63 @@ def test_relative_names_the_bucket_and_the_path_under_its_root():
     assert BUCKETS.relative("/etc/hosts") == ("other", "/etc/hosts")
     for p in (f"{WS}x", "/src/otto/a.py", site + "rich/a.py", "/py/lib/python3.10/os.py", "/etc/h"):
         assert BUCKETS.relative(p)[0] == BUCKETS.bucket(p)
+
+
+# --- what a TAB reads of the cache, and the refresher it started -------------------------
+
+HOME = WS + "home/"
+"""The ``OTTO_HOME`` of :data:`IO_TRACE`, under the fixture root as a surface's is."""
+
+IO_TRACE = f"""\
+100 openat(AT_FDCWD, "{HOME}ws/completion/v40/builtin.json", O_RDONLY|O_CLOEXEC) = 3</x>
+100 read(3<{HOME}ws/completion/v40/builtin.json>, "{{\\"schema\\": 40"..., 51234) = 51233
+100 read(3<{HOME}ws/completion/v40/builtin.json>, "", 1) = 0
+100 read(4</py/lib/python3.10/os.pyc>, "\\x6f"..., 4096) = 4096
+100 read(5<{HOME}ws/completion/v40/registered.json>, <unfinished ...>
+101 newfstatat(AT_FDCWD, "{HOME}ws/x", 0xffff, 0) = 0
+100 <... read resumed>"{{"..., 4096) = 700
+100 write(1<pipe:[123]>, "run\\n", 4) = 4
+100 clone(child_stack=NULL, flags=CLONE_CHILD_SETTID|SIGCHLD) = 200
+200 execve("/venv/bin/otto", ["/venv/bin/otto"], 0xffff /* 3 vars */) = 0
+200 openat(AT_FDCWD, "{HOME}ws/completion/v40/registered.inputs.json", O_RDONLY) = 3</x>
+200 read(3<{HOME}ws/completion/v40/registered.inputs.json>, "["..., 9000) = 8999
+200 write(4<{HOME}ws/completion/v40/.registered.json.tmp>, "{{"..., 300) = 300
+200 clone3({{flags=CLONE_VM, exit_signal=SIGCHLD}}, 88 <unfinished ...>
+200 <... clone3 resumed>) = 201
+201 newfstatat(AT_FDCWD, "{WS}proj/x.py", 0xffff, 0) = 0
+"""
+"""A TAB (100) that reads two records, one read split by strace, and starts the
+refresher (200), which reads a sidecar, writes a record and starts a thread (201)."""
+
+
+def _parse_io(**split: "frozenset[str]"):
+    return harness.parse_file_ops(
+        IO_TRACE, workspace_prefixes=[WS], buckets=BUCKETS, cache_prefixes=[HOME], **split
+    )
+
+
+def test_bytes_read_from_the_cache_are_counted_apart_from_file_ops():
+    """A read names no path: it is no file operation, and under OTTO_HOME its bytes are kept."""
+    tab = _parse_io(excluding=frozenset({"200", "201"}))
+    assert tab.total == 2, "the open and the stat; no read, write or clone"
+    assert tab.cache_io_calls == 3, "two reads of builtin and the split one of registered"
+    assert tab.cache_read_bytes == 51233 + 700, "the resumed half's return is the split read's"
+    assert tab.cache_read_by_path == {
+        "workspace:home/ws/completion/v40/builtin.json": 51233,
+        "workspace:home/ws/completion/v40/registered.json": 700,
+    }
+
+
+def test_the_refresher_a_run_started_is_counted_apart():
+    parents = harness.process_parents(IO_TRACE)
+    assert parents == {"200": "100", "201": "200"}
+    tree = harness.started_tree(parents, "100", "200")
+    assert tree == {"200", "201"}
+    assert harness.started_tree(parents, "100", "201") == tree, "from the first one it started"
+    assert harness.started_tree(parents, "100", "999") == frozenset(), "another run's pid"
+    refresher = _parse_io(only=tree)
+    assert refresher.total == 3
+    assert refresher.by_process == {"otto": 2, "python": 1}
+    assert (refresher.cache_io_calls, refresher.cache_read_bytes) == (2, 8999)
+    tab = _parse_io(excluding=tree)
+    assert tab.total + refresher.total == _parse_io().total

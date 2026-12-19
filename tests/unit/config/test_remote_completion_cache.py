@@ -11,10 +11,10 @@ NOW = datetime(2026, 8, 6, 12, 0, 0, tzinfo=timezone.utc)
 
 @pytest.fixture
 def cache_file(tmp_path, monkeypatch):
-    """Point both cache modules' path resolution at tmp_path."""
+    """Point the workspace cache home, which the sidecar lives in, at tmp_path."""
     main = tmp_path / ".otto" / "completion_cache.json"
     main.parent.mkdir(parents=True)
-    monkeypatch.setattr("otto.config.completion_cache._cache_path", lambda: main)
+    monkeypatch.setattr("otto.config.completion_cache.workspace_cache_home", lambda: main.parent)
     return main.with_name("remote_completion_cache.json")
 
 
@@ -288,16 +288,16 @@ def test_clear_removes_file(cache_file):
 
 
 def test_caching_disabled_is_inert(tmp_path, monkeypatch):
-    """With ``_cache_path`` -> None every entry point no-ops.
+    """With ``workspace_cache_home`` -> None every entry point no-ops.
 
     DEFENSIVE, not reachable: the cache moved to the workspace home, which
-    is derived from ``OTTOPATH`` alone, so ``_cache_path`` no longer
+    is derived from ``OTTOPATH`` alone, so ``workspace_cache_home`` no longer
     has a "caching disabled" case and nothing in production returns None.
     The None is forced here because the branch still exists and the callers
     below still guard on it -- if that guard is ever removed, this is the
     test that should be deleted with it rather than quietly left passing.
     """
-    monkeypatch.setattr("otto.config.completion_cache._cache_path", lambda: None)
+    monkeypatch.setattr("otto.config.completion_cache.workspace_cache_home", lambda: None)
     from otto.config import remote_completion_cache as rcc
 
     rcc.store_listing("dut1", "/var", [rcc.ListingEntry(name="x", is_dir=True)], NOW)

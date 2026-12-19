@@ -557,12 +557,25 @@ def test_a_bad_late_registration_on_a_cache_walk_is_contained(monkeypatch, tmp_p
     assert module not in sys.modules
 
 
-def test_a_cold_tab_with_bad_entries_answers_and_prints_no_group_warning(tmp_path):
+def test_a_live_tab_with_bad_entries_answers_and_prints_no_group_warning(tmp_path):
+    """A TAB that loads the projects (the cache off) warns at startup, never in the group check.
+
+    With the cache on, a TAB loads no project in its own process (the refresher
+    builds what it needs), so the cache is off here: the full load runs, and
+    its startup warning is the positive control.
+    """
     import subprocess
 
+    from otto.home_root import USER_SETTINGS_FILENAME, write_cache_disabled
     from tests._fixtures.generated_project import generate_project
 
     project = generate_project(tmp_path, files=1, dirs=1)
+    home = tmp_path / "home"
+    home.mkdir()
+    settings = home / USER_SETTINGS_FILENAME
+    settings.write_text("[cache]\nenabled = false\n")
+    st = settings.stat()
+    write_cache_disabled(str(home), st.st_mtime_ns, st.st_size)
     (project / "pylib" / "genproject_instructions.py").write_text(
         "import otto\n\n\n@otto.options(verbs=['tset', 'cov nope'])\nclass Bad:\n    x: int = 0\n"
     )

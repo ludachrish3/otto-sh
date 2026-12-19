@@ -3,15 +3,17 @@
 The read side of completion's outlet (``otto.labs.drops``). Driven through
 ``cache_app`` with ``CliRunner`` like the rest of ``test_cache_cli.py``, but
 against a REAL parsed project under ``OTTOPATH`` — the block runs
-discovery, reads the workspace's ``names`` entry and describes the inventory
-as completion resolves it, so a stand-in would test nothing.
+discovery, reads the workspace's ``labs_hosts`` sub-cache record and
+describes the inventory as completion resolves it, so a stand-in would test
+nothing.
 """
 
 import json
 import re
+import time
+from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 from typer.testing import CliRunner
 
 import otto.config.completion_cache as cc
@@ -19,6 +21,7 @@ import otto.config.project as config_project
 from otto.inventory.config import BuiltBinding
 from tests._fixtures.labdata import write_lab_json
 from tests._fixtures.project_scaffold import make_project
+from tests._fixtures.subcache_records import write_fake_record
 
 runner = CliRunner()
 
@@ -72,17 +75,34 @@ def _workspace(tmp_path, monkeypatch, *, references: list[str], settings: str = 
     return project
 
 
+def _write_labs_hosts(
+    payload: "dict", *, built_at: "float | None" = None, ttl_seconds: int = 86400
+) -> None:
+    """Write this workspace's ``labs_hosts`` record carrying *payload*."""
+    directory = cc.subcache_dir()
+    assert directory is not None
+    stamp = time.time() if built_at is None else built_at
+    write_fake_record(
+        str(directory),
+        "labs_hosts",
+        payload,
+        built_at=stamp,
+        checked_at=stamp,
+        ttl_seconds=ttl_seconds,
+    )
+
+
 def _seed_cache() -> None:
-    """Write the names entry the way the slow path does, from the real collectors."""
+    """Write the ``labs_hosts`` record's hosts as its builder does, from the real collectors."""
     from otto.config.project import discover
 
     projects = discover().projects
     assert projects, "discovery found no project under OTTOPATH"
-    cc.write_cache(
-        projects,
-        instructions=[],
-        hosts=cc.collect_host_ids(projects),
-        host_drops=cc.collect_host_drops(projects),
+    _write_labs_hosts(
+        {
+            "hosts": cc.collect_host_ids(projects),
+            "host_drops": cc.collect_host_drops(projects),
+        }
     )
 
 
@@ -97,7 +117,8 @@ def test_info_explains_the_workspace_hosts_and_what_was_dropped(tmp_path, monkey
     assert result.exit_code == 0, result.output
     out = result.output
     assert "this workspace:" in out
-    assert "completion names: fresh" in out
+    assert "  labs_hosts: present, " in out
+    assert "due (" not in out
     assert "inventory: json:" in out
     assert "BROKEN" not in out
     assert (
@@ -110,60 +131,44 @@ def test_info_explains_the_workspace_hosts_and_what_was_dropped(tmp_path, monkey
 
 
 def test_info_says_a_deadline_answer_is_served_on_the_short_ttl(tmp_path, monkeypatch):
-    """A host source past its deadline: the entry is fresh, and kept only briefly (#744).
+    """A host source past its deadline: the record is fresh, and kept only briefly (#744).
 
-    The line says how long the incomplete answer is served before the next TAB
-    asks the source again, from the TTL the writer stored, never a second guess.
+    The line says when the incomplete answer is rebuilt, from the TTL the
+    builder stored, never a second guess.
     """
     from otto.cli.cache import cache_app
-    from otto.config.project import discover
 
     _workspace(tmp_path, monkeypatch, references=["dut-1"])
-    projects = discover().projects
     deadline = {"project": "invsut", "where": "w", "reason": "did not answer", "timed_out": True}
-    cc.write_cache(projects, instructions=[], hosts=["local"], host_drops=[deadline])
+    _write_labs_hosts({"hosts": ["local"], "host_drops": [deadline]}, ttl_seconds=300)
 
     result = runner.invoke(cache_app, ["info"])
 
     assert result.exit_code == 0, result.output
     out = result.output
-    assert "completion names: fresh" in out
-    assert "tainted" not in out
+    assert "  labs_hosts: present, " in out
+    assert "due (" not in out
     assert "[invsut] w: did not answer" in out
-    assert "a deadline: this answer is served for at most 5m, then a TAB asks again" in out
+    assert "a deadline: this answer is rebuilt after 5m, behind the next TAB that reads it" in out
 
 
-@pytest.mark.parametrize(
-    ("field", "value", "state"),
-    [("tainted", True, "tainted"), ("generated_at", 0, "expired")],
-)
-def test_info_promises_the_short_ttl_only_for_a_fresh_entry(
-    tmp_path, monkeypatch, field, value, state
-):
-    """A tainted or expired entry is not being served, so no TTL is promised (#744).
-
-    The drop and its reason still show: they are what the last enumeration said.
-    """
+def test_info_says_a_due_record_is_served_and_checked_behind_the_next_tab(tmp_path, monkeypatch):
+    """Past its TTL the record is still what a TAB is served; the drop it records still shows."""
     from otto.cli.cache import cache_app
-    from otto.config.project import discover
 
     _workspace(tmp_path, monkeypatch, references=["dut-1"])
-    projects = discover().projects
     deadline = {"project": "invsut", "where": "w", "reason": "did not answer", "timed_out": True}
-    cc.write_cache(projects, instructions=[], hosts=["local"], host_drops=[deadline])
-    path = cc._cache_path()
-    assert path is not None
-    data = json.loads(path.read_text())
-    data["sections"]["names"][field] = value
-    path.write_text(json.dumps(data))
+    _write_labs_hosts({"hosts": ["local"], "host_drops": [deadline]}, built_at=0, ttl_seconds=300)
 
     result = runner.invoke(cache_app, ["info"])
 
     assert result.exit_code == 0, result.output
     out = result.output
-    assert f"completion names: {state}" in out
+    assert re.search(
+        r"  labs_hosts: present, .+; due \(expired\): the next TAB that reads it has it checked",
+        out,
+    )
     assert "[invsut] w: did not answer" in out
-    assert "served for at most" not in out
 
 
 def test_info_says_none_dropped_when_every_entry_built(tmp_path, monkeypatch):
@@ -188,14 +193,13 @@ def test_info_reports_a_missing_entry_without_guessing_hosts(tmp_path, monkeypat
 
     assert result.exit_code == 0, result.output
     assert "no cached workspaces" in result.output
-    assert "completion names: missing" in result.output
+    assert "  labs_hosts: missing; the next TAB that reads it builds it" in result.output
     assert "hosts offered: unknown — no entry to read" in result.output
     assert "dropped" not in result.output
 
 
-def test_info_with_a_broken_inventory_promises_no_write(tmp_path, monkeypatch):
-    """The standing line must not say a TAB writes an entry when the BROKEN
-    inventory line right under it means nothing can (the digest is ephemeral)."""
+def test_info_with_a_broken_inventory_says_no_host_completes(tmp_path, monkeypatch):
+    """A BROKEN inventory is named, with what it costs: no host completes until it is fixed."""
     from otto.cli.cache import cache_app
 
     _workspace(tmp_path, monkeypatch, references=["dut-1"], settings=SETTINGS_BROKEN)
@@ -206,16 +210,12 @@ def test_info_with_a_broken_inventory_promises_no_write(tmp_path, monkeypatch):
     out = result.output
     assert "inventory: BROKEN" in out
     assert "parse failed: path: Field required" in out
-    expected = (
-        "completion names: missing — no entry yet; nothing is written while the inventory is broken"
-    )
-    assert expected in out
-    assert "writes one" not in out
-    assert "rebuilds it" not in out
+    assert "(no host completes until it is fixed)" in out
     assert "hosts offered: unknown — no entry to read" in out
 
 
-def test_info_with_an_unfingerprinted_inventory_promises_no_write(tmp_path, monkeypatch):
+def test_info_with_an_unfingerprinted_inventory_says_its_hosts_live_briefly(tmp_path, monkeypatch):
+    """No fingerprint, so no input moves when it does: its hosts last the live TTL (5m)."""
     from otto.cli.cache import cache_app
 
     _workspace(tmp_path, monkeypatch, references=["dut-1"])
@@ -231,9 +231,10 @@ def test_info_with_an_unfingerprinted_inventory_promises_no_write(tmp_path, monk
 
     assert result.exit_code == 0, result.output
     out = result.output
-    assert "inventory: probe:live — cannot report freshness, so completion never caches" in out
-    assert "nothing is written while the inventory cannot report freshness" in out
-    assert "writes one" not in out
+    assert (
+        "inventory: probe:live — cannot report freshness, so completion rebuilds its hosts "
+        "after 5m" in out
+    )
 
 
 def test_info_stays_home_wide_without_a_workspace(tmp_path, monkeypatch):
@@ -250,38 +251,22 @@ def test_info_stays_home_wide_without_a_workspace(tmp_path, monkeypatch):
     assert "this workspace" not in result.output
 
 
-def test_info_reports_the_shim_standing(tmp_path, monkeypatch):
-    from otto import _shim_complete as sc
+def test_info_names_the_sub_caches_a_tab_reads(tmp_path, monkeypatch):
     from otto.cli.cache import cache_app
+    from tests._fixtures.subcache_records import build_subcaches
 
     _workspace(tmp_path, monkeypatch, references=["dut-1"])
     out = runner.invoke(cache_app, ["info"]).output
-    assert "  shim: handing over — no cache file" in out  # no entry yet
-    # entry() writes the entry on any real invocation; write one the way it does.
-    from otto.cli.main import PENDING_SUBCMD_ARGS_KEY, app
-    from otto.config import completion_cache as cc
-    from otto.config.completion_tree import build_shim_payload
-
-    projects = config_project.discover().projects
-    cc.write_cache(
-        projects,
-        [],
-        [],
-        shim=build_shim_payload(projects, app=app, pending_key=PENDING_SUBCMD_ARGS_KEY),
-    )
+    assert "  builtin: missing; the next TAB that reads it builds it" in out
+    built = build_subcaches(config_project.discover().projects)
     out = runner.invoke(cache_app, ["info"]).output
-    assert "  shim: served (validated now)" in out
-    out = runner.invoke(cache_app, ["info"]).output
-    assert re.search(r"  shim: served \(validated \d+s ago\)", out), out
-    monkeypatch.setattr(sc, "inspect_shim", lambda path: "handing over — opaque inventory")
-    assert "  shim: handing over — opaque inventory" in runner.invoke(cache_app, ["info"]).output
+    for sub_id in built:
+        assert f"  {sub_id}: present, " in out
 
 
 def _tests_workspace(tmp_path, monkeypatch):
-    """A project with one test file, its names/shim entry written as a rebuild writes it."""
+    """A project with one test file, under its own home."""
     from otto import bootstrap as bs
-    from otto.cli.main import PENDING_SUBCMD_ARGS_KEY, app
-    from otto.config.completion_tree import build_shim_payload
 
     home = tmp_path / "home"
     home.mkdir()
@@ -294,14 +279,7 @@ def _tests_workspace(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("OTTOPATH", str(project))
     bs.invalidate()
-    projects = config_project.discover().projects
-    cc.write_cache(
-        projects,
-        [],
-        [],
-        shim=build_shim_payload(projects, app=app, pending_key=PENDING_SUBCMD_ARGS_KEY),
-    )
-    return project, projects
+    return project, config_project.discover().projects
 
 
 def _write_table(project_obj) -> None:
@@ -329,71 +307,14 @@ def _write_table(project_obj) -> None:
     ct.write_tables([table])
 
 
-def test_info_reports_what_the_next_test_name_tab_does(tmp_path, monkeypatch):
-    """The same checks a test-name TAB runs: seed, or answer and say when the check is due."""
-    import os
-    import time
-
-    from otto import _shim_complete as sc
+def test_info_names_a_test_table_among_the_sub_caches(tmp_path, monkeypatch):
+    from otto import subcache
     from otto.cli.cache import cache_app
 
-    project, [project_obj] = _tests_workspace(tmp_path, monkeypatch)
-    out = runner.invoke(cache_app, ["info"]).output
-    assert f"  test names: handing over — no test-names cache for {project_obj.root}" in out
-
+    _project, [project_obj] = _tests_workspace(tmp_path, monkeypatch)
     _write_table(project_obj)
     out = runner.invoke(cache_app, ["info"]).output
-    assert re.search(
-        r"  test names: served \(1 name; checked \d+s ago, the next check is due in \d+s\)", out
-    ), out
-
-    marker = cc._cache_path().parent / sc.MARKER_FILENAMES["tests"]
-    then = time.time() - sc.CHECK_WINDOW_SECONDS - 100
-    os.utime(marker, (then, then))
-    (project / "tests" / "test_a.py").write_text("def test_b():\n    pass\n")
-    out = runner.invoke(cache_app, ["info"]).output
-    assert re.search(
-        r"  test names: served \(1 name; last checked \d+s ago, a check is due\)", out
-    ), out
-
-    marker.unlink()
-    out = runner.invoke(cache_app, ["info"]).output
-    assert "  test names: served (1 name; no check recorded, a check is due)" in out
-
-
-def test_info_reports_the_collect_child(tmp_path, monkeypatch):
-    """Its lock and its cooldown: a detached child's failures are silent by design."""
-    import os
-    import time
-
-    from otto.cli.cache import cache_app
-
-    _tests_workspace(tmp_path, monkeypatch)
-    home = cc._cache_path().parent
-    assert "  collect child: idle" in runner.invoke(cache_app, ["info"]).output
-
-    lock = home / cc.COLLECT_LOCK_FILENAME
-    lock.write_text("1234")
-    out = runner.invoke(cache_app, ["info"]).output
-    assert re.search(r"  collect child: running \(it took the lock \d+s ago\)", out), out
-
-    old = time.time() - cc.COLLECT_LOCK_STALE_SECONDS - 60
-    os.utime(lock, (old, old))
-    out = runner.invoke(cache_app, ["info"]).output
-    assert re.search(
-        r"  collect child: none running; its lock is \d+m old, left by one that died, "
-        r"and the next one takes it over",
-        out,
-    ), out
-    lock.unlink()
-
-    cc.stamp_collect_cooldown("timed out")
-    out = runner.invoke(cache_app, ["info"]).output
-    assert re.search(
-        r"  collect child: cooling down — the last one failed \d+s ago \(timed out\); "
-        r"none starts for another \d+s",
-        out,
-    ), out
+    assert subcache.table_id(str(project_obj.root)) in out
 
 
 def test_info_reports_what_the_docker_cache_still_vouches_for(tmp_path, monkeypatch):
@@ -442,3 +363,232 @@ def test_info_drops_an_expired_sub_entry_and_lists_hosts_sorted(tmp_path, monkey
     assert result.exit_code == 0, result.output
     assert "  docker observed: images on alpha, zulu\n" in result.output
     assert "mike" not in result.output
+
+
+# ── one line per sub-cache, and whether the refresher runs ────────────────────
+
+
+def _frozen_now(monkeypatch) -> float:
+    """Stop the clock ``otto cache info`` reads, so the ages it prints are exact."""
+    now = time.time()
+    monkeypatch.setattr("otto.cli.cache.time.time", lambda: now)
+    return now
+
+
+def test_info_shows_each_subcache_with_its_age_ttl_check_reason_and_build(tmp_path, monkeypatch):
+    from otto.cli.cache import cache_app
+
+    _workspace(tmp_path, monkeypatch, references=["dut-1"])
+    now = _frozen_now(monkeypatch)
+    directory = cc.subcache_dir()
+    assert directory is not None
+    write_fake_record(
+        str(directory),
+        "registered",
+        {},
+        built_at=now - 180,
+        checked_at=now - 10,
+        build_seconds=1.2,
+        reason="settings.toml changed",
+        reason_at=now - 120,
+        inputs=[["a", 1, 2], ["b", 3, 4]],
+    )
+    write_fake_record(str(directory), "builtin", {}, built_at=now - 600, checked_at=now - 600)
+
+    out = runner.invoke(cache_app, ["info"]).output
+
+    assert (
+        "  registered: present, 3m old, ttl 1d, checked 10s ago, "
+        "last stale: settings.toml changed 2m ago, built in 1.2s, 2 inputs tracked\n" in out
+    )
+    assert (
+        "  builtin: present, 10m old, ttl 1d, checked 10m ago, built in 0.0s, 0 inputs tracked; "
+        "due (check window lapsed): the next TAB that reads it has it checked\n" in out
+    )
+    assert "  projects: missing; the next TAB that reads it builds it\n" in out
+    assert "  refresher: not running\n" in out
+    # Every fixed sub-cache has its line, in build order.
+    from otto.subcache import SPECS
+
+    ids = [line.split(":")[0].strip() for line in out.splitlines() if line.startswith("  ")]
+    assert [i for i in ids if i in {s.id for s in SPECS}] == [s.id for s in SPECS]
+
+
+def test_info_shows_a_failed_build_that_left_no_record(tmp_path, monkeypatch):
+    """A first build that failed left no record, only its failure: the line still says why."""
+    from otto.cli.cache import cache_app
+    from otto.config.subcache_store import record_failure
+
+    _workspace(tmp_path, monkeypatch, references=["dut-1"])
+    now = _frozen_now(monkeypatch)
+    directory = cc.subcache_dir()
+    assert directory is not None
+    record_failure(directory, "projects", "failed: boom", now - 30, previous=None)
+
+    out = runner.invoke(cache_app, ["info"]).output
+
+    assert (
+        "  projects: missing; the next TAB that reads it builds it; "
+        "last build failed 30s ago: failed: boom\n" in out
+    )
+
+
+def test_info_reads_records_and_stats_no_input(tmp_path, monkeypatch):
+    """The sub-cache lines come from the records and their sidecars: no input is statted."""
+    import os
+
+    from otto.cli.cache import cache_app
+
+    _workspace(tmp_path, monkeypatch, references=["dut-1"])
+    tracked = tmp_path / "tracked-input.py"
+    tracked.write_text("x = 1\n")
+    st = tracked.stat()
+    directory = cc.subcache_dir()
+    assert directory is not None
+    stamp = time.time() - 3600
+    for sub_id in ("builtin", "registered", "projects"):
+        write_fake_record(
+            str(directory),
+            sub_id,
+            {},
+            built_at=stamp,
+            checked_at=stamp,
+            inputs=[[str(tracked), st.st_mtime_ns, st.st_size]],
+        )
+    statted: list[str] = []
+    real_stat, real_lstat = os.stat, os.lstat
+
+    def stat(path, *args, **kwargs):
+        statted.append(os.fsdecode(path) if not isinstance(path, int) else "")
+        return real_stat(path, *args, **kwargs)
+
+    def lstat(path, *args, **kwargs):
+        statted.append(os.fsdecode(path))
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    monkeypatch.setattr(os, "lstat", lstat)
+    result = runner.invoke(cache_app, ["info"])
+
+    assert result.exit_code == 0, result.output
+    assert "  builtin: present, 1h old" in result.output
+    assert "1 inputs tracked" in result.output
+    assert str(tracked) not in statted
+
+
+def test_info_says_when_a_rebuild_is_running(tmp_path, monkeypatch):
+    import os
+
+    from otto import subcache_refresh as sr
+    from otto.cli.cache import cache_app
+
+    _workspace(tmp_path, monkeypatch, references=["dut-1"])
+    workspace = cc.workspace_cache_home()
+    assert workspace is not None
+    lock = sr.workspace_lock(str(workspace))
+    generation = lock.claim(os.getpid())
+    assert generation is not None
+    assert lock.beat(generation)
+    beat_at = Path(sr._owner_path(lock.path)).stat().st_mtime  # the heartbeat: the owner's mtime
+    monkeypatch.setattr("otto.cli.cache.time.time", lambda: beat_at + 42)
+
+    out = runner.invoke(cache_app, ["info"]).output
+
+    assert (
+        f"  refresher: running (pid {os.getpid()} on {sr.this_host()}, 1 build(s) started, "
+        "last beat 42s ago)\n" in out
+    )
+
+    lock.release(generation)
+    assert "  refresher: not running" in runner.invoke(cache_app, ["info"]).output
+
+
+def test_info_says_the_sub_caches_are_off_when_the_cache_is(tmp_path, monkeypatch):
+    from otto.cli.cache import cache_app
+    from tests._fixtures.user_settings import set_cache_enabled
+
+    _workspace(tmp_path, monkeypatch, references=["dut-1"])
+    set_cache_enabled(False)
+
+    out = runner.invoke(cache_app, ["info"]).output
+
+    assert "  sub-caches: off; completion runs live" in out
+    assert "refresher:" not in out
+
+
+def test_info_says_which_missing_sub_caches_no_tab_builds(tmp_path, monkeypatch):
+    """The registry decides each missing line: built for a TAB, only by commands, or gated off."""
+    from otto.cli.cache import cache_app
+
+    _workspace(tmp_path, monkeypatch, references=["dut-1"])
+    now = _frozen_now(monkeypatch)
+    directory = cc.subcache_dir()
+    assert directory is not None
+    write_fake_record(
+        str(directory), "registered", {"holders_source": False}, built_at=now, checked_at=now
+    )
+
+    out = runner.invoke(cache_app, ["info"]).output
+
+    assert "  tunnels: missing; only the commands that observe it write it\n" in out
+    assert "  docker_observed: missing; only the commands that observe it write it\n" in out
+    assert "  holders: missing; not built while nothing supplies it (holders_source)\n" in out
+    assert "  labs_hosts: missing; the next TAB that reads it builds it\n" in out
+
+    write_fake_record(
+        str(directory), "registered", {"holders_source": True}, built_at=now, checked_at=now
+    )
+    out = runner.invoke(cache_app, ["info"]).output
+    assert "  holders: missing; the next TAB that reads it builds it\n" in out
+
+
+def test_info_never_promises_a_tab_acts_on_a_due_or_unreadable_record_no_tab_builds(
+    tmp_path, monkeypatch
+):
+    """A due or unreadable record is worded from the registry too, as a missing one is.
+
+    ``tunnels`` past its 2-minute TTL is due, but no TAB queues it; a gated-off
+    ``holders`` is never read; an unreadable ``docker_observed`` waits for its
+    command. Only a sub-cache a TAB builds is promised a TAB's check.
+    """
+    from otto.cli.cache import cache_app
+
+    _workspace(tmp_path, monkeypatch, references=["dut-1"])
+    now = _frozen_now(monkeypatch)
+    directory = cc.subcache_dir()
+    assert directory is not None
+    old = now - 3 * 60
+    write_fake_record(
+        str(directory), "registered", {"holders_source": False}, built_at=now, checked_at=now
+    )
+    write_fake_record(str(directory), "tunnels", {}, built_at=old, checked_at=old, ttl_seconds=120)
+    write_fake_record(str(directory), "holders", {}, built_at=old, checked_at=old, ttl_seconds=120)
+    write_fake_record(
+        str(directory), "labs_hosts", {}, built_at=old, checked_at=old, ttl_seconds=120
+    )
+    (directory / "docker_observed.json").write_text("{not json")
+
+    lines = {
+        line.strip().split(":", 1)[0]: line.strip()
+        for line in runner.invoke(cache_app, ["info"]).output.splitlines()
+        if line.startswith("  ")
+    }
+
+    assert "the next TAB" not in lines["tunnels"], lines["tunnels"]
+    assert lines["tunnels"].endswith(": only the commands that observe it rewrite it")
+    assert lines["holders"].endswith(": not built while nothing supplies it (holders_source)")
+    assert lines["docker_observed"] == (
+        "docker_observed: unreadable; only the commands that observe it rewrite it"
+    )
+    assert lines["labs_hosts"].endswith(": the next TAB that reads it has it checked")
+
+
+def test_info_names_this_installations_records_directory(tmp_path, monkeypatch):
+    """Which ``completion/<store>`` this otto reads, and the version and location that name it."""
+    from otto.cli.cache import cache_app
+    from otto.home_root import INSTALL_DIR, OTTO_VERSION, store_name
+
+    _workspace(tmp_path, monkeypatch, references=["dut-1"])
+    out = runner.invoke(cache_app, ["info"]).output
+
+    assert f"  records: completion/{store_name()} (otto {OTTO_VERSION} at {INSTALL_DIR})\n" in out

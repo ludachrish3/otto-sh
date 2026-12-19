@@ -41,6 +41,7 @@ from pathlib import Path
 
 from otto.cli.builtin_commands import builtin_command_names
 from otto.config.env import without_otto_env
+from otto.subcache import BUILD_TIMEOUT_ENV_VAR
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -48,6 +49,8 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.docs_display_env import DISPLAY_ENV  # noqa: E402 -- path set up above
 
 OUT_DIR = REPO_ROOT / "docs" / "_static" / "generated" / "termynal"
+_BUILD_TIMEOUT_SECONDS = 120
+"""How long a captured TAB waits for its sub-caches' first build (``_complete``)."""
 STAMP = OUT_DIR / ".stamp"
 
 # Help text and completion candidates can come from anywhere in the package
@@ -189,6 +192,11 @@ def _complete(words: str, demo: Path) -> list[str]:
         _OTTO_COMPLETE="complete_bash",
         COMP_WORDS=words,
         COMP_CWORD=str(len(words.split()) + (1 if words.endswith(" ") else 0)),
+        # A TAB on a cold home waits for its sub-caches' first build only a
+        # couple of seconds (otto.subcache.FIRST_BUILD_DEADLINE_SECONDS), then
+        # answers with what is there; the capture shows the built answer, so
+        # it waits for the build whatever the machine's load.
+        **{BUILD_TIMEOUT_ENV_VAR: str(_BUILD_TIMEOUT_SECONDS)},
     )
     proc = subprocess.run(  # noqa: S603 — venv otto binary, fixed argv, no shell
         [str(otto_bin)], env=env, cwd=demo, capture_output=True, text=True, timeout=120, check=False

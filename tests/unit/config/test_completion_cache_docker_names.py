@@ -119,28 +119,23 @@ def test_a_project_without_docker_contributes_nothing(tmp_path, monkeypatch):
     assert cc.collect_active_project_names(projects) == ["plain"]
 
 
-def test_the_names_section_carries_the_three_keys_and_read_cache_serves_them(tmp_path, monkeypatch):
+def _built(projects, *builders) -> dict:
+    """The payloads *builders* build over *projects*, merged."""
     from otto.cli.main import _completion_collectors
-    from otto.config.cache_sections import _collect_names
+    from otto.config.refresher import BuildContext
+
+    ctx = BuildContext.ready(projects, [], _completion_collectors(projects))
+    return {key: value for build in builders for key, value in build(ctx).payload.items()}
+
+
+def test_the_subcaches_carry_the_three_keys(tmp_path, monkeypatch):
+    from otto.config.subcache_builders import build_docker_decl, build_projects
 
     projects = _projects(tmp_path, monkeypatch)
-    payload = _collect_names(projects, _completion_collectors(projects))
+    payload = _built(projects, build_docker_decl, build_projects)
     assert payload["docker_images"] == ["api", "ghcr.io/me/db"]
     assert payload["docker_services_by_use_case"]["smoke"] == ["api", "db"]
     assert payload["active_projects"] == ["one"]
-    cc.write_cache(
-        projects,
-        payload["instructions"],
-        payload["hosts"],
-        docker_images=payload["docker_images"],
-        docker_services_by_use_case=payload["docker_services_by_use_case"],
-        active_projects=payload["active_projects"],
-    )
-    view = cc.read_cache(projects)
-    assert view is not None
-    assert view["docker_images"] == ["api", "ghcr.io/me/db"]
-    assert view["docker_services_by_use_case"] == payload["docker_services_by_use_case"]
-    assert view["active_projects"] == ["one"]
 
 
 def _web_twice(tmp_path, monkeypatch):
@@ -240,15 +235,24 @@ def test_use_case_names_project_the_attributed_enumeration():
     assert cc.docker_use_cases_by_owner(projects) == by_owner
 
 
-def test_the_names_payload_carries_every_owner_map_and_read_cache_serves_it(tmp_path, monkeypatch):
-    from otto.cli.main import _completion_collectors
-    from otto.config.cache_sections import _collect_names
+def test_the_subcaches_carry_every_owner_map(tmp_path, monkeypatch):
+    from otto.config.subcache_builders import (
+        build_builtin,
+        build_docker_decl,
+        build_labs_hosts,
+        build_projects,
+    )
     from otto.suite.markers import OTTO_MARKERS
 
     projects = _projects(tmp_path, monkeypatch, second=True)
-    payload = _collect_names(projects, _completion_collectors(projects))
-    owners = payload["owners"]
-    assert list(owners) == list(cc.PAYLOAD_OWNERS)
+    payload = _built(projects, build_builtin, build_docker_decl, build_labs_hosts, build_projects)
+    owners = {
+        key.removeprefix("owners."): value
+        for key, value in payload.items()
+        if key.startswith("owners.")
+    }
+    assert sorted(owners) == sorted(cc.PAYLOAD_OWNERS)
+    assert cc.names_key_valid({"owners": owners}, "owners"), "whole again, they pass the check"
     assert owners["docker_images"] == cc.docker_images_by_owner(projects)
     assert owners["docker_services_by_use_case"] == cc.docker_services_by_owner(projects)
     assert owners["docker_use_cases"] == cc.docker_use_cases_by_owner(projects)
@@ -256,23 +260,14 @@ def test_the_names_payload_carries_every_owner_map_and_read_cache_serves_it(tmp_
     for key in ("docker_images", "docker_use_cases", "active_projects"):
         assert sorted(owners[key]) == payload[key], f"{key}: the payload is the owner map's keys"
     assert payload["builtin_markers"] == sorted(OTTO_MARKERS)
-    cc.write_cache(projects, payload["instructions"], payload["hosts"], owners=owners)
-    view = cc.read_cache(projects)
-    assert view is not None
-    assert view["owners"] == owners
 
 
-def test_a_malformed_owner_map_is_not_installed(tmp_path, monkeypatch):
-    import json
-
-    from otto.cli.main import _cached_names_payload
-
+def test_a_malformed_owner_map_fails_the_owners_check(tmp_path, monkeypatch):
+    """Each malformed shape reads as invalid: a completer reading it owns nothing."""
     projects = _projects(tmp_path, monkeypatch)
-    cc.write_cache(projects, [], [], owners=cc.collect_payload_owners(projects))
-    assert cc.read_cache(projects) is not None, "positive control"
-    data = json.loads(cc._cache_path().read_text())
-    complete = data["sections"]["names"]["payload"]["owners"]
-    assert list(complete) == list(cc.PAYLOAD_OWNERS), "positive control: every key is written"
+    complete = cc.collect_payload_owners(projects)
+    assert list(complete) == list(cc.PAYLOAD_OWNERS), "positive control: every key is collected"
+    assert cc.names_key_valid({"owners": complete}, "owners"), "positive control"
     for bad in (
         {**complete, "docker_images": {"api": "one"}},  # owners not a list
         {**complete, "docker_services_by_use_case": {"smoke": ["one"]}},  # not nested
@@ -280,25 +275,10 @@ def test_a_malformed_owner_map_is_not_installed(tmp_path, monkeypatch):
         {key: owners for key, owners in complete.items() if key != "hosts"},  # a key missing
         {},
     ):
-        data["sections"]["names"]["payload"]["owners"] = bad
-        cc._cache_path().write_text(json.dumps(data))
-        assert cc.read_cache(projects) is None, bad
-        assert _cached_names_payload(projects) is None, bad
-    del data["sections"]["names"]["payload"]["owners"]
-    cc._cache_path().write_text(json.dumps(data))
-    assert cc.read_cache(projects) is None, "no owners at all"
-    assert _cached_names_payload(projects) is None, "no owners at all"
+        assert not cc.names_key_valid({"owners": bad}, "owners"), bad
 
 
 def test_the_owned_payloads_are_the_leafs_owned_keys():
-    from otto.pre_lab_scope import OWNED_PAYLOAD_KEYS
+    from otto.subcache import OWNED_PAYLOAD_KEYS
 
     assert tuple(cc.PAYLOAD_OWNERS) == OWNED_PAYLOAD_KEYS
-
-
-def test_write_cache_not_given_owners_stores_every_key(tmp_path, monkeypatch):
-    projects = _projects(tmp_path, monkeypatch)
-    cc.write_cache(projects, [], [])
-    view = cc.read_cache(projects)
-    assert view is not None
-    assert view["owners"] == {key: {} for key in cc.PAYLOAD_OWNERS}
