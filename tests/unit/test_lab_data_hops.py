@@ -25,6 +25,7 @@ selector string: ``os_type: "busybox"`` names a Unix-family host.
 import pytest
 
 from otto.host.os_profile import build_host_spec, build_os_profile
+from tests._fixtures.kmodcov_guests import GUESTS
 from tests._fixtures.labdata import flat_hosts
 
 _TECHS = ("tech1", "tech2")
@@ -46,7 +47,8 @@ _BUSYBOX_HOP = "test1"
 _CHAOS_GUESTS = ("ubu2404",)
 _CHAOS_HOP = "test4"
 _KMODCOV_TECHS = ("tech1",)
-_KMODCOV_GUESTS = ("kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64")
+# The published kmodcov guests, in the order the pins and recipe give them.
+_KMODCOV_GUESTS = tuple(GUESTS)
 _KMODCOV_HOP = "test1"
 
 
@@ -123,7 +125,7 @@ def test_the_chaos_guest_hops_through_test4(tech: str) -> None:
 
 @pytest.mark.parametrize("tech", _TECHS)
 def test_the_kmodcov_guests_hop_through_test1(tech: str) -> None:
-    """The third carve-out: exactly the five kmodcov guests hop, through test1."""
+    """The third carve-out: exactly the seventeen kmodcov guests hop, through test1."""
     hosts = flat_hosts(tech, with_labs=True)
     guests = [h for h in hosts if _is_kmodcov_guest(h)]
     expected = _KMODCOV_GUESTS if tech in _KMODCOV_TECHS else ()

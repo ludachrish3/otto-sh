@@ -1,0 +1,79 @@
+{
+  "2.6.16-x86_64": {
+    "clang21": {
+      "status": "supported",
+      "reason": "built, symbol-checked and loaded on the guest",
+      "evidence": "schemas/kmodcov_matrix.json: the kg2616-64-clang column, measured-ok on the guest"
+    }
+  },
+  "2.6.16-i386": {
+    "clang21": {
+      "status": "supported",
+      "reason": "built, symbol-checked and loaded on the guest",
+      "evidence": "schemas/kmodcov_matrix.json: the kg2616-32-clang column, measured-ok on the guest"
+    }
+  },
+  "2.6.25-x86_64": {
+    "clang21": {
+      "status": "supported",
+      "reason": "built, symbol-checked and loaded on the guest",
+      "evidence": "schemas/kmodcov_matrix.json: the kg2625-64-clang column, measured-ok on the guest"
+    }
+  },
+  "2.6.25-i386": {
+    "clang21": {
+      "status": "supported",
+      "reason": "built, symbol-checked and loaded on the guest",
+      "evidence": "schemas/kmodcov_matrix.json: the kg2625-32-clang column, measured-ok on the guest"
+    }
+  },
+  "2.6.32-guest": {
+    "clang21": {
+      "status": "supported",
+      "reason": "built, symbol-checked and loaded on the guest",
+      "evidence": "schemas/kmodcov_matrix.json: the kg2632-64-clang column, measured-ok on the guest"
+    }
+  },
+  "3.13-x86_64": {
+    "clang21": {
+      "status": "supported",
+      "reason": "built, symbol-checked and loaded on the guest",
+      "evidence": "schemas/kmodcov_matrix.json: the kg313-64-clang column, measured-ok on the guest"
+    }
+  },
+  "4.4-x86_64": {
+    "clang21": {
+      "status": "supported",
+      "reason": "built, symbol-checked and loaded on the guest",
+      "evidence": "schemas/kmodcov_matrix.json: the kg44-64-clang column, measured-ok on the guest"
+    }
+  },
+  "5.4-x86_64": {
+    "clang21": {
+      "status": "supported",
+      "reason": "built, symbol-checked and loaded on the guest",
+      "evidence": "schemas/kmodcov_matrix.json: the kg54-64-clang column, measured-ok on the guest"
+    }
+  },
+  "5.15-x86_64": {
+    "clang21": {
+      "status": "supported",
+      "reason": "built, symbol-checked and loaded on the guest",
+      "evidence": "schemas/kmodcov_matrix.json: the kg515-64-clang column, measured-ok on the guest"
+    }
+  },
+  "5.15-i386": {
+    "clang21": {
+      "status": "supported",
+      "reason": "built, symbol-checked and loaded on the guest",
+      "evidence": "schemas/kmodcov_matrix.json: the kg515-32-clang column, measured-ok on the guest"
+    }
+  },
+  "6.17-x86_64": {
+    "clang21": {
+      "status": "supported",
+      "reason": "built, symbol-checked and loaded on the guest",
+      "evidence": "schemas/kmodcov_matrix.json: the kg617-64-clang column, measured-ok on the guest"
+    }
+  }
+}

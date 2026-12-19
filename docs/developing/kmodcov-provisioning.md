@@ -85,6 +85,12 @@ the x86_64 cross build on the host with the VM's `x86_64-linux-gnu-gcc`
 13. Every gcc from 4.7 on is in the format table, and every clang from 11
 on shares one format.
 
+It then runs the conformance suite on each old-kernel guest's cells, one
+guest at a time, and the module-vs-kernel-method comparison on each
+`-gcov` twin; `KMODCOV_GUEST_CELLS` and `KMODCOV_METHOD_GUESTS` select a
+subset. What those sessions cost is measured under
+[One coverage cell, end to end](../architecture/subsystems/kmodcov-guests.md#one-coverage-cell-end-to-end).
+
 Where a gcc puts its constructor is decided when that gcc was configured,
 not by its version: Ubuntu's `x86_64-linux-gnu-gcc-9` cross package, a
 compiler `make kmodcov` does not build with, emits `.ctors.65435` where the
@@ -114,7 +120,9 @@ tracked as #530.
 
 The kernels older than the provisioned columns (2.6.16, 2.6.25 and 2.6.32)
 are proven on QEMU guests otto builds itself, because no distribution ships
-those kernels any more. There are five:
+those kernels any more. There are five 2.6 guests; the newer guests, 3.13 to
+6.17 each with its `-gcov` twin, are listed with their toolchains under
+[the guest-tree build columns](#the-guest-tree-build-columns):
 
 | id | kernel | word size |
 |---|---|---|
@@ -179,7 +187,74 @@ The image, the wrapper and clang are tooling and stay between runs. The
 unpacked trees are a cache:
 `scripts/provision_kmodcov_kernels.sh --clear-trees <id>...` removes them
 (the stamp first), and the next provisioning fetches them again from the
-cache or the release.
+cache or the release. `--clear-trees` takes guest-tree ids only.
+
+The dev VM cannot hold every guest's unpacked tree at once, so the guest
+cells stage them. `make kmodcov` stages by default (`KMODCOV_STAGE_TREES=1`;
+`0` uses the trees already provisioned); a direct pytest run stages only
+with `OTTO_KMODCOV_STAGE_TREES=1`. Staging, each tree is provisioned just before the cells that build
+against it (`scripts/provision_kmodcov_kernels.sh <id>`, for that one tree)
+and cleared with `--clear-trees <id>` once they are over, on a failure or
+an interrupt too. A guest's gcc and clang cells run back to back and share
+one staging; a coverage-method pair holds its base guest's tree and its
+twin's for its whole run, and a kernel-build column named after a guest
+tree stages that tree the same way. At most one cell's or pair's trees are unpacked
+at a time. A tree already prepared when its cells begin, provisioned by
+hand, is used as found and never cleared; a tree directory that is there but
+not prepared (no stamp, release file or `modpost`) is refused by name and
+left alone. Not staging, a missing tree fails its cell. `OTTO_KMODCOV_NO_PULL=1` reaches the
+staged provisioning too.
+
+One staging lane runs per kernels directory: a staging lane holds
+`.kmodcov-stage.lock` there for its whole run, and a second one is refused
+at once. Do not provision or clear trees there by hand while one runs; it
+would read your tree as found, or clear it under you. Two hand runs of the
+script take no lock, so never point two of them at the same tree at once. If a staged
+provisioning is stopped by its bound or an interrupt, its script gets
+SIGTERM, then SIGKILL, and the container preparing the tree
+(`otto-kmodcov-prep-<digest>-<id>`, the digest naming the kernels
+directory) is removed before the tree is cleared. A container of that name
+left by a stopped run is removed before the next preparation of the tree.
+
+The newer guests have tree ids too, named `<version>-<isa>`, with `-gcov`
+after the id of a `-gcov` variant: `3.13-x86_64`, `4.4-x86_64`,
+`5.4-x86_64`, `5.15-x86_64`, `5.15-i386` and `6.17-x86_64`, each with its
+`-gcov` twin. Each tree builds in its guest's module-build column image,
+with the recipe's `cc` and `hostcc`, and its coverage is read by the gcov
+of the gcc that column pins. The module-build column is the guest's build
+column, except for the 6.17 guests (see
+[the 6.17 module-build column](#the-617-module-build-column)).
+`tests/_fixtures/kmodcov_toolchain.py` is the one home of this table,
+derived from the recipe and the column's pinned packages:
+
+| Guests | Module-build column image | gcc | gcov wrapper |
+|---|---|---|---|
+| the five 2.6 guests | `otto-kmodcov-kernel:2.6.32` | 4.7.3 | `gcov-4.7-wrapper` |
+| `kg313-64`, `kg313-64-gcov` | `otto-kmodcov-kernel:3.13-amd64` | 4.8.4 | `gcov-4.8-wrapper` |
+| `kg44-64`, `kg44-64-gcov` | `otto-kmodcov-kernel:4.4-amd64` | 5.4.0 | `gcov-5-wrapper` |
+| `kg54-64`, `kg54-64-gcov` | `otto-kmodcov-kernel:5.4-amd64` | 9.4.0 | `gcov-9-wrapper` |
+| `kg515-64`, `kg515-32` and their `-gcov` twins | `otto-kmodcov-kernel:5.15-amd64` | 11.4.0 | `gcov-11-wrapper` |
+| `kg617-64`, `kg617-64-gcov` | `otto-kmodcov-kernel:6.17-amd64-gnu` | 15.2.0 | `gcov-15-wrapper` |
+
+Provisioning writes a column's wrapper and builds its image once per run,
+however many of the requested trees build in it.
+
+The tree ids form one ordered inventory: today's kernel ids, then the newer
+guests' trees in the recipe's order. It has three projections:
+
+- **supported**: every guest tree, published or not. `--list` shows these
+  and the other columns, and any of them can be named to the script.
+- **provisioned by default**: the trees of the published guests, `-gcov` variants
+  included. A run of the script with no id provisions these and the other
+  columns.
+- **default build**: the trees of the published base guests built in the
+  `2.6.32` column, never a variant. These are the guest trees `make kmodcov`
+  builds as compile-only columns by default: the five 2.6 trees. The newer
+  guests' trees are not compile-only columns, because each of their kernel
+  series already has one (`3.13` to `6.17`) and their guest cells build the
+  same modules against the same trees.
+
+Every guest is published, so the second projection is all seventeen trees.
 
 ### The amd64 guest build columns
 
@@ -251,6 +326,9 @@ The 6.17 install and the 5.15 `-m32` compile run on a native amd64
 machine: a probe on the hosted runner built kg617-64 and kg515-32. Under
 the emulator on the arm64 dev VM, `dpkg -i` of the 6.17 toolchain and
 `gcc -m32` in the 5.15 image both crash with the qemu-user SIGSEGV below.
+For building modules against the 6.17 trees,
+[the 6.17 module-build column](#the-617-module-build-column) gives the
+dev VM a column that works.
 
 Every amd64 column, these five and 2.6.32, needs the qemu-x86_64 binfmt
 handler on the arm64 dev VM; the script checks for
@@ -264,6 +342,40 @@ Building a 4.16-or-newer tree under amd64 emulation on the dev VM fails at
 (`x86_64-binfmt-P: QEMU internal SIGSEGV {code=MAPERR, addr=0x20}`, 3 of 3
 runs) while generating `scripts/kconfig/lexer.lex.c`. This hits 5.4, 5.15
 and 6.17; the hosted x86_64 workflow is the route for them.
+
+### The 6.17 module-build column
+
+Ubuntu 25.10 makes the Rust core utilities the default: `/usr/bin/ls` and
+its siblings are links into `/usr/lib/cargo`. Under qemu-user on an arm64
+machine those programs crash, so the maintainer scripts of `dpkg -i` fail
+and the `6.17-amd64` image cannot be built there. The base also ships GNU
+core utilities as `/usr/bin/gnu<tool>`, and those run.
+
+The `6.17-amd64-gnu` column, tagged `otto-kmodcov-kernel:6.17-amd64-gnu`,
+is `6.17-amd64` with one step first. It has the same pinned base, its two
+image IDs and the same debs, read from `6.17-amd64.debs`. The step makes a
+directory of links to the `gnu<tool>` programs and puts it first on
+`PATH`, and points each `/usr/bin/<tool>` link into `/usr/lib/cargo` at
+its `gnu<tool>` instead. `PATH` alone is not enough: a script that names a
+tool by its absolute path, such as a `#!/usr/bin/env bash` line, still
+runs the Rust one, and `/usr/bin/env` hangs under the emulator. The links
+are made with `gnumkdir`, `gnuln` and `gnureadlink`, because the default
+ones are the crashing ones. The build refuses the image if a `/usr/bin`
+link that has a GNU program still leads into `/usr/lib/cargo` after
+`dpkg -i`, or if
+`/usr/bin/env true` does not finish within 60 seconds in it. The column is
+built the same way as the guest build columns, from mirrored inputs with
+no network. A few Rust tools have no GNU version (`b3sum`, `hashsum`, the
+`sha3` and `shake` sums) and stay as they are; the module builds do not
+use them.
+
+The 6.17 trees build their modules in this column, and the `gcov-15`
+wrapper runs in its image, so provisioning `6.17-x86_64` or
+`6.17-x86_64-gcov` builds `6.17-amd64-gnu` and never `6.17-amd64`.
+`6.17-amd64` itself does not change: the published 6.17 guests were built
+in it, and their source records name its recipe. `--help` lists the
+module-build columns, and `--list` shows each 6.17 tree with the
+`6.17-amd64-gnu` image.
 
 ### The two releases
 
@@ -445,8 +557,9 @@ does not stop. Every other step runs with `OTTO_KMODCOV_NO_PULL=1` set for the
 whole job, so the build and the smoke take inputs, BusyBox and images only
 from the inputs release. Release mode never builds a 2.6 guest. On a hosted
 runner every guest from 3.13 on builds and passes the smoke, as its
-`otto_kmodcov` build and as its `-gcov` build. Not yet proven there: a
-release-mode run through to its draft. To republish:
+`otto_kmodcov` build and as its `-gcov` build, and a release-mode run
+rebuilds the shared userland to its pins and uploads its draft. To
+republish:
 
 1. Run the workflow, or the commands above, for the next number. The
    workflow refuses the run if any guest it would upload is already in a
@@ -480,6 +593,9 @@ The guests run stock kernel.org stable sources with these patches
   with `-m64`, `arch/x86/lib/copy_user_64.S` closes its function under its
   real name (the build's assembler rejects the misspelled `END`), and
   `kernel/mutex.c` builds under gcc 4.7.
+
+`kg2632-64` and every guest from 3.13 on, the `-gcov` twins included, build
+from their stock sources with no patch.
 
 No patch touches a module loader (`kernel/module*.c`, `arch/*/kernel/module*.c`):
 the guests stand for kernels users run unchanged, so a module otto builds

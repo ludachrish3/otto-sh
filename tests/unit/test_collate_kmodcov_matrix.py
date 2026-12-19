@@ -1,5 +1,6 @@
 """The kmodcov observation hook and collator, over synthetic items and records."""
 
+import datetime as dt
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,7 +9,8 @@ import pytest
 
 from scripts.collate_kmodcov_matrix import collate, report
 from scripts.collate_kmodcov_matrix import main as collate_main
-from tests._fixtures import kmodcov_matrix
+from scripts.render_kmodcov_matrix import render
+from tests._fixtures import kmodcov_matrix, kmodcov_routes
 from tests._fixtures.kmodcov_matrix import (
     BED,
     BUILD,
@@ -17,12 +19,15 @@ from tests._fixtures.kmodcov_matrix import (
     CROSS_PROFILE,
     GUEST,
     LOADED,
+    METHODS,
     RECIPE_PATH,
     SURFACES,
     Surface,
     build_matrix,
+    surface_for,
     validation_errors,
 )
+from tests._fixtures.kmodcov_published_all import published_all  # noqa: F401 -- a fixture
 from tests.e2e.cov._kmodcov_observation import (
     FORMAT,
     OBSERVATION,
@@ -215,7 +220,7 @@ def test_read_records_answers_every_record_sorted(tmp_path):
 
 def test_every_surface_is_a_contract_the_hook_would_place():
     for surface in SURFACES:
-        assert surface.venue in (BED, BUILD, GUEST)
+        assert surface.venue in (BED, BUILD, GUEST, METHODS)
     assert CONTROL_SURFACE.venue == BED
 
 
@@ -230,6 +235,16 @@ def _item_for_surface(surface, *, config, profile="gcc-12"):
         return (
             _item(f"{surface.contract}[{guest}]", config=config, params={"kmodcov_guest": guest}),
             guest,
+        )
+    if surface.venue == METHODS:
+        twin = "kg54-64-gcov"
+        return (
+            _item(
+                f"{surface.contract}[{twin}]",
+                config=config,
+                params={"kmodcov_methods_guest": twin},
+            ),
+            twin,
         )
     return (
         _item(
@@ -698,3 +713,150 @@ def test_a_refused_2_6_16_pass_is_not_counted_as_re_measured(guest_matrix):
     lines = report(result, records_dir=Path("records"), writing=False)
     assert not any("re-measured" in line for line in lines)
     assert any("no attribution note FINDINGS-5" in line for line in lines)
+
+
+METHODS_CONTRACT = "tests/e2e/cov/test_kmodcov_methods_e2e.py::test_both_methods_agree"
+
+
+@pytest.fixture
+def methods_matrix():
+    assert surface_for(METHODS_CONTRACT).id == "methods-agree"
+    return build_matrix(None)
+
+
+def _methods_record(**over) -> dict:
+    record = _record(METHODS_CONTRACT, "kg54-64-gcov", "passed", venue=METHODS, version="9.4.0")
+    record.update(
+        kernel_release="5.4.302",
+        base_release="5.4.302-base",
+        base_compiler_version="9.4.0-base",
+    )
+    record.update(over)
+    return record
+
+
+def test_a_methods_record_folds_in_with_both_guests_and_renders(methods_matrix):
+    result = collate(methods_matrix, [_methods_record()])
+    cell = result.matrix["cells"]["methods-agree"]["kg54-64-gcov"]
+    assert cell["status"] == "measured-ok"
+    assert cell["control"] is None
+    assert (cell["base_release"], cell["base_compiler_version"]) == ("5.4.302-base", "9.4.0-base")
+    assert result.ok
+    assert validation_errors(result.matrix) == []
+
+    page = render(result.matrix, rendered_on=dt.date(2026, 12, 18))
+    row = next(x for x in page.splitlines() if x.startswith("| `kg54-64-gcov` | kg54-64-gcov |"))
+    assert "kg54-64 |" in row
+    for value in ("5.4.302", "9.4.0", "5.4.302-base", "9.4.0-base", "measured, as of"):
+        assert value in row
+    grid = next(x for x in page.splitlines() if x.startswith("| methods: both methods agree |"))
+    assert (grid.count("✅"), grid.count("○")) == (1, 5)
+
+
+@pytest.mark.parametrize("missing", ["base_release", "base_compiler_version"])
+def test_a_methods_record_without_its_base_provenance_is_discarded(methods_matrix, missing):
+    result = collate(methods_matrix, [_methods_record(**{missing: None})])
+    assert result.kept == 0
+    assert result.matrix["cells"]["methods-agree"]["kg54-64-gcov"] == {"status": "untested"}
+    assert any("base" in d.reason for d in result.discarded)
+
+
+def test_a_guest_record_carries_no_base_fields(guest_matrix):
+    record = _record(GUEST_CONTRACT, "kg2625-64-gcc", "passed", venue=GUEST, version="4.7.3")
+    cell = collate(guest_matrix, [record]).matrix["cells"]["guest-library-loads"]["kg2625-64-gcc"]
+    assert "base_release" not in cell
+
+
+def _ok_2616(matrix) -> dict:
+    cell = {
+        "status": "measured-ok",
+        "nodeid": GUEST_CONTRACT,
+        "venue": GUEST,
+        "as_of": "2026-12-14",
+        "outcome": "passed",
+        "compiler_version": "4.7.3",
+        "kernel_release": "2.6.16.62",
+        "control": None,
+    }
+    matrix["cells"]["guest-library-loads"]["kg2616-64-gcc"] = dict(cell)
+    _profile(matrix, "kg2616-64-gcc")["attribution"] = "FINDINGS-5"
+    return cell
+
+
+def test_a_revoked_note_retracts_the_columns_measured_ok_cells(guest_matrix, tmp_path, monkeypatch):
+    earlier = _ok_2616(guest_matrix)
+    note = tmp_path / "FINDINGS-5-attribution.md"
+    monkeypatch.setitem(kmodcov_matrix.NOTES, "FINDINGS-5", note)
+
+    note.write_text("2.6.16 cells: CLEARED TO RUN\n")
+    kept = collate(guest_matrix, [])
+    assert kept.matrix["cells"]["guest-library-loads"]["kg2616-64-gcc"] == earlier
+    assert kept.retracted == []
+
+    note.write_text("2.6.16 cells: BLOCKED (revoked)\n")
+    result = collate(guest_matrix, [])
+    assert result.matrix["cells"]["guest-library-loads"]["kg2616-64-gcc"] == {"status": "untested"}
+    assert result.changed[("guest-library-loads", "kg2616-64-gcc")] == (
+        earlier,
+        {"status": "untested"},
+    )
+    assert result.retracted == [
+        "guest-library-loads x kg2616-64-gcc: FINDINGS-5 no longer clears it"
+    ]
+    lines = report(result, records_dir=Path("records"), writing=False)
+    assert any("FINDINGS-5 no longer clears it" in line for line in lines)
+    assert validation_errors(result.matrix) == []
+
+
+def test_a_retracted_cell_measured_again_keeps_its_first_before(
+    guest_matrix, tmp_path, monkeypatch
+):
+    earlier = _ok_2616(guest_matrix)
+    note = tmp_path / "FINDINGS-5-attribution.md"
+    note.write_text("2.6.16 cells: BLOCKED (revoked)\n")
+    monkeypatch.setitem(kmodcov_matrix.NOTES, "FINDINGS-5", note)
+    record = _record(GUEST_CONTRACT, "kg2616-64-gcc", "failed", venue=GUEST, version="4.7.3")
+    result = collate(guest_matrix, [record])
+    before, after = result.changed[("guest-library-loads", "kg2616-64-gcc")]
+    assert before == earlier
+    assert after == result.matrix["cells"]["guest-library-loads"]["kg2616-64-gcc"]
+    assert after["status"] == "measured-broken"
+
+
+def test_a_pass_the_note_no_longer_clears_moves_nothing(guest_matrix, tmp_path, monkeypatch):
+    _profile(guest_matrix, "kg2616-64-gcc")["attribution"] = "FINDINGS-5"
+    monkeypatch.setitem(kmodcov_matrix.NOTES, "FINDINGS-5", tmp_path / "absent.md")
+    record = _record(GUEST_CONTRACT, "kg2616-64-gcc", "passed", venue=GUEST, version="4.7.3")
+    result = collate(guest_matrix, [record])
+    assert result.matrix["cells"]["guest-library-loads"]["kg2616-64-gcc"] == {"status": "untested"}
+    assert not result.ok
+    assert any("FINDINGS-5 does not clear" in why for why in result.refused_reasons)
+
+
+def _one_unsupported_tree(tmp_path, monkeypatch, tree="5.4-x86_64"):
+    """Point the route-support table at a copy recording *tree*'s clang route unsupported."""
+    data = kmodcov_routes.route_support()
+    data[tree]["clang21"] = {
+        "status": "unsupported",
+        "reason": "the descriptor does not compile",
+        "evidence": "a build log",
+    }
+    path = tmp_path / "support.json"
+    path.write_text(json.dumps(data))
+    monkeypatch.setattr(kmodcov_routes, "ROUTE_SUPPORT", path)
+
+
+@pytest.mark.usefixtures("published_all")
+def test_a_record_under_an_unsupported_column_is_discarded_and_the_cell_stays_untested(
+    guest_matrix, tmp_path, monkeypatch
+):
+    _one_unsupported_tree(tmp_path, monkeypatch)
+    matrix = build_matrix(None)
+    record = _record(GUEST_CONTRACT, "kg54-64-clang", "passed", venue=GUEST, version="21.1.8")
+    record["kernel_release"] = "5.4.302"
+    result = collate(matrix, [record])
+    assert result.kept == 0
+    reasons = [d.reason for d in result.discarded]
+    assert any("names an unsupported column" in r for r in reasons), reasons
+    assert result.matrix["cells"]["guest-library-loads"]["kg54-64-clang"] == {"status": "untested"}
+    assert result.matrix == matrix

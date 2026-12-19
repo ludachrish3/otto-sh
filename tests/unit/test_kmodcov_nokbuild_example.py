@@ -19,13 +19,17 @@ from tests._fixtures.paths import CHECKOUT_ROOT
 
 SCRIPT = CHECKOUT_ROOT / "docs" / "examples" / "kmodcov-clang-nokbuild" / "build.sh"
 
-# One stand-in for clang, ld and nm. Each call appends its argv to $STUB_LOG.
+# One stand-in for clang, ld, nm and readelf. Each call appends its argv to $STUB_LOG.
 # clang: writes -o (the library's kmodcov.o carries the version tag unless
-# STUB_NO_TAG is set, followed by $STUB_PAD bytes of padding) and a .gcno
-# beside it for coverage builds.
+# STUB_NO_TAG is set, followed by $STUB_PAD bytes of padding, then an export
+# record after a \x01 marker: the license, GPL unless $STUB_LICENSE, and an
+# empty namespace) and a .gcno beside it for coverage builds.
 # ld: writes -o as the concatenation of its inputs.
 # nm: `nm -u` prints $STUB_UNDEFINED for a consumer; plain nm prints the
-# library's export.
+# library's export, and for an object with an export record its label and
+# the exported function.
+# readelf -S: an .export_symbol section at the record of an object that has
+# one; for a module, a ___ksymtab section when $STUB_SPLIT_KSYMTAB is set.
 STUB = """\
 import json, os, sys
 from pathlib import Path
@@ -39,7 +43,9 @@ if tool == "clang":
     out = Path(args[args.index("-o") + 1])
     tag = args[-1].endswith("/kmodcov.c") and not os.environ.get("STUB_NO_TAG")
     pad = b"x" * int(os.environ.get("STUB_PAD", "0"))
-    out.write_bytes((b"\\0version=0.23.0+kmodcov2\\0" if tag else b"obj") + pad)
+    license = os.environ.get("STUB_LICENSE", "GPL").encode()
+    record = b"\\x01" + license + b"\\0\\0" if args[-1].endswith("/kmodcov.c") else b""
+    out.write_bytes((b"\\0version=0.23.0+kmodcov2\\0" if tag else b"obj") + pad + record)
     if "-ftest-coverage" in args:
         out.with_suffix(".gcno").write_bytes(b"gcno")
 elif tool == "ld":
@@ -52,6 +58,16 @@ elif tool == "nm":
                 print(f"                 U {sym}")
     else:
         print("0000000000000000 r __ksymtab_kmodcov_register")
+        if args[0].endswith(".o") and b"\\x01" in Path(args[0]).read_bytes():
+            print("0000000000000000 r __export_symbol_kmodcov_register")
+            print("0000000000000010 T kmodcov_register")
+elif tool == "readelf":
+    data = Path(args[-1]).read_bytes()
+    if args[-1].endswith(".o") and b"\\x01" in data:
+        offset = data.index(b"\\x01") + 1
+        print(f"  [ 4] .export_symbol PROGBITS 0000000000000000 {offset:06x} 000020 00 A 0 0 8")
+    if args[-1].endswith(".ko") and os.environ.get("STUB_SPLIT_KSYMTAB"):
+        print("  [ 5] ___ksymtab_gpl+kmodcov_register PROGBITS 0 000100 00000c 00 A 0 0 4")
 """
 
 
@@ -81,7 +97,7 @@ def tree(tmp_path):
     """A kernel tree, library and consumer sources, and the three stand-ins."""
     tools = tmp_path / "tools"
     tools.mkdir()
-    for name in ("clang", "ld", "nm"):
+    for name in ("clang", "ld", "nm", "readelf"):
         path = tools / name
         path.write_text(f"#!{sys.executable}\n{STUB}")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
@@ -103,7 +119,13 @@ def tree(tmp_path):
     return tmp_path
 
 
-def run(tree: Path, *extra: str, env: dict | None = None, args: list | None = None):
+def run(
+    tree: Path,
+    *extra: str,
+    env: dict | None = None,
+    args: list | None = None,
+    script: Path = SCRIPT,
+):
     """Run the script from `tree` with relative paths, as the docs page shows it."""
     tools = tree / "tools"
     if args is None:
@@ -116,10 +138,11 @@ def run(tree: Path, *extra: str, env: dict | None = None, args: list | None = No
         **os.environ,
         "STUB_LOG": str(tree / "calls.log"),
         "NM": str(tools / "nm"),
+        "READELF": str(tools / "readelf"),
         "PYTHON": sys.executable,
     }
     return subprocess.run(
-        ["bash", str(SCRIPT), *args],
+        ["bash", str(script), *args],
         cwd=tree,
         capture_output=True,
         text=True,
@@ -551,8 +574,8 @@ def test_i386_without_a_mach_default_directory_is_refused(tree):
     assert result.returncode == 2
     kdir = tree / "linux"
     assert (
-        f"neither {kdir}/include/asm-i386/mach-default nor {kdir}/include/asm-x86/mach-default "
-        "exists: the 32-bit mode handles only trees with one of them"
+        f"none of {kdir}/include/asm-i386/mach-default, {kdir}/include/asm-x86/mach-default and "
+        f"{kdir}/arch/x86/include/asm exists: the 32-bit mode handles only trees with one of them"
     ) in result.stderr
     assert not (tree / "calls.log").exists()
 
@@ -581,3 +604,598 @@ def test_i386_default_header_sub_architectures_build(tree, subarch):
     autoconf = tree / "linux" / "include" / "linux" / "autoconf.h"
     autoconf.write_text(autoconf.read_text() + f"#define CONFIG_X86_{subarch} 1\n")
     assert run(tree).returncode == 0
+
+
+# --- Kernel trees by era: each laid out with what the script reads from the
+# real one (2.6.32, 3.13, 5.15 and 6.17), the rest left out.
+
+MODULE_LDS_MERGING = "SECTIONS {\n __ksymtab 0 : { *(SORT(___ksymtab+*)) }\n}\n"
+
+
+def make_era(tree: Path, era: str) -> Path:
+    """Lay the fixture's kernel tree out like *era*'s; return the tree."""
+    kdir = tree / "linux"
+    include = kdir / "include" / "linux"
+    (include / "moduleparam.h").write_text("#define module_param_call(n, s, g, a, p)\n")
+    (kdir / "arch" / "x86" / "include" / "asm").mkdir(parents=True)
+    (kdir / "scripts").mkdir()
+    if era == "2.6.32":
+        (kdir / "Makefile").write_text(kernel_makefile(2, 6, 32))
+        (kdir / "scripts" / "module-common.lds").write_text(
+            "SECTIONS { /DISCARD/ : { *(.discard) } }\n"
+        )
+        return kdir
+    version = {
+        "3.13": (3, 13, 11),
+        "5.15": (5, 15, 227),
+        "5.15-i386": (5, 15, 227),
+        "6.17": (6, 17, 13),
+    }
+    (kdir / "Makefile").write_text(kernel_makefile(*version[era]))
+    (include / "autoconf.h").unlink()
+    word = "#define CONFIG_X86_32 1\n" if era.endswith("i386") else "#define CONFIG_X86_64 1\n"
+    (kdir / "include" / "generated").mkdir()
+    (kdir / "include" / "generated" / "autoconf.h").write_text(word)
+    (include / "kconfig.h").write_text("#include <generated/autoconf.h>\n")
+    (kdir / "include" / "uapi").mkdir()
+    (include / "export.h").write_text('#define __EXPORT(sym, sec) "___ksymtab" sec "+" #sym\n')
+    if era == "3.13":
+        (include / "moduleparam.h").write_text("__check_old_set_param(int (*oldset)(void))\n")
+        (kdir / "scripts" / "module-common.lds").write_text(MODULE_LDS_MERGING)
+        return kdir
+    (include / "vermagic.h").write_text("#ifndef INCLUDE_VERMAGIC\n#error\n#endif\n")
+    (kdir / "scripts" / "module.lds").write_text(MODULE_LDS_MERGING)
+    if era == "6.17":
+        (include / "export-internal.h").write_text("#define KSYMTAB_FUNC(name, sec, ns)\n")
+    return kdir
+
+
+def logged_text(tree: Path) -> str:
+    """Each stand-in call: one argument a line, a blank line after it, the fixture as <T>."""
+    calls_ = map(json.loads, (tree / "calls.log").read_text().splitlines())
+    return "".join("\n".join(c).replace(str(tree), "<T>") + "\n\n" for c in calls_)
+
+
+# What the script ran against a 2.6.32 tree before it learnt the newer trees:
+# captured from the script as it was then, and kept byte for byte.
+GOLDEN_2_6_32 = """\
+clang
+-print-resource-dir
+
+clang
+--target=x86_64-linux-gnu
+-m64
+-mcmodel=kernel
+-mno-red-zone
+-nostdinc
+-isystem
+/resource/include
+-I<T>/linux/include
+-I<T>/linux/arch/x86/include
+-include
+<T>/linux/include/linux/autoconf.h
+-D__KERNEL__
+-DMODULE
+-O2
+-mno-sse
+-mno-mmx
+-mno-sse2
+-mno-3dnow
+-fno-pic
+-fno-common
+-fno-strict-aliasing
+-fno-delete-null-pointer-checks
+-fno-strict-overflow
+-fno-stack-protector
+-fno-omit-frame-pointer
+-fno-optimize-sibling-calls
+-fno-asynchronous-unwind-tables
+-Wall
+-Wundef
+-Wstrict-prototypes
+-Wno-trigraphs
+-Wno-pointer-sign
+-Wno-format-security
+-Werror-implicit-function-declaration
+-DKBUILD_STR(s)=#s
+-DKBUILD_BASENAME=KBUILD_STR(kmodcov)
+-DKBUILD_MODNAME=KBUILD_STR(otto_kmodcov)
+-c
+-o
+<T>/build/otto_kmodcov/kmodcov.o
+<T>/lib/kmodcov.c
+
+clang
+-print-resource-dir
+
+clang
+--target=x86_64-linux-gnu
+-m64
+-mcmodel=kernel
+-mno-red-zone
+-nostdinc
+-isystem
+/resource/include
+-I<T>/linux/include
+-I<T>/linux/arch/x86/include
+-include
+<T>/linux/include/linux/autoconf.h
+-D__KERNEL__
+-DMODULE
+-O2
+-mno-sse
+-mno-mmx
+-mno-sse2
+-mno-3dnow
+-fno-pic
+-fno-common
+-fno-strict-aliasing
+-fno-delete-null-pointer-checks
+-fno-strict-overflow
+-fno-stack-protector
+-fno-omit-frame-pointer
+-fno-optimize-sibling-calls
+-fno-asynchronous-unwind-tables
+-Wall
+-Wundef
+-Wstrict-prototypes
+-Wno-trigraphs
+-Wno-pointer-sign
+-Wno-format-security
+-Werror-implicit-function-declaration
+-DKBUILD_STR(s)=#s
+-DKBUILD_BASENAME=KBUILD_STR(kmodcov_clang)
+-DKBUILD_MODNAME=KBUILD_STR(otto_kmodcov)
+-c
+-o
+<T>/build/otto_kmodcov/kmodcov_clang.o
+<T>/lib/kmodcov_clang.c
+
+clang
+-print-resource-dir
+
+clang
+--target=x86_64-linux-gnu
+-m64
+-mcmodel=kernel
+-mno-red-zone
+-nostdinc
+-isystem
+/resource/include
+-I<T>/linux/include
+-I<T>/linux/arch/x86/include
+-include
+<T>/linux/include/linux/autoconf.h
+-D__KERNEL__
+-DMODULE
+-O2
+-mno-sse
+-mno-mmx
+-mno-sse2
+-mno-3dnow
+-fno-pic
+-fno-common
+-fno-strict-aliasing
+-fno-delete-null-pointer-checks
+-fno-strict-overflow
+-fno-stack-protector
+-fno-omit-frame-pointer
+-fno-optimize-sibling-calls
+-fno-asynchronous-unwind-tables
+-Wall
+-Wundef
+-Wstrict-prototypes
+-Wno-trigraphs
+-Wno-pointer-sign
+-Wno-format-security
+-Werror-implicit-function-declaration
+-DKBUILD_STR(s)=#s
+-DKBUILD_BASENAME=KBUILD_STR(otto_kmodcov.mod)
+-DKBUILD_MODNAME=KBUILD_STR(otto_kmodcov)
+-c
+-o
+<T>/build/otto_kmodcov/otto_kmodcov.mod.o
+<T>/build/otto_kmodcov/otto_kmodcov.mod.c
+
+ld
+-m
+elf_x86_64
+-r
+-o
+<T>/build/otto_kmodcov.ko
+<T>/build/otto_kmodcov/kmodcov.o
+<T>/build/otto_kmodcov/kmodcov_clang.o
+<T>/build/otto_kmodcov/otto_kmodcov.mod.o
+
+plt32_to_pc32.py
+<T>/build/otto_kmodcov.ko
+
+clang
+-print-resource-dir
+
+clang
+--target=x86_64-linux-gnu
+-m64
+-mcmodel=kernel
+-mno-red-zone
+-nostdinc
+-isystem
+/resource/include
+-I<T>/linux/include
+-I<T>/linux/arch/x86/include
+-include
+<T>/linux/include/linux/autoconf.h
+-D__KERNEL__
+-DMODULE
+-O2
+-mno-sse
+-mno-mmx
+-mno-sse2
+-mno-3dnow
+-fno-pic
+-fno-common
+-fno-strict-aliasing
+-fno-delete-null-pointer-checks
+-fno-strict-overflow
+-fno-stack-protector
+-fno-omit-frame-pointer
+-fno-optimize-sibling-calls
+-fno-asynchronous-unwind-tables
+-Wall
+-Wundef
+-Wstrict-prototypes
+-Wno-trigraphs
+-Wno-pointer-sign
+-Wno-format-security
+-Werror-implicit-function-declaration
+-DKBUILD_STR(s)=#s
+-DKBUILD_BASENAME=KBUILD_STR(kmodcov_begin)
+-DKBUILD_MODNAME=KBUILD_STR(mymodule)
+-I<T>/lib
+-c
+-o
+<T>/build/mymodule/kmodcov_begin.o
+<T>/my module/kmodcov_begin.c
+
+clang
+-print-resource-dir
+
+clang
+--target=x86_64-linux-gnu
+-m64
+-mcmodel=kernel
+-mno-red-zone
+-nostdinc
+-isystem
+/resource/include
+-I<T>/linux/include
+-I<T>/linux/arch/x86/include
+-include
+<T>/linux/include/linux/autoconf.h
+-D__KERNEL__
+-DMODULE
+-O2
+-mno-sse
+-mno-mmx
+-mno-sse2
+-mno-3dnow
+-fno-pic
+-fno-common
+-fno-strict-aliasing
+-fno-delete-null-pointer-checks
+-fno-strict-overflow
+-fno-stack-protector
+-fno-omit-frame-pointer
+-fno-optimize-sibling-calls
+-fno-asynchronous-unwind-tables
+-Wall
+-Wundef
+-Wstrict-prototypes
+-Wno-trigraphs
+-Wno-pointer-sign
+-Wno-format-security
+-Werror-implicit-function-declaration
+-DKBUILD_STR(s)=#s
+-DKBUILD_BASENAME=KBUILD_STR(kmodcov_end)
+-DKBUILD_MODNAME=KBUILD_STR(mymodule)
+-I<T>/lib
+-c
+-o
+<T>/build/mymodule/kmodcov_end.o
+<T>/my module/kmodcov_end.c
+
+clang
+-print-resource-dir
+
+clang
+--target=x86_64-linux-gnu
+-m64
+-mcmodel=kernel
+-mno-red-zone
+-nostdinc
+-isystem
+/resource/include
+-I<T>/linux/include
+-I<T>/linux/arch/x86/include
+-include
+<T>/linux/include/linux/autoconf.h
+-D__KERNEL__
+-DMODULE
+-O2
+-mno-sse
+-mno-mmx
+-mno-sse2
+-mno-3dnow
+-fno-pic
+-fno-common
+-fno-strict-aliasing
+-fno-delete-null-pointer-checks
+-fno-strict-overflow
+-fno-stack-protector
+-fno-omit-frame-pointer
+-fno-optimize-sibling-calls
+-fno-asynchronous-unwind-tables
+-Wall
+-Wundef
+-Wstrict-prototypes
+-Wno-trigraphs
+-Wno-pointer-sign
+-Wno-format-security
+-Werror-implicit-function-declaration
+-DKBUILD_STR(s)=#s
+-DKBUILD_BASENAME=KBUILD_STR(main)
+-DKBUILD_MODNAME=KBUILD_STR(mymodule)
+-I<T>/lib
+-fprofile-arcs
+-ftest-coverage
+-fdebug-compilation-dir=/
+-c
+-o
+<T>/build/mymodule/main.o
+<T>/my module/main.c
+
+clang
+-print-resource-dir
+
+clang
+--target=x86_64-linux-gnu
+-m64
+-mcmodel=kernel
+-mno-red-zone
+-nostdinc
+-isystem
+/resource/include
+-I<T>/linux/include
+-I<T>/linux/arch/x86/include
+-include
+<T>/linux/include/linux/autoconf.h
+-D__KERNEL__
+-DMODULE
+-O2
+-mno-sse
+-mno-mmx
+-mno-sse2
+-mno-3dnow
+-fno-pic
+-fno-common
+-fno-strict-aliasing
+-fno-delete-null-pointer-checks
+-fno-strict-overflow
+-fno-stack-protector
+-fno-omit-frame-pointer
+-fno-optimize-sibling-calls
+-fno-asynchronous-unwind-tables
+-Wall
+-Wundef
+-Wstrict-prototypes
+-Wno-trigraphs
+-Wno-pointer-sign
+-Wno-format-security
+-Werror-implicit-function-declaration
+-DKBUILD_STR(s)=#s
+-DKBUILD_BASENAME=KBUILD_STR(parse)
+-DKBUILD_MODNAME=KBUILD_STR(mymodule)
+-I<T>/lib
+-fprofile-arcs
+-ftest-coverage
+-fdebug-compilation-dir=/
+-c
+-o
+<T>/build/mymodule/parse.o
+<T>/my module/parse.c
+
+clang
+-print-resource-dir
+
+clang
+--target=x86_64-linux-gnu
+-m64
+-mcmodel=kernel
+-mno-red-zone
+-nostdinc
+-isystem
+/resource/include
+-I<T>/linux/include
+-I<T>/linux/arch/x86/include
+-include
+<T>/linux/include/linux/autoconf.h
+-D__KERNEL__
+-DMODULE
+-O2
+-mno-sse
+-mno-mmx
+-mno-sse2
+-mno-3dnow
+-fno-pic
+-fno-common
+-fno-strict-aliasing
+-fno-delete-null-pointer-checks
+-fno-strict-overflow
+-fno-stack-protector
+-fno-omit-frame-pointer
+-fno-optimize-sibling-calls
+-fno-asynchronous-unwind-tables
+-Wall
+-Wundef
+-Wstrict-prototypes
+-Wno-trigraphs
+-Wno-pointer-sign
+-Wno-format-security
+-Werror-implicit-function-declaration
+-DKBUILD_STR(s)=#s
+-DKBUILD_BASENAME=KBUILD_STR(mymodule.mod)
+-DKBUILD_MODNAME=KBUILD_STR(mymodule)
+-c
+-o
+<T>/build/mymodule/mymodule.mod.o
+<T>/build/mymodule/mymodule.mod.c
+
+ld
+-m
+elf_x86_64
+-r
+-T
+<T>/lib/kmodcov.lds
+-o
+<T>/build/mymodule/mymodule.o
+<T>/build/mymodule/kmodcov_begin.o
+<T>/build/mymodule/main.o
+<T>/build/mymodule/parse.o
+<T>/build/mymodule/kmodcov_end.o
+
+ld
+-m
+elf_x86_64
+-r
+-o
+<T>/build/mymodule.ko
+<T>/build/mymodule/mymodule.o
+<T>/build/mymodule/mymodule.mod.o
+
+plt32_to_pc32.py
+<T>/build/mymodule.ko
+
+nm
+<T>/build/otto_kmodcov.ko
+
+nm
+-u
+<T>/build/otto_kmodcov.ko
+
+nm
+-u
+<T>/build/mymodule.ko
+
+"""
+
+
+def test_a_2_6_32_tree_runs_exactly_what_it_ran_before(tree):
+    make_era(tree, "2.6.32")
+    assert run(tree).returncode == 0
+    assert logged_text(tree) == GOLDEN_2_6_32
+
+
+MODERN_INCLUDES = [
+    "arch/x86/include", "arch/x86/include/generated", "include", "arch/x86/include/uapi",
+    "arch/x86/include/generated/uapi", "include/uapi", "include/generated/uapi",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("era", ["3.13", "5.15", "5.15-i386", "6.17"])
+def test_a_split_header_tree_takes_kbuild_s_include_order_and_kconfig_h(tree, era):
+    kdir = make_era(tree, era)
+    result = run(tree)
+    assert result.returncode == 0, result.stderr
+    for name, args in compiles(tree).items():
+        dirs = [a[2:] for a in args if a.startswith("-I") and a[2:].startswith(str(kdir))]
+        assert dirs == [str(kdir / d) for d in MODERN_INCLUDES], name
+        forced = [args[i + 1] for i, a in enumerate(args) if a == "-include"]
+        assert forced == [str(kdir / "include" / "linux" / "kconfig.h")], name
+        assert not any("mach-default" in a for a in args)
+
+
+def test_a_split_header_tree_takes_the_local_header_first(tree):
+    kdir = make_era(tree, "5.15")
+    (tree / "kmodcov_local.h").write_text("")
+    assert run(tree, "--local", "kmodcov_local.h").returncode == 0
+    for args in compiles(tree).values():
+        forced = [args[i + 1] for i, a in enumerate(args) if a == "-include"]
+        assert forced == [str(tree / "kmodcov_local.h"), str(kdir / "include/linux/kconfig.h")]
+
+
+@pytest.mark.parametrize(("era", "warned"), [("2.6.32", False), ("3.13", True), ("5.15", False)])
+def test_an_old_style_parameter_check_is_a_warning(tree, era, warned):
+    make_era(tree, era)
+    assert run(tree).returncode == 0
+    for args in compiles(tree).values():
+        assert ("-Wno-error=incompatible-function-pointer-types" in args) is warned
+
+
+@pytest.mark.parametrize(("era", "defined"), [("3.13", False), ("5.15", True), ("6.17", True)])
+def test_only_descriptors_are_told_they_may_include_vermagic_h(tree, era, defined):
+    make_era(tree, era)
+    assert run(tree).returncode == 0
+    for name, args in compiles(tree).items():
+        expected = defined and name.endswith(".mod.c")
+        assert ("-DINCLUDE_VERMAGIC" in args) is expected, name
+
+
+@pytest.mark.parametrize(
+    ("era", "lds"),
+    [
+        ("2.6.32", None),
+        ("3.13", "module-common.lds"),
+        ("5.15", "module.lds"),
+        ("6.17", "module.lds"),
+    ],
+)
+def test_last_links_take_the_tree_s_linker_script_where_it_merges_exports(tree, era, lds):
+    kdir = make_era(tree, era)
+    assert run(tree).returncode == 0
+    build = tree / "build"
+    by_output = {c[c.index("-o") + 1]: c for c in calls(tree, "ld")}
+    for ko in (build / "otto_kmodcov.ko", build / "mymodule.ko"):
+        args = by_output[str(ko)]
+        scripts = [args[i + 1] for i, a in enumerate(args) if a == "-T"]
+        assert scripts == ([] if lds is None else [str(kdir / "scripts" / lds)]), ko.name
+    first = by_output[str(build / "mymodule/mymodule.o")]
+    assert [first[i + 1] for i, a in enumerate(first) if a == "-T"] == [
+        str(tree / "lib/kmodcov.lds")
+    ]
+
+
+@pytest.mark.parametrize(("era", "table"), [("5.15", False), ("6.17", True)])
+def test_the_library_descriptor_carries_the_export_table_where_modpost_would(tree, era, table):
+    make_era(tree, era)
+    assert run(tree).returncode == 0
+    text = descriptor(tree, "otto_kmodcov/otto_kmodcov.mod.c")
+    lines = ["#include <linux/export-internal.h>", 'KSYMTAB_FUNC(kmodcov_register, "_gpl", "");']
+    assert all(line in text.splitlines() for line in lines) is table
+    assert ("KSYMTAB" in text) is table
+
+
+def test_a_library_with_unmerged_exports_is_refused(tree):
+    make_era(tree, "5.15")
+    result = run(tree, env={"STUB_SPLIT_KSYMTAB": "1"})
+    assert result.returncode == 1
+    assert "otto_kmodcov.ko keeps its exports in per-symbol sections" in result.stderr
+
+
+def test_an_i386_tree_with_its_headers_in_arch_x86_needs_no_mach_default(tree):
+    make_era(tree, "5.15-i386")
+    result = run(tree)
+    assert result.returncode == 0, result.stderr
+    assert calls(tree, "ld")[0][:2] == ["-m", "elf_i386"]
+    for args in compiles(tree).values():
+        assert set(args) >= I386_FLAGS
+        assert {"-mregparm=3", "-freg-struct-return"} <= set(args)
+
+
+def test_an_unknown_export_license_is_refused_before_the_descriptor_changes(tree):
+    make_era(tree, "6.17")
+    result = run(tree, env={"STUB_LICENSE": "MIT"})
+    assert result.returncode == 1
+    assert "unknown license 'MIT' for the export kmodcov_register" in result.stderr
+    text = descriptor(tree, "otto_kmodcov/otto_kmodcov.mod.c")
+    assert "export-internal.h" not in text
+    assert "KSYMTAB" not in text

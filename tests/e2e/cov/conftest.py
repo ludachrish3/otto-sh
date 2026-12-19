@@ -15,6 +15,7 @@ rather than swallow.
 
 import pytest
 
+from tests.e2e.cov._kmodcov_cells import TreeStager
 from tests.e2e.cov._kmodcov_observation import observations_dir, record_phase
 
 
@@ -23,3 +24,19 @@ def pytest_runtest_makereport(item, call):
     report = yield
     record_phase(item, report, observations_dir())
     return report
+
+
+@pytest.fixture(scope="session")
+def kmodcov_tree_stager():
+    """The guest build trees the kmodcov cells and methods pairs hold, one cell's at a time.
+
+    Session-wide so a tree shared by consecutive cells (a guest's gcc and clang
+    cells, its methods pair) is staged once; what it provisioned is cleared at
+    the end of the run, an interrupted one too. Does nothing unless
+    ``OTTO_KMODCOV_STAGE_TREES=1``.
+    """
+    stager = TreeStager()
+    try:
+        yield stager
+    finally:
+        stager.release()

@@ -65,6 +65,7 @@ from scripts.build_kmodcov_guest_images import (
     uname_release,
     verify_sha256,
 )
+from tests._fixtures import kmodcov_guests
 from tests._fixtures.kmodcov_guests import guest_ids, kernel_entry, word_of_entry
 from tests._fixtures.kmodcov_kernel_log import markers_pattern
 
@@ -1522,6 +1523,14 @@ def test_the_smoke_machine_is_still_256_mb_two_sockets():
         "-nographic",
         "-no-reboot",
     )
+
+
+def test_the_builder_boots_the_machine_the_fetch_helper_describes():
+    """One description: the smoke and test1's ``run.sh`` read the same objects."""
+    assert builder.MACHINE_OPTIONS is kmodcov_guests.MACHINE_OPTIONS
+    assert builder.machine_options is kmodcov_guests.machine_options
+    assert builder.kernel_cmdline is kmodcov_guests.kernel_cmdline
+    assert builder.GUEST_NIC == kmodcov_guests.GUEST_NIC
 
 
 def test_the_trimmed_tree_of_a_2_6_shape_does_not_move(tmp_path):

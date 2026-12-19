@@ -168,13 +168,19 @@ never the module's own files, and they need no setting.
 
 The library builds against every kernel from 2.6.16 on, proven through 6.17,
 each compiled with a gcc of its kernel's own era, 4.7 for 2.6.32 up to 15
-for 6.17. From 2.6.16 to 2.6.32 it is loaded as well as built: otto's
+for 6.17. On eleven guests it is loaded as well as built: otto's
 conformance suite for the library runs on emulated two-CPU guests of x86_64
-2.6.16.62, 2.6.25.20 and 2.6.32.71 and i386 2.6.16.62 and 2.6.25.20, once
-with the library and two consumers built by gcc 4.7 through kbuild and once
-with them built by clang 21 as in [Building without
-kbuild](#building-without-kbuild), and every test passes on all ten (the
-{ref}`compatibility matrix <kmodcov-matrix>` lists each). No other kernel
+2.6.16.62, 2.6.25.20, 2.6.32.71, 3.13.11, 4.4.302, 5.4.302, 5.15.227 and
+6.17.13 and i386 2.6.16.62, 2.6.25.20 and 5.15.227, once with the library
+and two consumers built through kbuild by the gcc of the kernel's era (4.7.3
+up to 2.6.32, then 4.8.4, 5.4.0, 9.4.0, 11.4.0 and 15.2.0) and once with
+them built by clang 21 as in [Building without
+kbuild](#building-without-kbuild), and every test passes on all twenty-two
+(the {ref}`compatibility matrix <kmodcov-matrix>` lists each). The guest kernels
+are stock sources; the few build fixes the 2.6.16 and 2.6.25 guests need are
+listed under
+[Every change to stock source](../../../developing/kmodcov-provisioning.md#every-change-to-stock-source).
+No other kernel
 from 2.6.16 to 2.6.31 has been loaded. Each boundary of the arms for
 those kernels was read from the tagged upstream header and is recorded
 beside its arm in `kmodcov_compat.h`. On 2.6.16 the module version magic names the compiler
@@ -232,8 +238,8 @@ wrong table stops the build with `size of array 'kmodcov_layout_...' is
 negative`) and checks a consumer's first unit when it loads: a unit it
 would misread fails the load with `-EINVAL` and the kernel log line
 `otto_kmodcov: <module>: the first unit's coverage data is not laid out as
-this library expects`. gcc 4.8 is build-proven only; no load with it has
-been checked yet.
+this library expects`. Both layouts are loaded: gcc 4.7 on the 2.6 guests,
+gcc 4.8 on the 3.13.11 guest.
 
 | name | what it does | arms by kernel version | proven by |
 |---|---|---|---|
@@ -281,7 +287,7 @@ Some teams build kernel modules with their own makefiles: each `.o` compiled
 by one compiler command, the `.ko` linked by the linker, and no kbuild or
 modpost anywhere. The library and its consumers build that way too. This is
 the worked example, for clang 21 and an x86_64 or 32-bit x86 (i386) kernel
-older than 2.6.32. It builds the library and one consumer and checks the
+from 2.6.16 to 6.17. It builds the library and one consumer and checks the
 result:
 
 ```{literalinclude} ../../../examples/kmodcov-clang-nokbuild/build.sh
@@ -333,8 +339,10 @@ kernel's own Makefile does: `-mregparm=3 -freg-struct-return` from 2.6.21
 on, `-mregparm=3` alone in 2.6.20, and before that `-mregparm=3` only when
 `CONFIG_REGPARM` is set (a branch no load has exercised yet). It puts the
 tree's `include/asm-i386/mach-default` (to 2.6.23) or
-`include/asm-x86/mach-default` (2.6.24 to 2.6.27) on the include path and
-refuses an i386 tree that has neither. It handles the default
+`include/asm-x86/mach-default` (2.6.24 to 2.6.27) on the include path; a
+tree that keeps those headers in `arch/x86/include/asm` with the rest
+(5.15 does) needs neither, and an i386 tree with none of the three is
+refused. It handles the default
 sub-architecture only: a kernel configured for one with its own headers
 (`voyager`, `visws`, `numaq`, `bigsmp`, `summit`, `generic`, `es7000`, `rdc321x`) is
 refused. Change `-march=i686` if your kernel is configured for another processor.
@@ -351,11 +359,39 @@ under the directory it runs in relative to that directory (`mymodule/main.c`),
 and a coverage tool run from anywhere else does not find the file. Keep the
 option if you adapt the script.
 
-Apart from the choices above, the compile flags in the script are fixed,
-not read from the kernel tree: they are the flags of an x86 module on a 2.6
-kernel. For another kernel or architecture, replace them with the flags
-your kernel's own kbuild passes when it compiles a module (`make V=1` prints
-them), and change `--target` and the `-m` emulation of each link to match.
+A newer tree asks for more of what kbuild and modpost do, and the script
+reads each from the tree:
+
+- **split headers** (3.13 to 6.17; 2.6.32 has none): where the tree has `include/uapi`, the
+  include path is kbuild's: `arch/x86/include`, its `generated`, `include`,
+  then the `uapi` directories and their `generated` ones.
+- **`linux/kconfig.h`** (3.13 to 6.17): where the tree has it, every unit
+  includes it first instead of the configuration header, as kbuild does;
+  the headers need its `IS_ENABLED`.
+- **the old parameter check** (3.13 and 4.4): where `linux/moduleparam.h`
+  still checks a `module_param_call` setter against the prototype without
+  `const`, a setter written for the new one is a warning
+  (`-Wno-error=incompatible-function-pointer-types`), as it is with the gcc
+  of that era; clang 16 and later refuse it otherwise.
+- **`INCLUDE_VERMAGIC`** (5.15 and 6.17): where `linux/vermagic.h` refuses
+  every file but a descriptor, the descriptors are compiled with it defined,
+  as modpost writes them.
+- **the module linker script** (3.13 to 6.17): where the tree's
+  `scripts/module.lds` or `scripts/module-common.lds` merges the
+  per-symbol export sections (`___ksymtab+<name>`) into the tables the
+  loader reads, each module's last link takes it. The script then checks
+  that no export of the library is left outside those tables.
+- **the export table** (6.17): where `linux/export-internal.h` defines
+  `KSYMTAB_FUNC`, `EXPORT_SYMBOL` only records each export, and the
+  library's descriptor gets the table modpost would write, read from
+  those records with `readelf` (the `READELF` variable names another).
+
+Apart from those, the compile flags in the script are fixed, not read from
+the kernel tree: they are the flags of an x86 module on a 2.6 kernel, which
+the newer trees above also build with. For another kernel or architecture,
+replace them with the flags your kernel's own kbuild passes when it
+compiles a module (`make V=1` prints them), and change `--target` and the
+`-m` emulation of each link to match.
 
 Modules built by this script with clang 21.1.8 and ld.lld 21.1.8, its
 PLT32 rewrite included, loaded and counted exactly on emulated two-CPU
@@ -371,8 +407,14 @@ exact hits, with counters read by `llvm-cov` 21.1.8 named as the guest's
 `-mregparm=3 -freg-struct-return` (2.6.25.20) and without either (2.6.16.62, whose kernel is not
 configured with `CONFIG_REGPARM`). The module loader of those kernels is
 unmodified; the guests carry the build fixes needed to compile those
-kernels with gcc 4.7. No other kernel has been tried with this script
-([Kernel versions](#kernel-versions)). On those trees clang prints
+kernels with gcc 4.7. Against the build trees of the x86_64 3.13.11,
+4.4.302, 5.4.302, 5.15.227 and 6.17.13 guests and the i386 5.15.227 guest,
+the script built the library and two consumers whose version magic equals
+the one kbuild writes for the same tree, and every symbol they leave
+undefined is exported by the kernel or the library. On each of those six
+guests, otto's conformance suite for the library ran against those modules
+and every test passed, the same tests as on the 2.6 guests, with counters
+read by `llvm-cov` 21.1.8 ([Kernel versions](#kernel-versions)). On those trees clang prints
 warnings such as `macro expansion producing 'defined' has undefined
 behavior`; they come from the kernel's own headers and are harmless.
 

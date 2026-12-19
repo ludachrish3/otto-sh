@@ -1078,6 +1078,8 @@ def test_a_kmodcov_change_runs_its_direct_tests():
             "tests/unit/test_kmodcov_compat_overrides.py",
             "tests/unit/test_kmodcov_export.py",
             "tests/unit/test_kmodcov_guest_kernel_log.py",
+            "tests/unit/test_kmodcov_guest_wait.py",
+            "tests/unit/test_kmodcov_methods_data.py",
             "tests/unit/test_kmodcov_nokbuild_example.py",
             "tests/unit/test_kmodcov_plt32_rewrite.py",
             *_RIDERS,

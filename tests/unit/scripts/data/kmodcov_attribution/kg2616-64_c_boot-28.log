@@ -1,0 +1,15 @@
+HOST_BEFORE utc=2026-12-12T12:50:58Z loadavg=2.01 1.50 1.33 3/690 135740 | Mem: 7791 4430 585 3 3072 3361 | Swap: 3773 2038 1735
+Booting from ROM..Bootdata ok (command line is console=ttyS0 panic=1 otto.ip=10.0.2.15 otto.mask=255.255.255.0 otto.gw=10.0.2.2 otto.host=kg2616-64)
+Linux version 2.6.16.62 (otto@otto) (gcc version 4.7.3 (Ubuntu/Linaro 4.7.3-2ubuntu1~12.04) ) #1 SMP PREEMPT Fri Dec 11 00:00:00 UTC 2026
+Kernel command line: console=ttyS0 panic=1 otto.ip=10.0.2.15 otto.mask=255.255.255.0 otto.gw=10.0.2.2 otto.host=kg2616-64
+AK_HB 1 step=load_lib 0: uart:16550A port:000003F8 irq:4 tx:0 rx:0 RTS|CTS|DTR|DSR|CD
+AT START kernel=2.6.16.62 arch=x86_64 set=c
+AT load_lib
+AT RC insmod_lib=0e1000: eth0: e1000_watchdog_task: NIC Link is Up 1000 Mbps Full Duplex
+AT unload_lib
+AT RC rmmod_lib=0
+AT END
+AT_END_MARK
+System halted.
+HOST_AFTER utc=2026-12-12T12:51:17Z loadavg=1.56 1.43 1.30 1/698 135905 | Mem: 7791 4287 726 3 3075 3504 | Swap: 3773 2038 1735
+HARNESS_END boot=28 qemu_rc=0 exited_by_itself=False

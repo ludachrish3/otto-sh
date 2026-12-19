@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._fixtures.kmodcov_guests import guest_ids, load_guest_recipe
+from tests._fixtures.kmodcov_toolchain import guest_toolchain, supported_trees
 from tests.e2e.cov._project5_build import (
     CROSS_KERNEL,
     CTORS_SECTION,
@@ -495,7 +497,8 @@ def test_i386_columns_pass_m32_in_cc():
 
 
 def test_the_guest_ids_sit_in_the_kernel_set_oldest_first():
-    assert KERNEL_IDS == [
+    """Today's twelve keep their places; the newer guests' trees follow, in recipe order."""
+    assert KERNEL_IDS[:12] == [
         CROSS_KERNEL,
         "2.6.16-x86_64",
         "2.6.16-i386",
@@ -509,6 +512,22 @@ def test_the_guest_ids_sit_in_the_kernel_set_oldest_first():
         "5.15",
         "6.17",
     ]
+    assert KERNEL_IDS[12:] == supported_trees()[5:]
+
+
+@pytest.mark.parametrize("kernel_id", supported_trees()[5:])
+def test_a_newer_guest_tree_builds_in_its_column_image_with_the_recipe_compilers(kernel_id):
+    tc = next(
+        t
+        for t in (guest_toolchain(g) for g in guest_ids(load_guest_recipe()))
+        if t.tree_id == kernel_id
+    )
+    c = _column(kernel_id)
+    assert c.tree == KERNELS / kernel_id / f"{tc.guest}-buildtree"
+    assert (c.image, c.platform) == (tc.image, "linux/amd64")
+    assert (c.isa, c.arch, c.cc) == (tc.isa, tc.isa, tc.cc)
+    assert c.kmakeflags == f"HOSTCC={tc.hostcc}"
+    assert c.provision == f"scripts/provision_kmodcov_kernels.sh {kernel_id}"
 
 
 def test_an_i386_column_needs_the_cross_objcopy_for_the_ctors_row():

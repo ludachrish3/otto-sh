@@ -3,9 +3,21 @@
 # `-include`, not `include`: `make clean` (KMODCOV unset, tests/project5/build/
 # gone) must still work when consumer.mk can't be found. A real build still
 # fails loudly afterward on the missing $(KMODCOV_CFLAGS)/kmodcov.h.
+#
+# OTTO_KMOD_COVERAGE=kernel on the make line builds the demo for the kernel's
+# own gcov instead: kbuild instruments the units, no library and no sentinels
+# are linked, and OTTO_KMOD_KERNEL_GCOV leaves the library's calls out of
+# demo_main.c.
+ifeq ($(OTTO_KMOD_COVERAGE),kernel)
+GCOV_PROFILE := y
+ccflags-y += -DOTTO_KMOD_KERNEL_GCOV
+obj-m := otto_kmod_demo.o
+otto_kmod_demo-y := demo_main.o demo_parse.o demo_policy.o
+else
 -include $(KMODCOV)/consumer.mk
 obj-m := otto_kmod_demo.o
 otto_kmod_demo-y := kmodcov_begin.o demo_main.o demo_parse.o demo_policy.o kmodcov_end.o
 CFLAGS_demo_main.o += $(KMODCOV_CFLAGS)
 CFLAGS_demo_parse.o += $(KMODCOV_CFLAGS)
 CFLAGS_demo_policy.o += $(KMODCOV_CFLAGS)
+endif

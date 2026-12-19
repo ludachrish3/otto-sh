@@ -585,6 +585,9 @@ def test_every_configured_lab_loads_as_before(tmp_path):
     # The golden's tech1 `logins` gained `mysql` by hand: the input lab file
     # changed (the unix guests declare it), not otto's loading. The kmodcov
     # lab's test1 is the same guest and carries the same login, by hand too.
+    # The kmodcov lab's guests from 3.13 on (hosts, links, resources) were
+    # generated into a copy and merged into the golden: again the input lab
+    # file changed, not otto's loading, and nothing else in the golden moved.
     got = loading(tmp_path)
     _no_temporary_path(json.dumps(got), tmp_path)
     assert got == json.loads(LOADING_GOLDEN.read_text())

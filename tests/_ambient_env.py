@@ -154,9 +154,37 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
     ),
     "OTTO_KMODCOV_GUEST_CELLS": (
         "which old-kernel guest cells the kmodcov conformance suite measures, "
-        "comma-separated <guest>/<gcc47|clang21> (tests/e2e/cov/_kmodcov_cells.py, "
+        "comma-separated <guest>/<gcc|clang21> (tests/e2e/cov/_kmodcov_cells.py, "
         "read at collection); set by `make kmodcov` from KMODCOV_GUEST_CELLS. "
-        "Stripped, the five gcc cells, one guest at a time"
+        "Stripped or empty, each published base guest's gcc cell and its clang21 "
+        "cell where tests/_fixtures/kmodcov_route_support.json records that tree's "
+        "route supported, one guest at a time"
+    ),
+    "OTTO_KMODCOV_METHOD_GUESTS": (
+        "which published kernel-gcov guests the kmodcov coverage-method comparison "
+        "boots, comma-separated guest ids (tests/e2e/cov/_kmodcov_cells.py, "
+        "method_guests_from_env, read at collection; any other id is refused). "
+        "Stripped, every published kernel-gcov guest, one at a time"
+    ),
+    "OTTO_KMODCOV_STAGE_TREES": (
+        "=1 stages each old-kernel guest's build tree around the kmodcov cells "
+        "and methods pairs that build against it (tests/e2e/cov/_kmodcov_cells.py, "
+        "kmodcov_tree_stage and TreeStager): an absent tree is provisioned by "
+        "scripts/provision_kmodcov_kernels.sh and cleared after; a tree found "
+        "prepared is kept. Set by hand. Stripped, nothing is provisioned or "
+        "cleared and a missing tree fails its cell"
+    ),
+    "OTTO_KMODCOV_NO_PULL": (
+        "=1 forbids every download and pull in scripts/provision_kmodcov_kernels.sh; "
+        "spared so the staged tree provisioning the kmodcov cells run "
+        "(tests/e2e/cov/_kmodcov_cells.py) passes it on. Set by hand. Stripped, "
+        "a staged provision downloads what it lacks"
+    ),
+    "OTTO_KMODCOV_METHODS_PHASE": (
+        "which phase of the coverage-method comparison's workload "
+        "tests/project5/tests/test_kmod_guest.py runs (first, after_reset, final; "
+        "phase_steps), passed by tests/e2e/cov/test_kmodcov_methods_e2e.py to each "
+        "otto test run. Stripped, the one-run mix the conformance suite and the bed run"
     ),
     "OTTO_INIT_TIMEOUT": (
         "the PRODUCT readiness default of every host family, embedded included "

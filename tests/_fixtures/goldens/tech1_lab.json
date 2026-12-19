@@ -24,7 +24,11 @@
             "metadata": {"description": "reboot chaos: test4 and its QEMU Ubuntu guest"}
         },
         "kmodcov": {
-            "resources": ["test1", "kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64"],
+            "resources": [
+                "test1", "kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64",
+                "kg313-64", "kg313-64-gcov", "kg44-64", "kg44-64-gcov", "kg54-64", "kg54-64-gcov",
+                "kg515-64", "kg515-64-gcov", "kg515-32", "kg515-32-gcov", "kg617-64", "kg617-64-gcov"
+            ],
             "metadata": {"description": "old-kernel kmodcov guests behind test1"}
         }
     },
@@ -513,7 +517,7 @@
                     "board": "qemu",
                     "valid_terms": ["telnet", "ssh", "console"],
                     "valid_transfers": ["shell", "nc"],
-                    "console_options": {"server": "test1", "port": 2460},
+                    "console_options": {"server": "test1", "port": 2460, "escapes_iac": false},
                     "is_virtual": true,
                     "hop": "test1",
                     "creds": [
@@ -536,7 +540,7 @@
                     "board": "qemu",
                     "valid_terms": ["telnet", "ssh", "console"],
                     "valid_transfers": ["shell", "nc"],
-                    "console_options": {"server": "test1", "port": 2461},
+                    "console_options": {"server": "test1", "port": 2461, "escapes_iac": false},
                     "is_virtual": true,
                     "hop": "test1",
                     "creds": [
@@ -559,7 +563,7 @@
                     "board": "qemu",
                     "valid_terms": ["telnet", "ssh", "console"],
                     "valid_transfers": ["shell", "nc"],
-                    "console_options": {"server": "test1", "port": 2462},
+                    "console_options": {"server": "test1", "port": 2462, "escapes_iac": false},
                     "is_virtual": true,
                     "hop": "test1",
                     "creds": [
@@ -582,7 +586,7 @@
                     "board": "qemu",
                     "valid_terms": ["telnet", "ssh", "console"],
                     "valid_transfers": ["shell", "nc"],
-                    "console_options": {"server": "test1", "port": 2463},
+                    "console_options": {"server": "test1", "port": 2463, "escapes_iac": false},
                     "is_virtual": true,
                     "hop": "test1",
                     "creds": [
@@ -605,7 +609,7 @@
                     "board": "qemu",
                     "valid_terms": ["telnet", "ssh", "console"],
                     "valid_transfers": ["shell", "nc"],
-                    "console_options": {"server": "test1", "port": 2464},
+                    "console_options": {"server": "test1", "port": 2464, "escapes_iac": false},
                     "is_virtual": true,
                     "hop": "test1",
                     "creds": [
@@ -614,6 +618,282 @@
                     "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-4.7-wrapper"},
                     "interfaces": {
                         "eth0": {"ip": "203.0.113.82", "subnet": "203.0.113.80/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "kg313-64",
+            "labs": ["kmodcov"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.130",
+                    "os_type": "busybox",
+                    "board": "qemu",
+                    "valid_terms": ["telnet", "ssh", "console"],
+                    "valid_transfers": ["shell", "nc"],
+                    "console_options": {"server": "test1", "port": 2465, "escapes_iac": false},
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "root", "password": "otto"}
+                    ],
+                    "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-4.8-wrapper"},
+                    "interfaces": {
+                        "eth0": {"ip": "203.0.113.130", "subnet": "203.0.113.128/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "kg313-64-gcov",
+            "labs": ["kmodcov"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.134",
+                    "os_type": "busybox",
+                    "board": "qemu",
+                    "valid_terms": ["telnet", "ssh", "console"],
+                    "valid_transfers": ["shell", "nc"],
+                    "console_options": {"server": "test1", "port": 2466, "escapes_iac": false},
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "root", "password": "otto"}
+                    ],
+                    "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-4.8-wrapper"},
+                    "interfaces": {
+                        "eth0": {"ip": "203.0.113.134", "subnet": "203.0.113.132/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "kg44-64",
+            "labs": ["kmodcov"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.138",
+                    "os_type": "busybox",
+                    "board": "qemu",
+                    "valid_terms": ["telnet", "ssh", "console"],
+                    "valid_transfers": ["shell", "nc"],
+                    "console_options": {"server": "test1", "port": 2467, "escapes_iac": false},
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "root", "password": "otto"}
+                    ],
+                    "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-5-wrapper"},
+                    "interfaces": {
+                        "eth0": {"ip": "203.0.113.138", "subnet": "203.0.113.136/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "kg44-64-gcov",
+            "labs": ["kmodcov"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.142",
+                    "os_type": "busybox",
+                    "board": "qemu",
+                    "valid_terms": ["telnet", "ssh", "console"],
+                    "valid_transfers": ["shell", "nc"],
+                    "console_options": {"server": "test1", "port": 2468, "escapes_iac": false},
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "root", "password": "otto"}
+                    ],
+                    "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-5-wrapper"},
+                    "interfaces": {
+                        "eth0": {"ip": "203.0.113.142", "subnet": "203.0.113.140/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "kg54-64",
+            "labs": ["kmodcov"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.146",
+                    "os_type": "busybox",
+                    "board": "qemu",
+                    "valid_terms": ["telnet", "ssh", "console"],
+                    "valid_transfers": ["shell", "nc"],
+                    "console_options": {"server": "test1", "port": 2469, "escapes_iac": false},
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "root", "password": "otto"}
+                    ],
+                    "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-9-wrapper"},
+                    "interfaces": {
+                        "eth0": {"ip": "203.0.113.146", "subnet": "203.0.113.144/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "kg54-64-gcov",
+            "labs": ["kmodcov"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.150",
+                    "os_type": "busybox",
+                    "board": "qemu",
+                    "valid_terms": ["telnet", "ssh", "console"],
+                    "valid_transfers": ["shell", "nc"],
+                    "console_options": {"server": "test1", "port": 2470, "escapes_iac": false},
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "root", "password": "otto"}
+                    ],
+                    "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-9-wrapper"},
+                    "interfaces": {
+                        "eth0": {"ip": "203.0.113.150", "subnet": "203.0.113.148/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "kg515-64",
+            "labs": ["kmodcov"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.154",
+                    "os_type": "busybox",
+                    "board": "qemu",
+                    "valid_terms": ["telnet", "ssh", "console"],
+                    "valid_transfers": ["shell", "nc"],
+                    "console_options": {"server": "test1", "port": 2471, "escapes_iac": false},
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "root", "password": "otto"}
+                    ],
+                    "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-11-wrapper"},
+                    "interfaces": {
+                        "eth0": {"ip": "203.0.113.154", "subnet": "203.0.113.152/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "kg515-64-gcov",
+            "labs": ["kmodcov"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.158",
+                    "os_type": "busybox",
+                    "board": "qemu",
+                    "valid_terms": ["telnet", "ssh", "console"],
+                    "valid_transfers": ["shell", "nc"],
+                    "console_options": {"server": "test1", "port": 2472, "escapes_iac": false},
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "root", "password": "otto"}
+                    ],
+                    "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-11-wrapper"},
+                    "interfaces": {
+                        "eth0": {"ip": "203.0.113.158", "subnet": "203.0.113.156/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "kg515-32",
+            "labs": ["kmodcov"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.162",
+                    "os_type": "busybox",
+                    "board": "qemu",
+                    "valid_terms": ["telnet", "ssh", "console"],
+                    "valid_transfers": ["shell", "nc"],
+                    "console_options": {"server": "test1", "port": 2473, "escapes_iac": false},
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "root", "password": "otto"}
+                    ],
+                    "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-11-wrapper"},
+                    "interfaces": {
+                        "eth0": {"ip": "203.0.113.162", "subnet": "203.0.113.160/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "kg515-32-gcov",
+            "labs": ["kmodcov"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.166",
+                    "os_type": "busybox",
+                    "board": "qemu",
+                    "valid_terms": ["telnet", "ssh", "console"],
+                    "valid_transfers": ["shell", "nc"],
+                    "console_options": {"server": "test1", "port": 2474, "escapes_iac": false},
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "root", "password": "otto"}
+                    ],
+                    "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-11-wrapper"},
+                    "interfaces": {
+                        "eth0": {"ip": "203.0.113.166", "subnet": "203.0.113.164/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "kg617-64",
+            "labs": ["kmodcov"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.170",
+                    "os_type": "busybox",
+                    "board": "qemu",
+                    "valid_terms": ["telnet", "ssh", "console"],
+                    "valid_transfers": ["shell", "nc"],
+                    "console_options": {"server": "test1", "port": 2475, "escapes_iac": false},
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "root", "password": "otto"}
+                    ],
+                    "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-15-wrapper"},
+                    "interfaces": {
+                        "eth0": {"ip": "203.0.113.170", "subnet": "203.0.113.168/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "kg617-64-gcov",
+            "labs": ["kmodcov"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.174",
+                    "os_type": "busybox",
+                    "board": "qemu",
+                    "valid_terms": ["telnet", "ssh", "console"],
+                    "valid_transfers": ["shell", "nc"],
+                    "console_options": {"server": "test1", "port": 2476, "escapes_iac": false},
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "root", "password": "otto"}
+                    ],
+                    "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-15-wrapper"},
+                    "interfaces": {
+                        "eth0": {"ip": "203.0.113.174", "subnet": "203.0.113.172/30"}
                     }
                 }
             ]

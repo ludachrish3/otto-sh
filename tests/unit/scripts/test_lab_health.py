@@ -37,6 +37,8 @@ from scripts.lab_health import (
     _load_hosts,
     _print_report,
 )
+from tests._fixtures.kmodcov_guests import GUESTS
+from tests._fixtures.labdata import flat_hosts
 from tests._fixtures.loopback_servers import closed_port
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -1916,13 +1918,9 @@ def test_a_restarted_guest_unit_does_not_change_the_health_checks_exit_status(
 # started one is probed like any other guest.
 # ---------------------------------------------------------------------------
 
-_KMODCOV_GUEST_IPS = {
-    "203.0.113.66",
-    "203.0.113.70",
-    "203.0.113.74",
-    "203.0.113.78",
-    "203.0.113.82",
-}
+_KMODCOV_GUEST_HOSTS = [h for h in flat_hosts("tech1") if h["element"] in GUESTS]
+_KMODCOV_GUEST_IPS = {h["ip"] for h in _KMODCOV_GUEST_HOSTS}
+_KMODCOV_CONSOLE_PORTS = {h["console_options"]["port"] for h in _KMODCOV_GUEST_HOSTS}
 
 
 def _report_with_unit_state(monkeypatch, state: str, rc: int):
@@ -1955,9 +1953,7 @@ def test_a_stopped_on_demand_guest_is_reported_stopped_and_keeps_the_check_green
 
     assert ok is True, table
     stopped = [line for line in table.splitlines() if line.split()[3:5] == ["STOPPED", "on"]]
-    assert sorted(line.split()[0] for line in stopped) == sorted(
-        ["kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64"]
-    ), table
+    assert sorted(line.split()[0] for line in stopped) == sorted(GUESTS), table
     probed = [cmd for cmd in sent if any(f" {ip} " in f"{cmd} " for ip in _KMODCOV_GUEST_IPS)]
     assert probed == [], "a stopped guest was dialled"
 
@@ -2001,7 +1997,7 @@ def _real_consoles_with_unit_state(monkeypatch, state: str, rc: int):
 
 def _kmodcov_console_dials(sent: "list[str]") -> "list[str]":
     probe = shlex.quote(lab_health._CONSOLE_STATE_PROBE)
-    ports = [f" 127.0.0.1 {p} " for p in range(2460, 2465)]
+    ports = [f" 127.0.0.1 {p} " for p in sorted(_KMODCOV_CONSOLE_PORTS)]
     return [c for c in sent if probe in c and any(p in c + " " for p in ports)]
 
 
@@ -2019,7 +2015,7 @@ def test_vm_health_never_dials_the_console_of_a_stopped_on_demand_guest(monkeypa
 def test_the_reap_does_not_count_a_stopped_on_demand_guests_console(monkeypatch):
     sent = _real_consoles_with_unit_state(monkeypatch, "inactive", 3)
     results = dict(lab_health.reset_logged_in_consoles(DEFAULT_HOSTS))
-    for guest in ("kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64"):
+    for guest in GUESTS:
         assert results[guest]["ok"] is True, results[guest]
         assert results[guest]["status"] == "STOPPED"
         assert results[guest]["info"] == "on demand"
@@ -2030,7 +2026,7 @@ def test_the_reap_resets_the_console_of_a_started_on_demand_guest(monkeypatch):
     sent = _real_consoles_with_unit_state(monkeypatch, "active", 0)
     results = dict(lab_health.reset_logged_in_consoles(DEFAULT_HOSTS))
     assert results["kg2616-64"]["status"] == "DOWN"
-    assert len(_kmodcov_console_dials(sent)) == 5
+    assert len(_kmodcov_console_dials(sent)) == len(GUESTS)
 
 
 def test_the_stopped_status_fits_its_column():

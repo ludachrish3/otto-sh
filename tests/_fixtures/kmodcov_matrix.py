@@ -21,10 +21,12 @@ release.
     in the bed venue; and its default KMODCOV_KERNELS (build_profile_ids), one
     column each, in the build venue — x86_64-cross first, the 6.8 source
     tree built on the host, then each provisioned kernel built in an image
-    of its own era; then one ``guest`` column per QEMU guest of
-    ``scripts/kmodcov_guests/recipe.json`` and build route (gcc 4.7 with
-    kbuild, clang 21 without). Each column says what its cells prove:
-    ``loaded`` (bed, guest) or ``compiled`` (build). A column id is the
+    of its own era; then one ``guest`` column per published base guest of
+    ``scripts/kmodcov_guests/recipe.json`` and build route (the guest's era gcc
+    with kbuild, clang 21 without); then one ``methods`` column per published
+    kernel-gcov twin, where the module method and the kernel's own gcov are
+    compared. Each column says what its cells prove: ``loaded`` (bed, guest,
+    methods) or ``compiled`` (build). A column id is the
     NAME the lane selects by, so the ``clang`` column keeps its id when the
     VM's clang changes; the measured full version is provenance on the cell.
 
@@ -50,7 +52,9 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 from tests._fixtures import kmodcov_guests
-from tests._fixtures.kmodcov_guests import kernel_entry, word_of
+from tests._fixtures.kmodcov_guests import kernel_entry, release_of, word_of
+from tests._fixtures.kmodcov_routes import ROUTES, method_guests, module_guests, route_support
+from tests._fixtures.kmodcov_toolchain import guest_toolchain
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 SCHEMA_PATH = CHECKOUT_ROOT / "schemas" / "kmodcov-matrix.schema.json"
@@ -64,35 +68,94 @@ FORMAT = 1
 BED = "bed"
 BUILD = "build"
 GUEST = "guest"
+METHODS = "methods"
 LOADED = "loaded"
 COMPILED = "compiled"
-PROOF_OF_VENUE = {BED: LOADED, GUEST: LOADED, BUILD: COMPILED}
-"""What a column's cells can prove, by venue: a bed or a guest loads the module on a
-booted kernel; a build only compiles it. Fixed by the venue, never by a record."""
+PROOF_OF_VENUE = {BED: LOADED, GUEST: LOADED, METHODS: LOADED, BUILD: COMPILED}
+"""What a column's cells can prove, by venue: a bed, a guest or a kernel-gcov twin loads
+the module on a booted kernel; a build only compiles it. Fixed by the venue, never by a
+record."""
 CROSS_PROFILE = "x86_64-cross"
 MEASURED_OK = "measured-ok"
 MEASURED_BROKEN = "measured-broken"
 UNTESTED_STATUS = "untested"
 STATUSES = (MEASURED_OK, MEASURED_BROKEN, UNTESTED_STATUS)
 
-#: The fixtures a test takes to be a contract, and the venue each one measures in.
-CONTRACT_FIXTURES = {
+#: The parametrized fixtures that place an item in a column, and the venue of each.
+#: The observation hook places an item by the first of these its callspec carries,
+#: and :data:`CONTRACT_FIXTURES` is built from it, so the two never disagree.
+PARAM_VENUES = {
     "built_with": BED,
-    "coverage_run": BED,
     "kernel_build": BUILD,
     "kmodcov_guest": GUEST,
+    "kmodcov_methods_guest": METHODS,
 }
 
-#: The two ways a guest cell is built: gcc 4.7 through kbuild, clang 21 without it.
-GUEST_ROUTES = (("gcc", "gcc 4.7.3", "kbuild"), ("clang", "clang 21.1.8", "nokbuild"))
+#: The fixtures a test takes to be a contract, and the venue each one measures in:
+#: every placing fixture, and the bed's coverage run, which takes ``built_with``.
+CONTRACT_FIXTURES = {**PARAM_VENUES, "coverage_run": BED}
+
 #: How otto reaches every guest: its lab entry's login terminals.
 GUEST_ACCESS = ("telnet", "ssh")
-#: Guest-id prefixes whose measured-ok cells stand only on the column's attribution note.
-ATTRIBUTION_REQUIRED = {"kg2616-": "FINDINGS-5"}
+
+_SPECS = CHECKOUT_ROOT / "docs" / "superpowers" / "specs"
+
+#: Each clearance note by name, and the file whose first line is its verdict.
+NOTES: "dict[str, Path]" = {
+    "FINDINGS-5": _SPECS / "2026-12-10-kmodcov-kernels-2-6-16-spike" / "FINDINGS-5-attribution.md",
+}
+
+#: The columns whose measured-ok cells stand only on a clearance note, by exact column
+#: id, and the note each one needs. See :func:`cleared` for what clearing takes.
+CLEARANCE: "dict[str, str]" = {
+    "kg2616-64-gcc": "FINDINGS-5",
+    "kg2616-64-clang": "FINDINGS-5",
+    "kg2616-32-gcc": "FINDINGS-5",
+    "kg2616-32-clang": "FINDINGS-5",
+}
+
+_JUDGED = "not needed"
+_REQUIRED = "required"
+
+#: Whether each guest and methods column needs attribution runs, one value per column.
+#: ``required``: the design repeats the attribution runs on every guest, and a column with
+#: no note in :data:`CLEARANCE` renders "not run". ``not needed`` is a judgment, made for
+#: the 2.6.25 and 2.6.32 columns: their guests' attribution runs are in FINDINGS-5, and
+#: the design gates claiming cells on a clearance note only for 2.6.16.
+ATTRIBUTION: "dict[str, str]" = {
+    **{
+        f"{g}-{c}": _REQUIRED
+        for g in ("kg2616-64", "kg2616-32", "kg313-64", "kg44-64", "kg54-64")
+        for c in ("gcc", "clang")
+    },
+    **{
+        f"{g}-{c}": _JUDGED
+        for g in ("kg2625-64", "kg2625-32", "kg2632-64")
+        for c in ("gcc", "clang")
+    },
+    **{
+        f"{g}-{c}": _REQUIRED
+        for g in ("kg515-64", "kg515-32", "kg617-64")
+        for c in ("gcc", "clang")
+    },
+    **{
+        f"{g}-gcov": _REQUIRED
+        for g in ("kg313-64", "kg44-64", "kg54-64", "kg515-64", "kg515-32", "kg617-64")
+    },
+}
+
+_VERDICT = re.compile(r"(?P<scope>\S+) cells: CLEARED\b")
+"""A note's verdict line: its first, ``<scope> cells: CLEARED`` and any text after a word break.
+
+The scope names what the note clears: a column id (``kg2616-64-gcc``), a guest
+id (``kg2616-64``), or, for a base guest, its kernel series (``2.6.16``); see
+:func:`_scopes`. ``CLEARED`` must end at a word boundary, so ``CLEAREDX`` clears
+nothing."""
 
 _BED_MODULE = "tests/e2e/cov/test_kmodcov_toolchains_e2e.py"
 _BUILD_MODULE = "tests/e2e/cov/test_kmodcov_kernel_builds.py"
 _GUEST_MODULE = "tests/e2e/cov/test_kmodcov_conformance_e2e.py"
+_METHODS_MODULE = "tests/e2e/cov/test_kmodcov_methods_e2e.py"
 
 
 @dataclass(frozen=True)
@@ -326,6 +389,12 @@ SURFACES: "tuple[Surface, ...]" = (
         GUEST,
         f"{_GUEST_MODULE}::test_otto_test_cov_end_to_end_report_has_exact_hits",
     ),
+    Surface(
+        "methods-agree",
+        "methods: both methods agree",
+        METHODS,
+        f"{_METHODS_MODULE}::test_both_methods_agree",
+    ),
 )
 
 CONTROL_SURFACE = next(s for s in SURFACES if s.control)
@@ -364,47 +433,156 @@ class Profile:
     compiler: "str | None" = None
     route: "str | None" = None
     checks: "tuple[str, ...]" = ()
+    base: "str | None" = None
+    """A methods column's base guest: the kernel-gcov twin's own build without gcov."""
+    route_verdict: bool = False
+    """Whether the route-support table is this column's one source of ``unsupported``."""
+    unsupported: "tuple[str, str] | None" = None
+    """The table's ``(reason, evidence)`` when it records this column's route unsupported."""
 
     def as_json(self, existing: "dict | None" = None) -> dict:
-        """The artifact's form of this column; a guest keeps an attribution note it carries."""
+        """The artifact's form of this column.
+
+        A guest or methods column keeps the attribution note and the unsupported
+        reason it carries: neither is derived from the tree.
+        """
         doc: dict = {"id": self.id, "title": self.title, "venue": self.venue}
         doc["proof"] = PROOF_OF_VENUE[self.venue]
-        if self.venue == GUEST:
+        if self.venue in (GUEST, METHODS):
+            doc["guest"] = self.guest
+            if self.venue == METHODS:
+                doc["base"] = self.base
             doc.update(
-                guest=self.guest,
                 word=self.word,
                 compiler=self.compiler,
                 route=self.route,
                 checks=list(self.checks),
                 access=list(GUEST_ACCESS),
             )
-            if existing and "attribution" in existing:
-                doc["attribution"] = existing["attribution"]
+            for key in ("attribution", "unsupported"):
+                if existing and key in existing:
+                    doc[key] = existing[key]
+            if self.route_verdict:
+                doc.pop("unsupported", None)
+                if self.unsupported is not None:
+                    reason, evidence = self.unsupported
+                    doc["unsupported"] = {"reason": reason, "evidence": evidence}
         return doc
 
 
-def required_attribution(profile_id: str) -> "str | None":
-    """The attribution note a guest column's measured-ok cells need, or None."""
-    return next((n for pre, n in ATTRIBUTION_REQUIRED.items() if profile_id.startswith(pre)), None)
+def base_guest(gid: str, recipe: "dict | None" = None) -> str:
+    """The base guest of kernel-gcov twin *gid*: its id without the variant suffix."""
+    entry = kernel_entry(kmodcov_guests.load_guest_recipe() if recipe is None else recipe, gid)
+    variant = entry.get("variant")
+    if variant is None:
+        raise ValueError(f"{gid} is a base guest, not a variant of one")
+    return entry.get("base") or gid.removesuffix(f"-{variant}")
+
+
+def _series(release: str) -> str:
+    """The kernel series a release belongs to: ``2.6.16`` for 2.6, ``5.4`` after it."""
+    return ".".join(release.split(".")[: 3 if release.startswith("2.") else 2])
+
+
+def _scopes(profile_id: str) -> "set[str]":
+    """Every verdict-line scope that names *profile_id*'s column.
+
+    The column itself and its guest always; a base guest's column also by its
+    kernel series, which a kernel-gcov twin never shares: a twin is cleared only
+    by a note that names it.
+    """
+    guest = next(
+        (
+            profile_id.removesuffix(f"-{r.suffix}")
+            for r in ROUTES.values()
+            if profile_id.endswith(f"-{r.suffix}")
+        ),
+        profile_id,
+    )
+    recipe = kmodcov_guests.load_guest_recipe()
+    try:
+        entry = kernel_entry(recipe, guest)
+    except KeyError:
+        return {profile_id}
+    scopes = {profile_id, guest}
+    if "variant" not in entry:
+        scopes.add(_series(release_of(guest, recipe)))
+    return scopes
+
+
+def cleared(profile_id: str) -> bool:
+    """Whether the note :data:`CLEARANCE` names for *profile_id* clears its cells now.
+
+    The note must be on file in :data:`NOTES`, and its first line must read
+    ``<scope> cells: CLEARED`` with a scope naming this column (see
+    :func:`_scopes`): so a 2.6.16 note clears no other kernel's column, whatever
+    :data:`CLEARANCE` says. A column with no note in :data:`CLEARANCE` is not
+    cleared; callers ask only for the columns that need one.
+    """
+    note = CLEARANCE.get(profile_id)
+    path = NOTES.get(note) if note is not None else None
+    if path is None or not path.is_file():
+        return False
+    lines = path.read_text(encoding="utf-8").splitlines()
+    verdict = _VERDICT.match(lines[0]) if lines else None
+    return verdict is not None and verdict["scope"] in _scopes(profile_id)
+
+
+def _compiler(guest: str, suffix: str, version: "str | None", recipe: dict) -> str:
+    """``gcc <ver>`` from the guest's toolchain, or the route's pinned compiler."""
+    return f"{suffix} {version or guest_toolchain(guest, recipe).gcc_version}"
 
 
 def guest_profiles() -> "list[Profile]":
-    """One column per published guest and build route, in the guest recipe's order."""
+    """One column per published base guest and build route, in the guest recipe's order."""
     recipe = kmodcov_guests.load_guest_recipe()
-    return [
-        Profile(
-            f"{guest}-{name}",
-            f"{guest} {compiler} ({route})",
-            GUEST,
-            guest=guest,
-            word=int(word_of(guest, recipe)),
-            compiler=compiler,
-            route=route,
-            checks=tuple(kernel_entry(recipe, guest)["checks"]),
+    support = route_support()
+    columns = []
+    for guest in module_guests():
+        tree = kmodcov_guests.tree_id(guest, recipe)
+        for name, route in ROUTES.items():
+            compiler = _compiler(guest, route.suffix, route.version, recipe)
+            entry = support.get(tree, {}).get(name) if route.route == "nokbuild" else None
+            verdict = None
+            if entry is not None and entry["status"] == "unsupported":
+                verdict = (entry["reason"], entry["evidence"])
+            columns.append(
+                Profile(
+                    f"{guest}-{route.suffix}",
+                    f"{guest} {compiler} ({route.route})",
+                    GUEST,
+                    guest=guest,
+                    word=int(word_of(guest, recipe)),
+                    compiler=compiler,
+                    route=route.route,
+                    checks=tuple(kernel_entry(recipe, guest)["checks"]),
+                    route_verdict=route.route == "nokbuild",
+                    unsupported=verdict,
+                )
+            )
+    return columns
+
+
+def methods_profiles() -> "list[Profile]":
+    """One column per published kernel-gcov twin, in the guest recipe's order."""
+    recipe = kmodcov_guests.load_guest_recipe()
+    columns = []
+    for gid in method_guests():
+        compiler = _compiler(gid, "gcc", None, recipe)
+        columns.append(
+            Profile(
+                gid,
+                f"{gid} module vs kernel method ({compiler})",
+                METHODS,
+                guest=gid,
+                base=base_guest(gid, recipe),
+                word=int(word_of(gid, recipe)),
+                compiler=compiler,
+                route=ROUTES["gcc"].route,
+                checks=tuple(kernel_entry(recipe, gid)["checks"]),
+            )
         )
-        for guest in kmodcov_guests.published_guests()
-        for name, compiler, route in GUEST_ROUTES
-    ]
+    return columns
 
 
 def _makefile_default(variable: str) -> "list[str]":
@@ -430,11 +608,12 @@ def _build_title(kernel_id: str) -> str:
 
 
 def profiles() -> "list[Profile]":
-    """Every matrix column: the Makefile's bed toolchains, its build kernels, then the guests."""
+    """Every matrix column: the bed toolchains, the build kernels, the guests, the twins."""
     return [
         *(Profile(n, n, BED) for n in bed_profile_ids()),
         *(Profile(k, _build_title(k), BUILD) for k in build_profile_ids()),
         *guest_profiles(),
+        *methods_profiles(),
     ]
 
 
@@ -520,9 +699,10 @@ def build_matrix(existing: "dict | None" = None) -> dict:
             for s in SURFACES
         ],
         "profiles": [p.as_json(old_profiles.get(p.id)) for p in cols],
+        # An unsupported column holds only untested cells: the route was not run.
         "cells": {
             s.id: {
-                p.id: dict(old.get(s.id, {}).get(p.id, UNTESTED))
+                p.id: dict(UNTESTED if p.unsupported else old.get(s.id, {}).get(p.id, UNTESTED))
                 for p in cols
                 if p.venue == s.venue
             }
@@ -546,14 +726,37 @@ def load_matrix() -> dict:
     return json.loads(MATRIX_PATH.read_text(encoding="utf-8"))
 
 
+def _unsupported_errors(matrix: dict) -> "list[str]":
+    """A cell other than untested under an unsupported column, which no schema rule reaches."""
+    problems = []
+    profiles_ = matrix.get("profiles")
+    cells = matrix.get("cells")
+    if not isinstance(profiles_, list) or not isinstance(cells, dict):
+        return problems
+    for p in profiles_:
+        if not isinstance(p, dict) or "unsupported" not in p:
+            continue
+        for surface, row in cells.items():
+            cell = row.get(p.get("id")) if isinstance(row, dict) else None
+            if isinstance(cell, dict) and cell.get("status") != UNTESTED_STATUS:
+                problems.append(
+                    f"cells/{surface}/{p['id']}: {cell.get('status')!r} under an unsupported "
+                    f"column; only {UNTESTED_STATUS} cells may sit there"
+                )
+    return problems
+
+
 def validation_errors(matrix: dict) -> "list[str]":
-    """Every schema message *matrix* raises, in path order."""
+    """Every schema message *matrix* raises, in path order, then every unsupported-column one."""
     validator = Draft202012Validator(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
     return [
-        f"{'/'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message}"
-        for e in sorted(
-            validator.iter_errors(matrix), key=lambda e: list(map(str, e.absolute_path))
-        )
+        *(
+            f"{'/'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message}"
+            for e in sorted(
+                validator.iter_errors(matrix), key=lambda e: list(map(str, e.absolute_path))
+            )
+        ),
+        *_unsupported_errors(matrix),
     ]
 
 

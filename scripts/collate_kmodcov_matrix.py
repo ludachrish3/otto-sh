@@ -27,15 +27,21 @@ THE FIVE RULES, each structural:
    ``measured-broken`` with the reason in the report and in its
    ``failure_summary`` — a contract whose instrument did not demonstrate it
    could fail is not evidence. The build columns have no control and their
-   cells say so (``control: null``), and so do the guest columns'.
-   A guest column whose cells stand on an attribution note (the 2.6.16
-   guests: ``FINDINGS-5``) gets ``measured-ok`` only when its profile
-   carries that note; a pass without it moves nothing (the cell stays
-   exactly as it was: the module did not break, and the pass is no claim),
-   and the refusal is reported and the run exits 1, as for a control that
-   did not pass.
+   cells say so (``control: null``), and so do the guest and methods
+   columns'. A column whose cells stand on a clearance note (``CLEARANCE``
+   in ``tests/_fixtures/kmodcov_matrix.py``) gets ``measured-ok`` only when
+   its profile carries that note and the note clears it now; a pass without
+   both moves nothing (the cell stays exactly as it was: the module did not
+   break, and the pass is no claim), and the refusal is reported and the run
+   exits 1, as for a control that did not pass. Such a column's existing
+   ``measured-ok`` cells are retracted to ``untested``, the note named in
+   the report, once the note no longer clears it: they stood on that note.
+   A retraction is reported only; it leaves the exit code unchanged.
+   A record for a column whose route is recorded unsupported is discarded
+   with its reason: that column's cells stay untested.
 4. A cell the run did not draw is copied across unchanged; the collator
-   never downgrades what it did not measure.
+   never downgrades what it did not measure, but for a retraction under
+   rule 3.
 5. Nothing here runs a version-control command; the release stage's
    snapshot, gate and commit live in the Makefile.
 
@@ -43,6 +49,7 @@ A record whose provenance is null (its build fixture never produced a
 toolchain, so the compiler could not even be named) is discarded with its
 reason rather than written: the lane has already failed loudly on that
 compiler, and a verdict without a version would be a verdict about nothing.
+A methods record must name its base guest's release and compiler too.
 """
 
 import argparse
@@ -52,13 +59,16 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from tests._fixtures import kmodcov_matrix
 from tests._fixtures.kmodcov_matrix import (
     BED,
+    CLEARANCE,
     CONTROL_SURFACE,
     MATRIX_PATH,
     MEASURED_BROKEN,
     MEASURED_OK,
-    required_attribution,
+    METHODS,
+    UNTESTED,
     surface_for,
     validation_errors,
 )
@@ -95,6 +105,7 @@ class Collation:
     unchanged_with_records: "list[tuple[str, str]]" = field(default_factory=list)
     refused_reasons: "list[str]" = field(default_factory=list)
     discarded: "list[Discarded]" = field(default_factory=list)
+    retracted: "list[str]" = field(default_factory=list)
     kept: int = 0
 
     @property
@@ -105,6 +116,7 @@ class Collation:
 
 def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Discarded]]":
     columns = {p["id"]: p["venue"] for p in matrix["profiles"]}
+    unsupported = {p["id"] for p in matrix["profiles"] if "unsupported" in p}
     reasons = (
         f"not format {FORMAT} -- an unversioned or future record, unreadable here",
         "not an observation record",
@@ -126,6 +138,14 @@ def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Disc
             "no provenance -- the build fixture never produced a toolchain, so the "
             "compiler is unnamed"
         ),
+        (
+            "no base provenance -- a methods record names both guests' kernel release "
+            "and compiler, and this one lacks its base guest's"
+        ),
+        (
+            "names an unsupported column -- the route is recorded unsupported, so its "
+            "cells stay untested whatever a run of it says"
+        ),
     )
     buckets = {reason: Discarded(reason) for reason in reasons}
     kept: "list[dict]" = []
@@ -139,6 +159,8 @@ def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Disc
             buckets[reasons[2]].records.append(r)
         elif r.get("profile") not in columns:
             buckets[reasons[3]].records.append(r)
+        elif r["profile"] in unsupported:
+            buckets[reasons[9]].records.append(r)
         elif columns[r["profile"]] != r.get("venue"):
             buckets[reasons[4]].records.append(r)
         elif surface.venue != columns[r["profile"]]:
@@ -147,6 +169,10 @@ def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Disc
             buckets[reasons[6]].records.append(r)
         elif not r.get("compiler_version") or not r.get("kernel_release"):
             buckets[reasons[7]].records.append(r)
+        elif r["venue"] == METHODS and not (
+            r.get("base_release") and r.get("base_compiler_version")
+        ):
+            buckets[reasons[8]].records.append(r)
         else:
             kept.append(r)
     return kept, [b for b in buckets.values() if b.records]
@@ -164,8 +190,9 @@ def _controls(kept: "list[dict]") -> "dict[tuple[str, str], dict]":
 def _cell(record: dict, control: "dict | None", profile: dict) -> "tuple[dict | None, str | None]":
     """Build the cell *record* earns, and the rule-3 reason when nothing backed it.
 
-    A cell of None is a refused pass: the attribution note is missing, so the
-    record moves nothing and the cell stays exactly as it was.
+    A cell of None is a refused pass: the clearance note is missing from the
+    column or no longer clears it, so the record moves nothing and the cell
+    stays exactly as it was.
     """
     cell = {
         "status": MEASURED_OK if record["outcome"] == PASSED else MEASURED_BROKEN,
@@ -177,6 +204,9 @@ def _cell(record: dict, control: "dict | None", profile: dict) -> "tuple[dict | 
         "kernel_release": record["kernel_release"],
         "control": CONTROL_SURFACE.contract if record["venue"] == BED else None,
     }
+    if record["venue"] == METHODS:
+        cell["base_release"] = record["base_release"]
+        cell["base_compiler_version"] = record["base_compiler_version"]
     why = None
     if record["venue"] == BED and (control is None or control["outcome"] != PASSED):
         how = (
@@ -186,13 +216,19 @@ def _cell(record: dict, control: "dict | None", profile: dict) -> "tuple[dict | 
         )
         why = f"{CONTROL_SURFACE.contract}: {how}"
         cell["status"] = MEASURED_BROKEN
-    note = required_attribution(record["profile"])
-    if note is not None and record["outcome"] == PASSED and profile.get("attribution") != note:
+    note = CLEARANCE.get(record["profile"])
+    if note is not None and record["outcome"] == PASSED:
         # The module did not break, so the cell is not broken; nor is the pass a claim.
-        return None, (
-            f"{record['profile']}: no attribution note {note} on the column -- its cells "
-            "are not claimed until that note clears them"
-        )
+        if profile.get("attribution") != note:
+            return None, (
+                f"{record['profile']}: no attribution note {note} on the column -- its cells "
+                "are not claimed until that note clears them"
+            )
+        if not kmodcov_matrix.cleared(record["profile"]):
+            return None, (
+                f"{record['profile']}: {note} does not clear the column now -- its cells "
+                "are not claimed until it does"
+            )
     if cell["status"] == MEASURED_BROKEN:
         own = record.get("failure_summary") or record["outcome"]
         cell["failure_summary"] = (
@@ -201,10 +237,30 @@ def _cell(record: dict, control: "dict | None", profile: dict) -> "tuple[dict | 
     return cell, why
 
 
+def _retract(result: Collation) -> None:
+    """Untest the measured-ok cells of every column whose clearance note no longer clears it."""
+    for profile in result.matrix["profiles"]:
+        note = CLEARANCE.get(profile["id"])
+        if note is None or kmodcov_matrix.cleared(profile["id"]):
+            continue
+        for surface, row in result.matrix["cells"].items():
+            before = row.get(profile["id"])
+            if before is None or before["status"] != MEASURED_OK:
+                continue
+            row[profile["id"]] = dict(UNTESTED)
+            result.changed[(surface, profile["id"])] = (before, dict(UNTESTED))
+            result.retracted.append(f"{surface} x {profile['id']}: {note} no longer clears it")
+
+
 def collate(matrix: dict, records: "list[dict]") -> Collation:
-    """Fold *records* into *matrix*. Pure: no clock, no filesystem, no environment."""
+    """Fold *records* into *matrix*.
+
+    No clock and no environment; the only file read is each clearance note's
+    verdict line, through :func:`~tests._fixtures.kmodcov_matrix.cleared`.
+    """
     kept, discarded = _bucket(records, matrix)
     result = Collation(matrix=copy.deepcopy(matrix), discarded=discarded, kept=len(kept))
+    _retract(result)
     controls = _controls(kept)
     columns = {p["id"]: p for p in matrix["profiles"]}
     for record in sorted(kept, key=lambda r: (r["nodeid"], r["profile"])):
@@ -216,12 +272,15 @@ def collate(matrix: dict, records: "list[dict]") -> Collation:
             result.refused_reasons.append(f"{where[0]} x {where[1]}: {why}")
         if cell is None:
             continue
-        before = matrix["cells"][where[0]][where[1]]
+        before = result.matrix["cells"][where[0]][where[1]]
         if cell == before:
             result.unchanged_with_records.append(where)
             continue
         result.matrix["cells"][where[0]][where[1]] = cell
-        result.changed[where] = (before, cell)
+        # A cell retracted above and measured again keeps the verdict it had
+        # before this run as its `before`, not the retraction's untested.
+        first = result.changed.get(where, (before, None))[0]
+        result.changed[where] = (first, cell)
     return result
 
 
@@ -253,6 +312,12 @@ def report(result: Collation, *, records_dir: Path, writing: bool) -> "list[str]
         if (s, p) not in result.changed and (s, p) not in result.unchanged_with_records
     )
     lines.append(f"{untouched} cell(s) had NO record and were left untouched (never downgraded)")
+    if result.retracted:
+        lines.append(
+            f"RETRACTED {len(result.retracted)} measured-ok cell(s) to untested -- the "
+            "clearance note they stood on no longer clears their column:"
+        )
+        lines.extend(f"  {why}" for why in result.retracted)
     if result.refused_reasons:
         lines.append(
             f"CONTROL OR ATTRIBUTION DID NOT BACK {len(result.refused_reasons)} cell(s) "
