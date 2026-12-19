@@ -297,17 +297,17 @@ def test_a_cli_command_with_its_own_class_also_takes_a_covering_class(plugins): 
 
 
 def test_only_the_invoked_commands_context_reads_its_preparation(plugins):
-    _register(Acme, ["flash", "shaped"])
-    _ok(["flash", "erase", "--debug-level", "3"])
-    erase = plugin_commands.CONTEXTS[-1]
-    assert erase.parent is not None
-    prepared = prepared_options(erase)
-    assert prepared is not None
-    assert prepared.instances[Acme].debug_level == 3
-    assert prepared_options(erase.parent) is None
-    assert prepared_options(erase.find_root()) is None
+    with _shaped_command():
+        _register(Acme, ["flash", "shaped"])
+        _ok(["flash", "erase", "--debug-level", "3"])
+        erase = plugin_commands.CONTEXTS[-1]
+        assert erase.parent is not None
+        prepared = prepared_options(erase)
+        assert prepared is not None
+        assert prepared.instances[Acme].debug_level == 3
+        assert prepared_options(erase.parent) is None
+        assert prepared_options(erase.find_root()) is None
 
-    with _shaped_command():  # a top-level leaf: the root's path is the leaf's
         _ok(["shaped", "--tags", "x"])
     [handed] = HANDED
     assert handed["prepared"] is not None

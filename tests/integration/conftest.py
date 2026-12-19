@@ -10,6 +10,7 @@ import contextlib
 import os
 import re
 import socket
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -163,6 +164,17 @@ _LAB_DATA = lab_data_path()
 
 # Docker host the e2e/compose tests target (test VM "test3" / test3).
 _DOCKER_HOST_IP = "10.10.200.13"
+
+
+@pytest.fixture
+def docker_stack_suffix(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Keep builds out of the default staging tree swept by concurrent fleet cleanup.
+
+    The e2e prefix lets the orphan reaper recognise a stack after an interruption.
+    """
+    suffix = "e2e-" + uuid.uuid4().hex[:8]
+    monkeypatch.setenv("OTTO_COMPOSE_SUFFIX", suffix)
+    return suffix
 
 
 @pytest.fixture(scope="module")

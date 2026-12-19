@@ -67,7 +67,7 @@ Registration must run **before** the root Typer group is consulted, which
 means it belongs in a module listed in your `.otto/settings.toml` `init`
 field (or a package pulled in transitively from one). {func}`otto.bootstrap.bootstrap`
 is otto's composition root: it discovers your projects, then imports each
-project's `init` modules, and runs before argv parsing for every real invocation
+project's `init` modules before parsing commands that require registration
 (see {func}`otto.cli.main.entry`). Test files are not a place to register a
 command: they load only inside `otto test`'s pytest session, and a
 `register_cli_command()` made from one is refused with
@@ -96,7 +96,17 @@ Cannot run commands while a project fails to load (see warnings above).
 lines above are printed once, at startup, by {func}`~otto.cli.main.entry`; the
 dispatch preamble prints only this framed summary). The rule of thumb: a
 broken `init` module never blocks *discovery* (`--help`, tab completion), but
-it always blocks *execution*.
+it always blocks *execution*. The exceptions are `otto env` and `otto skill`.
+Plain `otto skill` runs directly from the launcher without discovering projects.
+A root action takes precedence. For example, `otto --list-products skill`
+runs the product listing with full registration instead of running `skill`.
+When the full CLI dispatches `env` or `skill` (as in `otto --lab x skill`),
+it reads project settings and checks dependencies between projects.
+It imports no project's `init` module, so a broken one neither prints its
+warning nor stops the command, and
+the checks over what the modules register (`[os_profiles]` bases, a providing
+project's scope, options entries) do not run for them (see `init_free` under
+[Metadata](#metadata)).
 
 ## Metadata
 
@@ -117,6 +127,7 @@ most commands set:
 | `dry_run_preview` | `False` | Under `--dry-run`, `False` stops the invocation after validation and prints the would-run block, so a command written without dry runs in mind never reaches a device. `True` runs the body, which must short-circuit at its own `is_dry_run()` branch (the shape `link` and `tunnel` use). One leaf can opt in alone with `cli_exposed(dry_run_preview=True)`. |
 | `accepts_options` | `None` | Whether the command offers the flags of options classes a project registers for it. `None` answers by the lab: a command that uses the lab accepts, a `lab_free` one does not. See [A project's options on your command](#a-projects-options-on-your-command). |
 | `async_leaves` | `False` | `register_cli_command()` only. Every leaf under the command must be `async def`; otto refuses a sync leaf when it is invoked. `run` sets it. |
+| `init_free` | `False` | `register_cli_command()` only. The full CLI stops after discovery and the dependency pass for commands with this flag. Both `env` and `skill` set it. Plain `otto skill` bypasses the full CLI entirely. It is judged only by what that finds: a broken `init` module, an `[os_profiles]` base no module registered, a providing project's missing scope and a bad options entry are not reported for it, and the project's `libs` are not put on `sys.path`. Only commands outside projects with `lab_free=True` and no registered options may set this flag. A command can still define its own flags. No leaf of an init-free group may accept registered options. If a project's `init` module tries to declare, replace (`overwrite=True`) or unregister an init-free command, otto raises `RegistrationRefused`. Code that runs before the dispatch, such as a program that adds commands to `otto.app`, may still replace it, and once the registered command is not init-free a project may take the name. Only such code may shadow an init-free command with a static `@otto.app.command(...)`: one an `init` module adds is not supported, because `otto <name>` still runs otto's command while a program that composed everything first runs the module's. |
 
 The first three take effect once per real invocation, *after* argv parsing and
 *never* on a `--help` path.

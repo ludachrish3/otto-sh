@@ -24,6 +24,7 @@ from otto.registry import (
     RequireProject,
     _Op,
     _Step,
+    registering_project,
 )
 
 
@@ -77,7 +78,7 @@ SPEC_TABLE = {
         S.BUMP_REVISION,
         S.BUMP_GENERATION,
     },
-    _Op.UNREGISTER: {S.NESTED_WRITE_GUARD, S.BUMP_REVISION, S.BUMP_GENERATION},
+    _Op.UNREGISTER: {S.NESTED_WRITE_GUARD, S.VALIDATE, S.BUMP_REVISION, S.BUMP_GENERATION},
     _Op.RESTORE: {S.BUMP_REVISION, S.BUMP_GENERATION},
     _Op.PUBLISH: {S.RECORD, S.CHECK_RESOLVED},
     _Op.SUBSCRIBE: {S.REFUSE_DURING_TEST_LOAD, S.NESTED_WRITE_GUARD, S.BUMP_REVISION},
@@ -403,6 +404,34 @@ def test_validate_does_not_run_on_unregister_restore_or_publish(monkeypatch, tmp
     r.unregister(name="x")
     r._restore(state)
     assert r.get("w").value == 6
+
+
+def test_validate_unregister_judges_an_unregister_only(monkeypatch, tmp_path):
+    """Mutation: drop VALIDATE from UNREGISTER, or run validate_unregister on another op."""
+    _module(monkeypatch, "unregister_check_mod", "VALUE = 7\n", tmp_path)
+    seen = []
+
+    def judge(name, stored, owner):
+        seen.append((name, stored, owner))
+        if name == "kept":
+            raise RegistrationRefused("kept stays")
+
+    r = _lazy(validate_unregister=judge)
+    r.register(name="w", entry=LazyRec(Ref(target="unregister_check_mod:VALUE")))
+    r.register(name="kept", entry=LazyRec(1))
+    state = r._snapshot()
+    r._restore(state)
+    assert seen == []
+    with pytest.raises(RegistrationRefused, match="kept stays"):
+        r.unregister(name="kept")
+    assert "kept" in r
+    r.unregister(name="w")
+    assert seen[-1] == ("w", LazyRec(Ref(target="unregister_check_mod:VALUE")), None)
+    assert "unregister_check_mod" not in sys.modules, "the stored record was resolved"
+    with registering_project("acme"):
+        r.register(name="x", entry=LazyRec(2))
+        r.unregister(name="x")
+    assert seen[-1] == ("x", LazyRec(2), "acme")
 
 
 def test_check_resolved_runs_at_the_first_get_only(monkeypatch, tmp_path):

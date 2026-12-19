@@ -162,12 +162,33 @@ Four consequences worth knowing:
   imports a missing package at module scope, it fails while otto is registering
   the project — before the check can speak — and you get the generic "failed to
   load" report with the `ImportError`. Importing inside the function that needs
-  it is what lets the preflight give you the better message.
+  it is what lets the preflight give you the better message. `otto env`
+  itself imports no project's `init` module, so `otto env sync` still runs
+  and installs what the project declares (see [What otto env skips](#what-otto-env-skips)).
 
 Projects with no `pyproject.toml` declare no Python requirements to otto and are
 always satisfied. A project whose dependencies are dynamic and which is not
 installed here cannot be checked at all; otto says so in one line and checks
 nothing rather than guessing.
+
+## What otto env skips
+
+`otto env` reads the projects' settings and checks the dependencies between
+projects (`[dependencies]`), and that is all. It imports no project's `init`
+module, so it also skips every check that needs what those modules register:
+
+- **`[os_profiles]` meaning.** Whether each table's `base` names a host class
+  that is registered. A table that does not parse is still reported.
+- **The scope of a providing project.** A project that declares `[[products]]`
+  or `[[dev_tools]]` without `lab_patterns`, or with `host_patterns = []`, is
+  not refused.
+- **Options entries.** An options class registered for a command that does
+  not exist is not reported.
+- **The project's `libs`.** They are not put on `sys.path`.
+
+A broken `init` module is not reported either. `otto skill` also skips these
+checks. The next command that requires full project registration runs them
+and reports any problems.
 
 ## The uv it runs
 

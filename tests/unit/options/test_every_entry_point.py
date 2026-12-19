@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 import otto
+from otto.cli.registry import CLI_COMMANDS, register_cli_command
 from otto.cli.run import instruction, run_app
 from otto.context import OttoContext
 from otto.host import Host, Product
@@ -272,6 +273,7 @@ def test_a_plugin_command_reads_the_given_value_too(acme, monkeypatch) -> None:
 
         assert (await project.install()).is_ok
 
+    register_cli_command("zdeploy", zdeploy, accepts_options=True)
     token = set_context(ctx)
     try:
         result = dispatch.invoke(
@@ -279,6 +281,7 @@ def test_a_plugin_command_reads_the_given_value_too(acme, monkeypatch) -> None:
         )
     finally:
         reset_context(token)
+        CLI_COMMANDS.unregister(name="zdeploy")
     assert result.exit_code == 0, result.output
     assert seen == [3]
 

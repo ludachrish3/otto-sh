@@ -66,6 +66,7 @@ import that module, not this one, so resolving a command for ``--help`` or a
 TAB loads no composition root.
 """
 
+import dataclasses
 import importlib
 from typing import TYPE_CHECKING
 
@@ -92,6 +93,7 @@ __all__ = [
     "DependencyError",
     "ProjectScopeError",
     "bootstrap",
+    "discover_only",
     "get_completion_names",
     "get_env",
     "get_ordered_projects",
@@ -332,27 +334,91 @@ def bootstrap() -> BootstrapResult:
 
     The catalog in :mod:`otto.declared` holds what it composed: a published
     result is returned as it is, the complete one, or, re-entered from this
-    call's own import phase, the in-progress one.
+    call's own import phase, the in-progress one. A composition
+    :func:`discover_only` stopped after discovery is resumed: phase 2 runs over
+    the projects already discovered, and discovery does not run again.
     """
+    return _compose(registration=True)
+
+
+_ROOT = bootstrap
+""":func:`bootstrap` as defined here, so :func:`discover_only` can tell a stand-in from it."""
+
+
+def discover_only() -> BootstrapResult:
+    """Compose discovery and the dependency pass only (idempotent): no init module is imported.
+
+    The result is published as the in-progress one (stage ``"discovered"``,
+    :func:`otto.declared.published_stage`), which every project reader answers
+    with until a reader that needs the registered world resumes it
+    (:func:`bootstrap`). The CLI asks for this when the command it dispatches
+    needs none of what the init modules register
+    (``otto.cli.registry.CommandSpec.init_free``). After a full composition it
+    answers with that composition's projects and the errors discovery and the
+    dependency pass found (``BootstrapResult.discovery_errors``).
+
+    :func:`bootstrap` is the composition's patch seam, so a stand-in for it
+    (a test's ``lambda: result``) is the whole composition: this answers with
+    the stand-in's result, as every command does, init-free or not. A stand-in
+    for this function itself replaces the discovery-only composition alone.
+    """
+    if bootstrap is not _ROOT:
+        return bootstrap()
+    return _compose(registration=False)
+
+
+def _compose(*, registration: bool) -> BootstrapResult:
+    """Compose to the registered world or to discovery: the one body both entry points run."""
     # Read when called, from its defining module, so a patch of it there reaches here.
-    from .declared import published_result
+    from .declared import published_result, published_stage
 
     published = published_result()
-    if published is not None:
+    stage = published_stage()
+    if published is not None and not registration:
+        # At every stage, answer discovery-only requests
+        # with the published projects, judged by what discovery and the
+        # dependency pass found, not by what the init modules added since.
+        return _discovered_view(published)
+    if published is not None and stage != "discovered":
         # Complete, or re-entered from our own import phase (see the catalog's
-        # in-progress result). Answer with what is already settled rather than
-        # composing the root a second time: `projects`/`ordered_projects` are final
-        # by then, so a project init module asking `get_projects()` gets the same
-        # list the outer call will publish. `errors` is the SAME list object
-        # the outer call keeps appending to, so this view is live rather than
-        # a stale copy — but it is necessarily partial: inits that have not
-        # run yet cannot have failed yet.
+        # in-progress result).
+        # Answer with what is already settled rather than composing the
+        # root a second time: `projects`/`ordered_projects` are final by then,
+        # so a project init module asking `get_projects()` gets the same list
+        # the outer call will publish. `errors` is the SAME list object the
+        # outer call keeps appending to, so this view is live rather than a
+        # stale copy — but it is necessarily partial: inits that have not run
+        # yet cannot have failed yet.
         return published
+    discovered = published if published is not None else _discover()
+    if not registration:
+        publish_composed(discovered, complete=False, registering=False)
+        return _discovered_view(discovered)
+    return _register(discovered)
+
+
+def _discovered_view(result: BootstrapResult) -> BootstrapResult:
+    """Return *result* as a composition stopped after discovery sees it: with discovery's errors.
+
+    ``discovery_errors`` keeps that provenance on the result; a hand-built
+    result without it counts every error.
+    """
+    if result.discovery_errors is None:
+        return result
+    return dataclasses.replace(result, errors=list(result.discovery_errors))
+
+
+def _discover() -> BootstrapResult:
+    """Phase 1 and the dependency pass: the projects, in order, with their contained errors.
+
+    Runs no project code. The result is what :func:`bootstrap` publishes as the
+    in-progress one before phase 2, and all of what :func:`discover_only`
+    composes.
+    """
     # Read when called, from its defining module, so a patch of it there reaches here.
     from .config.project import discover
 
     discovered = discover()
-    env = discovered.env
     errors: list[BootstrapError] = list(discovered.errors)
     # Each project's list files are read now, before the dependency pass, so a
     # project whose list fails to load is dropped and its dependents are
@@ -369,6 +435,29 @@ def bootstrap() -> BootstrapResult:
         from .config.declared_lists import deprecation_warnings
 
         warnings.extend(w for project in projects for w in deprecation_warnings(project))
+    return BootstrapResult(
+        env=discovered.env,
+        projects=projects,
+        errors=errors,
+        warnings=warnings,
+        ordered_projects=resolution.ordered,
+        # A copy: `errors` is the list phase 2 keeps appending to.
+        discovery_errors=list(errors),
+    )
+
+
+def _register(discovered: BootstrapResult) -> BootstrapResult:
+    """Phase 2 over *discovered*: import each ordered project's init modules, then the checks.
+
+    Publishes an in-progress result while the init modules run, then the
+    complete result: both keep *discovered*'s projects, and phase 2 appends to
+    their one ``errors`` list, a copy of *discovered*'s. *discovered* itself is
+    never changed, so a discovered stage resumed again (a test's primed
+    stage, restored by reference) carries no phase-2 error into the next run.
+    """
+    projects, ordered = discovered.projects, discovered.ordered_projects
+    errors = list(discovered.errors)
+    registering = dataclasses.replace(discovered, errors=errors)
     # otto's seven project instructions (install/uninstall/cleanup/get-logs/
     # install-tools/uninstall-tools/status) are declared by `otto.project.actions` into the
     # instruction tables' first-party slot (FIRST_PARTY_ACTIONS), which the
@@ -383,16 +472,7 @@ def bootstrap() -> BootstrapResult:
     # Not contained like the per-project imports below: this is otto's own module,
     # so a failure here is a bug in otto, not a project's, and framing it as one
     # project's containable error would hide it.
-    publish_composed(
-        BootstrapResult(
-            env=env,
-            projects=projects,
-            errors=errors,
-            warnings=warnings,
-            ordered_projects=resolution.ordered,
-        ),
-        complete=False,
-    )
+    publish_composed(registering, complete=False, registering=True)
     try:
         # The project layer sits below the root. Each function is read off its
         # module when called, so a caller may substitute it.
@@ -400,7 +480,7 @@ def bootstrap() -> BootstrapResult:
 
         actions.declare()
         _register_compose_kind()
-        for project in resolution.ordered:
+        for project in ordered:
             project.add_libs_to_pythonpath()
             with registering_project(project.name):
                 for mod in project.init:
@@ -413,19 +493,20 @@ def bootstrap() -> BootstrapResult:
         # Every loaded project's host classes are registered now, so its
         # [os_profiles] tables can be checked: a table may name a class an init
         # module registers. A skipped project's init never ran, so it is not judged.
-        _contain_data_profile_errors(resolution.ordered, errors)
+        _contain_data_profile_errors(ordered, errors)
         # Only now are the provider registries populated, so only now can D2 ask
         # what each project registered. It raises rather than joining `errors`: the
         # contained failures above are "one project's file is broken, the rest still
         # work", while an unscoped providing project would silently apply its products
         # to every host in every lab — there is no degraded mode to offer.
-        _check_providing_projects_declare_scope(projects, resolution.ordered)
+        _check_providing_projects_declare_scope(projects, ordered)
         result = BootstrapResult(
-            env=env,
+            env=discovered.env,
             projects=projects,
             errors=errors,
-            warnings=warnings,
-            ordered_projects=resolution.ordered,
+            warnings=discovered.warnings,
+            ordered_projects=ordered,
+            discovery_errors=discovered.discovery_errors,
         )
     except BaseException:
         # A bootstrap that RAISED (D2's refusal, an uncontainable init

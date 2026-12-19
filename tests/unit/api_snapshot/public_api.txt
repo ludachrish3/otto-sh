@@ -9,6 +9,7 @@ mro	otto.bootstrap:BootstrapResult	-
 call	otto.bootstrap:BootstrapResult	sync	@manifest:construct=false
 member	otto.bootstrap:BootstrapResult.__eq__	method	sync	PK:other:-
 member	otto.bootstrap:BootstrapResult.__hash__	method	sync	-
+member	otto.bootstrap:BootstrapResult.discovery_errors	field
 member	otto.bootstrap:BootstrapResult.env	field
 member	otto.bootstrap:BootstrapResult.errors	field
 member	otto.bootstrap:BootstrapResult.ordered_projects	field
@@ -33,6 +34,8 @@ call	otto.bootstrap:ProjectScopeError	sync	PK:root:- KO:message:-
 abstract	otto.bootstrap:ProjectScopeError	-
 name	otto.bootstrap:bootstrap	function
 call	otto.bootstrap:bootstrap	sync	-
+name	otto.bootstrap:discover_only	function
+call	otto.bootstrap:discover_only	sync	-
 name	otto.bootstrap:get_completion_names	function
 call	otto.bootstrap:get_completion_names	sync	-
 name	otto.bootstrap:get_env	function
@@ -56,6 +59,7 @@ member	otto.cli.registry:CommandSpec.async_leaves	field
 member	otto.cli.registry:CommandSpec.dry_run_preview	field
 member	otto.cli.registry:CommandSpec.gate	field
 member	otto.cli.registry:CommandSpec.help	field
+member	otto.cli.registry:CommandSpec.init_free	field
 member	otto.cli.registry:CommandSpec.lab_free	field
 member	otto.cli.registry:CommandSpec.loader	field
 member	otto.cli.registry:CommandSpec.name	field
@@ -65,7 +69,7 @@ abstract	otto.cli.registry:CommandSpec	@final @manifest:subclass=false
 name	otto.cli.registry:cli_command	function
 call	otto.cli.registry:cli_command	sync	KO:options:N KO:name:N KO:help:N KO:lab_free:B:false KO:output_dir:B:true KO:gate:B:true KO:scoped:B:true KO:dry_run_preview:B:false KO:accepts_options:N
 name	otto.cli.registry:register_cli_command	function
-call	otto.cli.registry:register_cli_command	sync	PK:name:- PK:loader:- KO:help:N KO:lab_free:B:false KO:output_dir:B:true KO:gate:B:true KO:scoped:B:true KO:async_leaves:B:false KO:dry_run_preview:B:false KO:accepts_options:N KO:overwrite:B:false
+call	otto.cli.registry:register_cli_command	sync	PK:name:- PK:loader:- KO:help:N KO:lab_free:B:false KO:init_free:B:false KO:output_dir:B:true KO:gate:B:true KO:scoped:B:true KO:async_leaves:B:false KO:dry_run_preview:B:false KO:accepts_options:N KO:overwrite:B:false
 name	otto.config:CacheSetting	class
 mro	otto.config:CacheSetting	-
 call	otto.config:CacheSetting	sync	@manifest:construct=false
@@ -7240,7 +7244,7 @@ call	otto:open_context	asyncgen	KO:lab:- KO:include_projects:N KO:exclude_projec
 name	otto:options	function
 call	otto:options	sync	PO:cls:N KO:verbs:N KO:overwrite:B:false VK:dataclass_kwargs:-
 name	otto:register_cli_command	function
-call	otto:register_cli_command	sync	PK:name:- PK:loader:- KO:help:N KO:lab_free:B:false KO:output_dir:B:true KO:gate:B:true KO:scoped:B:true KO:async_leaves:B:false KO:dry_run_preview:B:false KO:accepts_options:N KO:overwrite:B:false
+call	otto:register_cli_command	sync	PK:name:- PK:loader:- KO:help:N KO:lab_free:B:false KO:init_free:B:false KO:output_dir:B:true KO:gate:B:true KO:scoped:B:true KO:async_leaves:B:false KO:dry_run_preview:B:false KO:accepts_options:N KO:overwrite:B:false
 name	otto:register_login_proxy	function
 call	otto:register_login_proxy	sync	PK:name:- PK:fn:- KO:undo:N KO:prompt:N KO:overwrite:B:false
 name	otto:register_options	function

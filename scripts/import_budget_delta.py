@@ -104,8 +104,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 KNOWN_SURFACES = [
     "import_otto", "help", "run", "host", "reservation", "docker", "schema", "monitor", "test",
     "cov", "run_bootstrapped", "version_project", "help_project", "help_project_warm",
-    "bootstrap_project", "run_help_project", "dispatch_project_warm", "completion_project_warm",
-    "completion_project_handover", "completion_host_warm", "completion_test_warm",
+    "bootstrap_project", "run_help_project", "env_project", "dispatch_project_warm",
+    "completion_project_warm", "completion_project_handover", "completion_host_warm",
+    "completion_test_warm",
     "completion_docker_observed_warm", "completion_hosts_past_sep_handover",
     "completion_remote_path_hit", "completion_remote_path_hit_reserved", "test_project",
     "host_local_exec", "host_local_put", "host_local_get", "host_ssh_exec", "host_ssh_login",
@@ -123,7 +124,8 @@ tests/unit/scripts/test_import_budget_delta.py pins it to import_budget.SURFACES
 """
 
 REPO_SURFACES = [
-    "version_project", "help_project", "help_project_warm", "bootstrap_project", "run_help_project",
+    "version_project", "help_project", "help_project_warm", "bootstrap_project",
+    "run_help_project", "env_project",
     "dispatch_project_warm", "completion_project_warm", "completion_project_handover",
     "completion_host_warm", "completion_test_warm", "completion_docker_observed_warm",
     "completion_hosts_past_sep_handover", "completion_remote_path_hit",
