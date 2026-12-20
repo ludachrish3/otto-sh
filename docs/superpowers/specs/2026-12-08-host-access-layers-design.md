@@ -2573,6 +2573,45 @@ interrupted puts and running programs are later parts.
   ceiling went from 2,850 s to 3,150 s by the Makefile's step, taken
   from the last measured lane (2,629 s) plus this module.
 
+**As built, part 4: the chain (2026-12-20).** No new surface. The lab's
+`mysql` proxy user was already a target of the command, login and transfer
+contracts on every base cell, and of the command contract on the proxied
+leg. This part asks what was left: the users named on the proxied leg in
+the transfer contract, and a login two hops deep.
+
+- A second leg, `chained`: the same lab entry with `test` reached from
+  `vagrant` through `mysql`. One transform and one builder make both legs,
+  from the path of accounts. A guest that declares no proxy user has no
+  chained leg, and the hermetic venues have none.
+- The command contract asks the chained leg as it asks the proxied one.
+  The login answers the last account, and is denied a file of the account
+  connected as and a file of the middle account. Neither denial shows the
+  middle account was passed through, so `login/path` reads the accounts
+  on the session's own process ancestry, on both legs, and a walk that
+  does not reach the connection is a fault, not an answer.
+- The transfer contract asks the chained leg's login naming no user. Over
+  `scp` and `sftp` it runs as the account connected as, as on the proxied
+  leg (#2275); over `nc` it holds. A get of a file both accounts may read
+  is asked on each leg and belongs to no expected failure, so a get that
+  does not work at all cannot pass as that defect.
+- On the proxied leg a user with a credential of their own is that user.
+  A user reached by a declared chain, and root, are owed the same and are
+  refused today: with `StagingRefusedError` where the leg's login may
+  elevate, since the carrier signs in as another account than the one the
+  commands run as, and with `UnsupportedOnUserlandError` where it may
+  not (#1823). Only that refusal, by class and sentence, counts toward the
+  expected failure; any other failure of those parts fails the item.
+- Over `scp` and `sftp` the leg's own-credential user is carried by a
+  connection signed in as them, so only the `nc` cells tell a named user
+  from an ignored `user=` there.
+- The setup road proves its own login before it places a file, in one
+  place for every contract.
+- Checked on no device: a user named on the chained leg in the transfer
+  contract; a named user who is two hops away from a direct login
+  (measured once by hand: commands and transfers reach them); `~/` on
+  either leg, which waits on the path contract taking legs; `login` on
+  the chained leg.
+
 ## Landing 3 — sessions and terminal mode: the record and the page
 
 The same harness, with no product code. It is decided here because landing 4
