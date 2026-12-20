@@ -132,7 +132,7 @@ async def _run(host: BaseHost, resolved: ResolvedCell, command: str) -> "tuple[b
     return result.is_ok, result.output
 
 
-def _reads_nothing_there(words: Vocabulary, result: CommandResult) -> bool:
+def reads_nothing_there(words: Vocabulary, result: CommandResult) -> bool:
     """Whether a failed read of a path is the userland's answer for nothing there.
 
     The output matches :attr:`~tests.conformance._vocabulary.Vocabulary.absent_answer_pattern`
@@ -153,7 +153,7 @@ async def _there(host: BaseHost, resolved: ResolvedCell, command: str, what: str
     result = await _read(host, resolved, command)
     if result.is_ok:
         return True
-    if _reads_nothing_there(resolved.vocabulary, result):
+    if reads_nothing_there(resolved.vocabulary, result):
         return False
     raise InstrumentError(
         f"{cell_label(resolved)}: reading whether {what} failed with "
@@ -304,8 +304,23 @@ def assert_got(*, local: Path, placed: bytes, label: str) -> None:
     )
 
 
-def _regular_file_command(words: Vocabulary, path: PurePath) -> str:
+def regular_file_command(words: Vocabulary, path: PurePath) -> str:
+    """The userland's read of whether a regular file is at *path*."""
     return words.regular_file_at_template.format(path=quoted(words, path))
+
+
+def regular_file_answer(words: Vocabulary, result: CommandResult) -> "bool | None":
+    """What :func:`regular_file_command`'s *result* says: a regular file is there, it is
+    not (the userland's answer for nothing there, or for something that is not a file), or
+    ``None`` for an answer that is neither."""
+    if result.is_ok:
+        return True
+    not_a_file = words.not_a_file_answer_pattern
+    if not_a_file is not None and re.search(not_a_file, result.output):
+        return False
+    if reads_nothing_there(words, result):
+        return False
+    return None
 
 
 async def regular_file_at(host: BaseHost, resolved: ResolvedCell, path: PurePath) -> bool:
@@ -319,15 +334,10 @@ async def regular_file_at(host: BaseHost, resolved: ResolvedCell, path: PurePath
     Any other failure raises :class:`InstrumentError`.
     """
     words = resolved.vocabulary
-    command = _regular_file_command(words, path)
-    result = await _read(host, resolved, command)
-    if result.is_ok:
-        return True
-    not_a_file = words.not_a_file_answer_pattern
-    if not_a_file is not None and re.search(not_a_file, result.output):
-        return False
-    if _reads_nothing_there(words, result):
-        return False
+    result = await _read(host, resolved, regular_file_command(words, path))
+    answer = regular_file_answer(words, result)
+    if answer is not None:
+        return answer
     raise InstrumentError(
         f"{cell_label(resolved)}: reading whether a file is at {path} failed with "
         f"{result.retcode} {result.output!r}"

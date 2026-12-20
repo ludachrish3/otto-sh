@@ -82,7 +82,7 @@ _PYTEST_TIMEOUT_FLOOR_S = 60
 # The fourth: the Makefile's session-wide wrap. Derived below, next to its test.
 _MAKE_SESSION_CAP_FLOOR_S = 1800
 # The conformance bed lane has its own wrap. Derived below, next to its test.
-_CONFORMANCE_BED_CAP_FLOOR_S = 2750
+_CONFORMANCE_BED_CAP_FLOOR_S = 3000
 # coverage-python's legs have their own wrap. Derived below, next to its test.
 _COVERAGE_CAP_FLOOR_S = 3000
 # A CI job that invokes a wrapped lane must outlast the wrap AND the setup
@@ -369,8 +369,9 @@ def test_make_declares_a_session_cap_far_above_the_leg() -> None:
 # `CONFORMANCE_BED_TIMEOUT`: its slowest cells are on real lab guests, one of
 # them emulated, so its runtime is set by the bed and not by this machine's
 # suite. The rule is the same one level across: a runaway guard, never a
-# discriminator. Its pytest run, which is what the cap wraps, takes 2600 s at
-# its slowest measured, and the same lane has measured a spread of 295 s
+# discriminator. Its pytest run, which is what the cap wraps, takes about
+# 2850 s (2629 s at its slowest measured, plus a module of about 220 s folded
+# in since), and the same lane has measured a spread of 295 s
 # between a quiet machine and one shared with other sessions' work. The floor
 # is that slowest run plus 150 s: a cap under it is inside the lane's own
 # spread, and a slow guest would end a healthy run as exit 124 with no failing
@@ -383,7 +384,7 @@ def test_make_declares_a_conformance_bed_cap_above_the_measured_lane() -> None:
     cap = makefile_session_cap(makefile, "CONFORMANCE_BED_TIMEOUT")
     assert cap >= _CONFORMANCE_BED_CAP_FLOOR_S, (
         f"CONFORMANCE_BED_TIMEOUT is {cap}s, below the {_CONFORMANCE_BED_CAP_FLOOR_S}s floor. "
-        f"The whole lane has been measured at 2600s on the bed; a cap within 150s of that is "
+        f"The whole lane takes about 2850s on the bed; a cap within 150s of that is "
         f"inside the lane's spread and reddens a healthy run on a slow guest"
     )
     assert "$(CONFORMANCE_BED_TIMEOUT)" in makefile, (

@@ -3,7 +3,11 @@
 A contract that proves a command ran as a user, and only as them, needs a
 file that user must be refused: mode 600 and owned by someone else. This
 module places one, proves it, and removes it; no call of it passes
-``user=``, the road under test.
+``user=``, the road under test. A transfer contract also needs a file of
+another mode (:func:`owned_file`'s *mode*: 666 is one another account owns
+and any account may write, with no group fact needed) and a directory of a
+given owner and mode (:func:`owned_dir`), and reads what lands as root
+(:func:`file_state`, :func:`entries`).
 
 Everything goes through a SETUP HOST (:func:`setup_host`): the judged host
 itself on a base cell, the base cell's login on a leg, whose own login may be
@@ -16,10 +20,13 @@ fault, before any part is judged.
 The judges of a read live here too, shared by every contract that reads such
 a file (:func:`judge_refused`, :func:`judge_read`).
 
-ONE ELEVATED CALL PLACES THE FILE, its body one quoted ``sh -c`` word. An
-elevated ``run`` appends its command to ``sudo`` as an argv tail
-(``otto.host.privilege``), so a bare ``umask 077; ... > path`` would elevate
-its first word and run the rest as the login.
+ONE ELEVATED CALL CREATES THE FILE OR DIRECTORY, EXCLUSIVELY, its body one
+quoted ``sh -c`` word: an elevated ``run`` appends its command to ``sudo`` as
+an argv tail (``otto.host.privilege``), so a bare ``umask 077; ... > path``
+would elevate its first word and run the rest as the login. A name already
+taken fails the fixture and removes nothing; only what this call created is
+ever removed, so its removal is armed after that call and before the owner,
+mode and read proofs.
 
 THE PROOFS ARE FIXTURE FAULTS. Placement, the owner and mode read back, and
 root's read of the token each raise :class:`OwnedFileError` if they fail, so
@@ -41,14 +48,18 @@ import contextlib
 import dataclasses
 import logging
 import shlex
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path, PurePath
 
 from otto.host.host import BaseHost
 from otto.result import CommandResult
 from tests.conformance._controls import removal_answers, removal_succeeded, remove_command
 from tests.conformance._framing import clean, judge_removals
-from tests.conformance._halves import absent_on_host
+from tests.conformance._halves import (
+    reads_nothing_there,
+    regular_file_answer,
+    regular_file_command,
+)
 from tests.conformance._options import Got, answered, completed, described, fresh_token
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
@@ -88,6 +99,33 @@ class OwnedFile:
 
     owner: str
     """The account that owns it."""
+
+    mode: int = OWNER_ONLY
+    """The permission bits it is placed with."""
+
+
+@dataclasses.dataclass(frozen=True)
+class OwnedDir:
+    """A directory placed by :func:`owned_dir`."""
+
+    path: Path
+    """Where it is, on the cell's device."""
+
+    owner: str
+    """The account that owns it."""
+
+    mode: int
+    """The permission bits it is placed with."""
+
+
+@dataclasses.dataclass(frozen=True)
+class FileState:
+    """A file as root reads it: its owner, mode, size in bytes and whole content."""
+
+    owner: str
+    mode: int
+    size: int
+    content: str
 
 
 def read_command(words: Vocabulary, path: PurePath) -> str:
@@ -156,10 +194,16 @@ async def _elevated(setup: BaseHost, resolved: ResolvedCell, command: str) -> Co
     A call that did not complete is a fixture fault here, whatever it printed: every
     placement, ownership, mode and root's-read check reads its value through this.
     """
-    result = clean((await setup.run(command, sudo=True)).only, resolved, command)
+    result = await _framed(setup, resolved, command)
     if not completed(result):
         _refuse(resolved, "the setup call did not complete", result)
     return result
+
+
+async def _framed(setup: BaseHost, resolved: ResolvedCell, command: str) -> CommandResult:
+    """*command* run elevated through *setup*, its value judged clean of frame: the one
+    step every elevated call takes, before each decides what its answer means."""
+    return clean((await setup.run(command, sudo=True)).only, resolved, command)
 
 
 def _refuse(resolved: ResolvedCell, what: str, result: CommandResult) -> None:
@@ -167,7 +211,7 @@ def _refuse(resolved: ResolvedCell, what: str, result: CommandResult) -> None:
 
 
 async def _assert_owner_and_mode(
-    setup: BaseHost, resolved: ResolvedCell, file: OwnedFile, mode: int
+    setup: BaseHost, resolved: ResolvedCell, file: "OwnedFile | OwnedDir", mode: int
 ) -> None:
     command = OWNER_AND_MODE_TEMPLATE.format(path=quoted(resolved.vocabulary, file.path))
     read = await _elevated(setup, resolved, command)
@@ -175,67 +219,300 @@ async def _assert_owner_and_mode(
         _refuse(resolved, f"expected {owner_and_mode(file.owner, mode)!r}", read)
 
 
-async def _place(setup: BaseHost, resolved: ResolvedCell, file: OwnedFile) -> None:
-    """Place *file* with one elevated call, then prove its owner, mode and root's read."""
-    path = quoted(resolved.vocabulary, file.path)
-    owner = shlex.quote(file.owner)
-    body = f"umask 077 && echo {file.token} > {path} && chown {owner} {path}"
-    placed = await _elevated(setup, resolved, f"sh -c {shlex.quote(body)}")
-    if (placed.output, placed.retcode) != ("", 0):
-        _refuse(resolved, "placing the file", placed)
-    await _assert_owner_and_mode(setup, resolved, file, OWNER_ONLY)
+def file_bytes(token: str) -> bytes:
+    """What a placed file holds, byte for byte: *token* and a newline, as ``echo`` writes it.
+
+    THE ONE SPELLING of a payload, read by a contract that carries such a file and judges
+    what came across.
+    """
+    return f"{token}\n".encode()
+
+
+def read_back(state: FileState) -> bytes:
+    """The bytes root's read of *state* stands for, comparable with :func:`file_bytes`: a
+    read's output drops the newline every placed payload ends with."""
+    return file_bytes(state.content)
+
+
+async def _created(setup: BaseHost, resolved: ResolvedCell, path: PurePath, body: str) -> None:
+    """Run *body*, which creates *path* only where nothing is there yet, as one elevated call.
+
+    Never removes what may not be ours: cleanup is armed only after this
+    returns. A plain failure means the name was taken or could not be made;
+    an ambiguous answer (a call that did not complete, or status 0 with
+    output) may have created *path*, and it is left where it is for a person
+    to look at, the error naming it.
+
+    Raises:
+        OwnedFileError: it answered anything but silent success.
+    """
+    command = f"sh -c {shlex.quote(body)}"
+    created = await _framed(setup, resolved, command)
+    if completed(created) and created.retcode != 0:
+        _refuse(resolved, f"creating {path}, which must not exist yet", created)
+    if not completed(created) or created.output != "":
+        _refuse(resolved, f"creating {path} answered ambiguously; it may be left there", created)
+
+
+async def _owned_and_moded(
+    setup: BaseHost, resolved: ResolvedCell, place: "OwnedFile | OwnedDir"
+) -> None:
+    """Give *place* its owner and mode, elevated, and prove them."""
+    path = quoted(resolved.vocabulary, place.path)
+    body = f"chown {shlex.quote(place.owner)} {path} && chmod {place.mode:o} {path}"
+    changed = await _elevated(setup, resolved, f"sh -c {shlex.quote(body)}")
+    if (changed.output, changed.retcode) != ("", 0):
+        _refuse(resolved, "giving it its owner and mode", changed)
+    await _assert_owner_and_mode(setup, resolved, place, place.mode)
+
+
+async def _prove_read(setup: BaseHost, resolved: ResolvedCell, file: OwnedFile) -> None:
+    """Root reads *file*'s token back."""
     read = await _elevated(setup, resolved, read_command(resolved.vocabulary, file.path))
     if (read.output, read.retcode) != (file.token, 0):
         _refuse(resolved, f"root could not read back {file.token!r}", read)
 
 
-async def opened_up(setup: BaseHost, resolved: ResolvedCell, file: OwnedFile) -> None:
-    """Give *file* mode :data:`READABLE`, elevated, and prove the mode took."""
-    path = quoted(resolved.vocabulary, file.path)
-    changed = await _elevated(setup, resolved, f"chmod {READABLE:o} {path}")
+async def opened_up(
+    setup: BaseHost, resolved: ResolvedCell, place: "OwnedFile | OwnedDir", mode: int = READABLE
+) -> None:
+    """Give *place* *mode* (:data:`READABLE` by default), elevated, and prove the mode took."""
+    path = quoted(resolved.vocabulary, place.path)
+    changed = await _elevated(setup, resolved, f"chmod {mode:o} {path}")
     if (changed.output, changed.retcode) != ("", 0):
-        _refuse(resolved, "opening the file up", changed)
-    await _assert_owner_and_mode(setup, resolved, file, READABLE)
+        _refuse(resolved, "opening it up", changed)
+    await _assert_owner_and_mode(setup, resolved, place, mode)
 
 
-async def _removed(setup: BaseHost, resolved: ResolvedCell, file: OwnedFile) -> "str | None":
-    """Remove *file*, elevated; why it is not cleanly gone, or ``None``. Never raises."""
+async def _removed(
+    setup: BaseHost, resolved: ResolvedCell, path: PurePath, command: str
+) -> "str | None":
+    """Remove what is at *path* with *command*, elevated; why it is not cleanly gone, or
+    ``None``. Never raises.
+
+    A success says something was there (``rm``, never ``rm -f``), and the path
+    is read once more after it (:func:`present`): a removal that answers
+    success and leaves anything is a failure.
+    """
     label = cell_label(resolved)
     try:
-        command = remove_command(resolved.vocabulary, file.path)
-        got = (await removal_answers(setup, {file.path: command}, sudo=True))[file.path]
+        got = (await removal_answers(setup, {path: command}, sudo=True))[path]
         if isinstance(got, CommandResult):
             judge_removals([(got, command)], label)
         if not removal_succeeded(got):
             return f"{label}: `{command}` {described(got)}"
-        if not await absent_on_host(setup, resolved, file.path):
-            return f"{label}: `{command}` answered success and {file.path} is still there"
+        if await present(setup, resolved, path):
+            return f"{label}: `{command}` answered success and {path} is still there"
     except Exception as failed:  # noqa: BLE001 - a cleanup reports, it does not raise here
-        return f"{label}: removing {file.path} failed: {failed!r}"
+        return f"{label}: removing {path} failed: {failed!r}"
     return None
 
 
 @contextlib.asynccontextmanager
-async def owned_file(
-    setup: BaseHost, resolved: ResolvedCell, scratch: Path, *, owner: str
-) -> AsyncIterator[OwnedFile]:
-    """A mode-600 file under *scratch* owned by *owner*, proved, and removed on exit.
+async def _removed_on_exit(
+    path: PurePath, removal: "Callable[[], Awaitable[str | None]]"
+) -> AsyncIterator[None]:
+    """Run the body, then await *removal* in ``finally``: THE ONE CLEANUP RULE of this module.
 
-    *setup* is the host from :func:`setup_host`. No call passes ``user=``.
-
-    Raises:
-        OwnedFileError: placing or proving the file failed (before the body
-            runs), or the body passed and the file could not be removed.
+    *removal* answers why *path* is not cleanly gone, or ``None``, and never
+    raises. Its failure is raised once the body passed, and logged beside the
+    body's own failure otherwise. Entered only once this call has created *path*.
     """
-    file = OwnedFile(path=scratch / f"{fresh_token()}.secret", token=fresh_token(), owner=owner)
     passed = False
     try:
-        await _place(setup, resolved, file)
-        yield file
+        yield
         passed = True
     finally:
-        left = await _removed(setup, resolved, file)
+        left = await removal()
         if left is not None and not passed:
-            _LOG.error("after a failure, the owned file was not cleanly removed: %s", left)
+            _LOG.error("after a failure, %s was not cleanly removed: %s", path, left)
     if left is not None:
         raise OwnedFileError(left)
+
+
+@contextlib.asynccontextmanager
+async def owned_file(
+    setup: BaseHost, resolved: ResolvedCell, scratch: Path, *, owner: str, mode: int = OWNER_ONLY
+) -> AsyncIterator[OwnedFile]:
+    """A file under *scratch* owned by *owner* with *mode* (600 by default), proved, and
+    removed on exit.
+
+    Created exclusively (``set -C``): a name that is already taken fails the
+    fixture and nothing is removed. Its removal is armed once this call made
+    it, so a failed owner, mode or read proof still removes it. *setup* is the
+    host from :func:`setup_host`. No call passes ``user=``.
+
+    Raises:
+        OwnedFileError: creating or proving the file failed (before the body
+            runs), or the body passed and the file could not be removed.
+    """
+    file = OwnedFile(
+        path=scratch / f"{fresh_token()}.secret", token=fresh_token(), owner=owner, mode=mode
+    )
+    words = resolved.vocabulary
+    path = quoted(words, file.path)
+    await _created(setup, resolved, file.path, f"umask 077 && set -C && echo {file.token} > {path}")
+    removal = remove_command(words, file.path)
+    async with _removed_on_exit(file.path, lambda: _removed(setup, resolved, file.path, removal)):
+        await _owned_and_moded(setup, resolved, file)
+        await _prove_read(setup, resolved, file)
+        yield file
+
+
+DIR_LISTING_TEMPLATE = "ls -1A {path}"
+"""Lists every entry of a directory but ``.`` and ``..``, one name per line even on a
+terminal, where a bare ``ls -A`` puts several on one line (as ``otto.host.file_ops`` lists)."""
+
+DIR_REMOVAL_TEMPLATE = "rm -r {path}"
+"""Removes a directory and what is in it; a success says it was there."""
+
+FILE_STATE_TEMPLATE = "stat -c '%U %a %s' {path}"
+"""Reads a file's owner by name, its permission bits in octal and its size in bytes, as one
+line (the GNU ``stat`` :data:`OWNER_AND_MODE_TEMPLATE` reads, one field more)."""
+
+
+async def present(setup: BaseHost, resolved: ResolvedCell, path: PurePath) -> bool:
+    """Whether anything is at *path*, as root asks with the vocabulary's
+    ``anything_at_template``: THE ONE PRESENCE READ of this module, for files and
+    directories, placing and removing alike.
+
+    Absent only on the userland's own answer for nothing there
+    (:func:`~tests.conformance._halves.reads_nothing_there`). A failed
+    elevation that printed a line is not that answer.
+
+    The read follows links: a dangling link reads as absent. No name this
+    module places or reads is a link, so that answer never stands for one.
+
+    Raises:
+        OwnedFileError: the answer was neither yes nor that no.
+    """
+    words = resolved.vocabulary
+    template = words.anything_at_template
+    if template is None:
+        raise OwnedFileError(f"{cell_label(resolved)}: the vocabulary cannot ask what is there")
+    command = template.format(path=quoted(words, path))
+    asked = await _elevated(setup, resolved, command)
+    if asked.retcode == 0:
+        return True
+    if not reads_nothing_there(words, asked):
+        _refuse(resolved, f"asking whether {path} is there", asked)
+    return False
+
+
+async def entries(setup: BaseHost, resolved: ResolvedCell, path: PurePath) -> "list[str] | None":
+    """The names in the directory at *path*, as root lists them, sorted; ``None`` where
+    nothing is there.
+
+    Raises:
+        OwnedFileError: root could not list what is there.
+    """
+    if not await present(setup, resolved, path):
+        return None
+    command = DIR_LISTING_TEMPLATE.format(path=quoted(resolved.vocabulary, path))
+    listed = await _elevated(setup, resolved, command)
+    if listed.retcode != 0:
+        _refuse(resolved, f"root could not list {path}", listed)
+    return sorted(line for line in listed.output.split("\n") if line)
+
+
+async def file_state(setup: BaseHost, resolved: ResolvedCell, path: PurePath) -> "FileState | None":
+    """The file at *path* as root reads it, or ``None`` where nothing is there.
+
+    Raises:
+        OwnedFileError: root could not read what is there.
+    """
+    words = resolved.vocabulary
+    if not await present(setup, resolved, path):
+        return None
+    stat = await _elevated(setup, resolved, FILE_STATE_TEMPLATE.format(path=quoted(words, path)))
+    fields = stat.output.split(" ")
+    if stat.retcode != 0 or len(fields) != 3 or not fields[2].isdigit():
+        _refuse(resolved, f"reading the owner, mode and size of {path}", stat)
+    read = await _elevated(setup, resolved, read_command(words, path))
+    if read.retcode != 0:
+        _refuse(resolved, f"root could not read {path}", read)
+    return FileState(
+        owner=fields[0], mode=int(fields[1], 8), size=int(fields[2]), content=read.output
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class PlaceState:
+    """A directory as root reads it: its owner, its mode, and each entry's state (``None`` for
+    an entry root cannot read as a file)."""
+
+    owner: str
+    mode: int
+    entries: "tuple[tuple[str, FileState | None], ...]"
+
+
+async def place_state(
+    setup: BaseHost, resolved: ResolvedCell, path: PurePath
+) -> "PlaceState | None":
+    """The directory at *path* and everything in it, as root reads them; ``None`` where
+    nothing is there. THE ONE READ of "nothing changed here" around a denial."""
+    names = await entries(setup, resolved, path)
+    if names is None:
+        return None
+    command = OWNER_AND_MODE_TEMPLATE.format(path=quoted(resolved.vocabulary, path))
+    read = await _elevated(setup, resolved, command)
+    fields = read.output.split(" ")
+    if read.retcode != 0 or len(fields) != 2:
+        _refuse(resolved, f"reading the owner and mode of {path}", read)
+    states: "list[tuple[str, FileState | None]]" = []
+    for name in names:
+        states.append((name, await _entry_state(setup, resolved, PurePath(path) / name)))
+    return PlaceState(owner=fields[0], mode=int(fields[1], 8), entries=tuple(states))
+
+
+async def _entry_state(
+    setup: BaseHost, resolved: ResolvedCell, path: PurePath
+) -> "FileState | None":
+    """:func:`file_state` of a listed entry, or ``None`` where it is not a regular file.
+
+    Only the userland's own "not a regular file" is ``None``; a read that did
+    not complete or answered anything else is a fixture fault.
+
+    Raises:
+        OwnedFileError: root's read of the entry failed.
+    """
+    words = resolved.vocabulary
+    asked = await _elevated(setup, resolved, regular_file_command(words, path))
+    answer = regular_file_answer(words, asked)
+    if answer is None:
+        _refuse(resolved, f"asking whether {path} is a regular file", asked)
+    if not answer:
+        return None
+    state = await file_state(setup, resolved, path)
+    if state is None:
+        _refuse(resolved, f"{path} was listed and is a file, then read as not there", asked)
+    return state
+
+
+@contextlib.asynccontextmanager
+async def owned_dir(
+    setup: BaseHost, resolved: ResolvedCell, scratch: Path, *, owner: str, mode: int
+) -> AsyncIterator[OwnedDir]:
+    """An empty directory under *scratch* owned by *owner* with *mode*, proved, and removed
+    with everything in it on exit.
+
+    Created exclusively (``mkdir``): a name that is already taken fails the
+    fixture and nothing is removed. *setup* is the host from
+    :func:`setup_host`. No call passes ``user=``.
+
+    Raises:
+        OwnedFileError: creating or proving the directory failed (before the
+            body runs), or the body passed and it could not be removed.
+    """
+    directory = OwnedDir(path=scratch / f"{fresh_token()}.d", owner=owner, mode=mode)
+    words = resolved.vocabulary
+    path = quoted(words, directory.path)
+    await _created(setup, resolved, directory.path, f"umask 077 && mkdir {path}")
+    removal = DIR_REMOVAL_TEMPLATE.format(path=path)
+    async with _removed_on_exit(
+        directory.path, lambda: _removed(setup, resolved, directory.path, removal)
+    ):
+        await _owned_and_moded(setup, resolved, directory)
+        if await entries(setup, resolved, directory.path) != []:
+            raise OwnedFileError(f"{cell_label(resolved)}: {directory.path} is not empty as placed")
+        yield directory

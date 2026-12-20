@@ -89,6 +89,7 @@ from scripts.render_support_matrix import (
     contract_rows,
     declared_limitations,
     defect_mark,
+    has_command_pages,
     meaning,
     narrowing_mismatch,
     not_checked,
@@ -4114,6 +4115,8 @@ def test_every_output_arm_holds_a_case_with_a_blank_line_for_the_log_control():
 #: finding its marker on that terminal and in that ``session.log``; no fake host
 #: stands in for either. Its failing direction is also driven through the real
 #: capture, on a child that records a planted id and never prints it.
+#: A transfer identity control needs a device whose put and get obey file permissions,
+#: which the fake host here does not model; its own unit file models one.
 NOT_DRIVEN_HERE = {
     "identity-login": (
         "tests/unit/test_conformance_identity_login.py",
@@ -4121,6 +4124,13 @@ NOT_DRIVEN_HERE = {
             "test_the_honest_login_passes_every_judge",
             "test_an_honest_prompt_passes",
             "test_each_judge_refuses_a_wrong_value",
+        ),
+    ),
+    "identity-transfer": (
+        "tests/unit/test_conformance_identity_transfer.py",
+        (
+            "test_the_control_passes_on_an_honest_device",
+            "test_each_judge_made_lax_lets_its_wrong_offers_through_the_control",
         ),
     ),
     "login-frame": (
@@ -4138,7 +4148,11 @@ def test_every_control_not_driven_here_names_tests_that_exist():
     """Each :data:`NOT_DRIVEN_HERE` entry's file holds the tests that prove its two directions."""
     for surface, (path, names) in NOT_DRIVEN_HERE.items():
         tree = ast.parse((CHECKOUT_ROOT / path).read_text())
-        defined = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+        defined = {
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
         missing = [name for name in names if name not in defined]
         assert not missing, f"{surface}: {path} has no {missing}"
 
@@ -7829,6 +7843,7 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "failure-container-stop",
         "identity-command",
         "identity-login",
+        "identity-transfer",
     }
     assert set(with_rules) == narrowing, (
         f"the set of narrowing surfaces moved: {sorted(with_rules)}. That is not a "
@@ -8279,7 +8294,7 @@ def test_a_surface_with_one_observable_still_promises_it(committed):
     """
     page = _page(committed)
     unbranched = [surface.id for surface in SURFACES if not VOICE[surface.id].branches]
-    assert len(unbranched) == 34, f"the tree's branching surfaces have changed: {unbranched}"
+    assert len(unbranched) == 35, f"the tree's branching surfaces have changed: {unbranched}"
     for surface_id in unbranched:
         cell = committed["cells"][surface_id]["gnu"]
         assert promise_of(surface_id, cell).capability == VOICE[surface_id].capability
@@ -10253,6 +10268,77 @@ def test_a_predicted_failure_is_attributed_to_what_the_surface_really_carries():
     assert "registered gap" not in neither
     assert "filed defect" not in neither
     assert "expected failure" in neither
+
+
+def test_a_surface_with_no_command_page_lists_its_defect_beside_the_predicted_failure():
+    """An entry-less surface's filed defect is named on this page, in its own words and by
+    its issue, because no command page would list it."""
+    transfer = VOICE["identity-transfer"]
+    assert not has_command_pages(transfer)
+    assert transfer.defects
+    expected = {"outcome": "xfailed", "transfer": "scp", "cell_label": "a"}
+    words = _failure_words(transfer, [expected], ["transfer"])
+    for defect in transfer.defects:
+        assert f"{defect.text} {defect_mark(defect)}" in words, words
+    assert "named on the command pages" not in words
+    assert "listed here because no command page lists it:" in words
+
+
+def test_the_transfer_rows_of_a_board_or_a_busybox_device_say_what_is_true_there():
+    """A Zephyr row quotes the refusal otto raises for ``user=`` on a put or get; a BusyBox
+    row says the device logs in as root with no other user. Neither says otto refuses
+    nothing."""
+    voice = VOICE["identity-transfer"]
+    source = (CHECKOUT_ROOT / "src" / "otto" / "host" / "embedded_host.py").read_text()
+    zephyr = voice.not_observable_here["zephyr-"]
+    quoted = zephyr.split('"')[1]
+    assert quoted in source, quoted
+    assert "NotImplementedError" in zephyr
+    busybox = voice.not_observable_here["busybox-"]
+    assert "logs in as root and declares no other user" in busybox
+    for sentence in (zephyr, busybox):
+        assert "refuses nothing" not in sentence
+    cell = {"status": "not-observable"}
+    coverage = CellCoverage(elements=["z1"], observed_on=[], not_observable=["z1"], unaccounted=[])
+    for profile_id, sentence in (("zephyr-3.7", zephyr), ("busybox-1.35.0", busybox)):
+        assert meaning("identity-transfer", cell, coverage, profile_id=profile_id) == sentence
+
+
+def test_two_defects_of_a_surface_with_no_command_page_read_as_a_plural(monkeypatch):
+    """A made-up entry-less surface with two defects: "because of these filed defects ...
+    lists them", never "it is filed defects"."""
+    from scripts.render_support_matrix import Defect
+
+    transfer = VOICE["identity-transfer"]
+    two = dataclasses.replace(
+        transfer, defects=(Defect(issue=1, text="One"), Defect(issue=2, text="Two"))
+    )
+    monkeypatch.setitem(VOICE, "identity-transfer", two)
+    words = _predicted_words(two)
+    monkeypatch.setitem(VOICE, "identity-transfer", transfer)
+    assert "predicted because of these filed defects of otto's" in words, words
+    assert "because no command page lists them:" in words, words
+    assert "it is filed defects" not in words
+    assert "because it is a filed defect of otto's" in _predicted_words(transfer)
+
+
+def test_only_a_surface_with_command_pages_points_to_them_for_its_defect():
+    """The command-pages clause is true only of a surface checked through entries."""
+    command = VOICE["identity-command"]
+    assert has_command_pages(command)
+    assert "named on the command pages" in _predicted_words(command)
+    for defect in command.defects:
+        assert defect.text not in _predicted_words(command)
+
+
+def test_the_transfer_defect_is_the_one_its_contract_declares():
+    """The page's issue for the proxied transfer is the contract's expected failure's."""
+    from tests.conformance._known_failure import PROXIED_TRANSFER_ISSUE
+
+    assert [d.issue for d in VOICE["identity-transfer"].defects] == [PROXIED_TRANSFER_ISSUE]
+    (defect,) = VOICE["identity-transfer"].defects
+    assert "the account you connected as" in defect.text
+    assert "the account you connected as" in VOICE["identity-transfer"].capability
 
 
 def test_no_surface_carries_both_a_filed_defect_and_a_registry_gap():

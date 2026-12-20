@@ -17,6 +17,7 @@ import pytest
 from otto.host.host import BaseHost
 from otto.result import CommandResult, NotRunResult, Results, Status
 from tests._fixtures.profiles import Cell
+from tests.conformance import _owned_files
 from tests.conformance._mints import watch_mints
 from tests.conformance._owned_files import (
     OWNER_AND_MODE_TEMPLATE,
@@ -40,7 +41,8 @@ def _watched() -> None:
 
 
 _SCRATCH = Path("/recorded-scratch")
-_PLACING = r"sh -c 'umask 077 && echo (\S+) > (\S+) && chown (\S+) \S+'"
+_CREATING = r"sh -c 'umask 077 && set -C && echo (\S+) > (\S+)'"
+_OWNING = r"sh -c 'chown (\S+) (\S+) && chmod (\d+) \S+'"
 _LOGIN = "owner-login"
 
 
@@ -106,10 +108,16 @@ class _RecordingHost:
         word = command.split(maxsplit=1)[0]
         if word in self.answers:
             return self.answers[word]
-        if placed := re.fullmatch(_PLACING, command):
+        if created := re.fullmatch(_CREATING, command):
+            if created[2] in self.files:
+                return f"sh: {created[2]}: cannot overwrite existing file", 2
+            self.files[created[2]] = (created[1], 0o600, "root")
+            return "", 0
+        if owned := re.fullmatch(_OWNING, command):
             if not root:
                 return "chown: operation not permitted", 1
-            self.files[placed[2]] = (placed[1], 0o600, placed[3])
+            token, _, _ = self.files[owned[2]]
+            self.files[owned[2]] = (token, int(owned[3], 8), owned[1])
             return "", 0
         if stat := re.fullmatch(r"stat -c '%U %a' (\S+)", command):
             _, mode, owner = self.files[stat[1]]
@@ -122,7 +130,7 @@ class _RecordingHost:
             return "", 0
         if removed := re.fullmatch(r"rm (\S+)", command):
             return ("", 0) if self.files.pop(removed[1], None) else ("rm: cannot remove", 1)
-        if there := re.fullmatch(r"test -f (\S+)", command):
+        if there := re.fullmatch(r"test -e (\S+)", command):
             return "", 0 if there[1] in self.files else 1
         raise AssertionError(f"the fixture sent a command this host does not model: {command!r}")
 
@@ -135,32 +143,32 @@ async def test_the_file_is_placed_proved_and_removed_as_root_in_order() -> None:
     """One elevated placement, owner and mode, root's read; then the elevated ``rm`` and a read."""
     host = _RecordingHost()
     async with _owned(host, owner="root") as file:
-        assert host.words() == ["sh", "stat", "cat"]
+        assert host.words() == ["sh", "sh", "stat", "cat"]
         assert host.files[str(file.path)] == (file.token, 0o600, "root")
         assert file.path.parent == _SCRATCH
-    assert host.words() == ["sh", "stat", "cat", "rm", "test"]
-    assert [kwargs for _, kwargs in host.calls] == [{"sudo": True}] * 4 + [{}]
+    assert host.words() == ["sh", "sh", "stat", "cat", "rm", "test"]
+    assert [kwargs for _, kwargs in host.calls] == [{"sudo": True}] * 6
     assert not any("user" in kwargs for _, kwargs in host.calls)
     assert host.files == {}
 
 
-async def test_the_placement_is_one_quoted_shell_word() -> None:
-    """An elevated ``run`` appends its command to ``sudo``: the compound must be one word."""
+async def test_the_creation_is_one_exclusive_quoted_shell_word() -> None:
+    """An elevated ``run`` appends its command to ``sudo``: each compound must be one word,
+    and the creation refuses a name already taken (``set -C``)."""
     host = _RecordingHost()
     async with _owned(host, owner=_LOGIN) as file:
-        placed = host.calls[0][0]
-    assert placed == (
-        f"sh -c 'umask 077 && echo {file.token} > {file.path} && chown {_LOGIN} {file.path}'"
-    )
-    assert OWNER_AND_MODE_TEMPLATE.format(path=file.path) == host.calls[1][0]
+        created, owned = host.calls[0][0], host.calls[1][0]
+    assert created == f"sh -c 'umask 077 && set -C && echo {file.token} > {file.path}'"
+    assert owned == f"sh -c 'chown {_LOGIN} {file.path} && chmod 600 {file.path}'"
+    assert OWNER_AND_MODE_TEMPLATE.format(path=file.path) == host.calls[2][0]
 
 
 async def test_opened_up_gives_mode_644_and_proves_it() -> None:
     host = _RecordingHost()
     async with _owned(host, owner=_LOGIN) as file:
         await opened_up(cast("BaseHost", host), _resolved(), file)
-        assert host.words()[3:] == ["chmod", "stat"]
-        assert host.calls[4][1] == {"sudo": True}
+        assert host.words()[4:] == ["chmod", "stat"]
+        assert host.calls[5][1] == {"sudo": True}
         assert host.files[str(file.path)][1] == 0o644
 
 
@@ -172,18 +180,37 @@ async def test_a_mode_that_did_not_take_is_a_fixture_fault() -> None:
             await opened_up(cast("BaseHost", host), _resolved(), file)
 
 
+async def test_a_failed_creation_raises_before_the_body_and_removes_nothing() -> None:
+    """A name this call did not create is never removed by it."""
+    host = _RecordingHost({"sh": ("sh: cannot create", 1)})
+    with pytest.raises(OwnedFileError, match="must not exist yet"):
+        async with _owned(host, owner=_LOGIN):
+            pytest.fail("the body ran on a file that was not created")
+    assert "rm" not in host.words()
+
+
+async def test_a_name_already_taken_fails_the_fixture_and_what_is_there_survives() -> None:
+    """A pre-existing file at the name the fixture draws is left exactly as it was."""
+    host = _RecordingHost()
+    token = "otto-cf-sentinel"
+    with patch_tokens([token, token]):
+        host.files[str(_SCRATCH / f"{token}.secret")] = ("sentinel", 0o644, "someone")
+        with pytest.raises(OwnedFileError, match="must not exist yet"):
+            async with _owned(host, owner=_LOGIN):
+                pytest.fail("the body ran on a name that was taken")
+    assert host.files == {str(_SCRATCH / f"{token}.secret"): ("sentinel", 0o644, "someone")}
+    assert "rm" not in host.words()
+
+
 @pytest.mark.parametrize(
     ("answers", "match"),
     [
-        ({"sh": ("sh: cannot create", 1)}, "placing the file"),
         ({"stat": ("someone 600", 0)}, "expected 'owner-login 600'"),
         ({"cat": ("cat: Permission denied", 1)}, "root could not read back"),
     ],
-    ids=["placement", "owner and mode", "root's read"],
+    ids=["owner and mode", "root's read"],
 )
-async def test_a_failed_placement_or_proof_raises_before_the_body_and_still_removes(
-    answers, match
-) -> None:
+async def test_a_failed_proof_raises_before_the_body_and_still_removes(answers, match) -> None:
     host = _RecordingHost(answers)
     ran = []
     with pytest.raises(OwnedFileError, match=match):
@@ -271,7 +298,7 @@ async def test_the_denial_judge_passes_only_the_refusal_of_the_file_read() -> No
         )
 
 
-@pytest.mark.parametrize("word", ["sh", "stat", "cat"])
+@pytest.mark.parametrize("word", ["stat", "cat"])
 async def test_a_setup_probe_that_did_not_complete_is_a_fixture_fault(word) -> None:
     """Placement, owner and mode, and root's read each answer what they should, but run out
     of time: the fixture refuses the file before the body runs."""
@@ -279,3 +306,48 @@ async def test_a_setup_probe_that_did_not_complete_is_a_fixture_fault(word) -> N
     with pytest.raises(OwnedFileError, match="did not complete"):
         async with _owned(host, owner=_LOGIN):
             pytest.fail("the body ran on an unproved file")
+
+
+@pytest.mark.parametrize(
+    ("built", "answer"),
+    [
+        ({"timed_out": frozenset({"sh"})}, "timed out"),
+        ({"answers": {"sh": ("created, and said so", 0)}}, "said so"),
+    ],
+    ids=["timed out", "status 0 with output"],
+)
+async def test_an_ambiguous_creation_names_the_path_it_may_leave_and_removes_nothing(
+    built, answer
+) -> None:
+    """A creation that may have made the file is never cleaned up as though it were ours: the
+    fixture fails naming the path, and no removal runs."""
+    host = _RecordingHost(**built)
+    with (
+        patch_tokens(["otto-cf-left", "otto-cf-token"]),
+        pytest.raises(OwnedFileError, match="may be left there") as failed,
+    ):
+        async with _owned(host, owner=_LOGIN):
+            pytest.fail("the body ran on an unproved file")
+    assert f"creating {_SCRATCH / 'otto-cf-left.secret'} answered ambiguously" in str(failed.value)
+    assert answer in str(failed.value)
+    assert host.words() == ["sh"]
+
+
+@contextlib.contextmanager
+def patch_tokens(tokens: "list[str]"):
+    """Make the fixture draw *tokens*, in order, for its names and contents."""
+    drawn = iter(tokens)
+    original = _owned_files.fresh_token
+    _owned_files.fresh_token = lambda: next(drawn)
+    try:
+        yield
+    finally:
+        _owned_files.fresh_token = original
+
+
+async def test_a_removal_judged_absent_only_on_the_userland_s_own_no() -> None:
+    """A presence probe that failed with a line (a refused ``sudo``) certifies nothing."""
+    host = _RecordingHost({"test": ("sudo: a password is required", 1)})
+    with pytest.raises(OwnedFileError, match=r"removing|asking whether"):
+        async with _owned(host, owner=_LOGIN):
+            pass

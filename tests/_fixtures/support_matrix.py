@@ -276,6 +276,14 @@ SURFACES: "tuple[Surface, ...]" = (
         ),
     ),
     Surface(
+        id="identity-transfer",
+        title="identity: a put or get as a user has their access, and only theirs",
+        contract=(
+            "tests/conformance/test_identity_transfer_contract.py"
+            "::test_a_transfer_runs_as_the_user_it_names"
+        ),
+    ),
+    Surface(
         id="typed-input",
         title="typed input: a command reaches the shell byte for byte, or is refused whole",
         contract=(

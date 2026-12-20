@@ -36,3 +36,8 @@ Read by the login identity contract's expected failure and by its
 LEFT_LOGIN_ISSUE = 1995
 """The filed defect: leaving a login reached through a proxy with ``exit`` drops to the
 login's own shell instead of ending the login. Read as :data:`LOGIN_USER_ISSUE` is."""
+
+PROXIED_TRANSFER_ISSUE = 2275
+"""The filed defect: on a proxied login, a ``put`` or ``get`` naming no user over a carrier
+that opens its own ssh connection (scp, sftp) runs as the account you connected as,
+not the login. Read by the transfer identity contract's expected failure."""
