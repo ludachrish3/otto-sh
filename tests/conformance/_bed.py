@@ -61,6 +61,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 from otto.host.connections import teardown_step
 from otto.host.embedded_host import EmbeddedHost
@@ -71,13 +72,16 @@ from otto.host.remote_host import RemoteHost
 from tests._fixtures.labdata import element_for, host_data, host_data_as
 from tests._fixtures.profiles import Cell, _ensure_custom_frames, axes_for, axis_space
 from tests.conformance._entry import (
+    CHAINED,
+    PROXIED,
     EntryTransform,
     cell_sudo,
+    chain_middle,
     family_of,
     hooked,
+    leg_cell,
     login_on,
     password_sudo_on,
-    proxied_cell,
     proxied_on,
     proxy_users_on,
     root_cred_on,
@@ -129,14 +133,14 @@ LABS_NOT_CROSSED: frozenset[str] = frozenset({"chaos", "kmodcov"})
 # still asks its password before refusing; `vagrant` is NOPASSWD on every
 # guest, because Vagrant itself needs that. Every su host logs in as root and
 # needs no row. The one table the base cells and the proxied leg
-# (tests/conformance/_entry.py, `proxied_cell`) both read, through one resolver
+# (tests/conformance/_entry.py, `leg_cell`) both read, through one resolver
 # (`cell_sudo`): no bed base cell is a `password_sudo` cell, because its login
 # is `vagrant`, so the password arm of `exec-stdin` is proved only by the
 # hermetic unit tests with the stand-in sudo (tests/unit/host/test_exec_stdin.py).
 #
 # A login with no row is unknown, never a guessed default: a base cell with
 # one is refused at resolution, and a leg is not built. A console cell gets no
-# leg either (`proxied_cell` takes ssh and telnet only): the proxy replay runs
+# leg either (`leg_cell` takes ssh and telnet only): the proxy replay runs
 # in the term's session the same way on every term, ssh and telnet already
 # reach it on the same guests, and a console leg would only add items to the
 # one exclusive console lock (tests/conformance/_console_safety.py).
@@ -316,7 +320,7 @@ def build_bed_host(
 
     *entry_transform* is applied to a deep copy of the entry (after *login*'s
     reorder, before the pin) and the host is built from what it returns: the
-    proxied leg's opener (``tests/conformance/_entry.py``, ``proxied_entry``).
+    proxied leg's opener (``tests/conformance/_entry.py``, ``leg_entry``).
     """
     _ensure_custom_frames()
     entry = host_data_as(cell.element, login, BED_TECH)
@@ -647,6 +651,30 @@ def _opener_for(
     return opener
 
 
+def _bed_leg(
+    base: ResolvedCell,
+    entry: "dict[str, Any]",
+    leg: str,
+    login: "str | None",
+    middle: "tuple[str, ...]",
+) -> "ResolvedCell | None":
+    """*base*'s *leg* (:func:`~tests.conformance._entry.leg_cell`), its files placed and
+    removed as root through the base login, which may sudo on every guest where a leg's
+    login may not."""
+    built = leg_cell(
+        base,
+        entry,
+        leg=leg,
+        login=login,
+        middle=middle,
+        open_host_for=partial(_transformed_opener, base.cell),
+        sudo=BED_SUDO,
+    )
+    if built is None:
+        return None
+    return dataclasses.replace(built, open_setup_host=base.open_host, setup_login=base.login)
+
+
 def _transformed_opener(
     cell: "Cell", entry_transform: "EntryTransform"
 ) -> "Callable[[], AbstractAsyncContextManager[BaseHost]]":
@@ -842,16 +870,12 @@ def bed_space() -> "list[ResolvedCell]":
                 hooked(partial(_hooked_open, cell)) if cell.term == "ssh" and not proxied else None
             ),
         )
-        leg = proxied_cell(
-            base,
-            entry,
-            login=switch_user,
-            open_host_for=partial(_transformed_opener, cell),
-            sudo=BED_SUDO,
+        middle = chain_middle(entry, cell.term, family=family_of(host))
+        resolved.append(
+            dataclasses.replace(
+                base,
+                proxied=_bed_leg(base, entry, PROXIED, switch_user, ()),
+                chained=_bed_leg(base, entry, CHAINED, switch_user, (middle,)) if middle else None,
+            )
         )
-        if leg is not None:
-            # Files are placed and removed as root through the base login,
-            # which may sudo on every guest where the leg's login may not.
-            leg = dataclasses.replace(leg, open_setup_host=base.open_host, setup_login=base.login)
-        resolved.append(dataclasses.replace(base, proxied=leg))
     return resolved

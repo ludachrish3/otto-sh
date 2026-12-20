@@ -122,7 +122,7 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     board's console is not a shell a person is handed here. A proxied leg is
     in only where its lab entry declares a user reached through a proxy: the
     leg's own proxied session is built by the suite from a copy of the entry
-    (``tests/conformance/_entry.py``, :func:`proxied_entry`), which the
+    (``tests/conformance/_entry.py``, :func:`leg_entry`), which the
     command line never reads, so the proxied login the command line can make
     is ``--user`` as such a user, and an entry that declares none has no
     proxied login to make.

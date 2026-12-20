@@ -10281,7 +10281,7 @@ def test_a_surface_with_no_command_page_lists_its_defect_beside_the_predicted_fa
     for defect in transfer.defects:
         assert f"{defect.text} {defect_mark(defect)}" in words, words
     assert "named on the command pages" not in words
-    assert "listed here because no command page lists it:" in words
+    assert "listed here because no command page lists them:" in words
 
 
 def test_the_transfer_rows_of_a_board_or_a_busybox_device_say_what_is_true_there():
@@ -10304,22 +10304,21 @@ def test_the_transfer_rows_of_a_board_or_a_busybox_device_say_what_is_true_there
         assert meaning("identity-transfer", cell, coverage, profile_id=profile_id) == sentence
 
 
-def test_two_defects_of_a_surface_with_no_command_page_read_as_a_plural(monkeypatch):
-    """A made-up entry-less surface with two defects: "because of these filed defects ...
-    lists them", never "it is filed defects"."""
-    from scripts.render_support_matrix import Defect
-
+def test_an_entry_less_surface_s_defects_read_as_a_plural_and_one_as_a_singular(monkeypatch):
+    """The transfer surface's two defects: "because of these filed defects ... lists them",
+    never "it is filed defects"; a copy with one defect: "it is a filed defect ... lists
+    it"."""
     transfer = VOICE["identity-transfer"]
-    two = dataclasses.replace(
-        transfer, defects=(Defect(issue=1, text="One"), Defect(issue=2, text="Two"))
-    )
-    monkeypatch.setitem(VOICE, "identity-transfer", two)
-    words = _predicted_words(two)
-    monkeypatch.setitem(VOICE, "identity-transfer", transfer)
+    assert len(transfer.defects) > 1
+    words = _predicted_words(transfer)
     assert "predicted because of these filed defects of otto's" in words, words
     assert "because no command page lists them:" in words, words
     assert "it is filed defects" not in words
-    assert "because it is a filed defect of otto's" in _predicted_words(transfer)
+    one = dataclasses.replace(transfer, defects=transfer.defects[:1])
+    monkeypatch.setitem(VOICE, "identity-transfer", one)
+    single = _predicted_words(one)
+    assert "because it is a filed defect of otto's" in single, single
+    assert "because no command page lists it:" in single, single
 
 
 def test_only_a_surface_with_command_pages_points_to_them_for_its_defect():
@@ -10332,12 +10331,18 @@ def test_only_a_surface_with_command_pages_points_to_them_for_its_defect():
 
 
 def test_the_transfer_defect_is_the_one_its_contract_declares():
-    """The page's issue for the proxied transfer is the contract's expected failure's."""
-    from tests.conformance._known_failure import PROXIED_TRANSFER_ISSUE
+    """The page's issues for the transfer are the contract's expected failure's: the proxied
+    transfer naming no user, and a named user the leg reaches by elevation."""
+    from tests.conformance._known_failure import (
+        NAMED_USER_TRANSFER_ISSUE,
+        PROXIED_TRANSFER_ISSUE,
+    )
 
-    assert [d.issue for d in VOICE["identity-transfer"].defects] == [PROXIED_TRANSFER_ISSUE]
-    (defect,) = VOICE["identity-transfer"].defects
-    assert "the account you connected as" in defect.text
+    defects = VOICE["identity-transfer"].defects
+    assert [d.issue for d in defects] == [PROXIED_TRANSFER_ISSUE, NAMED_USER_TRANSFER_ISSUE]
+    naming_none, naming_one = defects
+    assert "the account you connected as" in naming_none.text
+    assert "is refused" in naming_one.text
     assert "the account you connected as" in VOICE["identity-transfer"].capability
 
 

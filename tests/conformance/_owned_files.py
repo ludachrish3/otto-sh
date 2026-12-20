@@ -60,7 +60,14 @@ from tests.conformance._halves import (
     regular_file_answer,
     regular_file_command,
 )
-from tests.conformance._options import Got, answered, completed, described, fresh_token
+from tests.conformance._options import (
+    Got,
+    answered,
+    completed,
+    described,
+    fresh_token,
+    login_answered,
+)
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import Vocabulary, quoted
@@ -185,7 +192,29 @@ async def setup_host(host: BaseHost, resolved: ResolvedCell) -> AsyncIterator[Ba
         yield host
         return
     async with resolved.open_setup_host() as setup:
+        await _prove_setup_login(setup, resolved)
         yield setup
+
+
+async def _prove_setup_login(setup: BaseHost, resolved: ResolvedCell) -> None:
+    """*setup* answers as the cell's declared
+    :attr:`~tests.conformance._resolved.ResolvedCell.setup_login`, asked through ``run``, the
+    road every placement here takes. THE ONE PROOF of a setup road's account.
+
+    Raises:
+        OwnedFileError: the cell declares no setup login or no who-am-I command, or the
+            road answered another account or nothing usable.
+    """
+    whoami = resolved.vocabulary.whoami_command
+    declared = resolved.setup_login
+    if whoami is None or declared is None:
+        raise OwnedFileError(
+            f"{cell_label(resolved)}: a setup road needs a declared login and a who-am-I "
+            f"command to prove it ({declared!r}, {whoami!r})"
+        )
+    answered_as = clean((await setup.run(whoami)).only, resolved, whoami)
+    if login_answered(answered_as) != declared:
+        _refuse(resolved, f"the setup road must answer as {declared!r}", answered_as)
 
 
 async def _elevated(setup: BaseHost, resolved: ResolvedCell, command: str) -> CommandResult:

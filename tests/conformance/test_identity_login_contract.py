@@ -78,7 +78,7 @@ from otto.result import CommandResult
 from otto.utils import WaitTimeoutError, strip_escape_sequences, wait_for
 from tests._fixtures.labdata import reset_console_line
 from tests.conformance import _vocabulary
-from tests.conformance._entry import PROXIED, on_console, opened
+from tests.conformance._entry import is_leg, on_console, opened
 from tests.conformance._identity import (
     can_name_and_hold,
     judge_owed,
@@ -206,19 +206,20 @@ def observable_for(asked: "list[Asked]") -> "str | None":
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """A unix host a person logs in to by the command line (``cli_login_cell``: a unix host
     over a term in ``LOGIN_TERMS``, not a console that declares ``UNESCAPED_IAC``), not
-    ``hooked``, not the ``PROXIED`` leg, that can name its user and hold a file
-    (``can_name_and_hold``), with a known login, whatever that login may sudo.
+    ``hooked``, not a leg (:func:`~tests.conformance._entry.is_leg`), that can name its
+    user and hold a file (``can_name_and_hold``), with a known login, whatever that login
+    may sudo.
 
     What the cell owes is its table (:func:`logins_asked`): a root login with no one to
     reach owes only the plain login. A ``hooked`` cell's hook is the suite's own, which the
-    command line never reads, so its login is the plain cell's. The ``PROXIED`` leg is a leg
-    only contracts marked ``legs("proxied")`` ask for; this item names its proxy users
-    itself, through its table.
+    command line never reads, so its login is the plain cell's. A leg (proxied or chained) is
+    one only contracts marked ``legs(...)`` ask for; this item names its proxy users itself,
+    through its table.
     """
     return (
         cli_login_cell(resolved)
         and not resolved.hooked
-        and resolved.leg != PROXIED
+        and not is_leg(resolved)
         and can_name_and_hold(resolved)
         and resolved.login is not None
     )

@@ -840,14 +840,20 @@ def arm_mismatch(arm: OptionArm, outcome: Outcome) -> "str | None":
     return None
 
 
+def login_answered(result: CommandResult) -> "str | None":
+    """The account a who-am-I call answered: its last line, where it completed with status 0
+    and printed one; else ``None``. THE ONE READING of a who-am-I answer."""
+    if not completed(result) or result.retcode != 0 or not result.output:
+        return None
+    return result.output.splitlines()[-1]
+
+
 async def measured_login(host: BaseHost, resolved: ResolvedCell) -> "str | None":
     """The user a plain whoami answers on *host*; ``None`` where the vocabulary has none."""
     whoami = resolved.vocabulary.whoami_command
     if whoami is None:
         return None
     result = await issue(host, resolved, whoami)
-    why = f"{cell_label(resolved)}: `{whoami}` {answered(result)}"
-    assert completed(result), why
-    assert result.retcode == 0, why
-    assert result.output, why
-    return result.output.splitlines()[-1]
+    login = login_answered(result)
+    assert login is not None, f"{cell_label(resolved)}: `{whoami}` {answered(result)}"
+    return login

@@ -67,6 +67,7 @@ from tests.conformance._entry import entries_declared
 from tests.conformance._known_failure import (
     LEFT_LOGIN_ISSUE,
     LOGIN_USER_ISSUE,
+    NAMED_USER_TRANSFER_ISSUE,
     PROXIED_TRANSFER_ISSUE,
     ROOT_REFUSAL_ISSUE,
 )
@@ -930,14 +931,14 @@ VOICE: "dict[str, Voice]" = {
             "user otto would sign in as, and root where the host declares root's credential, "
             "is refused, since the console carries every transfer as its login. Through a "
             "login proxy, a put or get naming no user is the proxied login's, not the account "
-            "you connected as"
+            "you connected as, through one hop or two; and one naming a user is that user's"
         ),
         narrowed=(
             "the contract declares a host outside its own domain that is not a unix host, "
             "that transfers over `ftp`, that has nowhere to put a file (`remote_scratch`), "
             "whose login is root or unknown, whose file permissions are not real "
             "(`proves_files`), or that has no user to name and no proxied login (`subjects`, "
-            "`leg_subject`)"
+            "`leg_subjects`)"
         ),
         narrowed_detail=(
             "`ftp` signs in with a credential of its own, never the user named, so otto "
@@ -956,6 +957,13 @@ VOICE: "dict[str, Voice]" = {
                 text=(
                     "Through a login proxy, a put or get naming no user over `scp` or `sftp` "
                     "runs as the account you connected as, not the proxied login"
+                ),
+            ),
+            Defect(
+                issue=NAMED_USER_TRANSFER_ISSUE,
+                text=(
+                    "Through a login proxy, a put or get naming root, or a user the host "
+                    "declares as reached through another account, is refused"
                 ),
             ),
         ),
@@ -4415,7 +4423,7 @@ def unpaged_entry_paragraphs(rows: "list[ContractRow]", cells: "list[ResolvedCel
     and the filed defects that break it (:attr:`Voice.defects`), which a command page
     would list under its known gaps.
     """
-    from tests.conformance._entry import PROXIED
+    from tests.conformance._entry import is_leg
 
     by_entry: "dict[str, list[ContractRow]]" = {}
     for row in rows:
@@ -4437,8 +4445,8 @@ def unpaged_entry_paragraphs(rows: "list[ContractRow]", cells: "list[ResolvedCel
                 for cell in collected_cells(row.contract, cells, applies=_domain_of(row.contract))
                 if cell.entry == entry
             ]
-            direct = {(cell.kind, cell.cell.term) for cell in collected if cell.leg != PROXIED}
-            proxied = {(cell.kind, cell.cell.term) for cell in collected if cell.leg == PROXIED}
+            direct = {(cell.kind, cell.cell.term) for cell in collected if not is_leg(cell)}
+            proxied = {(cell.kind, cell.cell.term) for cell in collected if is_leg(cell)}
             sentences = [f"`{row.surface_id}`: you can {row.capability}."]
             if direct:
                 sentences.append(f"Checked on {_hosts_by_terms(direct)}.")

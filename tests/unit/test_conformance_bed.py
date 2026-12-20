@@ -134,7 +134,8 @@ from tests.conformance._known_failure import KnownFailure
 from tests.conformance._lab_context import BED_LAB_NAME, bed_lab, hop_targets
 from tests.conformance._mints import watch_mints
 from tests.conformance._observation import domain_exclusions
-from tests.conformance._parts import PartsFailed
+from tests.conformance._owned_files import OwnedFileError
+from tests.conformance._parts import PartsFailed, parts_failed
 from tests.conformance._path_domain import NAME_LIMIT, path_domain
 from tests.conformance._resolved import (
     ELEVATION,
@@ -2812,7 +2813,7 @@ class _ScriptedHost:
     bed, which is the failure this task exists to end.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - one keyword per modelled behaviour
         self,
         words: Vocabulary,
         lie: "str | None",
@@ -2825,9 +2826,16 @@ class _ScriptedHost:
         sudo_keeps: "frozenset[str]" = frozenset(),
         sudo_refuses: "frozenset[str]" = frozenset(),
         exec_shares_the_line: bool = False,
+        walk: "tuple[str, ...]" = (),
+        reads_also: "frozenset[str]" = frozenset(),
     ) -> None:
         self._words = words
         self._lie = lie
+        # The accounts the session's shells run as, innermost first, as the vocabulary's
+        # ancestry walk reports them; the login alone where empty.
+        self._walk = walk
+        # The owners whose mode-600 files any reader may read anyway (a hop that broke).
+        self._reads_also = reads_also
         # The account a call naming no user runs as.
         self._login_name = login or _SCRIPTED_LOGIN
         # None: `user="root"` is answered. Else otto refuses it, as on a host that
@@ -3070,7 +3078,11 @@ class _ScriptedHost:
             if read[1] not in self._files:
                 return self._lied(command, f"cat: {read[1]}: No such file or directory", 1)
             token, mode, owner = self._files[read[1]]
-            if mode == 0o600 and reader not in (owner, ROOT_LOGIN):
+            if (
+                mode == 0o600
+                and reader not in (owner, ROOT_LOGIN)
+                and owner not in self._reads_also
+            ):
                 named = f"{read[1]}.other" if self._lie == "refuses_another_path" else read[1]
                 return self._lied(command, f"cat: {named}: Permission denied", 1)
             return self._lied(command, token)
@@ -3197,6 +3209,13 @@ class _ScriptedHost:
 
     def _ordinary(self, command: str) -> CommandResult:
         words = self._words
+        if command == words.ancestry_command:
+            walked = self._walk or (self._login_name,)
+            lines = []
+            for account in walked:
+                lines += [f"{account} bash", "root su"]
+            lines[-1:] = [f"{walked[-1]} sshd", "root sshd"]
+            return self._lied(command, "\n".join(lines))
         case = self._case_for(command)
         if case is not None and command != words.multiline_command:
             # The frame lies and the garbling reach a case's value as any other output.
@@ -4995,7 +5014,7 @@ async def test_the_console_state_arm_passes_run_s_options_and_catches_their_loss
 
 
 # --------------------------------------------------------------------------
-# The proxied-login leg (tests/conformance/_entry.py, `proxied_cell`)
+# The proxied-login leg (tests/conformance/_entry.py, `leg_cell`)
 # --------------------------------------------------------------------------
 
 _FRAME_OUTPUT_CONTRACT = (
@@ -5020,9 +5039,9 @@ _BED_LEG_PROXY_USERS = {
 } | {"test4": ()}
 
 
-def test_proxied_entry_logs_in_through_via_and_becomes_the_login() -> None:
+def test_leg_entry_logs_in_through_via_and_becomes_the_login() -> None:
     """The login's cred first with ``su`` and ``via``, the via's own cred second, the rest after."""
-    from tests.conformance._entry import proxied_entry
+    from tests.conformance._entry import leg_entry
 
     entry = {
         "name": "h",
@@ -5033,21 +5052,46 @@ def test_proxied_entry_logs_in_through_via_and_becomes_the_login() -> None:
         ],
     }
     before = repr(entry)
-    proxied = proxied_entry(entry, login="test", via="vagrant")
+    proxied = leg_entry(entry, path=("vagrant", "test"))
     assert proxied["creds"] == [
         {"login": "test", "password": "t", "proxy": "su", "via": "vagrant"},
         {"login": "vagrant", "password": "v"},
         {"login": "mysql", "proxy": "sudo-su-shell", "via": "vagrant"},
     ]
-    assert repr(entry) == before, "proxied_entry changed the entry it was given"
+    assert repr(entry) == before, "leg_entry changed the entry it was given"
     proxied["creds"][1]["password"] = "changed"
-    assert entry["creds"][0]["password"] == "v", "proxied_entry shares a cred with its input"
+    assert entry["creds"][0]["password"] == "v", "leg_entry shares a cred with its input"
+
+
+def test_leg_entry_walks_a_declared_middle_account_to_the_login() -> None:
+    """A two-hop path: the login's cred with ``su`` via the middle account, the middle's cred as
+    declared, then the first account's own, then the rest."""
+    from tests.conformance._entry import leg_entry
+
+    entry = {
+        "creds": [
+            {"login": "vagrant", "password": "v"},
+            {"login": "test", "password": "t"},
+            {"login": "mysql", "proxy": "sudo-su-shell", "via": "vagrant"},
+            {"login": "other", "password": "o"},
+        ]
+    }
+    chained = leg_entry(entry, path=("vagrant", "mysql", "test"))
+    assert chained["creds"] == [
+        {"login": "test", "password": "t", "proxy": "su", "via": "mysql"},
+        {"login": "mysql", "proxy": "sudo-su-shell", "via": "vagrant"},
+        {"login": "vagrant", "password": "v"},
+        {"login": "other", "password": "o"},
+    ]
+    undeclared = {**entry, "creds": [*entry["creds"][:2], {"login": "mysql", "password": "m"}]}
+    with pytest.raises(ValueError, match="cannot reach"):
+        leg_entry(undeclared, path=("vagrant", "mysql", "test"))
 
 
 @pytest.mark.parametrize(("login", "via"), [("nobody", "vagrant"), ("test", "mysql")])
-def test_proxied_entry_refuses_a_login_or_a_direct_via_the_entry_lacks(login, via) -> None:
+def test_leg_entry_refuses_a_login_or_a_direct_via_the_entry_lacks(login, via) -> None:
     """A login the entry does not hold, or a via whose only cred is itself proxied, raises."""
-    from tests.conformance._entry import proxied_entry
+    from tests.conformance._entry import leg_entry
 
     entry = {
         "creds": [
@@ -5056,8 +5100,8 @@ def test_proxied_entry_refuses_a_login_or_a_direct_via_the_entry_lacks(login, vi
             {"login": "mysql", "proxy": "sudo-su-shell", "via": "vagrant"},
         ]
     }
-    with pytest.raises(ValueError, match="cannot proxy"):
-        proxied_entry(entry, login=login, via=via)
+    with pytest.raises(ValueError, match="cannot reach"):
+        leg_entry(entry, path=(via, login))
 
 
 def _bed_legs() -> "list[tuple[ResolvedCell, ResolvedCell]]":
@@ -5092,11 +5136,11 @@ def test_the_bed_proxied_legs_read_their_facts_off_the_transformed_entry() -> No
     the leg; the leg names its login, which its second user never is; the leg
     is never hooked and has no hooked opener.
     """
-    from tests.conformance._entry import login_on, proxied_entry
+    from tests.conformance._entry import leg_entry, login_on
 
     for base, leg in _bed_legs():
         label = cell_label(leg)
-        entry = proxied_entry(host_data(base.cell.element, BED_TECH), login="test", via="vagrant")
+        entry = leg_entry(host_data(base.cell.element, BED_TECH), path=("vagrant", "test"))
         login = login_on(entry, base.cell.term, family=leg.family)
         assert login == "test", label
         assert leg.login == login, label
@@ -5123,6 +5167,45 @@ def test_the_bed_proxied_legs_read_their_facts_off_the_transformed_entry() -> No
         ), label
         cell = base.cell
         assert label == f"bed-unix+proxied[{cell.element}:{cell.term}:{cell.transfer}:run]"
+
+
+def test_the_bed_chained_legs_walk_the_declared_proxy_user_to_the_proxied_login() -> None:
+    """The chained leg: where the entry declares ``mysql`` reachable from ``vagrant``, login
+    ``test`` through ``vagrant`` then ``mysql``, built by the proxied leg's builder, its
+    facts read off its own transformed entry; nowhere else."""
+    from tests.conformance._entry import (
+        CHAINED,
+        leg_entry,
+        leg_of,
+        login_on,
+        proxied_leg,
+        with_entry,
+    )
+
+    chained = 0
+    for base in bed_space():
+        leg = leg_of(with_entry(base, RUN), CHAINED)
+        proxied = proxied_leg(with_entry(base, RUN))
+        element = base.cell.element
+        if not _BED_LEG_PROXY_USERS.get(element) or proxied is None:
+            assert leg is None, cell_label(base)
+            continue
+        assert leg is not None, cell_label(base)
+        chained += 1
+        label = cell_label(leg)
+        path = ("vagrant", "mysql", "test")
+        entry = leg_entry(host_data(element, BED_TECH), path=path)
+        assert login_on(entry, base.cell.term, family=leg.family) == leg.login == "test", label
+        assert leg.hops == ("vagrant", "mysql"), label
+        assert proxied.hops == ("vagrant",), label
+        assert (leg.leg, leg.proxied_login, leg.switch_user) == (CHAINED, True, "vagrant"), label
+        assert leg.login_sudo == proxied.login_sudo, label
+        assert leg.proxy_users == _BED_LEG_PROXY_USERS[element], label
+        assert (leg.open_setup_host, leg.setup_login) == (base.open_host, base.login), label
+        assert (leg.hooked, leg.proxied, leg.chained) == (False, None, None), label
+        cell = base.cell
+        assert label == f"bed-unix+chained[{element}:{cell.term}:{cell.transfer}:run]"
+    assert chained, "no bed cell has a chained leg"
 
 
 def _bed_base(element: str, term: str) -> ResolvedCell:
@@ -5348,9 +5431,16 @@ def _identity_command_leg(
     sudo_keeps: "frozenset[str]" = frozenset(),
     sudo_refuses: "frozenset[str]" = frozenset(),
     setup_answers_as: str = _SCRIPTED_LOGIN,
+    leg: str = "proxied",
+    hops: "tuple[str, ...]" = (_SCRIPTED_LOGIN,),
+    walk: "tuple[str, ...] | None" = None,
+    reads_also: "frozenset[str]" = frozenset(),
+    stays_at: "str | None" = None,
     **facts,
 ) -> ResolvedCell:
-    """The scripted cell's proxied leg: login ``test``, its second user the base login.
+    """The scripted cell's *leg* (its proxied leg unless named): login ``test`` reached through
+    *hops*, its second user the base login. *stays_at* is the account a session that never
+    ran its last hop answers as.
 
     Its setup road is a host logged in as *setup_answers_as* (the base login,
     which the leg declares) over the same files.
@@ -5367,6 +5457,8 @@ def _identity_command_leg(
                 files=files,
                 sudo_keeps=sudo_keeps,
                 sudo_refuses=sudo_refuses,
+                walk=(login, *reversed(hops)) if walk is None else walk,
+                reads_also=reads_also,
             )
 
         return opener
@@ -5374,13 +5466,14 @@ def _identity_command_leg(
     return _identity_command_cell(
         entry,
         lie,
-        leg="proxied",
+        leg=leg,
         login="test",
         proxied_login=True,
         switch_user=_SCRIPTED_LOGIN,
-        open_host=opener_for("test"),
+        open_host=opener_for(stays_at or "test"),
         open_setup_host=opener_for(setup_answers_as),
         setup_login=_SCRIPTED_LOGIN,
+        hops=hops,
         open_shell_host=None,
         **facts,
     )
@@ -5443,6 +5536,7 @@ async def test_the_identity_command_item_asks_the_leg_s_login_and_the_via_s_file
         f"{_PROXIED_USER}/user/is-user",
         f"{_PROXIED_USER}/as_user/is-user",
         "login/is-user",
+        "login/path",
         f"{_SCRIPTED_LOGIN}/sudo/is-root",
         "root/user/is-user",
         "root/sudo/is-user",
@@ -5455,6 +5549,111 @@ async def test_the_identity_command_item_asks_the_leg_s_login_and_the_via_s_file
         "root/user/reaches",
         "root/sudo/reaches",
     ]
+
+
+@pytest.mark.asyncio
+async def test_the_identity_command_item_proves_each_hop_of_the_chained_leg() -> None:
+    """On the chained leg the login is refused a file of the account it connected as and one
+    of the account between them, each its own part, and both pass on an honest host."""
+    chained = _identity_command_leg(leg="chained", hops=(_SCRIPTED_LOGIN, _PROXIED_USER))
+    asked = await _identity_command_parts(chained)
+    assert asked.index("login/denied") < asked.index("login/denied-middle")
+    assert asked.count("login/denied-middle") == 1
+
+
+@pytest.mark.parametrize(
+    ("broken", "lies", "failed"),
+    [
+        (
+            "a session that skipped the middle account",
+            {"walk": ("test", _SCRIPTED_LOGIN)},
+            "login/path",
+        ),
+        (
+            "a login that may read the middle account's file",
+            {"reads_also": frozenset({_PROXIED_USER})},
+            "login/denied-middle",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_broken_middle_hop_fails_exactly_the_part_that_owns_it(broken, lies, failed):
+    chained = _identity_command_leg(leg="chained", hops=(_SCRIPTED_LOGIN, _PROXIED_USER), **lies)
+    with pytest.raises(AssertionError) as raised:
+        await _identity_command_parts(chained)
+    assert isinstance(raised.value, parts_failed(failed)), broken
+
+
+@pytest.mark.asyncio
+async def test_a_session_that_stayed_at_the_middle_account_fails_exactly_its_own_parts():
+    """The chained leg's last hop never ran: the session answers as the middle account, so
+    the login's who-am-I, its path and the refusal of the middle account's file fail, and
+    nothing else."""
+    chained = _identity_command_leg(
+        leg="chained",
+        hops=(_SCRIPTED_LOGIN, _PROXIED_USER),
+        stays_at=_PROXIED_USER,
+        walk=(_PROXIED_USER, _SCRIPTED_LOGIN),
+    )
+    with pytest.raises(AssertionError) as raised:
+        await _identity_command_parts(chained)
+    assert isinstance(raised.value, parts_failed(*_STAYED_AT_THE_MIDDLE)), raised.value
+
+
+_STAYED_AT_THE_MIDDLE = ("login/is-user", "login/path", "login/denied-middle")
+
+
+def test_a_walk_that_never_reaches_the_connection_is_an_instrument_fault() -> None:
+    """A walk cut short by its bound proves no path: it fails as an observation fault, with
+    the raw walk in the message, and never passes."""
+    from tests.conformance._halves import InstrumentError
+    from tests.conformance.test_identity_command_contract import judge_path
+
+    chained = _identity_command_leg(leg="chained", hops=(_SCRIPTED_LOGIN, _PROXIED_USER))
+    cut = "test bash\nroot su\nmysql bash\nroot su"
+    got = CommandResult(status=Status.Success, output=cut, command="walk", retcode=0)
+    with pytest.raises(InstrumentError, match="root su"):
+        judge_path(got, chained, "cut")
+
+
+def test_the_walk_reads_each_account_once_and_stops_at_the_connection() -> None:
+    """Root (the ``su`` and ``sudo`` between hops) is left out, a run of one account is read
+    once, a user's own ``sshd`` is a wrapper, and nothing past a root ``sshd`` or ``login``
+    is read."""
+    from tests.conformance.test_identity_command_contract import walked_accounts
+
+    output = (
+        "test bash\nroot su\nmysql bash\nroot su\nroot sudo\nvagrant bash\n"
+        "vagrant sshd\nroot sshd\nnobody bash"
+    )
+    assert walked_accounts(output) == ["test", "mysql", "vagrant"]
+
+
+def test_a_walk_cut_at_a_user_s_own_sshd_is_not_complete() -> None:
+    """A privilege-separated session's per-user ``sshd`` is not the connection: a walk that
+    ends there never reached it."""
+    from tests.conformance.test_identity_command_contract import walked_accounts
+
+    assert walked_accounts("test bash\nroot su\nvagrant bash\nvagrant sshd") is None
+
+
+@pytest.mark.parametrize(
+    "got",
+    [
+        CommandResult(status=Status.Failed, output="ps: bad -o", command="walk", retcode=1),
+        CommandResult(
+            status=Status.Failed, output="test bash", command="walk", retcode=-1, timed_out=True
+        ),
+    ],
+    ids=["nonzero", "timed out"],
+)
+def test_a_walk_that_did_not_answer_is_an_instrument_fault(got) -> None:
+    from tests.conformance._halves import InstrumentError
+    from tests.conformance.test_identity_command_contract import judge_path
+
+    chained = _identity_command_leg(leg="chained", hops=(_SCRIPTED_LOGIN, _PROXIED_USER))
+    with pytest.raises(InstrumentError, match="did not answer"):
+        judge_path(got, chained, "walk")
 
 
 @pytest.mark.asyncio
@@ -5696,14 +5895,16 @@ def _second_user_refused_cell(entry: str, lie: "str | None" = None) -> ResolvedC
     )
 
 
-def _login_refused_leg(entry: str, lie: "str | None" = None) -> ResolvedCell:
-    """The bed's test2 and test4 leg shape: sudo asks the leg's login and refuses it."""
+def _login_refused_leg(entry: str, lie: "str | None" = None, **leg: object) -> ResolvedCell:
+    """The bed's test2 and test4 leg shape: sudo asks the leg's login and refuses it. *leg*
+    names another leg and its hops."""
     return _identity_command_leg(
         entry,
         lie,
         sudo_refuses=frozenset({"test"}),
         login_sudo=SudoFact(True, False, True),
         password_sudo=False,
+        **leg,
     )
 
 
@@ -5809,7 +6010,7 @@ async def test_a_setup_road_answering_another_login_than_declared_is_a_fixture_f
     """The leg's ``login/denied`` file belongs to the declared base login, never to whoever
     the setup road happens to answer as."""
     cell = _identity_command_leg(setup_answers_as="scripted-elsewhere")
-    with pytest.raises(AssertionError, match="not its declared 'scripted'"):
+    with pytest.raises(OwnedFileError, match="the setup road must answer as 'scripted'"):
         await _identity_command_parts(cell)
 
 
@@ -6091,6 +6292,22 @@ _CONTROL_TABLES: "dict[str, tuple[Callable[[], ResolvedCell], tuple[str, ...]]]"
         (
             "the login's own who-am-I",
             *_FILE_DIRECTIONS,
+            f"the walk with the hop through {_SCRIPTED_LOGIN!r} left out",
+            "the walk through another account",
+            *_SUDO_ANSWER_DIRECTIONS,
+            *_denied_directions("sudo=True by the login"),
+        ),
+    ),
+    "chained leg login refused, run": (
+        lambda: _login_refused_leg(
+            RUN, leg="chained", hops=(_SCRIPTED_LOGIN, _SCRIPTED_PROXY_USER.login)
+        ),
+        (
+            "the login's own who-am-I",
+            *_FILE_DIRECTIONS,
+            f"the walk with the hop through {_SCRIPTED_LOGIN!r} left out",
+            f"the walk with the hop through {_SCRIPTED_PROXY_USER.login!r} left out",
+            "the walk through another account",
             *_SUDO_ANSWER_DIRECTIONS,
             *_denied_directions("sudo=True by the login"),
         ),
@@ -6169,22 +6386,29 @@ def test_the_cell_s_root_password_is_read_off_its_lab_entry() -> None:
 
 
 def test_a_bed_element_without_a_sudo_row_for_the_leg_gets_no_leg() -> None:
-    """With no `BED_SUDO` row, `proxied_cell` gives no leg rather than a guessed fact."""
-    from tests.conformance._entry import proxied_cell
+    """With no `BED_SUDO` row, `leg_cell` gives no leg rather than a guessed fact."""
+    from tests.conformance._entry import PROXIED as PROXIED_LEG
+    from tests.conformance._entry import leg_cell
 
     base = next(b for b in bed_space() if b.cell.element == "test1" and b.cell.term == "ssh")
     entry = host_data("test1", BED_TECH)
-    assert proxied_cell(base, entry, login="test", open_host_for=_never_called, sudo={}) is None
+    assert (
+        leg_cell(base, entry, leg=PROXIED_LEG, login="test", open_host_for=_never_called, sudo={})
+        is None
+    )
     only_login = {("test1", "test"): _bed.BED_SUDO[("test1", "test")]}
     assert (
-        proxied_cell(base, entry, login="test", open_host_for=_never_called, sudo=only_login)
+        leg_cell(
+            base, entry, leg=PROXIED_LEG, login="test", open_host_for=_never_called, sudo=only_login
+        )
         is None
     ), "a leg whose second user has no sudo row was built"
 
 
 def test_a_leg_whose_login_is_scoped_to_another_term_is_refused() -> None:
     """A target cred scoped away from the cell's term would log the leg in as someone else."""
-    from tests.conformance._entry import proxied_cell
+    from tests.conformance._entry import PROXIED as PROXIED_LEG
+    from tests.conformance._entry import leg_cell
 
     base = next(b for b in bed_space() if b.cell.element == "test1" and b.cell.term == "ssh")
     entry = host_data("test1", BED_TECH)
@@ -6193,16 +6417,24 @@ def test_a_leg_whose_login_is_scoped_to_another_term_is_refused() -> None:
         for cred in entry["creds"]
     ]
     with pytest.raises(ValueError, match="'test' over ssh"):
-        proxied_cell(base, entry, login="test", open_host_for=_never_called, sudo=_bed.BED_SUDO)
+        leg_cell(
+            base,
+            entry,
+            leg=PROXIED_LEG,
+            login="test",
+            open_host_for=_never_called,
+            sudo=_bed.BED_SUDO,
+        )
 
 
 def test_the_leg_opens_with_the_venue_s_opener_given_the_proxied_transform() -> None:
-    """`proxied_cell` hands the venue's opener factory the transform, and the leg opens with it.
+    """`leg_cell` hands the venue's opener factory the transform, and the leg opens with it.
 
     The transform, applied to the declared entry, logs in as ``vagrant`` and
     becomes ``test``: a leg that kept its base cell's opener would fail here.
     """
-    from tests.conformance._entry import proxied_cell
+    from tests.conformance._entry import PROXIED as PROXIED_LEG
+    from tests.conformance._entry import leg_cell
 
     base = next(b for b in bed_space() if b.cell.element == "test1" and b.cell.term == "ssh")
     transforms = []
@@ -6213,7 +6445,9 @@ def test_the_leg_opens_with_the_venue_s_opener_given_the_proxied_transform() -> 
         return sentinel
 
     entry = host_data("test1", BED_TECH)
-    leg = proxied_cell(base, entry, login="test", open_host_for=open_host_for, sudo=_bed.BED_SUDO)
+    leg = leg_cell(
+        base, entry, leg=PROXIED_LEG, login="test", open_host_for=open_host_for, sudo=_bed.BED_SUDO
+    )
     assert leg is not None
     assert leg.open_host is sentinel
     assert leg.open_host is not base.open_host
@@ -6271,7 +6505,7 @@ def test_a_hooked_or_proxied_cell_has_no_proxied_leg() -> None:
 def test_the_bed_opener_builds_test1_logged_in_as_test_through_vagrant() -> None:
     """The built host's creds and chain on test1's entry: ``vagrant`` dials, ``test`` by ``su``."""
     from otto.host.login_proxy import default_login, resolve_chain
-    from tests.conformance._entry import proxied_entry
+    from tests.conformance._entry import leg_entry
 
     for term in ("ssh", "telnet"):
         cell = next(
@@ -6279,7 +6513,7 @@ def test_the_bed_opener_builds_test1_logged_in_as_test_through_vagrant() -> None
         )
         host = build_bed_host(
             cell,
-            entry_transform=lambda entry: proxied_entry(entry, login="test", via="vagrant"),
+            entry_transform=lambda entry: leg_entry(entry, path=("vagrant", "test")),
         )
         assert [(c.login, c.proxy, c.via) for c in host.creds][:2] == [
             ("test", "su", "vagrant"),
@@ -6291,6 +6525,29 @@ def test_the_bed_opener_builds_test1_logged_in_as_test_through_vagrant() -> None
             "test",
             "vagrant",
             ["test"],
+        ), term
+
+
+def test_the_bed_opener_builds_test1_chained_through_vagrant_then_mysql() -> None:
+    """The chained leg's built host on test1's entry: ``vagrant`` dials, ``mysql`` by its
+    declared proxy, then ``test`` by ``su``."""
+    from otto.host.login_proxy import default_login, resolve_chain
+    from tests.conformance._entry import leg_entry
+
+    for term in ("ssh", "telnet"):
+        cell = next(
+            b.cell for b in bed_space() if b.cell.element == "test1" and b.cell.term == term
+        )
+        host = build_bed_host(
+            cell,
+            entry_transform=lambda entry: leg_entry(entry, path=("vagrant", "mysql", "test")),
+        )
+        target = default_login(host.creds, term)
+        direct, hops = resolve_chain(host.creds, target_login=target, protocol=term)
+        assert (target, direct.login, [(hop.login, hop.proxy) for hop in hops]) == (
+            "test",
+            "vagrant",
+            [("mysql", "sudo-su-shell"), ("test", "su")],
         ), term
 
 

@@ -202,7 +202,7 @@ class Collation:
         return not self.refused
 
 
-FAILURE_SUMMARY_LIMIT = 4000
+FAILURE_SUMMARY_LIMIT = 6000
 """How much of a cell's joined failure text reaches the artifact.
 
 A CAP, and `scripts/render_support_matrix.py` marks any cell that reached it --
@@ -225,7 +225,13 @@ gap is. 2000 held two full segments of that size.
 MEASURED 2026-12-13, which is why 2000 was wrong. The path contracts draw 14
 cells of one profile, each joining its own segment of about 150 characters, and
 the joined reason reached the cap with the last cells' reasons lost. Whole, the
-longest is 2660 characters; a cell that joins more than 4000 is cut and says so.
+longest is 2660 characters.
+
+MEASURED 2026-12-20, which is why 4000 was tight. The transfer identity contract
+draws 22 cells of the GNU profile, each an expected failure naming its legs and
+issues, and their joined reason is 3939 characters whole. 6000 holds it with room
+for a reason a few words longer; a cell that joins more than 6000 is cut and says
+so.
 """
 
 

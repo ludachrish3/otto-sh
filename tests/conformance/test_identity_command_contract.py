@@ -42,9 +42,11 @@ not. A login that may not sudo is asked ``login/sudo/refused``. A refusal
 counts only where it names the account refused
 (:class:`~tests.conformance._options.Refusal`).
 
-The proxied leg, and a cell whose login is root, are asked a call naming no
-user (``login/is-user``); on the leg a file of the base cell's login is
-refused to it (``login/denied``), the proof that the proxy's hop ran.
+A leg, and a cell whose login is root, are asked a call naming no user
+(``login/is-user``); on a leg a file of the base cell's login is refused to
+it (``login/denied``), the proof that the proxy's hop ran, and on the chained
+leg a file of the account between them too (``login/denied-middle``), the
+proof of the second hop.
 
 Every file is placed, proved and removed as root through the cell's setup
 road (``tests/conformance/_owned_files.py``), outside every part: no fixture
@@ -73,6 +75,7 @@ pluggable backend interfaces conform. This tree is about host contracts.
 
 import contextlib
 import dataclasses
+import functools
 import logging
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -85,7 +88,8 @@ from otto.host.identity import ROOT_LOGIN
 from otto.host.login_proxy import LoginProxyError
 from otto.result import CommandResult, Status
 from tests.conformance._bed import BED_UNIX
-from tests.conformance._entry import PROXIED, RUN, on_console, opened
+from tests.conformance._entry import RUN, is_leg, on_console, opened
+from tests.conformance._halves import InstrumentError
 from tests.conformance._identity import (
     ROOT_BY_NAME_REFUSED,
     asks_root_refusal,
@@ -121,7 +125,6 @@ from tests.conformance._options import (
     honours_user,
     issue_as,
     login_elevation_owed,
-    measured_login,
     named_targets,
     naming_another,
     owed_refusal,
@@ -264,6 +267,24 @@ async def ask(
         return caught_refusal(error, owed_error)
 
 
+def asks_the_path(resolved: ResolvedCell) -> bool:
+    """Whether the item asks ``login/path``: on a leg whose processes are real accounts', not
+    the runner's stand-ins (:func:`~tests.conformance._options.proves_files`), and whose
+    userland can walk them."""
+    return (
+        is_leg(resolved)
+        and proves_files(resolved)
+        and resolved.vocabulary.ancestry_command is not None
+    )
+
+
+def ancestry_command(resolved: ResolvedCell) -> str:
+    """The vocabulary's ``ancestry_command``, where :func:`asks_the_path`."""
+    command = resolved.vocabulary.ancestry_command
+    assert command is not None, f"{cell_label(resolved)}: no ancestry command"
+    return command
+
+
 def judge_then_answers(after: CommandResult, label: str) -> None:
     """The call after the refusal answered before its budget ran out."""
     assert completed(after), f"{label}: a call naming no user after the refusal {described(after)}"
@@ -386,7 +407,7 @@ ONLY_THE_LOGIN = (
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.legs("proxied")
+@pytest.mark.legs("proxied", "chained")
 @pytest.mark.observable(
     "for each user the cell can reach and each way of naming them (user=, inside as_user(), "
     "and on run, except over a one-client console, a named handle after switch_user): the "
@@ -399,7 +420,7 @@ ONLY_THE_LOGIN = (
     "refusal of user='root' and a call naming no user then answering the login; where the "
     "second user's sudo is known, sudo=True with their name runs as root "
     "(with them as SUDO_USER where file permissions are real), or is refused naming them; "
-    "on the proxied leg and a root login, a call naming no user answers the login. On the "
+    "on a leg and a root login, a call naming no user answers the login. On the "
     "runner, identity only"
 )
 async def test_a_command_runs_as_the_user_it_names(
@@ -436,6 +457,11 @@ async def test_a_command_runs_as_the_user_it_names(
                 got = await ask(host, resolved, Road(NONE), whoami)
                 with part("login/is-user"):
                     judge_owed(got, Answer(resolved.login), label, "a call naming no user")
+
+            if asks_the_path(resolved):
+                got = await ask(host, resolved, Road(NONE), ancestry_command(resolved))
+                with part("login/path"):
+                    judge_path(got, resolved, label)
 
             second = second_user_target(resolved)
             if second is not None and honours_user(host) and honours_sudo(host):
@@ -592,6 +618,67 @@ async def _ask_root_refused(
     return after, fault
 
 
+HOP_PART_NAMES = ("login/denied", "login/denied-middle")
+"""The part a leg's login is asked of each account its session passed through, in order: the
+one it connected as, then the one between (on the chained leg)."""
+
+
+def hop_parts(resolved: ResolvedCell) -> "list[tuple[str, str]]":
+    """Each part a leg's login is asked of an account its session passed through, with that
+    account (:data:`HOP_PART_NAMES`, one per hop)."""
+    assert len(resolved.hops) <= len(HOP_PART_NAMES), (
+        f"{cell_label(resolved)}: {len(resolved.hops)} hops; name the parts of the further ones"
+    )
+    return list(zip(HOP_PART_NAMES, resolved.hops, strict=False))
+
+
+SESSION_ROOTS = ("sshd", "login")
+"""The command the walk stops at: the daemon side of the connection, where no hop is."""
+
+
+def walked_accounts(output: str) -> "list[str] | None":
+    """The accounts a session's shells ran as, from the vocabulary's ``ancestry_command``:
+    innermost first, up to the connection (a root-owned :data:`SESSION_ROOTS` row; one of
+    that name owned by another account, a privilege-separated session's own ``sshd``, is a
+    wrapper like any other), root (the ``su`` and ``sudo`` between hops) left out, each
+    account once per run of it. ``None`` where the walk never reached the connection: an
+    incomplete walk proves no path."""
+    walked: "list[str]" = []
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) != 2:
+            continue
+        user, command = fields
+        if command in SESSION_ROOTS and user == ROOT_LOGIN:
+            return walked
+        if command in SESSION_ROOTS:
+            continue
+        if user != ROOT_LOGIN and walked[-1:] != [user]:
+            walked.append(user)
+    return None
+
+
+def judge_path(got: Got, resolved: ResolvedCell, label: str) -> None:
+    """*got*, the ``ancestry_command``'s answer, walked exactly the leg's login, then each of
+    its hops, innermost first, to the connection.
+
+    Raises:
+        InstrumentError: the walk did not complete with status 0, or never reached the
+            connection within its bound: an observation fault, never a pass.
+    """
+    owed = [resolved.login, *reversed(resolved.hops)]
+    ok = isinstance(got, CommandResult) and completed(got) and got.retcode == 0
+    if not ok:
+        raise InstrumentError(f"{label}: the walk did not answer: {described(got)}")
+    assert isinstance(got, CommandResult)
+    seen = walked_accounts(got.output)
+    if seen is None:
+        raise InstrumentError(
+            f"{label}: the walk never reached the connection ({SESSION_ROOTS}): {got.output!r}"
+        )
+    assert seen == owed, f"{label}: the session walked {seen}, expected {owed}: {described(got)}"
+
+
 async def _ask_files(
     host: BaseHost,
     resolved: ResolvedCell,
@@ -610,20 +697,18 @@ async def _ask_files(
         if proves_files(resolved, target)
         for road in user_roads(resolved, host, target)
     ]
-    if resolved.leg == PROXIED:
-        named.append(("login/denied", Road(NONE)))
     owners = {part_name: login for part_name, _ in named}
-    if resolved.leg == PROXIED:
-        # The leg's login is refused a file of the base cell's login: the
-        # declared setup login, which the setup road must answer as.
-        base_login = resolved.setup_login
-        measured = await measured_login(setup, resolved)
-        assert base_login is not None, f"{label}: the leg declares no setup login"
-        assert measured == base_login, (
-            f"{label}: the setup road answers {measured!r}, not its declared {base_login!r}"
+    if is_leg(resolved):
+        # The leg's login is refused a file of each account its session passed
+        # through: the first is the declared setup login, whose road the
+        # fixture proved; each further one is a hop of its own.
+        assert resolved.hops[:1] == (resolved.setup_login,), (
+            f"{label}: the leg's first hop {resolved.hops[:1]} is not its setup login"
         )
-        assert base_login != login, f"{label}: the setup login is the leg's own {login!r}"
-        owners["login/denied"] = base_login
+        for part_name, hop in hop_parts(resolved):
+            assert hop != login, f"{label}: a hop is the leg's own {login!r}"
+            named.append((part_name, Road(NONE)))
+            owners[part_name] = hop
     for owner in dict.fromkeys(owners.values()):
         roads = [(name, road) for name, road in named if owners[name] == owner]
         file, refused, allowed = await _denied_reads(
@@ -695,7 +780,7 @@ async def _ask_root_file(
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.legs("proxied")
+@pytest.mark.legs("proxied", "chained")
 @pytest.mark.positive_control("identity-command")
 async def test_control_a_wrong_user_or_a_readable_file_is_refused(
     resolved_cell: ResolvedCell, remote_scratch: Path
@@ -765,6 +850,8 @@ async def test_control_a_wrong_user_or_a_readable_file_is_refused(
             wrong["the login's who-am-I offered as root's"] = lambda: judge_owed(
                 plain, owed, label, "control"
             )
+        if asks_the_path(resolved):
+            wrong |= await _control_path(host, resolved, label)
         second = second_user_target(resolved)
         if second is not None and honours_sudo(host):
             wrong |= await _control_sudo_user(host, resolved, second, label)
@@ -778,6 +865,44 @@ async def test_control_a_wrong_user_or_a_readable_file_is_refused(
             wrong |= await _control_root_refusal(host, resolved, label)
     passed = await passing_directions(wrong)
     assert not passed, f"{label}: the judges passed {passed}"
+
+
+async def _control_path(
+    host: BaseHost, resolved: ResolvedCell, label: str
+) -> "dict[str, Callable[[], None]]":
+    """The path judge passes the leg's walk, and refuses the same walk with each hop's
+    processes taken out (a product that skipped that hop; on the chained leg the middle
+    account's too), the connection's own process kept so the walk stays complete; and the
+    walk with the login's processes shown as another account's."""
+    got = await ask(host, resolved, Road(NONE), ancestry_command(resolved))
+    judge_path(got, resolved, label)
+    assert isinstance(got, CommandResult)
+    lines = got.output.splitlines()
+
+    def without(hop: str) -> CommandResult:
+        def kept(line: str) -> bool:
+            fields = line.split()
+            return fields[:1] != [hop] or fields[-1:] in [[root] for root in SESSION_ROOTS]
+
+        return dataclasses.replace(got, output="\n".join(filter(kept, lines)))
+
+    login = resolved.login
+    assert login is not None
+    swapped = dataclasses.replace(
+        got,
+        output="\n".join(
+            f"{login}-not {line.split(None, 1)[1]}" if line.split()[:1] == [login] else line
+            for line in lines
+        ),
+    )
+    wrong: "dict[str, Callable[[], None]]" = {
+        f"the walk with the hop through {hop!r} left out": functools.partial(
+            judge_path, without(hop), resolved, label
+        )
+        for hop in resolved.hops
+    }
+    wrong["the walk through another account"] = lambda: judge_path(swapped, resolved, label)
+    return wrong
 
 
 async def _control_files(
