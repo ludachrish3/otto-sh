@@ -48,6 +48,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from asyncssh import SFTPLimits
 from asyncssh.misc import ChannelOpenError
 from asyncssh.sftp import SFTPConnectionLost
 
@@ -416,6 +417,7 @@ class TestGetArrivesAtTheGuard:
         """
         client = MagicMock(name="SFTPClient")
         client.get = AsyncMock()
+        client.limits = SFTPLimits(0, 16384, 16384, 0)  # a real client always has them
         backend = _backend(_FakeConnections(client))
         per_file = await backend.run_get([Path("/tmp/remote.bin")], tmp_path, progress_factory=None)
         assert per_file[Path("/tmp/remote.bin")].status is Status.Success

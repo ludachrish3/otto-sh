@@ -151,12 +151,37 @@ async def open_sftp_or_attribute(
         raise
 
 
-# The block size otto asks asyncssh to read and write in, and therefore the
-# stride of the progress events asyncssh reports back. asyncssh's own default
-# is `-1`, which lets the SERVER choose the maximum it will negotiate, so the
-# stride would be unknowable and no promise could be made about it. 16 KiB is
-# asyncssh's own historical default, and the bed measures what pinning it costs.
-_SFTP_BLOCK_SIZE = 16384
+# The LARGEST block otto asks asyncssh to read and write in, and therefore the
+# most a progress event can advance: the declared stride. asyncssh's own default
+# is `-1`, which lets the SERVER choose, so the stride would be unknowable and
+# no promise could be made about it; a fixed ceiling keeps it knowable.
+#
+# 64 KiB, because every server otto's lab runs takes it (#455): OpenSSH's
+# sftp-server and internal-sftp drop a client only past a 256 KiB message
+# (`SFTP_MAX_MSG_LENGTH`, sftp-common.h, unchanged from 7.4 through 9.6), serve
+# reads of 64 KiB (7.4) or 255 KiB (8.6+), and from 8.6 advertise 255 KiB both
+# ways through `limits@openssh.com`; asyncssh's own server advertises 4 MiB.
+# BusyBox ships no sftp server, and dropbear serves sftp only by running such
+# an sftp-server binary. 16 KiB, the old value, cost 2-3x the CPU of a 100 MB
+# transfer on loopback.
+#
+# The ceiling is not what every transfer uses: `_sftp_block_size` takes the
+# smaller of it and what the session says the server accepts. A server that
+# states no limits keeps asyncssh's 16 KiB safe size, because the SFTP draft
+# promises only 34000-byte packets and an unnamed device may hold to that.
+_SFTP_BLOCK_SIZE = 65536
+
+
+def _sftp_block_size(server_limit: int) -> int:
+    """Answer the block one transfer direction uses: the ceiling, or less if the server says so.
+
+    *server_limit* is the session's ``max_read_len`` for a get or
+    ``max_write_len`` for a put, from asyncssh's public ``SFTPClient.limits``:
+    the server's ``limits@openssh.com`` answer, or asyncssh's 16 KiB safe default
+    when the server sends none. Never above :data:`_SFTP_BLOCK_SIZE`, so a
+    transfer cannot step past the stride the backend declares.
+    """
+    return min(_SFTP_BLOCK_SIZE, server_limit)
 
 
 @final
@@ -177,15 +202,25 @@ class SftpFileTransfer(UnixFileTransfer):
     # two `block_size=` arguments `_get_files_sftp` / `_put_files_sftp` hand to
     # asyncssh all read ONE module constant, so they cannot drift.
     #
-    # The calls pass `_SFTP_BLOCK_SIZE` rather than reading this attribute back,
+    # The calls read `_SFTP_BLOCK_SIZE` rather than this attribute,
     # and that is a TYPE constraint, not a style choice: a `ProgressGranularity`
     # arm is `int | None` because a `None` arm is legal for backends that emit one
     # event at completion, and asyncssh declares `block_size: int`. Reading the
     # declaration at the call site hands it an `int | None` and fails typecheck.
-    # `test_sftp_passes_its_declared_block_size_to_asyncssh` is what keeps the
-    # kwarg and this declaration equal -- it asserts them against each other, so
-    # the agreement is measured rather than assumed.
-    progress_granularity = ProgressGranularity(put=_SFTP_BLOCK_SIZE, get=_SFTP_BLOCK_SIZE)
+    # The calls go through `_sftp_block_size`, which never exceeds the constant,
+    # so a transfer steps at most the declared stride; it steps exactly it on a
+    # server that accepts it. `test_sftp_hands_its_declared_stride_to_asyncssh`
+    # and its neighbours in tests/unit/host/test_transfer_registry.py assert the
+    # kwarg against this declaration, so the agreement is measured rather than
+    # assumed.
+    progress_granularity = ProgressGranularity(
+        put=_SFTP_BLOCK_SIZE,
+        get=_SFTP_BLOCK_SIZE,
+        note=(
+            f"at most {_SFTP_BLOCK_SIZE}; less on a server whose `limits@openssh.com` "
+            "answer is smaller, and 16384 on one that sends none (asyncssh's safe size)"
+        ),
+    )
 
     def __init__(
         self,
@@ -299,7 +334,7 @@ class SftpFileTransfer(UnixFileTransfer):
                 str(src),
                 str(dest_dir / src.name),
                 progress_handler=_progress,
-                block_size=_SFTP_BLOCK_SIZE,
+                block_size=_sftp_block_size(sftp_conn.limits.max_read_len),
             )
             return Result(status=Status.Success, value=dest_dir / src.name)
 
@@ -323,7 +358,7 @@ class SftpFileTransfer(UnixFileTransfer):
                 str(src),
                 str(dest_dir / src.name),
                 progress_handler=_progress,
-                block_size=_SFTP_BLOCK_SIZE,
+                block_size=_sftp_block_size(sftp_conn.limits.max_write_len),
             )
             return Result(status=Status.Success, value=dest_dir / src.name)
 

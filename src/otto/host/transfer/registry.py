@@ -338,7 +338,18 @@ def _register_builtin_backends() -> None:
         (
             "sftp",
             "otto.host.transfer.sftp:SftpFileTransfer",
-            TransferMetadata(unix, ProgressGranularity(put=16384, get=16384), authenticates=False),
+            TransferMetadata(
+                unix,
+                ProgressGranularity(
+                    put=65536,
+                    get=65536,
+                    note=(
+                        "at most 65536; less on a server whose `limits@openssh.com` "
+                        "answer is smaller, and 16384 on one that sends none (asyncssh's safe size)"
+                    ),
+                ),
+                authenticates=False,
+            ),
         ),
         (
             "shell",
