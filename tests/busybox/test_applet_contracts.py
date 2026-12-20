@@ -13,7 +13,7 @@ shim under test. Anything asserting applet RESOLUTION belongs on the live
 guests (`tests/integration/busybox_bed/test_applet_userland.py`), not here.
 
 The command SPELLINGS measured here have two other copies, and all three have
-to agree: `src/otto/host/userland.py` issues them at runtime, and
+to agree: `src/otto/host/userland.py` keeps them in `_ROUND_PROBES`, and
 `tests/unit/host/test_userland.py` pins the exact list and order it issues.
 They are deliberately not shared through an import — a product reading its
 spellings from a test could not be caught drifting by that test — so each of

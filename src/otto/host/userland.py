@@ -73,8 +73,13 @@ what today:
     :data:`PROBED_APPLETS`. Read them all through
     :meth:`Userland.has_applet`.
 
-So the first ``run(sudo=True)`` against a host issues up to twelve probes to
-read one answer that probes 1-2 settled. The whole round is deliberate — splitting
+So the first ``run(sudo=True)`` against a host asks up to twelve probes to
+read one answer that probes 1-2 settled. They ride ONE round trip
+(``_round_batch_command``: every probe of the round in one command, each
+followed by its exit status), and the probes then read their answers from it;
+only a device whose shell cannot run that command, or whose answer cannot be
+read, is asked them one command at a time (``Userland._prefetch``). The whole
+round is deliberate — splitting
 it means a second set of exec channels against a server that refuses rather
 than queues them (see ``_RETRY_COOLDOWN_S``), a second chance to strand a
 capability at its cannot-ask default, and a partial ``userland_options``
@@ -92,9 +97,15 @@ Most of the probe COMMAND SPELLINGS here have two other copies, and where a
 copy exists all three have to agree: ``tests/busybox/test_applet_contracts.py``
 measures them against real BusyBox binaries, and
 ``tests/unit/host/test_userland.py`` pins the exact list and order this module
-issues. They are deliberately NOT shared through an import — a module that
-read its spellings from the test that checks them could not be caught
-drifting by that test — so each of the three names the other two instead.
+asks them in, inside the round batch and one at a time. This module's copy is
+``_ROUND_PROBES``, which both the batch and each ``_probe_*`` method read, so
+the two cannot ask different questions. The batch's own wrapper
+(``_round_batch_command``) has two copies, this one and
+``tests/unit/host/test_userland.py``'s; its behaviour on real shells is that
+of plain POSIX sequencing, so it has no third. They are deliberately NOT
+shared through an import — a module that read its spellings from the test
+that checks them could not be caught drifting by that test — so each of the
+three names the other two instead.
 
 That third, Tier 1 copy exists only for spellings with a real ARGUMENT-PARSING
 question a BusyBox version could answer differently -- ``timeout``'s
@@ -242,6 +253,13 @@ _PROBE_TIMEOUT_S = 10.0
 # test failing; 111.0 adds a third. Neither prior number was ever guarded by
 # an assertion that reads it, which is exactly how both survived being wrong
 # until someone happened to measure them.
+#
+# RE-MEASURED 2026-12-14, when the round batch arrived: every boundary below
+# moved up by one probe's 10s (50.0 green, 51.0 reds the as-shipped row; 111.0
+# adds the second test failing, 121.0 the third), because the budget guards now
+# drive a shell that cannot run the batch, and the batch costs that shell one
+# grant before the one-at-a-time path starts. The numbers below are the ones
+# measured before it; add 10 to each.
 #
 # RE-MEASURED 2026-08-25, when `nc_dash_n` was retired: the last two moved
 # (they were 111.0 and 121.0 while it existed) and the first two did not, and
@@ -597,6 +615,84 @@ def _parse_applet_answers(output: str) -> "dict[str, bool]":
     return answers
 
 
+_ROUND_PROBES: "dict[str, tuple[str, ...]]" = {
+    "elevation": ("command -v sudo", "command -v su"),
+    "timeout_style": ("command -v timeout", "timeout 1 true", "timeout -t 1 true"),
+    "base64_flag": ("echo aGk= | base64 -d", "echo aGk= | base64 --decode"),
+    "stat_size": ("stat -c %s /dev/null", "wc -c < /dev/null"),
+    "checksum": ("md5sum < /dev/null",),
+    "command_frame": ('test -n "$BASH_VERSION"',),
+}
+"""Every command each fixed capability's probe may ask, in the order it asks them.
+
+THE ONE DEFINITION OF THESE SPELLINGS IN THE PRODUCT (the module docstring
+names the other two copies). Each ``Userland._probe_*`` method unpacks its own
+entry, so a spelling added here and not read there fails the unpacking, and the
+batch that answers a whole round in one trip (:func:`_round_batch_command`)
+carries exactly these commands, so the batch and the one-at-a-time path cannot
+ask different questions. ``tests/unit/host/test_userland.py`` walks every
+answer path of each probe and fails on a command asked that is not listed here.
+The applet capabilities are not in it: their one command is built from the
+names still open (:func:`_applet_probe_command`).
+"""
+
+_ROUND_MARK = "@@"
+"""What the batch prints after each command: ``@@<exit status>``, on that command's last line."""
+
+_ROUND_MARK_LINE = re.compile(rf"^(.*){_ROUND_MARK}(\d+)$")
+
+
+def _round_batch_command(commands: "list[str]") -> str:
+    """Build the ONE command that asks every probe in *commands* in a single round trip.
+
+    Each command runs in turn, as written, and is followed by
+    ``echo @@$?``: its exit status, printed after whatever it printed. A
+    command whose output has no final newline (``base64 -d`` prints ``hi``
+    bare) shares that line with its mark, which is why the mark is read
+    from the END of a line (:func:`_parse_round_batch`). Plain POSIX
+    sequencing and nothing else -- no function, no variable, no descriptor
+    beyond the standard three -- because BusyBox's hush may be built
+    without functions and BusyBox 1.16.1's ash refuses to duplicate fd 0
+    (``otto.host.command_frame.EXEC_CREDENTIAL_FD``), and the batch has to
+    run on every shell a single probe runs on.
+
+    In a subshell, so nothing a probe does reaches a console's shell, with
+    standard error discarded: the answers are exit statuses and standard
+    output, and a transport that merges standard error could otherwise put
+    a probe's complaint between another probe's output and its mark.
+
+    One line, measured against otto's own line guard by
+    ``test_the_round_batch_fits_the_line_bound_the_tighter_transport_imposes``
+    in ``tests/unit/host/test_userland.py``, with every capability and every
+    applet open.
+    """
+    body = ";".join(f"{c};echo {_ROUND_MARK}$?" for c in commands)
+    return f"({body}) 2>/dev/null"
+
+
+def _parse_round_batch(output: str, count: int) -> "list[tuple[str, int]] | None":
+    """Split the batch's *output* into ``(output, exit status)`` per command, or ``None``.
+
+    ``None`` unless exactly *count* marks came back: a cut line, a shell
+    that could not parse the construct or an answer with marks of its own
+    is not an answer to read. Lines before the first mark (a console's
+    chatter) belong to the first command, as they would to a single
+    probe's output.
+    """
+    answers: list[tuple[str, int]] = []
+    lines: list[str] = []
+    for line in output.splitlines():
+        marked = _ROUND_MARK_LINE.match(line.rstrip("\r"))
+        if marked is None:
+            lines.append(line)
+            continue
+        if marked.group(1):
+            lines.append(marked.group(1))
+        answers.append(("\n".join(lines), int(marked.group(2))))
+        lines = []
+    return answers if len(answers) == count else None
+
+
 # What each capability answers when its probes could not be ASKED — the
 # transport raised, or the budget above ran out before the command was sent.
 #
@@ -762,6 +858,10 @@ class Userland:
         self._sudo_forms: dict[str, str] = {}
         self._sudo_forms_settled: set[str] = set()
         self._sudo_forms_unread: dict[str, str] = {}
+        # The answers one batch brought back for this resolution, by command,
+        # which `_send` hands out instead of asking again. Empty outside
+        # `_resolve_once`, and empty within it when the batch did not answer.
+        self._prefetched: dict[str, CommandResult] = {}
 
     async def _send(self, cmd: str) -> "CommandResult | None":
         """Issue *cmd* under the resolution budget; ``None`` if it could not be asked.
@@ -822,7 +922,14 @@ class Userland:
         The dry-run arm reuses this method's own "could not be asked" template
         rather than adding a second one, on the same ground ``_probe_applets``
         reuses it: that is exactly what this is.
+
+        **A command the round's batch already answered is not asked again**:
+        its answer comes from ``_prefetched`` (``_prefetch``), so the
+        readers above read a batched answer and a single probe's alike.
         """
+        prefetched = self._prefetched.get(cmd)
+        if prefetched is not None:
+            return prefetched
         if is_dry_run():
             _logger.debug(
                 "userland: probe %r could not be asked (%s)", cmd, "a dry run reaches no device"
@@ -901,12 +1008,14 @@ class Userland:
 
         **WHAT A CALLER PAYS.** Every capability, not the one it came
         for: there is no scoped form of this call, so ``run(sudo=True)``
-        issues up to twelve probes to read ``elevation``, which probes 1-2
+        asks up to twelve probes to read ``elevation``, which probes 1-2
         settled. Twelve rather than one per capability because several
         capabilities need two or three, and because the applet
         names ride a single batched command whatever their number — see
-        ``_applet_probe_command``. On a healthy host that is twelve fast round trips; on a
-        refusing one it is up to ``_RESOLVE_BUDGET_S`` (30s), and up to that
+        ``_applet_probe_command``. On a healthy host the twelve ride ONE round
+        trip (``_prefetch``); on a host whose shell cannot run that batch
+        they are twelve fast round trips; on a refusing one it is up to
+        ``_RESOLVE_BUDGET_S`` (30s), and up to that
         again on the next call outside ``_RETRY_COOLDOWN_S`` (60s). None of it
         is charged to the caller's ``timeout=`` — ``BaseHost.run`` awaits this
         above the single-vs-sequence split, so ``run("reboot", sudo=True,
@@ -941,60 +1050,63 @@ class Userland:
             ("command_frame", self._probe_dialect),
         )
         sources: dict[str, str] = {}
-        for name, probe in probes:
+
+        def still_open(name: str) -> bool:
+            """Whether *name* needs asking; a declared answer is recorded on the way."""
             if name in settled:
-                continue
+                return False
             declared = self._declared(name)
             if declared:
                 resolved[name], sources[name] = declared, "declared"
                 settled.add(name)
-                continue
-            answer = await probe()
-            if answer is None:
-                resolved[name], sources[name] = _UNASKABLE_DEFAULTS[name], "assumed"
-            else:
-                resolved[name], sources[name] = answer, "probed"
-                settled.add(name)
-        # THE APPLET CAPABILITIES, RESOLVED AS A GROUP, and the second loop is
-        # the point rather than a duplication of the first. Above, one probe
+                return False
+            return True
+
+        open_probes = [(name, probe) for name, probe in probes if still_open(name)]
+        # THE APPLET CAPABILITIES, RESOLVED AS A GROUP. Above, one probe
         # answers one capability; here ONE COMMAND answers as many as are still
-        # open, so the (name, probe) pairing the loop above is built on cannot
-        # express it. Everything else is identical -- same declared-wins
-        # short-circuit, same "assumed" vs "probed" source, same settled rule --
-        # because that is what makes the override, the debug line and the
-        # pasteable pin apply to these without a second mechanism.
+        # open, so the (name, probe) pairing cannot express it. Everything else
+        # is identical -- same declared-wins short-circuit, same "assumed" vs
+        # "probed" source, same settled rule -- because that is what makes the
+        # override, the debug line and the pasteable pin apply to these without
+        # a second mechanism.
         #
         # LAST, deliberately. The six above keep their exact order, their
         # exact spellings and their exact count, so a host that never reads an
         # applet capability sees the resolution it saw before; and when the
-        # budget cuts the round short it is this batch that goes, not an
-        # incumbent. A capability added later belongs after them for the same
-        # reason -- the newest one is what a short budget should lose.
+        # budget cuts the one-at-a-time round short it is this batch that
+        # goes, not an incumbent. A capability added later belongs after them
+        # for the same reason -- the newest one is what a short budget should
+        # lose.
         #
         # ONLY THE UNSETTLED, UNDECLARED NAMES ARE ASKED ABOUT. A maintainer who
         # has pinned every applet costs zero round trips here, which is the
         # requirement the batch exists to serve -- and one who has pinned some
         # gets a shorter command rather than a wasted question.
-        open_applets = []
-        for applet in PROBED_APPLETS:
-            name = applet_capability(applet)
-            if name in settled:
-                continue
-            declared = self._declared(name)
-            if declared:
-                resolved[name], sources[name] = declared, "declared"
-                settled.add(name)
-                continue
-            open_applets.append(applet)
+        open_applets = [a for a in PROBED_APPLETS if still_open(applet_capability(a))]
+        asked = [c for name, _ in open_probes for c in _ROUND_PROBES[name]]
         if open_applets:
-            answers = await self._probe_applets(open_applets)
-            for applet in open_applets:
-                name = applet_capability(applet)
-                if answers is None:
+            asked.append(_applet_probe_command(open_applets))
+        try:
+            await self._prefetch(asked)
+            for name, probe in open_probes:
+                answer = await probe()
+                if answer is None:
                     resolved[name], sources[name] = _UNASKABLE_DEFAULTS[name], "assumed"
                 else:
-                    resolved[name], sources[name] = answers[applet], "probed"
+                    resolved[name], sources[name] = answer, "probed"
                     settled.add(name)
+            if open_applets:
+                answers = await self._probe_applets(open_applets)
+                for applet in open_applets:
+                    name = applet_capability(applet)
+                    if answers is None:
+                        resolved[name], sources[name] = _UNASKABLE_DEFAULTS[name], "assumed"
+                    else:
+                        resolved[name], sources[name] = answers[applet], "probed"
+                        settled.add(name)
+        finally:
+            self._prefetched = {}
         self._resolved = resolved
         self._settled = settled
         if len(settled) < len(_UNASKABLE_DEFAULTS):
@@ -1002,6 +1114,54 @@ class Userland:
         for name in sorted(sources):
             _logger.debug("userland: %s = %s (%s)", name, resolved[name], sources[name])
         _logger.debug("userland: pin these to skip the probes -- %s", " ".join(_pin_entries(self)))
+
+    async def _prefetch(self, commands: "list[str]") -> None:
+        """Ask every command in *commands* in ONE round trip, for ``_send`` to answer from.
+
+        The round's speed, not its logic: the ``_probe_*`` methods still ask
+        their questions one at a time and decide exactly as before, and
+        ``_send`` hands each the answer this batch already brought back. So
+        the facts and the decisions are the same with or without it, and the
+        first ``put`` or ``run(sudo=True)`` on a host pays one round trip for
+        its userland instead of up to twelve.
+
+        ALL OR NOTHING. Unless the batch came back with exit status 0 and
+        exactly one mark per command (:func:`_parse_round_batch`), nothing is
+        recorded and every probe asks the device itself, one command at a
+        time, as it did before the batch existed: a cut line, a shell that
+        could not parse the construct, a refused channel or a timeout never
+        becomes an answer. The batch is granted one probe's time
+        (``_send``), so a command that hangs in it costs the round one
+        ``_PROBE_TIMEOUT_S`` before the one-at-a-time path, inside the same
+        ``_RESOLVE_BUDGET_S``.
+
+        Nothing is batched for fewer than two commands: one command is
+        already one round trip.
+        """
+        if len(commands) <= 1:
+            return
+        cmd = _round_batch_command(commands)
+        result = await self._send(cmd)
+        if result is None:
+            return
+        answers = _parse_round_batch(result.output, len(commands))
+        if result.retcode != 0 or answers is None:
+            reason = (
+                f"the batch exited {result.retcode}"
+                if result.retcode != 0
+                else f"its answer did not carry one mark for each of {len(commands)} commands"
+            )
+            _logger.debug("userland: probe %r could not be asked (%s)", cmd, reason)
+            return
+        self._prefetched = {
+            command: CommandResult(
+                status=Status.Success if retcode == 0 else Status.Error,
+                output=output,
+                command=command,
+                retcode=retcode,
+            )
+            for command, (output, retcode) in zip(commands, answers, strict=True)
+        }
 
     async def _probe_elevation(self) -> str | None:
         """``sudo`` > ``su`` > ``none``, or None when the preference cannot be settled.
@@ -1019,10 +1179,11 @@ class Userland:
         the round on the first failure is a separate defect this module is
         already guarded against.
         """
-        sudo = await self._probe("command -v sudo")
+        sudo_probe, su_probe = _ROUND_PROBES["elevation"]
+        sudo = await self._probe(sudo_probe)
         if sudo:
             return "sudo"
-        su = await self._probe("command -v su")
+        su = await self._probe(su_probe)
         if su:
             return None if sudo is None else "su"
         if sudo is None or su is None:
@@ -1038,15 +1199,16 @@ class Userland:
         # docstring's note on where the three copies of these spellings live).
         # Being mutually exclusive is also why a spelling that answers yes is
         # a conclusion even if its sibling could not be asked.
-        present = await self._probe("command -v timeout")
+        presence, coreutils_probe, dash_t_probe = _ROUND_PROBES["timeout_style"]
+        present = await self._probe(presence)
         if present is None:
             return None
         if not present:
             return "absent"
-        coreutils = await self._probe("timeout 1 true")
+        coreutils = await self._probe(coreutils_probe)
         if coreutils:
             return "coreutils"
-        dash_t = await self._probe("timeout -t 1 true")
+        dash_t = await self._probe(dash_t_probe)
         if dash_t:
             return "dash-t"
         if coreutils is None or dash_t is None:
@@ -1054,10 +1216,11 @@ class Userland:
         return "absent"
 
     async def _probe_base64(self) -> str | None:
-        short = await self._decodes("echo aGk= | base64 -d")
+        short_probe, long_probe = _ROUND_PROBES["base64_flag"]
+        short = await self._decodes(short_probe)
         if short:
             return "-d"
-        long = await self._decodes("echo aGk= | base64 --decode")
+        long = await self._decodes(long_probe)
         if long:
             return "--decode"
         if short is None or long is None:
@@ -1087,10 +1250,11 @@ class Userland:
         # Unlike elevation's, these arms are interchangeable — both answer with
         # a byte count — so the fallback winning while the preferred arm is
         # unknown is a usable measurement, not a guess.
-        stat = await self._probe("stat -c %s /dev/null")
+        stat_probe, wc_probe = _ROUND_PROBES["stat_size"]
+        stat = await self._probe(stat_probe)
         if stat:
             return "stat"
-        wc = await self._probe("wc -c < /dev/null")
+        wc = await self._probe(wc_probe)
         if wc:
             return "wc"
         if stat is None or wc is None:
@@ -1108,7 +1272,8 @@ class Userland:
         # code (see its own docstring), never the output, so a positional
         # `md5sum /dev/null` would answer identically; redirect form was
         # chosen only to match the OTHER redirect-based probe in this set.
-        md5sum = await self._probe("md5sum < /dev/null")
+        (md5sum_probe,) = _ROUND_PROBES["checksum"]
+        md5sum = await self._probe(md5sum_probe)
         if md5sum is None:
             return None
         return "md5sum" if md5sum else "absent"
@@ -1117,7 +1282,8 @@ class Userland:
         # Behaviour, not a name: BusyBox ships both ash and hush and `sh` may
         # be either, so `$BASH_VERSION` presence is the only thing that
         # actually distinguishes the frame otto should use.
-        bash = await self._probe('test -n "$BASH_VERSION"')
+        (bash_probe,) = _ROUND_PROBES["command_frame"]
+        bash = await self._probe(bash_probe)
         if bash is None:
             return None
         return "bash" if bash else "ash"

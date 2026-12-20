@@ -16,6 +16,11 @@ round the first time a fresh host object needs one — cheap on a server, slow o
 a BusyBox device — and they can be *pinned* in that host's `userland_options`
 so the round never happens again.
 
+The round asks all its questions in one command, so it costs one round trip
+to the host. If the host's shell cannot run that command, or its answer cannot
+be read, otto asks the same questions one command at a time and reaches the
+same answers.
+
 `probe` is how you get the pin:
 
 ```text
