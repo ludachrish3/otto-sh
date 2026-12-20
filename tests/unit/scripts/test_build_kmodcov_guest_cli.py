@@ -16,6 +16,7 @@ import scripts.build_kmodcov_guest_images as builder
 from scripts.build_kmodcov_guest_images import GUEST_IDS, main
 from tests._fixtures import busybox
 from tests._fixtures.busybox import BUSYBOX_MATRIX, BusyBoxDriftError
+from tests._fixtures.kmodcov_guests import AWAITING_RELEASE
 from tests._fixtures.kmodcov_unmirrored import unmirrored_script
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -57,10 +58,15 @@ def test_ids_refuses_a_guest_whose_toolchain_is_not_mirrored(capsys, monkeypatch
     assert "5.4-amd64: its toolchain is not mirrored yet" in out.err
 
 
-def test_unpublished_is_empty_once_every_id_is_pinned(capsys):
+def test_unpublished_is_exactly_the_ids_awaiting_release(capsys):
     assert main(["ids", "--unpublished"]) == 0
     unpublished = capsys.readouterr().out.split()
-    assert unpublished == []
+    # Published ids are the pinned recipe ids in recipe order; only the ids awaiting
+    # release may be unpinned.
+    assert unpublished == [g for g in GUEST_IDS if g in AWAITING_RELEASE]
+    assert set(unpublished) == AWAITING_RELEASE
+    published = [g for g in GUEST_IDS if g not in unpublished]
+    assert list(builder.published_guests()) == published
 
 
 def test_columns_are_distinct_in_first_seen_order(capsys):
@@ -80,10 +86,12 @@ def test_assets_of_a_32_bit_variant(capsys):
     ]
 
 
-def test_assets_of_every_guest_with_userland_are_the_pinned_assets(capsys):
-    assert main(["assets", "--with-userland", *GUEST_IDS]) == 0
+def test_assets_of_every_published_guest_with_userland_are_the_pinned_assets(capsys):
+    published = list(builder.published_guests())
+    assert {g for g in GUEST_IDS if g not in published} == AWAITING_RELEASE
+    assert main(["assets", "--with-userland", *published]) == 0
     assert sorted(capsys.readouterr().out.split()) == sorted(_pins()["assets"])
-    assert len(GUEST_IDS) == 17
+    assert len(GUEST_IDS) == 28
 
 
 def test_assets_of_the_five_with_userland_are_the_first_release(capsys):
@@ -158,3 +166,20 @@ def test_a_mirror_copy_of_a_release_with_no_pin_is_not_used(tmp_path, monkeypatc
         builder.verify_busybox(release, copy)
     monkeypatch.setattr(builder, "busybox_binary", lambda r: tmp_path / "from-cache")
     assert builder.select_busybox(release, [tmp_path]) == tmp_path / "from-cache"
+
+
+def _workflow_id_pattern() -> str:
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["build"]["steps"]
+    run = next(s for s in steps if s.get("name") == "Validate the dispatch inputs")["run"]
+    (pattern,) = re.findall(r'\[\[ "\$ONLY" =~ (\^.*\$) \]\]', run)
+    return pattern
+
+
+def test_the_workflow_accepts_plain_ids():
+    pattern = re.compile(_workflow_id_pattern())
+    assert pattern.fullmatch(" ".join(GUEST_IDS))
+    for gid in GUEST_IDS:
+        assert pattern.fullmatch(gid), gid
+    assert pattern.fullmatch("kg2616-64-plain kg515-32-gcov")
+    for bad in ("kg2616-64-plainx", "kg2616-64-debug", "kg2616-64 ", "kg2616-64-gcov-plain"):
+        assert not pattern.fullmatch(bad), bad

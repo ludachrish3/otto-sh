@@ -58,7 +58,8 @@ def test_pins_cover_every_recipe_output():
 def test_the_published_guests_are_the_pinned_ids_in_recipe_order():
     pins = _pins()["assets"]
     assert tuple(g for g in GUEST_IDS if f"{g}.bzImage" in pins) == kmodcov_guests.GUESTS
-    assert tuple(GUEST_IDS) == kmodcov_guests.GUESTS
+    # Ids in the recipe before they are published: exactly they are unpublished.
+    assert set(GUEST_IDS) - set(kmodcov_guests.GUESTS) == kmodcov_guests.AWAITING_RELEASE
     assert kmodcov_guests.GUESTS[: len(_FIVE_IDS)] == _FIVE_IDS
 
 

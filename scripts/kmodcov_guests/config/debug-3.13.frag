@@ -42,3 +42,7 @@ CONFIG_PROVE_RCU=y
 CONFIG_DEBUG_PI_LIST=y
 CONFIG_DEBUG_WRITECOUNT=y
 CONFIG_DEBUG_KMEMLEAK_EARLY_LOG_SIZE=4000
+# Module versions off, so a module built against the published tree loads.
+# CONFIG_MODVERSIONS is not set
+# EXPERT selects DEBUG_KERNEL on these kernels: it lives with the debug options.
+CONFIG_EXPERT=y

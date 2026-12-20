@@ -46,3 +46,7 @@ CONFIG_WQ_WATCHDOG=y
 CONFIG_PAGE_POISONING=y
 CONFIG_RCU_EQS_DEBUG=y
 CONFIG_DEBUG_PAGEALLOC_ENABLE_DEFAULT=y
+# Module versions off, so a module built against the published tree loads.
+# CONFIG_MODVERSIONS is not set
+# EXPERT selects DEBUG_KERNEL on these kernels: it lives with the debug options.
+CONFIG_EXPERT=y
