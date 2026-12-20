@@ -17,7 +17,7 @@ from typing import Any, cast
 
 import pytest
 
-from otto.host.errors import ConsoleError
+from otto.host.errors import ConsoleError, StagingRefusedError, UnsupportedOnUserlandError
 from otto.host.host import BaseHost
 from otto.host.identity import ROOT_LOGIN
 from otto.result import CommandResult, Result, Results
@@ -25,6 +25,7 @@ from otto.utils import Status
 from tests._fixtures.profiles import Cell
 from tests.conformance import _owned_files
 from tests.conformance import test_identity_transfer_contract as contract
+from tests.conformance._known_failure import NAMED_USER_TRANSFER_ISSUE, PROXIED_TRANSFER_ISSUE
 from tests.conformance._mints import watch_mints
 from tests.conformance._owned_files import (
     FileState,
@@ -67,6 +68,13 @@ class Lies:
     transport: bool = False
     refuses: "frozenset[str]" = frozenset()
     raises: "frozenset[str]" = frozenset()
+    may_sudo: bool = True
+    elevation_refused: "frozenset[str]" = frozenset()
+    refusal_names: "str | None" = None
+    refusal_wording: str = "refused"
+    fails_for: "frozenset[str]" = frozenset()
+    raises_on_get: bool = False
+    repeat_fails: "frozenset[str]" = frozenset()
 
 
 class Device:
@@ -86,7 +94,16 @@ class Device:
     fails every transfer with a lost connection. *times_out* is a command
     prefix whose calls run out of time. *refuses* raises otto's console
     refusal for those users, and *raises* raises an unowed error from those
-    verbs. ``ls -A`` puts every name on one line, as on a terminal.
+    verbs. *elevation_refused* raises otto's refusal of those users as it does on
+    a leg today: the staging refusal where the login *may_sudo*, else the
+    elevation refusal (its probe refused; timed out where *refusal_wording*
+    is ``timeout``; found no sudo, exit status 127, where it is ``127``),
+    naming *refusal_names* in place of the login where given.
+    *fails_for* answers a failed result for every transfer as those users, and
+    *raises_on_get* fails every get naming no user. *repeat_fails* answers a
+    failed result for a transfer as those users of a source already asked,
+    before any refusal. ``ls -A``
+    puts every name on one line, as on a terminal.
     """
 
     name = "modelled"
@@ -106,6 +123,11 @@ class Device:
             told.transport,
         )
         self.refuses, self.raises = told.refuses, told.raises
+        self.may_sudo, self.elevation_refused = told.may_sudo, told.elevation_refused
+        self.refusal_names, self.refusal_wording = told.refusal_names, told.refusal_wording
+        self.fails_for, self.raises_on_get = told.fails_for, told.raises_on_get
+        self.repeat_fails = told.repeat_fails
+        self.asked: "set[tuple[str, str | None, str]]" = set()
         self.dirs: "dict[str, tuple[str, int]]" = (
             shares.dirs if shares is not None else {str(_SCRATCH): (ROOT_LOGIN, 0o1777)}
         )
@@ -214,15 +236,36 @@ class Device:
 
     # --- the transfers -----------------------------------------------------
 
-    def _enter(self, verb: str, user: "str | None") -> None:
+    def _enter(self, verb: str, user: "str | None", src: Path) -> "Result | None":
         self.transfers.append((verb, user))
+        asked = (verb, user, str(src))
+        if user in self.repeat_fails and asked in self.asked:
+            return _failed(src, f"{src}: Connection lost")
+        self.asked.add(asked)
         if user in self.refuses:
             raise ConsoleError(
                 f"modelled: console is single-client; a transfer runs on its one session as "
                 f"{self.login!r}, so it cannot run as {user!r}"
             )
+        if user in self.elevation_refused:
+            named = self.refusal_names or self.login
+            if self.may_sudo:
+                raise StagingRefusedError(
+                    f"modelled: an elevated transfer stages files as the login, but its commands "
+                    f"run as {named!r} while {self.carrier} uploads as {_LOGIN!r}"
+                )
+            probe = {
+                "timeout": "it did not answer in time",
+                "127": "it exited 127: -bash: sudo: command not found",
+            }.get(self.refusal_wording, "it exited 1: otto-sudo-x: test is not in the sudoers file")
+            raise UnsupportedOnUserlandError(
+                f"modelled: {named!r} cannot reach root to transfer as another user: sudo is not "
+                f"usable (`sudo true` {probe}), and su is not usable (no root cred with a "
+                f"password to answer su)"
+            )
         if verb in self.raises:
             raise RuntimeError(f"{verb}: an error no part is owed")
+        return None
 
     def _denied(self, src: Path, path: str, verb: str, user: "str | None") -> Result:
         if self.wrong_path:
@@ -238,8 +281,10 @@ class Device:
         return self.login if self.ignores_user else user
 
     async def put(self, src: Path, dest: Path, *, user=None, show_progress=True) -> Result:
-        self._enter("put", user)
-        if self.transport:
+        repeat = self._enter("put", user, src)
+        if repeat is not None:
+            return repeat
+        if self.transport or user in self.fails_for:
             return _failed(src, f"{src}: Connection lost")
         account = self._as(user)
         path = str(PurePosixPath(dest) / src.name)
@@ -258,8 +303,10 @@ class Device:
         return Result(status=Status.Success, value={src: Result(status=Status.Success)})
 
     async def get(self, src: Path, dest: Path, *, user=None, show_progress=True) -> Result:
-        self._enter("get", user)
-        if self.transport:
+        repeat = self._enter("get", user, src)
+        if repeat is not None:
+            return repeat
+        if self.transport or user in self.fails_for or (self.raises_on_get and user is None):
             return _failed(src, f"{src}: Connection lost")
         account = self._as(user)
         path = str(src)
@@ -997,52 +1044,291 @@ async def test_a_snapshot_whose_entry_read_did_not_complete_is_a_fixture_fault()
 
 
 # --------------------------------------------------------------------------
-# The proxied leg, and the filed defect on it
+# The legs, and the known defects on them
 # --------------------------------------------------------------------------
 
 _LEG = "modelled-leg"
+_MIDDLE = "modelled-middle"
+_AS_CONNECTED_ISSUE = f"#{PROXIED_TRANSFER_ISSUE}"
+_NAMED_USER_ISSUE = f"#{NAMED_USER_TRANSFER_ISSUE}"
 
 
-def _with_leg(
-    transfer: str, *, as_via: bool, breaks_another: bool = False, **leg_lies: Any
+def _with_legs(
+    transfer: str,
+    *,
+    as_via: "bool | frozenset[str]",
+    legs: "tuple[str, ...]" = ("proxied",),
+    breaks_another: bool = False,
+    may_sudo: bool = False,
+    proxy_user: bool = False,
+    **leg_lies: Any,
 ) -> ResolvedCell:
-    """A cell over *transfer* with a proxied leg whose login is reached from the cell's login.
+    """A cell over *transfer* with each of *legs*, its login reached from the cell's login, its
+    second user one with a credential of their own.
 
-    *as_via* models the defect: the leg's transfer naming no user runs as the
-    via account. *breaks_another* also leaves a file after a refused get, which
-    fails a part the defect does not.
+    *as_via* models a leg's transfer naming no user running as the account the
+    leg connected as: on every leg, or on the legs it names, each leg's device
+    behaving on its own. *breaks_another* also leaves a file after a refused get,
+    which fails a part that defect does not. *may_sudo* lets the leg's login
+    sudo, so root is a subject of the proxied leg; *proxy_user* declares a user
+    the leg reaches through a proxy (:data:`_PROXY`, by elevation). *leg_lies*
+    are the legs' own departures (:class:`Lies`).
     """
     base = Device(leaves_empty=breaks_another, carrier=transfer)
-    leg_device = Device(
-        login=_LEG,
-        shares=base,
-        no_user_as=_LOGIN if as_via else None,
-        carrier=transfer,
-        **leg_lies,
-    )
 
     @contextlib.asynccontextmanager
     async def open_base():
         yield base
 
-    @contextlib.asynccontextmanager
-    async def open_leg():
-        yield leg_device
-
     cell = Cell("modelled", "ssh", transfer)
-    leg = _cell(
-        cell=cell,
-        open_host=open_leg,
-        login=_LEG,
-        leg="proxied",
-        open_setup_host=open_base,
-        setup_login=_LOGIN,
-    )
-    return _cell(cell=cell, open_host=open_base, proxied=leg)
+    built: "dict[str, ResolvedCell]" = {}
+    for leg in legs:
+        device = Device(
+            login=_LEG,
+            shares=base,
+            no_user_as=_LOGIN if (as_via if isinstance(as_via, bool) else leg in as_via) else None,
+            carrier=transfer,
+            may_sudo=may_sudo,
+            **leg_lies,
+        )
+
+        def open_leg(device: Device = device):
+            @contextlib.asynccontextmanager
+            async def opener():
+                yield device
+
+            return opener()
+
+        built[leg] = _cell(
+            cell=cell,
+            open_host=open_leg,
+            login=_LEG,
+            leg=leg,
+            hops=(_LOGIN,) if leg == "proxied" else (_LOGIN, _MIDDLE),
+            login_sudo=SudoFact(False, may_sudo, True),
+            proxy_users=(
+                (ProxyUser(login=_PROXY, proxy="sudo-su-shell", via=_LOGIN),) if proxy_user else ()
+            ),
+            open_setup_host=open_base,
+            setup_login=_LOGIN,
+        )
+    return _cell(cell=cell, open_host=open_base, **built)
 
 
 async def _leg_item(resolved: ResolvedCell, tmp_path: Path) -> None:
     await contract.test_a_transfer_runs_as_the_user_it_names(resolved, Path(_SCRATCH), tmp_path)
+
+
+def _six(prefix: str) -> "list[str]":
+    """The six parts of a subject asked denials, spelled here, not by the contract."""
+    return [
+        f"{prefix}/put/lands",
+        f"{prefix}/put/keeps-owner",
+        f"{prefix}/put/denied-file",
+        f"{prefix}/put/denied-dir",
+        f"{prefix}/get/fetched",
+        f"{prefix}/get/denied",
+    ]
+
+
+def _as_connected(prefix: str) -> "list[str]":
+    """A leg login's parts a transfer run as the connected account fails: all but
+    ``keeps-owner`` and ``readable``."""
+    return [name for name in _six(prefix) if not name.endswith("keeps-owner")]
+
+
+_ROOT_PARTS = ["proxied/root/put/reached", "proxied/root/get/reached"]
+
+_DECLARED = {
+    # (carrier, the leg's login may sudo): the declared parts on a cell with both legs and a
+    # declared proxy user.
+    ("scp", True): [
+        *_as_connected("proxied/login"),
+        *_six(f"proxied/{_PROXY}"),
+        *_ROOT_PARTS,
+        *_as_connected("chained/login"),
+    ],
+    ("scp", False): [
+        *_as_connected("proxied/login"),
+        *_six(f"proxied/{_PROXY}"),
+        *_as_connected("chained/login"),
+    ],
+    ("sftp", True): [
+        *_as_connected("proxied/login"),
+        *_six(f"proxied/{_PROXY}"),
+        *_ROOT_PARTS,
+        *_as_connected("chained/login"),
+    ],
+    ("sftp", False): [
+        *_as_connected("proxied/login"),
+        *_six(f"proxied/{_PROXY}"),
+        *_as_connected("chained/login"),
+    ],
+    ("nc", True): [*_six(f"proxied/{_PROXY}"), *_ROOT_PARTS],
+    ("nc", False): [*_six(f"proxied/{_PROXY}")],
+}
+
+
+def _both_legs(transfer: str, sudo: bool, **lies: Any) -> ResolvedCell:
+    """Both legs and a declared proxy user, on a device that behaves as the product does
+    today: a leg's transfer naming no user runs as the connected account over scp and sftp,
+    and otto refuses the proxy user and root on the proxied leg."""
+    refused = frozenset({_PROXY, ROOT_LOGIN})
+    lies = dict(lies)
+    return _with_legs(
+        transfer,
+        as_via=transfer != "nc",
+        legs=("proxied", "chained"),
+        may_sudo=sudo,
+        proxy_user=True,
+        elevation_refused=lies.pop("elevation_refused", refused),
+        elevated=frozenset({_PROXY}),
+        **lies,
+    )
+
+
+@pytest.mark.parametrize("sudo", [True, False], ids=["may sudo", "may not sudo"])
+@pytest.mark.parametrize("transfer", ["scp", "sftp", "nc"])
+def test_the_declared_parts_are_exactly_each_arm_s_union(transfer, sudo):
+    known = contract.expected_item_failure(_both_legs(transfer, sudo), contract._ITEM)
+    assert known is not None
+    assert known.raises is parts_failed(*_DECLARED[(transfer, sudo)])
+    assert (_AS_CONNECTED_ISSUE in known.reason) is (transfer != "nc")
+    assert _NAMED_USER_ISSUE in known.reason
+
+
+@pytest.mark.parametrize("sudo", [True, False], ids=["staging refusal", "no-sudo refusal"])
+@pytest.mark.parametrize("transfer", ["scp", "sftp", "nc"])
+@pytest.mark.asyncio
+async def test_the_product_as_it_is_fails_exactly_as_declared(transfer, sudo, tmp_path):
+    resolved = _both_legs(transfer, sudo)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(known.raises):
+        await _leg_item(resolved, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("fixed", "lies"),
+    [
+        ("the connected-account defect on both legs", {"as_via": False}),
+        ("the proxy user alone", {"elevation_refused": frozenset({ROOT_LOGIN})}),
+        ("root alone", {"elevation_refused": frozenset({_PROXY})}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_fixing_one_leg_or_one_subject_alone_is_not_the_declared_failure(
+    fixed, lies, tmp_path
+):
+    """Strict both ways: a fix that removes some declared parts changes the failed set, so
+    the item fails as another class, which a strict expected failure reports."""
+    resolved = _with_legs(
+        "scp",
+        as_via=lies.get("as_via", True),
+        legs=("proxied", "chained"),
+        may_sudo=True,
+        proxy_user=True,
+        elevation_refused=lies.get("elevation_refused", frozenset({_PROXY, ROOT_LOGIN})),
+        elevated=frozenset({_PROXY}),
+    )
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as failed:
+        await _leg_item(resolved, tmp_path)
+    assert not isinstance(failed.value, known.raises), fixed
+
+
+@pytest.mark.parametrize(
+    ("fixed", "broken"),
+    [("proxied", "chained"), ("chained", "proxied")],
+    ids=["proxied fixed, chained broken", "chained fixed, proxied broken"],
+)
+@pytest.mark.asyncio
+async def test_one_leg_fixed_alone_fails_exactly_the_other_leg_s_share(fixed, broken, tmp_path):
+    """Each leg's device behaves on its own: the fixed leg's parts pass, the item fails with
+    exactly what is left of the declaration, which is another class."""
+    resolved = _with_legs(
+        "scp",
+        as_via=frozenset({broken}),
+        legs=("proxied", "chained"),
+        may_sudo=True,
+        proxy_user=True,
+        elevation_refused=frozenset({_PROXY, ROOT_LOGIN}),
+        elevated=frozenset({_PROXY}),
+    )
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    left = set(_DECLARED[("scp", True)]) - set(_as_connected(f"{fixed}/login"))
+    with pytest.raises(AssertionError) as failed:
+        await _leg_item(resolved, tmp_path)
+    assert getattr(failed.value, "parts", None) == frozenset(left)
+    assert not isinstance(failed.value, known.raises)
+
+
+@pytest.mark.asyncio
+async def test_a_matched_refusal_whose_repeat_fails_another_way_is_not_the_declared_failure(
+    tmp_path,
+):
+    """The proxy user's first call of each denied case raises the known refusal and its
+    repeat once opened up answers a failed result: the denied parts fail under another
+    name, outside the declaration."""
+    resolved = _both_legs("nc", True, repeat_fails=frozenset({_PROXY}))
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as failed:
+        await _leg_item(resolved, tmp_path)
+    assert not isinstance(failed.value, known.raises)
+    other = " (failed, but not with the known refusal)"
+    assert f"proxied/{_PROXY}/get/denied{other}" in getattr(failed.value, "parts", set())
+
+
+@pytest.mark.asyncio
+async def test_a_refused_subject_that_fails_another_way_is_not_the_declared_failure(tmp_path):
+    """The proxy user's transfers answer a failed result rather than the known refusal: each
+    of its parts fails under another name, outside the declaration."""
+    resolved = _both_legs(
+        "nc", True, elevation_refused=frozenset({ROOT_LOGIN}), fails_for=frozenset({_PROXY})
+    )
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as failed:
+        await _leg_item(resolved, tmp_path)
+    assert not isinstance(failed.value, known.raises)
+    assert "not with the known refusal" in str(failed.value)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_subject_reached_after_all_turns_the_strict_declaration_red(tmp_path):
+    """Root and the proxy user reached on the leg pass their parts: the failed set shrinks
+    and the item fails as another class (on nc, it passes: an XPASS)."""
+    resolved = _both_legs("nc", True, elevation_refused=frozenset())
+    assert contract.expected_item_failure(resolved, contract._ITEM) is not None
+    await _leg_item(resolved, tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_a_no_sudo_refusal_that_is_a_probe_timeout_escapes_as_itself(tmp_path):
+    """The product's timeout wording shares the refusal's prefix; it is no part's answer."""
+    resolved = _both_legs("nc", False, refusal_wording="timeout")
+    with pytest.raises(UnsupportedOnUserlandError, match="did not answer in time"):
+        await _leg_item(resolved, tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_a_no_sudo_refusal_with_another_exit_status_escapes_as_itself(tmp_path):
+    """A login with no sudo at all (status 127) shares the status's leading digit; it is no
+    part's answer."""
+    resolved = _both_legs("nc", False, refusal_wording="127")
+    with pytest.raises(UnsupportedOnUserlandError, match="exited 127"):
+        await _leg_item(resolved, tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_a_staging_refusal_naming_another_account_escapes_as_itself(tmp_path):
+    """Only the refusal naming the leg's own accounts is the defect's answer."""
+    resolved = _both_legs("nc", True, refusal_names="someone")
+    with pytest.raises(StagingRefusedError, match="someone"):
+        await _leg_item(resolved, tmp_path)
 
 
 @pytest.mark.parametrize("transfer", ["scp", "sftp", "nc"])
@@ -1050,28 +1336,29 @@ async def _leg_item(resolved: ResolvedCell, tmp_path: Path) -> None:
 async def test_an_honest_leg_is_not_set_up_to_fail_for_another_reason(transfer, tmp_path):
     """The leg's route decides its diagnosis as any other subject's: on a correct product
     each carrier's own denial passes the leg's parts."""
-    resolved = _with_leg(transfer, as_via=False)
-    leg = contract.leg_subject(resolved)
-    assert leg is not None
-    assert leg.diagnosis == contract.diagnosis(transfer, elevated=False)
+    resolved = _with_legs(transfer, as_via=False)
+    ((_, (own, named)),) = contract.leg_subjects(resolved)
+    assert own.diagnosis == contract.diagnosis(transfer, elevated=False)
+    assert (own.prefix, named.prefix, named.denier) == ("proxied/login", f"proxied/{_OTHER}", _LEG)
+    assert (own.readable, named.readable, named.defect) == (True, False, None)
     await _leg_item(resolved, tmp_path)
 
 
-def test_the_defect_is_declared_only_where_the_carrier_opens_its_own_ssh_and_a_leg_exists():
+def test_the_connected_account_defect_is_declared_only_where_the_carrier_opens_its_own_ssh():
     for transfer in ("scp", "sftp"):
-        known = contract.expected_item_failure(_with_leg(transfer, as_via=True), contract._ITEM)
+        known = contract.expected_item_failure(_with_legs(transfer, as_via=True), contract._ITEM)
         assert known is not None
-        assert "#2275" in known.reason
-        assert known.raises is parts_failed(*contract.PROXIED_AS_VIA)
-    assert contract.expected_item_failure(_with_leg("nc", as_via=True), contract._ITEM) is None
+        assert _AS_CONNECTED_ISSUE in known.reason
+        assert known.raises is parts_failed(*_as_connected("proxied/login"))
+    assert contract.expected_item_failure(_with_legs("nc", as_via=True), contract._ITEM) is None
     assert contract.expected_item_failure(_cell(), contract._ITEM) is None
     other = "test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused"
-    assert contract.expected_item_failure(_with_leg("scp", as_via=True), other) is None
+    assert contract.expected_item_failure(_with_legs("scp", as_via=True), other) is None
 
 
 @pytest.mark.asyncio
 async def test_a_leg_transfer_run_as_the_via_account_fails_as_declared(tmp_path):
-    resolved = _with_leg("scp", as_via=True)
+    resolved = _with_legs("scp", as_via=True)
     known = contract.expected_item_failure(resolved, contract._ITEM)
     assert known is not None
     with pytest.raises(known.raises):
@@ -1081,14 +1368,14 @@ async def test_a_leg_transfer_run_as_the_via_account_fails_as_declared(tmp_path)
 @pytest.mark.asyncio
 async def test_an_honest_leg_passes_so_the_strict_declaration_would_go_red(tmp_path):
     """The item passes; a strict expected failure on it reports XPASS, which fails the lane."""
-    resolved = _with_leg("scp", as_via=False)
+    resolved = _with_legs("scp", as_via=False)
     assert contract.expected_item_failure(resolved, contract._ITEM) is not None
     await _leg_item(resolved, tmp_path)
 
 
 @pytest.mark.asyncio
 async def test_a_sixth_part_failing_beside_the_defect_is_not_absorbed(tmp_path):
-    resolved = _with_leg("scp", as_via=True, breaks_another=True)
+    resolved = _with_legs("scp", as_via=True, breaks_another=True)
     known = contract.expected_item_failure(resolved, contract._ITEM)
     assert known is not None
     with pytest.raises(AssertionError) as failed:
@@ -1097,12 +1384,27 @@ async def test_a_sixth_part_failing_beside_the_defect_is_not_absorbed(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_leg_whose_get_does_not_work_fails_the_readable_part_outside_the_declaration(
+    tmp_path,
+):
+    """A leg login whose every get fails: ``get/readable`` fails beside the declared parts,
+    so the item is not the declared class."""
+    resolved = _with_legs("scp", as_via=True, raises_on_get=True)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as failed:
+        await _leg_item(resolved, tmp_path)
+    assert "[proxied/login/get/readable]" in str(failed.value)
+    assert not isinstance(failed.value, known.raises)
+
+
+@pytest.mark.asyncio
 async def test_on_an_nc_cell_the_same_defect_fails_plainly(tmp_path):
-    resolved = _with_leg("nc", as_via=True)
+    resolved = _with_legs("nc", as_via=True)
     assert contract.expected_item_failure(resolved, contract._ITEM) is None
     with pytest.raises(AssertionError) as failed:
         await _leg_item(resolved, tmp_path)
-    assert isinstance(failed.value, parts_failed(*contract.PROXIED_AS_VIA))
+    assert isinstance(failed.value, parts_failed(*_as_connected("proxied/login")))
 
 
 @pytest.mark.parametrize("verb", ["put", "get"])
@@ -1110,8 +1412,35 @@ async def test_on_an_nc_cell_the_same_defect_fails_plainly(tmp_path):
 async def test_an_error_no_part_is_owed_escapes_rather_than_pass_as_the_defect(verb, tmp_path):
     """On a cell that declares the defect, a leg transfer that raises is not an expected
     failure: the error is raised as itself, not judged as a part."""
-    resolved = _with_leg("scp", as_via=True, raises=frozenset({verb}))
+    resolved = _with_legs("scp", as_via=True, raises=frozenset({verb}))
     known = contract.expected_item_failure(resolved, contract._ITEM)
     assert known is not None
     with pytest.raises(RuntimeError, match="an error no part is owed"):
+        await _leg_item(resolved, tmp_path)
+
+
+@pytest.mark.parametrize("transfer", ["scp", "sftp", "nc"])
+@pytest.mark.asyncio
+async def test_the_chained_leg_asks_its_login_alone_and_declares_where_the_carrier_ssh_s(
+    transfer, tmp_path
+):
+    resolved = _with_legs(transfer, as_via=True, legs=("chained",))
+    ((leg, (own,)),) = contract.leg_subjects(resolved)
+    assert (leg.leg, own.prefix, own.denier, own.readable) == (
+        "chained",
+        "chained/login",
+        _LOGIN,
+        True,
+    )
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    if transfer == "nc":
+        assert known is None
+        with pytest.raises(AssertionError) as failed:
+            await _leg_item(resolved, tmp_path)
+        assert isinstance(failed.value, parts_failed(*_as_connected("chained/login")))
+        return
+    assert known is not None
+    assert "chained login" in known.reason
+    assert known.raises is parts_failed(*_as_connected("chained/login"))
+    with pytest.raises(known.raises):
         await _leg_item(resolved, tmp_path)

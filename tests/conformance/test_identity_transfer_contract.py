@@ -43,18 +43,28 @@ root.
 The access account itself, naming no user, is asked ``login/put/keeps-owner``
 and ``login/put/denied-file`` in a directory it may write: a file another
 account owns keeps that owner where the login may write it, and the put
-fails, changing nothing, where it may not. On the cell's proxied leg, the
-leg's login naming no user is asked the six parts of a named user, as
-``proxied/login/...``: the work is owed to the login, not to the account you
-connected as. The leg is asked inside the base cell's item, opened
-from :attr:`~tests.conformance._resolved.ResolvedCell.proxied`, rather than
-by ``@pytest.mark.legs``: a leg needs an ``entries`` mark, and an entries
-mark projects the space to one cell per ``(element, term)``, which would drop
-the transfer axis this contract crosses.
+fails, changing nothing, where it may not. On each of the cell's legs (the
+proxied leg, and the chained one whose login is two hops deep), the leg's
+login naming no user is asked the six parts of a named user, as
+``<leg>/login/...``: the work is owed to the login, not to the account you
+connected as. On the proxied leg each user :func:`subjects` gives for the
+leg's own facts is asked too, as ``proxied/<user>/...``, denied by the leg's
+login. Over scp and sftp a user with a credential of their own is carried by a
+connection signed in as that user, so only the nc cells prove there that a
+named user is not an ignored ``user=``. Each leg's login is also asked
+``<leg>/login/get/readable``: a get of a file the account the leg connected
+as owns and anyone may read, which passes as either account, so a get that
+does not work at all is never absorbed by an expected failure. The legs are
+asked inside the base cell's item, opened from
+:attr:`~tests.conformance._resolved.ResolvedCell.proxied` and
+:attr:`~tests.conformance._resolved.ResolvedCell.chained`, rather than by
+``@pytest.mark.legs``: a leg needs an ``entries`` mark, and an entries mark
+projects the space to one cell per ``(element, term)``, which would drop the
+transfer axis this contract crosses.
 
 WHICH ACCOUNT A DENIED CASE IS DENIED BY is the one a broken road would run
 as, so that road is not also denied: the cell's login for a user named, the
-base cell's login (the via account) for the proxied leg's own login. A
+base cell's login (the account the leg connected as) for a leg's own login. A
 directory only the user may write is one that account may not write, so a
 ``user=`` that was ignored fails ``lands`` too.
 
@@ -96,20 +106,23 @@ from typing import Any
 
 import pytest
 
-from otto.host.errors import ConsoleError
+from otto.host.errors import ConsoleError, StagingRefusedError, UnsupportedOnUserlandError
 from otto.host.host import BaseHost
 from otto.host.identity import ROOT_LOGIN
 from otto.result import Result, Status
-from tests.conformance._entry import UNIX, on_console
+from tests.conformance._entry import ALL_LEGS, PROXIED, UNIX, leg_of, on_console
 from tests.conformance._halves import fresh_dir, local_source
 from tests.conformance._identity import judge_refusal, passing_directions, root_target
-from tests.conformance._known_failure import PROXIED_TRANSFER_ISSUE, KnownFailure
+from tests.conformance._known_failure import (
+    NAMED_USER_TRANSFER_ISSUE,
+    PROXIED_TRANSFER_ISSUE,
+    KnownFailure,
+)
 from tests.conformance._options import (
     Refusal,
     caught_refusal,
     described,
     fresh_token,
-    measured_login,
     named_targets,
     naming_another,
     proves_files,
@@ -131,7 +144,7 @@ from tests.conformance._owned_files import (
     setup_host,
 )
 from tests.conformance._parts import Parts, parts_failed
-from tests.conformance._resolved import OWN_LOGIN, ResolvedCell
+from tests.conformance._resolved import OWN_LOGIN, ResolvedCell, may_sudo
 from tests.conformance._sample import cell_label
 from tests.conformance._transfer import opens_its_own_ssh
 
@@ -222,8 +235,27 @@ def diagnosis(transfer: str, elevated: bool) -> Diagnosis:
     return ELEVATED_DIAGNOSIS if elevated else CARRIER_DIAGNOSES.get(transfer, UNDIAGNOSED)
 
 
-PROXIED_PREFIX = "proxied/"
-"""Before every part asked on the cell's proxied leg."""
+LEG_DEFECT_SENTENCES = {
+    True: (
+        ": an elevated transfer stages files as the login, but its commands run as "
+        "'{{account}}' while {transfer} uploads as {via!r}"
+    ),
+    False: (
+        ": '{{account}}' cannot reach root to transfer as another user: sudo is not usable "
+        "(`sudo true` it exited 1: otto-sudo-"
+    ),
+}
+"""otto's refusal, today, of a transfer as a user reached by elevation on a leg, after the
+host's name, by whether the leg's login may sudo: where it may, the staging check refuses
+the account split (``StagingRefusedError``); where it may not, sudo's own refusal of the
+probe (exit status 1, then the probe's own ``otto-sudo-`` prompt marker, measured on test2
+and test4) refuses elevation (``UnsupportedOnUserlandError``); ending at the marker keeps
+another status (127, 10) out. It assumes the marker follows the status directly, so sudo's
+one-time lecture must already be spent for that login on the guest; a lecture would fail
+the parts loudly under the other name, never pass. ``_options.value_mismatch`` words sudo's
+refusal of a command's value, prompt and sudoers line, not otto's probe report, so it is
+not this match. A probe that timed out reads otherwise and is no part's
+answer."""
 
 CONSOLE_REFUSAL_SENTENCE = (
     ": console is single-client; a transfer runs on its one session as {login!r}, "
@@ -263,6 +295,16 @@ class Subject:
     elevated: bool = False
     """Whether otto reaches the account by elevating rather than signing in as it."""
 
+    readable: bool = False
+    """Whether the subject is also asked ``get/readable``: a file the account the leg
+    connected as owns and anyone may read (644), which a get passes as either account and
+    fails only where get does not work. Asked of each leg's login; never expected to fail."""
+
+    defect: "Refusal | None" = None
+    """The error a known defect raises instead of the owed transfer: taken as the parts'
+    answer, which they then fail, so the expected failure bounds it; any other error is
+    raised as itself."""
+
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """A bed unix cell whose file permissions are real, with somewhere to put a file, a login
@@ -278,44 +320,66 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
         and resolved.remote_scratch is not None
         and resolved.login not in (None, ROOT_LOGIN)
         and proves_files(resolved)
-        and bool(subjects(resolved) or leg_subject(resolved))
+        and bool(subjects(resolved) or leg_subjects(resolved))
     )
 
 
 _ITEM = "test_a_transfer_runs_as_the_user_it_names"
 
-PROXIED_AS_VIA = tuple(
-    f"{PROXIED_PREFIX}login/{verb}/{case}"
-    for verb, case in (
-        (PUT, "lands"),
-        (PUT, "denied-file"),
-        (PUT, "denied-dir"),
-        (GET, "fetched"),
-        (GET, "denied"),
+
+def as_connected_parts(prefix: str) -> "tuple[str, ...]":
+    """The parts of a leg's login (*prefix*, e.g. ``proxied/login``) that a transfer run as the
+    account the leg connected as fails. ``<prefix>/put/keeps-owner`` is not among them: that
+    account may write that file too, so on a cell with the defect it still proves that the
+    leg's put works at all and writes in place."""
+    return tuple(
+        f"{prefix}/{verb}/{case}"
+        for verb, case in (
+            (PUT, "lands"),
+            (PUT, "denied-file"),
+            (PUT, "denied-dir"),
+            (GET, "fetched"),
+            (GET, "denied"),
+        )
     )
-)
-"""The leg's parts a transfer run as the via account fails. ``proxied/login/put/keeps-owner``
-is not among them: the via account may write that file too, so on a cell with the defect
-it still proves that the leg's put works at all and writes in place, and it is the part that
-keeps "every leg transfer fails" from passing as this expected failure."""
 
 
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """On a cell with a proxied leg whose carrier opens its own ssh connection, the leg's
-    transfer naming no user runs as the via account."""
-    if (
-        test_name == _ITEM
-        and leg_subject(resolved) is not None
-        and opens_its_own_ssh(resolved.cell.transfer)
-    ):
-        return KnownFailure(
-            reason=(
-                f"on a proxied login, {resolved.cell.transfer} naming no user moves the file "
-                f"as the account you connected as (#{PROXIED_TRANSFER_ISSUE})"
-            ),
-            raises=parts_failed(*PROXIED_AS_VIA),
+    """On a cell with a leg: where the carrier opens its own ssh connection, the leg's
+    transfer naming no user runs as the account the leg connected as; and a user the proxied
+    leg reaches by elevation is refused. One declaration, the union of the parts each fails;
+    the parts of a user with a credential of their own, and each leg's keeps-owner, are not
+    among them, so "every leg transfer fails" is not this expected failure."""
+    if test_name != _ITEM:
+        return None
+    failing: "list[str]" = []
+    as_connected: "list[str]" = []
+    said: "list[str]" = []
+    for leg, asked in leg_subjects(resolved):
+        if opens_its_own_ssh(leg.cell.transfer):
+            failing += as_connected_parts(asked[0].prefix)
+            as_connected.append(leg.leg)
+        refused = [subject.user or "" for subject in asked if subject.defect is not None]
+        failing += [
+            name
+            for subject in asked
+            if subject.defect is not None
+            for name in subject_parts(subject)
+        ]
+        if refused:
+            said.append(
+                f"{resolved.cell.transfer} as {'/'.join(refused)} on the {leg.leg} login is "
+                f"refused (#{NAMED_USER_TRANSFER_ISSUE})"
+            )
+    if as_connected:
+        said.insert(
+            0,
+            f"on the {' and the '.join(as_connected)} login, {resolved.cell.transfer} naming no "
+            f"user moves the file as the account you connected as (#{PROXIED_TRANSFER_ISSUE})",
         )
-    return None
+    if not failing:
+        return None
+    return KnownFailure(reason="; ".join(said), raises=parts_failed(*failing))
 
 
 def console_refusal(resolved: ResolvedCell, user: str) -> Refusal:
@@ -352,14 +416,45 @@ def subjects(resolved: ResolvedCell) -> "list[Subject]":
     return named
 
 
-def leg_subject(resolved: ResolvedCell) -> "Subject | None":
-    """The proxied leg's own login, naming no user, denied what the via account owns; ``None``
-    where the cell has no such leg."""
-    leg = resolved.proxied
-    if leg is None or leg.login is None or leg.setup_login is None:
+def leg_subjects(resolved: ResolvedCell) -> "list[tuple[ResolvedCell, list[Subject]]]":
+    """Each leg of *resolved* with the subjects asked through it, its login naming no user
+    first (denied what the account the leg connected as owns); on the proxied leg, then each
+    subject :func:`subjects` gives for the leg's own facts, under ``proxied/``. A leg with
+    no login or no setup road is not asked."""
+    asked = []
+    for name in ALL_LEGS:
+        leg = leg_of(resolved, name)
+        if leg is None or leg.login is None or leg.setup_login is None:
+            continue
+        route = diagnosis(leg.cell.transfer, elevated=False)
+        own = Subject(
+            f"{leg.leg}/login", None, leg.login, leg.setup_login, None, route, readable=True
+        )
+        named = (
+            [
+                dataclasses.replace(
+                    subject, prefix=f"{leg.leg}/{subject.prefix}", defect=leg_defect(leg, subject)
+                )
+                for subject in subjects(leg)
+            ]
+            if leg.leg == PROXIED
+            else []
+        )
+        asked.append((leg, [own, *named]))
+    return asked
+
+
+def leg_defect(leg: ResolvedCell, subject: Subject) -> "Refusal | None":
+    """What otto raises today for *subject* on *leg* where the declared chain is owed: a user
+    reached by elevation, and root. ``None`` for a user with a credential of their own."""
+    if not subject.elevated and subject.account != ROOT_LOGIN:
         return None
-    route = diagnosis(leg.cell.transfer, elevated=False)
-    return Subject(f"{PROXIED_PREFIX}login", None, leg.login, leg.setup_login, None, route)
+    assert leg.login is not None
+    assert leg.setup_login is not None
+    sudo = may_sudo(leg.login_sudo)
+    sentence = LEG_DEFECT_SENTENCES[sudo].format(transfer=leg.cell.transfer, via=leg.setup_login)
+    raises = StagingRefusedError if sudo else UnsupportedOnUserlandError
+    return Refusal(raises, leg.login, (sentence,))
 
 
 def other_account(resolved: ResolvedCell) -> str:
@@ -380,9 +475,8 @@ def part_names(resolved: ResolvedCell) -> "list[str]":
     the access account's two, then the leg's."""
     names = [name for subject in subjects(resolved) for name in subject_parts(subject)]
     names += [f"login/{PUT}/keeps-owner", f"login/{PUT}/denied-file"]
-    leg = leg_subject(resolved)
-    if leg is not None:
-        names += subject_parts(leg)
+    for _, asked in leg_subjects(resolved):
+        names += [name for subject in asked for name in subject_parts(subject)]
     return names
 
 
@@ -392,10 +486,15 @@ def subject_parts(subject: Subject) -> "list[str]":
         return [f"{subject.prefix}/{PUT}/refused", f"{subject.prefix}/{GET}/refused"]
     if subject.account == ROOT_LOGIN:
         return [f"{subject.prefix}/{PUT}/reached", f"{subject.prefix}/{GET}/reached"]
-    return [
-        f"{subject.prefix}/{PUT}/{case}"
-        for case in ("lands", "keeps-owner", "denied-file", "denied-dir")
-    ] + [f"{subject.prefix}/{GET}/{case}" for case in ("fetched", "denied")]
+    readable = [f"{subject.prefix}/{GET}/readable"] if subject.readable else []
+    return (
+        [
+            f"{subject.prefix}/{PUT}/{case}"
+            for case in ("lands", "keeps-owner", "denied-file", "denied-dir")
+        ]
+        + [f"{subject.prefix}/{GET}/{case}" for case in ("fetched", "denied")]
+        + readable
+    )
 
 
 def asks_denials(subject: Subject) -> bool:
@@ -633,8 +732,12 @@ async def transfer(
         kwargs["user"] = subject.user
     try:
         return await getattr(host, verb)(source, dest_dir, **kwargs)
-    except Exception as error:  # noqa: BLE001 - caught_refusal re-raises any other class
-        return caught_refusal(error, subject.refusal)
+    except Exception as error:
+        owed = subject.refusal or subject.defect
+        caught = caught_refusal(error, owed)
+        if subject.defect is not None and not subject.defect.matches(caught):
+            raise
+        return caught
 
 
 def refused_unchanged(got: Got, before: Any, after: Any) -> bool:
@@ -740,6 +843,16 @@ class Asker:
             got = await self.get(subject, mine.path, dest)
         return Fetched(got, dest / mine.path.name, mine.token)
 
+    async def readable(self, subject: Subject) -> Fetched:
+        """A file of the account *subject* is denied by, which anyone may read, got into a
+        fresh local directory."""
+        async with owned_file(
+            self.setup, self.resolved, self.scratch, owner=subject.denier, mode=READABLE
+        ) as shared:
+            dest = self.dest()
+            got = await self.get(subject, shared.path, dest)
+        return Fetched(got, dest / shared.path.name, shared.token)
+
     async def onto(self, subject: Subject, file: OwnedFile) -> Landed:
         """A fresh token put onto *file*'s name, as *subject*."""
         token = fresh_token()
@@ -808,9 +921,20 @@ class Asker:
 # --------------------------------------------------------------------------
 
 
-async def ask(asker: Asker, subject: Subject, part: "Callable[[str], Any]") -> None:
-    """Every part of *subject*."""
+async def ask(asker: Asker, subject: Subject, part: "Callable[..., Any]") -> None:
+    """Every part of *subject*.
+
+    A subject with a known :attr:`Subject.defect` fails a part under its own name only with
+    that refusal, matched by class and sentence, from every call the part makes (a denied
+    case's repeat once opened up included); any other failure of the part is recorded under
+    another name, outside every expected failure, and a success is judged as any."""
     label, what = asker.label, f"as {subject.prefix}"
+
+    def owned(name: str, *gots: Got) -> Any:
+        if subject.defect is None or all(subject.defect.matches(got) for got in gots):
+            return part(name)
+        return part(name, f"{name} (failed, but not with the known refusal)")
+
     if subject.refusal is not None:
         refused = await asker.refused(subject)
         with part(f"{subject.prefix}/{PUT}/refused"):
@@ -822,25 +946,29 @@ async def ask(asker: Asker, subject: Subject, part: "Callable[[str], Any]") -> N
         ("reached", "reached") if subject.account == ROOT_LOGIN else ("lands", "fetched")
     )
     landed = await asker.landed(subject)
-    with part(f"{subject.prefix}/{PUT}/{put_case}"):
+    with owned(f"{subject.prefix}/{PUT}/{put_case}", landed.got):
         judge_landed(landed, subject.account, label, f"put {what}")
     fetched = await asker.fetched(subject)
-    with part(f"{subject.prefix}/{GET}/{get_case}"):
+    with owned(f"{subject.prefix}/{GET}/{get_case}", fetched.got):
         judge_fetched(fetched, label, f"get {what}")
+    if subject.readable:
+        shared = await asker.readable(subject)
+        with owned(f"{subject.prefix}/{GET}/readable", shared.got):
+            judge_fetched(shared, label, f"get of a 644 file {what}")
     if not asks_denials(subject):
         return
     async with denied_by(asker.setup, asker.resolved, asker.scratch, subject.denier) as given:
         kept = await asker.onto(subject, given.shared)
-        with part(f"{subject.prefix}/{PUT}/keeps-owner"):
+        with owned(f"{subject.prefix}/{PUT}/keeps-owner", kept.got):
             judge_landed(kept, subject.denier, label, f"put onto a 666 file {what}", SHARED_MODE)
         denied_file = await asker.put_denied_file(subject, given.kept)
-        with part(f"{subject.prefix}/{PUT}/denied-file"):
+        with owned(f"{subject.prefix}/{PUT}/denied-file", denied_file.got, denied_file.again):
             judge_put_denied(denied_file, subject.diagnosis, label, f"put onto a 644 file {what}")
         denied_dir = await asker.put_denied_dir(subject, given.closed)
-        with part(f"{subject.prefix}/{PUT}/denied-dir"):
+        with owned(f"{subject.prefix}/{PUT}/denied-dir", denied_dir.got, denied_dir.again):
             judge_put_denied(denied_dir, subject.diagnosis, label, f"put into a 755 dir {what}")
         denied_get = await asker.get_denied(subject, given.withheld)
-        with part(f"{subject.prefix}/{GET}/denied"):
+        with owned(f"{subject.prefix}/{GET}/denied", denied_get.got, denied_get.again):
             judge_get_denied(denied_get, subject.diagnosis, label, f"get {what}")
 
 
@@ -888,8 +1016,8 @@ async def ask_access_account(asker: Asker, part: "Callable[[str], Any]") -> None
     "another account owns, writing nothing locally, until it is opened up. Root reaches a "
     "directory and a file only root may. The login's own put onto another account's file "
     "keeps its owner where the login may write it and fails where it may not; on a console, "
-    "an account otto would authenticate is refused; on the proxied leg, a put and a get "
-    "naming no user are the leg's login's"
+    "an account otto would authenticate is refused; on each leg, a put and a get naming no "
+    "user are the leg's login's, and on the proxied leg each user named is that user"
 )
 async def test_a_transfer_runs_as_the_user_it_names(
     resolved_cell: ResolvedCell, remote_scratch: Path, transfer_work: Path
@@ -899,9 +1027,9 @@ async def test_a_transfer_runs_as_the_user_it_names(
     parts = Parts(cell_label(resolved))
     asked: "list[str]" = []
 
-    def part(name: str):
+    def part(name: str, failed_as: "str | None" = None):
         asked.append(name)
-        return parts.part(name)
+        return parts.part(failed_as or name)
 
     work = transfer_work
     async with resolved.open_host() as host, setup_host(host, resolved) as setup:
@@ -909,31 +1037,26 @@ async def test_a_transfer_runs_as_the_user_it_names(
         for subject in subjects(resolved):
             await ask(asker, subject, part)
         await ask_access_account(asker, part)
-    leg = leg_subject(resolved)
-    if leg is not None:
-        await _ask_leg(resolved, leg, remote_scratch, work, part)
+    for leg, asked_there in leg_subjects(resolved):
+        await _ask_leg(leg, asked_there, remote_scratch, work, part)
     # Judged as a set: the order follows the files placed, the table the subjects.
     assert sorted(asked) == sorted(part_names(resolved)), f"{cell_label(resolved)}: asked {asked}"
     parts.finish()
 
 
 async def _ask_leg(
-    resolved: ResolvedCell,
-    subject: Subject,
+    leg: ResolvedCell,
+    asked: "list[Subject]",
     scratch: Path,
     work: Path,
-    part: "Callable[[str], Any]",
+    part: "Callable[..., Any]",
 ) -> None:
-    """The proxied leg's login, naming no user, through the leg's own host; its files placed
-    through the base cell's login, proved to be the one the leg declares."""
-    leg = resolved.proxied
-    assert leg is not None
+    """*leg*'s subjects through the leg's own host; its files placed through the base cell's
+    login, which the setup road proves (:func:`~tests.conformance._owned_files.setup_host`)."""
     async with leg.open_host() as host, setup_host(host, leg) as setup:
-        measured = await measured_login(setup, leg)
-        assert measured == subject.denier, (
-            f"{cell_label(leg)}: the setup road answers {measured!r}, not {subject.denier!r}"
-        )
-        await ask(Asker(host, leg, setup, scratch, work), subject, part)
+        asker = Asker(host, leg, setup, scratch, work)
+        for subject in asked:
+            await ask(asker, subject, part)
 
 
 # ==========================================================================
@@ -1169,6 +1292,12 @@ async def _control_access(asker: Asker, subject: Subject) -> "dict[str, Callable
     async with access_places(asker, subject) as (shared, kept):
         landed = await asker.onto(subject, shared)
         denied = await asker.put_denied_file(subject, kept)
+    readable = await asker.readable(subject)
+    judge_fetched(readable, label, "the login's honest get of a 644 file")
+    another = dataclasses.replace(readable, token=fresh_token())
+    failed = dataclasses.replace(
+        readable, got=_failed(readable.local, f"{readable.local}: Connection lost")
+    )
     judge_landed(landed, other, label, "the login's honest keeps-owner", SHARED_MODE)
     judge_put_denied(denied, subject.diagnosis, label, "the login's honest denied put")
     assert landed.state is not None
@@ -1179,5 +1308,9 @@ async def _control_access(asker: Asker, subject: Subject) -> "dict[str, Callable
         "the login's put onto another's file, offered owned by the login": lambda: judge_landed(
             owned, other, label, "c", SHARED_MODE
         ),
+        "the login's get of a 644 file, offered as other bytes": lambda: judge_fetched(
+            another, label, "c"
+        ),
+        "the login's failed get of a 644 file": lambda: judge_fetched(failed, label, "c"),
         **_wrong_denials(denied, subject.diagnosis, label, "the login"),
     }

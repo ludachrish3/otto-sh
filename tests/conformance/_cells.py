@@ -101,12 +101,13 @@ from tests._fixtures.profiles import Cell
 from tests.conformance._bed import bed_space
 from tests.conformance._entry import (
     LOCAL_FAMILY,
+    PROXIED,
     UNIX,
     EntryTransform,
     family_of,
     hooked,
+    leg_cell,
     login_on,
-    proxied_cell,
     proxied_on,
     switch_user_on,
 )
@@ -445,9 +446,10 @@ def _loopback_ssh_cells() -> "list[ResolvedCell]":
     return [
         dataclasses.replace(
             base,
-            proxied=proxied_cell(
+            proxied=leg_cell(
                 base,
                 with_stand_in(entry_of(entry), term=base.cell.term, family=family),
+                leg=PROXIED,
                 login=STAND_IN_USER,
                 open_host_for=partial(_loopback_transformed, base.cell.term, base.cell.transfer),
                 sudo=leg_sudo,
@@ -491,7 +493,7 @@ def _loopback_opener(
 
     *entry_transform* is applied to a deep copy of the entry, after the
     stand-in's cred is added and before the host is built: the proxied leg's
-    opener (``tests/conformance/_entry.py``, ``proxied_entry``), as
+    opener (``tests/conformance/_entry.py``, ``leg_entry``), as
     ``tests/conformance/_bed.py``'s ``build_bed_host`` applies it.
     """
 

@@ -419,10 +419,10 @@ async def test_both_openers_build_one_declared_entry_into_the_same_chain(monkeyp
     """
     from tests._fixtures.labdata import flat_hosts
     from tests.conformance._bed import bed_space, build_bed_host
-    from tests.conformance._entry import proxied_entry
+    from tests.conformance._entry import leg_entry
 
     def transform(entry: dict) -> dict:
-        return proxied_entry(entry, login="test", via="vagrant")
+        return leg_entry(entry, path=("vagrant", "test"))
 
     (declared,) = [flat for flat in flat_hosts("tech1") if flat["element"] == "test1"]
     cell = next(b.cell for b in bed_space() if (b.cell.element, b.cell.term) == ("test1", "ssh"))

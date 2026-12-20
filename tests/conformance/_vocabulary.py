@@ -481,6 +481,19 @@ class Vocabulary:
     ``tests/measurements/zephyr_privilege/``).
     """
 
+    ancestry_command: str | None
+    """Prints the shell's process and each ancestor, one per line, as ``<effective user>
+    <command>``: the walk a session made to its login, read off the device. Measured on the
+    GNU guests over ssh and telnet, through ``run`` and ``exec``, on the proxied and chained
+    legs (2026-12-20): each hop's shell runs as its account, the ``su`` and ``sudo`` between
+    them as root, and the walk ends at a root-owned ``sshd`` or ``login``. The longest walk
+    measured is the chained leg's, eleven rows to the root ``sshd``; the bound of sixteen
+    leaves room for a guest whose per-connection process is ``sshd-session`` (two more
+    rows). The user column is 32 wide
+    (``user:32=``, taken by procps-ng 4.0.4 on all four guests), so a longer account name is
+    not cut to eight. ``None`` where the userland has no users (Zephyr).
+    """
+
     forget_sudo_command: str | None
     """Makes sudo forget the password the account running it answered, so its next elevated
     call asks again (``sudo -k``; it asks no password itself). ``None`` where the userland
@@ -702,6 +715,10 @@ POSIX = Vocabulary(
         r"[~/][^\s$#]* ?[$#] \Z"
     ),
     whoami_command="id -un",
+    ancestry_command=(
+        'p=$$; i=0; while [ $i -lt 16 ] && [ "$p" -gt 1 ]; do '
+        "ps -o user:32=,comm= -p $p; p=$(ps -o ppid= -p $p | tr -d ' '); i=$((i+1)); done"
+    ),
     forget_sudo_command="sudo -k",
     signal_kill_command="sh -c 'kill -TERM $$'",
     exec_signal_kill_command="exec sh -c 'kill -TERM $$'",
@@ -826,6 +843,7 @@ _ZEPHYR_BASE = Vocabulary(
     expects_offered_twice_command=None,
     shell_prompt_pattern=r"\x1b\[1;32m(?:uart:)?~\$ (?:\x1b\[m)?\Z",
     whoami_command=None,
+    ancestry_command=None,
     forget_sudo_command=None,
     signal_kill_command=None,
     exec_signal_kill_command=None,

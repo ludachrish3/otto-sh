@@ -33,6 +33,11 @@ the connection is opened as, so a user with a credential of their own, and root,
 Read by the login identity contract's expected failure and by its
 :class:`~scripts.render_support_matrix.Defect`."""
 
+NAMED_USER_TRANSFER_ISSUE = LOGIN_USER_ISSUE
+"""The same filed defect, as a transfer meets it: a named user is that user on run, exec,
+put, get and login, so on a leg a transfer as a user the declared chain reaches is owed,
+and otto refuses it. Read by the transfer identity contract's expected failure."""
+
 LEFT_LOGIN_ISSUE = 1995
 """The filed defect: leaving a login reached through a proxy with ``exit`` drops to the
 login's own shell instead of ending the login. Read as :data:`LOGIN_USER_ISSUE` is."""

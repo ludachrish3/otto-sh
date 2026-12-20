@@ -42,13 +42,16 @@ hooked leg derives from ``exec``), so a contract with legs and no entries is
 refused (:func:`selection_of`). The entries and legs a contract declares are
 one :class:`Selection`, which is what the draw is keyed by.
 
-THE PROXIED LEG. The same host, whose session logs in as one account and
-becomes its own login by ``su`` from there (on the bed, ``test`` through
-``vagrant``), so every call goes through otto's login proxy. Each venue builds
-it at resolution (:func:`proxied_cell`) with its own opener applying
-:func:`proxied_entry` to the entry it builds from, and carries it on the base
-cell; :func:`proxied_leg` reaches it by an entry. Its facts are read off the
-transformed entry by the readers the base cell's are, and its label carries
+THE PROXIED AND CHAINED LEGS. The same host, whose session logs in as one
+account and becomes its own login from there, so every call goes through
+otto's login proxy. On the proxied leg the login is one hop away (on the bed,
+``test`` by ``su`` from ``vagrant``); on the chained leg it is two (``vagrant``,
+then ``mysql`` by its declared proxy, then ``test`` by ``su``). Each is the
+entry's accounts along one PATH: each venue builds both at resolution by one
+builder (:func:`leg_cell`) with its own opener applying one transform
+(:func:`leg_entry`) to the entry it builds from, and carries them on the base
+cell; :func:`leg_of` reaches either by an entry. Their facts are read off the
+transformed entry by the readers the base cell's are, and the label carries
 the leg (:data:`~tests.conformance._sample.PROXIED_SUFFIX`).
 """
 
@@ -100,7 +103,11 @@ LEGS_MARK = "legs"
 PROXIED = "proxied"
 """The leg a cell's proxied login takes, where the cell has a second user to proxy through."""
 
-ALL_LEGS: list[str] = [PROXIED]
+CHAINED = "chained"
+"""The leg whose login is two hops deep: through a user the entry declares reachable by a
+proxy from the base login, then ``su`` to the proxied leg's login."""
+
+ALL_LEGS: list[str] = [PROXIED, CHAINED]
 
 UNIX, EMBEDDED, LOCAL_FAMILY, CONTAINER = "unix", "embedded", "local", "container"
 """The values :attr:`ResolvedCell.family` takes."""
@@ -324,72 +331,117 @@ def hooked_leg(resolved: ResolvedCell) -> "ResolvedCell | None":
 
 
 def leg_of(resolved: ResolvedCell, leg: str) -> "ResolvedCell | None":
-    """*resolved*'s *leg*, derived from its entry, or ``None`` where it has none."""
-    if leg not in ALL_LEGS:
+    """*resolved*'s *leg*, reached by its entry, or ``None`` where it has none.
+
+    Each leg is built by the venue at resolution (:func:`leg_cell`) and
+    carried on the cell (:data:`PROXIED` as ``proxied``, :data:`CHAINED` as
+    ``chained``); this reaches it by *resolved*'s entry. A hooked cell has
+    none: the legs are not combined.
+    """
+    carried = {PROXIED: resolved.proxied, CHAINED: resolved.chained}
+    assert set(carried) == set(ALL_LEGS), f"leg_of carries {sorted(carried)}, not {ALL_LEGS}"
+    if leg not in carried:
         raise ValueError(f"unknown leg {leg!r}; known: {ALL_LEGS}")
-    return proxied_leg(resolved)
+    built = carried[leg]
+    if built is None or resolved.hooked:
+        return None
+    return dataclasses.replace(built, entry=resolved.entry)
 
 
 def proxied_leg(resolved: ResolvedCell) -> "ResolvedCell | None":
-    """*resolved*'s :data:`PROXIED` leg, reached by its entry, or ``None`` where it has none.
-
-    The leg is built by the venue at resolution (:func:`proxied_cell`) and
-    carried on the cell; this reaches it by *resolved*'s entry. A hooked cell
-    has none: the two legs are not combined.
-    """
-    if resolved.proxied is None or resolved.hooked:
-        return None
-    return dataclasses.replace(resolved.proxied, entry=resolved.entry)
+    """*resolved*'s :data:`PROXIED` leg (:func:`leg_of`)."""
+    return leg_of(resolved, PROXIED)
 
 
-def proxied_entry(entry: "dict[str, Any]", *, login: str, via: str) -> "dict[str, Any]":
-    """A copy of *entry* whose session logs in as *via* and becomes *login* by ``su``.
+def leg_entry(entry: "dict[str, Any]", *, path: "tuple[str, ...]") -> "dict[str, Any]":
+    """A copy of *entry* whose session logs in as ``path[0]`` and ends up as ``path[-1]``,
+    passing through each account between them in order: THE ONE TRANSFORM of both legs.
 
-    *login*'s cred first, carrying ``proxy: "su"`` and ``via``; *via*'s own
-    cred second; every other cred after them in the entry's order. A host
-    logs in as the first cred that applies to its term, and a cred with a
-    proxy is reached through its ``via`` (``otto.host.login_proxy``,
-    ``resolve_chain``), so the session's login is *login*, reached through
-    *via*. *entry* itself is not changed.
+    The last account's cred first, carrying ``proxy: "su"`` and ``via`` the
+    account before it; then each middle account's cred, as the entry
+    declares it, last hop first (each must already name a proxy whose
+    ``via`` is the account before it); then the first account's own cred;
+    every other cred after them in the entry's order. A host logs in as the
+    first cred that applies to its term, and a cred with a proxy is reached
+    through its ``via`` (``otto.host.login_proxy``, ``resolve_chain``), so the
+    session walks *path*. *entry* itself is not changed.
 
     Raises:
-        ValueError: *entry* holds no cred for *login*, or no cred for *via*
-            that names no proxy (a ``via`` is logged in to directly).
+        ValueError: *path* has fewer than two accounts; *entry* holds no cred
+            for one of them; the first names a proxy (it is logged in to
+            directly); or a middle one is not declared reachable from the
+            account before it.
     """
     creds = entry.get("creds", [])
-    target = next((cred for cred in creds if cred.get("login") == login), None)
-    through = next(
-        (cred for cred in creds if cred.get("login") == via and "proxy" not in cred), None
-    )
-    if target is None or through is None:
+    if len(path) < 2:
         raise ValueError(
-            f"lab entry {entry.get('name', '?')!r} cannot proxy {login!r} through {via!r}: "
-            f"its creds name {[cred.get('login') for cred in creds]}"
+            f"lab entry {entry.get('name', '?')!r}: a leg path {path} needs a start and an end"
         )
-    rest = [cred for cred in creds if cred is not target and cred is not through]
-    proxied = copy.deepcopy(entry)
-    proxied["creds"] = copy.deepcopy([{**target, "proxy": _SU, "via": via}, through, *rest])
-    return proxied
+    found = [next((cred for cred in creds if cred.get("login") == hop), None) for hop in path]
+    first, middles, last = found[0], found[1:-1], found[-1]
+    declared = all(
+        cred is not None and "proxy" in cred and proxy_via(cred, path[0]) == before
+        for cred, before in zip(middles, path[:-2], strict=True)
+    )
+    if first is None or "proxy" in first or last is None or not declared:
+        raise ValueError(
+            f"lab entry {entry.get('name', '?')!r} cannot reach {path[-1]!r} along {path}: "
+            f"its creds name {[(cred.get('login'), cred.get('via')) for cred in creds]}"
+        )
+    walked = [last, *reversed(middles), first]
+    rest = [cred for cred in creds if all(cred is not taken for taken in walked)]
+    transformed = copy.deepcopy(entry)
+    transformed["creds"] = copy.deepcopy(
+        [{**last, "proxy": _SU, "via": path[-2]}, *reversed(middles), first, *rest]
+    )
+    return transformed
 
 
-def proxied_cell(
+def proxy_via(cred: "dict[str, Any]", login: str) -> str:
+    """The account *cred*'s proxy is typed from: its ``via``, else *login*, the account the
+    session logged in as. THE ONE READING of a proxy cred's ``via``."""
+    return cred.get("via", login)
+
+
+def is_leg(resolved: ResolvedCell) -> bool:
+    """Whether *resolved* is any leg (:data:`ALL_LEGS`), not the cell its venue resolved."""
+    return bool(resolved.leg)
+
+
+def chain_middle(entry: "dict[str, Any]", term: str, *, family: str) -> "str | None":
+    """The account the :data:`CHAINED` leg passes through: the first user *entry* declares
+    reachable over *term* by a proxy typed from its login (:func:`proxy_users_on`), or
+    ``None`` where it declares none."""
+    login = login_on(entry, term, family=family)
+    return next(
+        (proxy.login for proxy in proxy_users_on(entry, term, family=family) if proxy.via == login),
+        None,
+    )
+
+
+def leg_cell(
     base: ResolvedCell,
     entry: "dict[str, Any]",
     *,
+    leg: str,
     login: "str | None",
+    middle: "tuple[str, ...]" = (),
     open_host_for: "Callable[[EntryTransform], Opener]",
     sudo: "Mapping[tuple[str, str], SudoFact]",
     stand_in: bool = False,
 ) -> "ResolvedCell | None":
-    """*base*'s proxied leg: its session logs in as *base*'s login and becomes *login* by ``su``.
+    """*base*'s *leg*: its session logs in as *base*'s login, passes through each account of
+    *middle*, and becomes *login* by ``su``. THE ONE BUILDER of both legs.
 
     *entry* is the lab entry *base*'s opener builds its host from; *login* the
-    account the leg's session ends up as (``None``: no leg); *open_host_for*
-    the venue's opener, given the transform it applies to the entry; *sudo*
-    the venue's :class:`~tests.conformance._resolved.SudoFact` per
-    ``(element, login)``. *stand_in* says *login* is the hermetic stand-in,
-    which ``su`` reaches without a password; any other *login* must carry a
-    password for ``su`` to be answered.
+    account the leg's session ends up as (``None``: no leg); *middle* the
+    accounts between (empty for :data:`PROXIED`, the entry's proxy user for
+    :data:`CHAINED`); *open_host_for* the venue's opener, given the transform
+    it applies to the entry; *sudo* the venue's
+    :class:`~tests.conformance._resolved.SudoFact` per ``(element, login)``.
+    *stand_in* says *login* is the hermetic stand-in, which ``su`` reaches
+    without a password; any other *login* must carry a password for ``su`` to
+    be answered.
 
     ``None`` unless *base* is a unix cell over ``ssh`` or ``telnet`` (a
     console cell is left out: see ``tests/conformance/_bed.py``,
@@ -422,7 +474,8 @@ def proxied_cell(
     target = next((cred for cred in entry.get("creds", []) if cred.get("login") == login), None)
     if via is None or target is None or not (stand_in or target.get("password")):
         return None
-    transformed = proxied_entry(entry, login=login, via=via)
+    path = (via, *middle, login)
+    transformed = leg_entry(entry, path=path)
     leg_login = login_on(transformed, term, family=family)
     switch_user = switch_user_on(transformed, term, family=family)
     if leg_login != login:
@@ -443,14 +496,16 @@ def proxied_cell(
         raise RuntimeError(f"{element}: the leg's second user {switch_user!r} is its login")
 
     def transform(declared: "dict[str, Any]") -> "dict[str, Any]":
-        return proxied_entry(declared, login=login, via=via)
+        return leg_entry(declared, path=path)
 
     return dataclasses.replace(
         base,
         open_host=open_host_for(transform),
         entry="",
-        leg=PROXIED,
+        leg=leg,
+        hops=path[:-1],
         proxied=None,
+        chained=None,
         hooked=False,
         open_shell_host=None,
         proxied_login=proxied_on(transformed, term, family=family),
@@ -748,7 +803,7 @@ def proxy_users_on(entry: "dict[str, Any]", term: str, *, family: str) -> "tuple
     if login is None:
         return ()
     return tuple(
-        ProxyUser(login=cred["login"], proxy=cred["proxy"], via=cred.get("via", login["login"]))
+        ProxyUser(login=cred["login"], proxy=cred["proxy"], via=proxy_via(cred, login["login"]))
         for cred in entry.get("creds", [])
         if term in cred.get("protocols", [term]) and "proxy" in cred and cred is not login
     )

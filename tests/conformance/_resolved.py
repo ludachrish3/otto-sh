@@ -250,14 +250,25 @@ class ResolvedCell:
 
     leg: str = ""
     """``""`` for a cell reached as its venue resolved it, else the name of the leg it
-    is (``proxied``; ``tests/conformance/_entry.py``). The label carries it, so a
-    leg never shares a label, an id or an observation record with its base cell."""
+    is (``proxied`` or ``chained``; ``tests/conformance/_entry.py``). The label carries
+    it, so a leg never shares a label, an id or an observation record with its base
+    cell."""
+
+    hops: "tuple[str, ...]" = ()
+    """On a leg, the accounts its session passes through before its :attr:`login`, the
+    one it connected as first: ``(vagrant,)`` on the bed's proxied leg, ``(vagrant,
+    mysql)`` on its chained leg. Empty on a cell that is no leg."""
 
     proxied: "ResolvedCell | None" = None
     """This cell's proxied leg, built by its venue at resolution from the same lab
-    entry with the login switched (:func:`~tests.conformance._entry.proxied_cell`),
-    or ``None`` where it has none. Read only by
-    :func:`~tests.conformance._entry.proxied_leg`."""
+    entry with the login switched (:func:`~tests.conformance._entry.leg_cell`),
+    or ``None`` where it has none. Contracts reach it through
+    :func:`~tests.conformance._entry.leg_of`; the command-contracts page reads it
+    (``scripts/render_support_matrix.py``) only to say whether any cell has one."""
+
+    chained: "ResolvedCell | None" = None
+    """This cell's chained leg, its login two hops deep, built as :attr:`proxied` is;
+    ``None`` where it has none. Reached only through :func:`~tests.conformance._entry.leg_of`."""
 
     login_stand_in: bool = False
     """Whether this cell's login is the hermetic venue's stand-in user, reached by the

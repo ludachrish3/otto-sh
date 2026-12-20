@@ -29,7 +29,7 @@ from otto.host.login_proxy import LoginProxyError
 from otto.result import CommandResult
 from otto.testing import OutputCase
 from tests.conformance._console_safety import opens_a_single_client_console
-from tests.conformance._entry import PROXIED, RUN, on_console
+from tests.conformance._entry import RUN, is_leg, on_console
 from tests.conformance._framing import clean
 from tests.conformance._halves import refuses
 from tests.conformance._options import (
@@ -142,8 +142,8 @@ def root_target(resolved: ResolvedCell) -> "Target | None":
 
 
 def asks_the_login(resolved: ResolvedCell) -> bool:
-    """Whether the item asks ``login/is-user``: on the proxied leg, and where the login is root."""
-    return resolved.leg == PROXIED or resolved.login == ROOT_LOGIN
+    """Whether the item asks ``login/is-user``: on a leg, and where the login is root."""
+    return is_leg(resolved) or resolved.login == ROOT_LOGIN
 
 
 def reaches_only_the_login(resolved: ResolvedCell) -> bool:
