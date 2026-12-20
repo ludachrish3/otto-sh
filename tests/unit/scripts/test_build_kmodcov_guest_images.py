@@ -62,10 +62,13 @@ from scripts.build_kmodcov_guest_images import (
     smoke_verdict,
     source_record,
     stamp_paths,
+    symvers_problems,
     telnet_login_ready,
+    tree_refusal,
     tree_rules,
     uname_release,
     verify_sha256,
+    versioned,
 )
 from tests._fixtures import kmodcov_guests
 from tests._fixtures.kmodcov_guests import guest_ids, kernel_entry, word_of_entry
@@ -3201,6 +3204,125 @@ def test_a_config_refusal_names_the_image_and_what_broke():
     assert builder.config_refusal("kgT-64-plain", _PLAIN_OK + "CONFIG_S=y\n", eff) is None
 
 
+@pytest.mark.parametrize("gid", _PLAIN)
+def test_no_plain_fragment_list_turns_on_expert(gid):
+    # EXPERT selects DEBUG_KERNEL on 3.13 and later, which a plain image refuses.
+    resolved = dict(frag_lines(kernel_frags(kernel_entry(load_recipe(), gid))))
+    assert resolved.get("CONFIG_EXPERT") is None, gid
+
+
+@pytest.mark.parametrize("symbol", ["CONFIG_EXPERT", "CONFIG_DEBUG_HIGHMEM"])
+def test_a_plain_config_with_expert_or_highmem_debugging_is_a_violation(symbol):
+    text = _PLAIN_OK + f"CONFIG_S=y\n{symbol}=y\n"
+    assert config_violations(text, _toy_plain()) == [f"{symbol} is set"]
+
+
+_TOY_DEBUG_OK = (
+    _PLAIN_OK.replace(
+        "CONFIG_MODVERSIONS=y\n# CONFIG_DEBUG_FS is not set\n# CONFIG_DEBUG_KERNEL is not set\n",
+        "CONFIG_DEBUG_FS=y\nCONFIG_DEBUG_KERNEL=y\n",
+    )
+    + "CONFIG_R=y\n"
+)
+
+
+def _drive_build_kernel(tmp_path, monkeypatch, gid, config, symvers):
+    """Run ``_build_kernel`` on the toy recipe with every external step stubbed.
+
+    The stubbed ``make allnoconfig`` writes *config*; ``make modules`` leaves a
+    runnable genksyms and, when *symvers* is not ``None``, that ``Module.symvers``.
+    Returns the docker commands run, or raises what the build raised. Reaching the
+    build tree's archive is success.
+    """
+    import shutil
+    import subprocess
+
+    work = tmp_path / "work"
+    work.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    ran = []
+
+    def fake_run(cmd, **kwargs):
+        if cmd[0] == "tar":
+            (work / "linux-9.9.9").mkdir()
+        return subprocess.CompletedProcess(cmd, 0)
+
+    def fake_docker(image, mounts, cmd, log, env=None):
+        ran.append(cmd)
+        o = work / "o"
+        if cmd.endswith("allnoconfig"):
+            (o / ".config").write_text(config)
+        elif cmd.endswith("bzImage"):
+            (o / "arch" / "x86" / "boot").mkdir(parents=True)
+            (o / "arch" / "x86" / "boot" / "bzImage").write_bytes(b"bz")
+        elif cmd.endswith("modules"):
+            genksyms = o / "scripts" / "genksyms" / "genksyms"
+            genksyms.parent.mkdir(parents=True)
+            genksyms.write_text("elf\n")
+            genksyms.chmod(0o755)
+            if symvers is not None:
+                (o / "Module.symvers").write_text(symvers)
+        return 0
+
+    def fake_tree(src, o, arch_dir, dest, rules=None):
+        shutil.copytree(o, dest)
+
+    class ArchivedError(Exception):
+        pass
+
+    def fake_tar(root, dest, arcname):
+        if dest.name.endswith("-buildtree.tar.xz"):
+            raise ArchivedError
+
+    monkeypatch.setattr(builder, "build_image_name", lambda k, r: "img")
+    monkeypatch.setattr(builder, "image_record", lambda i: {"image": i, "recipe_label": "l"})
+    monkeypatch.setattr(builder, "provision_recipe", lambda c: "l")
+    monkeypatch.setattr(builder, "build_column", lambda k, r: "c")
+    monkeypatch.setattr(builder, "image_pin_mismatch", lambda *a: None)
+    monkeypatch.setattr(builder, "tree_rules", lambda k, r: None)
+    monkeypatch.setattr(builder, "fetch", lambda *a: tmp_path / "src.tar")
+    monkeypatch.setattr(builder, "mirror_input", lambda *a: None)
+    monkeypatch.setattr(builder, "build_env", lambda r: {})
+    monkeypatch.setattr(builder, "_make", lambda k, r: "make")
+    monkeypatch.setattr(builder, "kernel_frags", lambda k: [])
+    monkeypatch.setattr(builder, "_arch_dir", lambda src, arch: "x86")
+    monkeypatch.setattr(builder, "_trimmed_tree", fake_tree)
+    monkeypatch.setattr(builder, "deterministic_tar_xz", fake_tar)
+    monkeypatch.setattr(builder, "_docker", fake_docker)
+    monkeypatch.setattr(builder.subprocess, "run", fake_run)
+    toy = json.loads(json.dumps(_TOY))
+    toy["kernels"]["kgT-64"]["patches"] = []
+    toy["build_env"] = {"KBUILD_BUILD_TIMESTAMP": "t"}
+    with pytest.raises(ArchivedError):
+        builder._build_kernel(gid, toy, out, work, tmp_path, [], 1)
+    return ran
+
+
+def test_the_builder_archives_a_debug_tree_without_symbol_versions(tmp_path, monkeypatch):
+    ran = _drive_build_kernel(tmp_path, monkeypatch, "kgT-64", _TOY_DEBUG_OK, None)
+    assert ran[-1].endswith("modules")
+
+
+def test_the_builder_archives_a_plain_tree_with_symbol_versions(tmp_path, monkeypatch):
+    symvers = _SYMVERS_BY_ERA["2.6.32"]
+    ran = _drive_build_kernel(
+        tmp_path, monkeypatch, "kgT-64-plain", _PLAIN_OK + "CONFIG_S=y\n", symvers
+    )
+    assert ran[-1].endswith("modules")
+
+
+def test_the_builder_refuses_a_plain_tree_without_symbol_versions(tmp_path, monkeypatch):
+    with pytest.raises(builder.BuildError, match=r"Module\.symvers is missing"):
+        _drive_build_kernel(tmp_path, monkeypatch, "kgT-64-plain", _PLAIN_OK + "CONFIG_S=y\n", None)
+
+
+def test_the_builder_refuses_a_plain_config_before_building_the_kernel(tmp_path, monkeypatch):
+    bad = _PLAIN_OK.replace("# CONFIG_DEBUG_FS is not set", "CONFIG_DEBUG_FS=y") + "CONFIG_S=y\n"
+    with pytest.raises(builder.BuildError, match=r"breaks its promise.*CONFIG_DEBUG_FS is set"):
+        _drive_build_kernel(tmp_path, monkeypatch, "kgT-64-plain", bad, None)
+
+
 def test_moved_lines_leave_every_debug_id_resolved_the_same():
     """Each published debug image's fragments resolve to the same final assignment per symbol
     as before any line moved between fragments (the recorded copy)."""
@@ -3228,3 +3350,165 @@ def test_the_plain_source_record_and_the_base_record_leave_the_plain_variant_out
         source_record("kg2616-64-plain", kernel_entry(r, "kg2616-64-plain"), r, GOLDEN_BUILD_IMAGE)
     )["kernel"]
     assert plain["variant"] == "plain"
+
+
+_SYMVERS_BY_ERA = {
+    "2.6.16": "0xe41f3f10\tfirmware_unregister\tvmlinux\n0x6c007a75\tset_anon_super\tvmlinux\n",
+    "2.6.25": "0x9ba0501e\tunregister_vt_notifier\tvmlinux\tEXPORT_SYMBOL_GPL\n",
+    "2.6.32": "0x00000000\tper_cpu__softirq_work_list\tvmlinux\tEXPORT_SYMBOL\n"
+    "0xbff4aeb9\tset_anon_super\tvmlinux\tEXPORT_SYMBOL\n",
+    "modern": "0x1a2b3c4d\tset_anon_super\tvmlinux\tEXPORT_SYMBOL\tNS\n"
+    "0x5e6f7a8b\tkmem_cache_alloc\tvmlinux\tEXPORT_SYMBOL\t\n",
+}
+
+
+def test_symvers_with_only_zero_crcs_is_a_problem():
+    text = "0x00000000\ta\tvmlinux\tEXPORT_SYMBOL\n0x00000000\tb\tvmlinux\tEXPORT_SYMBOL\n"
+    assert symvers_problems(text)
+
+
+def test_one_zero_crc_among_real_ones_is_accepted():
+    text = "0x00000000\ta\tvmlinux\tEXPORT_SYMBOL\n0xbff4aeb9\tb\tvmlinux\tEXPORT_SYMBOL\n"
+    assert symvers_problems(text) == []
+
+
+@pytest.mark.parametrize("text", ["", "\n\n"])
+def test_an_empty_symvers_is_a_problem(text):
+    assert symvers_problems(text)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "garbage",
+        "0x1234\tonly_two",
+        "nothex\ta\tvmlinux",
+        "0x\ta\tv",
+        "0x1234 a vmlinux EXPORT_SYMBOL",
+        "0x1234\ta\tvmlinux\tEXPORT_SYMBOL\tNS\textra",
+    ],
+)
+def test_a_malformed_symvers_line_is_a_problem(line):
+    assert symvers_problems(f"0xbff4aeb9\tb\tvmlinux\n{line}\n")
+
+
+@pytest.mark.parametrize("era", sorted(_SYMVERS_BY_ERA))
+def test_symvers_of_each_era_parses(era):
+    assert symvers_problems(_SYMVERS_BY_ERA[era]) == []
+
+
+@pytest.mark.parametrize("rules_name", [None, "kbuild-3"])
+def test_a_plain_trimmed_tree_keeps_genksyms_and_symvers(tmp_path, rules_name):
+    src, o = tmp_path / "src", tmp_path / "o"
+    (src / "scripts" / "genksyms").mkdir(parents=True)
+    (o / "scripts" / "genksyms").mkdir(parents=True)
+    (src / "Makefile").write_text("m\n")
+    (o / "scripts" / "genksyms" / "genksyms").write_text("elf\n")
+    (o / "scripts" / "genksyms" / "genksyms").chmod(0o755)
+    (o / "scripts" / "genksyms" / "genksyms.o").write_text("obj\n")
+    (o / "Module.symvers").write_text(_SYMVERS_BY_ERA["2.6.32"])
+    recipe = load_recipe()
+    kernel = {"tree_rules": rules_name} if rules_name else {}
+    _trimmed_tree(src, o, "x86", tmp_path / "out", tree_rules(kernel, recipe))
+    assert (tmp_path / "out" / "Module.symvers").is_file()
+    assert (tmp_path / "out" / "scripts" / "genksyms" / "genksyms").is_file()
+    assert tree_refusal("g", tmp_path / "out") is None
+
+
+def test_a_tree_without_genksyms_or_symvers_is_refused(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    refusal = tree_refusal("g", tmp_path)
+    assert refusal
+    assert "Module.symvers" in refusal
+    assert "genksyms" in refusal
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["0xBFF4AEB9\tb\tvmlinux\tEXPORT_SYMBOL\n", "0xbff4aeb9\tb\tvmlinux\tEXPORT_SYMBOL\r\n"],
+)
+def test_uppercase_hex_and_crlf_lines_are_accepted(text):
+    assert symvers_problems(text) == []
+
+
+def _tree_with(root: Path, symvers: str) -> Path:
+    (root / "scripts" / "genksyms").mkdir(parents=True)
+    (root / "scripts" / "genksyms" / "genksyms").write_text("elf\n")
+    (root / "scripts" / "genksyms" / "genksyms").chmod(0o755)
+    (root / "Module.symvers").write_text(symvers)
+    return root
+
+
+def test_a_well_formed_tree_is_accepted(tmp_path):
+    assert tree_refusal("g", _tree_with(tmp_path, _SYMVERS_BY_ERA["2.6.32"])) is None
+
+
+@pytest.mark.parametrize(
+    ("mode", "body"), [(0o644, "elf\n"), (0o755, "")], ids=["not-executable", "empty"]
+)
+def test_a_genksyms_that_cannot_run_refuses_the_tree(tmp_path, mode, body):
+    tree = _tree_with(tmp_path, _SYMVERS_BY_ERA["2.6.32"])
+    genksyms = tree / "scripts" / "genksyms" / "genksyms"
+    genksyms.write_text(body)
+    genksyms.chmod(mode)
+    refusal = tree_refusal("g", tree)
+    assert refusal
+    assert "genksyms" in refusal
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "0x100000000\ta\tvmlinux\tEXPORT_SYMBOL",
+        "0x1234\t\tvmlinux\tEXPORT_SYMBOL",
+        "0x1234\ta\t\tEXPORT_SYMBOL",
+    ],
+    ids=["wider-than-32-bits", "empty-symbol", "empty-module"],
+)
+def test_a_symvers_line_with_a_bad_field_is_a_problem(line):
+    assert symvers_problems(f"0xbff4aeb9\tb\tvmlinux\n{line}\n")
+
+
+def test_the_namespace_third_layout_is_accepted():
+    assert symvers_problems("0x12345678\tprintk\t\tvmlinux\tEXPORT_SYMBOL\n") == []
+
+
+@pytest.mark.parametrize(
+    "line", ["0x12345678\tprintk\t\t\tEXPORT_SYMBOL", "0x12345678\t\tNS\tvmlinux\tEXPORT_SYMBOL"]
+)
+def test_a_five_field_line_without_a_module_or_symbol_is_a_problem(line):
+    assert symvers_problems(f"0xbff4aeb9\tb\tvmlinux\n{line}\n")
+
+
+def test_a_symbol_listed_twice_with_different_crcs_is_a_problem():
+    text = "0xbff4aeb9\tb\tvmlinux\n0x12345678\tb\tvmlinux\n"
+    problems = symvers_problems(text)
+    assert problems
+    assert "b" in problems[0]
+
+
+def test_a_symbol_listed_twice_with_the_same_crc_is_accepted():
+    assert symvers_problems("0xbff4aeb9\tb\tvmlinux\n0xbff4aeb9\tb\tvmlinux\n") == []
+
+
+def test_an_all_zero_symvers_refuses_the_tree_naming_the_zero_crcs(tmp_path):
+    tree = _tree_with(tmp_path, "0x00000000\ta\tvmlinux\tEXPORT_SYMBOL\n")
+    refusal = tree_refusal("g", tree)
+    assert refusal
+    assert "zero" in refusal
+
+
+def test_a_corrupt_symvers_lists_five_problems_and_a_count(tmp_path):
+    tree = _tree_with(tmp_path, "junk\n" * 100)
+    refusal = tree_refusal("g", tree)
+    assert refusal
+    assert refusal.count("not a symbol version") == 5
+    assert "and 95 more" in refusal
+
+
+def test_only_a_plain_effective_config_is_versioned():
+    r = load_recipe()
+    for gid in guest_ids(r):
+        eff = effective_config(kernel_entry(r, gid))
+        assert versioned(eff) is gid.endswith("-plain"), gid
+    assert any(g.endswith("-gcov") for g in guest_ids(r))
