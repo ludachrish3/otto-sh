@@ -40,7 +40,11 @@ configurable strategy that defaults to ``auto``.
 | ``proc``     | Read ``/proc/net/tcp`` and ``tcp6`` directly (Linux-only; the last resort).     |
 | ``custom``   | Run the command in ``nc_options.port_cmd``; must print a free port to stdout.   |
 
-The auto cascade order is: ss → netstat → python → proc.
+The auto cascade order is: ss → netstat → python → proc. A strategy whose
+script fails goes on to the next one. A script that gives no exit status,
+because it timed out or its session was lost, stops the cascade at once with
+a `HostUnreachableError`: that is about reaching the host, and the next
+strategy would meet the same host.
 
 **Listener-check strategies** (``nc_options.listener_check``, default ``auto``):
 

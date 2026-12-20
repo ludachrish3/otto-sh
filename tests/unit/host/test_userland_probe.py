@@ -32,6 +32,8 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import fields
 
 import pytest
@@ -47,6 +49,7 @@ from otto.host.userland import (
     _PIN_DESTINATION,
     _RESOLVE_BUDGET_S,
     _RETRY_COOLDOWN_S,
+    APPLET_PRESENT,
     PROBED_APPLETS,
     Userland,
     UserlandHost,
@@ -150,17 +153,46 @@ class _ScriptedHost(UserlandHost):
     rendering over a resolver whose answers the test scripts, and a real host
     would add a connection stack no assertion below touches. That the verb
     reaches the concrete host classes at all is a separate question, answered
-    by :func:`test_the_verb_reaches_every_posix_host_and_no_other`.
+    by :func:`test_the_verb_reaches_every_family`.
+
+    The scripted resolver is the host's OWN: its options and frame are the
+    declarations. :meth:`measuring` is the seam ``probe`` measures through,
+    as ``UnixHost``'s is: it swaps in a resolver over the same device that
+    declares nothing, keeps it as :attr:`measured` for the assertions, and
+    puts the host's own back afterwards.
     """
 
+    id = "dut1"
+
     def __init__(
-        self, userland: "Userland | None", sudo_shell: "bool | str | BaseException" = True
+        self,
+        userland: "Userland | None",
+        sudo_shell: "bool | str | BaseException" = True,
+        *,
+        valid_terms: "list[str] | None" = None,
+        valid_transfers: "list[str] | None" = None,
     ) -> None:
         self._u = userland
+        self._in_force = userland
         self._sudo_shell = sudo_shell
+        self.measured: "Userland | None" = None
+        self.valid_terms = valid_terms or []
+        self.valid_transfers = valid_transfers or []
 
     def _userland(self) -> "Userland | None":
-        return self._u
+        return self._in_force
+
+    @asynccontextmanager
+    async def measuring(self) -> "AsyncGenerator[Userland | None, None]":
+        if self._u is None:
+            yield None
+            return
+        self.measured = Userland(UserlandOptions(), self._u._run)
+        self._in_force = self.measured
+        try:
+            yield self.measured
+        finally:
+            self._in_force = self._u
 
     def _acting_user(self, user: "str | None") -> str:
         return user or _PROBE_LOGIN
@@ -173,8 +205,12 @@ class _ScriptedHost(UserlandHost):
                 raise self._sudo_shell
             return self._sudo_shell
 
-        if self._u is not None and self._u.elevation == "sudo":
-            await self._u.resolve_sudo_form(login=self._acting_user(user), probe=ask)
+        userland = self._userland()
+        if userland is not None and userland.elevation == "sudo":
+            await userland.resolve_sudo_form(login=self._acting_user(user), probe=ask)
+
+    async def close(self) -> None:
+        """What the CLI verb body awaits after the verb."""
 
 
 def _userland(options: "UserlandOptions | None" = None, **device_kw) -> Userland:
@@ -185,20 +221,24 @@ async def _report(
     userland: "Userland | None", sudo_shell: "bool | str | BaseException" = True
 ) -> list[str]:
     """Run the verb and hand back the lines it would print."""
-    result = await _ScriptedHost(userland, sudo_shell).probe()
+    return (await _scripted_report(_ScriptedHost(userland, sudo_shell))).value
+
+
+async def _scripted_report(host: _ScriptedHost) -> Result:
+    """Run the verb on *host*; it must succeed and hand back a list to print."""
+    result = await host.probe()
     assert isinstance(result, Result)
     assert result.is_ok, f"the verb reported failure: {result.msg}"
     assert isinstance(result.value, list), (
         f"the CLI renders a list one item per line; got {type(result.value).__name__}"
     )
-    return result.value
+    return result
 
 
 def _pin_text(lines: list) -> str:
     """The printed pin, from its key to the end -- what a user would select."""
     lines = [line for line in lines if isinstance(line, str)]
-    keys = ('"command_frame"', '"userland_options"')
-    start = next((i for i, line in enumerate(lines) if line.startswith(keys)), None)
+    start = next((i for i, line in enumerate(lines) if line.startswith('"')), None)
     assert start is not None, "no pasteable pin in the output:\n" + "\n".join(lines)
     return "\n".join(lines[start:])
 
@@ -232,6 +272,24 @@ def _rows(lines: list) -> dict[str, tuple[str, str]]:
     return {n: (v, s) for n, v, s in zip(names, values, sources, strict=True)}
 
 
+def _verdict_cells(lines: list) -> dict[str, tuple[str, str]]:
+    """``{capability: (declared, verdict)}`` read from the userland table's last two columns."""
+    from rich.table import Table
+
+    table = next(item for item in lines if isinstance(item, Table))
+    assert [c.header for c in table.columns] == [
+        "capability",
+        "value",
+        "source",
+        "declared",
+        "verdict",
+    ]
+    names = [str(c) for c in table.columns[0]._cells]
+    declared = [str(c) for c in table.columns[3]._cells]
+    verdicts = [str(c) for c in table.columns[4]._cells]
+    return {n: (d, v) for n, d, v in zip(names, declared, verdicts, strict=True)}
+
+
 # ---------------------------------------------------------------------------
 # The pasteable pin
 # ---------------------------------------------------------------------------
@@ -253,8 +311,10 @@ async def test_no_assumed_value_can_reach_the_pasteable_pin():
     lose, and the guard asserts that before asserting the absence: on a device
     that settled everything this would pass over an empty set.
     """
-    userland = _userland(applets=None)
-    lines = await _report(userland)
+    host = _ScriptedHost(_userland(applets=None))
+    lines = (await _scripted_report(host)).value
+    userland = host.measured
+    assert userland is not None
 
     assumed = [n for n, (_, source) in _rows(lines).items() if source == "assumed"]
     assert assumed, "the device settled everything — this guard would pass vacuously"
@@ -283,8 +343,10 @@ async def test_the_printed_pin_parses_as_the_lab_data_key_a_host_entry_really_ca
     ``test_userland.py::test_the_pasteable_pin_round_trips_through_lab_data_and_then_costs_nothing``.
     This says the printed text IS that payload, so the two compose.
     """
-    userland = _userland(applets=list(PROBED_APPLETS), present=("base64", "nc"))
-    lines = await _report(userland)
+    host = _ScriptedHost(_userland(applets=list(PROBED_APPLETS), present=("base64", "nc")))
+    lines = (await _scripted_report(host)).value
+    userland = host.measured
+    assert userland is not None
 
     entry = {
         "ip": "10.0.0.1",
@@ -335,15 +397,20 @@ async def test_the_measured_shell_is_printed_as_the_host_s_command_frame(retcode
 
 
 @pytest.mark.asyncio
-async def test_a_declared_command_frame_is_reported_as_declared_and_never_probed():
-    """A host that declares its frame has answered the question, so nothing asks the device."""
+async def test_a_declared_command_frame_is_measured_and_kept_when_it_holds():
+    """``probe`` asks the device even about a declared frame, and a frame that holds stays pinned.
+
+    Ordinary resolution trusts the pin and never asks (``test_userland.py``);
+    the verb is the one place that measures it, which is the point of it.
+    """
     device = _Device(applets=list(PROBED_APPLETS))
-    userland = Userland(UserlandOptions(), device, command_frame="ash")
+    userland = Userland(UserlandOptions(), device, command_frame="bash")
     lines = await _report(userland)
 
-    assert _rows(lines)["command_frame"] == ("ash", "declared")
-    assert not [c for c in device.calls if "BASH_VERSION" in c], device.calls
-    assert _pin_text(lines).startswith('"command_frame": "ash",\n')
+    assert _rows(lines)["command_frame"] == ("bash", "probed")
+    assert _verdict_cells(lines)["command_frame"] == ("bash", "verified")
+    assert [c for c in device.calls if "BASH_VERSION" in c], device.calls
+    assert _pin_text(lines).startswith('"command_frame": "bash",\n')
 
 
 @pytest.mark.asyncio
@@ -386,9 +453,11 @@ async def test_the_source_column_agrees_with_the_resolution_that_produced_it(cap
     "declared", or dropped the column altogether, reddens; so does a change to
     ``_resolve_once``'s own arms that the report fails to follow.
 
-    The device is scripted to produce all three sources at once and the guard
-    asserts that first: a run with one arm in it would compare a column that
-    agrees trivially.
+    The device is scripted to produce both sources a measuring round has at
+    once, and the guard asserts that first: a run with one arm in it would
+    compare a column that agrees trivially. ``declared`` is never one of them
+    here: ``probe`` measures through a resolver that declares nothing, so the
+    host's ``elevation: su`` is in the ``declared`` column, not the source.
     """
     caplog.set_level(logging.DEBUG, logger="otto.host.userland")
     userland = _userland(UserlandOptions(elevation="su"), applets=None)
@@ -400,13 +469,18 @@ async def test_the_source_column_agrees_with_the_resolution_that_produced_it(cap
         if match:
             from_resolution[match.group(1)] = (match.group(2), match.group(3))
     assert from_resolution, "no per-capability debug lines — nothing to compare against"
-    assert {source for _, source in from_resolution.values()} == _SOURCES, (
+    assert {source for _, source in from_resolution.values()} == _SOURCES - {"declared"}, (
         f"the scripted device produced only "
         f"{sorted({s for _, s in from_resolution.values()})}; a source column printing one "
         f"constant would still agree"
     )
 
-    assert _rows(lines) == from_resolution
+    # The sudo form is asked apart from the round (one elevated question), so
+    # the round's debug lines never classify it: the measuring round settled
+    # `elevation: sudo` here, and the row is `probe`'s own.
+    rows = _rows(lines)
+    assert rows.pop("sudo_form") == ("shell", "probed")
+    assert rows == from_resolution
 
 
 @pytest.mark.asyncio
@@ -428,23 +502,23 @@ async def test_every_capability_appears_in_the_table_with_a_source():
 
 
 @pytest.mark.asyncio
-async def test_a_declared_applet_reads_as_declared_and_a_measured_one_reaches_the_pin():
+async def test_a_declared_applet_is_measured_and_a_verified_one_stays_pinned():
     """Applet capabilities travel on exactly the same terms as the fixed six.
 
     They are the new win -- pinning applet presence is what turns the batched
     round trip into no round trip at all. Nothing in the renderer treats them
-    specially, and this is what says so: the declared one is reported
-    ``declared`` and dropped from the batch otto sends, the measured one is
-    reported ``probed``, and both are pinnable.
+    specially, and this is what says so: the declared one is asked about in
+    the batch like the rest and verified, the undeclared one is reported
+    ``probed``, and both are pinnable.
     """
-    open_applets = [a for a in PROBED_APPLETS if a != "scp"]
     userland = _userland(
-        UserlandOptions(applet_scp="absent"), applets=open_applets, present=("nc",)
+        UserlandOptions(applet_scp="absent"), applets=list(PROBED_APPLETS), present=("nc",)
     )
     lines = await _report(userland)
     rows = _rows(lines)
 
-    assert rows[applet_capability("scp")] == ("absent", "declared")
+    assert rows[applet_capability("scp")] == ("absent", "probed")
+    assert _verdict_cells(lines)[applet_capability("scp")] == ("absent", "verified")
     assert rows[applet_capability("nc")] == ("present", "probed")
     pinned = _pinned(lines)
     assert pinned[applet_capability("nc")] == "present"
@@ -652,8 +726,9 @@ async def test_the_survey_section_follows_the_userland_section(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_the_profile_hint_sits_between_the_pin_and_the_survey(monkeypatch):
-    """The hint is prose after the pin block, and no pasteable line names the profile."""
+async def test_the_profile_hint_sits_between_the_userland_section_and_the_survey(monkeypatch):
+    """The hint is prose before the survey, the one pin follows the survey, and no
+    pasteable line names the profile."""
     from rich.table import Table
 
     from otto.host.survey.engine import Survey
@@ -670,11 +745,16 @@ async def test_the_profile_hint_sits_between_the_pin_and_the_survey(monkeypatch)
     hint_at = next(
         i for i, item in enumerate(value) if isinstance(item, Text) and '"busybox"' in item.plain
     )
-    last_pin = max(i for i, item in enumerate(value[:hint_at]) if isinstance(item, str) and item)
+    userland_at = next(
+        i for i, item in enumerate(value) if isinstance(item, Table) and item.title == "userland"
+    )
     survey_at = next(
         i for i, item in enumerate(value) if isinstance(item, Table) and item.title == "protocols"
     )
-    assert last_pin < hint_at < survey_at
+    pin_at = next(
+        i for i, item in enumerate(value) if isinstance(item, str) and item.startswith('"')
+    )
+    assert userland_at < hint_at < survey_at < pin_at
     assert not any(isinstance(item, str) and "busybox" in item for item in value)
 
 
@@ -782,24 +862,51 @@ async def test_dry_run_still_contacts_nothing_and_skips(monkeypatch):
 )
 async def test_the_sudo_form_is_reported_and_pinned_only_when_measured(answer, row, pinned):
     """``sudo_form`` is a row like the others, and reaches the pin under its option's key."""
-    from otto.host.userland import _capability_rows
-
-    userland = _userland(applets=list(PROBED_APPLETS))
-    lines = await _report(userland, answer)
-    assert row in _capability_rows(userland, sudo_login=_PROBE_LOGIN)
+    lines = await _report(_userland(applets=list(PROBED_APPLETS)), answer)
+    assert ("sudo_form", *_rows(lines)["sudo_form"]) == row
     assert _pinned(lines).get("sudo_form") == pinned
     named = any(_PROBE_LOGIN in str(line) for line in lines)
     assert named is (row[2] == "probed"), "a measured form is reported with the login it is for"
 
 
 @pytest.mark.asyncio
-async def test_a_declared_sudo_form_is_reported_declared_and_never_asked():
-    from otto.host.userland import _capability_rows
+async def test_a_declared_sudo_form_is_asked_and_kept_when_it_holds():
+    """The pinned form is asked of sudo under ``probe``; a form that works stays as written.
 
+    sudo refused the shell and held a timestamp, which is what ``validate``
+    runs on. (Sudo allowing the shell would leave it unchecked: A4.)
+    """
     userland = _userland(UserlandOptions(sudo_form="validate"), applets=list(PROBED_APPLETS))
-    lines = await _report(userland, AssertionError("asked"))
-    assert ("sudo_form", "validate", "declared") in _capability_rows(userland)
+    lines = await _report(userland, False)
+    assert _rows(lines)["sudo_form"] == ("validate", "probed")
+    assert _verdict_cells(lines)["sudo_form"] == ("validate", "verified")
     assert _pinned(lines)["sudo_form"] == "validate"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("declared", [None, "shell"], ids=["undeclared", "declared"])
+async def test_a_refused_password_is_said_once_and_advises_a_pin_only_when_none_is_written(
+    declared,
+):
+    """sudo's refusal ends in a sentence and advice; the report prints it with one period.
+
+    The advice to pin ``sudo_form`` is for a host that does not pin it; a host
+    that already does is told why its pin could not be checked, nothing more.
+    """
+    from otto.host.userland import SUDO_FORM_ADVICE
+
+    refused = PasswordRefusedError(
+        f"dut1: sudo refused {_PROBE_LOGIN!r}. sudo answers all three the same way."
+        f"{SUDO_FORM_ADVICE}"
+    )
+    userland = _userland(UserlandOptions(sudo_form=declared), applets=list(PROBED_APPLETS))
+    lines = await _report(userland, refused)
+    text = "\n".join(str(line) for line in lines if isinstance(line, (str, Text)))
+
+    assert ".." not in text, text
+    assert "sudo answers all three the same way" in text, text
+    advised = "set userland_options.sudo_form" in text
+    assert advised is (declared is None), text
 
 
 class _H:  # the two attributes the hint reads
@@ -853,8 +960,6 @@ async def test_no_hint(case):
         userland = None
     elif case == "bash":
         userland = _userland(retcode=0, applets=list(PROBED_APPLETS))
-    elif case == "declared":
-        userland = Userland(UserlandOptions(), ash, command_frame="ash")
     else:
         userland = Userland(UserlandOptions(), ash)
     if userland is not None and case != "unresolved":
@@ -865,7 +970,10 @@ async def test_no_hint(case):
     if case not in {"bash", "no-userland", "unresolved"}:
         assert userland is not None
         assert userland.command_frame != "bash"
-    assert _busybox_profile_hint(_H(os_type), userland, data=data) == []
+    declared_frame = "ash" if case == "declared" else None
+    assert (
+        _busybox_profile_hint(_H(os_type), userland, data=data, declared_frame=declared_frame) == []
+    )
 
 
 @pytest.mark.asyncio
@@ -913,3 +1021,610 @@ async def test_the_pin_advice_names_a_lab_entry_any_lab_source_has(applets):
     text = " ".join(" ".join(str(line).split()) for line in lines if isinstance(line, (str, Text)))
     assert "lab.json" not in text, text
     assert text.count(_PIN_DESTINATION) >= 2, text  # the legend and the closing advice
+
+
+# ---------------------------------------------------------------------------
+# A pinned sudo_form, verified against sudo itself (#2276)
+# ---------------------------------------------------------------------------
+#
+# A real ``UnixHost`` this time, because what is under test is the swap: inside
+# ``measuring()`` the exec path's own question (``_probe_sudo_shell``) has to
+# reach a host whose ``sudo_form`` is pinned. The round's questions go to a
+# ``_Device`` (through ``exec_own``); the ``sudo -l`` question, which the host
+# types through ``_exec_one``, is recorded apart so it can be counted.
+
+_REFUSED_HELD, _REFUSED_UNHELD = 100, 101
+"""The sudo question's statuses for a refused shell with, and without, a timestamp held."""
+
+
+def _sudo_host(monkeypatch, device: _Device, *, sudo_form: str, answers: "list[int]"):
+    """A ``UnixHost`` pinning *sudo_form*; its round asks *device*, its ``sudo -l`` *answers*."""
+    import otto.host.unix_host as unix_host_mod
+    from otto.host import UnixHost
+    from otto.host.element import Element
+    from otto.host.login_proxy import Cred
+
+    async def _exec_own(_host, cmd, **kw):
+        return await device(cmd, **kw)
+
+    monkeypatch.setattr(unix_host_mod, "exec_own", _exec_own)
+
+    class _Host(UnixHost):
+        pass
+
+    host = _Host(
+        ip="10.0.0.1",
+        element=Element(name="box"),
+        creds=[Cred(login=_PROBE_LOGIN, password="secret")],
+        log=LogMode.QUIET,
+        userland_options=UserlandOptions(sudo_form=sudo_form),
+    )
+    typed: list[dict] = []
+    pending = list(answers)
+
+    async def _exec_one(cmd, timeout, log=LogMode.NORMAL, user=None, **kw):
+        typed.append({"cmd": cmd, **kw})
+        rc = pending.pop(0) if pending else 0
+        status = Status.Success if rc == 0 else Status.Failed
+        return CommandResult(status=status, output="", command=cmd, retcode=rc)
+
+    host._exec_one = _exec_one
+    return host, typed
+
+
+def _sudo_questions(typed: "list[dict]") -> "list[dict]":
+    return [t for t in typed if ' -l "${SHELL:-/bin/sh}"' in t["cmd"]]
+
+
+@pytest.mark.asyncio
+async def test_a_pinned_sudo_form_is_asked_inside_measuring(monkeypatch):
+    device = _Device(applets=list(PROBED_APPLETS))
+    host, typed = _sudo_host(monkeypatch, device, sudo_form="shell", answers=[_REFUSED_HELD])
+
+    async with host.measuring() as ul:
+        await ul.resolve()
+        verdict = await host._verify_sudo_form(None, declared="shell")
+
+    assert (verdict.name, verdict.declared, verdict.state, verdict.measured) == (
+        "sudo_form",
+        "shell",
+        "contradicted",
+        "validate",
+    )
+    assert len(_sudo_questions(typed)) == 1
+    assert len(typed) == 1, "the password was answered more than once"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "declared", "state", "measured"),
+    [
+        (0, "shell", "verified", "shell"),
+        # Allowed the shell: whether sudo keeps a timestamp was never shown (A4).
+        (0, "validate", "unchecked", None),
+        (_REFUSED_HELD, "validate", "verified", "validate"),
+    ],
+)
+async def test_a_pinned_sudo_form_that_works_is_verified(
+    monkeypatch, answer, declared, state, measured
+):
+    device = _Device(applets=list(PROBED_APPLETS))
+    host, typed = _sudo_host(monkeypatch, device, sudo_form=declared, answers=[answer])
+
+    async with host.measuring() as ul:
+        await ul.resolve()
+        verdict = await host._verify_sudo_form(None, declared=declared)
+
+    assert (verdict.state, verdict.measured) == (state, measured)
+    assert len(_sudo_questions(typed)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "device",
+    [
+        _Device(retcode=1, applets=list(PROBED_APPLETS)),
+        _Device(raises=OSError("channel refused")),
+    ],
+    ids=["elevation-none", "elevation-unsettled"],
+)
+async def test_sudo_form_is_not_asked_without_settled_sudo_elevation(monkeypatch, device):
+    host, typed = _sudo_host(monkeypatch, device, sudo_form="shell", answers=[0])
+
+    async with host.measuring() as ul:
+        await ul.resolve()
+        verdict = await host._verify_sudo_form(None, declared="shell")
+
+    assert verdict.state == "unchecked"
+    assert verdict.measured is None
+    assert "elevation" in verdict.reason
+    assert _sudo_questions(typed) == []
+
+
+@pytest.mark.asyncio
+async def test_a_refused_password_leaves_sudo_form_unchecked(monkeypatch):
+    device = _Device(applets=list(PROBED_APPLETS))
+    host, typed = _sudo_host(monkeypatch, device, sudo_form="validate", answers=[_REFUSED_UNHELD])
+
+    async with host.measuring() as ul:
+        await ul.resolve()
+        verdict = await host._verify_sudo_form(None, declared="validate")
+
+    assert verdict.state == "unchecked"
+    assert verdict.measured is None
+    assert f"sudo refused {_PROBE_LOGIN!r}" in verdict.reason
+    # The password went out once, inside the one question, and nothing followed it.
+    (question,) = typed
+    assert question["exec_input"].credential is True
+
+
+@pytest.mark.asyncio
+async def test_an_unsettled_elevation_never_asks_the_undeclared_sudo_form(monkeypatch):
+    """An assumed ``sudo`` never sends the password (A9): nothing is asked, and why is said."""
+    _survey_of(monkeypatch)
+    device = _Device(raises=OSError("channel refused"))
+    host, typed = _sudo_host(monkeypatch, device, sudo_form=None, answers=[0])
+
+    result = await host.probe()
+
+    assert _sudo_questions(typed) == []
+    assert "the elevation was not measured" in _text(result.value)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_password_is_never_sent_again_in_the_same_probe(monkeypatch):
+    """After sudo refused the password, the survey's elevation is refused too (A3).
+
+    Driven through the real ``UnixHost.probe`` with a written pin: the
+    survey (stubbed) reads the one eligibility check its inventory reads.
+    """
+    from otto.host.survey.engine import Survey
+    from otto.host.userland import elevation_unusable
+
+    device = _Device(applets=list(PROBED_APPLETS))
+    host, typed = _sudo_host(monkeypatch, device, sudo_form=None, answers=[_REFUSED_UNHELD])
+    seen: list = []
+
+    async def fake_run_survey(h, *, user=None, scan_ports=None):
+        seen.append(elevation_unusable(h.userland(), h._acting_user(None)))
+        return Survey()
+
+    monkeypatch.setattr("otto.host.survey.engine.run_survey", fake_run_survey)
+
+    await host.probe()
+
+    assert len(_sudo_questions(typed)) == 1
+    assert len(typed) == 1, "the refused password went out a second time"
+    (why,) = seen
+    assert why is not None
+    assert "does not send it again" in why
+    # The host's own resolver learned nothing from the probe.
+    assert not host._userland()._sudo_refused_by(login=_PROBE_LOGIN)
+
+
+@pytest.mark.asyncio
+async def test_a_declared_sudo_form_after_a_refusal_is_not_asked_again(monkeypatch):
+    device = _Device(applets=list(PROBED_APPLETS))
+    host, typed = _sudo_host(monkeypatch, device, sudo_form="shell", answers=[_REFUSED_UNHELD])
+
+    async with host.measuring() as ul:
+        await ul.resolve()
+        first = await host._verify_sudo_form(None, declared="shell")
+        second = await host._verify_sudo_form(None, declared="shell")
+
+    assert (first.state, second.state) == ("unchecked", "unchecked")
+    assert "does not send it again" in second.reason
+    assert len(typed) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_real_unix_host_probe_measures_its_written_pins(monkeypatch, caplog):
+    """End to end through ``UnixHost.probe`` and its own ``measuring()``: no scripted swap.
+
+    The written ``sudo_form`` holds, so it is verified and kept; the host's
+    own resolver is untouched afterwards.
+    """
+    _survey_of(monkeypatch)
+    device = _Device(applets=list(PROBED_APPLETS))
+    host, typed = _sudo_host(monkeypatch, device, sudo_form="shell", answers=[0])
+    own = host._userland()
+
+    with caplog.at_level(logging.WARNING):
+        result = await host.probe()
+
+    assert result.status is Status.Success, _warnings(caplog)
+    assert _verdict_cells(result.value)["sudo_form"] == ("shell", "verified")
+    assert json.loads("{" + _pin_text(result.value) + "}")["userland_options"]["sudo_form"] == (
+        "shell"
+    )
+    assert len(_sudo_questions(typed)) == 1
+    assert host._userland() is own
+
+
+@pytest.mark.asyncio
+async def test_the_pin_note_names_only_what_the_pin_leaves_out(monkeypatch):
+    """A15: an unanswered applet batch, ``applet_scp`` declared: the pin keeps it, so the note
+    does not say it is left out."""
+    _survey_of(monkeypatch)
+    options = UserlandOptions(applet_scp=APPLET_PRESENT)
+    result = await _scripted_report(_ScriptedHost(_userland(options, applets=None)))
+
+    pinned = json.loads("{" + _pin_text(result.value) + "}")
+    assert pinned["userland_options"]["applet_scp"] == APPLET_PRESENT
+    (note,) = [line for line in _text(result.value).splitlines() if "Left out of the pin" in line]
+    assert "applet_scp" not in note, note
+    assert "applet_nc" in note, note
+
+
+def test_the_pin_note_never_says_it_keeps_a_contradicted_key_it_drops():
+    """Fix round 2: an assumed key contradicted with nothing measured is dropped, so the note
+    must not say the pin keeps it; its own line under the pin says why it is dropped."""
+    from otto.host.userland import KeyVerdict, _CapabilityRow, _userland_pin_note
+
+    dropped = KeyVerdict(
+        name="elevation", declared="su", state="contradicted", measured=None, reason="su refused"
+    )
+    rows = [
+        _CapabilityRow("checksum", "md5sum", "probed", None),
+        _CapabilityRow("elevation", "sudo", "assumed", dropped),
+    ]
+    note = _userland_pin_note(rows, {"checksum": "md5sum", "elevation": None})
+    assert "keeps" not in note.plain, note.plain
+    assert "elevation" not in note.plain, note.plain
+
+    kept = KeyVerdict(
+        name="elevation", declared="su", state="unchecked", measured=None, reason="no answer"
+    )
+    rows[1] = _CapabilityRow("elevation", "sudo", "assumed", kept)
+    note = _userland_pin_note(rows, {"checksum": "md5sum", "elevation": "su"})
+    assert "keeps them as the entry declares them" in note.plain
+    assert "elevation" in note.plain
+
+
+@pytest.mark.asyncio
+async def test_ordinary_exec_still_skips_a_pinned_sudo_form(monkeypatch):
+    device = _Device(applets=list(PROBED_APPLETS))
+    host, typed = _sudo_host(monkeypatch, device, sudo_form="shell", answers=[])
+
+    await host.exec("id -un", sudo=True)
+
+    assert _sudo_questions(typed) == []
+    assert len(typed) == 1
+
+
+@pytest.mark.asyncio
+async def test_verifying_sudo_form_outside_measuring_is_refused(monkeypatch):
+    """Outside ``measuring()`` the resolver in force is the pin, so it would judge itself."""
+    device = _Device(applets=list(PROBED_APPLETS))
+    host, typed = _sudo_host(monkeypatch, device, sudo_form="shell", answers=[0])
+    await host._userland().resolve()
+
+    with pytest.raises(RuntimeError, match="measuring"):
+        await host._verify_sudo_form(None, declared="shell")
+    assert typed == []
+
+
+# ---------------------------------------------------------------------------
+# Measuring declared values (#2276): verdicts, warnings, one pin, exit 3
+# ---------------------------------------------------------------------------
+
+
+def _survey_of(monkeypatch, survey=None) -> None:
+    """Stub the protocol survey: *survey*, else an empty one."""
+    from otto.host.survey.engine import Survey
+
+    async def fake_run_survey(host, *, user=None, scan_ports=None):
+        return survey if survey is not None else Survey()
+
+    monkeypatch.setattr("otto.host.survey.engine.run_survey", fake_run_survey)
+
+
+def _invoke_probe(monkeypatch, host: _ScriptedHost):
+    """Run ``otto host <id> probe`` on *host* through the CLI's own dispatch seam."""
+    import rich
+    import typer
+    from rich.console import Console
+
+    import otto.host.os_profile as op
+    from otto.cli.expose import HostGroup
+    from tests._fixtures.dispatch import DispatchRunner
+
+    monkeypatch.setattr(rich, "_console", Console(width=200, color_system=None))
+    entry = op.HostClassEntry(type(host), UnixHostSpec)  # type: ignore[arg-type] — a double
+    monkeypatch.setattr(op, "HOST_CLASSES", {"scripted": entry})
+    monkeypatch.setattr("otto.cli.expose.host_class_for_id", lambda _hid: type(host))
+    app = typer.Typer(name="host", cls=HostGroup)
+
+    @app.callback(invoke_without_command=True)
+    def main(ctx: typer.Context, host_id: str = typer.Argument("")):
+        if ctx.resilient_parsing:
+            return
+        ctx.obj = host
+
+    return DispatchRunner().invoke(app, [host.id, "probe"])
+
+
+def _warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def _text(lines: list) -> str:
+    return "\n".join(str(line) for line in lines if isinstance(line, (str, Text)))
+
+
+def test_a_contradicted_host_warns_per_attribute_and_exits_3(monkeypatch, caplog):
+    """A faked device with no sudo and no bash, under a host that pins both.
+
+    One warning per attribute, never one sentence for the two; the whole
+    report still prints (both tables, the pin, the closing line); exit 3.
+    """
+    _survey_of(monkeypatch)
+    device = _Device(retcode=1, applets=list(PROBED_APPLETS))
+    host = _ScriptedHost(Userland(UserlandOptions(elevation="sudo"), device, command_frame="bash"))
+
+    with caplog.at_level(logging.WARNING):
+        r = _invoke_probe(monkeypatch, host)
+
+    assert r.exit_code == 3, r.output
+    assert _warnings(caplog) == [
+        'host dut1: command_frame is declared "bash" but measured "ash"',
+        'host dut1: elevation is declared "sudo" but measured "none"',
+    ]
+    assert "userland" in r.output
+    assert "protocols" in r.output
+    assert '"command_frame": "ash",' in r.output
+    assert '"elevation": "none"' in r.output
+    last = [line for line in r.output.splitlines() if line.strip()][-1]
+    assert "2 declared values" in last, last
+    assert "exits 3" in last, last
+
+
+@pytest.mark.asyncio
+async def test_an_agreeing_fully_pinned_host_exits_0_and_still_measured(monkeypatch, caplog):
+    """Everything pinned and everything true: no warning, exit 0, and the device was asked.
+
+    That the round happened at all is the proof ``probe`` asks even when
+    every value is declared. The pin is the one in force, unchanged.
+    """
+    _survey_of(monkeypatch)
+    first = _ScriptedHost(_userland(applets=list(PROBED_APPLETS), present=("nc",)))
+    await _scripted_report(first)
+    assert first.measured is not None
+    measured = first.measured.as_lab_json(sudo_login=_PROBE_LOGIN)
+    assert sorted(measured) == _PINNABLE, "the first round did not settle every key"
+    frame = first.measured.command_frame
+
+    device = _Device(applets=list(PROBED_APPLETS), present=("nc",))
+    host = _ScriptedHost(Userland(UserlandOptions(**measured), device, command_frame=frame))
+    with caplog.at_level(logging.WARNING):
+        result = await host.probe()
+
+    assert result.status is Status.Success
+    assert _warnings(caplog) == []
+    assert device.calls, "a fully pinned host was not measured"
+    verdicts = _verdict_cells(result.value)
+    assert {n: v for n, (_, v) in verdicts.items()} == dict.fromkeys(_ROWS, "verified")
+    assert _pinned(result.value) == measured
+    assert "cannot work on this host" not in _text(result.value)
+
+
+@pytest.mark.asyncio
+async def test_the_table_shows_one_verdict_row_per_declared_key(monkeypatch, caplog):
+    """Each declared key is judged on its own row, and a contradicted one warns alone.
+
+    The device answers yes to everything and has scp. Declared: ``su`` (works
+    beside sudo), ``checksum: absent`` and ``applet_scp: absent`` (both
+    claims the device disproves), and a ``base64_flag`` no question measures.
+    """
+    _survey_of(monkeypatch)
+    options = UserlandOptions(
+        elevation="su", checksum="absent", applet_scp="absent", base64_flag="--weird"
+    )
+    userland = _userland(options, applets=list(PROBED_APPLETS), present=("scp",))
+    with caplog.at_level(logging.WARNING):
+        result = await _ScriptedHost(userland).probe()
+
+    assert result.status is Status.Unstable
+    cells = _verdict_cells(result.value)
+    assert cells["elevation"] == ("su", "verified")
+    assert cells["checksum"] == ("absent", "contradicted")
+    assert cells[applet_capability("scp")] == ("absent", "contradicted")
+    assert cells["base64_flag"] == ("--weird", "unchecked")
+    undeclared = {n for n in cells if n not in {"elevation", "checksum", "base64_flag"}}
+    undeclared.discard(applet_capability("scp"))
+    assert {cells[n] for n in undeclared} == {("—", "—")}
+    assert _warnings(caplog) == [
+        'host dut1: applet_scp is declared "absent" but measured "present"',
+        'host dut1: checksum is declared "absent" but measured "md5sum"',
+    ]
+    text = _text(result.value)
+    assert 'base64_flag "--weird": unchecked: no question the probe asks measures' in text, text
+
+
+@pytest.mark.asyncio
+async def test_the_pin_is_one_json_object_body(monkeypatch):
+    """Contradicted → measured; verified and unchecked → declared, as written; assumed → out."""
+    _survey_of(monkeypatch)
+    options = UserlandOptions(elevation="none", stat_size="stat", base64_flag="--weird")
+    result = await _ScriptedHost(_userland(options, applets=None)).probe()
+
+    assert result.status is Status.Unstable
+    block = _pin_text(result.value)
+    parsed = json.loads("{" + block + "}")
+    assert list(parsed) == ["command_frame", "userland_options"]
+    assert not block.rstrip().endswith(","), block
+    pinned = parsed["userland_options"]
+    assert pinned["elevation"] == "sudo"
+    assert pinned["stat_size"] == "stat"
+    assert pinned["base64_flag"] == "--weird"
+    assert not [k for k in pinned if k.startswith("applet_")], pinned
+
+
+@pytest.mark.asyncio
+async def test_a_session_that_answers_nothing_under_a_declared_frame_hints_at_it(monkeypatch):
+    """The declared frame frames the session ``probe`` opens, so it may be why nothing answered."""
+    _survey_of(monkeypatch)
+    device = _Device(raises=OSError("channel refused"))
+    host = _ScriptedHost(Userland(UserlandOptions(), device, command_frame="bash"), "no answer")
+    result = await _scripted_report(host)
+
+    text = _text(result.value)
+    assert 'declared command_frame "bash"' in text, text
+    assert "check it first" in text, text
+
+
+@pytest.mark.asyncio
+async def test_no_frame_hint_when_the_session_answered(monkeypatch):
+    _survey_of(monkeypatch)
+    userland = Userland(
+        UserlandOptions(), _Device(applets=list(PROBED_APPLETS)), command_frame="bash"
+    )
+    result = await _scripted_report(_ScriptedHost(userland))
+    assert "check it first" not in _text(result.value)
+
+
+def _dead_survey(protocol: str, kind: str, state: str):
+    from otto.host.survey.engine import Survey
+    from otto.host.survey.verdict import ProtocolVerdict
+
+    row = ProtocolVerdict(
+        protocol=protocol,
+        kind=kind,
+        port=2323,
+        state=state,
+        tier="login",
+        vantage="controller",
+        detail="",
+    )
+    return Survey(
+        verdicts=[row],
+        declared_ports={protocol: 2323},
+        written_ports={protocol: 2323},
+        written_menus=frozenset({"valid_terms", "valid_transfers"}),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_no_resolver_host_with_a_dead_declared_console_exits_3(monkeypatch, caplog):
+    """A declared transfer dead on its port contradicts the entry with no userland at all.
+
+    Nothing was measured in its place, and it is the menu's only entry, so
+    the pin leaves the menu as written rather than offer an empty one, which
+    the host could not load (FR-d), and says why; the warning names what
+    killed it.
+    """
+    _survey_of(monkeypatch, _dead_survey("console", "transfer", "closed"))
+    host = _ScriptedHost(None, valid_transfers=["console"])
+    with caplog.at_level(logging.WARNING):
+        result = await host.probe()
+
+    assert result.status is Status.Unstable
+    assert _warnings(caplog) == [
+        (
+            'host dut1: valid_transfers is declared "console" but it does not work on this host'
+            " (closed on declared port 2323)"
+        )
+    ]
+    assert not [line for line in result.value if isinstance(line, str) and line.startswith('"')]
+    text = _text(result.value)
+    assert "valid_transfers is left as written" in text, text
+    assert "is left out of the pin" not in text, text
+    assert "1 declared value cannot work" in text, text
+    assert "exits 3" in text, text
+
+
+@pytest.mark.asyncio
+async def test_a_console_term_whose_own_login_failed_is_no_contradiction(monkeypatch, caplog):
+    """Only a dialling term is judged dead, in the pin and the contradictions alike."""
+    _survey_of(monkeypatch, _dead_survey("console", "term", "login-failed"))
+    host = _ScriptedHost(None, valid_terms=["console"])
+    with caplog.at_level(logging.WARNING):
+        result = await host.probe()
+
+    assert result.status is Status.Success
+    assert _warnings(caplog) == []
+
+
+def _moved_survey():
+    from otto.host.survey.engine import Survey
+    from otto.host.survey.verdict import ProtocolVerdict
+
+    def row(protocol, kind, port):
+        return ProtocolVerdict(
+            protocol=protocol,
+            kind=kind,
+            port=port,
+            state="supported",
+            tier="login",
+            vantage="controller",
+            detail="",
+        )
+
+    return Survey(
+        verdicts=[row("ssh", "term", 2222), row("snmp", "monitor", 1161)],
+        declared_ports={"ssh": 22, "snmp": 161},
+        working_ports={"ssh": 2222, "snmp": 1161},
+        supported=["snmp", "ssh"],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("withheld", [True, False], ids=["withheld", "nothing-withheld"])
+async def test_a_pasted_table_names_the_keys_its_entry_writes_that_the_pin_cannot_print(
+    monkeypatch, withheld
+):
+    """Pasting replaces a table whole, so keys the record withholds would vanish unannounced.
+
+    One note per table names them; their values never reach the output.
+    """
+    from types import SimpleNamespace
+
+    _survey_of(monkeypatch, _moved_survey())
+    entry: dict = {"ssh_options": {"port": 22}, "snmp": {"port": 161}}
+    if withheld:
+        entry["ssh_options"]["extra"] = {"Ciphers": "SECRET-CIPHER-VALUE"}
+        entry["snmp"]["community"] = "SECRET-COMMUNITY"
+    record = {"ssh_options": {"port": 22}, "snmp": {"port": 161}}
+    monkeypatch.setattr("otto.host.lab_record.host_record", lambda _host: record)
+    host = _ScriptedHost(None, valid_terms=["ssh"])
+    host.lab_entry = SimpleNamespace(entry=entry)
+
+    result = await _scripted_report(host)
+
+    text = _text(result.value)
+    notes = [line for line in text.splitlines() if "not printed" in line]
+    if withheld:
+        assert notes == [
+            'snmp: the entry\'s "community" is not printed; keep it when you paste',
+            'ssh_options: the entry\'s "extra" is not printed; keep it when you paste',
+        ]
+    else:
+        assert notes == []
+    assert "SECRET" not in text, text
+    assert json.loads("{" + _pin_text(result.value) + "}") == {
+        "snmp": {"port": 1161},
+        "ssh_options": {"port": 2222},
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_resolver_without_a_measuring_seam_is_named_and_judges_nothing(monkeypatch, caplog):
+    """``_userland()`` answers but ``measuring()`` does not: say so, verify nothing, exit by the
+    survey alone."""
+
+    class _NoSeam(_ScriptedHost):
+        measuring = UserlandHost.measuring
+
+    _survey_of(monkeypatch)
+    device = _Device(retcode=1, applets=list(PROBED_APPLETS))
+    host = _NoSeam(Userland(UserlandOptions(elevation="sudo"), device, command_frame="bash"))
+    with caplog.at_level(logging.WARNING):
+        result = await host.probe()
+
+    assert result.status is Status.Success
+    assert _warnings(caplog) == []
+    assert device.calls == [], "a host with no measuring seam had its pins asked anyway"
+    text = _text(result.value)
+    assert "no measuring seam" in text, text
+    assert "builds no Userland" not in text, text
+    assert '"userland_options"' not in text, text

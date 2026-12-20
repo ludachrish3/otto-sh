@@ -11,8 +11,9 @@ lab's hosts step by step, see {doc}`../../../configuration/lab/probing-hosts`.
 The survey runs after the {doc}`userland section <userland>` and
 prints one table, a few footnotes, one terminal-mapping line per term it
 opened a shell session on, the lines on {ref}`otto's own commands
-<own-commands-survey>`, a drift table when something disagrees with the lab
-record, and a pasteable pin.
+<own-commands-survey>`, and a drift table when something disagrees with the lab
+record. What it has to pin goes into `probe`'s one {ref}`pin <protocol-survey-pin>`
+at the end of the report.
 
 ```bash
 otto host <id> probe
@@ -155,8 +156,12 @@ survey reports as drifted from the lab record or suggests that you pin
 ## Owners, and running as root
 
 Owner names for root-owned daemons need root. The inventory runs elevated
-only when the userland resolved `sudo` or `su` **and** the cred can answer
-the prompt; otherwise it runs plain and the report says so:
+only when `probe` measured `sudo` or `su` **and** the cred can answer the
+prompt, and never after sudo refused the password in the same `probe`;
+otherwise it runs plain and the report says so. It elevates by the measured
+mechanism, not a declared `elevation`, so a host that declares `su` because
+its login may not use sudo still gets one `sudo` attempt here when sudo is
+installed:
 
 ```text
 owners incomplete: inventory ran as 'admin' without root; run otto host <id> probe --user root for owner names
@@ -191,16 +196,80 @@ footnote — the hint that a device may be misfiled as embedded. On a
 Zephyr 3.7 guest a dead port reads `timeout`, not `closed`: its stack
 answers a SYN to a closed port badly.
 
+(protocol-survey-drift)=
+
+## Drift and contradictions
+
+The drift table lists every way the survey disagrees with the host's lab
+record, one row each:
+
+| drift | meaning |
+|---|---|
+| `declared-but-dead` | a protocol in `valid_terms` or `valid_transfers` answered dead on its port; the detail says how, and whether the entry writes that port (`closed on declared port 22`) or only inherits a default (`closed on inherited port 23`) |
+| `working-but-undeclared` | a protocol the menus do not name was found supported |
+| `working-on-other-port` | a protocol in the menus was found supported on one other port, and the entry writes no port for it, so it inherits a default |
+
+Only what the entry writes is declared: a port it writes
+(`<protocol>_options.port`, `snmp.port`), and a `valid_terms` or
+`valid_transfers` list it writes. A default it inherits, from otto's own
+defaults or from an OS profile, is not declared. These count as
+contradictions, each with one warning, toward `probe`'s
+{ref}`exit 3 <probe-exit-code>`:
+
+- a dialling term or a transfer that is `declared-but-dead`, supported on no
+  other port, and in a menu the entry writes (a non-dialling term such as
+  `console` is never judged dead);
+- a login the host refused (`login-failed`) on a menu protocol: the
+  contradiction is about the login, not the menu, so the warning names it as
+  `ssh login "admin"` and the cred is what to fix. Under `--user` the login
+  is another one, so it is not judged;
+- a written port whose protocol was found supported on exactly one other
+  port;
+- a declared {ref}`netcat strategy <netcat-strategy-probe>` that fails when
+  it is run.
+
+`working-but-undeclared` and `working-on-other-port` are drift only, and so
+is a dead entry of a menu the entry inherits: they change the pin but print
+no warning and leave the exit code alone.
+
+(protocol-survey-pin)=
+
 ## The pin
 
-Recon once, then pin. When something differs from the lab record, or the
-survey measured a {ref}`netcat strategy <netcat-strategy-probe>` (without
-`--user`), the report ends with a plain-text block to paste into the
-host's entry:
+Recon once, then pin. The survey's members join the userland members in
+`probe`'s one pin block ({ref}`userland-capabilities` describes the block
+and its order). Each is a JSON member to paste into the host's entry as it
+stands. A host that writes port 22 for ssh and writes a `valid_terms` with
+`telnet` first, where the survey found ssh only on 2222 and telnet closed:
 
 ```text
-valid_terms = ["ssh"]
+WARN     host dut1: valid_terms is declared "telnet" but it does not work on this host (closed on
+         inherited port 23)
+WARN     host dut1: ssh_options.port is declared "22" but measured "2222"
+```
+
+```text
+                                drift
+╭──────────┬──────┬───────────────────┬─────────────────────────────╮
+│ protocol │ kind │ drift             │ detail                      │
+├──────────┼──────┼───────────────────┼─────────────────────────────┤
+│ ssh      │ term │ declared-but-dead │ closed on declared port 22  │
+│ telnet   │ term │ declared-but-dead │ closed on inherited port 23 │
+╰──────────┴──────┴───────────────────┴─────────────────────────────╯
+```
+
+The block ends with the survey's members, after the userland ones, and the
+lines under it:
+
+```text
+"valid_terms": ["ssh"],
 "ssh_options": {"port": 2222}
+
+ssh_options: the entry's "extra" is not printed; keep it when you paste
+
+valid_terms "telnet" is left out of the pin: it does not work on this host (closed on inherited port 23), and nothing was measured in its place.
+
+2 declared values cannot work on this host (each is warned above), so probe exits 3.
 ```
 
 A pinned menu is the host's own menu, in the host's own order, with only
@@ -213,8 +282,21 @@ the changes the survey has evidence for:
   at the end.
 
 Everything else keeps its place: an entry whose state is an unknown, an
-entry the survey has no row for, and a term the survey cannot dial, such as
-`console`. A menu with nothing to change is not printed.
+entry the survey has no row for, a term the survey cannot dial, such as
+`console`, and an entry whose only fault is a refused login (the cred is
+wrong, not the protocol). A menu with nothing to change is not printed.
+
+The pinned menu always loads, so two cases keep entries that do not work,
+each with a line under the pin that says why:
+
+- the entry's own `term` or `transfer` stays in its list, since a `term`
+  outside `valid_terms` cannot load: change the field by hand to drop it;
+- a menu in which nothing works and nothing was found in its place is left
+  out of the pin, as an empty list cannot load:
+
+  ```text
+  valid_terms is left as written: none of ["ssh", "telnet"] works on this host and nothing was found working in its place, so a pinned list would be empty, which the host cannot load. Fix it by hand.
+  ```
 
 The order is kept because it decides the default: otto uses the first entry
 of `valid_terms` and of `valid_transfers` unless the host's `term` or
@@ -225,9 +307,13 @@ when the declared one is dead. To make a newly found protocol the first
 choice, move it to the front by hand.
 
 A `*_options` fragment appears for a protocol whose working port differs
-from the declared one (`"snmp": {"port": N}` for the monitoring block), and
-an `nc_options` fragment also when the survey measured a netcat strategy
-without `--user`.
+from the declared one (`"snmp": {...}` for the monitoring block), and an
+`nc_options` fragment also when the survey measured a netcat strategy
+without `--user`. A fragment is the whole table as the entry writes it, with
+the survey's changes over it, because pasting replaces the entry's table
+whole. Keys withheld from lab output, such as `*_options.extra`,
+`ftp_options.ssl` or `snmp.community`, are never printed; the note under the
+pin names each one the entry writes, so you keep it when you paste.
 Two or more supported ports that
 are all undeclared produce no fragment at all — just a footnote naming the
 choice: `ssh: supported on 2222 and 2223; choose one in ssh_options.port`.
@@ -241,12 +327,16 @@ another netcat) and the session is not a console, it also measures which {doc}`n
 a port strategy for finding a free port (`port_strategy`) and a listener
 check for confirming the listener is up (`listener_check`). It tries each
 one whose tool is on the host, in the `auto` order, and keeps the first
-that works. To measure the listener checks, the probe opens one netcat
+that works. A strategy that `nc_options` declares is run on its own first,
+then the ladder is walked as for `auto`: the first strategy that works there
+says nothing about whether the declared one does. To measure the listener checks, the probe opens one netcat
 listener on a free port for a moment, asks each listener check to count it,
 and closes it. Once it is closed, nothing of it is left on the host.
 
 A measured strategy goes into the pin, in the same `nc_options` fragment
-as a moved `port`:
+as a moved `port`. A declared strategy that works, or that could not be
+checked, stays in the fragment as written, even where the ladder found
+another first:
 
 ```text
 "nc_options": {"port_strategy": "ss", "listener_check": "ss"}
@@ -261,21 +351,30 @@ The listener is opened on any Unix host that has netcat, whatever the
 host's own `transfer` setting is. There is no option to turn it off. It
 stays open only for the few commands the listener checks take. If otto
 loses the session before closing it, and the host can install a lifetime
-cap, the listener ends by itself within 90 seconds of its start. When the
-port strategy is pinned and the listener check is not, the pinned port
-strategy runs once to find the port.
+cap, the listener ends by itself within 90 seconds of its start. A declared
+listener check is asked to count that listener whatever its tool.
 
 Under `--user` the listener is opened and the strategies are measured as
 that user, so each gets a line of its own and none goes into the pin, which
 applies to every login of the host: run the probe without `--user` to get
 one.
 
+Each declared strategy gets a line saying what running it showed:
+
+- `nc port_strategy: "proc" is declared and works` — the declared strategy
+  ran and worked; the pin keeps it.
+- `nc port_strategy: "proc" is declared and does not work: <reason>` — it
+  ran and failed. That is a contradiction: one warning, and `probe` exits 3.
+  The pin carries the strategy the ladder measured in its place, or leaves
+  the key out, with a line saying so, when the ladder measured none.
+- `nc port_strategy: "proc" is declared and was not measured: <reason>` —
+  no definite answer: a timeout, a lost session, the survey budget, a
+  `custom` strategy (the entry's own command, which the probe does not run),
+  or `--user` (measured as another login, which says nothing about the
+  host's own). It stays in the pin as written.
+
 A strategy that is not in the pin gets a line of its own above it:
 
-- `nc port_strategy: "proc" is declared in nc_options, so it was not
-  measured` — the entry already pins that strategy, so the survey reports
-  it as declared and does not measure it. For a pinned `listener_check`, no
-  listener is opened.
 - `nc listener_check: not measured: <reason>` — nothing was measured; the
   reason says why (one line names both options when they share it), for
   example that `nc` is not supported, that no strategy's tool is on the

@@ -111,7 +111,7 @@ async def test_a_refused_probe_propagates_and_settles_nothing():
     with pytest.raises(PasswordRefusedError):
         await u.resolve_sudo_form(login="admin", probe=probe)
     assert not u.sudo_form_known(login="admin")
-    assert u.sudo_form_unread(login="admin") == "the password was refused"
+    assert u.sudo_form_unread(login="admin") == "the password was refused: refused"
     with pytest.raises(RuntimeError, match="resolve_sudo_form"):
         _ = u.sudo_form(login="admin")
 

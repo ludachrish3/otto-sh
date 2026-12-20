@@ -3483,8 +3483,15 @@ def render_leaf_value(value: Any, policy: "RenderPolicy | None" = None) -> None:
     A ``Status.NotRun`` result is a dry run's decline, not a failure: it is
     announced, never parsed, and never turned into a non-zero exit (the
     library-facing 255 answers a different question than the user's).
+
+    A ``Status.Unstable`` result is a whole answer that found something wrong
+    (``otto host <id> probe`` on lab data the device contradicts): its value
+    renders exactly as an ok result's would, and only then does the exit code
+    (3) say what was found; one with no value prints its message instead.
+    It is the one rule for that status.
     """
     from rich import print as rprint
+    from rich.text import Text
 
     from ..result import CliReport, Result
     from ..utils import Status
@@ -3493,12 +3500,19 @@ def render_leaf_value(value: Any, policy: "RenderPolicy | None" = None) -> None:
         if value.status is Status.NotRun:
             _render_dry_run_decline(value)
             return
-        if value.is_ok:
+        if value.is_ok or value.status is Status.Unstable:
+            # A verb's completion message says it went well, so an unstable
+            # answer prints its value instead.
             _render_ok_result(
                 value,
-                policy.success if policy else None,
+                policy.success if policy and value.is_ok else None,
                 literal=policy.literal if policy else False,
             )
+            if not value.is_ok:
+                if value.msg and _payload_or_decline(value) is None:
+                    # No payload to print: the message is what was found.
+                    rprint(Text(value.msg))
+                raise typer.Exit(value.exit_code)
             return
         _render_failed_result(value)
         return

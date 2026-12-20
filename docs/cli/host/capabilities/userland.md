@@ -16,67 +16,185 @@ round the first time a fresh host object needs one — cheap on a server, slow o
 a BusyBox device — and they can be *pinned* in that host's `userland_options`
 so the round never happens again.
 
-`probe` is how you get the pin:
+`probe` is how you get the pin, and how you check one:
 
 ```text
 otto host <id> probe
 ```
 
-It resolves the capabilities and prints two things, then the same call's
-{doc}`protocol survey <protocols>` right after them. First a reading of
-every capability with its value **and its source**:
+It measures every capability, including the ones the host already declares,
+and prints a table, then the same call's {doc}`protocol survey <protocols>`,
+then one pin to paste. Ordinary commands trust what is declared and never
+ask the device about it; only `probe` measures a declared value.
+
+## The table
+
+The table has one row per capability: the value the device gave, where that
+value came from, what the host's entry declares for it, and whether the
+declared value holds. This host declares `elevation: su`, `checksum: absent`
+and a `base64_flag` of `--weird`:
 
 ```text
-capability       value      source
-applet_base64    present    probed
-applet_nc        present    probed
-applet_scp       absent     probed
-base64_flag      -d         probed
-checksum         md5sum     probed
-command_frame    bash       probed
-elevation        sudo       probed
-stat_size        stat       probed
-sudo_form        shell      probed
-timeout_style    coreutils  probed
+                             userland
+╭─────────────────┬───────────┬────────┬──────────┬──────────────╮
+│ capability      │ value     │ source │ declared │ verdict      │
+├─────────────────┼───────────┼────────┼──────────┼──────────────┤
+│ applet_base64   │ absent    │ probed │ —        │ —            │
+│ applet_nc       │ absent    │ probed │ —        │ —            │
+│ applet_poweroff │ absent    │ probed │ —        │ —            │
+│ applet_scp      │ present   │ probed │ —        │ —            │
+│ applet_shutdown │ absent    │ probed │ —        │ —            │
+│ applet_uudecode │ absent    │ probed │ —        │ —            │
+│ applet_uuencode │ absent    │ probed │ —        │ —            │
+│ base64_flag     │ absent    │ probed │ --weird  │ unchecked    │
+│ checksum        │ md5sum    │ probed │ absent   │ contradicted │
+│ command_frame   │ bash      │ probed │ —        │ —            │
+│ elevation       │ sudo      │ probed │ su       │ verified     │
+│ stat_size       │ stat      │ probed │ —        │ —            │
+│ sudo_form       │ shell     │ probed │ —        │ —            │
+│ timeout_style   │ coreutils │ probed │ —        │ —            │
+╰─────────────────┴───────────┴────────┴──────────┴──────────────╯
 ```
 
-The source is the actionable column. `declared` means the value is already
-pinned in this host's entry and is never re-probed; `probed` means
-the device answered, so it is worth pinning; `assumed` means otto could not ask
-and the value is only what otto did before it asked anything.
+`source` is `probed` when the device answered, so the value is worth pinning,
+and `assumed` when otto could not ask, so the value is only what otto did
+before it asked anything. `declared` is what this host's entry in its lab
+file or template pins, or `—` when it pins nothing.
 
-Then the pasteable payload — the settled answers, under the keys a `lab.json`
-host entry carries:
+(probe-verdicts)=
+
+### Verdicts
+
+Every key the host declares in `userland_options`, and its `command_frame`
+and `sudo_form`, is judged on its own by trying the declared value itself:
+
+`verified`
+: The declared value works on this host. It may differ from the value
+  column: above, `su` works although otto would choose `sudo`, and the pin
+  keeps `su`.
+
+`contradicted`
+: The measurement shows the declared value cannot work: the declared tool or
+  form is refused or missing, or the entry declares a tool `absent` that the
+  host has, as `checksum` above does.
+
+`unchecked`
+: No definite answer came: a question timed out, the session was lost, or no
+  question otto asks measures the declared value. The declared value stays as
+  written.
+
+A row with no declaration reads `—`. Under the table, one line gives the
+reason for each declared value that is not `verified`:
+
+```text
+base64_flag "--weird": unchecked: no question the probe asks measures '--weird'; it tells apart ['-d', '--decode', 'absent'].
+checksum "absent": contradicted: `md5sum < /dev/null` exited 0.
+```
+
+Each contradiction is also logged as one warning, before the report:
+
+```text
+WARN     host dut1: checksum is declared "absent" but measured "md5sum"
+```
+
+(probe-exit-code)=
+
+### Why probe exits with code 3
+
+`probe` exits with code 3 (`Status.Unstable`) when any declared value is contradicted,
+in the userland table or in the {ref}`protocol survey <protocol-survey>`.
+The whole report still prints, and its last line says how many:
+
+```text
+1 declared value cannot work on this host (each is warned above), so probe exits 3.
+```
+
+To fix the lab file, paste {ref}`the pin <probe-pin>`: it carries the
+measured value in place of each contradicted one. With no contradiction it
+exits 0, whatever else the report says. A partial table, an unchecked value
+and a host with no userland resolver are all answers, not failures. A loop over a lab's hosts can stop on exit 3 and
+leave the rest alone.
+
+(probe-pin)=
+
+## The pin
+
+The report ends with one pin for the whole host: JSON members, in the keys a
+host entry carries, joined by commas, to paste into the entry as they stand.
+For the host above:
 
 ```json
 "command_frame": "bash",
 "userland_options": {
-  "elevation": "sudo",
+  "applet_base64": "absent",
+  "applet_nc": "absent",
+  "applet_poweroff": "absent",
+  "applet_scp": "present",
+  "applet_shutdown": "absent",
+  "applet_uudecode": "absent",
+  "applet_uuencode": "absent",
+  "base64_flag": "--weird",
+  "checksum": "md5sum",
+  "elevation": "su",
+  "stat_size": "stat",
   "sudo_form": "shell",
-  "timeout_style": "coreutils",
-  "applet_base64": "present"
+  "timeout_style": "coreutils"
 }
 ```
 
-Paste that into the host's entry and the next connection issues no probe at
-all. See {doc}`../../../configuration/host-options` for where the table lives and how it layers.
+The members come in this order: `command_frame`, `userland_options`, then the
+survey's members (`valid_terms`, `valid_transfers` and the `*_options` or
+`snmp` fragments, see {ref}`the survey's pin <protocol-survey-pin>`). Paste
+them into the host's entry and the next connection issues no probe at all.
+See {doc}`../../../configuration/host-options` for where the table lives and
+how it layers.
+
+What the pin writes for each value:
+
+- **Measured, not declared:** the measured value, when it is `probed`.
+- **Declared and verified, or declared and unchecked:** the declared value,
+  as written. Pasting never swaps a working choice for otto's own preference,
+  and never removes a value nothing showed to be wrong.
+- **Declared and contradicted:** the measured value in its place
+  (`"checksum": "md5sum"` above). When nothing was measured in its place, the
+  key is left out, and a line under the pin says so and why. The entry's own
+  `command_frame` stays when the pin has none, so that line also tells you to
+  remove it by hand.
+- **Assumed:** left out. Inside a JSON payload a guess is indistinguishable
+  from a measurement, so the table is the only place an assumed value shows.
+  A host that could answer nothing prints no userland members and says why.
+  Don't pin an assumed value by hand: ordinary commands never ask about a
+  pinned value again, so a guess would stick.
+
+Pasting a table replaces the entry's own table whole. The pin never prints
+a secret or a key that is withheld from lab output (`*_options.extra`,
+`ftp_options.ssl`, `sftp_options.env`, `snmp.community`). When the entry
+writes one in a table the pin carries, a note under the pin names the key
+(never its value), so you keep it when you paste:
+
+```text
+ssh_options: the entry's "extra" is not printed; keep it when you paste
+```
 
 The shell is the one answer pinned outside the table. `command_frame` is the
-host's own key ({doc}`../../../configuration/lab/host-fields`): a host that
-declares it is never probed for it, and it is also what frames the host's
-sessions. A measured shell does not change how sessions are framed: sessions on a host
-that declares no `command_frame` are framed as bash until you paste the pin.
-On an `os_type: unix` host whose measured shell is not bash, the probe also
-prints a note that the built-in `busybox` profile exists ({doc}`../../../configuration/os-profiles`); the note
-is prose, never part of the pin.
+host's own key ({doc}`../../../configuration/lab/host-fields`): it is also
+what frames the host's sessions, and ordinary commands never ask about it
+when it is declared. A measured shell does not change how sessions are
+framed: sessions on a host that declares no `command_frame` are framed as
+bash until you paste the pin. `probe` frames its own session by the declared
+`command_frame` too, so when a host declares one and nothing answered, the
+report says the frame may be the cause and to check it first. On an
+`os_type: unix` host whose measured shell is not bash, the probe also prints
+a note that the built-in `busybox` profile exists
+({doc}`../../../configuration/os-profiles`); the note is prose, never part
+of the pin.
 
-**Assumed values are absent from the payload.** The reading above the payload
-is where those values are visible, labelled for what they are. A host that
-could answer nothing prints an empty pin and says why. Don't pin an assumed
-value by hand: a pinned value is never re-probed, so a guess would stick.
-
-`LocalHost`, `DockerContainerHost`, and `EmbeddedHost` build no capability resolver at all, so
-`probe` on those reports that plainly instead of printing a pin.
+`LocalHost`, `DockerContainerHost`, and `EmbeddedHost` build no capability
+resolver at all, so `probe` on those says so plainly and pins no userland
+value. A host class that has a resolver but no way to measure without its
+pins (it overrides `_userland()` but not `measuring()`) is named as such:
+none of its declared values is checked or pinned. Either way the protocol
+survey still runs, and its contradictions alone decide exit 3.
 
 (userland-when-otto-asks)=
 
@@ -85,10 +203,16 @@ value by hand: a pinned value is never re-probed, so a guess would stick.
 The answers are cached in memory for the host object's lifetime, which is
 normally one otto command, and nothing persists between commands, so the next
 command that needs one asks the device again. Capabilities that got no answer
-may be asked again after a cooldown. `sudo_form` is measured separately, once
-per login ({ref}`below <sudo-form>`).
+may be asked again after a cooldown. A question that timed out, never ran or
+lost its session got no answer: the capability stays `assumed` and is asked
+again after the cooldown, never taken as a "no". `sudo_form` is measured
+separately, once per login ({ref}`below <sudo-form>`).
 
-A declared value is never measured again, not even by `probe`. Pinning stops
+`probe` asks one round and never asks it again, cooldown or not, so every
+verdict, the table and the pin read the same answers: a capability it could
+not ask stays `unchecked` (or `assumed`) for that run.
+
+Ordinary commands never measure a declared value; only `probe` does. Pinning stops
 the userland probes for the values you pin, and only those: it does not turn off
 other discovery, such as `$HOME` discovery for staging or terminal calibration
 when a session opens. Ordinary commands never repeat the protocol survey; only
@@ -157,7 +281,23 @@ reason, the `exec` uses the default `shell`, and the next `exec` asks again.
 A refused password fails that `exec` without a second try in the same call;
 every later `exec` tries once, so count those against the account's lockout. A session that is
 already root asks nothing (`unmeasured` in `probe`) and uses `shell`. The row
-appears only on a host whose elevation is `sudo`.
+appears on a host whose measured elevation is `sudo`, and on any host that
+declares `sudo_form`.
+
+`probe` asks this question even when `sudo_form` is declared, as long as the
+measured elevation is `sudo`, and judges the declared form
+({ref}`probe-verdicts`). A declared `shell` is `contradicted` when sudo
+accepted the password and refused the shell. A declared `validate` is
+`verified` when sudo accepted the password, refused the shell and kept a
+timestamp, which is what `validate` runs on; when sudo let the login run the
+shell, that answer does not show sudo keeps a timestamp at all, so the
+declared `validate` is `unchecked`. An unread answer, or a session that is
+already root, leaves the declared form `unchecked`.
+
+`probe` sends the password only on a measured elevation: when its round
+could not settle the elevation, it asks no sudo question, declared form or
+not, and says why. Once sudo refuses the password, `probe` sends it no
+second time: the protocol survey's inventory then runs without root.
 
 otto never switches forms on its own. When the host's sudo refuses the form,
 the `exec` returns sudo's refusal (`Sorry, user ... is not allowed to execute

@@ -224,17 +224,21 @@ lab to match, or widen `lab_patterns` in `[project]` (regexes, whole-name match)
 Once the host answers, `otto --lab bench host devbox probe` prints each capability
 it measured, then a pin to paste: JSON members such as `"command_frame": "bash"` and
 `"userland_options": {...}`. Paste them into that host's entry in the lab file, then
-probe again: the pasted values now read `declared`. Unpinned, every command that
+probe again: each pasted value shows in the `declared` column as `verified`. A
+declared value the host shows cannot work is `contradicted`: probe warns and exits
+3, and its pin carries the measured value. Unpinned, every command that
 needs the host's userland probes it again. A partial pin is normal: leave out what
 the probe did not settle, and never fill a value in by hand. `local`, embedded and
 container hosts need no pin.
 
-**Mistake: reading a probe that could not connect as a result.** `probe` exits 0
-either way. It connected when its term protocol's row (`ssh` by default) in the
+**Mistake: reading a probe that could not connect as a result.** Its exit code does
+not tell you: it exits 3 when the host refuses the ports and menus its entry
+writes, as below, and 0 when they only time out or the entry inherits them. Don't
+paste its pin, which drops what it could not reach. It connected when its term protocol's row (`ssh` by default) in the
 protocols table reads `supported`, detail `login '<user>': session opened` (the
 table may wrap it over two lines), and the values read `probed`. If it could not,
-every value reads `assumed`, it says `Nothing settled, so there is nothing to pin`,
-and that row says why:
+every value reads `assumed`, it says `Nothing settled, so otto offers no measured
+value to pin`, and that row says why:
 
 ```text
 │ protocol │ kind     │ port │ state      │ tier    │ vantage     │ detail                         │

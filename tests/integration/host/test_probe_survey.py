@@ -96,7 +96,7 @@ async def test_test1_reports_its_real_menu_and_only_shell_drifts(host1):
     assert s.nc_rungs.failed == [], s.nc_rungs
     assert s.nc_rungs.listener_left == "", s.nc_rungs
     assert menu_pin(host1.valid_terms, host1.valid_transfers, s) == [
-        'valid_transfers = ["scp", "sftp", "ftp", "nc", "shell"]',
+        '"valid_transfers": ["scp", "sftp", "ftp", "nc", "shell"]',
         '"nc_options": {"port_strategy": "ss", "listener_check": "ss"}',
     ], s
     assert not any(f.startswith("inventory failed") for f in s.footnotes), s.footnotes
@@ -109,7 +109,7 @@ async def test_test1_reports_its_real_menu_and_only_shell_drifts(host1):
 async def test_a_dead_declared_ftp_port_drifts_and_the_inventory_finds_the_real_one():
     """test1 with ftp_options.port deliberately wrong.
 
-    Declared-but-dead on 2121 — dialed before any login is tried, and reported
+    Dead on 2121 — dialed before any login is tried, and reported
     by the inventory that outranks that dial — discovered on 21, and a pin
     fragment naming the port the inventory found.
     """
@@ -129,8 +129,10 @@ async def test_a_dead_declared_ftp_port_drifts_and_the_inventory_finds_the_real_
     assert dead.detail.startswith("nothing bound on :2121"), dead
     assert _row(s, "ftp", 21).state == "supported", [v for v in s.verdicts if v.protocol == "ftp"]
     assert s.working_ports == {"ftp": 21}
+    # test1's entry writes no ftp_options (the port is replaced at runtime),
+    # so 2121 is inherited, not declared: one fact, one row.
     rows = drift_rows(host.valid_terms, host.valid_transfers, s)
-    assert any(r.protocol == "ftp" and r.drift == "declared-but-dead" for r in rows), rows
+    assert [r.drift for r in rows if r.protocol == "ftp"] == ["working-on-other-port"], rows
     assert '"ftp_options": {"port": 21}' in menu_pin(host.valid_terms, host.valid_transfers, s)
 
 

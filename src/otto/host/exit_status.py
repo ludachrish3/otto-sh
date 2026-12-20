@@ -66,6 +66,18 @@ def gave_no_exit_status(result: CommandResult) -> bool:
     return result.timed_out or result.retcode == -1
 
 
+def answered_nothing(result: CommandResult) -> bool:
+    """Return whether *result* answers no question: no exit status, or any negative one.
+
+    :func:`gave_no_exit_status`, widened to every negative exit, for a
+    reader that takes the exit code alone as its answer (the userland
+    probes). A shell's own status is never negative, so a negative one is
+    otto's or the transport's, and reading it as a no would turn "could not
+    ask" into "the device has none of it".
+    """
+    return gave_no_exit_status(result) or result.retcode < 0
+
+
 def ran_to_its_end(result: CommandResult) -> bool:
     """Return whether *result* is of a command that ran to its end, so its output is its answer.
 

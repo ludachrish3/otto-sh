@@ -39,6 +39,9 @@ class Userland:
     def is_settled(self, *, name):
         return self._settled
 
+    def _sudo_refused_by(self, *, login):
+        return False
+
     def has_applet(self, *, applet):
         return {"scp": self._scp, "nc": self._nc}[applet]
 

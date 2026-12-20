@@ -225,6 +225,37 @@ def test_sync_leaf_return_value_shares_the_render_path():
     assert "backend down" in r.output
 
 
+def test_unstable_renders_its_report_then_exits_3():
+    """``Status.Unstable`` is a full answer that found something wrong: print it all, exit 3.
+
+    The value renders exactly as an ok one would (no red message in its
+    place), and only then does the exit code say what was found.
+    """
+    app = typer.Typer(name="unstable-tool")
+
+    @app.command()
+    async def survey() -> Result:
+        return Result(status=Status.Unstable, value=["first line", "second line"])
+
+    r = DispatchRunner().invoke(app, [])
+    assert r.exit_code == 3, r.output
+    assert "first line" in r.output
+    assert "second line" in r.output
+
+
+def test_unstable_with_only_a_message_prints_it_then_exits_3():
+    """No value to print: the message is what was found, so it is printed, never swallowed."""
+    app = typer.Typer(name="unstable-tool")
+
+    @app.command()
+    async def survey() -> Result:
+        return Result(status=Status.Unstable, msg="the lab data disagrees with the device")
+
+    r = DispatchRunner().invoke(app, [])
+    assert r.exit_code == 3, r.output
+    assert "the lab data disagrees with the device" in r.output
+
+
 # ---------------------------------------------------------------------------
 # render_leaf_value branch matrix (direct calls)
 # ---------------------------------------------------------------------------

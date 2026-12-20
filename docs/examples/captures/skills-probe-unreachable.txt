@@ -1,37 +1,41 @@
 $ env OTTOPATH=/tmp/otto-gs/skills-probe otto --lab bench host devbox probe
 INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
-                 userland
-╭─────────────────┬────────────┬─────────╮
-│ capability      │ value      │ source  │
-├─────────────────┼────────────┼─────────┤
-│ applet_base64   │ present    │ assumed │
-│ applet_nc       │ present    │ assumed │
-│ applet_poweroff │ present    │ assumed │
-│ applet_scp      │ present    │ assumed │
-│ applet_shutdown │ present    │ assumed │
-│ applet_uudecode │ present    │ assumed │
-│ applet_uuencode │ present    │ assumed │
-│ base64_flag     │ absent     │ assumed │
-│ checksum        │ absent     │ assumed │
-│ command_frame   │ bash       │ assumed │
-│ elevation       │ sudo       │ assumed │
-│ stat_size       │ stat       │ assumed │
-│ sudo_form       │ unmeasured │ assumed │
-│ timeout_style   │ absent     │ assumed │
-╰─────────────────┴────────────┴─────────╯
+WARN     host devbox: valid_terms is declared "ssh" but it does not work on this host (closed on
+         declared port 9)
+WARN     host devbox: valid_terms is declared "telnet" but it does not work on this host (closed on
+         declared port 9)
+WARN     host devbox: valid_transfers is declared "ftp" but it does not work on this host (closed on
+         declared port 9)
+                           userland
+╭─────────────────┬────────────┬─────────┬──────────┬─────────╮
+│ capability      │ value      │ source  │ declared │ verdict │
+├─────────────────┼────────────┼─────────┼──────────┼─────────┤
+│ applet_base64   │ present    │ assumed │ —        │ —       │
+│ applet_nc       │ present    │ assumed │ —        │ —       │
+│ applet_poweroff │ present    │ assumed │ —        │ —       │
+│ applet_scp      │ present    │ assumed │ —        │ —       │
+│ applet_shutdown │ present    │ assumed │ —        │ —       │
+│ applet_uudecode │ present    │ assumed │ —        │ —       │
+│ applet_uuencode │ present    │ assumed │ —        │ —       │
+│ base64_flag     │ absent     │ assumed │ —        │ —       │
+│ checksum        │ absent     │ assumed │ —        │ —       │
+│ command_frame   │ bash       │ assumed │ —        │ —       │
+│ elevation       │ sudo       │ assumed │ —        │ —       │
+│ stat_size       │ stat       │ assumed │ —        │ —       │
+│ sudo_form       │ unmeasured │ assumed │ —        │ —       │
+│ timeout_style   │ absent     │ assumed │ —        │ —       │
+╰─────────────────┴────────────┴─────────┴──────────┴─────────╯
 
-declared = already pinned in this host's entry in its lab file or template, and never re-probed.
-probed = the device answered, so this one is worth pinning. assumed = otto could not ask, so the
-value is only what otto did before it asked anything -- and it is left out of the pin for that
-reason, because inside a JSON payload a guess is indistinguishable from a measurement.
+probe measures every value, declared or not. source: probed = the device answered; assumed = otto
+could not ask, so the value is only what otto did before it asked anything -- and it is left out of
+the pin for that reason, because inside a JSON payload a guess is indistinguishable from a
+measurement. declared = what this host's entry in its lab file or template pins, or — when it pins
+nothing. verdict: verified = the declared value works on this host; contradicted = it cannot, so
+probe warns and exits 3 and the pin carries the measured value; unchecked = no definite answer came,
+so the declared value stays in the pin as written.
 
-sudo_form is unmeasured, so it is not pinned: the question could not be asked
-(ConnectionRefusedError).
+sudo_form is unmeasured, so it is not pinned: the elevation was not measured, so sudo is not asked.
 
-Nothing settled, so there is nothing to pin: all 14 values above are guesses, and recording one
-would make it permanent. otto abandons a resolution after 30s and refuses the next attempt for 60s
-once one has left anything unasked, so an empty pin says otto measured nothing this round -- not
-that the device has nothing. Run this again outside that window.
 
                                              protocols
 ╭──────────┬──────────┬──────┬────────────┬─────────┬─────────────┬────────────────────────────────╮
@@ -64,5 +68,16 @@ no term logged in: inventory not run
 │ ftp      │ transfer │ declared-but-dead │ closed on declared port 9 │
 ╰──────────┴──────────┴───────────────────┴───────────────────────────╯
 
-valid_terms = []
-valid_transfers = ["scp", "sftp", "nc"]
+Nothing settled, so otto offers no measured value to pin: all 14 values in the userland table are
+guesses, and recording one would make it permanent. otto abandons a resolution after 30s and refuses
+the next attempt for 60s once one has left anything unasked, so this says otto measured nothing this
+round -- not that the device has nothing. Run this again outside that window.
+
+"valid_transfers": ["scp", "sftp", "nc"]
+
+valid_transfers "ftp" is left out of the pin: it does not work on this host (closed on declared port
+9), and nothing was measured in its place.
+valid_terms is left as written: none of ["ssh", "telnet"] works on this host and nothing was found
+working in its place, so a pinned list would be empty, which the host cannot load. Fix it by hand.
+
+3 declared values cannot work on this host (each is warned above), so probe exits 3.

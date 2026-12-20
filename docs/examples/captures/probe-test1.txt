@@ -19,53 +19,37 @@ INFO     @test1 > | 2
 INFO     @test1   | exit()
 INFO     Connection closed to <Peer 10.10.200.11 23>
 INFO     @test1   | export APP_ENV=lab
-                userland
-╭─────────────────┬───────────┬────────╮
-│ capability      │ value     │ source │
-├─────────────────┼───────────┼────────┤
-│ applet_base64   │ present   │ probed │
-│ applet_nc       │ present   │ probed │
-│ applet_poweroff │ present   │ probed │
-│ applet_scp      │ present   │ probed │
-│ applet_shutdown │ present   │ probed │
-│ applet_uudecode │ absent    │ probed │
-│ applet_uuencode │ absent    │ probed │
-│ base64_flag     │ -d        │ probed │
-│ checksum        │ md5sum    │ probed │
-│ command_frame   │ bash      │ probed │
-│ elevation       │ sudo      │ probed │
-│ stat_size       │ stat      │ probed │
-│ sudo_form       │ shell     │ probed │
-│ timeout_style   │ coreutils │ probed │
-╰─────────────────┴───────────┴────────╯
+                          userland
+╭─────────────────┬───────────┬────────┬──────────┬─────────╮
+│ capability      │ value     │ source │ declared │ verdict │
+├─────────────────┼───────────┼────────┼──────────┼─────────┤
+│ applet_base64   │ present   │ probed │ —        │ —       │
+│ applet_nc       │ present   │ probed │ —        │ —       │
+│ applet_poweroff │ present   │ probed │ —        │ —       │
+│ applet_scp      │ present   │ probed │ —        │ —       │
+│ applet_shutdown │ present   │ probed │ —        │ —       │
+│ applet_uudecode │ absent    │ probed │ —        │ —       │
+│ applet_uuencode │ absent    │ probed │ —        │ —       │
+│ base64_flag     │ -d        │ probed │ —        │ —       │
+│ checksum        │ md5sum    │ probed │ —        │ —       │
+│ command_frame   │ bash      │ probed │ —        │ —       │
+│ elevation       │ sudo      │ probed │ —        │ —       │
+│ stat_size       │ stat      │ probed │ —        │ —       │
+│ sudo_form       │ shell     │ probed │ —        │ —       │
+│ timeout_style   │ coreutils │ probed │ —        │ —       │
+╰─────────────────┴───────────┴────────┴──────────┴─────────╯
 
-declared = already pinned in this host's entry in its lab file or template, and never re-probed.
-probed = the device answered, so this one is worth pinning. assumed = otto could not ask, so the
-value is only what otto did before it asked anything -- and it is left out of the pin for that
-reason, because inside a JSON payload a guess is indistinguishable from a measurement.
+probe measures every value, declared or not. source: probed = the device answered; assumed = otto
+could not ask, so the value is only what otto did before it asked anything -- and it is left out of
+the pin for that reason, because inside a JSON payload a guess is indistinguishable from a
+measurement. declared = what this host's entry in its lab file or template pins, or — when it pins
+nothing. verdict: verified = the declared value works on this host; contradicted = it cannot, so
+probe warns and exits 3 and the pin carries the measured value; unchecked = no definite answer came,
+so the declared value stays in the pin as written.
 
 sudo_form is the answer sudo gave as 'vagrant'; sudoers answers per user, so another login may need
 the other form.
 
-Every capability settled. Pin these into this host's entry in its lab file or template and the next
-connection to this device issues no probe at all:
-
-"command_frame": "bash",
-"userland_options": {
-  "applet_base64": "present",
-  "applet_nc": "present",
-  "applet_poweroff": "present",
-  "applet_scp": "present",
-  "applet_shutdown": "present",
-  "applet_uudecode": "absent",
-  "applet_uuencode": "absent",
-  "base64_flag": "-d",
-  "checksum": "md5sum",
-  "elevation": "sudo",
-  "stat_size": "stat",
-  "sudo_form": "shell",
-  "timeout_style": "coreutils"
-}
 
                                              protocols
 ╭──────────┬──────────┬──────┬───────────┬───────────┬─────────────┬───────────────────────────────╮
@@ -101,5 +85,24 @@ own commands (session:ssh, as vagrant, a terminal): shadowing functions passed
 │ shell    │ transfer │ working-but-undeclared │ supported on 22 │
 ╰──────────┴──────────┴────────────────────────┴─────────────────╯
 
-valid_transfers = ["scp", "sftp", "ftp", "nc", "shell"]
+Every capability settled. Pin these into this host's entry in its lab file or template and the next
+connection to this device issues no probe at all:
+
+"command_frame": "bash",
+"userland_options": {
+  "applet_base64": "present",
+  "applet_nc": "present",
+  "applet_poweroff": "present",
+  "applet_scp": "present",
+  "applet_shutdown": "present",
+  "applet_uudecode": "absent",
+  "applet_uuencode": "absent",
+  "base64_flag": "-d",
+  "checksum": "md5sum",
+  "elevation": "sudo",
+  "stat_size": "stat",
+  "sudo_form": "shell",
+  "timeout_style": "coreutils"
+},
+"valid_transfers": ["scp", "sftp", "ftp", "nc", "shell"],
 "nc_options": {"port_strategy": "ss", "listener_check": "ss"}

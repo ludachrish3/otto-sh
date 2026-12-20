@@ -72,7 +72,7 @@ from .login_proxy import (
     run_undo,
     switch_and_stamp,
 )
-from .userland import SUDO_FORM_SHELL, UserlandHost
+from .userland import SUDO_FORM_ADVICE, SUDO_FORM_SHELL, UserlandHost
 
 if TYPE_CHECKING:
     from typing_extensions import Never
@@ -569,8 +569,7 @@ class PosixPrivilege(UserlandHost):
             "(3) sudo refuses the login's shell and keeps no timestamp "
             "(timestamp_timeout=0), where neither sudo form can run. "
             "sudo answers all three the same way, and otto does not send the password a "
-            "second time to tell them apart. If the login may use sudo, set "
-            "userland_options.sudo_form to 'shell' or 'validate' to skip this check."
+            f"second time to tell them apart.{SUDO_FORM_ADVICE}"
         )
 
     def _sudo_form(self, user: str | None) -> str:

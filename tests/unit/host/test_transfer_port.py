@@ -78,6 +78,13 @@ def _timed_out(output: str = "") -> CommandResult:
     )
 
 
+def _lost(output: str = "") -> CommandResult:
+    """A probe whose session was lost mid-command: no exit status, and not a timeout."""
+    return CommandResult(
+        command="", output=output, status=Status.Failed, retcode=-1, timed_out=False
+    )
+
+
 # ============================================================================
 # Port-finding strategies
 # ============================================================================
@@ -190,6 +197,14 @@ class TestFindFreePortCustom:
         port = await ft._find_free_port()
         assert port == 7777
         mock_exec.assert_awaited_once_with("my_port_finder")
+
+    @pytest.mark.asyncio
+    async def test_a_lost_session_is_unreachable_not_a_failed_command(self):
+        """A custom ``port_cmd`` that gave no exit status says nothing about the command (F-I3)."""
+        mock_exec = AsyncMock(return_value=_lost(""))
+        ft = make_ft(nc_port_strategy="custom", nc_port_cmd="my_port_finder", exec_cmd=mock_exec)
+        with pytest.raises(HostUnreachableError):
+            await ft._find_free_port()
 
     @pytest.mark.asyncio
     async def test_none_cmd_raises(self):
@@ -830,6 +845,21 @@ class TestPortFinderAutoIsLoud:
         assert log == ["ss"]
 
     @pytest.mark.asyncio
+    async def test_a_lost_session_stops_the_auto_cascade_with_no_further_rung(self, caplog):
+        """A rung with no exit status and no timeout (a lost session) is unreachable (F-I3)."""
+        log: list[str] = []
+        exec_cmd = _host({"ss": _lost("session lost"), "netstat": _ok("40002\n")}, log)
+        ft = make_ft(exec_cmd=exec_cmd)
+        ft._resolved_port_strategy = "ss"
+        with (
+            caplog.at_level(logging.WARNING, logger="otto.host.transfer.nc"),
+            pytest.raises(HostUnreachableError),
+        ):
+            await ft._find_free_port()
+        assert _warnings(caplog) == []
+        assert log == ["ss"]
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "error",
         [asyncio.CancelledError(), NcPortSharedError("shared")],
@@ -974,6 +1004,21 @@ class TestPythonRung:
         ft = make_ft(nc_port_strategy="python", exec_cmd=exec_cmd)
         with pytest.raises(HostUnreachableError):
             await ft._find_free_port()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("first", [_timed_out(""), _lost("")], ids=["timed-out", "lost"])
+    async def test_an_unanswered_interpreter_then_a_missing_one_is_unreachable(self, first):
+        """The first interpreter never answered, so the strategy was never answered (A11)."""
+        exec_cmd = AsyncMock(
+            side_effect=[
+                first,
+                CommandResult(command="", output="", status=Status.Failed, retcode=127),
+            ]
+        )
+        ft = make_ft(nc_port_strategy="python", exec_cmd=exec_cmd)
+        with pytest.raises(HostUnreachableError, match="gave no answer"):
+            await ft._find_free_port()
+        assert exec_cmd.await_count == 2
 
     @pytest.mark.asyncio
     async def test_a_silent_failure_says_the_exit_status_and_that_nothing_was_printed(self):

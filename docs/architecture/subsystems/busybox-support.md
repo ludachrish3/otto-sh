@@ -72,8 +72,8 @@ each host's pin rather than in per-profile defaults.
 
 `otto host <id> probe` ({ref}`userland-capabilities`) prints the pin, and
 deliberately leaves *assumed* values out of it: inside a JSON object a guess
-is indistinguishable from a measurement, and a pinned value is never
-re-probed, so pinning one would make a momentary blip permanent. A host that
+is indistinguishable from a measurement, and ordinary commands never
+re-probe a pinned value, so pinning one would make a momentary blip permanent. A host that
 could answer nothing therefore gets an empty pin rather than a dozen guesses.
 
 ## The rule: measured-broken refuses up front, unmeasured runs

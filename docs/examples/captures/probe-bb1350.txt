@@ -1,5 +1,6 @@
 $ otto --lab busybox host bb1350-qemu probe
 INFO     fleet of interest: 6 of 7 lab hosts (1 project(s), 0 excluded)
+INFO     Connected to <Peer 127.0.0.1 <port>>
 INFO     @test1   | export APP_ENV=lab
 INFO     @test1   | export APP_ENV=lab
 INFO     @test1   | python3 -u -i
@@ -10,52 +11,36 @@ INFO     @test1 > | 2
 INFO     @test1   | exit()
 INFO     Connected to <Peer 127.0.0.1 <port>>
 INFO     Connected to <Peer 127.0.0.1 <port>>
-INFO     Connected to <Peer 127.0.0.1 <port>>
 INFO     Connection closed to <Peer 127.0.0.1 <port>>
 INFO     Connection closed to <Peer 127.0.0.1 <port>>
 INFO     Connection closed to <Peer 127.0.0.1 <port>>
-                 userland
-╭─────────────────┬───────────┬──────────╮
-│ capability      │ value     │ source   │
-├─────────────────┼───────────┼──────────┤
-│ applet_base64   │ present   │ declared │
-│ applet_nc       │ present   │ declared │
-│ applet_poweroff │ present   │ declared │
-│ applet_scp      │ absent    │ declared │
-│ applet_shutdown │ absent    │ declared │
-│ applet_uudecode │ present   │ declared │
-│ applet_uuencode │ present   │ declared │
-│ base64_flag     │ -d        │ declared │
-│ checksum        │ md5sum    │ declared │
-│ command_frame   │ ash       │ declared │
-│ elevation       │ su        │ declared │
-│ stat_size       │ stat      │ declared │
-│ timeout_style   │ coreutils │ declared │
-╰─────────────────┴───────────┴──────────╯
+                           userland
+╭─────────────────┬───────────┬────────┬───────────┬──────────╮
+│ capability      │ value     │ source │ declared  │ verdict  │
+├─────────────────┼───────────┼────────┼───────────┼──────────┤
+│ applet_base64   │ present   │ probed │ present   │ verified │
+│ applet_nc       │ present   │ probed │ present   │ verified │
+│ applet_poweroff │ present   │ probed │ present   │ verified │
+│ applet_scp      │ absent    │ probed │ absent    │ verified │
+│ applet_shutdown │ absent    │ probed │ absent    │ verified │
+│ applet_uudecode │ present   │ probed │ present   │ verified │
+│ applet_uuencode │ present   │ probed │ present   │ verified │
+│ base64_flag     │ -d        │ probed │ -d        │ verified │
+│ checksum        │ md5sum    │ probed │ md5sum    │ verified │
+│ command_frame   │ ash       │ probed │ ash       │ verified │
+│ elevation       │ su        │ probed │ su        │ verified │
+│ stat_size       │ stat      │ probed │ stat      │ verified │
+│ timeout_style   │ coreutils │ probed │ coreutils │ verified │
+╰─────────────────┴───────────┴────────┴───────────┴──────────╯
 
-declared = already pinned in this host's entry in its lab file or template, and never re-probed.
-probed = the device answered, so this one is worth pinning. assumed = otto could not ask, so the
-value is only what otto did before it asked anything -- and it is left out of the pin for that
-reason, because inside a JSON payload a guess is indistinguishable from a measurement.
+probe measures every value, declared or not. source: probed = the device answered; assumed = otto
+could not ask, so the value is only what otto did before it asked anything -- and it is left out of
+the pin for that reason, because inside a JSON payload a guess is indistinguishable from a
+measurement. declared = what this host's entry in its lab file or template pins, or — when it pins
+nothing. verdict: verified = the declared value works on this host; contradicted = it cannot, so
+probe warns and exits 3 and the pin carries the measured value; unchecked = no definite answer came,
+so the declared value stays in the pin as written.
 
-Every capability is declared in this host's entry in its lab file or template already, so none of
-them needed a probe. This is the pin in force:
-
-"command_frame": "ash",
-"userland_options": {
-  "applet_base64": "present",
-  "applet_nc": "present",
-  "applet_poweroff": "present",
-  "applet_scp": "absent",
-  "applet_shutdown": "absent",
-  "applet_uudecode": "present",
-  "applet_uuencode": "present",
-  "base64_flag": "-d",
-  "checksum": "md5sum",
-  "elevation": "su",
-  "stat_size": "stat",
-  "timeout_style": "coreutils"
-}
 
                                              protocols
 ╭──────────┬──────────┬──────┬──────────────────┬───────────┬────────────────┬─────────────────────╮
@@ -86,4 +71,22 @@ terminal mapping (telnet): onlcr
 own commands (session:telnet, as root, a terminal): aliases passed
 own commands (session:telnet, as root, a terminal): shadowing functions passed
 
+Every capability settled. Pin these into this host's entry in its lab file or template and the next
+connection to this device issues no probe at all:
+
+"command_frame": "ash",
+"userland_options": {
+  "applet_base64": "present",
+  "applet_nc": "present",
+  "applet_poweroff": "present",
+  "applet_scp": "absent",
+  "applet_shutdown": "absent",
+  "applet_uudecode": "present",
+  "applet_uuencode": "present",
+  "base64_flag": "-d",
+  "checksum": "md5sum",
+  "elevation": "su",
+  "stat_size": "stat",
+  "timeout_style": "coreutils"
+},
 "nc_options": {"port_strategy": "netstat", "listener_check": "netstat"}

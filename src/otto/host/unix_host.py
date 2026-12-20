@@ -44,6 +44,7 @@ import asyncio
 import contextlib
 import logging
 import socket
+from contextvars import ContextVar
 from dataclasses import (
     dataclass,
     field,
@@ -135,7 +136,7 @@ from .userland import (
 from .value_reader import AbsolutePath, read_value
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
     # `otto.host.console` stays off the CLI startup import graph: the console
     # branches import it lazily, so the names are for annotations only.
@@ -294,6 +295,34 @@ def _module_step(result: Result, what: str) -> Result:
     return Result(status=Status.Error, msg=f"{what} failed: {result.msg}")
 
 
+@dataclass(slots=True, kw_only=True, eq=False)
+class _MeasuringScope:
+    """What one :meth:`UnixHost.measuring` block reads in place of the host's own.
+
+    Held in :data:`_MEASURING`, so it is the measuring task's alone (and its
+    children's): an ordinary command on the same host from another task never
+    sees it, and nothing on the host is replaced to make it visible.
+    ``connections`` is the manager the scope's transfers were built over; when
+    the host rebuilds its connections inside the block, what was built over
+    the old manager is dropped (:meth:`UnixHost._measuring_scope`).
+    """
+
+    host: object
+    userland: Userland
+    connections: object
+    transfers: "dict[str | None, UnixFileTransfer]" = field(default_factory=dict)
+    elevated_via: "dict[str, str]" = field(default_factory=dict)
+    root_login_works: "bool | None" = None
+
+
+_MEASURING: "ContextVar[tuple[_MeasuringScope, ...]]" = ContextVar("otto_measuring", default=())
+"""The open :meth:`UnixHost.measuring` blocks of the current task, one per host.
+
+The host object is compared by identity, as ``privilege._FORCED_ELEVATION``
+does, so another host (or one reusing a collected host's ``id``) never reads
+a scope that is not its own."""
+
+
 @dataclass(slots=True, kw_only=True)
 class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
     """Unix host accessed via SSH or Telnet, with bash as the remote shell.
@@ -426,15 +455,11 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
     :meth:`_transfer_for` and dropped by ``rebuild_connections`` (their
     connections die with the manager's per-user cache in ``close``)."""
 
-    _elevated_via: "dict[str, str]" = field(default_factory=dict, init=False, repr=False)
-    """How each login reaches root for an elevated ``put``/``get --user``
-    (:func:`~otto.host.elevated_transfer.transfer_elevation`), measured once
-    per login and dropped by ``rebuild_connections``."""
+    _own_elevated_via: "dict[str, str]" = field(default_factory=dict, init=False, repr=False)
+    """The host's own answers behind :attr:`_elevated_via`, outside any measuring block."""
 
-    _root_login_works: bool | None = field(default=None, init=False, repr=False)
-    """Whether root's own direct cred logs in, for ``put``/``get --user root``
-    (:func:`~otto.host.elevated_transfer.elevates_now`): ``None`` until asked,
-    dropped by ``rebuild_connections``."""
+    _own_root_login_works: bool | None = field(default=None, init=False, repr=False)
+    """The host's own answer behind :attr:`_root_login_works`, outside any measuring block."""
 
     _userland_cache: Userland | None = field(default=None, init=False, repr=False, compare=False)
     """Backing store for :meth:`_userland` — see there for why it is built on
@@ -457,6 +482,9 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
     @override
     def _userland(self) -> Userland:
         """Return this host's one :class:`~otto.host.userland.Userland`, building it on first ask.
+
+        Inside an open :meth:`measuring` block of the calling task it is that
+        block's measuring resolver instead; every other caller gets the host's own.
 
         **One per host instance, never rebuilt.** Every consumer — the
         elevation path in :class:`~otto.host.privilege.PosixPrivilege`, the
@@ -482,14 +510,142 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         a ``console`` term, the default session), so this cached instance
         stays right across a ``term`` change.
         """
+        scope = self._measuring_scope()
+        if scope is not None:
+            return scope.userland
         if self._userland_cache is None:
-            self._userland_cache = Userland(
-                self.userland_options,
-                lambda *a, **kw: exec_own(self, *a, **kw),
-                line_turn=lambda: self._host_entry("exec"),
-                command_frame=self.command_frame.type_name if self.command_frame else None,
-            )
+            self._userland_cache = self._build_userland(declared=True)
         return self._userland_cache
+
+    def _own_userland(self) -> Userland:
+        """Return what :meth:`_userland` answers outside any :meth:`measuring` block of this host.
+
+        The hook itself is asked (so a subclass's override still decides),
+        with this host's measuring scope hidden for the one call. It is what
+        a backend the host keeps is built over (:meth:`_build_file_transfer`),
+        so one built inside a block (a connection rebuild there) never keeps
+        the measuring resolver after it.
+        """
+        token = _MEASURING.set(tuple(sc for sc in _MEASURING.get() if sc.host is not self))
+        try:
+            return self._userland()
+        finally:
+            _MEASURING.reset(token)
+
+    def _build_userland(self, *, declared: bool) -> Userland:
+        """Build a :class:`Userland` over this host: its declared values, or none at all.
+
+        The one place a host's resolver is constructed. ``declared=True`` is
+        :meth:`_userland`'s: ``userland_options`` and the host's
+        ``command_frame``. ``declared=False`` passes ``UserlandOptions()`` and
+        no frame, so every capability is asked of the device
+        (:meth:`measuring`), in one round that is never retried. The run
+        callable and ``line_turn`` are the same either way.
+        """
+        return Userland(
+            self.userland_options if declared else UserlandOptions(),
+            lambda *a, **kw: exec_own(self, *a, **kw),
+            line_turn=lambda: self._host_entry("exec"),
+            command_frame=(
+                self.command_frame.type_name if declared and self.command_frame else None
+            ),
+            one_round=not declared,
+        )
+
+    @override
+    @contextlib.asynccontextmanager
+    async def measuring(self) -> "AsyncGenerator[Userland | None, None]":
+        """Measure with a resolver that trusts none of this host's pins, in this task only.
+
+        Yields a ``_build_userland(declared=False)`` resolver. Until the block
+        exits, every reader in the CALLING TASK (and the tasks it starts)
+        sees that one: ``_userland()``, the elevation mechanism, the
+        transfer backends (built fresh over it, never the host's cached
+        ones) and the per-login answers about reaching root, which start
+        empty. The scope lives in a ``ContextVar`` (``_MEASURING``), so
+        no host field is replaced: an ordinary command on the same host from
+        another task keeps the pins, and nothing has to be restored when the
+        block exits, raises or is cancelled.
+
+        Raises:
+            RuntimeError: the block is entered again in the same task while it is open.
+        """
+        scope = self._open_measuring_scope()
+        token = _MEASURING.set((*_MEASURING.get(), scope))
+        try:
+            yield scope.userland
+        finally:
+            _MEASURING.reset(token)
+
+    def _open_measuring_scope(self) -> _MeasuringScope:
+        """Build the scope :meth:`measuring` sets; refuse a second one in this task.
+
+        Synchronous because it reads the raw connection manager, as the
+        loop-claim guard (``test_host_access_guard``) requires.
+        """
+        if self._measuring_scope() is not None:
+            raise RuntimeError(f"{self.name}: measuring() is already open on this host")
+        return _MeasuringScope(
+            host=self,
+            userland=self._build_userland(declared=False),
+            connections=self._connections,
+        )
+
+    def _measuring_scope(self) -> "_MeasuringScope | None":
+        """Return this task's open measuring scope on this host, or ``None``.
+
+        When the host rebuilt its connections since the scope last looked,
+        the transfers and per-login answers built over the old manager are
+        dropped here, so the block never uses an abandoned connection.
+        """
+        for scope in _MEASURING.get():
+            if scope.host is self:
+                if scope.connections is not self._connections:
+                    scope.connections = self._connections
+                    scope.transfers.clear()
+                    scope.elevated_via.clear()
+                    scope.root_login_works = None
+                return scope
+        return None
+
+    @property
+    def _elevated_via(self) -> "dict[str, str]":
+        """How each login reaches root for an elevated ``put``/``get --user``.
+
+        (:func:`~otto.host.elevated_transfer.transfer_elevation`), measured
+        once per login and dropped by ``rebuild_connections``. Inside
+        :meth:`measuring` it is the block's own, so what the block learns does
+        not outlive it.
+        """
+        scope = self._measuring_scope()
+        return self._own_elevated_via if scope is None else scope.elevated_via
+
+    @_elevated_via.setter
+    def _elevated_via(self, value: "dict[str, str]") -> None:
+        scope = self._measuring_scope()
+        if scope is None:
+            self._own_elevated_via = value
+        else:
+            scope.elevated_via = value
+
+    @property
+    def _root_login_works(self) -> "bool | None":
+        """Whether root's own direct cred logs in, for ``put``/``get --user root``.
+
+        (:func:`~otto.host.elevated_transfer.elevates_now`): ``None`` until
+        asked, dropped by ``rebuild_connections``, and the block's own inside
+        :meth:`measuring`.
+        """
+        scope = self._measuring_scope()
+        return self._own_root_login_works if scope is None else scope.root_login_works
+
+    @_root_login_works.setter
+    def _root_login_works(self, value: "bool | None") -> None:
+        scope = self._measuring_scope()
+        if scope is None:
+            self._own_root_login_works = value
+        else:
+            scope.root_login_works = value
 
     def cred(self, *, login: str) -> Cred:
         """Return *login*'s cred as the active term sees it; loud lookup listing known logins."""
@@ -574,8 +730,8 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         self._session_mgr = self._build_session_mgr()
         self._file_transfer = self._build_file_transfer()
         self._user_transfers = {}
-        self._elevated_via = {}
-        self._root_login_works = None
+        self._own_elevated_via = {}
+        self._own_root_login_works = None
 
     def _bridge_setup(self) -> BridgeSetup | None:
         """Return what ``otto login``'s bridge needs to run this host's hook, or ``None``."""
@@ -633,7 +789,11 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         return build_term_backend(name=self.term, ctx=term_ctx)
 
     def _build_file_transfer(
-        self, user: "str | None" = None, *, name: "str | None" = None
+        self,
+        user: "str | None" = None,
+        *,
+        name: "str | None" = None,
+        scope: "_MeasuringScope | None" = None,
     ) -> UnixFileTransfer:
         """Construct the transfer backend for *name* (default ``transfer``) via the registry seam.
 
@@ -653,6 +813,11 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         anyone else is refused by name (:meth:`_refuse_console_transfer`),
         and one for that user needs no switch at all. So is
         ``transfer="nc"`` on a console.
+
+        The backend reads the host's own resolver (:meth:`_own_userland`),
+        unless it is built for a measuring *scope*, whose resolver it reads
+        instead. The one place that choice is made: a backend the host caches
+        is built with no scope, so it never keeps a measuring resolver.
         """
         name = self.transfer if name is None else name
         if self.term == "console":
@@ -679,7 +844,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                     nc_options=self.nc_options,
                     scp_options=self.scp_options,
                     sftp_options=self.sftp_options,
-                    userland=self._userland(),
+                    userland=self._own_userland() if scope is None else scope.userland,
                     get_local_ip=lambda: self._get_local_ip(),  # noqa: PLW0108 — late-bind self for monkeypatching
                     exec_cmd=exec_cmd,
                     # Only for otto's own `exec`: a project override sees
@@ -752,8 +917,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
 
     def _live_file_transfer(self) -> UnixFileTransfer:
         """Return the shared transfer backend, after claiming the running loop (``_claim_loop``)."""
-        self._claim_loop()
-        return self._file_transfer
+        return self._transfer_for(None)
 
     def _transfer_for(self, user: "str | None") -> UnixFileTransfer:
         """Return the transfer backend for *user* — the shared one for ``None``.
@@ -764,6 +928,12 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         backend bound to a closed loop is rebuilt before it is handed out.
         """
         self._claim_loop()
+        scope = self._measuring_scope()
+        if scope is not None:
+            built = scope.transfers.get(user)
+            if built is None:
+                built = scope.transfers[user] = self._build_file_transfer(user, scope=scope)
+            return built
         if user is None:
             return self._file_transfer
         ft = self._user_transfers.get(user)
@@ -780,13 +950,16 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         its own connections: not cached, and never warmed up, so the host's own
         transfer and its per-user cache are untouched. The backend is not
         isolated from the host otherwise: it shares the host's connections
-        and its resolved userland. What the build raises
+        and its resolved userland. Inside :meth:`measuring` it is always
+        built fresh, over the measuring resolver, and never cached, whatever
+        ``transfer`` is. What the build raises
         (a console, invalid ``nc_options``) is raised.
         """
-        if self.transfer == "nc":
-            return self._transfer_for(user)
         self._claim_loop()
-        return self._build_file_transfer(user, name="nc")
+        scope = self._measuring_scope()
+        if self.transfer == "nc" and scope is None:
+            return self._transfer_for(user)
+        return self._build_file_transfer(user, name="nc", scope=scope)
 
     def _get_local_ip(self) -> str:
         """Return the local IP address used to reach this host, via OS routing lookup.

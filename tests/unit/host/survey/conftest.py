@@ -30,7 +30,7 @@ def seams(monkeypatch):
         )
     }
 
-    async def own(host, timeout, *, who=None):
+    async def own(host, timeout, *, who=None, login=None):
         calls["own"].append(host.term)
         label = who if who is not None else "login 'admin'"
         return LoginOutcome("supported", f"{label}: session opened")
