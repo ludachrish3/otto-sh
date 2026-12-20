@@ -663,6 +663,79 @@ def config_violations(config_text: str, eff: EffectiveConfig) -> "list[str]":
     return [text for _, text in sorted(found)]
 
 
+_CRC_MAX = 0xFFFFFFFF
+"""The largest symbol version: a CRC is 32 bits."""
+_NAMESPACED = 5
+"""The fields of a ``Module.symvers`` line that carries a namespace."""
+
+
+def symvers_problems(text: str) -> "list[str]":
+    """Return what is wrong with a ``Module.symvers``, empty when it is usable.
+
+    A line has three to five tab-separated fields: ``crc symbol module``, then more
+    on later trees (measured: three on 2.6.16, four on 2.6.25, a fifth, the
+    namespace, on modern trees). The CRC is ``0x`` and at most 32 bits of
+    hexadecimal; the symbol and module are not empty (with five fields the module is
+    the third or, after an empty namespace, the fourth); one symbol never carries two
+    CRCs. The other fields are not interpreted. One zero CRC is legitimate (2.6.32
+    carries one); a file where every CRC is zero holds no version.
+    """
+    problems = []
+    crcs: "dict[str, int]" = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        fields = line.rstrip("\r").split("\t")
+        if (
+            len(fields) not in (3, 4, 5)
+            or not re.fullmatch(r"0x[0-9a-fA-F]+", fields[0])
+            or int(fields[0], 16) > _CRC_MAX
+            or not fields[1]
+            or not (fields[2] or (len(fields) == _NAMESPACED and fields[3]))
+        ):
+            problems.append(f"line {number} is not a symbol version: {line[:60]!r}")
+            continue
+        crc = int(fields[0], 16)
+        if crcs.get(fields[1], crc) != crc:
+            problems.append(f"line {number}: {fields[1]} is listed again with another CRC")
+        crcs.setdefault(fields[1], crc)
+    if not crcs and not problems:
+        problems.append("Module.symvers is empty")
+    elif crcs and not any(crcs.values()):
+        problems.append("every CRC in Module.symvers is zero")
+    return problems
+
+
+def _capped(problems: "list[str]", limit: int = 5) -> "list[str]":
+    """Return the first *limit* of *problems*, then a count of the rest."""
+    if len(problems) <= limit:
+        return problems
+    return [*problems[:limit], f"and {len(problems) - limit} more"]
+
+
+def versioned(eff: EffectiveConfig) -> bool:
+    """Whether *eff* promises versioned symbols, so its build tree must carry them."""
+    return "CONFIG_MODVERSIONS" in eff.required
+
+
+def tree_refusal(gid: str, tree: Path) -> "str | None":
+    """Return why a versioned build's trimmed *tree* cannot build versioned modules."""
+    found: "list[str]" = []
+    symvers = tree / "Module.symvers"
+    if not symvers.is_file():
+        found.append("Module.symvers is missing")
+    else:
+        found += _capped(symvers_problems(symvers.read_text(errors="replace")))
+    genksyms = tree / "scripts" / "genksyms" / "genksyms"
+    if not genksyms.is_file():
+        found.append("scripts/genksyms/genksyms is missing")
+    elif not genksyms.stat().st_size or not os.access(genksyms, os.X_OK):
+        found.append("scripts/genksyms/genksyms is empty or not executable")
+    if not found:
+        return None
+    return f"{gid}: the build tree cannot version modules: {found}"
+
+
 def config_refusal(gid: str, config_text: str, eff: EffectiveConfig) -> "str | None":
     """Return why *gid*'s built configuration is refused, or ``None`` when it holds."""
     found = config_violations(config_text, eff)
@@ -1168,6 +1241,10 @@ def _build_kernel(
     shutil.copyfile(config_path, out / f"{gid}-config")
     tree = work / "buildtree"
     _trimmed_tree(work / "src", work / "o", arch_dir, tree, rules)
+    if versioned(eff):
+        unversioned = tree_refusal(gid, tree)
+        if unversioned:
+            raise BuildError(f"{unversioned}; see {log}")
     deterministic_tar_xz(tree, out / f"{gid}-buildtree.tar.xz", f"{gid}-buildtree")
     # The record: everything but the upstream snapshot, which the mirror holds
     # once, under its pinned name.
