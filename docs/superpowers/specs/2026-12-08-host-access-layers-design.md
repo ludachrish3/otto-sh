@@ -2534,6 +2534,45 @@ transfer protocol has its own credential are later parts.
   from 2,550 s to 2,700 s (Chris, 2026-12-18); tightening its durations
   is #2214, after the conformance work.
 
+**As built, part 3: transfers (2026-12-20).** One surface,
+`identity-transfer`, bed only, for `put` and `get` with `user=` over
+`scp`, `sftp` and `nc` on the unix guests. Part 2 was `login`. The chain
+leg, the leg whose transfer protocol has its own credential, links,
+interrupted puts and running programs are later parts.
+
+- One item per cell, judged in named parts: a named user's put lands in
+  a directory only that user may write and is theirs; a put onto another
+  account's mode-666 file changes the bytes and keeps owner and mode; a
+  put into a closed directory or onto a closed file, and a get of a
+  closed file, fail and change nothing on the host or locally. Root
+  reaches a root-only place. The login, naming no user, is judged the
+  same way on another account's file.
+- A denial has to be a permission denial. The failure is judged by what
+  its route's message carries (the destination path, the userland's
+  `Permission denied`, or the shape of `nc`'s listener failure), the
+  place is compared before and after (owner, mode, entries, every
+  file's bytes), and then the place is opened and the same transfer is
+  repeated and judged byte-exact.
+- An error that is not the owed refusal fails the item plainly; it is
+  never a part's answer, so an expected failure cannot absorb it.
+- The proxied leg is asked inside the base cell's item, with no user
+  named: the work is owed to the proxied login. On `scp` and `sftp` it
+  runs as the account connected as instead (#2275): five parts, one
+  strict expected failure, on those 16 cells. Over `nc` it holds.
+- On the serial console a user otto would sign in as is refused with
+  `ConsoleError`, and that refusal is what is asserted.
+- Checked on no device: `ftp` (otto refuses `user=` over it; whose file
+  an `ftp` transfer leaves waits on the part for a transfer with its own
+  credential), the `shell` transfer with a second user (only BusyBox
+  guests carry it and they log in as root), and root on a console that
+  declares root's credential.
+- The fixture creates each file and directory exclusively and arms its
+  removal only for what it created; a creation that answers ambiguously
+  raises and names the path it may have left.
+- The module takes about 220 s on its own at three workers. The lane's
+  ceiling went from 2,850 s to 3,150 s by the Makefile's step, taken
+  from the last measured lane (2,629 s) plus this module.
+
 ## Landing 3 — sessions and terminal mode: the record and the page
 
 The same harness, with no product code. It is decided here because landing 4
