@@ -1541,8 +1541,15 @@ conformance: ## Run the host-contract conformance suite (`conformance`-marked; e
 # quiet machine. The login module is about 110 s run on its own with three
 # workers: every login is a pseudo-terminal session, and a console login is
 # followed by a reset of the line.
+#
+# RAISED FROM 2850s TO 3150s on 2026-12-20, by that same step, with the
+# identity contract for transfers folded in (2982 items). The lane's pytest
+# run was last measured at 2629 s without it, and the transfer module takes
+# about 220 s run on its own with three workers, which puts the lane at about
+# 2850 s: every denial is proved by repeating the transfer once the place is
+# opened, with the place read before and after.
 CONFORMANCE_CELLS ?= all
-CONFORMANCE_BED_TIMEOUT := 2850s
+CONFORMANCE_BED_TIMEOUT := 3150s
 MATRIX_CANDIDATE := reports/.support-matrix-candidate.json
 # A VERIFY LANE: it folds the run into $(MATRIX_CANDIDATE), judges that against
 # the committed matrix (a downgrade fails the lane) and leaves schemas/ alone;

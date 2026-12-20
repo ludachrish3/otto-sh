@@ -3039,10 +3039,16 @@ class _ScriptedHost:
         """
         if self._lie == "reads_as_the_login" and reader != ROOT_LOGIN:
             reader = self._login_name
-        placing = r"sh -c 'umask 077 && echo (\S+) > (\S+) && chown (\S+) (\S+)'"
-        if placed := re.fullmatch(placing, command):
-            owner = placed[3] if reader == ROOT_LOGIN else reader
-            self._files[placed[2]] = (placed[1], 0o600, owner)
+        creating = r"sh -c 'umask 077 && set -C && echo (\S+) > (\S+)'"
+        if created := re.fullmatch(creating, command):
+            if created[2] in self._files:
+                return self._lied(command, f"sh: {created[2]}: cannot overwrite existing file", 2)
+            self._files[created[2]] = (created[1], 0o600, reader)
+            return self._lied(command, "")
+        if owned := re.fullmatch(r"sh -c 'chown (\S+) (\S+) && chmod (\d+) \S+'", command):
+            token, _, owner = self._files[owned[2]]
+            owner = owned[1] if reader == ROOT_LOGIN else owner
+            self._files[owned[2]] = (token, int(owned[3], 8), owner)
             return self._lied(command, "")
         if stat := re.fullmatch(r"stat -c '%U %a' (\S+)", command):
             if stat[1] not in self._files:
@@ -3058,7 +3064,7 @@ class _ScriptedHost:
             if self._files.pop(removed[1], None) is None:
                 return self._lied(command, f"rm: cannot remove '{removed[1]}'", 1)
             return self._lied(command, "")
-        if there := re.fullmatch(rf"test -f ({scratch}/\S+)", command):
+        if there := re.fullmatch(rf"test -[ef] ({scratch}/\S+)", command):
             return self._lied(command, "", 0 if there[1] in self._files else 1)
         if read := re.fullmatch(r"cat (\S+)", command):
             if read[1] not in self._files:

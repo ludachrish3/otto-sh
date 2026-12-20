@@ -29,6 +29,7 @@ BED = "bed"
 BED_ONLY_MODULES: "tuple[str, ...]" = (
     "test_frame_login_contract.py",
     "test_identity_login_contract.py",
+    "test_identity_transfer_contract.py",
     "test_failure_container_stop_contract.py",
 )
 

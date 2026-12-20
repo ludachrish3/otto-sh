@@ -13,6 +13,7 @@ both a contract and a control call.
 
 from otto.host.host import BaseHost
 from otto.host.transfer import BaseFileTransfer
+from otto.host.transfer.registry import connection_protocol
 from tests._fixtures.profiles import Cell
 
 
@@ -44,3 +45,13 @@ def transfer_backend_of(host: BaseHost, cell: Cell, *, refusal_tail: str) -> Bas
             f"{cell}: {type(host).__name__} exposes no `_file_transfer`, so {refusal_tail}"
         )
     return backend
+
+
+def opens_its_own_ssh(transfer: str) -> bool:
+    """Whether the backend named *transfer* carries its bytes over the host's ssh connection,
+    authenticated as its ssh credential, rather than through the session's commands.
+
+    Read from the product's own declaration
+    (:func:`otto.host.transfer.registry.connection_protocol`), never restated here.
+    """
+    return connection_protocol(transfer) == "ssh"

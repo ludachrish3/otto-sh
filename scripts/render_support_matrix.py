@@ -67,6 +67,7 @@ from tests.conformance._entry import entries_declared
 from tests.conformance._known_failure import (
     LEFT_LOGIN_ISSUE,
     LOGIN_USER_ISSUE,
+    PROXIED_TRANSFER_ISSUE,
     ROOT_REFUSAL_ISSUE,
 )
 
@@ -296,7 +297,9 @@ class Voice:
     is checked through, in the record's own words (:func:`_registry_gap_lines`)."""
     defects: "tuple[Defect, ...]" = ()
     """The filed defects that break this promise on some device. Each is a known gap
-    on the page of every entry the row is checked through (:func:`_defect_lines`)."""
+    on the page of every entry the row is checked through (:func:`_defect_lines`); a
+    surface checked through no entry lists them on the support-matrix page, beside the
+    failure they predict (:func:`_predicted_words`)."""
     branches: "tuple[Branch, ...]" = ()
     """The observables this surface can offer, when it offers more than one.
 
@@ -897,6 +900,74 @@ VOICE: "dict[str, Voice]" = {
                 ),
             ),
         ),
+    ),
+    "identity-transfer": Voice(
+        short="transfer as the user",
+        not_observable_here={
+            # The text otto raises: tests/unit/test_support_matrix.py holds it to
+            # otto.host.embedded_host's own message.
+            "zephyr-": (
+                "**Refused here.** An embedded board has no other user to move a file as: "
+                "otto refuses `user=` on a put or a get with `NotImplementedError`, saying "
+                '"transfer ownership follows the connection\'s own identity".'
+            ),
+            "busybox-": (
+                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
+                "device logs in as root and declares no other user, so no account's own "
+                "permissions are there to decide a put or a get; no run has been able to look."
+            ),
+        },
+        capability=(
+            "put a file to a host or get one from it as another user, with `user=`, and have "
+            "that user's own permissions decide it: a put lands where only that user may "
+            "write and a get reads what only that user may read, byte for byte; where that "
+            "user may not write or read, the call fails and changes nothing, on the host or "
+            "locally. Ownership follows: a new file belongs to that user, and another "
+            "account's file that a user other than root overwrites keeps its owner and its "
+            "mode. As root, a "
+            "place only root may reach is reached. With no user named, a put onto another "
+            "account's file obeys the login's own permissions. Over a serial console, a "
+            "user otto would sign in as, and root where the host declares root's credential, "
+            "is refused, since the console carries every transfer as its login. Through a "
+            "login proxy, a put or get naming no user is the proxied login's, not the account "
+            "you connected as"
+        ),
+        narrowed=(
+            "the contract declares a host outside its own domain that is not a unix host, "
+            "that transfers over `ftp`, that has nowhere to put a file (`remote_scratch`), "
+            "whose login is root or unknown, whose file permissions are not real "
+            "(`proves_files`), or that has no user to name and no proxied login (`subjects`, "
+            "`leg_subject`)"
+        ),
+        narrowed_detail=(
+            "`ftp` signs in with a credential of its own, never the user named, so otto "
+            "refuses `user=` over it. Which account owns a file carried over `ftp` is not "
+            "checked yet: that waits on the check of a transfer that signs in with a "
+            "credential of its own."
+        ),
+        reader_narrowed=(
+            "the host has no other user to name: a BusyBox device logs in as root and "
+            "declares no second user; or it transfers over `ftp`; or it has no file "
+            "permissions to check, as an embedded board"
+        ),
+        defects=(
+            Defect(
+                issue=PROXIED_TRANSFER_ISSUE,
+                text=(
+                    "Through a login proxy, a put or get naming no user over `scp` or `sftp` "
+                    "runs as the account you connected as, not the proxied login"
+                ),
+            ),
+        ),
+        unproven=[
+            Unproven(
+                short="the `shell` transfer with a second user",
+                text=(
+                    "The `shell` transfer is checked on no host with a user to name: only the "
+                    "BusyBox devices carry it, and they declare no second user."
+                ),
+            ),
+        ],
     ),
     "typed-input": Voice(
         short="typed input",
@@ -1941,11 +2012,24 @@ def _scope(coverage: CellCoverage) -> str:
     return f"on all {_devices(len(coverage.elements))} in this profile"
 
 
+def has_command_pages(voice: "Voice") -> bool:
+    """Whether *voice*'s surface is checked through command entries.
+
+    Those entries' pages list its defects under their known gaps
+    (:func:`_defect_lines`); a surface with none has its defects listed on this
+    page instead (:func:`_predicted_words`).
+    """
+    surface_id = next(sid for sid, one in VOICE.items() if one is voice)
+    surface = next(one for one in SURFACES if one.id == surface_id)
+    return bool(entries_declared(surface.contract))
+
+
 def _predicted_words(voice: "Voice") -> str:
     """Whose news a predicted failure of *voice*'s surface is, claiming no more than is known.
 
     Three ways: a filed defect of otto's, named by its issue
-    (:func:`defect_mark`), where the surface carries a :class:`Defect`; a gap
+    (:func:`defect_mark`), where the surface carries a :class:`Defect` (and, for a
+    surface with no command page, its words too, :func:`has_command_pages`); a gap
     in otto's userland registry, where it names one (:attr:`Voice.gaps`); and
     otherwise neither, only that the contract predicts it and its expected
     failure gives the reason. Attributed by surface, not by cell: a cell
@@ -1954,10 +2038,21 @@ def _predicted_words(voice: "Voice") -> str:
     attribute every predicted cell to the defect. No surface carries both.
     """
     if voice.defects:
-        marks = " ".join(defect_mark(defect) for defect in voice.defects)
+        if has_command_pages(voice):
+            marks = " ".join(defect_mark(defect) for defect in voice.defects)
+            return (
+                f"a failure the suite predicted, because it is a filed defect of otto's "
+                f"{marks}, named on the command pages"
+            )
+        listed = "; ".join(f"{defect.text} {defect_mark(defect)}" for defect in voice.defects)
+        if len(voice.defects) == 1:
+            return (
+                "a failure the suite predicted, because it is a filed defect of otto's, "
+                f"listed here because no command page lists it: {listed}"
+            )
         return (
-            f"a failure the suite predicted, because it is a filed defect of otto's {marks}, "
-            "named on the command pages"
+            "a failure the suite predicted because of these filed defects of otto's, "
+            f"listed here because no command page lists them: {listed}"
         )
     if voice.gaps:
         return (

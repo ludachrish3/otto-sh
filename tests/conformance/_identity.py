@@ -1,10 +1,11 @@
 """What the identity contracts share: the who-am-I command, the named handle, when one
 may switch, which users a cell owes what, and the judges of an answer and a refusal.
 
-Shared by the contracts that ask who a command or a login ran as
-(``test_frame_identity_contract.py``, ``test_identity_command_contract.py`` and
-``test_identity_login_contract.py``), so the stimulus, the named-handle road,
-what is owed and how it is judged are decided once.
+Shared by the contracts that ask who a command, a login or a transfer ran as
+(``test_frame_identity_contract.py``, ``test_identity_command_contract.py``,
+``test_identity_login_contract.py`` and ``test_identity_transfer_contract.py``),
+so the stimulus, the named-handle road, what is owed and how it is judged are
+decided once.
 
 Both the command and the login halves read ``judge_owed``,
 ``passing_directions`` and ``whoami_command``, and ``can_name_and_hold`` (the
@@ -12,9 +13,10 @@ command half through ``has_a_user_to_ask``); the login half alone reads
 ``root_prompt_owed``. The command half and the frame identity contract both
 read ``run_on_handle``, ``switched_handle`` and ``switches_a_handle``; the frame
 identity contract alone reads ``whoami_case``. The command half alone reads
-the rest: ``asks_root_refusal``, ``asks_the_login``, ``has_a_user_to_ask``,
-``judge_refusal``, ``leave_as_found``, ``reaches_only_the_login``,
-``root_target`` and ``ROOT_BY_NAME_REFUSED``.
+``asks_root_refusal``, ``asks_the_login``, ``has_a_user_to_ask``,
+``leave_as_found``, ``reaches_only_the_login`` and ``ROOT_BY_NAME_REFUSED``.
+The command and the transfer halves both read ``judge_refusal`` and
+``root_target``, and the transfer half reads ``passing_directions`` too.
 """
 
 import contextlib
@@ -115,10 +117,22 @@ def judge_owed(got: Got, owed: "Answer | Denied", label: str, what: str) -> None
     assert why is None, f"{label}: {what}: {why}"
 
 
-def judge_refusal(got: Got, refusal: Refusal, label: str, what: str) -> None:
-    """*got* is the error *refusal* names (:meth:`~tests.conformance._options.Refusal.matches`)."""
+def judge_refusal(
+    got: Any,
+    refusal: Refusal,
+    label: str,
+    what: str,
+    *,
+    shown: "Callable[[Any], str]" = described,
+) -> None:
+    """*got* is the error *refusal* names (:meth:`~tests.conformance._options.Refusal.matches`).
+
+    *got* is a call's value or the error it raised; *shown* is how a failure
+    message shows it (a command's value by default, a transfer's result where
+    the caller passes its own).
+    """
     assert refusal.matches(got if isinstance(got, BaseException) else None), (
-        f"{label}: {what}: {described(got)}, expected {refusal}"
+        f"{label}: {what}: {shown(got)}, expected {refusal}"
     )
 
 

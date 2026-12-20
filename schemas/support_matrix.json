@@ -103,6 +103,11 @@
       "contract": "tests/conformance/test_identity_login_contract.py::test_a_login_lands_as_the_user_it_names"
     },
     {
+      "id": "identity-transfer",
+      "title": "identity: a put or get as a user has their access, and only theirs",
+      "contract": "tests/conformance/test_identity_transfer_contract.py::test_a_transfer_runs_as_the_user_it_names"
+    },
+    {
       "id": "typed-input",
       "title": "typed input: a command reaches the shell byte for byte, or is refused whole",
       "contract": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte"
@@ -10198,6 +10203,408 @@
           {
             "element": "zephyr44_llext",
             "probed": "tests/conformance/test_identity_login_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:login])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      }
+    },
+    "identity-transfer": {
+      "busybox-1.16.1": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-20",
+        "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1161:telnet:nc]); tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1161:telnet:shell])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1161",
+            "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1161:telnet:nc])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.21.1": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-20",
+        "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1211:telnet:nc]); tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1211:telnet:shell])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1211",
+            "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1211:telnet:nc])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.28.1": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-20",
+        "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1281:telnet:nc]); tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1281:telnet:shell])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1281",
+            "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1281:telnet:nc])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.31.0": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-20",
+        "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1310:telnet:nc]); tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1310:telnet:shell])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1310",
+            "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1310:telnet:nc])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.35.0": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-20",
+        "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1350:console:shell]); tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1350:ssh:nc]); tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1350:ssh:shell]); tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1350:telnet:nc]); tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1350:telnet:shell])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1350",
+            "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-busybox[bb1350:console:shell])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "gnu": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_identity_transfer_contract.py::test_a_transfer_runs_as_the_user_it_names",
+        "venue": "bed",
+        "as_of": "2026-12-20",
+        "observed_on": [
+          "test1",
+          "test2",
+          "test3",
+          "test4"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-unix[test1:ssh:nc]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "over `nc`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test1:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:ssh:scp]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "over `scp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test1:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:ssh:sftp]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "over `sftp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test1:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:telnet:nc]",
+            "element": "test1",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "over `nc`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test1:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:telnet:scp]",
+            "element": "test1",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "over `scp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test1:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test1:telnet:sftp]",
+            "element": "test1",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "over `sftp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test1:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:scp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "scp",
+            "outcome": "passed",
+            "observable": "over `scp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test2:console:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:sftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "sftp",
+            "outcome": "passed",
+            "observable": "over `sftp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test2:console:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:nc]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "over `nc`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test2:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:scp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "over `scp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test2:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:sftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "over `sftp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test2:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:nc]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "over `nc`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test2:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:scp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "over `scp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test2:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:sftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "over `sftp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test2:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:nc]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "over `nc`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test3:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:scp]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "over `scp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test3:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:sftp]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "over `sftp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test3:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:telnet:nc]",
+            "element": "test3",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "over `nc`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test3:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:telnet:scp]",
+            "element": "test3",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "over `scp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test3:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:telnet:sftp]",
+            "element": "test3",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "over `sftp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test3:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:nc]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "over `nc`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test4:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:scp]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "over `scp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test4:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:sftp]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "over `sftp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test4:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:telnet:nc]",
+            "element": "test4",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "over `nc`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test4:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:telnet:scp]",
+            "element": "test4",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "over `scp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test4:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:telnet:sftp]",
+            "element": "test4",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "over `sftp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+            "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test4:telnet:sftp]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "over `nc`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's | over `scp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's | over `sftp`, for each user the cell reaches by name and for root where the login may elevate: put(user=) lands a file owned by that user, byte for byte, in a directory only they may write; a put onto a file another account owns and the user may write keeps its owner and mode; a put into a directory or onto a file the user may not write fails for permission, changes nothing, and lands once the place is opened up; get(user=) fetches a file only that user may read, byte for byte, and is refused a file another account owns, writing nothing locally, until it is opened up. Root reaches a directory and a file only root may. The login's own put onto another account's file keeps its owner where the login may write it and fails where it may not; on a console, an account otto would authenticate is refused; on the proxied leg, a put and a get naming no user are the leg's login's",
+        "positive_control": "tests/conformance/test_identity_transfer_contract.py::test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused[bed-unix[test1:ssh:nc]]",
+        "failure_summary": "bed-unix[test1:ssh:scp]: call: expected failure -- on a proxied login, scp naming no user moves the file as the account you connected as (#2275); bed-unix[test1:ssh:sftp]: call: expected failure -- on a proxied login, sftp naming no user moves the file as the account you connected as (#2275); bed-unix[test1:telnet:scp]: call: expected failure -- on a proxied login, scp naming no user moves the file as the account you connected as (#2275); bed-unix[test1:telnet:sftp]: call: expected failure -- on a proxied login, sftp naming no user moves the file as the account you connected as (#2275); bed-unix[test2:ssh:scp]: call: expected failure -- on a proxied login, scp naming no user moves the file as the account you connected as (#2275); bed-unix[test2:ssh:sftp]: call: expected failure -- on a proxied login, sftp naming no user moves the file as the account you connected as (#2275); bed-unix[test2:telnet:scp]: call: expected failure -- on a proxied login, scp naming no user moves the file as the account you connected as (#2275); bed-unix[test2:telnet:sftp]: call: expected failure -- on a proxied login, sftp naming no user moves the file as the account you connected as (#2275); bed-unix[test3:ssh:scp]: call: expected failure -- on a proxied login, scp naming no user moves the file as the account you connected as (#2275); bed-unix[test3:ssh:sftp]: call: expected failure -- on a proxied login, sftp naming no user moves the file as the account you connected as (#2275); bed-unix[test3:telnet:scp]: call: expected failure -- on a proxied login, scp naming no user moves the file as the account you connected as (#2275); bed-unix[test3:telnet:sftp]: call: expected failure -- on a proxied login, sftp naming no user moves the file as the account you connected as (#2275); bed-unix[test4:ssh:scp]: call: expected failure -- on a proxied login, scp naming no user moves the file as the account you connected as (#2275); bed-unix[test4:ssh:sftp]: call: expected failure -- on a proxied login, sftp naming no user moves the file as the account you connected as (#2275); bed-unix[test4:telnet:scp]: call: expected failure -- on a proxied login, scp naming no user moves the file as the account you connected as (#2275); bed-unix[test4:telnet:sftp]: call: expected failure -- on a proxied login, sftp naming no user moves the file as the account you connected as (#2275)"
+      },
+      "zephyr-2.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-20",
+        "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr27_fat",
+            "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-3.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-20",
+        "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console]); tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console]); tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console]); tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr37_fat",
+            "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_lfs",
+            "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-4.4": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-20",
+        "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console]); tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr44_lfs",
+            "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_identity_transfer_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
             "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
           }
         ]
