@@ -3,9 +3,12 @@
 
 One build of each kernel (spec 2026-12-10 section 4.7): debugfs on, more than
 one CPU, preemption and every lock and memory check the version offers, the
-e1000 card and TCP/IP built in. One initramfs per word size serves every
-kernel of that size: a static BusyBox with telnetd, a static dropbear 2012.55
-for ssh, and a getty on the serial console.
+e1000 card and TCP/IP built in. Each base also has a ``plain`` build: versioned
+symbols, no debugfs, no debug options and no forced module loading, the kernel
+a field system runs; its built configuration is checked against that promise.
+One initramfs per word size serves every kernel of that size: a static
+BusyBox with telnetd, a static dropbear 2012.55 for ssh, and a getty on the
+serial console.
 
 The recipe is ``scripts/kmodcov_guests/``: ``recipe.json`` pins every
 upstream input by sha256, ``patches/`` holds the only changes made to stock
@@ -90,8 +93,9 @@ import subprocess
 import sys
 import tarfile
 import time
+import types
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -389,6 +393,22 @@ def stamp_paths(kernel: dict) -> "list[str]":
     return [".config", *kernel.get("stamp_headers", _DEFAULT_STAMP_HEADERS)]
 
 
+def _recorded_entry(kernel: dict) -> dict:
+    """Return *kernel* as its source record carries it: without its replacing variants.
+
+    A replacing variant shares nothing a base's build reads, so the base's record is
+    the same with or without one.
+    """
+    variants = kernel.get("variants")
+    if not variants or not any(v.get("replace") for v in variants.values()):
+        return kernel
+    kept = {name: v for name, v in variants.items() if not v.get("replace")}
+    entry = {k: v for k, v in kernel.items() if k != "variants"}
+    if kept:
+        entry["variants"] = kept
+    return entry
+
+
 def source_record(gid: str, kernel: dict, recipe: dict, build_image: "dict[str, str]") -> str:
     """Return the ``recipe.json`` text a guest's source archive carries."""
     if "build_column" in kernel:
@@ -405,7 +425,7 @@ def source_record(gid: str, kernel: dict, recipe: dict, build_image: "dict[str, 
         json.dumps(
             {
                 "id": gid,
-                "kernel": kernel,
+                "kernel": _recorded_entry(kernel),
                 "build_env": recipe["build_env"],
                 "build_image": build_image,
                 "kernel_image_pins": pins,
@@ -558,17 +578,97 @@ def required_lost(
     return sorted(s for s in required if f"{s}={wanted.get(s, 'y')}" not in lines)
 
 
-def required_symbols(kernel: dict) -> "set[str]":
-    """Return the symbols a guest's build stops without.
+PLAIN_VARIANT = "plain"
+"""The variant name of an image with versioned symbols, no debugfs and no debug options."""
 
-    They are the core set, the entry's checks and its ``required`` symbols
-    (prerequisites that are not checks).
+_PLAIN_DROPPED = frozenset({"CONFIG_DEBUG_KERNEL", "CONFIG_DEBUG_FS"})
+# EXPERT (3.13 on) selects DEBUG_KERNEL; i386.frag turns DEBUG_HIGHMEM on for the
+# debug images. A kernel without the symbol has it absent.
+_PLAIN_ABSENT = frozenset(
+    {"CONFIG_DEBUG_FS", "CONFIG_MODULE_FORCE_LOAD", "CONFIG_EXPERT", "CONFIG_DEBUG_HIGHMEM"}
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class EffectiveConfig:
+    """What one image is built from and what its final configuration must hold.
+
+    ``required`` symbols must be set (to the value a fragment gives, else ``y``);
+    ``absent`` ones must not be set at all, and a kernel whose Kconfig does not know
+    one has it absent.
     """
-    return (
-        set(REQUIRED_SYMBOLS)
-        | {f"CONFIG_{c}" for c in kernel["checks"]}
-        | {f"CONFIG_{s}" for s in kernel.get("required", [])}
+
+    frags: "tuple[str, ...]"
+    cmdline: "tuple[str, ...]"
+    required: "frozenset[str]"
+    absent: "frozenset[str]"
+    checks: "tuple[str, ...]"
+    notes: "Mapping[str, str]"
+
+
+def effective_config(kernel: dict) -> EffectiveConfig:
+    """Return the effective configuration of a resolved recipe entry.
+
+    A debug image requires the core set, its checks and its ``required`` symbols and
+    forbids nothing. A plain image requires the core set without ``DEBUG_KERNEL`` and
+    ``DEBUG_FS``, plus ``MODVERSIONS``, its checks and its own ``required`` symbols,
+    and forbids debugfs, forced module loading, ``EXPERT`` (and, from 3.13,
+    ``EMBEDDED``), high-memory debugging and, unless the entry sets
+    ``allow_debug_kernel``, ``DEBUG_KERNEL``.
+    """
+    own = {f"CONFIG_{c}" for c in kernel["checks"]} | {
+        f"CONFIG_{s}" for s in kernel.get("required", [])
+    }
+    if kernel.get("variant") == PLAIN_VARIANT:
+        required = (set(REQUIRED_SYMBOLS) - _PLAIN_DROPPED) | {"CONFIG_MODVERSIONS"} | own
+        absent = set(_PLAIN_ABSENT)
+        if not kernel["version"].startswith("2.6."):
+            # allnoconfig turns EMBEDDED on where the kernel marks it so (4.4,
+            # 5.4); it selects EXPERT. A 2.6 image sets EMBEDDED on purpose.
+            absent.add("CONFIG_EMBEDDED")
+        if not kernel.get("allow_debug_kernel"):
+            absent.add("CONFIG_DEBUG_KERNEL")
+    else:
+        required = set(REQUIRED_SYMBOLS) | own
+        absent = set()
+    return EffectiveConfig(
+        frags=tuple(kernel["frags"]),
+        cmdline=tuple(kernel.get("cmdline", [])),
+        required=frozenset(required),
+        absent=frozenset(absent),
+        checks=tuple(kernel["checks"]),
+        notes=types.MappingProxyType(dict(kernel.get("check_notes", {}))),
     )
+
+
+def required_symbols(kernel: dict) -> "set[str]":
+    """Return the symbols a guest's build stops without: its effective ``required`` set."""
+    return set(effective_config(kernel).required)
+
+
+def config_violations(config_text: str, eff: EffectiveConfig) -> "list[str]":
+    """Return how a built ``.config`` breaks the promise of *eff*, sorted by symbol.
+
+    A required symbol not set is ``"<symbol> is not set"``; an absent one set (``y``,
+    ``m`` or a value) is ``"<symbol> is set"``. A symbol with no line at all, which is
+    what a kernel whose Kconfig does not know it writes, is not set.
+    """
+    values = {}
+    for line in config_text.splitlines():
+        m = re.fullmatch(r"(CONFIG_\w+)=(.*)", line)
+        if m:
+            values[m.group(1)] = m.group(2)
+    found = [(s, f"{s} is not set") for s in eff.required if s not in values]
+    found += [(s, f"{s} is set") for s in eff.absent if s in values]
+    return [text for _, text in sorted(found)]
+
+
+def config_refusal(gid: str, config_text: str, eff: EffectiveConfig) -> "str | None":
+    """Return why *gid*'s built configuration is refused, or ``None`` when it holds."""
+    found = config_violations(config_text, eff)
+    if not found:
+        return None
+    return f"{gid}: the configuration breaks its promise: {found}"
 
 
 def missing_symbols(config: str, frag: "list[tuple[str, str | None]]") -> "list[str]":
@@ -1046,11 +1146,15 @@ def _build_kernel(
         run(f"yes '' | {make} oldconfig")
     config = config_path.read_text()
     missing = missing_symbols(config, frag)
-    lost = required_lost(config, frag, required_symbols(kernel))
+    eff = effective_config(kernel)
+    lost = required_lost(config, frag, set(eff.required))
     with log.open("a") as fh:
         fh.write(f"fragment symbols the tree did not keep: {missing}\n")
     if lost:
         raise BuildError(f"{gid}: the configuration lost {lost}; see {log}")
+    broken = config_refusal(gid, config, eff)
+    if broken:
+        raise BuildError(f"{broken}; see {log}")
     run(f"{make} -j{jobs} bzImage")
     run(f"{make} -j{jobs} modules")
     stamp = recipe["build_env"]["KBUILD_BUILD_TIMESTAMP"]

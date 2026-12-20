@@ -22,6 +22,7 @@ from otto.host.factory import create_host_from_dict
 from otto.host.unix_host import UnixHost
 from tests._fixtures import kmodcov_guests
 from tests._fixtures.kmodcov_guests import (
+    AWAITING_RELEASE,
     GUESTS,
     guest_ids,
     installed_assets,
@@ -105,7 +106,11 @@ def _provisioner() -> str:
 
 def test_the_lab_declares_every_guest_in_the_recipe_order():
     assert [g["element"] for g in _guests()] == list(GUESTS) == list(TABLE)
-    assert list(GUESTS) == guest_ids(load_guest_recipe())
+    # The published guests are the pinned recipe ids in recipe order; only the ids
+    # awaiting release may be in the recipe before they are published.
+    ids = guest_ids(load_guest_recipe())
+    assert list(GUESTS) == [g for g in ids if g in GUESTS]
+    assert set(ids) - set(GUESTS) == AWAITING_RELEASE
 
 
 def test_each_guest_and_its_test1_side_are_the_two_hosts_of_its_slash_30():
@@ -208,8 +213,8 @@ def test_run_sh_of_each_guest_is_its_golden(gid: str):
 
 def test_run_sh_of_every_recipe_guest_uses_its_resolved_machine():
     recipe = load_guest_recipe()
-    ids = guest_ids(recipe)
-    assert len(ids) == 17
+    ids = [g for g in guest_ids(recipe) if g in TABLE]
+    assert ids == [g for g in guest_ids(recipe) if g not in AWAITING_RELEASE]
     for gid in ids:
         row = TABLE[gid]
         hop_ip, guest_ip = row[0], row[1]

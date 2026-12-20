@@ -29,6 +29,24 @@
       "check_notes": {
         "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
         "DEBUG_PAGEALLOC": "not offered by 2.6.16 on x86_64 (i386 only until 2.6.24)"
+      },
+      "variants": {
+        "plain": {
+          "replace": true,
+          "frags": [
+            "base.frag",
+            "net.frag",
+            "plain.frag"
+          ],
+          "cmdline": [],
+          "checks": [
+            "MODVERSIONS"
+          ],
+          "check_notes": {
+            "MODVERSIONS": "versioned symbols and no debugfs: the image that looks like a field kernel, MODVERSIONS on, DEBUG_KERNEL and DEBUG_FS off and no forced module loading"
+          },
+          "required": []
+        }
       }
     },
     "kg2616-32": {
@@ -65,6 +83,28 @@
       "check_notes": {
         "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
         "DEBUG_PAGEALLOC": "off. With it 3 of 3 smokes and 3 of 3 boots with a file serial console never printed login: (last line 'e1000: eth0: e1000_watchdog_task: NIC Link is Up 1000 Mbps Full Duplex'; logs boots/kg2616-32-smoke-r2-01..03.log, kg2616-32-plain-1..3.log). The guest was alive: a network telnet login worked, getty -L ttyS0 was running, and /proc/tty/driver/serial showed ttyS0 'tx:0 rx:0' (nothing userland wrote had left the UART; kernel console output, written by polling, still came through; boots/kg2616-32-probe-01.log, -02.log, -02.txt). With a telnet serial backend login: did appear. Cause not attributed. Without it (only that option changed) 10 of 10 boots and the smoke were clean"
+      },
+      "variants": {
+        "plain": {
+          "replace": true,
+          "frags": [
+            "base.frag",
+            "net.frag",
+            "plain.frag",
+            "i386.frag"
+          ],
+          "cmdline": [],
+          "checks": [
+            "MODVERSIONS"
+          ],
+          "check_notes": {
+            "MODVERSIONS": "versioned symbols and no debugfs: the image that looks like a field kernel, MODVERSIONS on, DEBUG_KERNEL and DEBUG_FS off and no forced module loading"
+          },
+          "required": [
+            "M686",
+            "HIGHMEM4G"
+          ]
+        }
       }
     },
     "kg2625-64": {
@@ -101,6 +141,24 @@
       "check_notes": {
         "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
         "DEBUG_PAGEALLOC": "on. kg2625-64 measured with and without it, 3 smokes each beside a loaded machine: login 2.0 s in all six, smoke wall time 43.1-45.1 s without and 43.3-44.4 s with. kg2625-32: 10 of 10 clean boots with it (boots/kg2625-32-pa.txt)"
+      },
+      "variants": {
+        "plain": {
+          "replace": true,
+          "frags": [
+            "base.frag",
+            "net.frag",
+            "plain.frag"
+          ],
+          "cmdline": [],
+          "checks": [
+            "MODVERSIONS"
+          ],
+          "check_notes": {
+            "MODVERSIONS": "versioned symbols and no debugfs: the image that looks like a field kernel, MODVERSIONS on, DEBUG_KERNEL and DEBUG_FS off and no forced module loading"
+          },
+          "required": []
+        }
       }
     },
     "kg2625-32": {
@@ -141,6 +199,28 @@
       "check_notes": {
         "DEBUG_KOBJECT": "off: it prints kobject life-cycle lines and checks nothing",
         "DEBUG_PAGEALLOC": "on. kg2625-64 measured with and without it, 3 smokes each beside a loaded machine: login 2.0 s in all six, smoke wall time 43.1-45.1 s without and 43.3-44.4 s with. kg2625-32: 10 of 10 clean boots with it (boots/kg2625-32-pa.txt)"
+      },
+      "variants": {
+        "plain": {
+          "replace": true,
+          "frags": [
+            "base.frag",
+            "net.frag",
+            "plain.frag",
+            "i386.frag"
+          ],
+          "cmdline": [],
+          "checks": [
+            "MODVERSIONS"
+          ],
+          "check_notes": {
+            "MODVERSIONS": "versioned symbols and no debugfs: the image that looks like a field kernel, MODVERSIONS on, DEBUG_KERNEL and DEBUG_FS off and no forced module loading"
+          },
+          "required": [
+            "M686",
+            "HIGHMEM4G"
+          ]
+        }
       }
     },
     "kg2632-64": {
@@ -187,6 +267,30 @@
         "DEBUG_KMEMLEAK": "on by default although it slows boot: login on the serial console measured about 20 s with it (18-23 s over 20 boots) and 3 s with kmemleak=off on the kernel command line. kmemleak=off is the documented fallback if per-test time proves too high; it is not applied",
         "ACPI": "on for a clock calibration reference (PM timer, HPET): without it 7 of 20 boots failed to calibrate the TSC against the PIT, cpu_khz stayed 0 and every one of those boots printed WARNING at apic.c:1261 (setup_local_APIC); with it 20 of 20 boots calibrated (against HPET when the PIT failed) and none warned. PM, ACPI, X86_PM_TIMER and HPET_TIMER are required symbols",
         "DEBUG_PAGEALLOC": "off. With it every boot oopsed (1 smoke and 10 boots, logs boots/kg2632-64-final-01..10.log and kg2632-64-smoke-r2-01.log under the build output): 'BUG: unable to handle kernel paging request at 000000008131e030', 'IP: vprintk+0x37/0x4d0', 'Thread overran stack, or stack corrupted', 'Oops: 0002 [#1] PREEMPT SMP DEBUG_PAGEALLOC', then 'Kernel panic'. It is the boot path: 'Pid: 0, comm: swapper', and 'Modules linked in:' is empty in the log, so no module (kmodcov or other) was loaded. The trace passes through kmemleak create_object, kmem_cache_alloc/cache_alloc_refill and warn_slowpath, but the cause inside the kernel is not attributed: a debug option that breaks boot on this version under emulation. Without it (only that option changed) 10 of 10 boots and the smoke were clean"
+      },
+      "variants": {
+        "plain": {
+          "replace": true,
+          "frags": [
+            "base.frag",
+            "net.frag",
+            "plain.frag",
+            "clock-2.6.32.frag"
+          ],
+          "cmdline": [],
+          "checks": [
+            "MODVERSIONS"
+          ],
+          "check_notes": {
+            "MODVERSIONS": "versioned symbols and no debugfs: the image that looks like a field kernel, MODVERSIONS on, DEBUG_KERNEL and DEBUG_FS off and no forced module loading"
+          },
+          "required": [
+            "PM",
+            "ACPI",
+            "X86_PM_TIMER",
+            "HPET_TIMER"
+          ]
+        }
       }
     },
     "kg313-64": {
@@ -289,6 +393,27 @@
           "check_notes": {
             "GCOV_KERNEL": "the kernel's own gcov, for coverage = \"kernel\"; otto_kmodcov is refused here (the kernel exports the same __gcov_* names), so this build is separate"
           }
+        },
+        "plain": {
+          "replace": true,
+          "frags": [
+            "base-modern.frag",
+            "net-modern.frag",
+            "plain.frag",
+            "plain-modern.frag"
+          ],
+          "cmdline": [],
+          "checks": [
+            "MODVERSIONS"
+          ],
+          "check_notes": {
+            "MODVERSIONS": "versioned symbols and no debugfs: the image that looks like a field kernel, MODVERSIONS on, DEBUG_KERNEL and DEBUG_FS off and no forced module loading"
+          },
+          "required": [
+            "ETHERNET",
+            "NET_VENDOR_INTEL",
+            "UNIX98_PTYS"
+          ]
         }
       }
     },
@@ -401,6 +526,29 @@
           "check_notes": {
             "GCOV_KERNEL": "the kernel's own gcov, for coverage = \"kernel\"; otto_kmodcov is refused here (the kernel exports the same __gcov_* names), so this build is separate"
           }
+        },
+        "plain": {
+          "replace": true,
+          "frags": [
+            "base-modern.frag",
+            "net-modern.frag",
+            "plain.frag",
+            "plain-modern.frag"
+          ],
+          "cmdline": [],
+          "checks": [
+            "MODVERSIONS"
+          ],
+          "check_notes": {
+            "MODVERSIONS": "versioned symbols and no debugfs: the image that looks like a field kernel, MODVERSIONS on, DEBUG_KERNEL and DEBUG_FS off and no forced module loading"
+          },
+          "required": [
+            "ETHERNET",
+            "NET_VENDOR_INTEL",
+            "UNIX98_PTYS",
+            "MULTIUSER",
+            "X86_MPPARSE"
+          ]
         }
       }
     },
@@ -521,6 +669,29 @@
           "check_notes": {
             "GCOV_KERNEL": "the kernel's own gcov, for coverage = \"kernel\"; otto_kmodcov is refused here (the kernel exports the same __gcov_* names), so this build is separate"
           }
+        },
+        "plain": {
+          "replace": true,
+          "frags": [
+            "base-modern.frag",
+            "net-modern.frag",
+            "plain.frag",
+            "plain-modern.frag"
+          ],
+          "cmdline": [],
+          "checks": [
+            "MODVERSIONS"
+          ],
+          "check_notes": {
+            "MODVERSIONS": "versioned symbols and no debugfs: the image that looks like a field kernel, MODVERSIONS on, DEBUG_KERNEL and DEBUG_FS off and no forced module loading"
+          },
+          "required": [
+            "ETHERNET",
+            "NET_VENDOR_INTEL",
+            "UNIX98_PTYS",
+            "MULTIUSER",
+            "X86_MPPARSE"
+          ]
         }
       }
     },
@@ -648,6 +819,29 @@
           "check_notes": {
             "GCOV_KERNEL": "the kernel's own gcov, for coverage = \"kernel\"; otto_kmodcov is refused here (the kernel exports the same __gcov_* names), so this build is separate"
           }
+        },
+        "plain": {
+          "replace": true,
+          "frags": [
+            "base-modern.frag",
+            "net-modern.frag",
+            "plain.frag",
+            "plain-modern.frag"
+          ],
+          "cmdline": [],
+          "checks": [
+            "MODVERSIONS"
+          ],
+          "check_notes": {
+            "MODVERSIONS": "versioned symbols and no debugfs: the image that looks like a field kernel, MODVERSIONS on, DEBUG_KERNEL and DEBUG_FS off and no forced module loading"
+          },
+          "required": [
+            "ETHERNET",
+            "NET_VENDOR_INTEL",
+            "UNIX98_PTYS",
+            "MULTIUSER",
+            "X86_MPPARSE"
+          ]
         }
       }
     },
@@ -776,6 +970,32 @@
           "check_notes": {
             "GCOV_KERNEL": "the kernel's own gcov, for coverage = \"kernel\"; otto_kmodcov is refused here (the kernel exports the same __gcov_* names), so this build is separate"
           }
+        },
+        "plain": {
+          "replace": true,
+          "frags": [
+            "base-modern.frag",
+            "net-modern.frag",
+            "plain.frag",
+            "i386.frag",
+            "plain-modern.frag"
+          ],
+          "cmdline": [],
+          "checks": [
+            "MODVERSIONS"
+          ],
+          "check_notes": {
+            "MODVERSIONS": "versioned symbols and no debugfs: the image that looks like a field kernel, MODVERSIONS on, DEBUG_KERNEL and DEBUG_FS off and no forced module loading"
+          },
+          "required": [
+            "ETHERNET",
+            "NET_VENDOR_INTEL",
+            "UNIX98_PTYS",
+            "MULTIUSER",
+            "X86_MPPARSE",
+            "M686",
+            "HIGHMEM4G"
+          ]
         }
       }
     },
@@ -909,6 +1129,29 @@
           "check_notes": {
             "GCOV_KERNEL": "the kernel's own gcov, for coverage = \"kernel\"; otto_kmodcov is refused here (the kernel exports the same __gcov_* names), so this build is separate"
           }
+        },
+        "plain": {
+          "replace": true,
+          "frags": [
+            "base-modern.frag",
+            "net-modern.frag",
+            "plain.frag",
+            "plain-modern.frag"
+          ],
+          "cmdline": [],
+          "checks": [
+            "MODVERSIONS"
+          ],
+          "check_notes": {
+            "MODVERSIONS": "versioned symbols and no debugfs: the image that looks like a field kernel, MODVERSIONS on, DEBUG_KERNEL and DEBUG_FS off and no forced module loading"
+          },
+          "required": [
+            "ETHERNET",
+            "NET_VENDOR_INTEL",
+            "UNIX98_PTYS",
+            "MULTIUSER",
+            "X86_MPPARSE"
+          ]
         }
       }
     }
