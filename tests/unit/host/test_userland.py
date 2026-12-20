@@ -38,7 +38,7 @@ from otto.result import CommandResult, Status
 # ── the probe spellings, as Tier 1 measured them ────────────────────────────
 #
 # THREE COPIES of these spellings exist and all three must agree: the product
-# issues them inline in `src/otto/host/userland.py`, Tier 1 measures them
+# issues them from the `_LADDERS` table in `src/otto/host/userland.py`, Tier 1 measures them
 # against real binaries in `tests/busybox/test_applet_contracts.py`, and this
 # block is the copy the product is compared against. They are not coupled by
 # an import on purpose — a product that imported the test's list could not be
@@ -910,6 +910,34 @@ async def test_only_a_zero_exit_counts_as_a_yes(fail_retcode):
     assert _settled(userland) == _FULLY_DEGRADED
 
 
+@pytest.mark.asyncio
+async def test_a_probe_that_timed_out_is_no_answer_not_a_no(monkeypatch):
+    """A negative exit is otto saying the command never answered, not the device saying no.
+
+    otto reports a timed-out command, one that never ran and one whose session
+    died as ``retcode < 0``. Read as a no, that would settle every capability
+    at its degraded answer for the host's lifetime on the strength of a
+    timeout. So each one stays assumed and unsettled, and the round asks again
+    once the cooldown allows.
+    """
+    clock = _FakeClock()
+    monkeypatch.setattr(userland_module, "_monotonic", clock)
+    runner = _Runner(fail_retcode=-1)
+    userland = Userland(UserlandOptions(), runner)
+
+    await userland.resolve()
+
+    fixed = _fixed_field_names()
+    assert {n: _read(userland, n) for n in fixed} == {n: _UNASKABLE[n] for n in fixed}
+    assert not any(userland.is_settled(name=n) for n in fixed)
+    first_round = len(runner.calls)
+
+    clock.now += userland_module._RETRY_COOLDOWN_S
+    await userland.resolve()
+
+    assert len(runner.calls) > first_round, "a timed-out capability was never asked again"
+
+
 @dataclass(frozen=True)
 class _Device:
     """A scripted device: the probes it answers 0 to, and what must resolve.
@@ -1367,7 +1395,7 @@ async def test_resolution_stops_once_the_whole_budget_is_spent(
 
     Ten and not the twelve of `_EVERY_PROBE_IN_ORDER`, because a host that
     swallows everything never answers `command -v timeout` either, and
-    `_probe_timeout` short-circuits on that (`if present is None: return None`)
+    the timeout ladder's gate short-circuits on that (`Userland._walk`)
     rather than guessing a spelling -- so the two spelling probes are never
     issued. That is the same ten `test_a_wedged_host_is_not_amplified_by_the_fan_out`
     counts off its own captured call list, and it is why the twelve in
@@ -2158,3 +2186,522 @@ def test_one_userland_serves_contending_resolvers_on_a_second_loop(monkeypatch):
 
     asyncio.run(both())
     asyncio.run(both())  # raised "bound to a different event loop" before the fix
+
+
+# ---------------------------------------------------------------------------
+# UserlandHost.measuring(): one command measures without trusting the pins (#2276)
+# ---------------------------------------------------------------------------
+
+
+def _fully_pinned_unix_host(runner, monkeypatch):
+    """A ``UnixHost`` declaring every capability, whose own commands go to *runner*."""
+    import otto.host.unix_host as unix_host_mod
+    from otto.host import UnixHost
+    from otto.host.element import Element
+    from otto.host.login_proxy import Cred
+
+    async def _exec_own(_host, cmd, **kw):
+        return await runner(cmd, **kw)
+
+    monkeypatch.setattr(unix_host_mod, "exec_own", _exec_own)
+    pins = dict.fromkeys(_fixed_field_names(), "DECLARED") | dict.fromkeys(
+        _APPLET_FIELDS, APPLET_PRESENT
+    )
+    pins.pop(_HOST_DECLARED)
+    pins["elevation"] = "su"
+    return UnixHost(
+        ip="10.0.0.1",
+        element=Element(name="box"),
+        creds=[Cred(login="user", password="pass")],
+        transfer="nc",
+        valid_transfers=["scp", "sftp", "shell", "nc"],
+        log=LogMode.QUIET,
+        command_frame="ash",
+        userland_options=UserlandOptions(**pins),
+    )
+
+
+@pytest.mark.asyncio
+async def test_measuring_asks_every_capability_on_a_fully_pinned_host(monkeypatch):
+    from otto.host.userland import _capability_rows
+
+    runner = _Runner()
+    host = _fully_pinned_unix_host(runner, monkeypatch)
+
+    async with host.measuring() as ul:
+        assert ul is not None
+        await ul.resolve()
+        rows = _capability_rows(ul, {})
+
+    assert runner.calls, "a measuring round on a pinned host issued nothing"
+    assert {r.source for r in rows} <= {"probed", "assumed"}
+    assert "declared" not in {r.source for r in rows}
+    assert any(r.source == "probed" for r in rows)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raises", [False, True])
+async def test_measuring_restores_the_hosts_own_resolver(monkeypatch, raises):
+    runner = _Runner()
+    host = _fully_pinned_unix_host(runner, monkeypatch)
+    own = host._userland()
+    own_transfer = host._file_transfer
+    own_user_transfers = host._user_transfers
+
+    async def _block():
+        async with host.measuring() as ul:
+            assert ul is not own
+            await ul.resolve()
+            assert not raises, "boom"
+
+    if raises:
+        with pytest.raises(AssertionError, match="boom"):
+            await _block()
+    else:
+        await _block()
+
+    assert host._userland() is own
+    assert host._file_transfer is own_transfer
+    assert host._user_transfers is own_user_transfers
+    calls_before = len(runner.calls)
+    with pytest.raises(RuntimeError):
+        _ = own.elevation  # still unresolved
+    await own.resolve()
+    assert len(runner.calls) == calls_before
+    assert own.elevation == "su"
+
+
+@pytest.mark.asyncio
+async def test_inside_measuring_every_consumer_reads_the_measuring_resolver(monkeypatch):
+    runner = _Runner()
+    host = _fully_pinned_unix_host(runner, monkeypatch)
+
+    async with host.measuring() as ul:
+        await ul.resolve()
+        assert host._userland() is ul
+        assert host._nc_backend_for(None)._userland is ul
+        assert host._elevation_mechanism() == ul.elevation
+        assert ul.elevation != "su"
+
+
+@pytest.mark.asyncio
+async def test_per_login_caches_written_inside_measuring_do_not_outlive_it(monkeypatch):
+    """What a measuring block learns about reaching root is not the host's to keep."""
+    host = _fully_pinned_unix_host(_Runner(), monkeypatch)
+    host._elevated_via = {"guest": "su"}
+    host._root_login_works = False
+    own_via = host._elevated_via
+
+    async with host.measuring():
+        assert host._elevated_via == {}
+        assert host._root_login_works is None
+        host._elevated_via["user"] = "sudo"
+        host._root_login_works = True
+
+    assert host._elevated_via is own_via
+    assert host._elevated_via == {"guest": "su"}
+    assert host._root_login_works is False
+
+
+@pytest.mark.asyncio
+async def test_measuring_cannot_be_entered_twice(monkeypatch):
+    host = _fully_pinned_unix_host(_Runner(), monkeypatch)
+
+    async with host.measuring():
+        with pytest.raises(RuntimeError):
+            async with host.measuring():
+                pass
+    async with host.measuring():
+        pass
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_command_beside_measuring_keeps_the_pins(monkeypatch):
+    """Measuring is the measuring task's alone: another task on the same host reads the pins.
+
+    Task A sits inside ``measuring()`` while task B, an ordinary caller on the
+    same host object, reads the resolver, the elevation and the per-login
+    caches. B sees the host's own (declared ``su``), never the measuring
+    resolver A is using.
+    """
+    host = _fully_pinned_unix_host(_Runner(), monkeypatch)
+    own = host._userland()
+    await own.resolve()
+    host._elevated_via = {"guest": "su"}
+    inside = asyncio.Event()
+    seen = asyncio.Event()
+    b_saw: dict = {}
+
+    async def task_a():
+        async with host.measuring() as ul:
+            await ul.resolve()
+            host._elevated_via["user"] = "sudo"
+            host._root_login_works = True
+            inside.set()
+            await seen.wait()
+            assert host._userland() is ul
+
+    async def task_b():
+        await inside.wait()
+        b_saw["userland"] = host._userland()
+        b_saw["elevation"] = host._elevation_mechanism()
+        b_saw["via"] = dict(host._elevated_via)
+        b_saw["root"] = host._root_login_works
+        b_saw["nc"] = host._nc_backend_for(None)._userland
+        seen.set()
+
+    await asyncio.gather(task_a(), task_b())
+
+    assert b_saw == {
+        "userland": own,
+        "elevation": "su",
+        "via": {"guest": "su"},
+        "root": None,
+        "nc": own,
+    }
+
+
+@pytest.mark.asyncio
+async def test_measuring_changes_no_host_field(monkeypatch):
+    """No field of the host is replaced, inside the block or after it."""
+    host = _fully_pinned_unix_host(_Runner(), monkeypatch)
+    names = ("_userland_cache", "_file_transfer", "_user_transfers", "_connections")
+    host._userland()
+    before = {n: getattr(host, n) for n in names}
+
+    async with host.measuring() as ul:
+        await ul.resolve()
+        host._nc_backend_for(None)
+        host._transfer_for(None)
+        assert {n: getattr(host, n) for n in names} == before
+        assert all(getattr(host, n) is before[n] for n in names)
+
+    assert all(getattr(host, n) is before[n] for n in names)
+
+
+@pytest.mark.asyncio
+async def test_inside_measuring_the_nc_backend_is_built_fresh_and_never_cached(monkeypatch):
+    host = _fully_pinned_unix_host(_Runner(), monkeypatch)
+    own_nc = host._transfer_for(None)
+
+    async with host.measuring() as ul:
+        backend = host._nc_backend_for(None)
+        assert backend is not own_nc
+        assert backend._userland is ul
+
+    assert host._transfer_for(None) is own_nc
+    assert host._file_transfer is own_nc
+    assert host._user_transfers == {}
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_measuring_block_leaves_the_host_as_it_was(monkeypatch):
+    host = _fully_pinned_unix_host(_Runner(), monkeypatch)
+    own = host._userland()
+    entered = asyncio.Event()
+
+    async def block():
+        async with host.measuring():
+            entered.set()
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(block())
+    await entered.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert host._userland() is own
+    async with host.measuring() as ul:
+        assert ul is not own
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_inside_measuring_drops_the_blocks_backends(monkeypatch):
+    """A connection rebuild inside the block never leaves a backend over the abandoned manager."""
+    host = _fully_pinned_unix_host(_Runner(), monkeypatch)
+
+    async with host.measuring() as ul:
+        first = host._transfer_for(None)
+        host._root_login_works = True
+        host._rebuild_connections()
+        second = host._transfer_for(None)
+        assert second is not first
+        assert second._userland is ul
+        assert host._root_login_works is None
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_inside_measuring_is_never_undone_by_its_exit(monkeypatch):
+    """A2 / F-M5: leaving the block restores nothing, so no backend over a dead manager returns."""
+    host = _fully_pinned_unix_host(_Runner(), monkeypatch)
+    own = host._userland()
+
+    async with host.measuring() as ul:
+        host._rebuild_connections()
+        rebuilt = host._connections
+        # The block's own backends still read the measuring resolver.
+        assert host._transfer_for(None)._userland is ul
+
+    assert host._connections is rebuilt
+    assert host._file_transfer._connections is rebuilt
+    # The host's cached backend, rebuilt inside the block, reads the host's
+    # own pinned resolver, never the measuring one (fix round 2).
+    assert host._file_transfer._userland is own
+    assert host._transfer_for(None)._userland is own
+    await own.resolve()
+    assert host._transfer_for(None)._userland.elevation == "su"
+
+
+@pytest.mark.asyncio
+async def test_the_measuring_round_is_asked_once_and_never_retried(monkeypatch):
+    """Inside ``measuring()`` one frozen round: no retry after the cooldown (FR-e)."""
+    clock = _FakeClock()
+    monkeypatch.setattr(userland_module, "_monotonic", clock)
+    runner = _Runner(fail_retcode=-1)
+    host = _fully_pinned_unix_host(runner, monkeypatch)
+
+    async with host.measuring() as ul:
+        await ul.resolve()
+        first_round = len(runner.calls)
+        clock.now += userland_module._RETRY_COOLDOWN_S * 10
+        await ul.resolve()
+        assert len(runner.calls) == first_round
+
+
+@pytest.mark.asyncio
+async def test_a_host_with_no_resolver_measures_nothing():
+    from otto.host.userland import UserlandHost
+
+    class _Bare(UserlandHost):
+        __slots__ = ()
+
+    async with _Bare().measuring() as ul:
+        assert ul is None
+
+
+# ── verify: each declared key judged on its own ─────────────────────────────
+#
+# `verify` runs on a MEASURING resolver (no declarations) after its round, and
+# judges the declarations it is handed. A device is scripted by the same
+# `_Runner` as everything above, so the questions it answers are this file's
+# own copy of the spellings.
+
+
+async def _verdicts(runner, declared: dict, *, acts_as_root: bool = False) -> dict:
+    """Run a measuring round against *runner*, then verify *declared*; verdicts by name."""
+    userland = Userland(UserlandOptions(), runner)
+    await userland.resolve()
+    options = {k: v for k, v in declared.items() if k != _HOST_DECLARED}
+    verdicts = await userland.verify(
+        UserlandOptions(**options),
+        command_frame=declared.get(_HOST_DECLARED),
+        acts_as_root=acts_as_root,
+    )
+    assert [v.name for v in verdicts] == sorted(v.name for v in verdicts)
+    return {v.name: v for v in verdicts}
+
+
+def _literal_values(annotation) -> list[str]:
+    """The ``Literal`` members of an ``X | None`` spec annotation."""
+    import typing
+
+    values = []
+    for arm in typing.get_args(annotation):
+        if typing.get_origin(arm) is typing.Literal:
+            values.extend(typing.get_args(arm))
+    return values
+
+
+def test_every_userland_option_has_a_verification_rule():
+    """No key, and no value the boundary accepts, can go unjudged.
+
+    Walks the boundary spec rather than the runtime dataclass, because the
+    spec's ``Literal`` is what says which values a lab may declare. ``version``
+    is documentation and is excluded by name. ``sudo_form`` is judged apart
+    from the round (its question is an elevated call), so its rule is a
+    registered marker rather than a ladder.
+    """
+    rules = userland_module._VERDICT_RULES
+    expected = {n for n in UserlandOptionsSpec.model_fields if n not in _NEVER_PROBED}
+    assert set(rules) == expected | {_HOST_DECLARED}
+    assert rules["sudo_form"] is userland_module._SUDO_FORM_RULE
+    assert callable(getattr(userland_module.UserlandHost, rules["sudo_form"].verifier, None))
+    for name in expected:
+        values = _literal_values(UserlandOptionsSpec.model_fields[name].annotation)
+        assert values, f"{name} has no Literal to walk; teach this guard"
+        missing = [v for v in values if v not in rules[name].values]
+        assert not missing, f"{name}: no verification rule for {missing}"
+    assert set(rules[_HOST_DECLARED].values) == _MEASURED_DIALECTS
+
+
+@pytest.mark.asyncio
+async def test_a_declared_choice_that_works_is_verified():
+    runner = _Runner({_P_SUDO, _P_SU})
+
+    verdicts = await _verdicts(runner, {"elevation": "su"})
+
+    assert verdicts["elevation"].state == "verified"
+    assert verdicts["elevation"].measured == "sudo"
+    assert verdicts["elevation"].declared == "su"
+    # The round stopped at sudo; the su arm was asked once, for the verdict.
+    assert runner.calls.count(_P_SU) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_declared_tool_the_host_lacks_is_contradicted():
+    verdicts = await _verdicts(_Runner({_P_SU}), {"elevation": "sudo"})
+
+    verdict = verdicts["elevation"]
+    assert verdict.state == "contradicted"
+    assert verdict.measured == "su"
+    assert userland_module.contradictions_of(verdicts.values()) == [
+        userland_module.Contradiction(
+            attribute="elevation", declared="sudo", measured="su", detail=verdict.reason
+        )
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "works", "applets", "measured"),
+    [
+        ("stat_size", {_P_STAT}, (), "stat"),
+        ("checksum", {_P_MD5SUM}, (), "md5sum"),
+        ("timeout_style", {_P_TIMEOUT, _P_TIMEOUT_COREUTILS}, (), "coreutils"),
+        ("applet_scp", set(), ("scp",), APPLET_PRESENT),
+    ],
+)
+async def test_a_declared_absent_tool_the_host_has_is_contradicted(name, works, applets, measured):
+    verdicts = await _verdicts(_Runner(works, applets=applets), {name: "absent"})
+
+    assert verdicts[name].state == "contradicted"
+    assert verdicts[name].measured == measured
+
+
+@pytest.mark.asyncio
+async def test_each_spelling_is_tried_as_declared():
+    runner = _Runner({_P_BASE64_SHORT, _P_BASE64_LONG})
+    userland = Userland(UserlandOptions(), runner)
+    await userland.resolve()
+
+    long = await userland.verify(
+        UserlandOptions(base64_flag="--decode"), command_frame=None, acts_as_root=False
+    )
+    short = await userland.verify(
+        UserlandOptions(base64_flag="-d"), command_frame=None, acts_as_root=False
+    )
+
+    assert [(v.state, v.measured) for v in long] == [("verified", "-d")]
+    assert [(v.state, v.measured) for v in short] == [("verified", "-d")]
+    # Each arm asked once: the round asked -d, the verdict asked --decode, and
+    # the second verdict reused the round's -d rather than asking again.
+    assert runner.calls.count(_P_BASE64_SHORT) == 1
+    assert runner.calls.count(_P_BASE64_LONG) == 1
+
+
+@pytest.mark.asyncio
+async def test_elevation_none_on_a_non_root_session_with_sudo_is_contradicted():
+    verdicts = await _verdicts(_Runner({_P_SUDO}), {"elevation": "none"})
+
+    assert verdicts["elevation"].state == "contradicted"
+    assert verdicts["elevation"].measured == "sudo"
+
+
+@pytest.mark.asyncio
+async def test_elevation_none_as_root_is_verified():
+    verdicts = await _verdicts(_Runner({_P_SUDO}), {"elevation": "none"}, acts_as_root=True)
+
+    assert verdicts["elevation"].state == "verified"
+
+
+@pytest.mark.asyncio
+async def test_a_custom_command_frame_is_unchecked():
+    custom = await _verdicts(_Runner(), {_HOST_DECLARED: "zephyr"})
+    wrong_shell = await _verdicts(_Runner(), {_HOST_DECLARED: "bash"})
+
+    assert custom[_HOST_DECLARED].state == "unchecked"
+    assert custom[_HOST_DECLARED].reason
+    assert wrong_shell[_HOST_DECLARED].state == "contradicted"
+    assert wrong_shell[_HOST_DECLARED].measured == "ash"
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_check_is_unchecked_not_contradicted():
+    verdicts = await _verdicts(_Runner(fail_retcode=-1), {"stat_size": "wc", "elevation": "sudo"})
+
+    assert {v.state for v in verdicts.values()} == {"unchecked"}
+    assert all(v.reason for v in verdicts.values())
+    assert userland_module.contradictions_of(verdicts.values()) == []
+
+
+@pytest.mark.asyncio
+async def test_a_key_the_budget_cut_off_is_unchecked(monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(userland_module, "_monotonic", clock)
+    # Every probe swallows its whole grant, so the round's budget is spent
+    # after the first few and the checksum arm is never sent.
+    runner = _Runner({_P_SUDO, _P_MD5SUM}, clock=clock)
+
+    verdicts = await _verdicts(runner, {"checksum": "md5sum"})
+
+    assert verdicts["checksum"].state == "unchecked"
+    assert "budget" in verdicts["checksum"].reason
+    assert _P_MD5SUM not in runner.calls
+
+
+@pytest.mark.asyncio
+async def test_a_declared_value_no_arm_knows_is_unchecked():
+    verdicts = await _verdicts(_Runner({_P_STAT}), {"stat_size": "du"})
+
+    assert verdicts["stat_size"].state == "unchecked"
+    assert "du" in verdicts["stat_size"].reason
+
+
+@pytest.mark.asyncio
+async def test_every_declared_key_but_sudo_form_gets_one_verdict():
+    declared = {
+        "elevation": "sudo",
+        "sudo_form": "shell",
+        "version": "1.36.1",
+        "stat_size": "stat",
+        _HOST_DECLARED: "bash",
+        **dict.fromkeys(_APPLET_FIELDS, APPLET_ABSENT),
+    }
+    runner = _Runner({_P_SUDO, _P_STAT, _P_BASH})
+
+    verdicts = await _verdicts(runner, declared)
+
+    assert set(verdicts) == set(declared) - {"sudo_form", "version"}
+    assert {verdicts[n].state for n in ("elevation", "stat_size", _HOST_DECLARED)} == {"verified"}
+    assert {verdicts[n].state for n in _APPLET_FIELDS} == {"verified"}
+
+
+@pytest.mark.asyncio
+async def test_a_question_that_raised_names_the_exception_in_its_reason():
+    """An exception with no message still says what went wrong, by its type."""
+    verdicts = await _verdicts(_Runner(raises=TimeoutError()), {"stat_size": "stat"})
+
+    assert verdicts["stat_size"].state == "unchecked"
+    assert "TimeoutError" in verdicts["stat_size"].reason
+    assert "()" not in verdicts["stat_size"].reason
+
+
+@pytest.mark.asyncio
+async def test_a_contradiction_the_round_did_not_settle_has_no_measured_value():
+    """A definite no contradicts even when the round settled nothing for the key."""
+    # sudo answers no and su's question is never answered, so elevation is unsettled.
+    runner = _Runner(unreachable={_P_SU})
+
+    verdicts = await _verdicts(runner, {"elevation": "sudo"})
+
+    assert verdicts["elevation"].state == "contradicted"
+    assert verdicts["elevation"].measured is None
+    assert userland_module.contradictions_of(verdicts.values()) == [
+        userland_module.Contradiction(
+            attribute="elevation",
+            declared="sudo",
+            measured=None,
+            detail=verdicts["elevation"].reason,
+        )
+    ]

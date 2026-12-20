@@ -14,8 +14,10 @@ from otto.host.survey.report import (
     footnote_lines,
     menu_pin,
     protocol_table,
+    survey_contradictions,
 )
 from otto.host.survey.verdict import UNKNOWN_STATES, ProtocolVerdict
+from otto.host.userland import Contradiction
 from tests._fixtures.host_build import build_host
 
 
@@ -111,6 +113,7 @@ def test_drift_declared_but_dead_uses_the_declared_port_only_and_excludes_unknow
             _v("ftp", 21, "supported", kind="transfer"),
         ],
         declared_ports={"ssh": 22, "telnet": 23, "ftp": 21},
+        written_ports={"ssh": 22, "telnet": 23, "ftp": 21},
     )
     rows = drift_rows(["ssh", "telnet"], ["scp"], s)
     assert rows == [
@@ -135,7 +138,7 @@ def test_the_pin_drops_a_dead_term_and_names_each_moved_port():
     s = _survey(
         verdicts=[
             _v("ssh", 2222, "supported"),
-            _v("telnet", 23, "login-failed"),
+            _v("telnet", 23, "closed", tier="dial"),
             _v("scp", 2222, "supported", kind="transfer"),
             _v("snmp", 1161, "supported", kind="monitor"),
         ],
@@ -145,7 +148,7 @@ def test_the_pin_drops_a_dead_term_and_names_each_moved_port():
     )
     lines = menu_pin(["ssh", "telnet"], ["scp"], s)
     assert lines == [
-        'valid_terms = ["ssh"]',
+        '"valid_terms": ["ssh"]',
         '"snmp": {"port": 1161}',
         '"ssh_options": {"port": 2222}',
     ]
@@ -206,7 +209,7 @@ def test_a_valid_terms_pin_keeps_the_hosts_non_dialling_term():
         verdicts=[_v("ssh", 1, "supported"), _v("telnet", 1, "supported")],
         supported=["ssh", "telnet"],
     )
-    assert menu_pin(["ssh", "console"], [], s) == ['valid_terms = ["ssh", "console", "telnet"]']
+    assert menu_pin(["ssh", "console"], [], s) == ['"valid_terms": ["ssh", "console", "telnet"]']
 
 
 def test_a_valid_terms_pin_keeps_a_non_dialling_term_first():
@@ -219,7 +222,7 @@ def test_a_valid_terms_pin_keeps_a_non_dialling_term_first():
         verdicts=[_v("ssh", 1, "supported"), _v("telnet", 1, "supported")],
         supported=["ssh", "telnet"],
     )
-    assert menu_pin(["console", "ssh"], [], s) == ['valid_terms = ["console", "ssh", "telnet"]']
+    assert menu_pin(["console", "ssh"], [], s) == ['"valid_terms": ["console", "ssh", "telnet"]']
 
 
 def test_a_valid_terms_pin_appends_a_newly_found_term_after_the_declared_ones():
@@ -228,16 +231,16 @@ def test_a_valid_terms_pin_appends_a_newly_found_term_after_the_declared_ones():
         verdicts=[_v("ssh", 1, "supported"), _v("telnet", 1, "supported")],
         supported=["ssh", "telnet"],
     )
-    assert menu_pin(["telnet"], [], s) == ['valid_terms = ["telnet", "ssh"]']
+    assert menu_pin(["telnet"], [], s) == ['"valid_terms": ["telnet", "ssh"]']
 
 
 def test_a_valid_terms_pin_drops_a_dead_term_and_keeps_the_rest_in_order():
     s = _survey(
-        verdicts=[_v("ssh", 22, "login-failed"), _v("telnet", 23, "supported")],
+        verdicts=[_v("ssh", 22, "closed", tier="dial"), _v("telnet", 23, "supported")],
         declared_ports={"ssh": 22, "telnet": 23},
         supported=["telnet"],
     )
-    assert menu_pin(["telnet", "ssh", "console"], [], s) == ['valid_terms = ["telnet", "console"]']
+    assert menu_pin(["telnet", "ssh", "console"], [], s) == ['"valid_terms": ["telnet", "console"]']
 
 
 def test_a_declared_term_in_an_unknown_state_is_never_pinned_away():
@@ -263,7 +266,7 @@ def test_a_term_found_beside_an_unknown_declared_one_is_appended_after_it():
         declared_ports={"ssh": 22, "telnet": 23},
         supported=["ssh"],
     )
-    assert menu_pin(["telnet"], [], s) == ['valid_terms = ["telnet", "ssh"]']
+    assert menu_pin(["telnet"], [], s) == ['"valid_terms": ["telnet", "ssh"]']
 
 
 def test_a_declared_transfer_the_survey_could_not_judge_is_never_pinned_away():
@@ -280,7 +283,7 @@ def test_a_declared_transfer_the_survey_could_not_judge_is_never_pinned_away():
     assert menu_pin(["ssh"], ["scp", "nc", "sftp"], s) == []
     s.verdicts.append(_v("shell", 22, "supported", kind="transfer"))
     assert menu_pin(["ssh"], ["scp", "nc", "sftp"], s) == [
-        'valid_transfers = ["scp", "nc", "sftp", "shell"]'
+        '"valid_transfers": ["scp", "nc", "sftp", "shell"]'
     ]
 
 
@@ -314,7 +317,7 @@ def test_a_valid_transfers_pin_keeps_the_hosts_order_and_appends_what_is_new():
         ],
         supported=["ftp", "scp", "sftp", "ssh"],
     )
-    assert menu_pin(["ssh"], ["sftp", "scp"], s) == ['valid_transfers = ["sftp", "scp", "ftp"]']
+    assert menu_pin(["ssh"], ["sftp", "scp"], s) == ['"valid_transfers": ["sftp", "scp", "ftp"]']
 
 
 def test_a_valid_transfers_pin_drops_a_dead_transfer_and_keeps_the_rest_in_order():
@@ -322,23 +325,24 @@ def test_a_valid_transfers_pin_drops_a_dead_transfer_and_keeps_the_rest_in_order
         verdicts=[
             _v("ssh", 22, "supported"),
             _v("sftp", 22, "supported", kind="transfer"),
-            _v("scp", 22, "login-failed", kind="transfer"),
+            _v("scp", 22, "service-mismatch", kind="transfer", tier="userland"),
             _v("ftp", 21, "supported", kind="transfer"),
         ],
         declared_ports={"ssh": 22, "sftp": 22, "scp": 22, "ftp": 21},
         supported=["ftp", "sftp", "ssh"],
     )
-    assert menu_pin(["ssh"], ["sftp", "scp", "ftp"], s) == ['valid_transfers = ["sftp", "ftp"]']
+    assert menu_pin(["ssh"], ["sftp", "scp", "ftp"], s) == ['"valid_transfers": ["sftp", "ftp"]']
 
 
-def _rungs(port, listener, failed=(), listener_left=""):
-    from otto.host.survey.engine import NcLadderResult, NcRungs
+def _rungs(port, listener, failed=(), listener_left="", verifications=()):
+    from otto.host.survey.engine import NcLadderResult, NcRungs, NcVerification
 
     return NcRungs(
         port=NcLadderResult(*port),
         listener=NcLadderResult(*listener),
         failed=[*failed],
         listener_left=listener_left,
+        verifications=tuple(NcVerification(*v) for v in verifications),
     )
 
 
@@ -349,9 +353,48 @@ def test_the_pin_carries_both_measured_strategies_in_one_nc_fragment():
     ]
 
 
-def test_a_declared_strategy_adds_no_key_to_the_pin():
-    s = _survey(nc_rungs=_rungs(("declared", "netstat"), ("measured", "ss")))
-    assert menu_pin([], [], s) == ['"nc_options": {"listener_check": "ss"}']
+def test_a_verified_declared_strategy_is_pinned_as_written_not_as_the_ladders_winner():
+    s = _survey(
+        nc_rungs=_rungs(
+            ("measured", "ss"),
+            ("measured", "ss"),
+            verifications=[("port_strategy", "netstat", "verified", "")],
+        )
+    )
+    assert menu_pin([], [], s) == [
+        '"nc_options": {"port_strategy": "netstat", "listener_check": "ss"}'
+    ]
+
+
+def test_a_contradicted_declared_strategy_gives_way_to_the_ladders_winner():
+    s = _survey(
+        nc_rungs=_rungs(
+            ("measured", "ss"),
+            ("measured", "proc"),
+            verifications=[
+                ("port_strategy", "netstat", "contradicted", "netstat failed"),
+                ("listener_check", "proc", "verified", ""),
+            ],
+        )
+    )
+    assert menu_pin([], [], s) == [
+        '"nc_options": {"port_strategy": "ss", "listener_check": "proc"}'
+    ]
+
+
+def test_declared_strategies_that_all_stand_pin_nothing():
+    """Every key would read as the entry already does: no fragment, whatever the ladders found."""
+    s = _survey(
+        nc_rungs=_rungs(
+            ("measured", "ss"),
+            ("measured", "ss"),
+            verifications=[
+                ("port_strategy", "netstat", "verified", ""),
+                ("listener_check", "custom", "unchecked", "custom runs the entry's own command"),
+            ],
+        )
+    )
+    assert menu_pin([], [], s) == []
 
 
 def test_a_moved_nc_port_and_the_measured_strategies_share_one_fragment():
@@ -373,7 +416,8 @@ def test_a_moved_nc_port_alone_keeps_todays_fragment():
 
 def test_no_measured_strategy_and_no_moved_port_means_no_nc_fragment():
     unmeasured = ("unmeasured", None, "nc is not supported on this host")
-    s = _survey(nc_rungs=_rungs(unmeasured, ("declared", "custom")))
+    custom = ("listener_check", "custom", "unchecked", "custom is not measured")
+    s = _survey(nc_rungs=_rungs(unmeasured, unmeasured, verifications=[custom]))
     assert menu_pin([], [], s) == []
 
 
@@ -382,14 +426,19 @@ def test_the_report_states_each_declared_failed_and_unmeasured_strategy():
 
     s = _survey(
         nc_rungs=_rungs(
-            ("declared", "custom"),
+            ("measured", "netstat"),
             ("unmeasured", None, "the inventory found no TCP listener to ask about"),
             failed=[NcFailedStrategy("port", "ss", "ss: the tool is missing or failed")],
+            verifications=[
+                ("port_strategy", "custom", "unchecked", "custom is not measured"),
+                ("listener_check", "proc", "contradicted", "did not see the listener"),
+            ],
         )
     )
     rendered = [str(x) for x in survey_report(object(), s) if isinstance(x, Text)]
     assert rendered == [
-        'nc port_strategy: "custom" is declared in nc_options, so it was not measured',
+        'nc port_strategy: "custom" is declared and was not measured: custom is not measured',
+        'nc listener_check: "proc" is declared and does not work: did not see the listener',
         "nc listener_check: not measured: the inventory found no TCP listener to ask about",
         'nc strategy "ss" failed for port_strategy: ss: the tool is missing or failed',
     ]
@@ -433,6 +482,221 @@ def test_under_user_the_measured_strategies_are_printed_and_not_offered_as_a_pin
             'nc: the strategies were measured as "root" and are not offered as a pin;'
             " run the probe without --user for one"
         ),
+    ]
+
+
+def test_a_verified_declared_strategy_says_so():
+    s = _survey(
+        nc_rungs=_rungs(
+            ("measured", "ss"),
+            ("measured", "ss"),
+            verifications=[("port_strategy", "netstat", "verified", "")],
+        )
+    )
+    assert _nc_text(s) == ['nc port_strategy: "netstat" is declared and works']
+
+
+class _Menus:
+    def __init__(self, terms, transfers):
+        self.valid_terms, self.valid_transfers = terms, transfers
+
+
+def test_working_but_undeclared_is_not_a_contradiction():
+    s = _survey(
+        verdicts=[_v("telnet", 23, "supported"), _v("ssh", 2222, "supported")],
+        declared_ports={"telnet": 23, "ssh": 22},
+        supported=["ssh", "telnet"],
+        working_ports={"ssh": 2222},
+    )
+    host = _Menus(["telnet"], [])
+    assert [r.drift for r in drift_rows(host.valid_terms, [], s)] == ["working-but-undeclared"]
+    assert survey_contradictions(host, s) == []
+
+
+def test_a_dead_declared_protocol_is_a_contradiction_unless_it_works_on_another_port():
+    s = _survey(
+        verdicts=[
+            _v("ssh", 22, "closed"),
+            _v("ssh", 2222, "supported"),
+            _v("telnet", 23, "login-failed"),
+            _v("ftp", 21, "closed", kind="transfer"),
+        ],
+        declared_ports={"ssh": 22, "telnet": 23, "ftp": 21},
+        written_ports={"telnet": 23, "ftp": 21},
+        written_menus=frozenset({"valid_terms", "valid_transfers"}),
+        logins={"telnet": "admin"},
+        supported=["ssh"],
+        working_ports={"ssh": 2222},
+    )
+    host = _Menus(["ssh", "telnet"], ["ftp"])
+    assert survey_contradictions(host, s) == [
+        Contradiction(
+            'telnet login "admin"', "", None, detail="login-failed on declared port 23", login=True
+        ),
+        Contradiction("valid_transfers", "ftp", None, detail="closed on declared port 21"),
+    ]
+
+
+def test_a_dead_entry_of_an_inherited_menu_drifts_and_pins_but_never_contradicts():
+    """FR-b: a menu the entry never writes is no declaration (the ports' rule).
+
+    The class default menus, with telnet and ftp closed on their inherited
+    ports: drift rows and a pin, no contradiction, no exit 3.
+    """
+    s = _survey(
+        verdicts=[
+            _v("ssh", 22, "supported"),
+            _v("telnet", 23, "closed", tier="dial"),
+            _v("ftp", 21, "closed", kind="transfer", tier="dial"),
+            _v("scp", 22, "supported", kind="transfer"),
+        ],
+        declared_ports={"ssh": 22, "telnet": 23, "ftp": 21},
+        supported=["scp", "ssh"],
+    )
+    host = _Menus(["ssh", "telnet"], ["scp", "sftp", "ftp", "nc"])
+    assert survey_contradictions(host, s) == []
+    assert {r.protocol for r in drift_rows(host.valid_terms, host.valid_transfers, s)} == {
+        "telnet",
+        "ftp",
+    }
+    pinned = json.loads("{" + ",".join(menu_pin(host.valid_terms, host.valid_transfers, s)) + "}")
+    assert pinned == {"valid_terms": ["ssh"], "valid_transfers": ["scp", "sftp", "nc"]}
+    s.written_menus = frozenset({"valid_terms"})
+    assert survey_contradictions(host, s) == [
+        Contradiction("valid_terms", "telnet", None, detail="closed on inherited port 23")
+    ]
+
+
+def test_a_failed_login_is_about_the_login_and_never_drops_the_menu_entry():
+    """FR-c: the cred is what is wrong. Under ``--user`` it is another login's, so unjudged."""
+    s = _survey(
+        verdicts=[_v("ssh", 22, "login-failed", detail="login 'admin': permission denied")],
+        declared_ports={"ssh": 22},
+        written_ports={"ssh": 22},
+        written_menus=frozenset({"valid_terms"}),
+        logins={"ssh": "admin"},
+    )
+    host = _Menus(["ssh", "telnet"], [])
+    (c,) = survey_contradictions(host, s)
+    assert c == Contradiction(
+        'ssh login "admin"', "", None, detail="login-failed on declared port 22", login=True
+    )
+    assert c.warning("dut") == (
+        'host dut: ssh login "admin" does not work on this host (login-failed on declared port 22)'
+    )
+    assert "correct its cred" in (c.unpinned() or "")
+    assert not any(m.startswith('"valid_terms"') for m in menu_pin(host.valid_terms, [], s))
+    s.user = "bob"
+    assert survey_contradictions(host, s) == []
+
+
+def _paste(entry: dict, pin: list[str]) -> dict:
+    return {**entry, **json.loads("{" + ",".join(pin) + "}")}
+
+
+def test_a_menu_with_every_entry_dead_is_left_out_of_the_pin_and_said_why():
+    """FR-d: never an empty list; the entry keeps its own, and pasting still builds."""
+    from otto.host.survey.report import menu_pins
+
+    s = _survey(
+        verdicts=[_v("ssh", 22, "closed", tier="dial"), _v("telnet", 23, "closed", tier="dial")],
+        declared_ports={"ssh": 22, "telnet": 23},
+        written_ports={"ssh": 22, "telnet": 23},
+        written_menus=frozenset({"valid_terms"}),
+    )
+    entry = {"ip": "10.0.0.1", "valid_terms": ["ssh", "telnet"]}
+    pin = menu_pin(["ssh", "telnet"], [], s, written=entry)
+    assert not any(m.startswith('"valid_terms"') for m in pin)
+    terms, _transfers = menu_pins(["ssh", "telnet"], [], s, written=entry)
+    assert terms.value is None
+    # Quoted verbatim in docs/cli/host/capabilities/protocols.md.
+    assert terms.note == (
+        'valid_terms is left as written: none of ["ssh", "telnet"] works on this host and '
+        "nothing was found working in its place, so a pinned list would be empty, which the "
+        "host cannot load. Fix it by hand."
+    )
+    assert build_host(_paste(entry, pin)).valid_terms == ["ssh", "telnet"]
+
+
+def test_an_inherited_menu_with_every_entry_dead_is_not_called_written():
+    """The entry writes no menu, so the note never says "left as written" (fix round 2)."""
+    from otto.host.survey.report import menu_pins
+
+    s = _survey(
+        verdicts=[_v("ssh", 22, "closed", tier="dial"), _v("telnet", 23, "closed", tier="dial")],
+        declared_ports={"ssh": 22, "telnet": 23},
+    )
+    terms, _transfers = menu_pins(["ssh", "telnet"], [], s, written={})
+    assert terms.value is None
+    assert terms.note == (
+        'valid_terms is not pinned: none of ["ssh", "telnet"], the list this host inherits, '
+        "works on this host and nothing was found working in its place, so a pinned list would "
+        "be empty, which the host cannot load."
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "menu"), [("term", "valid_terms"), ("transfer", "valid_transfers")]
+)
+def test_a_written_selection_stays_in_its_pinned_menu_so_the_paste_builds(key, menu):
+    """FR-d: dropping the entry's own ``term``/``transfer`` from its list refuses to load."""
+    from otto.host.survey.report import menu_pins
+
+    if key == "term":
+        verdicts = [_v("ssh", 22, "closed", tier="dial"), _v("telnet", 23, "supported")]
+        declared, live, dead = ["ssh", "telnet"], "telnet", "ssh"
+        entry = {"ip": "10.0.0.1", "valid_terms": declared, "term": dead}
+        args = (declared, [])
+    else:
+        verdicts = [
+            _v("ssh", 22, "supported"),
+            _v("ftp", 21, "closed", kind="transfer", tier="dial"),
+            _v("scp", 22, "supported", kind="transfer"),
+        ]
+        declared, live, dead = ["scp", "ftp"], "scp", "ftp"
+        entry = {"ip": "10.0.0.1", "valid_transfers": declared, "transfer": dead}
+        args = ([], declared)
+    s = _survey(
+        verdicts=verdicts,
+        declared_ports={"ssh": 22, "telnet": 23, "ftp": 21},
+        written_ports={"ssh": 22, "telnet": 23, "ftp": 21},
+        supported=sorted({v.protocol for v in verdicts if v.state == "supported"}),
+    )
+    decided = {m.menu: m for m in menu_pins(*args, s, written=entry)}[menu]
+    assert dead in (decided.value or [])
+    assert live in (decided.value or [])
+    assert f"selects it as {key}" in decided.note
+    host = build_host(_paste(entry, menu_pin(*args, s, written=entry)))
+    assert getattr(host, key) == dead
+
+
+def test_a_written_null_override_survives_the_pasted_fragment():
+    """A13: a ``null`` the entry writes overrides a profile's value; the pin keeps it."""
+    s = _survey(
+        verdicts=[_v("ssh", 22, "closed", tier="dial"), _v("ssh", 2222, "supported")],
+        declared_ports={"ssh": 22},
+        working_ports={"ssh": 2222},
+        supported=["ssh"],
+    )
+    written = {"ssh_options": {"port": 22, "client_keys": None}}
+    assert menu_pin(["ssh"], [], s, written=written) == [
+        '"ssh_options": {"port": 2222, "client_keys": null}'
+    ]
+
+
+def test_an_unchecked_or_verified_declared_strategy_is_not_a_contradiction():
+    s = _survey(
+        nc_rungs=_rungs(
+            ("unmeasured", None, "x"),
+            ("measured", "ss"),
+            verifications=[
+                ("port_strategy", "netstat", "unchecked", "no answer"),
+                ("listener_check", "proc", "contradicted", "did not see the listener"),
+            ],
+        )
+    )
+    assert survey_contradictions(_Menus([], []), s) == [
+        Contradiction("nc_options.listener_check", "proc", "ss", detail="did not see the listener")
     ]
 
 
@@ -490,8 +754,110 @@ def test_the_suggested_valid_transfers_line_builds_a_busybox_profile_host(declar
         ],
         supported=["ftp", "scp", "sftp", "ssh"],
     )
-    (line,) = [ln for ln in menu_pin(["ssh"], declared, s) if ln.startswith("valid_transfers = ")]
-    suggested = json.loads(line.split(" = ", 1)[1])
+    (line,) = [ln for ln in menu_pin(["ssh"], declared, s) if ln.startswith('"valid_transfers": ')]
+    suggested = json.loads("{" + line + "}")["valid_transfers"]
     host = build_host({"os_type": "busybox", "ip": "10.0.0.1", "valid_transfers": suggested})
     assert host.transfer == suggested[0]
     assert host.valid_transfers == suggested
+
+
+def test_the_survey_pin_has_no_assignment_syntax():
+    """Every member parses inside one JSON object, and nothing is written as ``name = value``."""
+    s = _survey(
+        verdicts=[
+            _v("ssh", 2222, "supported"),
+            _v("telnet", 23, "closed", tier="dial"),
+            _v("scp", 2222, "supported", kind="transfer"),
+        ],
+        declared_ports={"ssh": 22, "telnet": 23, "scp": 22},
+        working_ports={"ssh": 2222},
+        supported=["scp", "ssh"],
+        nc_rungs=_rungs(("measured", "ss"), ("measured", "proc")),
+    )
+    lines = menu_pin(["ssh", "telnet"], [], s)
+    assert lines, "nothing to pin -- the parse below would pass vacuously"
+    assert not [ln for ln in lines if " = " in ln], lines
+    parsed = json.loads("{" + ",".join(lines) + "}")
+    assert set(parsed) == {"valid_terms", "valid_transfers", "ssh_options", "nc_options"}
+
+
+def test_a_fragment_keeps_every_key_the_entry_writes():
+    """Pasting a fragment replaces the entry's table, so the keys it does not change ride along."""
+    s = _survey(
+        working_ports={"nc": 2222},
+        nc_rungs=_rungs(
+            ("measured", "ss"),
+            ("measured", "proc"),
+            verifications=[("port_strategy", "custom", "unchecked", "custom is not measured")],
+        ),
+    )
+    written = {
+        "nc_options": {
+            "port": 9000,
+            "port_strategy": "custom",
+            "port_cmd": "my-scan",
+            "exec_name": "nc",
+        }
+    }
+    (line,) = menu_pin([], [], s, written=written)
+    assert json.loads("{" + line + "}") == {
+        "nc_options": {
+            "port": 2222,
+            "port_strategy": "custom",
+            "port_cmd": "my-scan",
+            "exec_name": "nc",
+            "listener_check": "proc",
+        }
+    }
+
+
+def test_a_contradicted_strategy_with_nothing_measured_is_dropped_from_the_fragment():
+    """The declared value cannot work and nothing replaces it: the key goes, the rest stays."""
+    unmeasured = ("unmeasured", None, "the budget ran out")
+    s = _survey(
+        nc_rungs=_rungs(
+            unmeasured,
+            unmeasured,
+            verifications=[("port_strategy", "netstat", "contradicted", "netstat failed")],
+        )
+    )
+    written = {"nc_options": {"port_strategy": "netstat", "exec_name": "nc"}}
+    assert menu_pin([], [], s, written=written) == ['"nc_options": {"exec_name": "nc"}']
+    assert survey_contradictions(_Menus([], []), s) == [
+        Contradiction("nc_options.port_strategy", "netstat", None, detail="netstat failed")
+    ]
+
+
+def test_a_declared_protocol_working_on_an_unwritten_other_port_drifts_without_contradicting():
+    """The entry writes no port, so the default it inherits is no declaration to contradict."""
+    s = _survey(
+        verdicts=[_v("ssh", 22, "closed", tier="dial"), _v("ssh", 2222, "supported")],
+        declared_ports={"ssh": 22},
+        working_ports={"ssh": 2222},
+        supported=["ssh"],
+    )
+    # One fact, one row: the inherited port 22 is never called declared.
+    assert drift_rows(["ssh"], [], s) == [
+        DriftRow(
+            protocol="ssh",
+            kind="term",
+            drift="working-on-other-port",
+            detail="supported on 2222; the entry writes no port, so it inherits 22",
+        )
+    ]
+    assert survey_contradictions(_Menus(["ssh"], []), s) == []
+    s.written_ports = {"ssh": 22}
+    assert "working-on-other-port" not in [r.drift for r in drift_rows(["ssh"], [], s)]
+
+
+def test_an_inherited_port_is_never_called_declared():
+    s = _survey(verdicts=[_v("telnet", 23, "closed", tier="dial")], declared_ports={"telnet": 23})
+    assert [r.detail for r in drift_rows(["telnet"], [], s)] == ["closed on inherited port 23"]
+    s.written_ports = {"telnet": 23}
+    assert [r.detail for r in drift_rows(["telnet"], [], s)] == ["closed on declared port 23"]
+
+
+def test_a_console_term_whose_login_failed_is_not_a_dead_declared_term():
+    s = _survey(verdicts=[_v("console", 0, "login-failed")], declared_ports={"console": 0})
+    assert survey_contradictions(_Menus(["console"], []), s) == []
+    assert menu_pin(["console"], [], s) == []

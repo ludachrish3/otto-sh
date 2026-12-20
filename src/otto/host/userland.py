@@ -101,8 +101,8 @@ question a BusyBox version could answer differently -- ``timeout``'s
 ``-t SECS PROG`` vs ``SECS PROG``, ``base64``'s ``-d`` vs ``--decode``,
 ``stat``'s ``-c %s`` vs ``--format=%s``, and ``wc``'s ``-c <`` vs ``-c FILE``.
 ``elevation`` (a bare ``command -v`` presence check), ``command_frame`` (a
-shell-builtin variable read), and ``checksum`` (``Userland._probe_checksum``'s
-own docstring: one spelling, not a contested pair) have no such question, so
+shell-builtin variable read), and ``checksum`` (its ``_LADDERS``
+entry's comment: one spelling, not a contested pair) have no such question, so
 Tier 1 carries no copy of theirs and the two-copy rule applies to them
 instead. ``checksum``'s OUTPUT format (lowercase hex, matching
 ``hashlib.md5().hexdigest()``) is substantiated a different way, and no longer
@@ -143,10 +143,10 @@ import math
 import re
 import shlex
 import time
-from collections.abc import Callable, Coroutine
-from contextlib import AbstractAsyncContextManager, nullcontext
+from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from typing_extensions import final
 
@@ -163,8 +163,16 @@ if TYPE_CHECKING:
 
     from .host import BaseHost
     from .os_profile import ProfileContext
+    from .survey.report import MenuPin
 
 _logger = logging.getLogger(__name__)
+
+# The ``probe`` verb's own logger, for the one warning per contradiction it
+# finds. Apart from ``_logger`` on purpose: resolution, which every command
+# runs, logs at DEBUG only (``test_userland.py`` holds that by source and by
+# record), while a declared value the device contradicts is news the user
+# asked ``probe`` for, so it is a WARNING on the console and in the run's logs.
+_probe_logger = logging.getLogger("otto.host.probe")
 
 # Indirected so a test can drive resolution's budget from a fake clock instead
 # of by waiting, which is what keeps the budget guard off the wall clock.
@@ -269,8 +277,8 @@ _PROBE_TIMEOUT_S = 10.0
 #    row's whole-map _answers() assertion for an unrelated reason (90.0).
 # 2. test_a_wedged_host_is_not_amplified_by_the_fan_out scripts a device
 #    where EVERY probe is unreachable. Against that script,
-#    `_probe_timeout` short-circuits (`if present is None: return None`)
-#    the moment `command -v timeout` itself cannot be asked, so the whole
+#    the timeout ladder's gate short-circuits (`Userland._walk`) the
+#    moment `command -v timeout` itself cannot be asked, so the whole
 #    resolution can only ever ISSUE 10 commands (2 elevation + 1 timeout +
 #    2 base64 + 2 stat + 1 checksum + 1 dialect + 1 applet batch -- confirmed
 #    directly from the failing assertion's own captured call list), never 12,
@@ -393,6 +401,15 @@ SUDO_FORM_SHELL = "shell"
 
 SUDO_FORM_VALIDATE = "validate"
 """An ``exec`` under sudo validates first (``sudo -S -v``), then runs ``sudo -n <cmd>``."""
+
+SUDO_FORM_ADVICE = (
+    " If the login may use sudo, set userland_options.sudo_form to 'shell' or 'validate' to "
+    "skip this check."
+)
+"""The last sentence of sudo's refusal, which says to pin the form so ``sudo -l`` is never asked.
+
+Its own constant so ``probe`` can leave it out where the form is pinned
+already (``_sudo_form_unmeasured_why``)."""
 
 APPLET_PRESENT = "present"
 """The device resolved this name to something it can run."""
@@ -557,7 +574,7 @@ def _applet_probe_command(applets: "list[str]") -> str:
     not a lone survivor: ``command -v`` wins because ``which`` is ITSELF an
     optional applet a build may compile out (in which case it reports every
     name absent -- the all-zeros failure ``_APPLET_CONTROL`` exists for),
-    and because it is what :meth:`Userland._probe_elevation` already issues, so
+    and because it is what the ``elevation`` ladder in ``_LADDERS`` already asks, so
     the module asks its presence questions one way.
 
     A PROBE IS NOT EXEMPT FROM THE LINE BOUNDS, which is why the length is
@@ -689,6 +706,336 @@ _UNASKABLE_DEFAULTS = {
     **{applet_capability(a): APPLET_PRESENT for a in PROBED_APPLETS},
 }
 
+
+@dataclass(frozen=True)
+class _Arm:
+    """One question a capability's ladder asks, and the value a yes means.
+
+    *asks* is the command sent, which is also the key its answer is recorded
+    under (:attr:`Userland._evidence`). An applet's arm is the exception: the
+    applet batch asks every open name in ONE command, so its *asks* is the
+    applet's NAME and its answer is recorded under that.
+    """
+
+    value: str
+    asks: str
+    # Judged on what it PRINTED as well as its exit code: see `Userland._decodes`.
+    decodes: bool = False
+    # Asked inside the applet batch rather than as a command of its own.
+    batched: bool = False
+
+
+@dataclass(frozen=True)
+class _Ladder:
+    """A capability's arms in the order the round asks them, and how they read.
+
+    The first arm that answers yes gives the capability its value. When every
+    arm answers no, the value is *otherwise*. A *gate* is asked first: a no
+    there means *otherwise* without asking any arm, and an unanswered gate
+    leaves the capability unanswered. A gate's *value* is never a capability
+    value; it is the arm that asks whether the tool is there at all. With
+    *preference*, a yes counts only once every earlier arm answered: the arms
+    are choices, not spellings of one thing, so a later yes says nothing while
+    an earlier one is unknown.
+    """
+
+    arms: "tuple[_Arm, ...]"
+    otherwise: str
+    gate: "_Arm | None" = None
+    preference: bool = False
+
+    @property
+    def values(self) -> "list[str]":
+        """Every value this ladder can measure, and so judge when declared."""
+        return [*(arm.value for arm in self.arms), self.otherwise]
+
+
+# THE ONE PLACE A PROBE SPELLING LIVES. The round walks these to resolve a
+# capability, and `Userland.verify` walks the same arms to judge a declared
+# value, so the question that measures a value and the question that checks a
+# declaration of it cannot drift apart. Keyed exactly as `_UNASKABLE_DEFAULTS`,
+# and in the round's order: the fixed six keep the order, spellings and count
+# they always had, and the applets come last (see `Userland._resolve_once`).
+_LADDERS: "dict[str, _Ladder]" = {
+    # sudo > su > none. A PREFERENCE, not two spellings: `sudo` authenticates
+    # as the user already logged in and `su -c` as the account being entered,
+    # whose password the lab may not hold. So a `su` that answers yes says
+    # nothing while `sudo` is unknown, and `none` -- the one answer that makes
+    # `_elevate` refuse outright -- needs BOTH arms to have answered no. `su`
+    # is still asked when the sudo arm could not be: a host can recover
+    # mid-resolution.
+    "elevation": _Ladder(
+        arms=(_Arm("sudo", "command -v sudo"), _Arm("su", "command -v su")),
+        otherwise="none",
+        preference=True,
+    ),
+    # Order does not matter between the two SPELLINGS: each implementation
+    # rejects the other's, so the arms are mutually exclusive and converge
+    # either way round. Measured against real BusyBox binaries, and pinned by
+    # the mutual-exclusivity assertion in `tests/busybox/test_applet_contracts.py`
+    # (see the module docstring's note on where the three copies of these
+    # spellings live). Being mutually exclusive is also why a spelling that
+    # answers yes is a conclusion even if its sibling could not be asked.
+    "timeout_style": _Ladder(
+        arms=(_Arm("coreutils", "timeout 1 true"), _Arm("dash-t", "timeout -t 1 true")),
+        otherwise="absent",
+        gate=_Arm("present", "command -v timeout"),
+    ),
+    "base64_flag": _Ladder(
+        arms=(
+            _Arm("-d", "echo aGk= | base64 -d", decodes=True),
+            _Arm("--decode", "echo aGk= | base64 --decode", decodes=True),
+        ),
+        otherwise="absent",
+    ),
+    # Unlike elevation's, these arms are interchangeable -- both answer with a
+    # byte count -- so the fallback winning while the preferred arm is unknown
+    # is a usable measurement, not a guess.
+    "stat_size": _Ladder(
+        arms=(_Arm("stat", "stat -c %s /dev/null"), _Arm("wc", "wc -c < /dev/null")),
+        otherwise="absent",
+    ),
+    # One spelling only, unlike stat_size's stat/wc pair: there is no second,
+    # widely-available checksum tool to fall back to, so a single probe
+    # answers the whole capability the same way command_frame's single
+    # `$BASH_VERSION` check does. `< /dev/null` is a redirect, feeding
+    # md5sum's stdin -- matching wc's probe, not stat's, which passes
+    # `/dev/null` as a positional argument. Only the exit code is read, so a
+    # positional `md5sum /dev/null` would answer identically; the redirect
+    # form was chosen only to match the OTHER redirect-based probe in this set.
+    "checksum": _Ladder(arms=(_Arm("md5sum", "md5sum < /dev/null"),), otherwise="absent"),
+    # Behaviour, not a name: BusyBox ships both ash and hush and `sh` may be
+    # either, so `$BASH_VERSION` presence is the only thing that actually
+    # distinguishes the frame otto should use.
+    "command_frame": _Ladder(arms=(_Arm("bash", 'test -n "$BASH_VERSION"'),), otherwise="ash"),
+    # Asked together, in ONE command (`_applet_probe_command`), not arm by arm.
+    **{
+        applet_capability(a): _Ladder(
+            arms=(_Arm(APPLET_PRESENT, a, batched=True),), otherwise=APPLET_ABSENT
+        )
+        for a in PROBED_APPLETS
+    },
+}
+
+
+@dataclass(frozen=True)
+class _JudgedApart:
+    """The rule for a key whose question is not one of the round's ladders.
+
+    ``sudo_form``'s question is itself an elevated call that answers the
+    elevation's password, so it is asked apart from the round (see
+    :meth:`Userland.resolve_sudo_form`) and is not judged by
+    :meth:`Userland.verify`. *values* are the declarations it covers, and
+    *verifier* names the :class:`UserlandHost` method that judges them.
+    """
+
+    values: "tuple[str, ...]"
+    verifier: str
+
+
+_SUDO_FORM_RULE = _JudgedApart(
+    values=(SUDO_FORM_SHELL, SUDO_FORM_VALIDATE), verifier="_verify_sudo_form"
+)
+
+# How each declarable key is judged: every capability by its ladder, and
+# ``sudo_form`` by its own rule. A key added to ``UserlandOptions`` without a
+# rule here reddens ``test_every_userland_option_has_a_verification_rule``.
+_VERDICT_RULES: "dict[str, _Ladder | _JudgedApart]" = {**_LADDERS, "sudo_form": _SUDO_FORM_RULE}
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """What one arm's question answered: yes, no, or no answer and why.
+
+    *answer* is ``True`` on exit 0 and ``False`` on any positive exit: the
+    device answered. It is ``None`` when no answer came -- a negative exit (a
+    timeout, a session that died), a send that failed, or a round whose
+    budget was spent -- and only a definite answer may contradict a
+    declaration. *why* says which.
+    """
+
+    answer: "bool | None"
+    why: str
+
+
+def _answered(result: "CommandResult | str") -> "CommandResult | Evidence":
+    """Return *result* when the device answered it, else the no-answer :class:`Evidence`.
+
+    The one reading of "no answer" every single-command arm shares: a
+    question ``Userland._send`` could not ask (a string, its reason) and a
+    negative exit (otto's own timed out, never ran or lost its session) are
+    no answer, never a no (:func:`~otto.host.exit_status.answered_nothing`).
+    Whether an answer is a yes is the caller's.
+    """
+    from .exit_status import answered_nothing  # lazy: only an asked question reads it
+
+    if isinstance(result, str):
+        return Evidence(answer=None, why=result)
+    if answered_nothing(result):
+        return Evidence(answer=None, why=f"got no answer (exit {result.retcode})")
+    return result
+
+
+VerdictState = Literal["verified", "contradicted", "unchecked"]
+
+
+@dataclass(frozen=True)
+class KeyVerdict:
+    """One declared key, judged against the device on its own.
+
+    *state* is ``"verified"`` when the declared value holds on this host,
+    ``"contradicted"`` when the measurement shows it cannot work, and
+    ``"unchecked"`` when the question got no definite answer. *measured* is
+    what the measuring round settled for the key, or ``None`` when it settled
+    nothing. *reason* says what decided the state.
+    """
+
+    name: str
+    declared: str
+    state: VerdictState
+    measured: "str | None"
+    reason: str
+
+
+@dataclass(frozen=True)
+class Contradiction:
+    """A declared value the measurement shows cannot work on this host."""
+
+    attribute: str
+    declared: str
+    # ``None`` when the round settled no value for the key: the declared
+    # value got a definite no, but nothing else was measured in its place.
+    # Only ever a measured value, never a reason: the why goes in ``detail``.
+    measured: "str | None"
+    # Why the declared value cannot work, for the warning, when ``measured``
+    # alone does not say (a dead protocol: ``closed on declared port 23``).
+    detail: str = ""
+    # A login the device refused (``ssh login "admin"``): the cred is the lab
+    # data that is wrong, so there is no declared value to quote and nothing
+    # the pin can change.
+    login: bool = False
+
+    def warning(self, host: str) -> str:
+        """Return the one ``WARNING`` ``probe`` logs for this contradiction on *host*."""
+        if self.login:
+            return f"host {host}: {self.attribute} does not work on this host ({self.detail})"
+        said = f"host {host}: {self.attribute} is declared {json.dumps(self.declared)}"
+        if self.measured is not None:
+            return f"{said} but measured {json.dumps(self.measured)}"
+        return f"{said} but it does not work on this host ({self.detail})"
+
+    def unpinned(self) -> "str | None":
+        """Why the pin leaves this attribute out, or ``None`` when it pins the measured value.
+
+        Every attribute but ``command_frame`` lives in a table or a list the
+        pin replaces whole, so leaving it out of the pin removes it. The
+        entry's own ``command_frame`` stays when the pin has none, so the
+        reader is told to remove it. A refused login names the cred to fix,
+        which no pin can.
+        """
+        if self.login:
+            return (
+                f"{self.attribute} does not work on this host ({self.detail}), and no pin "
+                f"changes a login: correct its cred in {_PIN_DESTINATION}."
+            )
+        if self.measured is not None:
+            return None
+        said = (
+            f"{self.attribute} {json.dumps(self.declared)} is left out of the pin: it does not "
+            f"work on this host ({self.detail}), and nothing was measured in its place"
+        )
+        if self.attribute == "command_frame":
+            return f"{said}. Remove it from {_PIN_DESTINATION} by hand."
+        return f"{said}."
+
+
+def contradictions_of(verdicts: "Iterable[KeyVerdict]") -> "list[Contradiction]":
+    """Return a :class:`Contradiction` for every contradicted verdict, in their order.
+
+    The one place the contradiction list is built from verdicts. A verdict
+    whose round settled no value keeps ``measured=None``; its reason is the
+    contradiction's ``detail``.
+    """
+    return [
+        Contradiction(attribute=v.name, declared=v.declared, measured=v.measured, detail=v.reason)
+        for v in verdicts
+        if v.state == "contradicted"
+    ]
+
+
+def pinned_value(*, state: str, declared: str, measured: "str | None") -> "str | None":
+    """Return what the pin writes for a declared key whose verdict is *state*.
+
+    The one rule for every declared key, userland and survey alike: a
+    contradicted value gives way to the *measured* one, or to ``None`` --
+    the key is left out -- when nothing was measured in its place; a
+    verified or unchecked one is kept as written, since nothing shows it
+    cannot work.
+    """
+    return measured if state == "contradicted" else declared
+
+
+def pin_member(key: str, value: object) -> str:
+    """Return one member of the pin block, ``"key": <json>``, as the lab file spells it."""
+    return f"{json.dumps(key)}: {json.dumps(value)}"
+
+
+def pin_table(written: object, changes: "Mapping[str, object]") -> dict[str, object]:
+    """Return an entry table as the pin writes it: the WRITTEN keys, then *changes* over them.
+
+    Pasting a table replaces the entry's own as a whole, so every key the
+    entry writes (``port_cmd``, ``exec_name``, ``version``, ...) rides along
+    unless *changes* names it. A change of ``None`` drops its key: a declared
+    value that cannot work, with nothing measured to put in its place. A
+    ``null`` the entry WRITES is kept as written: it overrides an OS
+    profile's value, and dropping it would bring that value back.
+    *written* is that table from ``otto.host.lab_record.host_record``
+    (anything else when the entry writes none).
+    """
+    merged = dict(written) if isinstance(written, dict) else {}
+    for key, value in changes.items():
+        if value is None:
+            merged.pop(key, None)
+        else:
+            merged[key] = value
+    return merged
+
+
+def withheld_lines(
+    entry: "Mapping[str, Any]", written: "Mapping[str, Any]", pin: list[str]
+) -> list[str]:
+    """Return one note per table in *pin* whose entry writes keys the pin cannot print.
+
+    :func:`pin_table` builds a table from the host's record, and the record
+    withholds secrets and ``otto.host.lab_record.DENIED_PATHS``
+    (``snmp.community``, ``*_options.extra``, ``ftp_options.ssl``, ...).
+    Pasting a table replaces the entry's own whole, so a key the record
+    withheld would be lost without a word: a working host could lose its FTPS
+    or its SNMP community. The note names each such key the raw *entry*
+    writes, never its value. *written* is the record
+    (``otto.host.lab_record.host_record``); *pin* is :func:`host_pin`'s
+    block.
+    """
+    if not pin:
+        return []
+    lines: list[str] = []
+    for table, value in json.loads("{" + "\n".join(pin) + "}").items():
+        raw = entry.get(table)
+        if not isinstance(value, dict) or not isinstance(raw, Mapping):
+            continue
+        shown = written.get(table)
+        shown = shown if isinstance(shown, Mapping) else {}
+        withheld = [json.dumps(k) for k in raw if isinstance(k, str) and k not in shown]
+        if not withheld:
+            continue
+        names = (
+            withheld[0] if len(withheld) == 1 else f"{', '.join(withheld[:-1])} and {withheld[-1]}"
+        )
+        are, it = ("is", "it") if len(withheld) == 1 else ("are", "them")
+        lines.append(f"{table}: the entry's {names} {are} not printed; keep {it} when you paste")
+    return lines
+
+
 # Minimum gap between resolution attempts once one has left something unasked.
 #
 # WHY A RETRY NEEDS A BOUND AT ALL. Re-asking an unsettled capability is what
@@ -733,8 +1080,14 @@ class Userland:
         *,
         line_turn: "Callable[[], AbstractAsyncContextManager[None]] | None" = None,
         command_frame: "str | None" = None,
+        one_round: bool = False,
     ) -> None:
         self._options = options
+        # A measuring resolver (``UserlandHost.measuring``) asks ONE round and
+        # never retries it after the cooldown, so every verdict, the table and
+        # the pin read the same frozen answers.
+        self._one_round = one_round
+        self._rounds_run = 0
         # The host's declared ``command_frame`` name, or None to probe for it.
         self._command_frame = command_frame
         self._run = run
@@ -762,9 +1115,16 @@ class Userland:
         self._sudo_forms: dict[str, str] = {}
         self._sudo_forms_settled: set[str] = set()
         self._sudo_forms_unread: dict[str, str] = {}
+        # Logins whose password sudo refused through this object: never sent
+        # again by a caller that asks first (:func:`elevation_unusable`).
+        self._sudo_refused: set[str] = set()
+        # What every arm asked so far answered, keyed by the arm's ``asks``
+        # (see :class:`_Arm`). Filled by the round and by :meth:`verify`, so a
+        # verdict reads what the round already measured instead of asking again.
+        self._evidence: dict[str, Evidence] = {}
 
-    async def _send(self, cmd: str) -> "CommandResult | None":
-        """Issue *cmd* under the resolution budget; ``None`` if it could not be asked.
+    async def _send(self, cmd: str) -> "CommandResult | str":
+        """Issue *cmd* under the resolution budget; why not, if it could not be asked.
 
         The transport half of ``_probe``, split out so the applet batch can
         read the command's OUTPUT while every probe keeps one grant, one
@@ -824,14 +1184,13 @@ class Userland:
         reuses it: that is exactly what this is.
         """
         if is_dry_run():
-            _logger.debug(
-                "userland: probe %r could not be asked (%s)", cmd, "a dry run reaches no device"
-            )
-            return None
+            why = "a dry run reaches no device"
+            _logger.debug("userland: probe %r could not be asked (%s)", cmd, why)
+            return f"was not asked: {why}"
         remaining = self._deadline - _monotonic()
         if remaining <= 0:
             _logger.debug("userland: resolution budget spent before %r; leaving it unasked", cmd)
-            return None
+            return "was not asked: the round's budget was spent"
         grant = min(_PROBE_TIMEOUT_S, remaining)
         try:
             return await asyncio.wait_for(
@@ -839,10 +1198,10 @@ class Userland:
             )
         except Exception as exc:  # noqa: BLE001 — a probe that cannot run is an absence of measurement, not an error
             _logger.debug("userland: probe %r could not be asked (%s)", cmd, exc)
-            return None
+            return f"could not be asked ({str(exc) or type(exc).__name__})"
 
-    async def _probe(self, cmd: str) -> bool | None:
-        """Report whether *cmd* exits 0, or ``None`` when it could not be asked.
+    async def _probe(self, cmd: str) -> "Evidence":
+        """Report whether *cmd* exits 0, ``None`` when no answer came; record it.
 
         On ``rc == 0`` and nothing else. The same "this does not work" outcome
         reaches otto as 127 from the shell when an applet is absent and as 1
@@ -861,11 +1220,22 @@ class Userland:
         the object's lifetime. Callers turn ``None`` into no conclusion for
         the whole capability, and :meth:`resolve` declines to cache it.
 
+        **A negative exit is no answer either.** otto reports a command that
+        timed out, never ran or lost its session as ``retcode < 0``; the device
+        said nothing, so that is ``None`` too, never a no.
+
         The transport, the grant and the budget check are ``_send``'s;
-        this method is only the exit-code reading laid over them.
+        this method is only the exit-code reading laid over them. The answer
+        is recorded under *cmd* in :attr:`_evidence`.
         """
-        result = await self._send(cmd)
-        return None if result is None else result.retcode == 0
+        result = _answered(await self._send(cmd))
+        evidence = (
+            result
+            if isinstance(result, Evidence)
+            else Evidence(answer=result.retcode == 0, why=f"exited {result.retcode}")
+        )
+        self._evidence[cmd] = evidence
+        return evidence
 
     async def resolve(self) -> None:
         """Settle every capability not already declared. Idempotent once settled.
@@ -919,7 +1289,10 @@ class Userland:
                 return
             if _monotonic() < self._retry_after:
                 return
+            if self._one_round and self._rounds_run:
+                return
             await self._resolve_once()
+            self._rounds_run += 1
 
     async def _resolve_once(self) -> None:
         """Settle whatever is not settled yet and record the answers. Caller holds the lock.
@@ -932,16 +1305,10 @@ class Userland:
         self._deadline = _monotonic() + _RESOLVE_BUDGET_S
         resolved = dict(self._resolved)
         settled = set(self._settled)
-        probes = (
-            ("elevation", self._probe_elevation),
-            ("timeout_style", self._probe_timeout),
-            ("base64_flag", self._probe_base64),
-            ("stat_size", self._probe_stat),
-            ("checksum", self._probe_checksum),
-            ("command_frame", self._probe_dialect),
-        )
         sources: dict[str, str] = {}
-        for name, probe in probes:
+        for name, ladder in _LADDERS.items():
+            if any(arm.batched for arm in ladder.arms):
+                continue  # an applet: the block below asks these as one batch
             if name in settled:
                 continue
             declared = self._declared(name)
@@ -949,7 +1316,7 @@ class Userland:
                 resolved[name], sources[name] = declared, "declared"
                 settled.add(name)
                 continue
-            answer = await probe()
+            answer = await self._walk(ladder)
             if answer is None:
                 resolved[name], sources[name] = _UNASKABLE_DEFAULTS[name], "assumed"
             else:
@@ -1003,124 +1370,63 @@ class Userland:
             _logger.debug("userland: %s = %s (%s)", name, resolved[name], sources[name])
         _logger.debug("userland: pin these to skip the probes -- %s", " ".join(_pin_entries(self)))
 
-    async def _probe_elevation(self) -> str | None:
-        """``sudo`` > ``su`` > ``none``, or None when the preference cannot be settled.
+    async def _walk(self, ladder: "_Ladder") -> "str | None":
+        """Walk *ladder* the way the round does; its value, or ``None`` when unsettled.
 
-        The arms are a PREFERENCE, not two spellings of one thing: ``sudo``
-        authenticates as the user already logged in and ``su -c`` as the
-        account being entered, whose password the lab may not hold. So a ``su``
-        that answers yes says nothing about which mechanism otto should reach
-        for while ``sudo`` is unknown, and ``none`` — the one answer that makes
-        ``_elevate`` refuse outright — may only be reported when BOTH arms
-        genuinely answered no.
-
-        ``su`` is still asked when the sudo arm could not be, rather than
-        short-circuiting: a host can recover mid-resolution, and abandoning
-        the round on the first failure is a separate defect this module is
-        already guarded against.
+        :class:`_Ladder` says how the arms read. ``None`` is no conclusion for
+        the whole capability, and :meth:`resolve` declines to cache it.
         """
-        sudo = await self._probe("command -v sudo")
-        if sudo:
-            return "sudo"
-        su = await self._probe("command -v su")
-        if su:
-            return None if sudo is None else "su"
-        if sudo is None or su is None:
-            return None
-        return "none"
+        if ladder.gate is not None:
+            present = (await self._ask(ladder.gate)).answer
+            if present is None:
+                return None
+            if not present:
+                return ladder.otherwise
+        unknown = False
+        for arm in ladder.arms:
+            answer = (await self._ask(arm)).answer
+            if answer:
+                return None if unknown and ladder.preference else arm.value
+            unknown = unknown or answer is None
+        return None if unknown else ladder.otherwise
 
-    async def _probe_timeout(self) -> str | None:
-        # Order does not matter between the two SPELLINGS: each implementation
-        # rejects the other's, so the arms are mutually exclusive and converge
-        # either way round. Measured against real BusyBox binaries, and pinned
-        # by the mutual-exclusivity assertion in
-        # ``tests/busybox/test_applet_contracts.py`` (see the module
-        # docstring's note on where the three copies of these spellings live).
-        # Being mutually exclusive is also why a spelling that answers yes is
-        # a conclusion even if its sibling could not be asked.
-        present = await self._probe("command -v timeout")
-        if present is None:
-            return None
-        if not present:
-            return "absent"
-        coreutils = await self._probe("timeout 1 true")
-        if coreutils:
-            return "coreutils"
-        dash_t = await self._probe("timeout -t 1 true")
-        if dash_t:
-            return "dash-t"
-        if coreutils is None or dash_t is None:
-            return None
-        return "absent"
+    async def _ask(self, arm: "_Arm") -> "Evidence":
+        """Ask one *arm*, read the way the arm says it is read, and record the answer."""
+        if arm.batched:
+            await self._probe_applets([arm.asks])
+            return self._evidence[arm.asks]
+        return await (self._decodes(arm.asks) if arm.decodes else self._probe(arm.asks))
 
-    async def _probe_base64(self) -> str | None:
-        short = await self._decodes("echo aGk= | base64 -d")
-        if short:
-            return "-d"
-        long = await self._decodes("echo aGk= | base64 --decode")
-        if long:
-            return "--decode"
-        if short is None or long is None:
-            return None
-        return "absent"
+    async def _recorded(self, arm: "_Arm") -> "Evidence":
+        """Return what *arm* answered: recorded when it was asked, else asked now."""
+        known = self._evidence.get(arm.asks)
+        return known if known is not None else await self._ask(arm)
 
-    async def _decodes(self, cmd: str) -> bool | None:
-        """Report whether *cmd* decoded ``aGk=`` to ``hi``; ``None`` when it could not be asked.
+    async def _decodes(self, cmd: str) -> "Evidence":
+        """Report whether *cmd* decoded ``aGk=`` to ``hi``, ``None`` when no answer came; record it.
 
         A decode probe is judged on what it PRINTED, not on its exit code
         alone (issue #1764): a host with no ``base64`` at all was reported as
         ``-d``, so a zero exit had reached otto from a pipeline whose decoder
         never ran. The decoded text cannot be produced without one, so a
         line reading ``hi`` is the measurement, and a zero exit without one
-        is a no.
+        is a no. No answer reads as in :meth:`_probe`.
         """
-        result = await self._send(cmd)
-        if result is None:
-            return None
+        result = _answered(await self._send(cmd))
+        if isinstance(result, Evidence):
+            evidence = result
         # Any line, not the whole output: a session can carry a shell's own
         # chatter (a locale warning) beside the answer.
-        return result.retcode == 0 and any(
+        elif result.retcode == 0 and any(
             line.strip() == "hi" for line in result.output.splitlines()
-        )
-
-    async def _probe_stat(self) -> str | None:
-        # Unlike elevation's, these arms are interchangeable — both answer with
-        # a byte count — so the fallback winning while the preferred arm is
-        # unknown is a usable measurement, not a guess.
-        stat = await self._probe("stat -c %s /dev/null")
-        if stat:
-            return "stat"
-        wc = await self._probe("wc -c < /dev/null")
-        if wc:
-            return "wc"
-        if stat is None or wc is None:
-            return None
-        return "absent"
-
-    async def _probe_checksum(self) -> str | None:
-        # One spelling only, unlike stat_size's stat/wc pair: there is no
-        # second, widely-available checksum tool this module falls back to,
-        # so a single probe answers the whole capability the same way
-        # _probe_dialect's single `$BASH_VERSION` check does. `< /dev/null`
-        # is a redirect, feeding md5sum's stdin -- matching wc's probe just
-        # above, not stat's, which passes `/dev/null` as a plain positional
-        # argument and reads no stdin at all. `_probe` only checks the exit
-        # code (see its own docstring), never the output, so a positional
-        # `md5sum /dev/null` would answer identically; redirect form was
-        # chosen only to match the OTHER redirect-based probe in this set.
-        md5sum = await self._probe("md5sum < /dev/null")
-        if md5sum is None:
-            return None
-        return "md5sum" if md5sum else "absent"
-
-    async def _probe_dialect(self) -> str | None:
-        # Behaviour, not a name: BusyBox ships both ash and hush and `sh` may
-        # be either, so `$BASH_VERSION` presence is the only thing that
-        # actually distinguishes the frame otto should use.
-        bash = await self._probe('test -n "$BASH_VERSION"')
-        if bash is None:
-            return None
-        return "bash" if bash else "ash"
+        ):
+            evidence = Evidence(answer=True, why="decoded the sample")
+        else:
+            evidence = Evidence(
+                answer=False, why=f"exited {result.retcode} without decoding the sample"
+            )
+        self._evidence[cmd] = evidence
+        return evidence
 
     async def _probe_applets(self, applets: "list[str]") -> "dict[str, str] | None":
         """Answer presence for EVERY name in *applets* in ONE round trip, or ``None``.
@@ -1156,23 +1462,127 @@ class Userland:
 
         Reuses ``_send``'s "could not be asked" log template rather than
         adding a second one, because that is exactly what this is.
+
+        Each name's answer is recorded in :attr:`_evidence` under the name
+        itself (its arm's ``asks``; see :class:`_Arm`): a yes or a no when the
+        batch was believed, no answer with the batch's reason when it was not.
         """
         cmd = _applet_probe_command(applets)
         result = await self._send(cmd)
-        if result is None:
-            return None
-        seen = _parse_applet_answers(result.output)
-        expected = {_APPLET_CONTROL, *applets}
-        if result.retcode != 0:
-            reason = f"the batch exited {result.retcode}"
-        elif not seen.get(_APPLET_CONTROL):
-            reason = f"the {_APPLET_CONTROL!r} control answered no, so `command -v` did not work"
-        elif set(seen) != expected:
-            reason = f"answered for {sorted(seen)}, not {sorted(expected)}"
+        if isinstance(result, str):
+            reason = result
         else:
-            return {a: APPLET_PRESENT if seen[a] else APPLET_ABSENT for a in applets}
-        _logger.debug("userland: probe %r could not be asked (%s)", cmd, reason)
+            seen = _parse_applet_answers(result.output)
+            expected = {_APPLET_CONTROL, *applets}
+            if result.retcode != 0:
+                reason = f"the batch exited {result.retcode}"
+            elif not seen.get(_APPLET_CONTROL):
+                reason = (
+                    f"the {_APPLET_CONTROL!r} control answered no, so `command -v` did not work"
+                )
+            elif set(seen) != expected:
+                reason = f"answered for {sorted(seen)}, not {sorted(expected)}"
+            else:
+                for a in applets:
+                    self._evidence[a] = Evidence(
+                        answer=seen[a], why="is present" if seen[a] else "is absent"
+                    )
+                return {a: APPLET_PRESENT if seen[a] else APPLET_ABSENT for a in applets}
+            _logger.debug("userland: probe %r could not be asked (%s)", cmd, reason)
+        for a in applets:
+            self._evidence[a] = Evidence(answer=None, why=f"was not answered: {reason}")
         return None
+
+    async def verify(
+        self, declared: UserlandOptions, *, command_frame: "str | None", acts_as_root: bool
+    ) -> "list[KeyVerdict]":
+        """Judge every key *declared* sets against this resolver's measurements.
+
+        Call it on a MEASURING resolver (one built with no declarations) after
+        :meth:`resolve`: *declared* are the host's own ``userland_options``
+        and *command_frame* its declared frame's name. Every declared key is
+        judged on its own, by trying the declared value AS DECLARED: a
+        declared spelling is asked even when the round preferred another,
+        and declared ``absent`` is a claim the host lacks the tool. What the
+        round already asked is read from its recorded answers, never asked
+        again; an arm the round never reached is asked now, under what is
+        left of the round's budget, so a key the budget cut off is
+        ``unchecked`` rather than guessed.
+
+        One :class:`KeyVerdict` per declared key, sorted by name.
+        ``sudo_form`` is not judged here (its question is an elevated call,
+        asked apart from the round) and ``version`` is documentation.
+        *acts_as_root* says whether the probing session is root, which is the
+        one case where ``elevation: none`` holds whatever tools the host has.
+        """
+        wanted: dict[str, str] = {}
+        for name in _LADDERS:
+            value = command_frame if name == "command_frame" else getattr(declared, name)
+            if value:
+                wanted[name] = value
+        async with self._line_turn(), self._lock.get():
+            # The applets the round never reached are asked in ONE batch, as
+            # the round asks them, rather than one command per name.
+            unasked = [
+                arm.asks
+                for name in wanted
+                for arm in _LADDERS[name].arms
+                if arm.batched and arm.asks not in self._evidence
+            ]
+            if unasked:
+                await self._probe_applets(unasked)
+            return [
+                await self._judge(name, wanted[name], acts_as_root=acts_as_root)
+                for name in sorted(wanted)
+            ]
+
+    async def _judge(self, name: str, value: str, *, acts_as_root: bool) -> "KeyVerdict":
+        """Judge whether *value*, declared for capability *name*, holds on this host.
+
+        A value an arm measures holds when that arm answers yes. The ladder's
+        *otherwise* value (``absent``, ``none``, ``ash``) holds when every arm
+        answers no, and any yes contradicts it. A gate that answers no is a no
+        from every arm behind it. Only a definite answer decides; an arm that
+        got none leaves the key ``unchecked``, with why.
+        """
+        ladder = _LADDERS[name]
+        measured = self._resolved.get(name) if name in self._settled else None
+
+        def verdict(state: VerdictState, reason: str) -> KeyVerdict:
+            return KeyVerdict(
+                name=name, declared=value, state=state, measured=measured, reason=reason
+            )
+
+        if value not in ladder.values:
+            return verdict(
+                "unchecked",
+                f"no question the probe asks measures {value!r}; it tells apart {ladder.values}",
+            )
+        if name == "elevation" and value == ladder.otherwise and acts_as_root:
+            return verdict("verified", "the session acts as root, so it needs no elevation tool")
+        holds_when_all_no = value == ladder.otherwise
+        if ladder.gate is not None:
+            gate = await self._recorded(ladder.gate)
+            if gate.answer is None:
+                return verdict("unchecked", f"`{ladder.gate.asks}` {gate.why}")
+            if not gate.answer:
+                state: VerdictState = "verified" if holds_when_all_no else "contradicted"
+                return verdict(state, f"`{ladder.gate.asks}` {gate.why}")
+        unanswered: "str | None" = None
+        for arm in ladder.arms:
+            if not holds_when_all_no and arm.value != value:
+                continue
+            evidence = await self._recorded(arm)
+            said = f"`{arm.asks}` {evidence.why}"
+            if evidence.answer is None:
+                unanswered = unanswered or said
+            elif not holds_when_all_no:
+                return verdict("verified" if evidence.answer else "contradicted", said)
+            elif evidence.answer:
+                return verdict("contradicted", said)
+        if unanswered is not None:
+            return verdict("unchecked", unanswered)
+        return verdict("verified", "every question the probe asks answered no")
 
     def _declared(self, name: str) -> "str | None":
         """Return the declared answer for capability *name*, or ``None`` to probe.
@@ -1234,9 +1644,10 @@ class Userland:
         reads the default, :data:`SUDO_FORM_SHELL`, for this call, UNSETTLED,
         with that reason kept (:meth:`sudo_form_unread`), and the next exec
         under sudo asks again. A refused password (*probe* raises
-        :exc:`~otto.host.errors.PasswordRefusedError`) is unread too, and
-        propagates. Not part of :meth:`resolve`'s round, because the question
-        is itself an elevated call that answers the elevation's password; it
+        :exc:`~otto.host.errors.PasswordRefusedError`) is unread too, with
+        its message kept as the reason, and propagates. Not part of
+        :meth:`resolve`'s round, because the question is itself an elevated
+        call that answers the elevation's password; it
         is serialized on the same lock, so concurrent first execs of one login
         ask once, and of different logins once each.
         """
@@ -1247,8 +1658,9 @@ class Userland:
                 return
             try:
                 answer = await probe()
-            except PasswordRefusedError:
-                self._sudo_forms_unread[login] = "the password was refused"
+            except PasswordRefusedError as exc:
+                self._sudo_forms_unread[login] = f"the password was refused: {exc}"
+                self._sudo_refused.add(login)
                 raise
             settled = isinstance(answer, bool)
             form = SUDO_FORM_VALIDATE if answer is False else SUDO_FORM_SHELL
@@ -1264,6 +1676,19 @@ class Userland:
                 form,
                 "probed" if settled else "assumed",
             )
+
+    def _sudo_refused_by(self, *, login: str) -> bool:
+        """Whether sudo refused *login*'s password in a :meth:`resolve_sudo_form` question."""
+        return login in self._sudo_refused
+
+    def _leave_sudo_form_unasked(self, *, login: str, why: str) -> None:
+        """Record that *login*'s sudo form was deliberately not asked, and *why*.
+
+        Read back by :meth:`sudo_form_unread`, so the report says why rather
+        than guessing. A settled form is left as it is.
+        """
+        if login not in self._sudo_forms_settled:
+            self._sudo_forms_unread[login] = why
 
     def sudo_form_unread(self, *, login: str) -> "str | None":
         """Why the last ``sudo -l`` question as *login* got no answer.
@@ -1418,44 +1843,123 @@ class Userland:
 # The `probe` verb's rendering
 # ===========================================================================
 #
-# Formatting only. :meth:`Userland.as_lab_json` is the authority on WHAT may be
-# pinned -- these helpers never decide that, they only lay out what it returns
-# and explain what it left behind.
+# Two authorities decide what may be pinned, and these helpers only combine
+# them: :meth:`Userland.as_lab_json` (what the measuring round SETTLED, never a
+# guess) and :func:`pinned_value` (what a declared key's verdict keeps). The
+# rest is layout, and explaining what the pin left behind.
 
 
-def _pin_entries(
-    userland: "Userland", *, sudo_login: "str | None" = None, indent: "int | None" = None
-) -> list[str]:
-    """Return the pasteable host-entry text: ``command_frame`` if settled, then the options."""
+def _pin_entries(userland: "Userland") -> list[str]:
+    """Return resolution's DEBUG pin: its own ``command_frame`` if settled, then its options.
+
+    The resolver's settled answers as they stand, declared ones included,
+    for the one line every resolution logs. ``probe`` prints its own block
+    instead (:func:`host_pin`), which judges each declaration first.
+    """
     entries = []
     if userland.is_settled(name="command_frame"):
-        entries.append(f'"command_frame": {json.dumps(userland.command_frame)},')
-    options = json.dumps(userland.as_lab_json(sudo_login=sudo_login), indent=indent, sort_keys=True)
-    entries.append(f'"userland_options": {options}')
+        entries.append(pin_member("command_frame", userland.command_frame) + ",")
+    entries.append(pin_member("userland_options", userland.as_lab_json()))
     return entries
 
 
+def _userland_pin_values(
+    userland: "Userland",
+    verdicts: "Mapping[str, KeyVerdict]",
+    *,
+    sudo_login: "str | None",
+) -> dict[str, object]:
+    """Return what the pin writes for each userland key, ``command_frame`` included.
+
+    The one place the userland half of the pin is decided; ``None`` is a key
+    left out. The values are the measuring round's SETTLED answers
+    (:meth:`Userland.as_lab_json`, so never an assumed one), then every
+    declared key's :func:`pinned_value`: a verified or unchecked declaration
+    as written, a contradicted one as measured, or left out when nothing was
+    measured in its place. :func:`_userland_pin` writes them and
+    :func:`_userland_pin_note` says what they leave out.
+    """
+    values: dict[str, object] = dict(userland.as_lab_json(sudo_login=sudo_login))
+    for name, v in verdicts.items():
+        values[name] = pinned_value(state=v.state, declared=v.declared, measured=v.measured)
+    if "command_frame" not in verdicts:
+        settled = userland.is_settled(name="command_frame")
+        values["command_frame"] = userland.command_frame if settled else None
+    return values
+
+
+def _userland_pin(values: "Mapping[str, object]", *, written: "Mapping[str, Any]") -> list[str]:
+    """Return the userland's pin members: ``command_frame``, then ``userland_options``.
+
+    *values* is :func:`_userland_pin_values`. ``userland_options`` is a
+    :func:`pin_table` over what the entry writes, so a key nothing judges
+    (``version``) rides along. Each member is left out when it has nothing
+    to say.
+    """
+    options = {k: v for k, v in values.items() if k != "command_frame"}
+    members: list[str] = []
+    frame = values.get("command_frame")
+    if frame is not None:
+        members.append(pin_member("command_frame", frame))
+    table = pin_table(written.get("userland_options"), options)
+    if table:
+        members.append(f'"userland_options": {json.dumps(table, indent=2, sort_keys=True)}')
+    return members
+
+
+def host_pin(
+    values: "Mapping[str, object] | None",
+    *,
+    written: "Mapping[str, Any]",
+    survey_members: list[str],
+) -> list[str]:
+    """Return ``probe``'s one pin block, as the lines it prints.
+
+    Its members, in order: ``command_frame``, ``userland_options``
+    (``_userland_pin`` over *values*, ``_userland_pin_values``; none
+    without a resolver), then the survey's
+    *survey_members* (``valid_terms``, ``valid_transfers`` and each options
+    fragment). They are joined by commas with no trailing one, so the block
+    parses as ``json.loads("{" + block + "}")`` and pastes into
+    ``_PIN_DESTINATION`` as it stands. Empty when no member has anything
+    to say.
+    """
+    members = [] if values is None else _userland_pin(values, written=written)
+    return ",\n".join([*members, *survey_members]).splitlines()
+
+
+@dataclass(frozen=True)
+class _CapabilityRow:
+    """One row of the userland table: the value in force, where it came from, and its verdict."""
+
+    name: str
+    value: str
+    # ``probed`` when the measuring round settled it, else ``assumed``.
+    source: str
+    # The declared key's verdict, or ``None`` when the host declares nothing for it.
+    verdict: "KeyVerdict | None"
+
+
 def _capability_rows(
-    userland: "Userland", *, sudo_login: "str | None" = None
-) -> "list[tuple[str, str, str]]":
-    """``(capability, value, source)`` for every capability, sorted by name.
+    userland: "Userland",
+    verdicts: "Mapping[str, KeyVerdict]",
+    *,
+    sudo_login: "str | None" = None,
+) -> "list[_CapabilityRow]":
+    """One row for every capability, sorted by name, with its declared key's verdict.
 
     EVERY capability, including the assumed ones :meth:`Userland.as_lab_json`
     drops -- the omission is the thing a human reader needs explained, so this
     view cannot be built from the pin.
 
-    THE SOURCE IS RECONSTRUCTED, not read back, and that is a stated limit
-    rather than an oversight. ``_resolve_once`` builds its ``sources`` map as a
-    local and spends it on the debug lines, so the only two facts about a
-    capability that outlive a resolution are :meth:`Userland.is_settled` and
-    the declaration the options carry -- and those two are exactly what the
-    three arms are made of there: ``declared`` on a truthy option, ``probed``
-    on an answer that then settles, ``assumed`` on the arm that settles
-    nothing. Reading them back the same way yields the same classification
-    without teaching :class:`Userland` to retain a map nothing else consumes.
-    ``tests/unit/host/test_userland_probe.py`` holds the two spellings in
-    agreement by parsing the debug lines a resolution has just emitted, rather
-    than by restating an expectation here -- so a drift in either reddens.
+    *userland* is ``probe``'s MEASURING resolver, which declares nothing, so
+    the source is one of two arms ``_resolve_once`` classifies with:
+    ``probed`` on an answer that settled, ``assumed`` on the arm that settles
+    nothing. The source is reconstructed from :meth:`Userland.is_settled`
+    rather than read back, because ``_resolve_once`` spends its ``sources``
+    map on the debug lines; ``tests/unit/host/test_userland_probe.py`` holds
+    the two spellings in agreement by parsing those very lines. What the
+    host declares is the *verdicts*' business, one per declared key.
     """
     values = {applet_capability(a): userland.has_applet(applet=a) for a in PROBED_APPLETS}
     # Whatever `_UNASKABLE_DEFAULTS` carries beyond the applets is the fixed
@@ -1464,35 +1968,76 @@ def _capability_rows(
     # reader raises AttributeError here instead of going quietly missing from
     # the report.
     values |= {n: getattr(userland, n) for n in _UNASKABLE_DEFAULTS if n not in values}
-    rows: list[tuple[str, str, str]] = []
-    for name in sorted(values):
-        if not userland.is_settled(name=name):
-            source = "assumed"
-        elif userland._declared(name):  # noqa: SLF001 — same-module read of the declarations `_resolve_once` classifies from
-            source = "declared"
-        else:
-            source = "probed"
-        rows.append((name, values[name], source))
-    if userland.elevation == "sudo":
-        rows.append(_sudo_form_row(userland, sudo_login))
-        rows.sort()
+    rows = [
+        _CapabilityRow(
+            name,
+            values[name],
+            "probed" if userland.is_settled(name=name) else "assumed",
+            verdicts.get(name),
+        )
+        for name in sorted(values)
+    ]
+    if userland.elevation == "sudo" or "sudo_form" in verdicts:
+        rows.append(_sudo_form_row(userland, sudo_login, verdicts.get("sudo_form")))
+        rows.sort(key=lambda r: r.name)
     return rows
 
 
-def _sudo_form_row(userland: "Userland", sudo_login: "str | None") -> "tuple[str, str, str]":
-    """Return the ``sudo_form`` row for *sudo_login*: declared, probed, or ``unmeasured``.
+def elevation_unusable(userland: "Userland", login: "str | None") -> "str | None":
+    """Why a probe must not elevate as *login* by *userland*'s elevation; ``None`` when it may.
+
+    The one check for the three places ``probe`` reaches root through the
+    measuring resolver: the declared sudo form's question
+    (``UserlandHost._verify_sudo_form``), the undeclared one, and the
+    survey's inventory. An elevation the round did not SETTLE is an
+    assumption, and an assumed ``sudo`` must never send the password; a
+    password sudo already refused as *login* is never sent a second time.
+    """
+    if not userland.is_settled(name="elevation"):
+        return "the elevation was not measured, so sudo is not asked"
+    refused = userland._sudo_refused_by(login=login) if login is not None else False  # noqa: SLF001 — same-module read
+    if refused and userland.elevation == "sudo":
+        return (
+            f"sudo refused the password for {login!r} once in this probe, "
+            "and otto does not send it again"
+        )
+    return None
+
+
+def _sudo_form_unmeasured_why(
+    userland: "Userland", sudo_login: "str | None", *, declared: bool = False
+) -> str:
+    """Say why *sudo_login*'s sudo form was not measured: sudo's own reason, else root.
+
+    :meth:`_probe_report` prints it and :meth:`UserlandHost._verify_sudo_form`
+    gives it as a verdict's reason, so the two never explain one miss two ways.
+    One sentence-ending period is taken off, since both put their own after
+    it. When the form is *declared* already, sudo's advice to pin it
+    (:data:`SUDO_FORM_ADVICE`) is left out.
+    """
+    unread = None if sudo_login is None else userland.sudo_form_unread(login=sudo_login)
+    if unread is None:
+        return "otto did not ask: the session is already root"
+    if declared:
+        unread = unread.removesuffix(SUDO_FORM_ADVICE)
+    return unread.removesuffix(".")
+
+
+def _sudo_form_row(
+    userland: "Userland", sudo_login: "str | None", verdict: "KeyVerdict | None"
+) -> "_CapabilityRow":
+    """Return the ``sudo_form`` row for *sudo_login*: probed, or ``unmeasured``.
 
     Read from the same facts :meth:`Userland.resolve_sudo_form` keeps, so
-    the row and the pin agree: only a declared or probed form is pinned.
-    ``unmeasured`` is no form at all, never a guess: the question was not
-    asked (a session already root) or got no answer
-    (:meth:`Userland.sudo_form_unread` says why, and the report prints it).
+    the row and the pin agree: only a probed form is pinned unless the host
+    declares one. ``unmeasured`` is no form at all, never a guess: the
+    question was not asked (a session already root, an elevation that is not
+    sudo) or got no answer (:meth:`Userland.sudo_form_unread` says why, and
+    the report prints it).
     """
-    if userland._options.sudo_form:  # noqa: SLF001 — same-module read of the declaration
-        return ("sudo_form", userland._options.sudo_form, "declared")  # noqa: SLF001 — same-module read of the declaration
     if sudo_login is not None and userland.sudo_form_settled(login=sudo_login):
-        return ("sudo_form", userland.sudo_form(login=sudo_login), "probed")
-    return ("sudo_form", "unmeasured", "assumed")
+        return _CapabilityRow("sudo_form", userland.sudo_form(login=sudo_login), "probed", verdict)
+    return _CapabilityRow("sudo_form", "unmeasured", "assumed", verdict)
 
 
 _PIN_DESTINATION = "this host's entry in its lab file or template"
@@ -1505,11 +2050,14 @@ file format: every sentence that says where the pin goes reads this.
 
 
 _SOURCE_LEGEND = (
-    f"declared = already pinned in {_PIN_DESTINATION}, and never re-probed. "
-    "probed = the device answered, so this one is worth pinning. "
-    "assumed = otto could not ask, so the value is only what otto did before it asked "
-    "anything -- and it is left out of the pin for that reason, because inside a JSON "
-    "payload a guess is indistinguishable from a measurement."
+    "probe measures every value, declared or not. "
+    "source: probed = the device answered; assumed = otto could not ask, so the value is only "
+    "what otto did before it asked anything -- and it is left out of the pin for that reason, "
+    "because inside a JSON payload a guess is indistinguishable from a measurement. "
+    f"declared = what {_PIN_DESTINATION} pins, or — when it pins nothing. "
+    "verdict: verified = the declared value works on this host; contradicted = it cannot, so "
+    "probe warns and exits 3 and the pin carries the measured value; unchecked = no definite "
+    "answer came, so the declared value stays in the pin as written."
 )
 
 
@@ -1524,14 +2072,19 @@ _BUSYBOX_PROFILE_HINT = (
 
 
 def _busybox_profile_hint(
-    host: object, userland: "Userland | None", *, data: "ProfileContext"
+    host: object,
+    userland: "Userland | None",
+    *,
+    data: "ProfileContext",
+    declared_frame: "str | None" = None,
 ) -> "list[str | Text]":
     """Return the ``busybox`` profile hint and a blank line, or ``[]``.
 
-    Given only to a host on otto's own default ``unix`` profile whose shell
-    this probe measured (not declared) as something other than bash, and only
-    while ``busybox`` still names otto's built-in profile. It does not claim
-    the host is BusyBox: nothing measures that.
+    Given only to a host on otto's own default ``unix`` profile that declares
+    no frame (*declared_frame*) and whose shell this probe measured as
+    something other than bash, and only while ``busybox`` still names otto's
+    built-in profile. It does not claim the host is BusyBox: nothing
+    measures that.
     """
     from rich.text import Text
 
@@ -1541,8 +2094,7 @@ def _busybox_profile_hint(
         return []
     if not userland.is_settled(name="command_frame"):
         return []
-    declared = userland._declared("command_frame")  # noqa: SLF001 -- same-module read
-    if declared is not None or userland.command_frame == "bash":
+    if declared_frame is not None or userland.command_frame == "bash":
         return []
     if not (selects_builtin(name="unix", data=data) and selects_builtin(name="busybox", data=data)):
         return []
@@ -1564,82 +2116,187 @@ def _published_profiles() -> "ProfileContext":
     return ProfileContext.from_projects(projects=result.projects)
 
 
-def _probe_report(
-    userland: "Userland", *, sudo_login: "str | None" = None
-) -> "list[str | Table | Text]":
-    """Lay out the resolved capabilities, then the pin, as :meth:`UserlandHost.probe` prints them.
+def _verdict_cell(verdict: "KeyVerdict | None") -> "Text":
+    """Return the ``verdict`` cell: the state, a contradicted one marked to stand out, or ``—``."""
+    from rich.text import Text
 
-    Two audiences in one output, in the order they are useful: the table says
-    what this host will actually DO (assumed values included, since those are
-    the values in force), and the payload below it says what a maintainer may
-    safely RECORD. They differ exactly when something could not be asked, and
-    the legend between them is what makes that difference actionable rather
-    than mysterious.
+    if verdict is None:
+        return Text("—")
+    return Text(verdict.state, style="bold red" if verdict.state == "contradicted" else "")
+
+
+def _probe_report(
+    userland: "Userland",
+    verdicts: "Mapping[str, KeyVerdict]",
+    *,
+    rows: "list[_CapabilityRow]",
+    sudo_login: "str | None" = None,
+    declared_frame: "str | None" = None,
+) -> "list[str | Table | Text]":
+    """Lay out the userland section of :meth:`UserlandHost.probe`: the table and what it needs said.
+
+    The table says what this host will actually DO (assumed values included,
+    since those are the values in force) beside what it DECLARES and whether
+    each declaration holds; the lines under it give the reason for every
+    declared key that is not plainly verified. The pin is not here: it is
+    ``probe``'s one block, after the survey (:func:`host_pin`).
     """
     from rich import box
     from rich.table import Table
     from rich.text import Text
 
-    rows = _capability_rows(userland, sudo_login=sudo_login)
-    assumed = [n for n, _, s in rows if s == "assumed"]
     from ..console import id_column, literal_cell
 
     table = Table(title="userland", box=box.ROUNDED)
     id_column(table, "capability")
     id_column(table, "value")
     table.add_column("source")
-    for n, v, s in rows:
-        table.add_row(literal_cell(n), literal_cell(v), Text(s))
+    id_column(table, "declared")
+    table.add_column("verdict")
+    for r in rows:
+        declared = Text("—") if r.verdict is None else literal_cell(r.verdict.declared)
+        table.add_row(
+            literal_cell(r.name),
+            literal_cell(r.value),
+            Text(r.source),
+            declared,
+            _verdict_cell(r.verdict),
+        )
     lines: list[str | Table | Text] = [table, "", Text(_SOURCE_LEGEND), ""]
-    if ("sudo_form", "unmeasured", "assumed") in rows:
-        unread = None if sudo_login is None else userland.sudo_form_unread(login=sudo_login)
-        why = unread or "otto did not ask: the session is already root"
-        lines += [Text(f"sudo_form is unmeasured, so it is not pinned: {why}."), ""]
-    elif sudo_login is not None and any(r[0] == "sudo_form" and r[2] == "probed" for r in rows):
+    judged = [
+        Text(f"{v.name} {json.dumps(v.declared)}: {v.state}: {v.reason}.")
+        for v in verdicts.values()
+        if v.state != "verified"
+    ]
+    if judged:
+        lines += [*judged, ""]
+    sudo = next((r for r in rows if r.name == "sudo_form"), None)
+    if sudo is not None and sudo.verdict is None:
+        if sudo.value == "unmeasured":
+            why = _sudo_form_unmeasured_why(userland, sudo_login)
+            lines += [Text(f"sudo_form is unmeasured, so it is not pinned: {why}."), ""]
+        elif sudo_login is not None:
+            lines += [
+                Text(
+                    f"sudo_form is the answer sudo gave as {sudo_login!r}; sudoers answers per "
+                    "user, so another login may need the other form."
+                ),
+                "",
+            ]
+    if declared_frame is not None and not any(
+        userland.is_settled(name=n) for n in _UNASKABLE_DEFAULTS
+    ):
         lines += [
             Text(
-                f"sudo_form is the answer sudo gave as {sudo_login!r}; sudoers answers per "
-                "user, so another login may need the other form."
+                f"The session otto opened to measure is framed by the declared command_frame "
+                f"{json.dumps(declared_frame)}, and it answered nothing. A frame that is wrong "
+                "for the host's shell can stop every answer, so check it first."
             ),
             "",
         ]
-    if len(assumed) == len(rows):
-        lines.append(
-            Text(
-                f"Nothing settled, so there is nothing to pin: all {len(rows)} values above are "
-                "guesses, and recording one would make it permanent. otto abandons a resolution "
-                f"after {_RESOLVE_BUDGET_S:.0f}s and refuses the next attempt for "
-                f"{_RETRY_COOLDOWN_S:.0f}s once one has left anything unasked, so an empty pin "
-                "says otto measured nothing this round -- not that the device has nothing. Run "
-                "this again outside that window."
-            )
+    return lines
+
+
+def _userland_pin_note(rows: "list[_CapabilityRow]", values: "Mapping[str, object]") -> "Text":
+    """Return the sentence before the pin: what its userland half holds and leaves out.
+
+    Read from the report's own *rows* and the pin's own decisions (*values*,
+    :func:`_userland_pin_values`), so it names exactly the keys the pin
+    leaves out because otto could not ask about them. A contradicted key
+    the pin drops has its own line under the pin (:meth:`Contradiction.unpinned`).
+    """
+    from rich.text import Text
+
+    assumed = [r.name for r in rows if r.source == "assumed"]
+    left_out = [
+        r.name
+        for r in rows
+        if values.get(r.name) is None and (r.verdict is None or r.verdict.state != "contradicted")
+    ]
+    if len(assumed) == len(rows) and len(left_out) == len(rows):
+        return Text(
+            f"Nothing settled, so otto offers no measured value to pin: all {len(rows)} values in "
+            "the userland table are guesses, and recording one would make it permanent. otto "
+            f"abandons a resolution after {_RESOLVE_BUDGET_S:.0f}s and refuses the next attempt "
+            f"for {_RETRY_COOLDOWN_S:.0f}s once one has left anything unasked, so this says otto "
+            "measured nothing this round -- not that the device has nothing. Run this again "
+            "outside that window."
         )
-        return lines
+    if left_out:
+        return Text(
+            f"Left out of the pin below because otto could not ask about them "
+            f"({len(left_out)} of {len(rows)}): {', '.join(left_out)}. Pin the rest into "
+            f"{_PIN_DESTINATION}; otto asks about these again on a later connection."
+        )
+    # Assumed, yet in the pin: only a declaration the pin keeps as written.
+    kept = [r.name for r in rows if r.source == "assumed" and values.get(r.name) is not None]
+    if kept:
+        return Text(
+            f"otto could not ask about {', '.join(kept)}; the pin below keeps them as the "
+            f"entry declares them. Pin these into {_PIN_DESTINATION}:"
+        )
     if assumed:
-        lines.append(
+        # Each assumed key is a contradicted one the pin drops; its own line says why.
+        return Text(f"Pin these into {_PIN_DESTINATION}:")
+    return Text(
+        f"Every capability settled. Pin these into {_PIN_DESTINATION} and the next connection "
+        "to this device issues no probe at all:"
+    )
+
+
+def _pin_section(
+    note: "Text | None",
+    pin: list[str],
+    contradictions: "list[Contradiction]",
+    withheld: "list[str] | None" = None,
+    menus: "Sequence[MenuPin]" = (),
+) -> "list[str | Text]":
+    """Lay out the end of ``probe``'s report: the pin, what it leaves out, and the closing line.
+
+    *withheld* is :func:`withheld_lines`: the keys a pasted table would lose.
+    *menus* is the survey's menu decisions
+    (:func:`~otto.host.survey.report.menu_pins`): each one's note is said
+    under the pin, and a dead menu entry the pin keeps (a written selection,
+    or a menu left as written) is not said to be left out.
+
+    The closing line is there only when something was contradicted, and it
+    is last: how many declared values cannot work, and that ``probe`` exits 3
+    for them.
+    """
+    from rich.text import Text
+
+    lines: list[str | Text] = []
+    if note is not None:
+        lines.append(note)
+    elif pin:
+        lines.append(Text(f"Pin these into {_PIN_DESTINATION}:"))
+    if pin:
+        lines += ["", *pin]
+    if withheld:
+        lines += ["", *(Text(w) for w in withheld)]
+    pinned_menus = {m.menu: m.value for m in menus}
+
+    def kept(c: Contradiction) -> bool:
+        if c.attribute not in pinned_menus:
+            return False
+        menu = pinned_menus[c.attribute]
+        return menu is None or c.declared in menu
+
+    unpinned = [
+        Text(why) for c in contradictions if not kept(c) and (why := c.unpinned()) is not None
+    ]
+    unpinned += [Text(m.note) for m in menus if m.note]
+    if unpinned:
+        lines += ["", *unpinned]
+    if contradictions:
+        n = len(contradictions)
+        lines += [
+            "",
             Text(
-                f"Left out of the pin below because otto could not ask about them "
-                f"({len(assumed)} of {len(rows)}): {', '.join(assumed)}. Pin the rest into "
-                f"{_PIN_DESTINATION}; otto asks about these again on a later connection."
-            )
-        )
-    elif all(s == "declared" for _, _, s in rows):
-        lines.append(
-            Text(
-                f"Every capability is declared in {_PIN_DESTINATION} already, so none "
-                "of them needed a probe. This is the pin in force:"
-            )
-        )
-    else:
-        lines.append(
-            Text(
-                f"Every capability settled. Pin these into {_PIN_DESTINATION} and the "
-                "next connection to this device issues no probe at all:"
-            )
-        )
-    lines.append("")
-    for entry in _pin_entries(userland, sudo_login=sudo_login, indent=2):
-        lines.extend(entry.splitlines())
+                f"{n} declared value{'' if n == 1 else 's'} cannot work on this host (each is "
+                "warned above), so probe exits 3."
+            ),
+        ]
     return lines
 
 
@@ -1668,8 +2325,8 @@ def _no_resolver_report(host_class: str) -> "list[str | Text]":
 
     return [
         Text(
-            f"{host_class} builds no Userland, so otto asked this host nothing and there is "
-            "nothing to pin."
+            f"{host_class} builds no Userland, so otto asked this host nothing about its "
+            "userland and there is no userland value to pin."
         ),
         "",
         Text(
@@ -1680,6 +2337,30 @@ def _no_resolver_report(host_class: str) -> "list[str | Text]":
             "keeps building today's `sudo`, `refuse_if_base64_is_absent` declines to refuse, "
             "and no host class that answers None carries a `userland_options` field to pin an "
             "answer into anyway."
+        ),
+        "",
+        Text(
+            "The protocol survey below still runs: what this host serves, and on which port, "
+            "is measured from the outside and does not depend on a userland resolver."
+        ),
+    ]
+
+
+def _unmeasurable_report(host_class: str) -> "list[str | Text]":
+    """Say that a host with a resolver but no measuring seam had nothing of its own measured.
+
+    ``_userland()`` answers, so :func:`_no_resolver_report` would be false;
+    but ``measuring()`` yields ``None`` (the class overrides the one hook and
+    not the other), so no resolver that trusts none of its pins exists. The
+    safe answer is to judge none of its declarations and pin none of them.
+    """
+    from rich.text import Text
+
+    return [
+        Text(
+            f"{host_class} has a userland resolver but no measuring seam (`measuring()` yields "
+            "None), so otto cannot measure its declared values: none of them was checked and "
+            "none is pinned."
         ),
         "",
         Text(
@@ -1802,6 +2483,15 @@ class UserlandHost:
         """Return this host's resolved userland capabilities, or None when it has none."""
         return None
 
+    @asynccontextmanager
+    async def measuring(self) -> "AsyncGenerator[Userland | None, None]":
+        """Yield a resolver that trusts none of this host's pins, for one block.
+
+        The default has no resolver to swap, so it yields ``None`` and changes
+        nothing. :class:`~otto.host.unix_host.UnixHost` overrides it.
+        """
+        yield None
+
     def userland(self) -> "Userland | None":
         """Return the resolver the probe verb and the protocol survey share, or ``None``."""
         return self._userland()
@@ -1825,8 +2515,107 @@ class UserlandHost:
             await prepare(user)
         except PasswordRefusedError as exc:
             _logger.debug("userland: probe %r could not be asked (%s)", "sudo -l", exc)
+        return self._probing_login(user)
+
+    def _probing_login(self, user: "str | None") -> "str | None":
+        """Return the login :meth:`_probe_sudo_form` asks sudo as, or ``None`` when it asks none.
+
+        *user*, else the session's own; ``None`` on a host with no exec
+        elevation to ask through.
+        """
+        if getattr(self, "_prepare_exec_elevation", None) is None:
+            return None
         acting = getattr(self, "_acting_user", None)
         return None if acting is None else acting(user)
+
+    def _sudo_unaskable(self, userland: "Userland", user: "str | None") -> "str | None":
+        """Why ``probe`` must not ask sudo's form as *user*'s login; ``None`` when it may.
+
+        The one eligibility check both sudo paths share (the declared form's
+        :meth:`_verify_sudo_form` and the undeclared one in :meth:`probe`):
+        :func:`elevation_unusable`, then an elevation measured as ``sudo``.
+        """
+        why = elevation_unusable(userland, self._probing_login(user))
+        if why is not None:
+            return why
+        if userland.elevation != "sudo":
+            return (
+                f"the measured elevation is {userland.elevation!r}, and the sudo form is "
+                "read only when the elevation is sudo"
+            )
+        return None
+
+    async def _verify_sudo_form(self, user: "str | None", *, declared: str) -> KeyVerdict:
+        """Judge the declared ``sudo_form`` against sudo itself, as *user*'s login.
+
+        Call it inside :meth:`measuring`, after the measuring round: the
+        resolver in force then declares nothing, so the exec's own question
+        (:meth:`_probe_sudo_form`, one ``sudo -l "$SHELL"``) is asked even
+        though the host pins a form. It is asked only when the round SETTLED
+        the elevation as ``sudo``; otherwise the form is ``unchecked``, with
+        why. The password goes out at most once, inside that one question.
+
+        A declared ``shell`` is ``contradicted`` when sudo authenticated and
+        refused the shell while holding a timestamp (the validate form works
+        instead), and ``verified`` when sudo allowed the shell. A declared
+        ``validate`` is ``verified`` when sudo refused the shell while holding
+        a timestamp, which is all validate runs on; when sudo allowed the
+        shell it is ``unchecked``, since that answer does not show sudo keeps
+        a timestamp at all. No answer, a refused password (its message is the
+        reason), an elevation the round did not settle as ``sudo`` or a root
+        session that asks nothing leaves the form ``unchecked``
+        (:meth:`_sudo_unaskable`).
+
+        Raises:
+            RuntimeError: the resolver in force declares a sudo form, so this
+                was called outside :meth:`measuring` and would judge the pin
+                against itself.
+        """
+
+        def verdict(state: VerdictState, reason: str, measured: "str | None" = None) -> KeyVerdict:
+            return KeyVerdict(
+                name="sudo_form", declared=declared, state=state, measured=measured, reason=reason
+            )
+
+        if declared not in _SUDO_FORM_RULE.values:
+            return verdict(
+                "unchecked",
+                f"no question the probe asks measures {declared!r}; "
+                f"it tells apart {list(_SUDO_FORM_RULE.values)}",
+            )
+        userland = self._userland()
+        if userland is None:
+            return verdict(
+                "unchecked", "this host builds no userland resolver, so sudo is not asked"
+            )
+        if userland._options.sudo_form:  # noqa: SLF001 — same-module read of the declaration
+            raise RuntimeError(
+                "_verify_sudo_form needs the measuring resolver: call it in measuring()"
+            )
+        unaskable = self._sudo_unaskable(userland, user)
+        if unaskable is not None:
+            return verdict("unchecked", unaskable)
+        login = await self._probe_sudo_form(user)
+        if login is None:
+            return verdict("unchecked", "this host asks sudo no question")
+        if not userland.sudo_form_settled(login=login):
+            return verdict("unchecked", _sudo_form_unmeasured_why(userland, login, declared=True))
+        measured = userland.sudo_form(login=login)
+        if measured == SUDO_FORM_SHELL:
+            if declared == SUDO_FORM_SHELL:
+                return verdict("verified", f"sudo let {login!r} run the session's shell", measured)
+            # Allowed the shell, so sudo never said whether it keeps the
+            # timestamp the validate form runs on (timestamp_timeout=0 keeps
+            # none). Not asked a second time, so not a verdict either way.
+            return verdict(
+                "unchecked",
+                f"sudo let {login!r} run the session's shell, which does not show whether it "
+                "keeps the timestamp the validate form needs",
+            )
+        held = f"sudo authenticated {login!r}, refused the session's shell and holds a timestamp"
+        if declared == SUDO_FORM_SHELL:
+            return verdict("contradicted", f"{held}, so only the validate form runs", measured)
+        return verdict("verified", f"{held}, which is all the validate form needs", measured)
 
     @cli_exposed(output_dir=False)
     async def probe(
@@ -1853,13 +2642,24 @@ class UserlandHost:
         was reachable only by reading a DEBUG log line, which is a poor place
         to keep the one output a user is meant to copy.
 
+        IT MEASURES WHAT THE HOST DECLARES, TOO. The round runs inside
+        :meth:`measuring`, through a resolver that trusts none of the host's
+        pins, so every declared key is asked of the device and judged on its
+        own (:meth:`Userland.verify`; ``sudo_form`` by
+        ``_verify_sudo_form``), and the protocol survey runs in the same
+        block. A declared value the measurement shows cannot work is a
+        contradiction: one ``WARNING`` each, the measured value in the pin in
+        its place, and a closing line. The host's own resolver is untouched.
+
         ``value`` is the report (``list[str | Table | Text]``), which the CLI
-        renderer prints item by item. Ok in every arm, deliberately: the three
-        interesting outcomes -- a full table, a partial one, and a host with no
-        resolver at all -- are all ANSWERS, and none of them is this command
-        failing. A non-zero exit on the last two would make a sweep across a
-        lab look broken on exactly the hosts whose state otto has already
-        recorded and explained.
+        renderer prints item by item, whatever the status. ``Status.Unstable``
+        (exit 3) when anything was contradicted: that is a fact about the lab
+        data a sweep across a lab SHOULD surface. Otherwise ``Status.Success``,
+        deliberately, in every other arm: a full table, a partial one, and a
+        host with no resolver at all are all ANSWERS, and none of them is this
+        command failing. A non-zero exit on the last two would make a sweep
+        look broken on exactly the hosts whose state otto has already recorded
+        and explained.
 
         Named ``probe`` rather than ``userland`` for two reasons that point the
         same way: it names what running it COSTS on the device this exists for
@@ -1883,14 +2683,21 @@ class UserlandHost:
         the user's to fix and must not cost a probe round on a slow device.
 
         ``value`` carries Rich tables, otto's own sentences as Rich ``Text``
-        (which wraps at the terminal width) and the pin block as plain ``str``
-        lines, which the CLI prints as written so the pin stays pasteable.
+        (which wraps at the terminal width) and the one pin block
+        (:func:`host_pin`) as plain ``str`` lines, which the CLI prints as
+        written so the pin stays pasteable.
         """
         if is_dry_run():
             return Result(status=Status.Skipped, value=_dry_run_report())
         from .capability_grid import SessionIdentity
+        from .lab_record import host_record
         from .survey.engine import run_survey
-        from .survey.report import survey_report
+        from .survey.report import (
+            survey_contradictions,
+            survey_menu_pins,
+            survey_pin,
+            survey_report,
+        )
         from .survey.sweep import parse_scan_ports
 
         try:
@@ -1908,28 +2715,86 @@ class UserlandHost:
         if user is not None and refuses_user:
             msg = f"su/switch_user is not supported on '{type(self).__name__}'"
             return Result(status=Status.Error, msg=msg)
-        userland = self._userland()
-        if userland is None:
-            lines: "list[str | Table | Text]" = list(_no_resolver_report(type(self).__name__))
-        else:
-            await userland.resolve()
-            sudo_login = await self._probe_sudo_form(user)
-            lines = _probe_report(userland, sudo_login=sudo_login)
-        # One cast for both calls: the mixin is structurally a host to the
-        # survey (it reads `valid_terms`/`valid_transfers` and opens a
+        # One cast for every call below: the mixin is structurally a host to
+        # the survey (it reads `valid_terms`/`valid_transfers` and opens a
         # session), but nothing in the hierarchy makes that a static fact --
         # `UserlandHost` deliberately does not inherit `BaseHost`, so that the
         # two sibling mixins can compose it.
         as_host = cast("BaseHost", self)
-        survey = await run_survey(as_host, user=user, scan_ports=scan_ports)
-        hint = _busybox_profile_hint(self, userland, data=_published_profiles())
+        # The declarations are the host's own resolver's, read outside
+        # `measuring()`: inside it the resolver in force declares nothing.
+        own = self._userland()
+        declared = UserlandOptions() if own is None else own._options  # noqa: SLF001 — same-module read of the declarations
+        declared_frame = None if own is None else own._command_frame  # noqa: SLF001 — same-module read
+        verdicts: list[KeyVerdict] = []
+        sudo_login: "str | None" = None
+        async with self.measuring() as userland:
+            if userland is not None:
+                await userland.resolve()
+                acts_as_root = getattr(self, "_acts_as_root", None)
+                verdicts = await userland.verify(
+                    declared,
+                    command_frame=declared_frame,
+                    acts_as_root=acts_as_root is not None and acts_as_root(user),
+                )
+                sudo_login = self._probing_login(user)
+                if declared.sudo_form:
+                    verdicts.append(await self._verify_sudo_form(user, declared=declared.sudo_form))
+                    verdicts.sort(key=lambda v: v.name)
+                elif (unaskable := self._sudo_unaskable(userland, user)) is None:
+                    await self._probe_sudo_form(user)
+                elif sudo_login is not None:
+                    userland._leave_sudo_form_unasked(login=sudo_login, why=unaskable)  # noqa: SLF001 — same-module write
+            survey = await run_survey(as_host, user=user, scan_ports=scan_ports)
+        contradictions = contradictions_of(verdicts) + survey_contradictions(as_host, survey)
+        host_name = getattr(self, "id", None) or type(self).__name__
+        for c in contradictions:
+            _probe_logger.warning("%s", c.warning(host_name))
+        by_name = {v.name: v for v in verdicts}
+        written = host_record(as_host) or {}
+        # The raw entry, read only for which keys it writes (never a value).
+        lab_entry = getattr(self, "lab_entry", None)
+        entry = {} if lab_entry is None else lab_entry.entry
+        values = (
+            None
+            if userland is None
+            else _userland_pin_values(userland, by_name, sudo_login=sudo_login)
+        )
+        pin = host_pin(
+            values,
+            written=written,
+            survey_members=survey_pin(as_host, survey, written=written),
+        )
+        if userland is None or values is None:
+            # A resolver with no measuring seam is not "no resolver": say which.
+            report = _no_resolver_report if own is None else _unmeasurable_report
+            lines: "list[str | Table | Text]" = list(report(type(self).__name__))
+            note = None
+        else:
+            rows = _capability_rows(userland, by_name, sudo_login=sudo_login)
+            lines = _probe_report(
+                userland, by_name, rows=rows, sudo_login=sudo_login, declared_frame=declared_frame
+            )
+            note = _userland_pin_note(rows, values)
+        hint = _busybox_profile_hint(
+            self, userland, data=_published_profiles(), declared_frame=declared_frame
+        )
         value: "list[str | Table | Text]" = [
             *lines,
             "",
             *hint,
             *survey_report(as_host, survey),
+            "",
+            *_pin_section(
+                note,
+                pin,
+                contradictions,
+                withheld_lines(entry, written, pin),
+                survey_menu_pins(as_host, survey, written=written),
+            ),
         ]
-        return Result(status=Status.Success, value=value)
+        status = Status.Unstable if contradictions else Status.Success
+        return Result(status=status, value=value)
 
 
 # ===========================================================================

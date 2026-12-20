@@ -251,7 +251,9 @@ async def test_permission_denied_is_login_failed_naming_the_cred(monkeypatch):
 
     monkeypatch.setattr("otto.host.connections.ssh_connect", deny)
     out = await attempt_term_login(_host(), "ssh", 2222, login=None, timeout=5.0)
-    assert out == LoginOutcome(state="login-failed", detail="login 'admin': permission denied")
+    assert out == LoginOutcome(
+        state="login-failed", detail="login 'admin': permission denied", login="admin"
+    )
 
 
 @pytest.mark.asyncio
@@ -293,7 +295,7 @@ async def test_a_user_override_names_the_login_asked_for_and_marks_it(monkeypatc
     )
     out = await attempt_term_login(host, "ssh", 2222, login="root", timeout=5.0)
     assert out == LoginOutcome(
-        state="login-failed", detail="login 'root' (--user): permission denied"
+        state="login-failed", detail="login 'root' (--user): permission denied", login="root"
     )
 
 

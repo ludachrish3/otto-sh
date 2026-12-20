@@ -27,28 +27,36 @@ Once a Unix host answers its first command, probe it:
 otto --lab <lab> host <id> probe
 ```
 
-It prints every capability with its value and its source, then the settled
-answers as a pin to paste, then its {doc}`protocol survey
-<../../cli/host/capabilities/protocols>`, which ends with a menu or port pin
-of its own when the survey disagrees with the lab record. The userland pin
-looks like this:
+It prints every capability with its value and its source, then its
+{doc}`protocol survey <../../cli/host/capabilities/protocols>`, then one pin
+for the whole host: JSON members to paste as they stand. On a new host that
+answers every question, the pin starts like this:
 
 ```json
 "command_frame": "bash",
 "userland_options": {
+  "applet_base64": "absent",
+  "applet_nc": "present",
+  "applet_poweroff": "absent",
+  "applet_scp": "absent",
+  "applet_shutdown": "absent",
+  "applet_uudecode": "absent",
+  "applet_uuencode": "absent",
+  "base64_flag": "absent",
+  "checksum": "md5sum",
   "elevation": "sudo",
+  "stat_size": "stat",
   "sudo_form": "shell",
-  "timeout_style": "coreutils",
-  "applet_base64": "present"
+  "timeout_style": "coreutils"
 }
 ```
 
-Paste both members into the host's entry (see
-[Where the pins go](#where-the-pins-go)), then probe again: the pasted values
-now read `declared`. The survey's menu lines print as `valid_terms = [...]`
-and `valid_transfers = [...]`; in a JSON lab file, write each as a JSON
-member, such as `"valid_terms": ["ssh"]`. {doc}`../../cli/host/capabilities/protocols`
-shows the survey's whole pin and when it prints one.
+When the survey disagrees with the lab record, the same block goes on with
+`valid_terms`, `valid_transfers` or a `*_options` fragment. Paste every
+member into the host's entry (see [Where the pins go](#where-the-pins-go)),
+then probe again: the pasted values now show in the `declared` column, each
+`verified`, and `probe` exits 0. If a note under the pin names a key it did
+not print, such as `ssh_options`' `"extra"`, keep that key when you paste.
 
 Only settled answers appear in the pin, so a partial pin is normal. Leave
 `assumed` or `unmeasured` values unset, and never fill them in by hand; a
@@ -69,9 +77,22 @@ among them ({doc}`../host-options`).
 
 ## When to probe again
 
-After a software or image change on the host, remove the affected
-declarations from its `userland_options` first, and its `command_frame` if the
-shell changed, because a declared value is never measured again. Then probe and paste again.
+After a software or image change on the host, probe it again. A probe that
+exits with code 3 has found lab data that no longer works. `probe`
+measures the declared values too: each one that can no longer work is
+`contradicted`, gets a warning, and makes `probe` exit 3, and the pin
+carries the measured value in its place. Paste the pin again. Ordinary
+commands never measure a declared value, so until you do, they keep using
+the old one ({ref}`probe-verdicts`).
+
+Only what the host's entry writes is declared: a menu or port it inherits
+from a default or an OS profile shows as drift and changes the pin, but never
+makes `probe` exit 3. Two contradictions have no value to paste, so a line
+under the pin says what to fix by hand: a login the host refuses (its cred),
+and a menu in which nothing works ({ref}`protocol-survey-drift`).
+
+To check a whole lab, probe each host: exit 3 marks the hosts whose lab data
+declares something that no longer works.
 
 ## Hosts that need no userland pin
 

@@ -10,14 +10,14 @@ budget -- and a spent budget marks what is left ``timeout`` without running it.
 import asyncio
 import time
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
 from ...errors import OttoError
 from ...logger.mode import LogMode
 from ...models.base import cred_identity
-from ...result import CommandResult
+from ...result import CommandResult, HostCommandError
 from ...utils import Status
 from ..connections import TERM_BACKENDS, TermMetadata, teardown_step
 from ..host import exec_own, run_own
@@ -25,6 +25,7 @@ from ..login_proxy import cred_for
 from ..options import NcOptions, SnmpOptions
 from ..transfer.nc import (
     NcListenerMeasurement,
+    NcRungToolError,
     available_rungs,
     run_port_rung,
     scan_start,
@@ -40,8 +41,8 @@ from ..transfer.nc_scripts import (
     ListenerRung,
 )
 from ..transfer.registry import TRANSFER_BACKENDS, connection_protocol
-from ..transfer.sftp import open_sftp_or_attribute
-from ..userland import APPLET_PRESENT, applet_capability
+from ..transfer.sftp import open_sftp_or_attribute, sftp_subsystem_refused
+from ..userland import APPLET_PRESENT, VerdictState, applet_capability, elevation_unusable
 from .dial import DialOutcome, dial_direct, dial_via_hop
 from .inventory import Inventory, Listener, run_inventory
 from .login import (
@@ -118,17 +119,18 @@ login tier, whose own outcome becomes the row.
 class NcLadderResult:
     """What the survey found for one netcat strategy (``port_strategy`` or ``listener_check``).
 
+    The ladder is walked whatever the entry declares; a declared strategy
+    is checked on its own (:class:`NcVerification`).
+
     Attributes:
-        state: ``measured`` when a strategy was run and worked, ``declared``
-            when the host entry pins one (it is not run), ``unmeasured`` when
-            no measurement succeeded: nothing could be run, or every strategy
-            whose tool is on the host failed.
-        rung: The strategy that worked (``measured``) or the entry's value
-            (``declared``); ``None`` when ``unmeasured``.
+        state: ``measured`` when a strategy was run and worked, ``unmeasured``
+            when no measurement succeeded: nothing could be run, or every
+            strategy whose tool is on the host failed.
+        rung: The strategy that worked; ``None`` when ``unmeasured``.
         note: One sentence saying why the strategy was not measured.
     """
 
-    state: Literal["measured", "declared", "unmeasured"]
+    state: Literal["measured", "unmeasured"]
     rung: "str | None" = None
     note: str = ""
 
@@ -149,6 +151,29 @@ class NcFailedStrategy:
     reason: str
 
 
+@dataclass(frozen=True)
+class NcVerification:
+    """What running the strategy ``nc_options`` declares for one ladder said about it.
+
+    Only a definite failure of the declared strategy itself contradicts it: a
+    ladder that stops at another strategy proves nothing about this one.
+
+    Attributes:
+        option: ``port_strategy`` or ``listener_check``.
+        declared: The strategy the entry declares (never ``auto``).
+        state: ``verified`` when it worked; ``contradicted`` when it failed
+            with an answer of its own; ``unchecked`` when there was no answer
+            (a timeout, the budget, a transport error), when it is ``custom``,
+            or when the probe ran as another login.
+        note: Why it failed or was not checked; empty when ``verified``.
+    """
+
+    option: str
+    declared: str
+    state: VerdictState
+    note: str
+
+
 @dataclass
 class NcRungs:
     """The netcat strategies the survey measured on the host.
@@ -160,12 +185,15 @@ class NcRungs:
             whose script failed, in the order they were tried.
         listener_left: One sentence when the probe opened a listener with
             no lifetime cap and could not confirm it ended; empty otherwise.
+        verifications: One per strategy ``nc_options`` declares (not
+            ``auto``), port strategy first.
     """
 
     port: NcLadderResult
     listener: NcLadderResult
     failed: list[NcFailedStrategy] = field(default_factory=list)
     listener_left: str = ""
+    verifications: tuple[NcVerification, ...] = ()
 
 
 @dataclass(slots=True)
@@ -177,6 +205,16 @@ class Survey:
     footnotes: list[str] = field(default_factory=list)
     other_listeners: list[str] = field(default_factory=list)
     declared_ports: dict[str, int] = field(default_factory=dict)
+    written_ports: dict[str, int] = field(default_factory=dict)
+    """The service ports the host's lab entry writes, by protocol (:func:`_written_ports`).
+
+    A subset of ``declared_ports``' protocols: a default the entry merely
+    inherits is not here."""
+    written_menus: frozenset[str] = frozenset()
+    """Which of ``valid_terms`` / ``valid_transfers`` the host's lab entry writes
+    (:func:`_written_menus`). Only a written menu's entries are declared."""
+    logins: dict[str, str] = field(default_factory=dict)
+    """The login each protocol's declared-port attempt authenticated as, by protocol."""
     working_ports: dict[str, int] = field(default_factory=dict)
     supported: list[str] = field(default_factory=list)
     user: "str | None" = None
@@ -235,10 +273,16 @@ async def _bounded(
         return None
 
 
+def _own_login(host: "BaseHost") -> "str | None":
+    """Return the login *host*'s own session opens as; ``None`` for the machine otto runs on."""
+    manager = getattr(host, "connections", None)
+    return None if manager is None else manager.login_target
+
+
 def _own_login_name(host: "BaseHost") -> str:
     """``login 'admin'`` for a remote host; ``login <local>`` for the machine otto runs on."""
-    manager = getattr(host, "connections", None)
-    return f"login {manager.login_target!r}" if manager is not None else "login <local>"
+    login = _own_login(host)
+    return f"login {login!r}" if login is not None else "login <local>"
 
 
 def _shell_login_budget(host: "BaseHost", term: "str | None" = None) -> float:
@@ -257,14 +301,17 @@ def _shell_login_budget(host: "BaseHost", term: "str | None" = None) -> float:
 
 
 async def _open_own_session(
-    host: "BaseHost", timeout: float, *, who: "str | None" = None
+    host: "BaseHost", timeout: float, *, who: "str | None" = None, login: "str | None" = None
 ) -> LoginOutcome:
     """Open the host's own persistent session; that opening is the declared term's login.
 
-    *who* names the identity when ``--user`` forced one, so the row says the
-    login was asked for rather than picked; otherwise the session's own cred.
+    *who* names the identity when ``--user`` forced one (*login*), so the row
+    says the login was asked for rather than picked; otherwise the session's
+    own cred.
     """
-    return await session_login(host, who=who or _own_login_name(host), timeout=timeout)
+    if who is None:
+        who, login = _own_login_name(host), _own_login(host)
+    return await session_login(host, who=who, timeout=timeout, login=login)
 
 
 async def _run_only(host: "BaseHost", cmd: str, *, sudo: bool = False) -> "CommandResult":
@@ -426,14 +473,53 @@ _NcRunner = Callable[[str], Coroutine[Any, Any, "CommandResult"]]
 _NC_BUDGET_SPENT = "the survey budget ran out before it ran"
 
 
-def _nc_unmeasured(note: str) -> NcRungs:
-    """Both netcat strategies unmeasured, for one reason."""
-    return NcRungs(NcLadderResult("unmeasured", note=note), NcLadderResult("unmeasured", note=note))
+_NC_AS_ANOTHER_LOGIN = "measured as another login"
+_NC_CUSTOM = "custom runs the entry's own command, which the probe does not measure"
 
 
-def _nc_declared(value: str) -> "NcLadderResult | None":
-    """Return a ladder the entry pins (any value but ``auto``) as ``declared``; ``None`` if not."""
-    return None if value == CONTROL_AUTO else NcLadderResult("declared", value)
+def _another_netcat(opts: NcOptions) -> bool:
+    """Whether *opts* names a netcat other than the default ``nc`` (``exec_name``).
+
+    The one answer to it: the ``nc`` applet then says nothing about the
+    netcat the transfer runs, so the rung tier runs anyway and the probe's
+    listener is that netcat's evidence.
+    """
+    return opts.exec_name != NcOptions().exec_name
+
+
+def _nc_declarations(opts: NcOptions) -> dict[str, str]:
+    """Each netcat option the entry pins (any value but ``auto``), with its value."""
+    pinned = {PORT_OPTION: opts.port_strategy, LISTENER_OPTION: opts.listener_check}
+    return {option: value for option, value in pinned.items() if value != CONTROL_AUTO}
+
+
+def _nc_not_run(option: str, declared: str, user: "str | None") -> "NcVerification | None":
+    """Return the ``unchecked`` verdict of a declared strategy the probe does not run, or ``None``.
+
+    Under ``--user`` it would be measured as another login, which says
+    nothing about the host's own; ``custom`` is the entry's own command.
+    """
+    if user is not None:
+        return NcVerification(option, declared, "unchecked", _NC_AS_ANOTHER_LOGIN)
+    if declared == CONTROL_CUSTOM:
+        return NcVerification(option, declared, "unchecked", _NC_CUSTOM)
+    return None
+
+
+def _nc_unchecked(option: str, declared: str, user: "str | None", note: str) -> NcVerification:
+    """Return a declared strategy's ``unchecked`` verdict: *note* says why, unless it is not run."""
+    return _nc_not_run(option, declared, user) or NcVerification(
+        option, declared, "unchecked", note
+    )
+
+
+def _nc_unmeasured(opts: NcOptions, user: "str | None", note: str) -> NcRungs:
+    """Both netcat strategies unmeasured, and every declared one unchecked, for one reason."""
+    checked = tuple(
+        _nc_unchecked(option, value, user, note) for option, value in _nc_declarations(opts).items()
+    )
+    missing = NcLadderResult("unmeasured", note=note)
+    return NcRungs(missing, missing, verifications=checked)
 
 
 def _nc_error(exc: Exception) -> str:
@@ -622,15 +708,62 @@ def _listener_verdict(
         says = what_the_count_says(answer)
         if says == "one":
             return NcLadderResult("measured", rung.name)
-        if says == "no answer":
-            reason = _nc_no_answer(port)
-        elif says == "none":
-            reason = _nc_not_seen(port)
-        else:
-            reason = _nc_counted_many(cast("int", answer), port)
-        failed.append(NcFailedStrategy("listener", rung.name, reason))
+        failed.append(NcFailedStrategy("listener", rung.name, _count_note(says, answer, port)))
     note = _no_rung_note(frozenset(r.name for r in checks), LISTENER_LADDER, LISTENER_OPTION)
     return NcLadderResult("unmeasured", note=note)
+
+
+def _count_note(says: str, answer: object, port: int) -> str:
+    """Say why a listener check's count of *port* is not the one listener it should be.
+
+    The one wording of a count that is not ``one`` (:func:`what_the_count_says`),
+    read by the ladder and by the declared check's verdict alike.
+    """
+    if says == "no answer":
+        return _nc_no_answer(port)
+    if says == "none":
+        return _nc_not_seen(port)
+    return _nc_counted_many(cast("int", answer), port)
+
+
+def _declared_check_verdict(
+    declared: str, into: NcListenerMeasurement, ladder: NcLadderResult
+) -> NcVerification:
+    """Read the declared listener check's own answer out of one finished measurement.
+
+    Its own error, or a count of none while the listener was up, is a no. A
+    measurement whose answers do not stand (the listener ended early, no
+    check counted it in time, or it was lost) is no answer, and so is a check
+    that gave no answer or counted more than one listener: that may be
+    another process holding the port.
+    """
+    answer = into.answers.get(declared)
+
+    def said(state: VerdictState, note: str) -> NcVerification:
+        return NcVerification(LISTENER_OPTION, declared, state, note)
+
+    if isinstance(answer, Exception):
+        return said("contradicted", _nc_error(answer))
+    if into.ended_early or into.timed_out or into.lost:
+        return said("unchecked", ladder.note)
+    says = what_the_count_says(answer)
+    if says == "one":
+        return said("verified", "")
+    note = _count_note(says, answer, into.port)
+    return said("contradicted" if says == "none" else "unchecked", note)
+
+
+def _port_strategy_verdict(declared: str, exc: Exception) -> NcVerification:
+    """Read why the declared port strategy raised: its own failure is a no, anything else no answer.
+
+    Its own failure is the tool's sentinel or a script that exited non-zero
+    or printed no port. A script that timed out
+    (:class:`~otto.host.errors.HostUnreachableError`) or a runner that failed
+    told nothing about the strategy.
+    """
+    own = isinstance(exc, (NcRungToolError, HostCommandError))
+    state: VerdictState = "contradicted" if own else "unchecked"
+    return NcVerification(PORT_OPTION, declared, state, _nc_error(exc))
 
 
 def dialling_terms() -> dict[str, TermMetadata]:
@@ -663,6 +796,62 @@ def _family_candidates(
             other.append(name)
     cands.append(Candidate("snmp", "monitor", declared("snmp", "monitor"), declared=True))
     return cands, sorted(other)
+
+
+def port_table(protocol: str) -> str:
+    """Return the entry table holding *protocol*'s ``port``: ``snmp`` or ``<protocol>_options``."""
+    return "snmp" if protocol == "snmp" else f"{protocol}_options"
+
+
+def _own_service_port(kind: str, protocol: str) -> bool:
+    """Whether a *protocol* of *kind* is dialled on a port of its own: a term, ``ftp`` or ``snmp``.
+
+    Any other transfer rides a term's port, and its own ``port`` (such as
+    ``nc_options.port``, where a netcat scan starts) is not one it is dialled
+    on, so it is never a written port nor a working port to pin.
+    """
+    return kind == "term" or protocol in ("ftp", "snmp")
+
+
+def _has_service_port(c: Candidate) -> bool:
+    """Whether *c*'s port is its own service's (:func:`_own_service_port`)."""
+    return _own_service_port(c.kind, c.protocol)
+
+
+def _written_ports(host: "BaseHost", cands: list[Candidate]) -> dict[str, int]:
+    """Return each candidate's service port the host's lab entry writes, by protocol.
+
+    Read from :func:`~otto.host.lab_record.host_record` only: the keys the
+    entry wrote. A port the host merely inherits (a default, an OS profile's)
+    is not declared, so it is not here.
+    """
+    from ..lab_record import host_record  # lazy: read once per survey, only by probe
+
+    record = host_record(host) or {}
+    written: dict[str, int] = {}
+    for c in filter(_has_service_port, cands):
+        table = record.get(port_table(c.protocol))
+        port = table.get("port") if isinstance(table, dict) else None
+        if isinstance(port, int):
+            written[c.protocol] = port
+    return written
+
+
+MENU_FIELDS = ("valid_terms", "valid_transfers")
+"""The host's two protocol menus, by their lab-entry key."""
+
+
+def _written_menus(host: "BaseHost") -> frozenset[str]:
+    """Return which of :data:`MENU_FIELDS` the host's lab entry writes.
+
+    The ports' rule (:func:`_written_ports`) for the menus: read from
+    :func:`~otto.host.lab_record.host_record` only, so a class default or an
+    OS profile's menu, which the entry merely inherits, is not declared.
+    """
+    from ..lab_record import host_record  # lazy: read once per survey, only by probe
+
+    record = host_record(host) or {}
+    return frozenset(m for m in MENU_FIELDS if isinstance(record.get(m), list))
 
 
 def _vantage(host: "RemoteHost") -> str:
@@ -797,6 +986,7 @@ async def _snmp_row(
 def _resolve(survey: Survey) -> None:
     dialling = dialling_terms()
     by_proto: dict[str, list[int]] = {}
+    kinds: dict[str, str] = {}
     for v in survey.verdicts:
         if v.state != "supported":
             continue
@@ -811,8 +1001,11 @@ def _resolve(survey: Survey) -> None:
             # protocol on the declared console port.
             continue
         by_proto.setdefault(v.protocol, []).append(v.port)
+        kinds[v.protocol] = v.kind
     survey.supported = sorted(by_proto)
     for proto, ports in by_proto.items():
+        if not _own_service_port(kinds[proto], proto):
+            continue  # it rides a term's port: the term's row carries the move
         declared = survey.declared_ports.get(proto)
         if declared in ports:
             continue
@@ -820,7 +1013,7 @@ def _resolve(survey: Survey) -> None:
         if len(undeclared) == 1:
             survey.working_ports[proto] = undeclared[0]
         else:
-            key = "snmp" if proto == "snmp" else f"{proto}_options"
+            key = port_table(proto)
             joined = " and ".join(map(str, undeclared))
             survey.footnotes.append(f"{proto}: supported on {joined}; choose one in {key}.port")
 
@@ -840,8 +1033,11 @@ class _UnixSurvey:
             "unix", lambda n, k: _declared_port_unix(host, n, k)
         )
         self.survey.declared_ports = {c.protocol: c.port for c in self.cands}
+        self.survey.written_ports = _written_ports(host, self.cands)
+        self.survey.written_menus = _written_menus(host)
         self.own_ok = False
         self.userland: "Any | None" = None
+        self._nc_built: "tuple[Any, str] | None" = None
         self.declared_supported: set[str] = set()
 
     async def run(self) -> Survey:
@@ -870,6 +1066,7 @@ class _UnixSurvey:
             # whose listener is slow to end, must not starve the older tiers
             # of the budget.
             self.survey.nc_rungs = await self.nc_rung_tier()
+            self._nc_row_from_listener()
         self.survey.verdicts = merge_verdicts(self.rows)
         _resolve(self.survey)
         return self.survey
@@ -889,6 +1086,11 @@ class _UnixSurvey:
         """Keep the terminal mapping of the first shell session *term* opened."""
         if got is not None and got.terminal_mapping is not None:
             self.survey.terminal_mappings.setdefault(term, got.terminal_mapping)
+
+    def _note_login(self, protocol: str, got: LoginOutcome) -> None:
+        """Keep the login *protocol*'s declared-port attempt authenticated as, when known."""
+        if got.login is not None:
+            self.survey.logins[protocol] = got.login
 
     def _budget_row(self, c: Candidate, tier: Tier) -> None:
         self.rows.append(_verdict(c, "timeout", tier, _vantage(self.host), _BUDGET_SPENT))
@@ -912,6 +1114,7 @@ class _UnixSurvey:
                 if got is None:
                     self._budget_row(own, "login")
                 else:
+                    self._note_login(own.protocol, got)
                     self.rows.append(
                         _verdict(own, got.state, "login", _vantage(self.host), got.detail)
                     )
@@ -934,6 +1137,7 @@ class _UnixSurvey:
             if got is None:
                 self._budget_row(c, "login")
             else:
+                self._note_login(c.protocol, got)
                 self.rows.append(_verdict(c, got.state, "login", _vantage(self.host), got.detail))
 
     async def _declared_dial(self, c: Candidate) -> bool:
@@ -1017,7 +1221,9 @@ class _UnixSurvey:
             return await _bounded(self.deadline, budget, _open_own_session(host, budget))
         who = f"login {cred_identity(cred.login, cred.protocols)!r} (--user)"
         async with host.as_user(user=user):
-            return await _bounded(self.deadline, budget, _open_own_session(host, budget, who=who))
+            return await _bounded(
+                self.deadline, budget, _open_own_session(host, budget, who=who, login=cred.login)
+            )
 
     def _no_session_detail(self) -> str:
         """Name the term that DID log in, if one did: the session tier never falls back to it.
@@ -1094,6 +1300,18 @@ class _UnixSurvey:
 
     def _applet_row(self, c: Candidate) -> ProtocolVerdict:
         ul = self.userland
+        exec_name = self.host.nc_options.exec_name
+        if c.protocol == "nc" and _another_netcat(self.host.nc_options):
+            # The applet answers for `nc`; the transfer runs another netcat.
+            # Its own evidence is the probe's listener (`_nc_row_from_listener`).
+            return _verdict(
+                c,
+                "not-checkable",
+                "userland",
+                self.session_vantage,
+                f"nc_options.exec_name is {exec_name!r}, which the nc applet answer says "
+                "nothing about",
+            )
         if ul is None:
             return _verdict(
                 c,
@@ -1136,12 +1354,22 @@ class _UnixSurvey:
                 ),
             )
         except Exception as exc:  # noqa: BLE001 — a refused subsystem is a verdict, not a crash
+            if sftp_subsystem_refused(exc):
+                return _verdict(
+                    c,
+                    "service-mismatch",
+                    "session",
+                    self.session_vantage,
+                    f"sftp subsystem refused: {type(exc).__name__}: {exc}",
+                )
+            # A refused channel or a dropped transport says nothing about the
+            # subsystem: no answer, never a dead protocol.
             return _verdict(
                 c,
-                "service-mismatch",
+                "not-checkable",
                 "session",
                 self.session_vantage,
-                f"sftp subsystem refused: {type(exc).__name__}: {exc}",
+                f"sftp could not be opened to check: {type(exc).__name__}: {exc}",
             )
         if got is None:
             return _verdict(c, "timeout", "session", self.session_vantage, _BUDGET_SPENT)
@@ -1206,8 +1434,13 @@ class _UnixSurvey:
         else:
             mech = self.userland.elevation if self.userland is not None else "none"
             # Elevate only when the session can: a mechanism exists, and the
-            # session is already root or otto will answer the prompt.
-            elevate = host._can_elevate(mech)  # noqa: SLF001 — the elevation seam's own decision, not a copy
+            # session is already root or otto will answer the prompt. And only
+            # by a MEASURED mechanism whose password was not refused in this
+            # probe: the one check the sudo form's question makes too.
+            usable = self.userland is not None and (
+                elevation_unusable(self.userland, host._acting_user(None)) is None  # noqa: SLF001 — the session's own identity
+            )
+            elevate = usable and host._can_elevate(mech)  # noqa: SLF001 — the elevation seam's own decision, not a copy
             inv = await _bounded(
                 self.deadline,
                 INVENTORY_TIMEOUT_S * 2 + BOUND_MARGIN_S,
@@ -1229,26 +1462,29 @@ class _UnixSurvey:
 
         Runs only when the session is not a console and, while
         ``nc_options.exec_name`` is the default, when the session tier found
-        ``nc`` supported. A strategy the entry pins is reported ``declared``
-        and not run, whatever fails afterwards; with both pinned no command
-        runs. The ``auto`` port ladder is walked in its table order and stops
+        ``nc`` supported. A port strategy the entry pins is run first, on its
+        own (:meth:`_verify_port`); then both ladders are walked whatever the
+        entry pins. The port ladder is walked in its table order and stops
         at the first strategy that works; one whose tool is present and whose
         script failed, by any error of the runner, is named in ``failed``.
 
         The listener checks are measured against a listener the probe opens:
         one netcat listener on a free port, counted by each check whose tool
-        is on the host and then closed (:meth:`_listener_ladder`). When the
-        probe could not confirm that listener ended and no lifetime cap ends
-        it, ``listener_left`` says so.
+        is on the host, and by a pinned check whatever its tool, and then
+        closed (:meth:`_listener_ladder`). When the probe could not confirm
+        that listener ended and no lifetime cap ends it, ``listener_left``
+        says so. Each pinned strategy's own answer is its verification.
         """
         host = self.host
-        if host.term == "console":
-            return _nc_unmeasured("the session is a console, where netcat cannot be used")
         opts = host.nc_options
-        if opts.exec_name == NcOptions().exec_name and not any(
+        if host.term == "console":
+            return _nc_unmeasured(
+                opts, self.user, "the session is a console, where netcat cannot be used"
+            )
+        if not _another_netcat(opts) and not any(
             v.protocol == "nc" and v.state == "supported" for v in self.rows
         ):
-            return _nc_unmeasured("nc is not supported on this host")
+            return _nc_unmeasured(opts, self.user, "nc is not supported on this host")
 
         async def run(cmd: str) -> "CommandResult":
             got = await _bounded(
@@ -1267,15 +1503,22 @@ class _UnixSurvey:
                 timed_out=True,
             )
 
-        declared_port = _nc_declared(opts.port_strategy)
-        declared_listener = _nc_declared(opts.listener_check)
-        if declared_port is not None and declared_listener is not None:
-            return NcRungs(declared_port, declared_listener)
+        declared = _nc_declarations(opts)
+        pinned_check = declared.get(LISTENER_OPTION)
+        port_verdict, pinned_found = await self._verify_port(run, declared.get(PORT_OPTION))
+
+        def _verifications(listener: "NcVerification | None") -> tuple[NcVerification, ...]:
+            return tuple(v for v in (port_verdict, listener) if v is not None)
 
         def unmeasured(note: str, failed: "list[NcFailedStrategy] | None" = None) -> NcRungs:
-            """Report the ladders still to be measured as ``unmeasured``; a declared pin stays."""
+            """Both ladders ``unmeasured``; a pinned listener check unchecked, for *note*."""
             missing = NcLadderResult("unmeasured", note=note)
-            return NcRungs(declared_port or missing, declared_listener or missing, failed or [])
+            check = (
+                None
+                if pinned_check is None
+                else _nc_unchecked(LISTENER_OPTION, pinned_check, self.user, note)
+            )
+            return NcRungs(missing, missing, failed or [], verifications=_verifications(check))
 
         try:
             available = await available_rungs(run)
@@ -1284,34 +1527,132 @@ class _UnixSurvey:
         except Exception as exc:  # noqa: BLE001 — a raw runner error must not lose the survey's rows
             return unmeasured(f"the check for each strategy's tool failed: {_nc_error(exc)}")
         failed: list[NcFailedStrategy] = []
-        found: "int | None" = None
-        if declared_port is None:
+        try:
+            port, found = await self._port_ladder(
+                run, available, failed, declared=port_verdict, declared_found=pinned_found
+            )
+        except _BudgetSpent:
+            return unmeasured(_NC_BUDGET_SPENT, failed)
+        # The listener needs one free port: the ladder's, else the pinned strategy's.
+        found = pinned_found if found is None else found
+        # A check the probe does not run (`custom`, or under --user) is not asked,
+        # so its verdict says why rather than reading as a silent poll.
+        asked = (
+            None
+            if pinned_check is None or _nc_not_run(LISTENER_OPTION, pinned_check, self.user)
+            else pinned_check
+        )
+        listener, left, into = await self._listener_ladder(
+            run, available, failed, port, found, asked
+        )
+        check = None
+        if pinned_check is not None:
+            check = (
+                _declared_check_verdict(pinned_check, into, listener)
+                if into is not None and asked is not None
+                else _nc_unchecked(LISTENER_OPTION, pinned_check, self.user, listener.note)
+            )
+        return NcRungs(port, listener, failed, left, _verifications(check))
+
+    def _nc_row_from_listener(self) -> None:
+        """Read another ``exec_name``'s nc row from the probe's listener, which that netcat opened.
+
+        A listener check that counted the listener is the configured
+        executable working; anything else leaves the row as it was.
+        """
+        exec_name = self.host.nc_options.exec_name
+        rungs = self.survey.nc_rungs
+        if not _another_netcat(self.host.nc_options) or rungs is None:
+            return
+        if rungs.listener.state != "measured":
+            return
+        for i, v in enumerate(self.rows):
+            if v.protocol == "nc" and v.state == "not-checkable":
+                self.rows[i] = replace(
+                    v,
+                    state="supported",
+                    tier="session",
+                    detail=f"{exec_name} opened the probe's listener",
+                )
+
+    def _nc_backend(self) -> "tuple[Any, str]":
+        """Return the netcat backend for the survey's login, built once; or ``None`` and why."""
+        if self._nc_built is None:
             try:
-                port, found = await self._port_ladder(run, available, failed)
-            except _BudgetSpent:
-                return unmeasured(_NC_BUDGET_SPENT, failed)
-        else:
-            port = declared_port
-        if declared_listener is not None:
-            return NcRungs(port, declared_listener, failed)
-        listener, left = await self._listener_ladder(run, available, failed, port, found)
-        return NcRungs(port, listener, failed, left)
+                backend = self.host._nc_backend_for(self.user)  # noqa: SLF001 — the survey's own host
+            except Exception as exc:  # noqa: BLE001 — a backend that cannot be built must not lose the survey's rows
+                self._nc_built = (None, _nc_no_backend(exc))
+            else:
+                self._nc_built = (backend, "")
+        return self._nc_built
+
+    async def _verify_port(
+        self, run: "_NcRunner", declared: "str | None"
+    ) -> "tuple[NcVerification | None, int | None]":
+        """Run the port strategy the entry pins, on its own, as a transfer runs it.
+
+        Through the backend's own ``_port_by_strategy``, so the command and its
+        reading are the transfer's. Not run under ``--user`` or for ``custom``
+        (:func:`_nc_not_run`).
+
+        Returns:
+            Its verdict (``None`` when nothing is pinned), and the port it
+            found when it worked.
+        """
+        if declared is None:
+            return None, None
+        not_run = _nc_not_run(PORT_OPTION, declared, self.user)
+        if not_run is not None:
+            return not_run, None
+        backend, why = self._nc_backend()
+        by_strategy = getattr(backend, "_port_by_strategy", None)
+        if by_strategy is None:
+            note = why or _NC_NO_MEASUREMENT
+            return NcVerification(PORT_OPTION, declared, "unchecked", note), None
+        try:
+            found = int(await by_strategy(declared, run))
+        except _BudgetSpent:
+            return NcVerification(PORT_OPTION, declared, "unchecked", _NC_BUDGET_SPENT), None
+        except Exception as exc:  # noqa: BLE001 — the strategy's own error is the verdict
+            return _port_strategy_verdict(declared, exc), None
+        return NcVerification(PORT_OPTION, declared, "verified", ""), found
 
     async def _port_ladder(
-        self, run: "_NcRunner", available: frozenset[str], failed: list[NcFailedStrategy]
+        self,
+        run: "_NcRunner",
+        available: frozenset[str],
+        failed: list[NcFailedStrategy],
+        *,
+        declared: "NcVerification | None" = None,
+        declared_found: "int | None" = None,
     ) -> "tuple[NcLadderResult, int | None]":
         """Walk the port ladder in its order; the first strategy that works is measured.
 
         The scan starts where a transfer's does (:func:`scan_start`), so two
         probes of one host rarely open their listeners on the same port.
 
+        The pinned strategy already ran on its own (:meth:`_verify_port`, its
+        verdict *declared*, its port *declared_found*). When that run answered,
+        its rung is not run again: verified, it is the ladder's answer at its
+        place; contradicted, the walk goes past it (its line says why). So the
+        ladder and the verdict read one run, and can never disagree.
+
         Returns:
             What the ladder found, and the port the measured strategy returned
             (``None`` when none worked).
         """
         base_port = scan_start(self.host.nc_options.port)
+        answered = (
+            declared
+            if declared is not None and declared.state in ("verified", "contradicted")
+            else None
+        )
         for rung in PORT_LADDER:
             if rung.name not in available:
+                continue
+            if answered is not None and rung.name == answered.declared:
+                if answered.state == "verified":
+                    return NcLadderResult("measured", rung.name), declared_found
                 continue
             try:
                 found = await run_port_rung(rung, run, base_port=base_port, reserved="")
@@ -1331,42 +1672,41 @@ class _UnixSurvey:
         failed: list[NcFailedStrategy],
         port: NcLadderResult,
         found: "int | None",
-    ) -> "tuple[NcLadderResult, str]":
+        pinned: "str | None",
+    ) -> "tuple[NcLadderResult, str, NcListenerMeasurement | None]":
         """Measure the listener checks against one listener the probe opens, counts and closes.
 
-        The listener's port is *found* when the port ladder was walked; with
-        a pinned port strategy, that strategy is asked once for one. The
-        backend's ``_measure_listener_checks`` runs as one step bounded by what
-        is left of the survey's budget, and what it recorded is the verdict
+        The listener's port is *found*: the port the port ladder's strategy,
+        or else the pinned port strategy, returned. The backend's
+        ``_measure_listener_checks`` runs as one step bounded by what is left
+        of the survey's budget, and what it recorded is the verdict
         (:meth:`_listener_verdict`).
 
         Args:
             run: The survey's runner for each control command.
             available: The strategies whose tool is on the host.
             failed: Where a failed check is named.
-            port: What the port ladder found, or the declared pin.
-            found: The port the port ladder's measured strategy returned.
+            port: What the port ladder found.
+            found: The port the listener is opened on; ``None`` when there is none.
+            pinned: The listener check to ask whatever its tool, so its own
+                answer is read; ``None`` when none is to be.
 
         Returns:
-            The listener ladder's result, and ``NcRungs.listener_left``.
+            The listener ladder's result, ``NcRungs.listener_left``, and the
+            measurement when it finished (``None`` otherwise).
         """
-        checks = [rung for rung in LISTENER_LADDER if rung.name in available]
+        checks = [rung for rung in LISTENER_LADDER if rung.name in available or rung.name == pinned]
         if not checks:
             note = _no_rung_note(available, LISTENER_LADDER, LISTENER_OPTION)
-            return NcLadderResult("unmeasured", note=note), ""
-        if port.state == "unmeasured":
-            return NcLadderResult("unmeasured", note=_nc_no_port(port.note)), ""
-        try:
-            backend: Any = self.host._nc_backend_for(self.user)  # noqa: SLF001 — the survey's own host
-        except Exception as exc:  # noqa: BLE001 — a backend that cannot be built must not lose the survey's rows
-            return NcLadderResult("unmeasured", note=_nc_no_backend(exc)), ""
+            return NcLadderResult("unmeasured", note=note), "", None
+        if found is None:
+            return NcLadderResult("unmeasured", note=_nc_no_port(port.note)), "", None
+        backend, why = self._nc_backend()
+        if backend is None:
+            return NcLadderResult("unmeasured", note=why), "", None
         measure = getattr(backend, "_measure_listener_checks", None)
         if measure is None:
-            return NcLadderResult("unmeasured", note=_NC_NO_MEASUREMENT), ""
-        if found is None:
-            found, why = await self._pinned_port(backend, run)
-            if found is None:
-                return NcLadderResult("unmeasured", note=why), ""
+            return NcLadderResult("unmeasured", note=_NC_NO_MEASUREMENT), "", None
         cap_s = int(SURVEY_BUDGET_S)
         into = NcListenerMeasurement(found)
         cut = await self._measure(_finished(partial(measure, run, checks, into, cap_s=cap_s)), into)
@@ -1376,24 +1716,8 @@ class _UnixSurvey:
         if into.spawned and not into.end_confirmed and not into.capped:
             left = _nc_listener_left(found)
         if cut is not None:
-            return NcLadderResult("unmeasured", note=cut), left
-        return _listener_verdict(checks, into, failed), left
-
-    async def _pinned_port(self, backend: Any, run: "_NcRunner") -> "tuple[int | None, str]":
-        """Ask the pinned port strategy once, through *backend*, for the probe's port.
-
-        Returns:
-            The port and ``""``; or ``None`` and the note that says why there is none.
-        """
-        by_strategy = getattr(backend, "_port_by_strategy", None)
-        if by_strategy is None:
-            return None, _NC_NO_MEASUREMENT
-        try:
-            return int(await by_strategy(self.host.nc_options.port_strategy, run)), ""
-        except _BudgetSpent:
-            return None, _NC_BUDGET_SPENT
-        except Exception as exc:  # noqa: BLE001 — the pinned strategy's error is the note
-            return None, _nc_no_port(_nc_error(exc))
+            return NcLadderResult("unmeasured", note=cut), left, None
+        return _listener_verdict(checks, into, failed), left, into
 
     async def _measure(
         self, step: "Coroutine[Any, Any, bool]", into: NcListenerMeasurement
@@ -1442,7 +1766,7 @@ class _UnixSurvey:
         how = f"inventory: {inv.tool}, {'elevated' if inv.elevated else 'unelevated'}"
         own_snmp = self._snmp_is_the_hosts_own_address()
         for c in self.cands:
-            if not (c.kind == "term" or c.protocol in ("ftp", "snmp")):
+            if not _has_service_port(c):
                 continue
             if c.protocol == "snmp" and not own_snmp:
                 # Ruling 26: the endpoint is a relay, so this guest's socket
@@ -1476,7 +1800,7 @@ class _UnixSurvey:
                 )
 
     async def discovery(self, inv: Inventory) -> None:
-        declared_tcp = {c.port for c in self.cands if c.kind == "term" or c.protocol == "ftp"}
+        declared_tcp = {c.port for c in self.cands if _has_service_port(c) and c.protocol != "snmp"}
         snmp_port = self.survey.declared_ports["snmp"]
         for lis in inv.listeners:
             if lis.transport == "tcp":
@@ -1612,6 +1936,8 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
         ),
     )
     survey.declared_ports = {c.protocol: c.port for c in cands}
+    survey.written_ports = _written_ports(host, cands)
+    survey.written_menus = _written_menus(host)
     vantage = _vantage(host)
     # Login tier: the host's OWN console -- never a second client on a single-client console.
     telnet_c = next(c for c in cands if c.protocol == "telnet")
@@ -1665,6 +1991,7 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
     )
     for row in swept or []:
         await _embedded_sweep_row(host, row, rows, survey, deadline)
+    _console_opened_elsewhere(cands, rows, console_port, vantage)
     # snmp.
     snmp_c = next(c for c in cands if c.protocol == "snmp")
     target = _snmp_target(host)
@@ -1690,6 +2017,37 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
     survey.verdicts = merge_verdicts(rows)
     _resolve(survey)
     return survey
+
+
+def _console_opened_elsewhere(
+    cands: list[Candidate], rows: list[ProtocolVerdict], console_port: int, vantage: str
+) -> None:
+    """Give the console transfer the evidence its console gave: opened on another port.
+
+    The embedded ``console`` transfer moves its bytes over the console
+    session, so where the console opened (a swept ``telnet`` row) it works
+    too, and is not dead because the declared port refused.
+    """
+    transfer = next((c for c in cands if c.protocol == "console" and c.kind == "transfer"), None)
+    if transfer is None:
+        return
+    opened = [
+        v.port
+        for v in rows
+        if v.protocol == "telnet" and v.port != console_port and v.state == "supported"
+    ]
+    rows.extend(
+        ProtocolVerdict(
+            protocol="console",
+            kind=transfer.kind,
+            port=port,
+            state="supported",
+            tier="session",
+            vantage=vantage,
+            detail=f"the console opened on {port}",
+        )
+        for port in opened
+    )
 
 
 async def _embedded_sweep_row(

@@ -45,6 +45,8 @@ class LoginOutcome:
     terminal_mapping: "str | None" = None
     """How the shell session it opened maps line endings (see
     :mod:`otto.host.terminal_mapping`); ``None`` when no shell session opened."""
+    login: "str | None" = None
+    """The login the attempt authenticated as (:func:`_cred_used`); ``None`` when unknown."""
 
 
 def _front_loaded(host: "UnixHost", protocol: str, login: str | None) -> list[Cred]:
@@ -209,21 +211,26 @@ def _no_cred(host: "UnixHost", protocol: str) -> bool:
     return not default_login(host.creds, protocol)
 
 
-def _who(copy: "UnixHost", protocol: str, *, login: str | None) -> str:
-    """Name the identity the attempt authenticates as, in the form errors print it.
+def _cred_used(copy: "UnixHost", protocol: str, *, login: str | None) -> "Cred | None":
+    """Return the cred the attempt authenticates as: *login*'s, else the transport's pick.
 
-    An operator override names the login that was ASKED for and says so. The
-    two differ whenever the cred is proxied: ``transport_cred_for`` resolves
-    the via-chain to its directly-loginable end, so ``--user root`` on a
-    ``root``-via-``admin`` cred would otherwise put ``admin`` in the row --
-    a login the operator never named. The marker is what tells a reader
-    whether otto picked this login (the lab's cred order) or they forced it.
+    An operator override is the login that was ASKED for. The two differ
+    whenever the cred is proxied: ``transport_cred_for`` resolves the
+    via-chain to its directly-loginable end, so ``--user root`` on a
+    ``root``-via-``admin`` cred would otherwise name ``admin`` -- a login the
+    operator never named.
     """
-    cred = (
-        cred_for(copy.creds, login, protocol)
-        if login is not None
-        else copy.connections.transport_cred_for(protocol=protocol)
-    )
+    if login is not None:
+        return cred_for(copy.creds, login, protocol)
+    return copy.connections.transport_cred_for(protocol=protocol)
+
+
+def _who(cred: "Cred | None", *, login: str | None) -> str:
+    """Name *cred*'s identity in the form errors print it.
+
+    The marker is what tells a reader whether otto picked this login (the
+    lab's cred order) or the operator forced it (*login*).
+    """
     if cred is None:
         return "login ''"
     marker = " (--user)" if login is not None else ""
@@ -267,18 +274,24 @@ async def _close_on_cancel(
         await compensate(copy.close(), what=f"{name}: {step}", held=cancelled)
 
 
-async def session_login(host: "BaseHost", *, who: str, timeout: float) -> LoginOutcome:
+async def session_login(
+    host: "BaseHost", *, who: str, timeout: float, login: "str | None" = None
+) -> LoginOutcome:
     """Open *host*'s session with a no-op, bounded by *timeout*; classify it as *who*'s login.
 
     The one login check behind the host's own session and every port copy.
-    A cancellation propagates, for the caller to tear down what it opened.
+    *login* is the login *who* names, carried on the outcome. A cancellation
+    propagates, for the caller to tear down what it opened.
     """
     try:
         await asyncio.wait_for(host.run("true", timeout=timeout, log=LogMode.NEVER), timeout)
     except Exception as exc:  # noqa: BLE001 — every wire failure becomes a classified verdict
-        return classify_login_error(exc, who=who)
+        return replace(classify_login_error(exc, who=who), login=login)
     return LoginOutcome(
-        "supported", f"{who}: session opened", terminal_mapping=host.terminal_mapping
+        "supported",
+        f"{who}: session opened",
+        terminal_mapping=host.terminal_mapping,
+        login=login,
     )
 
 
@@ -292,9 +305,12 @@ async def attempt_term_login(
         copy = host_copy_on_port(host, protocol, port, login=login)
     except LoginProxyError as exc:
         return LoginOutcome("not-checkable", str(exc))
-    who = _who(copy, protocol, login=login)
+    cred = _cred_used(copy, protocol, login=login)
+    who = _who(cred, login=login)
     try:
-        outcome = await session_login(copy, who=who, timeout=timeout)
+        outcome = await session_login(
+            copy, who=who, timeout=timeout, login=None if cred is None else cred.login
+        )
     except asyncio.CancelledError as cancelled:
         await _close_on_cancel(copy, host.name, "survey login close", cancelled)
         raise
@@ -313,7 +329,8 @@ async def attempt_ftp_login(
         copy = host_copy_on_port(host, "ftp", port, login=login)
     except LoginProxyError as exc:
         return LoginOutcome("not-checkable", str(exc))
-    who = _who(copy, "ftp", login=login)
+    cred = _cred_used(copy, "ftp", login=login)
+    who = _who(cred, login=login)
     try:
         await asyncio.wait_for(copy.connections.ftp(), timeout)
         outcome = LoginOutcome("supported", f"{who}: 230 logged in")
@@ -324,7 +341,7 @@ async def attempt_ftp_login(
         outcome = classify_login_error(exc, who=who)
     with teardown_step(host.name, "survey login close"):
         await copy.close()
-    return outcome
+    return replace(outcome, login=None if cred is None else cred.login)
 
 
 async def attempt_console_open(host: "RemoteHost", port: int, *, timeout: float) -> LoginOutcome:

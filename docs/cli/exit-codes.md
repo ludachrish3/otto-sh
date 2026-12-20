@@ -20,6 +20,10 @@ and nothing else in `otto test` does (pytest's own code 3, an internal error in
 pytest or a plugin, is reported as 2). The rule is under
 [Repeating a test](test/index.md#repeating-a-test).
 
+`otto host <id> probe` exits 3 when the lab data declares something the
+device shows cannot work, and prints its whole report first. The rule is
+under {ref}`probe-exit-code`.
+
 Commands that run something on a host are ssh-like instead: they exit with the
 remote command's own return code, or 255 when the command never ran because the
 connection failed. Whether that exit code, and the command's output, mean the

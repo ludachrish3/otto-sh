@@ -2695,6 +2695,10 @@ positional = ["ctx"]
 construct = false
 subclass = false
 
+[symbols."otto.host:Userland.verify"]
+positional = ["declared"]
+why = "the subject: the declarations it judges"
+
 [symbols."otto.host:WorkShellLines"]
 subclass = false
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import gc
+import json
 import warnings
 
 import pytest
@@ -23,15 +24,17 @@ from otto.host.survey import engine
 from otto.host.survey.dial import DialOutcome
 from otto.host.survey.inventory import Inventory, Listener
 from otto.host.survey.login import LoginOutcome
-from otto.host.survey.report import menu_pin
+from otto.host.survey.report import menu_pin, survey_contradictions
 from otto.host.survey.sweep import SweepRow
 from otto.host.survey.verdict import ProtocolVerdict
 from otto.host.transfer import nc_scripts
 from otto.host.transfer.nc import NcRungToolError, _ask_listener_check, run_port_rung
 from otto.host.unix_host import UnixHost
+from otto.host.userland import Contradiction
 from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from otto.utils import Status
+from tests._fixtures.host_build import build_host
 from tests.unit.host.survey._seams import Userland as _Userland
 from tests.unit.host.survey._seams import own_commands_seam as _own_commands_seam
 from tests.unit.host.survey._seams import row as _row
@@ -64,6 +67,45 @@ async def test_unix_declared_ports_get_login_inventory_and_session_rows(seams):
     assert "console" in s.not_applicable
     assert s.supported == ["ftp", "nc", "scp", "sftp", "shell", "snmp", "ssh"]
     assert s.working_ports == {}
+
+
+def _sftp_raising(exc):
+    async def sftp(connections, *, host, attempted):
+        raise exc
+
+    return sftp
+
+
+def _sftp_lost():
+    from otto.host._asyncssh import asyncssh
+
+    return asyncssh.sftp.SFTPConnectionLost("0 bytes read on a total of 4 expected bytes")
+
+
+def _channel_refused():
+    from otto.host._asyncssh import asyncssh
+
+    return asyncssh.ChannelOpenError(asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, "Session refused")
+
+
+@pytest.mark.parametrize(
+    ("make_exc", "state"),
+    [
+        # The subsystem's own refusal: attributed by the gap registry, or asyncssh's when not.
+        (lambda: UnsupportedOnUserlandError("the sftp subsystem is absent"), "service-mismatch"),
+        (_sftp_lost, "service-mismatch"),
+        # A channel the server refused (MaxSessions) or a transport that dropped: no answer.
+        (_channel_refused, "not-checkable"),
+        (lambda: ConnectionResetError("connection lost"), "not-checkable"),
+    ],
+    ids=["attributed", "subsystem-closed", "channel-refused", "transport-dropped"],
+)
+@pytest.mark.asyncio
+async def test_only_the_subsystems_own_refusal_makes_sftp_dead(seams, monkeypatch, make_exc, state):
+    """A10: a transient channel or transport failure is not-checkable, never service-mismatch."""
+    monkeypatch.setattr(engine, "open_sftp_or_attribute", _sftp_raising(make_exc()))
+    s = await engine.run_survey(_unix(ssh_options=SshOptions(port=22)))
+    assert _row(s, "sftp", 22).state == state
 
 
 @pytest.mark.asyncio
@@ -153,7 +195,7 @@ async def test_a_console_own_terms_row_never_becomes_a_supported_port_or_a_pin(s
     assert row.state == "supported"
     assert row.tier == "login"
     pin = menu_pin(host.valid_terms, host.valid_transfers, s)
-    assert not any(line.startswith("valid_transfers") for line in pin)
+    assert not any(line.startswith('"valid_transfers"') for line in pin)
     assert not any(line.startswith('"console_options"') for line in pin)
 
 
@@ -166,7 +208,7 @@ async def test_no_session_detail_names_a_non_dialling_own_term_that_failed(seams
     was never attempted.
     """
 
-    async def own(host, timeout, *, who=None):
+    async def own(host, timeout, *, who=None, login=None):
         return LoginOutcome("closed", "connection refused")
 
     monkeypatch.setattr(engine, "_open_own_session", own)
@@ -252,7 +294,7 @@ async def test_a_closed_own_port_runs_no_inventory_and_says_so(seams, monkeypatc
     dead session, replacing this line with `inventory failed: ...`.
     """
 
-    async def own(host, timeout, *, who=None):
+    async def own(host, timeout, *, who=None, login=None):
         return LoginOutcome("closed", "connection refused")
 
     monkeypatch.setattr(engine, "_open_own_session", own)
@@ -280,7 +322,7 @@ async def test_user_opens_the_own_session_switched_and_marks_the_row(seams, monk
         async def __aexit__(self, *a):
             return False
 
-    async def own(host, timeout, *, who=None):
+    async def own(host, timeout, *, who=None, login=None):
         asked.append(who)
         return LoginOutcome("supported", f"{who}: session opened")
 
@@ -324,7 +366,7 @@ async def test_a_user_with_no_cred_for_the_own_term_opens_it_unswitched(seams, m
 async def test_a_term_that_logged_in_is_named_when_the_own_term_did_not(seams, monkeypatch):
     """Ruling 18: no silent fallback — the row names the term that worked and the fix."""
 
-    async def own(host, timeout, *, who=None):
+    async def own(host, timeout, *, who=None, login=None):
         return LoginOutcome("login-failed", "login 'admin': permission denied")
 
     async def term(host, protocol, port, *, login, timeout):
@@ -443,6 +485,33 @@ async def test_the_inventory_elevates_exactly_when_the_session_can_elevate(
     assert host._can_elevate(elevation) is expected
     await engine.run_survey(host)
     assert seams["inventory"] == [expected]
+
+
+class _RefusedUserland(_Userland):
+    def _sudo_refused_by(self, *, login):
+        return True
+
+
+@pytest.mark.parametrize(
+    "userland",
+    [_Userland(elevation="sudo", settled=False), _RefusedUserland(elevation="sudo")],
+    ids=["elevation-assumed", "password-refused"],
+)
+@pytest.mark.asyncio
+async def test_the_inventory_never_elevates_by_an_assumed_or_refused_sudo(
+    seams, monkeypatch, userland
+):
+    """The sudo-form question's eligibility check gates the inventory too (A3, A9).
+
+    The session could elevate (a password is held), but the elevation was
+    only assumed, or sudo already refused that password in this probe.
+    """
+    monkeypatch.setattr(UnixHost, "userland", lambda self: userland)
+    monkeypatch.setattr(UnixHost, "_userland", lambda self: userland)
+    host = _unix()
+    assert host._can_elevate("sudo") is True
+    await engine.run_survey(host)
+    assert seams["inventory"] == [False]
 
 
 @pytest.mark.asyncio
@@ -689,7 +758,7 @@ async def test_local_states_its_shell_row_and_never_calls_it_not_applicable(monk
     """
     from otto.host.local_host import LocalHost
 
-    async def own(host, timeout, *, who=None):
+    async def own(host, timeout, *, who=None, login=None):
         return LoginOutcome("supported", "login <local>: session opened")
 
     async def inventory(run, *, elevate):
@@ -738,7 +807,7 @@ async def test_a_dead_declared_ftp_port_behind_a_hop_is_closed_and_never_logged_
         seams["dial"].append((ip, port, timeout))
         return DialOutcome(state="closed", detail="connection refused (from hop test4)")
 
-    async def own(host, timeout, *, who=None):
+    async def own(host, timeout, *, who=None, login=None):
         # No own session, so no inventory: its declared row for :21 would say
         # `closed` too, from the stronger `inventory` tier, and mask the dial's.
         return LoginOutcome("closed", "connection refused (via hop)")
@@ -1066,7 +1135,7 @@ async def test_an_embedded_console_transfer_row_stays_supported(monkeypatch):
     assert (row.kind, row.state) == ("transfer", "supported")
     assert "console" in s.supported
     pin = menu_pin(host.valid_terms, host.valid_transfers, s)
-    assert not any(line.startswith("valid_transfers") for line in pin)
+    assert not any(line.startswith('"valid_transfers"') for line in pin)
 
 
 @pytest.mark.asyncio
@@ -1094,7 +1163,7 @@ async def test_each_term_a_session_opened_on_reports_its_terminal_mapping(seams,
     Mutation: drop the engine's note of the mapping and the survey carries none.
     """
 
-    async def own(host, timeout, *, who=None):
+    async def own(host, timeout, *, who=None, login=None):
         return LoginOutcome("supported", "login 'admin': session opened", terminal_mapping="onlcr")
 
     async def term(host, protocol, port, *, login, timeout):
@@ -1171,7 +1240,7 @@ async def test_every_shell_login_the_survey_makes_outlasts_a_failed_open(seams, 
     """
     budgets: dict[str, float] = {}
 
-    async def own(host, timeout, *, who=None):
+    async def own(host, timeout, *, who=None, login=None):
         budgets["own"] = timeout
         return LoginOutcome("supported", "login 'admin': session opened")
 
@@ -1402,6 +1471,15 @@ async def test_a_rung_that_is_not_available_is_passed_over_in_silence(scripted, 
     assert [checks for _port, checks, _cap in nc_backend.measured] == [["proc"]]
 
 
+def _nc_contradictions(host, s) -> list[Contradiction]:
+    """The survey's netcat contradictions; the scripted seams leave telnet dead on its port."""
+    return [c for c in survey_contradictions(host, s) if c.attribute.startswith("nc_options.")]
+
+
+def _verified(option: str, declared: str) -> "engine.NcVerification":
+    return engine.NcVerification(option, declared, "verified", "")
+
+
 async def _measured(scripted, nc_backend, fill, *, available="ss netstat"):
     """Survey a host whose port ladder finds :data:`_FREE` and whose measurement *fill* fills."""
     answers, _ran = scripted
@@ -1604,67 +1682,93 @@ async def test_auto_auto_measures_on_the_port_the_ladder_found(scripted, nc_back
 
 
 @pytest.mark.asyncio
-async def test_a_pinned_port_strategy_is_run_once_for_the_port_and_reported_as_declared(
+async def test_a_pinned_port_strategy_is_run_first_through_the_backend_then_the_ladder(
     scripted, nc_backend
 ):
     answers, ran = scripted
     answers[_AVAILABILITY] = _ok("ss netstat")
+    answers[_port_script("ss")] = _sentinel()
     answers[_port_script("netstat")] = _ok(str(_FREE))
     answers[_listener_script("ss")] = _ok("1")
     answers[_listener_script("netstat")] = _ok("1")
     host = _unix(nc_options=NcOptions(port_strategy="netstat"))
     s = await engine.run_survey(host)
     assert s.nc_rungs is not None
-    assert s.nc_rungs.port == engine.NcLadderResult("declared", "netstat")
+    assert s.nc_rungs.port == engine.NcLadderResult("measured", "netstat")
     assert s.nc_rungs.listener == engine.NcLadderResult("measured", "ss")
+    assert s.nc_rungs.verifications == (_verified("port_strategy", "netstat"),)
     assert nc_backend.strategies == ["netstat"]
+    # The ladder reads the pinned rung's own run rather than running it again (A12).
     assert ran == [
-        _AVAILABILITY,
         _port_script("netstat"),
+        _AVAILABILITY,
+        _port_script("ss"),
         _listener_script("ss"),
         _listener_script("netstat"),
     ]
 
 
 @pytest.mark.asyncio
-async def test_a_pinned_custom_port_strategy_is_asked_once_for_the_port(scripted, nc_backend):
+async def test_the_pinned_strategys_port_opens_the_listener_when_the_ladder_found_none(
+    scripted, nc_backend
+):
+    """A port the pinned strategy found is the listener's when every ladder strategy failed."""
     answers, _ran = scripted
     answers[_AVAILABILITY] = _ok("ss")
+    answers[_port_script("ss")] = _sentinel()
+    answers[_port_script("netstat")] = _ok(str(_FREE))
     answers[_listener_script("ss")] = _ok("1")
-    host = _unix(nc_options=NcOptions(port_strategy="custom", port_cmd="echo 9100"))
-    s = await engine.run_survey(host)
+    s = await engine.run_survey(_unix(nc_options=NcOptions(port_strategy="netstat")))
     assert s.nc_rungs is not None
-    assert s.nc_rungs.port == engine.NcLadderResult("declared", "custom")
+    assert s.nc_rungs.port.state == "unmeasured"
     assert s.nc_rungs.listener == engine.NcLadderResult("measured", "ss")
-    assert nc_backend.strategies == ["custom"]
     assert [port for port, _checks, _cap in nc_backend.measured] == [_FREE]
 
 
 @pytest.mark.asyncio
-async def test_a_pinned_listener_check_opens_no_listener(scripted, nc_backend):
+async def test_a_pinned_custom_strategy_is_not_run_and_the_ladders_are_walked(scripted, nc_backend):
     answers, ran = scripted
     answers[_AVAILABILITY] = _ok("ss")
     answers[_port_script("ss")] = _ok(str(_FREE))
-    host = _unix(nc_options=NcOptions(listener_check="custom", listener_cmd="true"))
+    answers[_listener_script("ss")] = _ok("1")
+    host = _unix(
+        nc_options=NcOptions(
+            port_strategy="custom", port_cmd="echo 9100", listener_check="custom", listener_cmd="x"
+        )
+    )
     s = await engine.run_survey(host)
     assert s.nc_rungs is not None
     assert s.nc_rungs.port == engine.NcLadderResult("measured", "ss")
-    assert s.nc_rungs.listener == engine.NcLadderResult("declared", "custom")
-    assert ran == [_AVAILABILITY, _port_script("ss")]
-    assert nc_backend.users == nc_backend.measured == []
+    assert s.nc_rungs.listener == engine.NcLadderResult("measured", "ss")
+    assert nc_backend.strategies == []
+    assert ran == [_AVAILABILITY, _port_script("ss"), _listener_script("ss")]
 
 
 @pytest.mark.asyncio
-async def test_both_pinned_runs_nothing(scripted, nc_backend):
-    _answers, ran = scripted
+async def test_both_pinned_are_each_verified_and_both_ladders_walked(scripted, nc_backend):
+    """Pinning both no longer skips the probe: each pin is run itself, and the ladders as ever."""
+    answers, ran = scripted
+    answers[_AVAILABILITY] = _ok("netstat proc")
+    answers[_port_script("netstat")] = _ok(str(_FREE))
+    answers[_listener_script("netstat")] = _ok("1")
+    answers[_listener_script("proc")] = _ok("1")
     host = _unix(nc_options=NcOptions(port_strategy="netstat", listener_check="proc"))
     s = await engine.run_survey(host)
     assert s.nc_rungs == engine.NcRungs(
-        port=engine.NcLadderResult("declared", "netstat"),
-        listener=engine.NcLadderResult("declared", "proc"),
+        port=engine.NcLadderResult("measured", "netstat"),
+        listener=engine.NcLadderResult("measured", "netstat"),
+        verifications=(
+            _verified("port_strategy", "netstat"),
+            _verified("listener_check", "proc"),
+        ),
     )
-    assert ran == []
-    assert nc_backend.users == []
+    assert ran == [
+        _port_script("netstat"),
+        _AVAILABILITY,
+        _listener_script("netstat"),
+        _listener_script("proc"),
+    ]
+    assert nc_backend.users == [None]
 
 
 @pytest.mark.asyncio
@@ -1702,12 +1806,11 @@ async def test_no_port_leaves_the_listener_ladder_unmeasured_quoting_the_error(
     note = s.nc_rungs.listener.note
     assert s.nc_rungs.listener.state == "unmeasured"
     assert note.startswith("there was no free port to open a listener on: "), note
+    assert s.nc_rungs.port.state == "unmeasured"
+    assert note.endswith(s.nc_rungs.port.note), note
     if pinned:
-        assert s.nc_rungs.port == engine.NcLadderResult("declared", "netstat")
-        assert "netstat" in note, note
-    else:
-        assert s.nc_rungs.port.state == "unmeasured"
-        assert note.endswith(s.nc_rungs.port.note), note
+        (port,) = s.nc_rungs.verifications
+        assert (port.declared, port.state) == ("netstat", "contradicted"), port
     assert nc_backend.measured == []
 
 
@@ -1724,6 +1827,27 @@ async def test_another_exec_name_is_measured_when_the_nc_row_is_not_supported(
     assert s.nc_rungs is not None
     assert s.nc_rungs.listener == engine.NcLadderResult("measured", "ss")
     assert len(nc_backend.measured) == 1
+    # A8: ncat opened the listener, so nc works; the absent applet says nothing about it.
+    (nc,) = [v for v in s.verdicts if v.protocol == "nc"]
+    assert (nc.state, nc.detail) == ("supported", "ncat opened the probe's listener")
+
+
+@pytest.mark.asyncio
+async def test_another_exec_name_unmeasured_is_not_checkable_never_dead(
+    scripted, monkeypatch, nc_backend
+):
+    """A8: with no listener evidence the nc row is no answer, so no contradiction or pin drop."""
+    answers, _ran = scripted
+    monkeypatch.setattr(UnixHost, "userland", lambda self: _Userland(nc="absent"))
+    answers[_AVAILABILITY] = _ok("")
+    host = _unix(nc_options=NcOptions(exec_name="ncat"))
+    s = await engine.run_survey(host)
+    (nc,) = [v for v in s.verdicts if v.protocol == "nc"]
+    assert nc.state == "not-checkable"
+    s.written_menus = frozenset({"valid_terms", "valid_transfers"})
+    assert not [c for c in survey_contradictions(host, s) if c.declared == "nc"]
+    pinned = json.loads("{" + ",".join(menu_pin(host.valid_terms, host.valid_transfers, s)) + "}")
+    assert "nc" in pinned.get("valid_transfers", host.valid_transfers)
 
 
 @pytest.mark.asyncio
@@ -2229,20 +2353,25 @@ async def test_a_runner_error_in_a_port_script_is_one_failed_strategy(scripted, 
 
 
 @pytest.mark.asyncio
-async def test_a_failed_availability_probe_keeps_a_declared_pin(scripted):
+async def test_a_failed_availability_probe_keeps_a_declared_strategys_verdict(scripted):
+    """The pinned port strategy ran first, so its verdict stands when the ladders cannot run."""
     answers, ran = scripted
+    answers[_port_script("netstat")] = _ok(str(_FREE))
     answers[_AVAILABILITY] = CommandResult(
         status=Status.Failed, output="", retcode=-1, timed_out=True
     )
-    s = await engine.run_survey(_unix(nc_options=NcOptions(port_strategy="netstat")))
+    opts = NcOptions(port_strategy="netstat", listener_check="proc")
+    s = await engine.run_survey(_unix(nc_options=opts))
     assert s.nc_rungs is not None
-    assert s.nc_rungs.port == engine.NcLadderResult("declared", "netstat")
-    assert s.nc_rungs.listener.state == "unmeasured"
-    assert ran == [_AVAILABILITY]
+    assert s.nc_rungs.port.state == s.nc_rungs.listener.state == "unmeasured"
+    port, listener = s.nc_rungs.verifications
+    assert port == engine.NcVerification("port_strategy", "netstat", "verified", "")
+    assert (listener.state, listener.note) == ("unchecked", s.nc_rungs.listener.note)
+    assert ran == [_port_script("netstat"), _AVAILABILITY]
 
 
 @pytest.mark.asyncio
-async def test_a_budget_spent_on_the_port_ladder_keeps_a_declared_listener_pin(
+async def test_a_budget_spent_on_the_port_ladder_leaves_a_declared_listener_check_unchecked(
     scripted, monkeypatch
 ):
     answers, _ran = scripted
@@ -2258,8 +2387,10 @@ async def test_a_budget_spent_on_the_port_ladder_keeps_a_declared_listener_pin(
     monkeypatch.setattr(UnixHost, "exec", exec_)
     s = await engine.run_survey(_unix(nc_options=NcOptions(listener_check="netstat")))
     assert s.nc_rungs is not None
-    assert s.nc_rungs.port.state == "unmeasured"
-    assert s.nc_rungs.listener == engine.NcLadderResult("declared", "netstat")
+    assert s.nc_rungs.port.state == s.nc_rungs.listener.state == "unmeasured"
+    assert s.nc_rungs.verifications == (
+        engine.NcVerification("listener_check", "netstat", "unchecked", engine._NC_BUDGET_SPENT),
+    )
 
 
 @pytest.mark.asyncio
@@ -2322,3 +2453,390 @@ async def test_under_user_the_backend_asked_for_is_that_users_and_no_pin_is_offe
     assert nc_backend.users == ["root"]
     pin = menu_pin(host.valid_terms, host.valid_transfers, s)
     assert not any("port_strategy" in line or "listener_check" in line for line in pin), pin
+
+
+# --- Verdicts: declared netcat strategies, written ports, dead protocols. ----
+
+
+@pytest.mark.asyncio
+async def test_a_declared_nc_rung_that_works_is_verified_even_if_not_first(scripted, nc_backend):
+    """The ladder stops at ss, which proves nothing about netstat, so netstat is run first."""
+    answers, ran = scripted
+    answers[_AVAILABILITY] = _ok("ss netstat")
+    answers[_port_script("ss")] = _ok(str(_FREE))
+    answers[_port_script("netstat")] = _ok(str(_FREE))
+    answers[_listener_script("ss")] = _ok("1")
+    answers[_listener_script("netstat")] = _ok("1")
+    opts = NcOptions(port_strategy="netstat", listener_check="netstat")
+    s = await engine.run_survey(_unix(nc_options=opts))
+    assert s.nc_rungs is not None
+    assert s.nc_rungs.port == engine.NcLadderResult("measured", "ss")
+    assert s.nc_rungs.listener == engine.NcLadderResult("measured", "ss")
+    assert s.nc_rungs.verifications == (
+        _verified("port_strategy", "netstat"),
+        _verified("listener_check", "netstat"),
+    )
+    assert ran[:3] == [_port_script("netstat"), _AVAILABILITY, _port_script("ss")]
+    assert nc_backend.strategies == ["netstat"]
+    assert _nc_contradictions(_unix(nc_options=opts), s) == []
+
+
+@pytest.mark.parametrize(
+    ("ss", "measured"), [(_ok(str(_FREE)), "ss"), (_sentinel(), "netstat")], ids=["works", "fails"]
+)
+@pytest.mark.asyncio
+async def test_the_declared_rung_runs_once_and_the_ladder_reads_its_outcome(
+    scripted, nc_backend, ss, measured
+):
+    """A12 / F-M1: the ladder never runs the pinned rung again, so it cannot disagree with it.
+
+    Never ``declared "ss" but measured "ss"``: a declared rung that failed is
+    passed over, and one that worked is the ladder's answer at its place.
+    """
+    answers, ran = scripted
+    answers[_AVAILABILITY] = _ok("ss netstat")
+    answers[_port_script("ss")] = ss
+    answers[_port_script("netstat")] = _ok(str(_FREE))
+    answers[_listener_script("ss")] = _ok("1")
+    answers[_listener_script("netstat")] = _ok("1")
+    host = _unix(nc_options=NcOptions(port_strategy="ss"))
+    s = await engine.run_survey(host)
+    assert s.nc_rungs is not None
+    assert ran.count(_port_script("ss")) == 1, ran
+    assert s.nc_rungs.port == engine.NcLadderResult("measured", measured)
+    assert [f.strategy for f in s.nc_rungs.failed if f.ladder == "port"] == []
+    contradictions = _nc_contradictions(host, s)
+    assert all(c.declared != c.measured for c in contradictions), contradictions
+
+
+@pytest.mark.asyncio
+async def test_a_declared_nc_rung_that_fails_is_contradicted(scripted, nc_backend):
+    answers, _ran = scripted
+    answers[_AVAILABILITY] = _ok("ss netstat")
+    answers[_port_script("ss")] = _ok(str(_FREE))
+    answers[_port_script("netstat")] = _sentinel()
+    answers[_listener_script("ss")] = _ok("1")
+    answers[_listener_script("netstat")] = _ok("0")
+    host = _unix(nc_options=NcOptions(port_strategy="netstat", listener_check="netstat"))
+    s = await engine.run_survey(host)
+    assert s.nc_rungs is not None
+    port, listener = s.nc_rungs.verifications
+    assert (port.option, port.declared, port.state) == ("port_strategy", "netstat", "contradicted")
+    assert port.note, port
+    assert listener == engine.NcVerification(
+        "listener_check", "netstat", "contradicted", engine._nc_not_seen(_FREE)
+    )
+    assert _nc_contradictions(host, s) == [
+        Contradiction("nc_options.port_strategy", "netstat", "ss", detail=port.note),
+        Contradiction("nc_options.listener_check", "netstat", "ss", detail=listener.note),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_declared_listener_check_whose_tool_is_absent_is_run_and_contradicted(
+    scripted, nc_backend
+):
+    """Not passed over in silence: the declared check is asked, and its own error is the no."""
+    answers, _ran = scripted
+    answers[_AVAILABILITY] = _ok("ss")
+    answers[_port_script("ss")] = _ok(str(_FREE))
+    answers[_listener_script("ss")] = _ok("1")
+    answers[_listener_script("netstat")] = _sentinel()
+    s = await engine.run_survey(_unix(nc_options=NcOptions(listener_check="netstat")))
+    assert s.nc_rungs is not None
+    assert [c for _p, c, _cap in nc_backend.measured] == [["ss", "netstat"]]
+    (listener,) = s.nc_rungs.verifications
+    assert (listener.option, listener.state) == ("listener_check", "contradicted")
+    assert s.nc_rungs.listener == engine.NcLadderResult("measured", "ss")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [None, "timeout", "lost", "budget"],
+    ids=["no-answer", "timed-out", "session-lost", "budget"],
+)
+async def test_a_declared_nc_rung_with_no_answer_is_unchecked(
+    scripted, monkeypatch, nc_backend, answer
+):
+    """Only a definite failure contradicts: a timeout, no answer or a spent budget is unchecked."""
+    answers, _ran = scripted
+    answers[_AVAILABILITY] = _ok("ss netstat")
+    answers[_port_script("ss")] = _ok(str(_FREE))
+    answers[_listener_script("ss")] = _ok("1")
+    answers[_listener_script("netstat")] = _ok("")  # printed nothing: no answer
+    if answer == "timeout":
+        answers[_port_script("netstat")] = CommandResult(
+            status=Status.Error, output="timed out", retcode=-1, timed_out=True
+        )
+    elif answer == "lost":
+        # A session lost mid-command: no exit status, and not a timeout either.
+        answers[_port_script("netstat")] = CommandResult(
+            status=Status.Error, output="the session closed", retcode=-1, timed_out=False
+        )
+    elif answer == "budget":
+        _raising_exec(scripted, monkeypatch, _port_script("netstat"), engine._BudgetSpent())
+    else:
+        answers[_port_script("netstat")] = _ok(str(_FREE))
+    host = _unix(nc_options=NcOptions(port_strategy="netstat", listener_check="netstat"))
+    s = await engine.run_survey(host)
+    assert s.nc_rungs is not None
+    port, listener = s.nc_rungs.verifications
+    assert port.state == ("verified" if answer is None else "unchecked"), port
+    if answer == "budget":
+        assert port.note == engine._NC_BUDGET_SPENT
+    assert listener == engine.NcVerification(
+        "listener_check", "netstat", "unchecked", engine._nc_no_answer(_FREE)
+    )
+    assert _nc_contradictions(host, s) == []
+
+
+@pytest.mark.asyncio
+async def test_a_declared_custom_strategy_is_unchecked_and_not_run(scripted, nc_backend):
+    answers, ran = scripted
+    answers[_AVAILABILITY] = _ok("ss")
+    answers[_port_script("ss")] = _ok(str(_FREE))
+    answers[_listener_script("ss")] = _ok("1")
+    opts = NcOptions(
+        port_strategy="custom", port_cmd="echo 9100", listener_check="custom", listener_cmd="true"
+    )
+    s = await engine.run_survey(_unix(nc_options=opts))
+    assert s.nc_rungs is not None
+    assert [(v.option, v.state, v.note) for v in s.nc_rungs.verifications] == [
+        ("port_strategy", "unchecked", engine._NC_CUSTOM),
+        # Never run, so never worded as a check that timed out or printed nothing (F-M2).
+        ("listener_check", "unchecked", engine._NC_CUSTOM),
+    ]
+    assert nc_backend.strategies == []
+    assert ran[0] == _AVAILABILITY
+
+
+class _AsAnyUser:
+    def __init__(self, user):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+
+@pytest.mark.asyncio
+async def test_nc_rungs_under_user_are_unchecked(scripted, monkeypatch, nc_backend):
+    """Measured as another login, a declared strategy contradicts nothing and is not run first."""
+    answers, ran = scripted
+    answers[_AVAILABILITY] = _ok("ss")
+    answers[_port_script("ss")] = _ok(str(_FREE))
+    answers[_listener_script("ss")] = _ok("1")
+    answers[_listener_script("netstat")] = _sentinel()
+    monkeypatch.setattr(
+        UnixHost, "as_user", lambda self, user="root", password=None: _AsAnyUser(user)
+    )
+    host = _unix(
+        creds=[Cred(login="admin", password="pw"), Cred(login="root", password="r")],
+        nc_options=NcOptions(port_strategy="netstat", listener_check="netstat"),
+    )
+    s = await engine.run_survey(host, user="root")
+    assert s.nc_rungs is not None
+    assert s.nc_rungs.verifications == (
+        engine.NcVerification("port_strategy", "netstat", "unchecked", "measured as another login"),
+        engine.NcVerification(
+            "listener_check", "netstat", "unchecked", "measured as another login"
+        ),
+    )
+    assert _port_script("netstat") not in ran
+    assert nc_backend.strategies == []
+    assert _nc_contradictions(host, s) == []
+
+
+@pytest.mark.asyncio
+async def test_a_declared_strategy_on_a_host_where_nc_is_not_measured_is_unchecked(
+    scripted, monkeypatch, nc_backend
+):
+    monkeypatch.setattr(UnixHost, "userland", lambda self: _Userland(nc="absent"))
+    s = await engine.run_survey(_unix(nc_options=NcOptions(port_strategy="netstat")))
+    assert s.nc_rungs is not None
+    assert s.nc_rungs.verifications == (
+        engine.NcVerification(
+            "port_strategy", "netstat", "unchecked", "nc is not supported on this host"
+        ),
+    )
+
+
+def _lab_entry(entry):
+    """The lab entry a host built from *entry* keeps: what ``host_record`` reads as written."""
+    return build_host({"ip": "127.0.0.1", **entry}).lab_entry
+
+
+async def _ssh_moved_to_2222(seams, monkeypatch, **extra):
+    """Survey a host whose ssh answers on 2222 only, not on its declared 22."""
+
+    async def inventory(run, *, elevate):
+        return Inventory(
+            tool="ss", elevated=True, listeners=[Listener("tcp", "0.0.0.0", 2222, "sshd")]
+        )
+
+    async def term(host, protocol, port, *, login, timeout):
+        if port == 2222 or protocol == "telnet":
+            return LoginOutcome("supported", "login 'admin': session opened")
+        return LoginOutcome("closed", "refused")
+
+    monkeypatch.setattr(engine, "run_inventory", inventory)
+    monkeypatch.setattr(engine, "attempt_term_login", term)
+    host = _unix(
+        ssh_options=SshOptions(port=22),
+        telnet_options=TelnetOptions(port=23),
+        valid_terms=["telnet", "ssh"],
+        term="telnet",
+        valid_transfers=["scp"],
+        **extra,
+    )
+    return host, await engine.run_survey(host)
+
+
+@pytest.mark.asyncio
+async def test_a_written_port_found_elsewhere_is_contradicted_on_a_unix_host(seams, monkeypatch):
+    lab = _lab_entry({"ssh_options": {"port": 22}})
+    host, s = await _ssh_moved_to_2222(seams, monkeypatch, lab_entry=lab)
+    assert s.written_ports == {"ssh": 22}
+    assert s.working_ports == {"ssh": 2222}
+    # ssh works on 2222, so the protocol itself is not dead: only its port is.
+    assert survey_contradictions(host, s) == [Contradiction("ssh_options.port", "22", "2222")]
+
+
+@pytest.mark.asyncio
+async def test_an_inherited_default_port_found_elsewhere_is_not_on_a_unix_host(seams, monkeypatch):
+    lab = _lab_entry({"telnet_options": {"port": 23}})
+    host, s = await _ssh_moved_to_2222(seams, monkeypatch, lab_entry=lab)
+    assert s.written_ports == {"telnet": 23}
+    assert s.working_ports == {"ssh": 2222}
+    assert survey_contradictions(host, s) == []
+
+
+def test_a_written_nc_port_is_not_a_service_port():
+    """``nc_options.port`` is where a scan starts, not a port nc listens on: never declared."""
+    host = _unix(
+        lab_entry=_lab_entry({"nc_options": {"port": 9000}, "ftp_options": {"port": 2121}})
+    )
+    cands, _other = engine._family_candidates("unix", lambda n, k: 1)
+    assert engine._written_ports(host, cands) == {"ftp": 2121}
+
+
+async def _embedded_console_moved(monkeypatch, **extra):
+    """Survey an embedded host whose console refuses on 2325 and whose telnet answers on 2323."""
+
+    async def telnet_refused():
+        raise ConnectionRefusedError("refused")
+
+    async def sweep(ports, dial, *, concurrency):
+        return [
+            SweepRow(
+                p,
+                DialOutcome(state="open", service="telnet", banner="\xff\xfd\x18", detail="IAC")
+                if p == 2323
+                else DialOutcome(state="timeout"),
+            )
+            for p in ports
+        ]
+
+    async def console(host, port, *, timeout):
+        return LoginOutcome("supported", "console connected")
+
+    async def snmp(**kw):
+        return ProtocolVerdict(
+            protocol="snmp",
+            kind="monitor",
+            port=kw["port"],
+            state="timeout",
+            tier="dial",
+            vantage=kw["vantage"],
+            detail="no reply",
+        )
+
+    host = _embedded(telnet_options=TelnetOptions(port=2325), **extra)
+    monkeypatch.setattr(type(host.connections), "telnet", lambda self: telnet_refused())
+    monkeypatch.setattr(engine, "sweep_ports", sweep)
+    monkeypatch.setattr(engine, "attempt_console_open", console)
+    monkeypatch.setattr(engine, "check_snmp", snmp)
+    return host, await engine.run_survey(host)
+
+
+def _port_contradictions(host, s):
+    return [c for c in survey_contradictions(host, s) if c.attribute.endswith(".port")]
+
+
+@pytest.mark.asyncio
+async def test_a_written_port_found_elsewhere_is_contradicted_on_an_embedded_host(monkeypatch):
+    lab = _lab_entry({"os_type": "zephyr", "telnet_options": {"port": 2325}})
+    host, s = await _embedded_console_moved(monkeypatch, lab_entry=lab)
+    assert s.written_ports == {"telnet": 2325}
+    assert s.working_ports == {"telnet": 2323}
+    assert _port_contradictions(host, s) == [Contradiction("telnet_options.port", "2325", "2323")]
+
+
+@pytest.mark.asyncio
+async def test_a_moved_embedded_console_keeps_its_console_transfer(monkeypatch):
+    """A7: the console opened on 2323, so the console transfer works; only the port moved.
+
+    The whole contradiction list and the whole pin, not a filtered view.
+    """
+    lab = _lab_entry(
+        {
+            "os_type": "zephyr",
+            "telnet_options": {"port": 2325},
+            "valid_terms": ["telnet"],
+            "valid_transfers": ["console"],
+        }
+    )
+    host, s = await _embedded_console_moved(monkeypatch, lab_entry=lab)
+    assert s.written_menus == frozenset({"valid_terms", "valid_transfers"})
+    assert "console" in s.supported
+    assert survey_contradictions(host, s) == [Contradiction("telnet_options.port", "2325", "2323")]
+    pin = menu_pin(host.valid_terms, host.valid_transfers, s, written={})
+    assert pin == ['"telnet_options": {"port": 2323}'], pin
+
+
+@pytest.mark.asyncio
+async def test_an_inherited_default_port_found_elsewhere_is_not_on_an_embedded_host(monkeypatch):
+    host, s = await _embedded_console_moved(monkeypatch)
+    assert s.written_ports == {}
+    assert s.working_ports == {"telnet": 2323}
+    assert _port_contradictions(host, s) == []
+
+
+@pytest.mark.asyncio
+async def test_a_dead_declared_term_on_an_embedded_host_is_a_contradiction(monkeypatch):
+    async def telnet_refused():
+        raise ConnectionRefusedError("refused")
+
+    async def sweep(ports, dial, *, concurrency):
+        return [SweepRow(p, DialOutcome(state="timeout")) for p in ports]
+
+    async def snmp(**kw):
+        return ProtocolVerdict(
+            protocol="snmp",
+            kind="monitor",
+            port=kw["port"],
+            state="timeout",
+            tier="dial",
+            vantage=kw["vantage"],
+            detail="no reply",
+        )
+
+    # The entry writes its menus (FR-b) but not the port, so 2325 is inherited.
+    lab = _lab_entry(
+        {"os_type": "zephyr", "valid_terms": ["telnet"], "valid_transfers": ["console"]}
+    )
+    host = _embedded(telnet_options=TelnetOptions(port=2325), lab_entry=lab)
+    monkeypatch.setattr(type(host.connections), "telnet", lambda self: telnet_refused())
+    monkeypatch.setattr(engine, "sweep_ports", sweep)
+    monkeypatch.setattr(engine, "check_snmp", snmp)
+    s = await engine.run_survey(host)
+    dead = _row(s, "telnet", 2325).state
+    assert dead in ("closed", "login-failed", "service-mismatch"), dead
+    assert "telnet" in host.valid_terms
+    assert survey_contradictions(host, s) == [
+        Contradiction("valid_terms", "telnet", None, detail=f"{dead} on inherited port 2325"),
+        Contradiction("valid_transfers", "console", None, detail=f"{dead} on inherited port 2325"),
+    ]

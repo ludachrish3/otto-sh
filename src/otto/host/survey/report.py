@@ -1,26 +1,33 @@
-"""The report: three Rich tables and a plain-text pin, in the spec's order.
+"""The report: three Rich tables and the survey's pin members, in the spec's order.
 
 Every cell and footnote is a ``Text`` so ``[ftp]`` in a cred identity is
-printed, not parsed as markup. The pin stays plain text: copy-paste
-integrity beats prettiness.
+printed, not parsed as markup. The pin members stay plain text: copy-paste
+integrity beats prettiness. ``probe`` prints them inside its one pin block
+(:func:`otto.host.userland.host_pin`), after the userland's own members.
 """
 
 import json
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Literal
 
 from rich import box
 from rich.table import Table
 from rich.text import Text
 
 from ..transfer.nc_scripts import LADDER_OPTION, LISTENER_OPTION, PORT_OPTION
-from .engine import dialling_terms
+from ..userland import Contradiction, pin_member, pin_table, pinned_value
+from .engine import dialling_terms, port_table
 
 if TYPE_CHECKING:
     from ..host import BaseHost
-    from .engine import NcFailedStrategy, NcLadderResult, Survey
+    from .engine import NcFailedStrategy, NcLadderResult, NcVerification, Survey
 
 _DEAD = frozenset({"login-failed", "service-mismatch", "closed"})
+_LOGIN_FAILED = "login-failed"
+"""The dead state that is about the LOGIN, not the protocol: the service answered and
+refused the cred. It drifts, and is a contradiction about the login
+(:func:`survey_contradictions`), but it is never evidence to drop a menu entry."""
 _COLUMNS = ["protocol", "kind", "port", "state", "tier", "vantage", "detail"]
 _ID_COLUMNS = frozenset({"protocol", "vantage"})
 """The identifier columns of :data:`_COLUMNS`: a protocol name, and ``controller`` or a
@@ -29,12 +36,18 @@ hop's host id. They fold rather than end in "…" (``otto.console.id_column``)."
 
 @dataclass(frozen=True, slots=True)
 class DriftRow:
-    """One row of the drift table: a dead declared protocol, or a working one no menu names."""
+    """One row of the drift table: a protocol whose declaration and the survey disagree.
+
+    A dead declared protocol, a working one no menu names, or a declared one
+    working on a port the entry does not write.
+    """
 
     protocol: str
     kind: str
-    drift: Literal["declared-but-dead", "working-but-undeclared"]
+    drift: Literal["declared-but-dead", "working-but-undeclared", "working-on-other-port"]
     detail: str
+    state: str = field(default="", compare=False)
+    """The dead row's verdict state, for ``declared-but-dead``; empty otherwise."""
 
 
 def protocol_table(survey: "Survey") -> Table:
@@ -119,14 +132,25 @@ def _kind_of(protocol: str) -> str:
 
 
 def _declared_but_dead(declared: set[str], survey: "Survey") -> list[DriftRow]:
-    """Protocols in the menus whose declared-port row answered dead."""
+    """Protocols in the menus whose row on their own port answered dead.
+
+    Only a port the entry writes (``Survey.written_ports``) is called
+    declared; one the host merely inherits is called inherited. A protocol on
+    an inherited port that the survey found working on another port is not
+    dead: its one row is :func:`_working_on_other_port`'s, or, for one that
+    rides a term's port (the embedded console transfer), its term's.
+    """
     rows: list[DriftRow] = []
     for proto in sorted(declared):
         port = survey.declared_ports.get(proto)
         row = next((v for v in survey.verdicts if v.protocol == proto and v.port == port), None)
-        if row is not None and row.state in _DEAD:
-            detail = f"{row.state} on declared port {port}"
-            rows.append(DriftRow(proto, _kind_of(proto), "declared-but-dead", detail))
+        if row is None or row.state not in _DEAD:
+            continue
+        written = proto in survey.written_ports
+        if not written and (proto in survey.working_ports or proto in survey.supported):
+            continue
+        detail = f"{row.state} on {'declared' if written else 'inherited'} port {port}"
+        rows.append(DriftRow(proto, _kind_of(proto), "declared-but-dead", detail, row.state))
     return rows
 
 
@@ -145,16 +169,40 @@ def _working_but_undeclared(declared: set[str], survey: "Survey") -> list[DriftR
     return rows
 
 
+def _working_on_other_port(declared: set[str], survey: "Survey") -> list[DriftRow]:
+    """Menu protocols found working on one other port, where the entry writes no port.
+
+    The port's version of working-but-undeclared: the entry inherits a
+    default it never declared, so this is drift, never a contradiction. A
+    port the entry writes is a contradiction instead
+    (:func:`survey_contradictions`), and a protocol no menu names already has
+    its working-but-undeclared row.
+    """
+    rows: list[DriftRow] = []
+    for proto, port in sorted(survey.working_ports.items()):
+        if proto not in declared or proto in survey.written_ports:
+            continue
+        inherited = survey.declared_ports.get(proto)
+        detail = f"supported on {port}; the entry writes no port, so it inherits {inherited}"
+        rows.append(DriftRow(proto, _kind_of(proto), "working-on-other-port", detail))
+    return rows
+
+
 def drift_rows(
     host_terms: list[str], host_transfers: list[str], survey: "Survey"
 ) -> list[DriftRow]:
     """Compute the drift rows.
 
-    Both kinds — declared-but-dead and working-but-undeclared — are merged
-    and sorted together by ``(kind, protocol)``, not declared-but-dead first.
+    Every kind -- declared-but-dead, working-but-undeclared and
+    working-on-other-port -- is merged and sorted together by ``(kind,
+    protocol)``, not declared-but-dead first.
     """
     declared = set(host_terms) | set(host_transfers)
-    rows = _declared_but_dead(declared, survey) + _working_but_undeclared(declared, survey)
+    rows = (
+        _declared_but_dead(declared, survey)
+        + _working_but_undeclared(declared, survey)
+        + _working_on_other_port(declared, survey)
+    )
     return sorted(rows, key=lambda r: (r.kind, r.protocol))
 
 
@@ -173,44 +221,115 @@ def drift_table(rows: list[DriftRow]) -> "Table | None":
     return table
 
 
-def _pinned_menu(declared: list[str], working: list[str], dead: set[str]) -> list[str]:
-    """Return the menu to pin: the host's own order, less what is dead, plus what is new.
+@dataclass(frozen=True, slots=True)
+class MenuPin:
+    """What the pin does with one menu: the list it writes, or nothing, and why when it says so."""
 
-    The first entry of ``valid_terms`` and of ``valid_transfers`` is the
-    default when no ``term``/``transfer`` field and no ``[host_preferences]``
-    selector picks another, so a pin never moves an entry the host declared.
-    A ``declared`` entry leaves the menu only on evidence: it is ``dead`` (its
+    menu: str
+    value: "list[str] | None"
+    """The menu to pin; ``None`` leaves the member out, so the entry keeps its own."""
+    note: str = ""
+    """One line under the pin when the menu is not simply what the evidence says."""
+
+
+def _pinned_menu(
+    menu: str,
+    declared: list[str],
+    working: list[str],
+    dead: set[str],
+    *,
+    selection: "str | None",
+    written: bool = True,
+) -> MenuPin:
+    """Decide the menu to pin: the host's own order, less what is dead, plus what is new.
+
+    The one place the pin's menu is decided. The first entry of
+    ``valid_terms`` and of ``valid_transfers`` is the default when no
+    ``term``/``transfer`` field and no ``[host_preferences]`` selector picks
+    another, so a pin never moves an entry the host declared. A ``declared``
+    entry leaves the menu only on evidence: it is ``dead`` (its
     declared-port row answered dead) and the survey found it ``working``
     nowhere else. An entry in an unknown state, or with no verdict at all,
     stays in its place. A ``working`` entry the host did not declare is
     appended after them.
+
+    The pinned menu must still build the host when pasted:
+
+    - the entry's written *selection* (``term`` / ``transfer``) is never
+      dropped, since a pin outside its list refuses to load; a note says so;
+    - a menu is never empty, which refuses to load too: when every entry
+      would go and nothing works in its place, the member is left out and
+      a note says why, worded for a menu the entry writes (*written*) or one it
+      inherits.
     """
-    kept = [n for n in declared if n in working or n not in dead]
-    return kept + [n for n in working if n not in declared]
+    kept = [n for n in declared if n in working or n not in dead or n == selection]
+    pinned = kept + [n for n in working if n not in declared]
+    if not pinned:
+        if not declared:
+            return MenuPin(menu, None)
+        empty = (
+            "works on this host and nothing was found working in its place, so a pinned list "
+            "would be empty, which the host cannot load"
+        )
+        if written:
+            note = (
+                f"{menu} is left as written: none of {json.dumps(declared)} {empty}. "
+                "Fix it by hand."
+            )
+        else:
+            note = (
+                f"{menu} is not pinned: none of {json.dumps(declared)}, the list this host "
+                f"inherits, {empty}."
+            )
+        return MenuPin(menu, None, note)
+    if selection is not None and selection in dead and selection not in working:
+        pin_field = "term" if menu == "valid_terms" else "transfer"
+        return MenuPin(
+            menu,
+            pinned,
+            f"{menu} keeps {json.dumps(selection)}, which does not work on this host: the "
+            f"entry selects it as {pin_field}, and a {pin_field} outside its list cannot load. "
+            f"Change {pin_field} by hand to drop it.",
+        )
+    return MenuPin(menu, pinned)
 
 
 def _dead_names(menu: list[str], survey: "Survey") -> set[str]:
-    """Return the entries of ``menu`` the drift table reports as declared-but-dead."""
-    return {r.protocol for r in _declared_but_dead(set(menu), survey)}
+    """Return the entries of ``menu`` the survey shows dead: declared-but-dead, login aside.
 
-
-def menu_pin(host_terms: list[str], host_transfers: list[str], survey: "Survey") -> list[str]:
-    """Build the plain-text pin lines: differing menu lists, then one options fragment per protocol.
-
-    Only a menu the survey has evidence to change is emitted, and it keeps the
-    host's own order (:func:`_pinned_menu`). A fragment holds the protocol's
-    moved ``port``; the ``nc_options`` one also holds ``port_strategy`` and
-    ``listener_check`` for each netcat strategy the survey measured.
+    A failed login is about the cred, not the protocol (:data:`_LOGIN_FAILED`).
     """
-    supported = set(survey.supported)
+    return {r.protocol for r in _declared_but_dead(set(menu), survey) if r.state != _LOGIN_FAILED}
+
+
+def _judged_terms(host_terms: list[str]) -> list[str]:
+    """Return the host's terms the survey can judge dead: the dialling ones, in menu order.
+
+    A non-dialling term (e.g. console) has no port on the host's own address
+    to survey, so it is never read as dead: neither the pin drops it nor
+    :func:`survey_contradictions` names it, even when its own login failed.
+    The one place that rule is decided.
+    """
     dialling = dialling_terms()
-    terms = [n for n in dialling if n in supported]
-    # A non-dialling term (e.g. console) never appears in `terms` -- it has
-    # no port on the host's own address to survey -- so it is never read as
-    # dead either: only the dialling subset of the host's menu is looked up
-    # in the drift rows, and a non-dialling term is never dropped from a pin
-    # just because the survey has no way to confirm it by dialling.
-    host_dialling_terms = [n for n in host_terms if n in dialling]
+    return [n for n in host_terms if n in dialling]
+
+
+def menu_pins(
+    host_terms: list[str],
+    host_transfers: list[str],
+    survey: "Survey",
+    *,
+    written: "Mapping[str, Any] | None" = None,
+) -> list[MenuPin]:
+    """Decide both menus' pins (:func:`_pinned_menu`): ``valid_terms``, then ``valid_transfers``.
+
+    *written* is the host's :func:`~otto.host.lab_record.host_record`: its
+    written ``term`` and ``transfer`` are the selections a pin keeps.
+    """
+    written = written or {}
+    supported = set(survey.supported)
+    terms = [n for n in dialling_terms() if n in supported]
+    host_dialling_terms = _judged_terms(host_terms)
     # Built from the supported verdict rows whose own `kind` is "transfer",
     # never from a name test over those rows: "console" is both a
     # non-dialling TERM (a unix console-term host carries a supported
@@ -223,22 +342,66 @@ def menu_pin(host_terms: list[str], host_transfers: list[str], survey: "Survey")
     transfers = sorted(
         {v.protocol for v in survey.verdicts if v.state == "supported" and v.kind == "transfer"}
     )
-    pinned_terms = _pinned_menu(host_terms, terms, _dead_names(host_dialling_terms, survey))
-    pinned_transfers = _pinned_menu(host_transfers, transfers, _dead_names(host_transfers, survey))
-    lines: list[str] = []
-    if pinned_terms != host_terms:
-        lines.append(f"valid_terms = {json.dumps(pinned_terms)}")
-    if pinned_transfers != host_transfers:
-        lines.append(f"valid_transfers = {json.dumps(pinned_transfers)}")
-    fragments: dict[str, dict[str, object]] = {
+
+    def selection(key: str) -> "str | None":
+        value = written.get(key)
+        return value if isinstance(value, str) else None
+
+    return [
+        _pinned_menu(
+            "valid_terms",
+            host_terms,
+            terms,
+            _dead_names(host_dialling_terms, survey),
+            selection=selection("term"),
+            written="valid_terms" in survey.written_menus,
+        ),
+        _pinned_menu(
+            "valid_transfers",
+            host_transfers,
+            transfers,
+            _dead_names(host_transfers, survey),
+            selection=selection("transfer"),
+            written="valid_transfers" in survey.written_menus,
+        ),
+    ]
+
+
+def menu_pin(
+    host_terms: list[str],
+    host_transfers: list[str],
+    survey: "Survey",
+    *,
+    written: "Mapping[str, Any] | None" = None,
+) -> list[str]:
+    """Build the survey's pin members: differing menu lists, then one options fragment per protocol.
+
+    Each is one JSON member (:func:`~otto.host.userland.pin_member`) of the host's entry, never
+    an assignment. Only a menu the survey has evidence to change is emitted,
+    as :func:`menu_pins` decides it. A fragment holds
+    the protocol's moved ``port``; the ``nc_options`` one also holds
+    ``port_strategy`` and ``listener_check`` for each netcat strategy the
+    survey measured, and drops a declared one that failed with nothing
+    measured in its place. Every fragment carries the keys *written* (the
+    host's :func:`~otto.host.lab_record.host_record`) has for its table
+    (:func:`~otto.host.userland.pin_table`).
+    """
+    written = written or {}
+    declared = {"valid_terms": host_terms, "valid_transfers": host_transfers}
+    lines: list[str] = [
+        pin_member(m.menu, m.value)
+        for m in menu_pins(host_terms, host_transfers, survey, written=written)
+        if m.value is not None and m.value != declared[m.menu]
+    ]
+    changes: dict[str, dict[str, object]] = {
         proto: {"port": port} for proto, port in survey.working_ports.items()
     }
     strategies = _measured_nc_strategies(survey)
     if strategies:
-        fragments.setdefault("nc", {}).update(strategies)
-    for proto in sorted(fragments):
-        key = "snmp" if proto == "snmp" else f"{proto}_options"
-        lines.append(f'"{key}": {json.dumps(fragments[proto])}')
+        changes.setdefault("nc", {}).update(strategies)
+    for proto in sorted(changes):
+        key = port_table(proto)
+        lines.append(pin_member(key, pin_table(written.get(key), changes[proto])))
     return lines
 
 
@@ -251,36 +414,66 @@ def _nc_ladders(survey: "Survey") -> "list[tuple[str, NcLadderResult]]":
 
 
 def _measured_nc_strategies(survey: "Survey") -> dict[str, object]:
-    """Return the ``nc_options`` keys a measured strategy pins; other states add none.
+    """Return the ``nc_options`` strategy keys to pin; none when they would change nothing.
+
+    A declared strategy that works, or that was not checked, is pinned as
+    written; a contradicted one gives way to the ladder's measured strategy
+    (:func:`~otto.host.userland.pinned_value`), or maps to ``None`` -- dropped
+    from the fragment -- when the ladder measured none. An option nothing
+    declares takes the ladder's strategy. Pasting the fragment replaces the
+    entry's ``nc_options`` as a whole, so a declared value it keeps is written
+    in it, and when every key would read as the entry already does, there is
+    nothing to pin.
 
     None under ``--user``: the strategies were measured as that user, and the
     fragment applies to every login of the host, with no fall-through.
     """
-    if survey.user is not None:
+    rungs = survey.nc_rungs
+    if survey.user is not None or rungs is None:
         return {}
-    return {opt: got.rung for opt, got in _nc_ladders(survey) if got.state == "measured"}
+    declared = {v.option: v for v in rungs.verifications}
+    pinned: dict[str, object] = {}
+    for opt, got in _nc_ladders(survey):
+        v = declared.get(opt)
+        measured = got.rung if got.state == "measured" else None
+        if v is not None:
+            pinned[opt] = pinned_value(state=v.state, declared=v.declared, measured=measured)
+        elif measured is not None:
+            pinned[opt] = measured
+    if pinned == {v.option: v.declared for v in rungs.verifications}:
+        return {}
+    return pinned
+
+
+def _verification_line(v: "NcVerification") -> str:
+    """Say what running a declared netcat strategy itself showed."""
+    said = f"nc {v.option}: {json.dumps(v.declared)} is declared"
+    if v.state == "verified":
+        return f"{said} and works"
+    if v.state == "contradicted":
+        return f"{said} and does not work: {v.note}"
+    return f"{said} and was not measured: {v.note}"
 
 
 def nc_strategy_lines(survey: "Survey") -> list[Text]:
     """One line per netcat strategy declared, not measured, or failed on the way.
 
-    A measured strategy prints no line here: it is in the pin. Under
-    ``--user`` it is not, so it prints its line, and one more says why it is
-    not offered as a pin. Two ladders not measured for one reason share a line.
-    When the probe could not confirm its own listener ended and no lifetime
-    cap ends it, that line is last.
+    Each declared strategy says first what running it showed. A measured
+    strategy prints no line here: it is in the pin. Under ``--user`` it is
+    not, so it prints its line, and one more says why it is not offered as a
+    pin. Two ladders not measured for one reason share a line. When the probe
+    could not confirm its own listener ended and no lifetime cap ends it,
+    that line is last.
     """
     ladders = _nc_ladders(survey)
     unmeasured = [got for _opt, got in ladders if got.state == "unmeasured"]
     if ladders and len(unmeasured) == len(ladders) and len({u.note for u in unmeasured}) == 1:
         ladders = [(", ".join(opt for opt, _got in ladders), unmeasured[0])]
-    lines: list[Text] = []
+    rungs = survey.nc_rungs
+    lines = [] if rungs is None else [Text(_verification_line(v)) for v in rungs.verifications]
     measured_as = survey.user
     for opt, got in ladders:
-        if got.state == "declared":
-            said = f"{json.dumps(got.rung)} is declared in nc_options, so it was not measured"
-            lines.append(Text(f"nc {opt}: {said}"))
-        elif got.state == "unmeasured":
+        if got.state == "unmeasured":
             lines.append(Text(f"nc {opt}: not measured: {got.note}"))
         elif measured_as is not None:
             said = f"{json.dumps(got.rung)} works when measured as {json.dumps(measured_as)}"
@@ -292,7 +485,6 @@ def nc_strategy_lines(survey: "Survey") -> list[Text]:
                 " offered as a pin; run the probe without --user for one"
             )
         )
-    rungs = survey.nc_rungs
     if rungs is not None:
         lines.extend(Text(_failed_strategy_line(f)) for f in rungs.failed)
         if rungs.listener_left:
@@ -306,8 +498,89 @@ def _failed_strategy_line(f: "NcFailedStrategy") -> str:
     return f"nc strategy {json.dumps(f.strategy)} failed for {option}: {f.reason}"
 
 
+def _menus(host: "BaseHost") -> "tuple[list[str], list[str]]":
+    """Return *host*'s declared ``valid_terms`` and ``valid_transfers``; empty where it has none."""
+    return list(getattr(host, "valid_terms", [])), list(getattr(host, "valid_transfers", []))
+
+
+def survey_pin(host: "BaseHost", survey: "Survey", *, written: "Mapping[str, Any]") -> list[str]:
+    """Return *host*'s survey pin members (:func:`menu_pin` over its own menus)."""
+    terms, transfers = _menus(host)
+    return menu_pin(terms, transfers, survey, written=written)
+
+
+def survey_menu_pins(
+    host: "BaseHost", survey: "Survey", *, written: "Mapping[str, Any]"
+) -> list[MenuPin]:
+    """Return *host*'s two menu decisions (:func:`menu_pins` over its own menus)."""
+    terms, transfers = _menus(host)
+    return menu_pins(terms, transfers, survey, written=written)
+
+
+def _login_attribute(protocol: str, login: "str | None") -> str:
+    """Name a protocol's login as a contradiction's attribute: ``ssh login "admin"``."""
+    return f"{protocol} login" if login is None else f"{protocol} login {json.dumps(login)}"
+
+
+def survey_contradictions(host: "BaseHost", survey: "Survey") -> list[Contradiction]:
+    """Return every declared value the survey shows cannot work on *host*.
+
+    In this order:
+
+    - each protocol in the menus that is ``declared-but-dead`` (from
+      :func:`drift_rows`) and that the survey found working on no other port:
+      - a failed login is about the LOGIN: ``<proto> login "<user>"``, with
+        nothing measured and the drift row's detail as why; under ``--user``
+        it is another login's, so it is not judged;
+      - any other dead entry is about its menu, and only when the lab entry
+        WRITES that menu (``Survey.written_menus``): a class default or an
+        OS profile's menu, which the entry inherits, is never declared, the
+        rule the ports follow;
+      a non-dialling term is never judged dead (:func:`_judged_terms`);
+    - each port the lab entry writes (``Survey.written_ports``) where the
+      survey found its protocol working on exactly one other port, the
+      ``working_ports`` the pin moves it to; a default port the entry merely
+      inherits is never a contradiction;
+    - each declared netcat strategy that failed when run on its own, with the
+      strategy the ladder measured in its place (``None`` when none).
+
+    A protocol working but undeclared is drift, never a contradiction.
+    """
+    terms, transfers = _menus(host)
+    terms = _judged_terms(terms)
+    found: list[Contradiction] = []
+    for row in drift_rows(terms, transfers, survey):
+        if row.drift != "declared-but-dead" or row.protocol in survey.supported:
+            continue
+        if row.state == _LOGIN_FAILED:
+            if survey.user is None:
+                attribute = _login_attribute(row.protocol, survey.logins.get(row.protocol))
+                found.append(Contradiction(attribute, "", None, detail=row.detail, login=True))
+            continue
+        menu = "valid_terms" if row.protocol in terms else "valid_transfers"
+        if menu in survey.written_menus:
+            found.append(Contradiction(menu, row.protocol, None, detail=row.detail))
+    for proto, port in sorted(survey.written_ports.items()):
+        moved = survey.working_ports.get(proto)
+        if moved is not None and moved != port:
+            found.append(Contradiction(f"{port_table(proto)}.port", str(port), str(moved)))
+    ladders = dict(_nc_ladders(survey))
+    for v in survey.nc_rungs.verifications if survey.nc_rungs is not None else ():
+        if v.state == "contradicted":
+            got = ladders[v.option]
+            measured = got.rung if got.state == "measured" else None
+            found.append(
+                Contradiction(f"nc_options.{v.option}", v.declared, measured, detail=v.note)
+            )
+    return found
+
+
 def survey_report(host: "BaseHost", survey: "Survey") -> "list[str | Table | Text]":
-    """Lay out the protocol section of ``otto host <id> probe``, in the spec's order."""
+    """Lay out the protocol section of ``otto host <id> probe``, in the spec's order.
+
+    No pin: the survey's members (:func:`survey_pin`) go in ``probe``'s one
+    pin block.
+    """
     out: "list[str | Table | Text]" = [
         protocol_table(survey),
         *footnote_lines(survey),
@@ -315,12 +588,8 @@ def survey_report(host: "BaseHost", survey: "Survey") -> "list[str | Table | Tex
         *terminal_mapping_lines(survey),
         *own_command_lines(survey),
     ]
-    terms = list(getattr(host, "valid_terms", []))
-    transfers = list(getattr(host, "valid_transfers", []))
+    terms, transfers = _menus(host)
     drift = drift_table(drift_rows(terms, transfers, survey))
     if drift is not None:
         out.append(drift)
-    pin = menu_pin(terms, transfers, survey)
-    if pin:
-        out.extend(["", *pin])
     return out

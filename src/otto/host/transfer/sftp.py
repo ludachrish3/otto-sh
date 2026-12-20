@@ -151,6 +151,26 @@ async def open_sftp_or_attribute(
         raise
 
 
+def sftp_subsystem_refused(exc: BaseException) -> bool:
+    """Whether *exc*, raised by :func:`open_sftp_or_attribute`, says the subsystem did not start.
+
+    The subsystem's own refusal, and only it: the attributed
+    :exc:`~otto.host.errors.UnsupportedOnUserlandError`, or asyncssh's
+    :exc:`~asyncssh.sftp.SFTPConnectionLost` when the record does not
+    refuse. Anything else (a channel the server refused at its
+    ``MaxSessions`` ceiling, a transport that dropped) says nothing about the
+    subsystem, as :func:`open_sftp_or_attribute` explains.
+    """
+    from ..errors import UnsupportedOnUserlandError
+
+    if isinstance(exc, UnsupportedOnUserlandError):
+        return True
+    # Loaded already: only a dial through asyncssh raises out of `sftp()`.
+    from .._asyncssh import asyncssh
+
+    return isinstance(exc, asyncssh.sftp.SFTPConnectionLost)
+
+
 # The block size otto asks asyncssh to read and write in, and therefore the
 # stride of the progress events asyncssh reports back. asyncssh's own default
 # is `-1`, which lets the SERVER choose the maximum it will negotiate, so the

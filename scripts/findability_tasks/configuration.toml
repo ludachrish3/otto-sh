@@ -78,3 +78,9 @@ id = "move-product-to-install-dir"
 ask = "After otto copies my product to the host, how do I make it end up in /usr/local/bin instead of the staging folder?"
 answers = ["configuration/declared-products-tools", "setup/defining-products-and-tools"]
 source = "a task for #1647: install_dir"
+
+[[task]]
+id = "recheck-pins-after-upgrade"
+ask = "We flashed a new image onto a device whose capabilities are already pinned in the lab file. How do I check the pinned values are still right?"
+answers = ["configuration/lab/probing-hosts", "cli/host/capabilities/userland"]
+source = "#2276: probe measures declared values, so probing again checks a pinned host"

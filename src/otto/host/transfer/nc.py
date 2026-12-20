@@ -231,17 +231,24 @@ _NC_CLOSE_TIMEOUT = 2.0
 _logger = logging.getLogger(__name__)
 
 
-def _probe_failure(timed_out: bool, message: str) -> HostUnreachableError | HostCommandError:
-    """Pick the error type for a failed control-plane probe; the text is the caller's.
+def _probe_failure(
+    result: CommandResult, message: str, *, unanswered: bool = False
+) -> HostUnreachableError | HostCommandError:
+    """Pick the error type for a failed control-plane probe *result*; the text is the caller's.
 
     Every port-finding strategy runs a shell script through ``_control_run``
-    and reads its exit code, which cannot tell a script that SAID no from one
-    that was killed by its timeout — ``retcode == -1`` also means "never ran".
-    ``timed_out`` is the field that can, and the two answers send a caller
-    somewhere different: an exhausted port range is about the remote host's
-    sockets, a timeout is about reaching it at all.
+    and reads its exit code. A script that SAID no exited with a status of
+    its own; one killed by its timeout, or that never ran (a session lost
+    mid-command), gave none (:func:`~otto.host.exit_status.gave_no_exit_status`).
+    The two answers send a caller somewhere different: an exhausted port
+    range is about the remote host's sockets, no exit status is about
+    reaching it at all, so it is :class:`HostUnreachableError`. *unanswered*
+    says an earlier alternative of the same strategy gave no exit status, so
+    the strategy as a whole was never answered either.
     """
-    return HostUnreachableError(message) if timed_out else HostCommandError(message)
+    if unanswered or gave_no_exit_status(result):
+        return HostUnreachableError(message)
+    return HostCommandError(message)
 
 
 def _never_answered(result: CommandResult) -> bool:
@@ -403,14 +410,15 @@ async def available_rungs(run: Runner) -> frozenset[str]:
     One remote command: :func:`~otto.host.transfer.nc_scripts.availability_probe`.
 
     Raises:
-        ~otto.host.errors.HostUnreachableError: if the probe timed out.
+        ~otto.host.errors.HostUnreachableError: if the probe gave no exit
+            status (it timed out, or never ran).
         ~otto.result.HostCommandError: if it exited non-zero, or named
             something that is not a rung.
     """
     result = await run(availability_probe())
     if result.timed_out or result.retcode != 0:
         raise _probe_failure(
-            result.timed_out,
+            result,
             f"netcat rung availability probe failed: {cut_for_message(result.output)}",
         )
     names = frozenset(result.output.split())
@@ -452,7 +460,10 @@ async def run_port_rung(rung: PortRung, run: Runner, *, base_port: int, reserved
         reserved: The ports already reserved, space separated.
 
     Raises:
-        ~otto.host.errors.HostUnreachableError: if the last script timed out.
+        ~otto.host.errors.HostUnreachableError: if the last script gave no
+            exit status (it timed out, or never ran), or, for a rung whose
+            exit status is its answer, an earlier script gave none and no
+            later one answered.
         NcRungToolError: if a scan printed the tool-failed sentinel.
         ~otto.result.HostCommandError: if the last script exited non-zero.
         ~otto.host.errors.CommandValueError: if a script exited 0 with output
@@ -460,15 +471,21 @@ async def run_port_rung(rung: PortRung, run: Runner, *, base_port: int, reserved
     """
     first, *rest = rung.scripts(base_port, reserved)
     script, result = first, await run(first)
+    # The first alternative that gave no exit status, if one did: what the
+    # strategy would have answered there is unknown, whatever came after.
+    silent = first if gave_no_exit_status(result) else None
     for after in rest:
         if result.retcode == 0 and not result.timed_out:
             break
         script, result = after, await run(after)
+        if silent is None and gave_no_exit_status(result):
+            silent = after
     if rung.sentinel:
-        if result.timed_out or (result.retcode != 0 and not _printed_tool_failed(result.output)):
-            raise _probe_failure(
-                result.timed_out, f"{rung.failed}: {cut_for_message(result.output)}"
-            )
+        # No exit status: the output is otto's text, so it is never read for the sentinel.
+        if gave_no_exit_status(result) or (
+            result.retcode != 0 and not _printed_tool_failed(result.output)
+        ):
+            raise _probe_failure(result, f"{rung.failed}: {cut_for_message(result.output)}")
     elif result.retcode != 0 or result.timed_out:
         # A script whose exit status is its answer begins with the command it
         # runs (see `python_port_command`), so its first word names it.
@@ -479,7 +496,9 @@ async def run_port_rung(rung: PortRung, run: Runner, *, base_port: int, reserved
             detail = cut_for_message(result.output)
         else:
             detail = f"{exe} printed nothing (exit status {result.retcode})"
-        raise _probe_failure(result.timed_out, f"{rung.failed}: {detail}")
+        if silent is not None and silent != script:
+            detail = f"{silent.split(' ', 1)[0]} gave no answer, then {detail}"
+        raise _probe_failure(result, f"{rung.failed}: {detail}", unanswered=silent is not None)
     return read_rung_answer(
         result.output, rung=rung.name, what=f"{rung.name} free port", kind=_PORT
     )
@@ -1546,7 +1565,7 @@ class NcFileTransfer(UnixFileTransfer):
             raise ValueError("nc_port_strategy is 'custom' but nc_port_cmd is None")
         result = await (run or self._control_run)(self._nc_port_cmd)
         if result.retcode != 0:
-            raise _probe_failure(result.timed_out, f"Custom port command failed: {result.output}")
+            raise _probe_failure(result, f"Custom port command failed: {result.output}")
         return read_value(result.output, _PORT, what="custom port command's port")
 
     def _release_port(self, port: int) -> None:

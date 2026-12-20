@@ -2132,6 +2132,7 @@ member	otto.host:DockerContainerHost.log_dest	method	sync	KO:dest:N
 member	otto.host:DockerContainerHost.login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:DockerContainerHost.logout	method	coroutine	-
 member	otto.host:DockerContainerHost.ls	method	coroutine	PK:path:S:"." KO:all:B:false
+member	otto.host:DockerContainerHost.measuring	method	asyncgen	-
 member	otto.host:DockerContainerHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:DockerContainerHost.mount_for	method	sync	KO:container_path:-
 member	otto.host:DockerContainerHost.mounts	field
@@ -2319,6 +2320,7 @@ member	otto.host:EmbeddedHost.login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:EmbeddedHost.logout	method	coroutine	-
 member	otto.host:EmbeddedHost.ls	method	coroutine	PK:path:S:"." KO:all:B:false
 member	otto.host:EmbeddedHost.max_filename_len	field
+member	otto.host:EmbeddedHost.measuring	method	asyncgen	-
 member	otto.host:EmbeddedHost.metadata	field
 member	otto.host:EmbeddedHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:EmbeddedHost.mv	method	coroutine	PK:src:- PK:dst:-
@@ -2917,6 +2919,7 @@ member	otto.host:LocalHost.log_dest	method	sync	KO:dest:N
 member	otto.host:LocalHost.login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:LocalHost.logout	method	coroutine	-
 member	otto.host:LocalHost.ls	method	coroutine	PK:path:S:"." KO:all:B:false
+member	otto.host:LocalHost.measuring	method	asyncgen	-
 member	otto.host:LocalHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:LocalHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:LocalHost.name	field
@@ -3037,6 +3040,7 @@ member	otto.host:PosixFileOps.cp	method	coroutine	PK:src:- PK:dst:- KO:recursive
 member	otto.host:PosixFileOps.exists	method	coroutine	PK:path:-
 member	otto.host:PosixFileOps.glob	method	coroutine	PK:pattern:-
 member	otto.host:PosixFileOps.ls	method	coroutine	PK:path:S:"." KO:all:B:false
+member	otto.host:PosixFileOps.measuring	method	asyncgen	-
 member	otto.host:PosixFileOps.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:PosixFileOps.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:PosixFileOps.probe	method	coroutine	KO:user:N KO:scan_ports:N
@@ -3049,6 +3053,7 @@ name	otto.host:PosixPrivilege	class
 mro	otto.host:PosixPrivilege	-
 call	otto.host:PosixPrivilege	sync	@manifest:construct=false
 member	otto.host:PosixPrivilege.as_user	method	asyncgen	KO:user:S:"root" KO:password:N
+member	otto.host:PosixPrivilege.measuring	method	asyncgen	-
 member	otto.host:PosixPrivilege.probe	method	coroutine	KO:user:N KO:scan_ports:N
 member	otto.host:PosixPrivilege.root_work_needs_sudo	method	sync	-
 member	otto.host:PosixPrivilege.switch_user	method	coroutine	KO:user:S:"" KO:password:N
@@ -3700,6 +3705,7 @@ member	otto.host:UnixHost.logout	method	coroutine	-
 member	otto.host:UnixHost.ls	method	coroutine	PK:path:S:"." KO:all:B:false
 member	otto.host:UnixHost.lsmod	method	coroutine	-
 member	otto.host:UnixHost.max_filename_len	field
+member	otto.host:UnixHost.measuring	method	asyncgen	-
 member	otto.host:UnixHost.metadata	field
 member	otto.host:UnixHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:UnixHost.mv	method	coroutine	PK:src:- PK:dst:-
@@ -3907,6 +3913,7 @@ member	otto.host:Userland.sudo_form_known	method	sync	KO:login:-
 member	otto.host:Userland.sudo_form_settled	method	sync	KO:login:-
 member	otto.host:Userland.sudo_form_unread	method	sync	KO:login:-
 member	otto.host:Userland.timeout_style	property:g--
+member	otto.host:Userland.verify	method	coroutine	PK:declared:- KO:command_frame:- KO:acts_as_root:-
 abstract	otto.host:Userland	@final @manifest:subclass=false
 name	otto.host:WorkShellLines	class
 mro	otto.host:WorkShellLines	-
@@ -4029,6 +4036,7 @@ member	otto.host:ZephyrHost.login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:ZephyrHost.logout	method	coroutine	-
 member	otto.host:ZephyrHost.ls	method	coroutine	PK:path:S:"." KO:all:B:false
 member	otto.host:ZephyrHost.max_filename_len	field
+member	otto.host:ZephyrHost.measuring	method	asyncgen	-
 member	otto.host:ZephyrHost.metadata	field
 member	otto.host:ZephyrHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:ZephyrHost.mv	method	coroutine	PK:src:- PK:dst:-

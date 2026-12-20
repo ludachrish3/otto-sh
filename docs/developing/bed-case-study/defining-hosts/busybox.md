@@ -23,7 +23,7 @@ otto the host has no `bash`. `busybox()` takes either as its `os=` argument
 and uses `ashOnUnix` when it is given none.
 
 `busyboxPin` is the probe's answers on a 1.21.1 guest, written down: a
-**pin**, every value declared, none left for the probe. `busybox()` writes
+**pin**, every value declared, none left for ordinary commands to ask. `busybox()` writes
 the pin it is given as the host's `userland_options`, and writes none when
 it is given none. The oldest guest pins `busyboxPin` with two answers
 changed, merged over it the same way `racked(3) { ... }` is:
@@ -49,14 +49,16 @@ the two):
 :end-before: "// doc: end bb1350"
 ```
 
-On a pinned host the probe asks nothing. Here it is on `bb1350-qemu` (the
+On a pinned host, ordinary commands ask nothing; `probe` still measures
+every value and judges each declared one. Here it is on `bb1350-qemu` (the
 element name plus the board otto appends):
 
 ```{literalinclude} ../../../examples/captures/probe-bb1350.txt
 :language: text
 ```
 
-Every source is `declared`: the entry told otto, otto asked nothing. A new
+Every row has a declared value, and its verdict says whether the guest
+bears it out ({ref}`probe-verdicts`). A new
 BusyBox build is one more `busybox(...)` call in the `elements` list of
 {ref}`the lab document <bed-lab-document>` at the end of the file. Leave the
 pin out, as in `busybox(5, '1.36.1')`, so otto probes every capability; then

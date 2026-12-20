@@ -330,3 +330,9 @@ id = "why-did-cache-rebuild"
 ask = "How can I see why otto's completion cache was rebuilt, and whether a background rebuild failed?"
 answers = ["cli/cache/index"]
 source = "a task for #2171: otto cache info shows each sub-cache's last stale reason and failed build"
+
+[[task]]
+id = "probe-exits-3"
+ask = "Our script that checks every lab host now fails because the host probe command exits with code 3. What does that mean, and how do I fix the lab file?"
+answers = ["cli/host/capabilities/userland", "cli/host/capabilities/protocols", "configuration/lab/probing-hosts"]
+source = "#2276: probe verifies the declared lab data and exits 3 where it cannot work"

@@ -552,7 +552,7 @@ async def test_the_check_stays_out_of_the_verdicts(monkeypatch):
     assert all(v.protocol in {c.protocol for c in unix.cands} for v in unix.rows)
     assert (ALIAS_OWN, True) in calls
 
-    async def own(host, timeout, *, who=None):
+    async def own(host, timeout, *, who=None, login=None):
         return LoginOutcome("supported", "login <local>: session opened")
 
     async def inventory(run, *, elevate):

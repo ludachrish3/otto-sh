@@ -2003,7 +2003,11 @@ expect_exit = 1
 argv = ["env", "OTTOPATH={tmp}/skills-unknown-key", "{otto}", "lab", "list"]
 
 # A probe that cannot connect (otto-labs): a host on 127.0.0.1 whose every
-# port is 9, which nothing serves, so each dial is refused at once.
+# port is 9, which nothing serves, so each dial is refused at once. The entry
+# writes port 9 for ssh, telnet and ftp and writes both menus, and each
+# protocol is closed there, so the probe exits 3: three declared menu entries
+# that cannot work (ssh, telnet and ftp). Every term is dead, so the pin leaves
+# valid_terms as written and says why.
 [[capture]]
 id = "skills-probe-unreachable-copy"
 labless = true
@@ -2016,11 +2020,12 @@ id = "skills-probe-unreachable-write"
 labless = true
 project = "agent-skills"
 record = false
-argv = ["{python}", "-c", "import sys; open(sys.argv[1], 'w').write(sys.argv[2])", "{tmp}/skills-probe/lab_data/lab.json", '''{"labs": {"bench": {}}, "elements": [{"name": "devbox", "labs": ["bench"], "hosts": [{"ip": "127.0.0.1", "os_type": "unix", "creds": [{"login": "dev", "password": "secret"}], "ssh_options": {"port": 9}, "telnet_options": {"port": 9}, "ftp_options": {"port": 9}, "snmp": {"port": 9}}]}]}
+argv = ["{python}", "-c", "import sys; open(sys.argv[1], 'w').write(sys.argv[2])", "{tmp}/skills-probe/lab_data/lab.json", '''{"labs": {"bench": {}}, "elements": [{"name": "devbox", "labs": ["bench"], "hosts": [{"ip": "127.0.0.1", "os_type": "unix", "creds": [{"login": "dev", "password": "secret"}], "valid_terms": ["ssh", "telnet"], "valid_transfers": ["scp", "sftp", "ftp", "nc"], "ssh_options": {"port": 9}, "telnet_options": {"port": 9}, "ftp_options": {"port": 9}, "snmp": {"port": 9}}]}]}
 ''']
 
 [[capture]]
 id = "skills-probe-unreachable"
 labless = true
 project = "agent-skills"
+expect_exit = 3
 argv = ["env", "OTTOPATH={tmp}/skills-probe", "{otto}", "--lab", "bench", "host", "devbox", "probe"]
