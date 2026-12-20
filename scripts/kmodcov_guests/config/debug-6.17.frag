@@ -57,3 +57,7 @@ CONFIG_DEBUG_PAGEALLOC_ENABLE_DEFAULT=y
 CONFIG_CSD_LOCK_WAIT_DEBUG_DEFAULT=y
 CONFIG_PAGE_TABLE_CHECK_ENFORCED=y
 CONFIG_IRQ_TIME_ACCOUNTING=y
+# Module versions off, so a module built against the published tree loads.
+# CONFIG_MODVERSIONS is not set
+# EXPERT selects DEBUG_KERNEL on these kernels: it lives with the debug options.
+CONFIG_EXPERT=y

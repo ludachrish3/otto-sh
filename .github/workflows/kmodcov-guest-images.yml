@@ -70,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$ONLY" ]; then
-            [[ "$ONLY" =~ ^kg[0-9]+-(32|64)(-gcov)?( kg[0-9]+-(32|64)(-gcov)?)*$ ]] \
+            [[ "$ONLY" =~ ^kg[0-9]+-(32|64)(-gcov|-plain)?( kg[0-9]+-(32|64)(-gcov|-plain)?)*$ ]] \
               || { echo "only must be guest ids separated by single spaces" >&2; exit 1; }
             known=$(jq -r '.kernels | to_entries[] | .key, (.key + "-" + ((.value.variants // {}) | keys_unsorted[]))' scripts/kmodcov_guests/recipe.json)
             for id in $ONLY; do

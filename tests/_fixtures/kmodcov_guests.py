@@ -43,13 +43,20 @@ def guest_ids(recipe: dict) -> "list[str]":
     return ids
 
 
+_REPLACED = ("frags", "cmdline", "checks", "check_notes", "required")
+"""The keys a replacing variant supplies whole, inheriting none of them from its base."""
+
+
 def kernel_entry(recipe: dict, gid: str) -> dict:
     """Return the recipe entry of *gid*; a variant id gets a new, merged entry.
 
     A base id returns the recipe's own object. A variant ``<base>-<name>`` is its
-    base without ``variants``, with the variant's ``frags`` and ``checks`` after
-    the base's, its ``check_notes`` laid over the base's, and ``variant`` naming
-    it. The recipe is never changed. An unknown id is a KeyError naming every id.
+    base without ``variants``, with ``variant`` naming it. A variant marked
+    ``"replace": true`` supplies ``frags``, ``cmdline``, ``checks``, ``check_notes``
+    and ``required`` whole (one it leaves out is empty) and any other key it names
+    over the base's. Any other variant puts its ``frags`` and ``checks`` after the
+    base's and lays its ``check_notes`` over the base's. The recipe is never
+    changed. An unknown id is a KeyError naming every id.
     """
     kernels = recipe["kernels"]
     if gid in kernels:
@@ -58,12 +65,19 @@ def kernel_entry(recipe: dict, gid: str) -> dict:
         for name, extra in kernel.get("variants", {}).items():
             if gid == f"{key}-{name}":
                 merged = {k: v for k, v in kernel.items() if k != "variants"}
-                merged["frags"] = [*kernel.get("frags", []), *extra.get("frags", [])]
-                merged["checks"] = [*kernel.get("checks", []), *extra.get("checks", [])]
-                merged["check_notes"] = {
-                    **kernel.get("check_notes", {}),
-                    **extra.get("check_notes", {}),
-                }
+                if extra.get("replace"):
+                    for field in _REPLACED:
+                        merged[field] = extra.get(field, {} if field == "check_notes" else [])
+                    merged.update(
+                        (k, v) for k, v in extra.items() if k not in (*_REPLACED, "replace")
+                    )
+                else:
+                    merged["frags"] = [*kernel.get("frags", []), *extra.get("frags", [])]
+                    merged["checks"] = [*kernel.get("checks", []), *extra.get("checks", [])]
+                    merged["check_notes"] = {
+                        **kernel.get("check_notes", {}),
+                        **extra.get("check_notes", {}),
+                    }
                 merged["variant"] = name
                 return merged
     raise KeyError(f"{gid} is not a guest id; the ids are {', '.join(guest_ids(recipe))}")
@@ -237,6 +251,27 @@ def published_guests() -> "tuple[str, ...]":
     """
     assets = _load_pins()["assets"]
     return tuple(g for g in guest_ids(load_guest_recipe()) if f"{g}.bzImage" in assets)
+
+
+AWAITING_RELEASE: "frozenset[str]" = frozenset(
+    {
+        "kg2616-64-plain",
+        "kg2616-32-plain",
+        "kg2625-64-plain",
+        "kg2625-32-plain",
+        "kg2632-64-plain",
+        "kg313-64-plain",
+        "kg44-64-plain",
+        "kg54-64-plain",
+        "kg515-64-plain",
+        "kg515-32-plain",
+        "kg617-64-plain",
+    }
+)
+"""The recipe ids built but not yet published: exactly the recipe ids not pinned.
+
+Publishing a guest (or several) removes its id here in the same commit as its pins.
+"""
 
 
 _TREE_ID_EXCEPTIONS = {"kg2632-64": "2.6.32-guest"}

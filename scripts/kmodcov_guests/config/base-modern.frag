@@ -1,12 +1,14 @@
 # Every guest from 3.13 on: base.frag's machine (initramfs only, serial
 # console, modules that unload, more than one CPU, preemption) without the
 # symbols these kernels dropped or renamed: EXPERIMENTAL and HOTPLUG are gone,
-# EMBEDDED became EXPERT. MULTIUSER (4.4 on) brings back users and groups,
-# which allnoconfig leaves off. SLUB is the allocator, never SLAB. ACPI with
-# the PM timer and HPET gives the clock a calibration reference, as on 2.6.32.
-# Module versions and signing stay off so a module built against the published
-# tree loads. A symbol the tree does not have is reported and otherwise ignored.
-CONFIG_EXPERT=y
+# and EMBEDDED became EXPERT, which the debug fragments set (it selects
+# DEBUG_KERNEL, so a plain image goes without). MULTIUSER (4.4 on) brings back
+# users and groups, which allnoconfig leaves off. SLUB is the allocator, never
+# SLAB. ACPI with the PM timer and HPET gives the clock a calibration
+# reference, as on 2.6.32. Module signing stays off so a module built against
+# the published tree loads; module versions are each image's own choice (off
+# in the debug fragments, on in plain.frag). A symbol the tree does not have
+# is reported and otherwise ignored.
 CONFIG_MULTIUSER=y
 # The 4.4 and later guests take their interrupt routing from the firmware's MP
 # table (pci=noacpi).
@@ -48,5 +50,4 @@ CONFIG_PM=y
 CONFIG_ACPI=y
 CONFIG_X86_PM_TIMER=y
 CONFIG_HPET_TIMER=y
-# CONFIG_MODVERSIONS is not set
 # CONFIG_MODULE_SIG is not set

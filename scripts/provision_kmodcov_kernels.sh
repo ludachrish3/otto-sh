@@ -173,29 +173,42 @@ GNU_CHECK="rust_only=' $GNU_RUST_ONLY '"'; for p in /usr/bin/*; do [ -L "$p" ] |
 # the two together).
 GUESTS=(
   "2.6.16-x86_64|kg2616-64|x86_64|2.6.32|gcov-4.7"
+  "2.6.16-x86_64-plain|kg2616-64-plain|x86_64|2.6.32|gcov-4.7"
   "2.6.16-i386|kg2616-32|i386|2.6.32|gcov-4.7"
+  "2.6.16-i386-plain|kg2616-32-plain|i386|2.6.32|gcov-4.7"
   "2.6.25-x86_64|kg2625-64|x86_64|2.6.32|gcov-4.7"
+  "2.6.25-x86_64-plain|kg2625-64-plain|x86_64|2.6.32|gcov-4.7"
   "2.6.25-i386|kg2625-32|i386|2.6.32|gcov-4.7"
+  "2.6.25-i386-plain|kg2625-32-plain|i386|2.6.32|gcov-4.7"
   "2.6.32-guest|kg2632-64|x86_64|2.6.32|gcov-4.7"
+  "2.6.32-x86_64-plain|kg2632-64-plain|x86_64|2.6.32|gcov-4.7"
   "3.13-x86_64|kg313-64|x86_64|3.13-amd64|gcov-4.8"
   "3.13-x86_64-gcov|kg313-64-gcov|x86_64|3.13-amd64|gcov-4.8"
+  "3.13-x86_64-plain|kg313-64-plain|x86_64|3.13-amd64|gcov-4.8"
   "4.4-x86_64|kg44-64|x86_64|4.4-amd64|gcov-5"
   "4.4-x86_64-gcov|kg44-64-gcov|x86_64|4.4-amd64|gcov-5"
+  "4.4-x86_64-plain|kg44-64-plain|x86_64|4.4-amd64|gcov-5"
   "5.4-x86_64|kg54-64|x86_64|5.4-amd64|gcov-9"
   "5.4-x86_64-gcov|kg54-64-gcov|x86_64|5.4-amd64|gcov-9"
+  "5.4-x86_64-plain|kg54-64-plain|x86_64|5.4-amd64|gcov-9"
   "5.15-x86_64|kg515-64|x86_64|5.15-amd64|gcov-11"
   "5.15-x86_64-gcov|kg515-64-gcov|x86_64|5.15-amd64|gcov-11"
+  "5.15-x86_64-plain|kg515-64-plain|x86_64|5.15-amd64|gcov-11"
   "5.15-i386|kg515-32|i386|5.15-amd64|gcov-11"
   "5.15-i386-gcov|kg515-32-gcov|i386|5.15-amd64|gcov-11"
+  "5.15-i386-plain|kg515-32-plain|i386|5.15-amd64|gcov-11"
   "6.17-x86_64|kg617-64|x86_64|6.17-amd64-gnu|gcov-15"
   "6.17-x86_64-gcov|kg617-64-gcov|x86_64|6.17-amd64-gnu|gcov-15"
+  "6.17-x86_64-plain|kg617-64-plain|x86_64|6.17-amd64-gnu|gcov-15"
 )
 
 # Every id the script knows: the Makefile's KMODCOV_KERNELS order (oldest first; x86_64-cross is
 # not here), then the newer guests' trees in recipe order.
 inventory=(2.6.16-x86_64 2.6.16-i386 2.6.25-x86_64 2.6.25-i386 2.6.32 2.6.32-guest 3.13 4.4 5.4 5.15 6.17
-  3.13-x86_64 3.13-x86_64-gcov 4.4-x86_64 4.4-x86_64-gcov 5.4-x86_64 5.4-x86_64-gcov
-  5.15-x86_64 5.15-x86_64-gcov 5.15-i386 5.15-i386-gcov 6.17-x86_64 6.17-x86_64-gcov)
+  2.6.16-x86_64-plain 2.6.16-i386-plain 2.6.25-x86_64-plain 2.6.25-i386-plain 2.6.32-x86_64-plain
+  3.13-x86_64 3.13-x86_64-gcov 3.13-x86_64-plain 4.4-x86_64 4.4-x86_64-gcov 4.4-x86_64-plain
+  5.4-x86_64 5.4-x86_64-gcov 5.4-x86_64-plain 5.15-x86_64 5.15-x86_64-gcov 5.15-x86_64-plain
+  5.15-i386 5.15-i386-gcov 5.15-i386-plain 6.17-x86_64 6.17-x86_64-gcov 6.17-x86_64-plain)
 
 # clang 21.1.8 for arm64, as the inputs release names it (pins: the `inputs` section).
 CLANG_SUFFIX="21.1.8___20251221032922_2078da43e25a-1_exp1_20251221153059.70_arm64.deb"

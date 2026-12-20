@@ -36,8 +36,10 @@ from scripts.build_kmodcov_guest_images import (
     build_image_name,
     build_initramfs_bytes,
     column_unready,
+    config_violations,
     console_findings,
     deterministic_tar_xz,
+    effective_config,
     fetch,
     frag_lines,
     host_cc,
@@ -222,6 +224,13 @@ _DEBUG_ALWAYS = [
     "CONFIG_MODULE_UNLOAD",
     "CONFIG_PCI",
 ]
+
+
+@pytest.mark.parametrize("gid", [g for g in GUEST_IDS if not g.endswith("-plain")])
+def test_every_non_plain_id_has_exactly_one_debug_frag(gid):
+    frags = kernel_entry(load_recipe(), gid)["frags"]
+    assert len([f for f in frags if f.startswith("debug-")]) == 1, frags
+    assert "plain.frag" not in frags
 
 
 @pytest.mark.parametrize("gid", _FIVE)
@@ -1418,7 +1427,9 @@ GOLDEN_TREE: list[list[str]] = [
 
 
 def _record_text(gid: str, recipe: dict) -> str:
-    kernel = recipe["kernels"][gid]
+    # The first landing's entries had no variants; a 2.6 entry's only variant, plain,
+    # replaces every list and so stays out of the base's record.
+    kernel = {k: v for k, v in recipe["kernels"][gid].items() if k != "variants"}
     build_image = GOLDEN_BUILD_IMAGE
     return (
         json.dumps(
@@ -1511,7 +1522,8 @@ def test_the_source_record_of_a_2_6_guest_does_not_move(gid):
 @pytest.mark.parametrize("gid", _FIVE)
 def test_the_2_6_entries_carry_only_the_first_landings_keys(gid):
     keys = {"version", "source", "arch", "cc", "patches", "frags", "checks", "check_notes"}
-    assert set(load_recipe()["kernels"][gid]) == keys
+    assert set(load_recipe()["kernels"][gid]) == keys | {"variants"}
+    assert list(load_recipe()["kernels"][gid]["variants"]) == ["plain"]
 
 
 def test_the_smoke_machine_is_still_256_mb_two_sockets():
@@ -2528,6 +2540,10 @@ def test_only_the_3_13_guest_keeps_acpi_interrupt_routing(gid):
     entry = kernel_entry(load_recipe(), gid)
     major, minor = (int(n) for n in entry["version"].split(".")[:2])
     words = entry.get("cmdline", [])
+    if entry.get("variant") == "plain":
+        # A plain kernel has no checks to slow it, and its command line is empty.
+        assert words == []
+        return
     skips_acpi = (major, minor) >= (4, 16) or "kasan.frag" in entry["frags"]
     assert ("pci=noacpi" in words) == skips_acpi
     if skips_acpi:
@@ -2542,7 +2558,10 @@ def _expected_checks(gid):
 
 
 def test_the_guest_ids_are_the_five_then_the_milestones_each_with_gcov():
-    assert [*_FIVE, *(i for m in _MILESTONES for i in (m, f"{m}-gcov"))] == GUEST_IDS
+    assert [
+        *(i for g in _FIVE for i in (g, f"{g}-plain")),
+        *(i for m in _MILESTONES for i in (m, f"{m}-gcov", f"{m}-plain")),
+    ] == GUEST_IDS
     assert list(load_recipe()["kernels"]) == [*_FIVE, *_MILESTONES]
 
 
@@ -2562,7 +2581,7 @@ def test_each_check_comes_from_its_named_fragment_or_from_none(gid):
     # Values too: an activation symbol spelled "# CONFIG_X is not set" must not pass.
     assert debug == {f"CONFIG_{s}": "y" for s in DEBUG[ver]} | {
         f"CONFIG_{p.split('=')[0]}": p.split("=", 1)[1] for p in PREREQ[ver]
-    }
+    } | {"CONFIG_MODVERSIONS": None, "CONFIG_EXPERT": "y"}
     kasan = {s for s, _ in frag_lines([RECIPE_DIR / "config" / "kasan.frag"])}
     assert kasan == {f"CONFIG_{s}" for s in KASAN_FRAG}
     in_frags = {s for s, _ in frag_lines(kernel_frags(k))}
@@ -2755,6 +2774,60 @@ _GCOV_NOTE = (
 )
 
 
+_PLAIN_NOTE = (
+    "versioned symbols and no debugfs: the image that looks like a field kernel, MODVERSIONS on, "
+    "DEBUG_KERNEL and DEBUG_FS off and no forced module loading"
+)
+_PLAIN_REQUIRED = {
+    "kg2616-64": [],
+    "kg2616-32": ["M686", "HIGHMEM4G"],
+    "kg2625-64": [],
+    "kg2625-32": ["M686", "HIGHMEM4G"],
+    "kg2632-64": ["PM", "ACPI", "X86_PM_TIMER", "HPET_TIMER"],
+    "kg313-64": _NET_REQ,
+    "kg44-64": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE"],
+    "kg54-64": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE"],
+    "kg515-64": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE"],
+    "kg515-32": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE", "M686", "HIGHMEM4G"],
+    "kg617-64": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE"],
+}
+_PLAIN_FRAGS = {
+    "kg2616-64": ["base.frag", "net.frag", "plain.frag"],
+    "kg2616-32": ["base.frag", "net.frag", "plain.frag", "i386.frag"],
+    "kg2625-64": ["base.frag", "net.frag", "plain.frag"],
+    "kg2625-32": ["base.frag", "net.frag", "plain.frag", "i386.frag"],
+    "kg2632-64": ["base.frag", "net.frag", "plain.frag", "clock-2.6.32.frag"],
+    "kg313-64": ["base-modern.frag", "net-modern.frag", "plain.frag", "plain-modern.frag"],
+    "kg44-64": ["base-modern.frag", "net-modern.frag", "plain.frag", "plain-modern.frag"],
+    "kg54-64": ["base-modern.frag", "net-modern.frag", "plain.frag", "plain-modern.frag"],
+    "kg515-64": ["base-modern.frag", "net-modern.frag", "plain.frag", "plain-modern.frag"],
+    "kg515-32": [
+        "base-modern.frag",
+        "net-modern.frag",
+        "plain.frag",
+        "i386.frag",
+        "plain-modern.frag",
+    ],
+    "kg617-64": ["base-modern.frag", "net-modern.frag", "plain.frag", "plain-modern.frag"],
+}
+
+
+def _plain_literal(gid: str) -> dict:
+    return {
+        "replace": True,
+        "frags": _PLAIN_FRAGS[gid],
+        "cmdline": [],
+        "checks": ["MODVERSIONS"],
+        "check_notes": {"MODVERSIONS": _PLAIN_NOTE},
+        "required": _PLAIN_REQUIRED[gid],
+    }
+
+
+@pytest.mark.parametrize("gid", _FIVE)
+def test_a_2_6_plain_variant_is_its_literal_expectation(gid):
+    assert load_recipe()["kernels"][gid]["variants"] == {"plain": _plain_literal(gid)}
+
+
 @pytest.mark.parametrize("gid", _MILESTONES)
 def test_a_milestone_entry_is_its_literal_expectation(gid):
     want = _LITERAL[gid]
@@ -2775,7 +2848,8 @@ def test_a_milestone_entry_is_its_literal_expectation(gid):
             "frags": ["gcov.frag"],
             "checks": ["GCOV_KERNEL"],
             "check_notes": {"GCOV_KERNEL": _GCOV_NOTE},
-        }
+        },
+        "plain": _plain_literal(gid),
     }
     assert machine_options(k)[machine_options(k).index("-m") + 1] == "512"
 
@@ -2816,3 +2890,341 @@ def test_no_fragment_the_32_bit_milestone_lists_sets_a_64_bit_only_prerequisite(
     k = load_recipe()["kernels"]["kg515-32"]
     symbols = {s for s, _ in frag_lines(kernel_frags(k))}
     assert not symbols & {"CONFIG_KASAN", "CONFIG_SPARSEMEM_MANUAL", "CONFIG_SPARSEMEM_VMEMMAP"}
+
+
+# The plain images: versioned symbols, no debugfs and no debug options, one per base.
+_BASES = [*_FIVE, *_MILESTONES]
+_PLAIN = [f"{g}-plain" for g in _BASES]
+_I386_BASES = ["kg2616-32", "kg2625-32", "kg515-32"]
+_RESOLVED_BEFORE = Path(__file__).parent / "data" / "kmodcov_debug_resolved_config.json"
+_TOY = {
+    "kernels": {
+        "kgT-64": {
+            "version": "9.9.9",
+            "source": {"url": "https://x/t", "sha256": "0" * 64},
+            "arch": "x86_64",
+            "cc": "gcc",
+            "patches": ["p.patch"],
+            "frags": ["base.frag", "debug.frag"],
+            "cmdline": ["a=1"],
+            "checks": ["DEBUG_KERNEL"],
+            "check_notes": {"X": "x"},
+            "required": ["R"],
+            "smoke": {"memory_mb": 512},
+            "variants": {
+                "gcov": {"frags": ["gcov.frag"], "checks": ["GCOV_KERNEL"]},
+                "plain": {
+                    "replace": True,
+                    "frags": ["base.frag", "plain.frag"],
+                    "cmdline": [],
+                    "checks": ["MODVERSIONS"],
+                    "check_notes": {"MODVERSIONS": "m"},
+                    "required": ["S"],
+                },
+            },
+        }
+    }
+}
+
+
+def test_a_replacing_variant_takes_its_own_lists():
+    before = json.dumps(_TOY, sort_keys=True)
+    v = kernel_entry(_TOY, "kgT-64-plain")
+    assert v["frags"] == ["base.frag", "plain.frag"]
+    assert v["cmdline"] == []
+    assert v["checks"] == ["MODVERSIONS"]
+    assert v["check_notes"] == {"MODVERSIONS": "m"}
+    assert v["required"] == ["S"]
+    assert v["variant"] == "plain"
+    base = _TOY["kernels"]["kgT-64"]
+    for key in ("version", "source", "arch", "cc", "patches", "smoke"):
+        assert v[key] == base[key], key
+    assert set(v) == (set(base) - {"variants"}) | {"variant"}
+    assert json.dumps(_TOY, sort_keys=True) == before
+    assert guest_ids(_TOY) == ["kgT-64", "kgT-64-gcov", "kgT-64-plain"]
+
+
+def test_a_replacing_variant_without_a_list_has_it_empty():
+    toy = json.loads(json.dumps(_TOY))
+    toy["kernels"]["kgT-64"]["variants"]["plain"] = {"replace": True, "frags": ["plain.frag"]}
+    v = kernel_entry(toy, "kgT-64-plain")
+    assert (v["cmdline"], v["checks"], v["check_notes"], v["required"]) == ([], [], {}, [])
+
+
+def _gcov_twin_recorded(base: dict) -> dict:
+    """Today's merge of a gcov twin, written out independently of ``kernel_entry``."""
+    merged = {k: v for k, v in base.items() if k != "variants"}
+    extra = base["variants"]["gcov"]
+    merged["frags"] = [*base["frags"], *extra["frags"]]
+    merged["checks"] = [*base["checks"], *extra["checks"]]
+    merged["check_notes"] = {**base["check_notes"], **extra["check_notes"]}
+    merged["variant"] = "gcov"
+    return merged
+
+
+@pytest.mark.parametrize("gid", _MILESTONES)
+def test_an_appending_variant_is_unchanged(gid):
+    r = load_recipe()
+    assert kernel_entry(r, f"{gid}-gcov") == _gcov_twin_recorded(r["kernels"][gid])
+
+
+def test_every_base_has_a_plain_variant_after_its_others():
+    r = load_recipe()
+    assert [g for g in GUEST_IDS if g.endswith("-plain")] == _PLAIN
+    for gid in _BASES:
+        assert list(r["kernels"][gid]["variants"])[-1] == "plain", gid
+        assert r["kernels"][gid]["variants"]["plain"]["replace"] is True, gid
+    assert len(GUEST_IDS) == 28
+
+
+@pytest.mark.parametrize("gid", _PLAIN)
+def test_every_base_has_a_plain_variant_with_no_debug_fragment(gid):
+    base = gid.removesuffix("-plain")
+    k = kernel_entry(load_recipe(), gid)
+    assert k["variant"] == "plain"
+    assert "plain.frag" in k["frags"]
+    assert not [f for f in k["frags"] if f.startswith("debug-")], k["frags"]
+    assert "kasan.frag" not in k["frags"]
+    assert "gcov.frag" not in k["frags"]
+    assert k["cmdline"] == []
+    assert ("clock-2.6.32.frag" in k["frags"]) == (base == "kg2632-64")
+    assert ("i386.frag" in k["frags"]) == (base in _I386_BASES)
+    assert k["checks"] == ["MODVERSIONS"]
+    assert "field kernel" in k["check_notes"]["MODVERSIONS"]
+    assert "allow_debug_kernel" not in k
+
+
+def test_the_plain_fragment_is_its_literal_text():
+    assert (RECIPE_DIR / "config" / "plain.frag").read_text() == (
+        "CONFIG_MODVERSIONS=y\n"
+        "# CONFIG_DEBUG_FS is not set\n"
+        "# CONFIG_DEBUG_KERNEL is not set\n"
+        "CONFIG_MAGIC_SYSRQ=y\n"
+    )
+
+
+@pytest.mark.parametrize("gid", _PLAIN)
+def test_plain_effective_config_requires_modversions_and_forbids_debugfs(gid):
+    k = kernel_entry(load_recipe(), gid)
+    eff = effective_config(k)
+    assert "CONFIG_MODVERSIONS" in eff.required
+    assert not eff.required & {"CONFIG_DEBUG_FS", "CONFIG_DEBUG_KERNEL"}
+    modern = {"CONFIG_EMBEDDED"} if not k["version"].startswith("2.6.") else set()
+    assert eff.absent == {
+        "CONFIG_DEBUG_FS",
+        "CONFIG_MODULE_FORCE_LOAD",
+        "CONFIG_DEBUG_KERNEL",
+        "CONFIG_EXPERT",
+        "CONFIG_DEBUG_HIGHMEM",
+        *modern,
+    }
+    assert eff.frags == tuple(k["frags"])
+    assert eff.cmdline == ()
+    assert eff.checks == ("MODVERSIONS",)
+    assert dict(eff.notes) == k["check_notes"]
+    core = {
+        "CONFIG_SMP",
+        "CONFIG_PREEMPT",
+        "CONFIG_E1000",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_PCI",
+        "CONFIG_INET",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_MODVERSIONS",
+    }
+    own = {f"CONFIG_{c}" for c in [*k["checks"], *k.get("required", [])]}
+    assert eff.required == core | own
+    assert required_symbols(k) == core | own
+    assert not {s for s in eff.required if "DEBUG" in s}, eff.required
+
+
+def test_allowing_debug_kernel_drops_it_from_the_absent_set_only():
+    toy = json.loads(json.dumps(_TOY))
+    toy["kernels"]["kgT-64"]["variants"]["plain"]["allow_debug_kernel"] = True
+    eff = effective_config(kernel_entry(toy, "kgT-64-plain"))
+    assert eff.absent == {
+        "CONFIG_DEBUG_FS",
+        "CONFIG_MODULE_FORCE_LOAD",
+        "CONFIG_EXPERT",
+        "CONFIG_DEBUG_HIGHMEM",
+        "CONFIG_EMBEDDED",
+    }
+
+
+_MODERN_PLAIN = [
+    "kg313-64-plain",
+    "kg44-64-plain",
+    "kg54-64-plain",
+    "kg515-64-plain",
+    "kg515-32-plain",
+    "kg617-64-plain",
+]
+
+
+@pytest.mark.parametrize("gid", _MODERN_PLAIN)
+def test_a_modern_plain_image_lists_plain_modern_last(gid):
+    assert kernel_entry(load_recipe(), gid)["frags"][-1] == "plain-modern.frag"
+
+
+@pytest.mark.parametrize("gid", [g for g in GUEST_IDS if g not in _MODERN_PLAIN])
+def test_no_other_image_lists_plain_modern(gid):
+    assert "plain-modern.frag" not in kernel_entry(load_recipe(), gid)["frags"]
+
+
+def test_the_plain_modern_fragment_sets_exactly_embedded_and_expert_off():
+    lines = frag_lines([RECIPE_DIR / "config" / "plain-modern.frag"])
+    assert lines == [("CONFIG_EMBEDDED", None), ("CONFIG_EXPERT", None)]
+
+
+@pytest.mark.parametrize("gid", ["kg2616-64-plain", "kg2632-64-plain"])
+def test_a_2_6_plain_image_may_keep_embedded(gid):
+    eff = effective_config(kernel_entry(load_recipe(), gid))
+    assert "CONFIG_EMBEDDED" not in eff.absent
+    found = config_violations(_PLAIN_OK + "CONFIG_EMBEDDED=y\n", eff)
+    assert "CONFIG_EMBEDDED is set" not in found
+
+
+def test_a_modern_plain_config_with_embedded_is_a_violation():
+    eff = effective_config(kernel_entry(load_recipe(), "kg54-64-plain"))
+    found = config_violations(_PLAIN_OK + "CONFIG_EMBEDDED=y\n", eff)
+    assert "CONFIG_EMBEDDED is set" in found
+
+
+_NON_DEBUG = {
+    "kg2616-32": {"CONFIG_M686", "CONFIG_HIGHMEM4G"},
+    "kg2625-32": {"CONFIG_M686", "CONFIG_HIGHMEM4G"},
+    "kg2632-64": {"CONFIG_PM", "CONFIG_ACPI", "CONFIG_X86_PM_TIMER", "CONFIG_HPET_TIMER"},
+    "kg313-64": {"CONFIG_ETHERNET", "CONFIG_NET_VENDOR_INTEL", "CONFIG_UNIX98_PTYS"},
+    "kg515-32": {"CONFIG_M686", "CONFIG_HIGHMEM4G", "CONFIG_MULTIUSER", "CONFIG_X86_MPPARSE"},
+}
+
+
+@pytest.mark.parametrize("gid", _BASES)
+def test_plain_keeps_the_non_debug_prerequisites(gid):
+    eff = effective_config(kernel_entry(load_recipe(), f"{gid}-plain"))
+    always = {
+        "CONFIG_SMP",
+        "CONFIG_PREEMPT",
+        "CONFIG_E1000",
+        "CONFIG_PCI",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_INET",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_BLK_DEV_INITRD",
+    }
+    assert always | _NON_DEBUG.get(gid, set()) <= eff.required
+    base = kernel_entry(load_recipe(), gid)
+    debug_set = {
+        s
+        for s, _ in frag_lines(
+            [f for f in kernel_frags(base) if f.name.startswith("debug-") or f.name == "kasan.frag"]
+        )
+    }
+    kept = {f"CONFIG_{s}" for s in base.get("required", [])} - debug_set
+    assert kept <= eff.required
+    assert not (eff.required & debug_set) - {"CONFIG_MODVERSIONS"}
+
+
+@pytest.mark.parametrize("gid", GUEST_IDS)
+def test_a_debug_entry_has_todays_effective_config(gid):
+    k = kernel_entry(load_recipe(), gid)
+    if k.get("variant") == "plain":
+        return
+    eff = effective_config(k)
+    assert eff.absent == frozenset()
+    core = {
+        "CONFIG_SMP",
+        "CONFIG_PREEMPT",
+        "CONFIG_DEBUG_KERNEL",
+        "CONFIG_DEBUG_FS",
+        "CONFIG_E1000",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_PCI",
+        "CONFIG_INET",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_BLK_DEV_INITRD",
+    }
+    own = {f"CONFIG_{c}" for c in [*k["checks"], *k.get("required", [])]}
+    assert eff.required == core | own
+    assert required_symbols(k) == core | own
+    assert eff.cmdline == tuple(k.get("cmdline", []))
+    assert {"CONFIG_DEBUG_KERNEL", "CONFIG_DEBUG_FS"} <= eff.required
+
+
+_PLAIN_OK = (
+    "CONFIG_SMP=y\nCONFIG_PREEMPT=y\nCONFIG_E1000=y\nCONFIG_MODULE_UNLOAD=y\nCONFIG_PCI=y\n"
+    "CONFIG_INET=y\nCONFIG_SERIAL_8250_CONSOLE=y\nCONFIG_BLK_DEV_INITRD=y\n"
+    "CONFIG_MODVERSIONS=y\n# CONFIG_DEBUG_FS is not set\n# CONFIG_DEBUG_KERNEL is not set\n"
+)
+
+
+def _toy_plain():
+    return effective_config(kernel_entry(_TOY, "kgT-64-plain"))
+
+
+def test_a_plain_config_with_debug_fs_is_a_violation():
+    text = _PLAIN_OK.replace("# CONFIG_DEBUG_FS is not set", "CONFIG_DEBUG_FS=y") + "CONFIG_S=y\n"
+    assert config_violations(text, _toy_plain()) == ["CONFIG_DEBUG_FS is set"]
+
+
+def test_a_plain_config_with_force_load_is_a_violation():
+    text = _PLAIN_OK + "CONFIG_S=y\nCONFIG_MODULE_FORCE_LOAD=y\n"
+    assert config_violations(text, _toy_plain()) == ["CONFIG_MODULE_FORCE_LOAD is set"]
+
+
+def test_a_plain_config_without_modversions_is_a_violation():
+    text = _PLAIN_OK.replace("CONFIG_MODVERSIONS=y", "# CONFIG_MODVERSIONS is not set")
+    assert config_violations(text + "CONFIG_S=y\n", _toy_plain()) == [
+        "CONFIG_MODVERSIONS is not set"
+    ]
+
+
+def test_a_symbol_the_kernel_does_not_know_counts_as_absent():
+    # 2.6.16 has no MODULE_FORCE_LOAD at all: no line for it is not a violation.
+    assert "MODULE_FORCE_LOAD" not in _PLAIN_OK
+    assert config_violations(_PLAIN_OK + "CONFIG_S=y\n", _toy_plain()) == []
+
+
+def test_a_module_valued_absent_symbol_is_a_violation():
+    text = _PLAIN_OK + "CONFIG_S=y\nCONFIG_MODULE_FORCE_LOAD=m\n"
+    assert config_violations(text, _toy_plain()) == ["CONFIG_MODULE_FORCE_LOAD is set"]
+
+
+def test_a_config_refusal_names_the_image_and_what_broke():
+    eff = _toy_plain()
+    bad = _PLAIN_OK.replace("# CONFIG_DEBUG_FS is not set", "CONFIG_DEBUG_FS=y") + "CONFIG_S=y\n"
+    assert config_violations(bad, eff)
+    assert builder.config_refusal("kgT-64-plain", bad, eff) == (
+        "kgT-64-plain: the configuration breaks its promise: ['CONFIG_DEBUG_FS is set']"
+    )
+    assert builder.config_refusal("kgT-64-plain", _PLAIN_OK + "CONFIG_S=y\n", eff) is None
+
+
+def test_moved_lines_leave_every_debug_id_resolved_the_same():
+    """Each published debug image's fragments resolve to the same final assignment per symbol
+    as before any line moved between fragments (the recorded copy)."""
+    recorded = json.loads(_RESOLVED_BEFORE.read_text())
+    r = load_recipe()
+    debug_ids = [g for g in GUEST_IDS if not g.endswith("-plain")]
+    assert sorted(recorded) == sorted(debug_ids)
+    assert len(debug_ids) == 17
+    for gid in debug_ids:
+        resolved = dict(frag_lines(kernel_frags(kernel_entry(r, gid))))
+        assert resolved == recorded[gid], gid
+
+
+def test_the_plain_source_record_and_the_base_record_leave_the_plain_variant_out():
+    r = load_recipe()
+    for gid in _BASES:
+        k = kernel_entry(r, gid)
+        record = json.loads(source_record(gid, k, r, GOLDEN_BUILD_IMAGE))["kernel"]
+        assert "plain" not in record.get("variants", {}), gid
+        if gid in _FIVE:
+            assert "variants" not in record, gid
+        else:
+            assert list(record["variants"]) == ["gcov"], gid
+    plain = json.loads(
+        source_record("kg2616-64-plain", kernel_entry(r, "kg2616-64-plain"), r, GOLDEN_BUILD_IMAGE)
+    )["kernel"]
+    assert plain["variant"] == "plain"

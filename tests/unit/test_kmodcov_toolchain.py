@@ -12,7 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from tests._fixtures.kmodcov_guests import guest_ids, load_guest_recipe
+from tests._fixtures.kmodcov_guests import (
+    AWAITING_RELEASE,
+    guest_ids,
+    load_guest_recipe,
+)
+from tests._fixtures.kmodcov_guests import tree_id as tree_of
 from tests._fixtures.kmodcov_published_all import (  # noqa: F401 -- fixtures
     published_all,
     published_five,
@@ -40,8 +45,15 @@ EXPECTED = {
     "kg515-32-gcov": ("5.15-i386-gcov", "5.15-amd64", "11.4.0", "gcov-11"),
     "kg617-64": ("6.17-x86_64", "6.17-amd64", "15.2.0", "gcov-15"),
     "kg617-64-gcov": ("6.17-x86_64-gcov", "6.17-amd64", "15.2.0", "gcov-15"),
+    "kg2632-64-plain": ("2.6.32-x86_64-plain", "2.6.32", "4.7.3", "gcov-4.7"),
+    "kg515-32-plain": ("5.15-i386-plain", "5.15-amd64", "11.4.0", "gcov-11"),
+    "kg617-64-plain": ("6.17-x86_64-plain", "6.17-amd64", "15.2.0", "gcov-15"),
 }
-MODULE_COLUMN = {"kg617-64": "6.17-amd64-gnu", "kg617-64-gcov": "6.17-amd64-gnu"}
+MODULE_COLUMN = {
+    "kg617-64": "6.17-amd64-gnu",
+    "kg617-64-gcov": "6.17-amd64-gnu",
+    "kg617-64-plain": "6.17-amd64-gnu",
+}
 """The guests whose modules build in another column than the one their kernel built in."""
 
 FIVE = ["2.6.16-x86_64", "2.6.16-i386", "2.6.25-x86_64", "2.6.25-i386", "2.6.32-guest"]
@@ -59,6 +71,19 @@ TWELVE = [
     "6.17-x86_64",
     "6.17-x86_64-gcov",
 ]
+PLAIN_FIVE = [
+    "2.6.16-x86_64-plain",
+    "2.6.16-i386-plain",
+    "2.6.25-x86_64-plain",
+    "2.6.25-i386-plain",
+    "2.6.32-x86_64-plain",
+]
+NEWER = [
+    *PLAIN_FIVE,
+    *(t for i in range(0, len(TWELVE), 2) for t in (*TWELVE[i : i + 2], f"{TWELVE[i]}-plain")),
+]
+"""Every guest tree after today's ids, in recipe order: each base, its gcov, its plain."""
+PLAIN = [t for t in NEWER if t.endswith("-plain")]
 TODAYS_ORDER = [
     "2.6.16-x86_64",
     "2.6.16-i386",
@@ -112,20 +137,29 @@ def test_the_2_6_columns_are_todays():
 
 
 def test_the_inventory_is_todays_order_then_the_new_trees():
-    assert tree_inventory() == [*TODAYS_ORDER, *TWELVE]
+    assert tree_inventory() == [*TODAYS_ORDER, *NEWER]
+    assert len(PLAIN) == 11
 
 
 @pytest.mark.usefixtures("published_five")
 def test_projections_with_five_published():
     assert provisionable_trees() == default_build_trees() == FIVE
-    assert len(supported_trees()) == 17
-    assert supported_trees() == [*FIVE, *TWELVE]
+    assert len(supported_trees()) == 28
+    assert supported_trees() == [*FIVE, *NEWER]
 
 
 @pytest.mark.usefixtures("published_all")
 def test_projections_with_all_published():
-    assert provisionable_trees() == [*FIVE, *TWELVE]
+    assert provisionable_trees() == [*FIVE, *NEWER]
     # The newer guests' trees are built by their cells, never as compile-only columns.
+    assert default_build_trees() == FIVE
+
+
+def test_projections_as_pinned_leave_out_exactly_the_trees_awaiting_release():
+    provisionable = provisionable_trees()
+    assert provisionable == [t for t in supported_trees() if t in provisionable]
+    awaiting = {tree_of(g) for g in AWAITING_RELEASE}
+    assert {t for t in supported_trees() if t not in provisionable} == awaiting
     assert default_build_trees() == FIVE
 
 
