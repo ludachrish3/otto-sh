@@ -344,7 +344,8 @@ def _capture_coverage_report(browser) -> None:  # noqa: ANN001 — playwright im
 
         # Product focus — "agent" pinned from the runs page's product chips,
         # then the root directory page: lib/ carries all of agent's evidence
-        # and product/ none, tier columns read "—" (a product spans tiers).
+        # and product/ none; the tier columns show agent's own per-tier Line %
+        # where it has runs and "—" where it has none.
         page = _open("/runs", "product-chip-agent")
         _tid(page, "product-chip-agent").click()
         _tid(page, "product-chip").wait_for()

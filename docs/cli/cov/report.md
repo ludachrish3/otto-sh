@@ -352,7 +352,8 @@ configure.
   line router-a/firmware did not hit reading
   uncovered](../../_static/generated/coverage-context-focus.png)
 
-- **Product focus** — pin a product from the chip row on the runs page, from
+- (coverage-product-focus)=
+  **Product focus** — pin a product from the chip row on the runs page, from
   the app bar's **⋮** menu, or by hand with `?product=<name>` on the current
   route; it persists per report in `localStorage` the same way a context pin
   does. Like run focus it narrows the **numerator**: only runs tagged with
@@ -368,14 +369,31 @@ configure.
   than guessing — the same rule the ticket-plus-context pair already
   follows.
 
-  A product, unlike a context, **spans tiers**: an `agent` pin gathers that
-  product's e2e captures and its unit views alike. So a bare product pin has
-  no tier colour to lend — file rows tint neutral and the per-tier columns
-  read `—`. Pin a context as well to get the per-tier breakdown back.
+  A product usually **spans tiers**: an `agent` pin gathers that product's
+  e2e captures and its unit views alike. So a bare product pin has no single
+  tier colour to lend, and file rows tint neutral. The per-tier columns show
+  that product's own numbers instead: on the directory page each tier's
+  Line % counts only the lines the product's runs in that tier hit, and on
+  the file page each tier cell shows the product's hits in that tier.
+
+  A tier the product has no runs in reads `—` in the directory tree (the
+  stats card says "no data"); a tier where it has runs but no hits reads
+  `0.0%`. The file page draws both of those cases as `·`, so only the
+  directory page tells them apart. The directory page's Branch % column
+  reads `—`, because branches are not tracked per run; the file page's
+  branch pills ignore the product pin and count every run in the selected
+  tiers.
+
+  Pinning a context as well counts only that context's runs of the product.
+  When the context has captures in more than one tier, the directory page's
+  per-tier columns read `—`; the file page still shows hits per tier. If the
+  context has no runs of the product, neither pin applies, and the report
+  shows its unfocused figures.
 
   ![The directory page with the agent product pinned: lib/ holds all of
-  that product's evidence and product/ none, and the per-tier columns read
-  `—`](../../_static/generated/coverage-product-focus.png)
+  that product's evidence and product/ none, and the per-tier columns show
+  the product's own Line % in the tiers it has runs in and `—` in the
+  rest](../../_static/generated/coverage-product-focus.png)
 
 - **Tickets page** (`#/tickets`) — present only when `[coverage.tickets]`
   is configured (see {ref}`coverage-tickets`); one row per ticket id, sorted

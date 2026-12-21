@@ -649,6 +649,26 @@ describe("RunsPage", () => {
       const card = screen.getByTestId("stats-card");
       expect(card.textContent).toContain("focused: nightly-full · app");
       expect(card.textContent).toContain("Context · Product");
+      // A composed scope keeps its single summary row: no per-tier rows.
+      expect(screen.queryByTestId("stats-row-system")).toBeNull();
+      expect(screen.getByTestId("stats-row-ctx")).toBeTruthy();
+    });
+
+    it("a bare product pin leads the card with its tier rows, real where it has runs", () => {
+      const index = buildProductIndex();
+      window.__OTTO_COV__ = index;
+      renderPage(index);
+
+      fireEvent.click(screen.getByTestId("product-chip-app"));
+
+      // `app` has runs in system only; the summary row stays after the tiers.
+      // The fixture's `app` run hit no line: a real 0.0% of 1836, not "no data".
+      expect(screen.getByTestId("stats-row-system").textContent).toContain("0.0%0/1836");
+      expect(screen.getByTestId("stats-row-unit").textContent).toBe("Unitno datano datano data");
+      expect(screen.getByTestId("stats-row-manual").textContent).toBe(
+        "Manualno datano datano data",
+      );
+      expect(screen.getByTestId("stats-row-ctx")).toBeTruthy();
     });
   });
 });

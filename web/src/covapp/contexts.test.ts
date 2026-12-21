@@ -6,6 +6,7 @@ import {
   groupContexts,
   productEmptiedBySelection,
   resolveScope,
+  runsByTier,
   searchHaystack,
 } from "./contexts";
 import { rowCounts } from "./format";
@@ -662,5 +663,30 @@ describe("searchHaystack", () => {
     const hay = haystackFor({ runs, run_contrib: {} });
     expect(hay.includes("fw-1188".toLowerCase())).toBe(true);
     expect(hay.includes("1188")).toBe(true);
+  });
+});
+
+describe("runsByTier", () => {
+  const runs = [
+    makeRun({ id: 1, tier: "unit" }),
+    makeRun({ id: 2, tier: "e2e" }),
+    makeRun({ id: 3, tier: "unit" }),
+  ];
+
+  it("groups by tier in first-appearance order", () => {
+    expect([...runsByTier(runs)].map(([tier, group]) => [tier, group.map((r) => r.id)])).toEqual([
+      ["unit", [1, 3]],
+      ["e2e", [2]],
+    ]);
+  });
+
+  it("groups one array once: the same Map object comes back", () => {
+    expect(runsByTier(runs)).toBe(runsByTier(runs));
+  });
+
+  it("two arrays with equal content never share a grouping", () => {
+    const copy = [...runs];
+    expect(runsByTier(copy)).not.toBe(runsByTier(runs));
+    expect(runsByTier(copy)).toEqual(runsByTier(runs));
   });
 });

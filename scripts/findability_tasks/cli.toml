@@ -308,6 +308,18 @@ answers = ["cli/cov/report"]
 source = "#2027"
 
 [[task]]
+id = "one-product-coverage-per-tier"
+ask = "We ship two products from one source tree. How much of the code did unit tests cover for just one of them, and how much did system tests?"
+answers = ["cli/cov/report"]
+source = "#2294: a product pin fills the per-tier columns with that product's own figures"
+
+[[task]]
+id = "coverage-report-too-big"
+ask = "Our project is huge and the HTML coverage report has become too large to open. How do I make it smaller?"
+answers = ["cli/cov/thresholds"]
+source = "#2292: the contexts and products switches leave a breakdown out of the report"
+
+[[task]]
 id = "product-check-several-hosts-at-once"
 ask = "My product class remembers something on self inside its installed check, and otto run status gives wrong answers on a lab with several hosts. Is that check called for more than one host at the same time?"
 answers = ["cli/host/capabilities/products"]

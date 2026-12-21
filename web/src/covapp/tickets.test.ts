@@ -367,6 +367,7 @@ describe("ticketTreeRow", () => {
     expect(rows).toEqual([
       {
         key: "ticket",
+        summary: true,
         label: "PROJ-1",
         dotColor: undefined,
         line: [6, 12],
@@ -530,6 +531,7 @@ describe("ticketFileRow", () => {
     expect(rows).toEqual([
       {
         key: "ticket",
+        summary: true,
         label: "PROJ-1",
         dotColor: undefined,
         line: [2, 3],
@@ -568,6 +570,7 @@ describe("ticketFileRow", () => {
     expect(rows).toEqual([
       {
         key: "ticket",
+        summary: true,
         label: "PROJ-1 · manual run",
         dotColor: "green",
         line: [1, 3],

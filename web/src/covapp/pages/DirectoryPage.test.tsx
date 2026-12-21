@@ -408,16 +408,16 @@ describe("DirectoryPage", () => {
       return index;
     }
 
-    it("Lines/Line % come from product_lines; a tier-spanning scope DECLINES every tier cell", () => {
+    it('Lines/Line % come from product_lines; tier cells are the product\'s own, "—" where it has no runs', () => {
       renderProductPinned("product=app");
       const cells = screen.getByTestId("tree-row-file:src/main.c").children;
       expect(cells[1].textContent).toBe("8/20"); // product_lines.app, NOT ctx_lines (6)
       expect(cells[2].textContent).toContain("40.0%");
       expect(cells[3].textContent).toBe("—"); // branch: not tracked per run
-      // A product's hits are spread across tiers this rollup cannot split
-      // back apart: "—" (no data), never a fabricated "0.0%" beside a Lines
-      // cell reading 8/20.
-      expect(cells[4].textContent).toBe("—"); // tier:system
+      // `app`'s only run is in system: its own figure there (product_tier_sets
+      // reads 8 of 20 hits in tier 0), "—" in unit where it has no run —
+      // never a fabricated "0.0%".
+      expect(cells[4].textContent).toContain("40.0%"); // tier:system
       expect(cells[5].textContent).toBe("—"); // tier:unit
     });
 
@@ -450,6 +450,9 @@ describe("DirectoryPage", () => {
       expect(card.textContent).toContain("focused: app");
       expect(card.textContent).toContain("Product");
       expect(screen.getByTestId("stats-row-ctx").textContent).toContain("15/25");
+      // The product's own tier rows lead the summary: system real, unit "—".
+      expect(screen.getByTestId("stats-row-system").textContent).toContain("15/25");
+      expect(screen.getByTestId("stats-row-unit").textContent).not.toContain("/25");
     });
   });
 

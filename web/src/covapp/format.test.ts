@@ -14,6 +14,7 @@ import {
   focusedTreeRow,
   keyColumnLabel,
   lineInScope,
+  lineTierHits,
   type RowFilter,
   rowCounts,
   scopeLine,
@@ -87,25 +88,44 @@ describe("focusedTreeRow under a product scope", () => {
     product_tier_sets: tierSetsFor({ app: 7 }),
   });
 
-  it("a bare product scope reads product_lines and carries no tier dot", () => {
-    const [row] = focusedTreeRow(
-      index,
-      stats,
-      {
-        label: "app",
-        tier: "",
-        runs: [],
-        memberRuns: [],
-        ctxLabel: null,
-        product: "app",
-        readsProductFold: false,
-        emptiedBySelection: false,
-      },
-      EVERY_TIER,
-    );
-    expect(row.label).toBe("app");
-    expect(row.line).toEqual([7, 20]);
-    expect(row.dotColor).toBeUndefined();
+  const appIndex = makeIndex({
+    tier_colors: { system: "green" },
+    products: ["app"],
+    runs: [makeRun({ id: 1, label: "h/app", tier: "system", product: "app" })],
+  });
+
+  it("a bare product scope reads product_lines, carries no tier dot, and leads with its tier rows", () => {
+    const scope = resolveScope(appIndex, null, "app", EVERY_TIER, { contextsRecorded: true });
+    if (scope === undefined) throw new Error("unresolved");
+    const rows = focusedTreeRow(appIndex, stats, scope, EVERY_TIER);
+    // system is the product's only tier: a real figure there, "—" elsewhere.
+    expect(rows.map((r) => r.key)).toEqual(["system", "unit", "ctx"]);
+    expect(rows[0]?.line).toEqual([7, 20]);
+    expect(rows[1]?.line).toBeNull();
+    const row = rows[2];
+    expect(row?.label).toBe("app");
+    expect(row?.line).toEqual([7, 20]);
+    expect(row?.dotColor).toBeUndefined();
+  });
+
+  it("a context's and a composed scope's card keeps its single summary row", () => {
+    const nightlyIndex = makeIndex({
+      tier_colors: { system: "green" },
+      products: ["app"],
+      runs: [
+        makeRun({ id: 1, label: "nightly", tier: "system", product: "app" }),
+        makeRun({ id: 2, label: "nightly", tier: "unit", product: "app" }),
+      ],
+    });
+    for (const product of [null, "app"]) {
+      const scope = resolveScope(nightlyIndex, "nightly", product, EVERY_TIER, {
+        contextsRecorded: true,
+      });
+      if (scope === undefined) throw new Error("unresolved");
+      expect(focusedTreeRow(nightlyIndex, stats, scope, EVERY_TIER).map((r) => r.key)).toEqual([
+        "ctx",
+      ]);
+    }
   });
 
   it("a ctx ∧ product scope reads the context's own count and keeps its tier dot", () => {
@@ -236,6 +256,73 @@ describe("lineInScope", () => {
     expect(
       lineInScope({ hits: {}, branches: [], state: null, product: { app: { system: 2 } } }, ctx),
     ).toBe(false);
+  });
+
+  it("lineTierHits: a product reads its run map per tier, absent where it has no run", () => {
+    const hits = lineTierHits(
+      runHit({ "1": 4, "2": 9, "3": 2 }),
+      onAppScope,
+      onAppScope.memberRuns,
+    );
+    // Run 2 is productless and not a member; `manual` has no `app` run.
+    expect([...hits]).toEqual([
+      ["system", 4],
+      ["unit", 2],
+    ]);
+  });
+
+  it("lineTierHits: contexts off reads each folded tier once; a tier with runs but no hit is 0", () => {
+    const line = {
+      hits: {},
+      branches: [],
+      state: null,
+      product: { app: { system: 4 } },
+      run: { "3": 9 },
+    };
+    expect([...lineTierHits(line, appScope, appScope.memberRuns)]).toEqual([
+      ["system", 4],
+      ["unit", 0],
+    ]);
+  });
+
+  it("lineTierHits reads own keys only: a tier or product named like an Object.prototype member", () => {
+    const protoIndex = makeIndex({
+      products: ["app", "constructor"],
+      runs: [
+        makeRun({ id: 1, label: "h1/app", tier: "unit", product: "app" }),
+        makeRun({ id: 2, label: "h2/app", tier: "toString", product: "app" }),
+        makeRun({ id: 3, label: "h3/c", tier: "unit", product: "constructor" }),
+      ],
+    });
+    const off = resolveScope(protoIndex, null, "app", EVERY_TIER, {
+      contextsRecorded: false,
+    }) as FocusScope;
+    const on = resolveScope(protoIndex, null, "app", EVERY_TIER, {
+      contextsRecorded: true,
+    }) as FocusScope;
+    const folded = { hits: {}, branches: [], state: null, product: { app: { unit: 3 } } };
+    const ran = { hits: {}, branches: [], state: null, run: { "1": 3 } };
+    const viaFold = [...lineTierHits(folded, off, off.memberRuns).values()];
+    expect(viaFold).toEqual([3, 0]);
+    expect(viaFold).toEqual([...lineTierHits(ran, on, on.memberRuns).values()]);
+    // A product named `constructor` with no entry on the line reads 0.
+    const ctor = resolveScope(protoIndex, null, "constructor", EVERY_TIER, {
+      contextsRecorded: false,
+    }) as FocusScope;
+    expect([...lineTierHits(folded, ctor, ctor.memberRuns).values()]).toEqual([0]);
+  });
+
+  it("lineTierHits: no line, no hits", () => {
+    expect(lineTierHits(undefined, onAppScope, onAppScope.memberRuns).size).toBe(0);
+  });
+
+  it("lineInScope is the selected runs' tiers only: member-run tiers cut by the pin do not count", () => {
+    const line = runHit({ "1": 4 });
+    expect(lineInScope(line, onAppUnitScope)).toBe(false);
+    expect([...lineTierHits(line, onAppUnitScope, onAppUnitScope.memberRuns)]).toEqual([
+      ["system", 4],
+      ["unit", 0],
+    ]);
   });
 
   it("no line record is never in scope", () => {
@@ -513,21 +600,105 @@ describe("rowCounts under a tier selection", () => {
     expect(counts.tiers["manual"]).toEqual({ line: [0, 4], branch: "na", excluded: true });
   });
 
-  it("a tier-spanning product counts its selected signatures and declines its tier columns", () => {
-    const app: FocusScope = {
-      label: "app",
-      tier: "",
-      runs: [],
-      memberRuns: [],
-      ctxLabel: null,
-      product: "app",
-      readsProductFold: false,
-      emptiedBySelection: false,
-    };
-    const counts = rowCounts(index, stats, { scope: app, ticketActive: false, selection: only(0) });
-    expect(counts.line).toEqual([1, 4]);
-    expect(counts.tiers["system"]?.line).toBe("na");
-    expect(counts.tiers["unit"]?.line).toBe("na");
+  // `app` has runs in system and unit, none in manual. Its signatures overlap
+  // ("0+1": a line both tiers hit) and carry no asserted bits.
+  const productIdx = makeIndex({
+    tier_order: ["system", "unit", "manual"],
+    tier_labels: { system: "System", unit: "Unit", manual: "Manual" },
+    tier_colors: { system: "green", unit: "blue", manual: "grey" },
+    products: ["app"],
+    runs: [
+      makeRun({ id: 1, label: "h1/app", tier: "system", product: "app" }),
+      makeRun({ id: 2, label: "h2/app", tier: "unit", product: "app" }),
+      makeRun({ id: 3, label: "m", tier: "manual", product: "" }),
+    ],
+  });
+  const productScope = (selection: TierSelection, ctx: string | null = null) => {
+    const scope = resolveScope(productIdx, ctx, "app", selection, { contextsRecorded: true });
+    if (scope === undefined) throw new Error("unresolved");
+    return scope;
+  };
+
+  it("a bare product's tier columns are its own per-tier hits; a tier without runs declines", () => {
+    // stats.product_tier_sets.app = {"0+1": 1, "1": 1}: system 1, unit 2.
+    const counts = rowCounts(productIdx, stats, {
+      scope: productScope(EVERY_TIER),
+      ticketActive: false,
+      selection: EVERY_TIER,
+    });
+    expect(counts.line).toEqual([2, 4]);
+    expect(counts.branch).toBe("na");
+    // The line hit in both tiers counts in both columns.
+    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: "na", excluded: false });
+    expect(counts.tiers["unit"]).toEqual({ line: [2, 4], branch: "na", excluded: false });
+    expect(counts.tiers["manual"]).toEqual({ line: "na", branch: "na", excluded: false });
+  });
+
+  it("hide asserted changes nothing: product signatures carry no asserted bits", () => {
+    const filter = (hideAsserted: boolean): RowFilter => ({
+      scope: productScope(EVERY_TIER),
+      ticketActive: false,
+      selection: { indices: null, hideAsserted },
+    });
+    const shown = rowCounts(productIdx, stats, filter(false));
+    expect(rowCounts(productIdx, stats, filter(true))).toEqual(shown);
+  });
+
+  it("a tier pin that leaves a product tier out keeps its real figure, excluded", () => {
+    const selection = only(1);
+    const counts = rowCounts(productIdx, stats, {
+      scope: productScope(selection),
+      ticketActive: false,
+      selection,
+    });
+    expect(counts.line).toEqual([2, 4]);
+    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: "na", excluded: true });
+    expect(counts.tiers["unit"]).toEqual({ line: [2, 4], branch: "na", excluded: false });
+    expect(counts.tiers["manual"]).toEqual({ line: "na", branch: "na", excluded: true });
+  });
+
+  it("a pin that empties the product (manual only) keeps real excluded figures and a 0 summary", () => {
+    const selection = only(2);
+    const scope = productScope(selection);
+    expect(scope.runs).toEqual([]);
+    expect(scope.memberRuns).toHaveLength(2);
+    expect(scope.emptiedBySelection).toBe(true);
+    const counts = rowCounts(productIdx, stats, { scope, ticketActive: false, selection });
+    expect(counts.line).toEqual([0, 4]);
+    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: "na", excluded: true });
+    expect(counts.tiers["unit"]).toEqual({ line: [2, 4], branch: "na", excluded: true });
+    expect(counts.tiers["manual"]?.line).toBe("na");
+  });
+
+  it("a multi-tier context, alone or composed with a product, still declines every tier", () => {
+    const idx = makeIndex({
+      tier_order: ["system", "unit", "manual"],
+      products: ["app"],
+      runs: [
+        makeRun({ id: 1, label: "nightly", tier: "system", product: "app" }),
+        makeRun({ id: 2, label: "nightly", tier: "unit", product: "app" }),
+      ],
+    });
+    for (const product of [null, "app"]) {
+      const scope = resolveScope(idx, "nightly", product, EVERY_TIER, { contextsRecorded: true });
+      if (scope === undefined) throw new Error("unresolved");
+      expect(scope.tier).toBe("");
+      const counts = rowCounts(idx, stats, { scope, ticketActive: false, selection: EVERY_TIER });
+      for (const tier of idx.tier_order) expect(counts.tiers[tier]?.line).toBe("na");
+    }
+  });
+
+  it("a single-tier context: its own tier is the count, every other tier reads 0 of total", () => {
+    const idx = makeIndex({
+      tier_order: ["system", "unit", "manual"],
+      runs: [makeRun({ id: 1, label: "nightly", tier: "system", product: "" })],
+    });
+    const scope = resolveScope(idx, "nightly", null, EVERY_TIER, { contextsRecorded: true });
+    if (scope === undefined) throw new Error("unresolved");
+    const counts = rowCounts(idx, stats, { scope, ticketActive: false, selection: EVERY_TIER });
+    expect(counts.tiers["system"]?.line).toEqual([1, 4]);
+    expect(counts.tiers["unit"]?.line).toEqual([0, 4]);
+    expect(counts.tiers["manual"]?.line).toEqual([0, 4]);
   });
 
   it("tierRows labels the summary row by the pin and marks unselected tiers excluded", () => {

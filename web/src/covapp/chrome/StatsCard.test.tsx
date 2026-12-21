@@ -2,7 +2,7 @@
 // with the "all" row emphasized and a null decision rendering muted "no
 // data" rather than a bogus 0%.
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TierStatRow } from "./StatsCard";
 import { StatsCard } from "./StatsCard";
 
@@ -32,6 +32,7 @@ function rows(): TierStatRow[] {
     },
     {
       key: "all",
+      summary: true,
       label: "All tiers",
       line: [318, 402],
       branch: [66, 92],
@@ -166,5 +167,45 @@ describe("StatsCard", () => {
     );
     expect(screen.getByText("Context")).toBeTruthy();
     expect(screen.queryByText("Tier")).toBeNull();
+  });
+
+  it("a tier named like a summary key keeps its own row and plain styling", () => {
+    const errors: unknown[][] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...args) => {
+      errors.push(args);
+    });
+    const tierRow = (key: string): TierStatRow => ({
+      key,
+      label: `tier ${key}`,
+      line: [1, 4],
+      branch: null,
+      decision: null,
+    });
+    const summaryRow = (key: string): TierStatRow => ({
+      key,
+      summary: true,
+      label: `summary ${key}`,
+      line: [2, 4],
+      branch: null,
+      decision: null,
+    });
+    render(
+      <StatsCard
+        scope="x"
+        title="t"
+        thresholds={thresholds}
+        rows={[tierRow("ctx"), tierRow("all"), summaryRow("ctx"), summaryRow("all")]}
+      />,
+    );
+    spy.mockRestore();
+    expect(errors).toEqual([]);
+    const trs = document.querySelectorAll("tbody tr");
+    expect(trs).toHaveLength(4);
+    expect([...trs].map((tr) => tr.className.includes("bg-secondary"))).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
   });
 });
