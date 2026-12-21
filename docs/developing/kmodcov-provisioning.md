@@ -85,10 +85,26 @@ the x86_64 cross build on the host with the VM's `x86_64-linux-gnu-gcc`
 13. Every gcc from 4.7 on is in the format table, and every clang from 11
 on shares one format.
 
-It then runs the conformance suite on each old-kernel guest's cells, one
-guest at a time, and the module-vs-kernel-method comparison on each
-`-gcov` twin; `KMODCOV_GUEST_CELLS` and `KMODCOV_METHOD_GUESTS` select a
-subset. What those sessions cost is measured under
+It then boots the guests on `test1`, one at a time. On each plain guest's gcc
+and clang 21 cells it runs the conformance suite and the four version
+controls; on each debug base guest, one round trip of the library; on each
+`-gcov` twin, the module-vs-kernel-method comparison. Which image serves which
+tests is under
+[Plain and debug images](../architecture/subsystems/kmodcov-guests.md#plain-and-debug-images).
+`KMODCOV_GUEST_CELLS` and `KMODCOV_METHOD_GUESTS` select a subset; neither
+selects the round trips. The tests are ordered by build tree, so a tree is
+staged once for all of its cells. The version controls reuse the modules the
+conformance cell built, when it ran in the same session; otherwise they build
+the cell themselves.
+
+One full run with every published guest, on 2026-12-21 on the development VM
+with the test bed, ran 752 tests in 6136 s (1 h 42 min): the toolchain and
+kernel-column builds, the 22 plain cells' conformance suite and version
+controls, the eleven debug round trips, the method pairs and the guest-access
+tests. Two plain cells with their version controls took 300 s together, and
+the eleven round trips 894 s, about 81 s a base. The lane's limit,
+`KMODCOV_TIMEOUT`, is 8400 s: the measured run times 1.3, rounded up to the
+next ten minutes. The parts are measured under
 [One coverage cell, end to end](../architecture/subsystems/kmodcov-guests.md#one-coverage-cell-end-to-end).
 
 Where a gcc puts its constructor is decided when that gcc was configured,
@@ -120,7 +136,7 @@ tracked as #530.
 
 The kernels older than the provisioned columns (2.6.16, 2.6.25 and 2.6.32)
 are proven on QEMU guests otto builds itself, because no distribution ships
-those kernels any more. There are five 2.6 guests; the newer guests, 3.13 to
+those kernels any more. There are five 2.6 debug guests; the newer guests, 3.13 to
 6.17 each with its `-gcov` twin, are listed with their toolchains under
 [the guest-tree build columns](#the-guest-tree-build-columns):
 
@@ -132,6 +148,10 @@ those kernels any more. There are five 2.6 guests; the newer guests, 3.13 to
 | `kg2625-32` | 2.6.25.20 | i386 |
 | `kg2632-64` | 2.6.32.71 | x86_64 |
 
+Every kernel, 2.6 and newer, also has a `-plain` guest (`kg2616-64-plain`),
+built from its base's recipe entry with the debugging options off and symbol
+versions on.
+
 `scripts/build_kmodcov_guest_images.py` builds them from the recipe in
 `scripts/kmodcov_guests/` (its header is the one home of how), inside the
 `otto-kmodcov-kernel:2.6.32` image with gcc 4.7.3. Each guest is released
@@ -141,11 +161,17 @@ patches, fragments, final configuration, recipe entry and build image ID).
 Each word size adds `initramfs-<bits>.cpio.gz` (BusyBox, dropbear, a serial
 getty) and `userland-source-<bits>.tar.xz`, its record. Tests fetch them
 through `tests/_fixtures/kmodcov_guests.py` into
-`~/.cache/otto/kmodcov-guests/`, from the release named in
+`~/.cache/otto/kmodcov-guests/`, from the releases named in
 `tests/_fixtures/kmodcov_guest_pins.json` only, and refuse any file whose
-sha256 is not the pinned one.
+sha256 is not the pinned one. The guests come from three releases:
 
-The guests from 4.4 on boot with `pci=noacpi`, the first of the recipe's own
+| Release | Guests |
+|---|---|
+| `ci-assets-kmodcov-guests-1` | the five 2.6 debug guests, and the shared initramfs and userland of each word size |
+| `ci-assets-kmodcov-guests-2` | the guests from 3.13 on and their `-gcov` twins |
+| `ci-assets-kmodcov-guests-3` | the eleven `-plain` guests |
+
+The debug and `-gcov` guests from 4.4 on boot with `pci=noacpi`, the first of the recipe's own
 command-line words (after `console=ttyS0` and the lab address). The PC machine
 of QEMU before 9.2 builds its PCI interrupt routing table in a 128-pass ACPI
 loop, which a checked kernel run without hardware virtualisation can interpret
@@ -157,7 +183,7 @@ interrupts from the firmware's MP table instead and skips the ACPI scan of the
 PCI root bridge. It then logs a block of `can't claim BAR` address conflicts
 and leaves the network card's I/O port range unassigned; the card works
 through its memory range. The 3.13 guest passes the hosted smoke with ACPI
-routing and keeps it.
+routing and keeps it. The `-plain` guests add no such word.
 
 ### The guest-tree build columns
 
@@ -229,7 +255,7 @@ derived from the recipe and the column's pinned packages:
 
 | Guests | Module-build column image | gcc | gcov wrapper |
 |---|---|---|---|
-| the five 2.6 guests | `otto-kmodcov-kernel:2.6.32` | 4.7.3 | `gcov-4.7-wrapper` |
+| the five 2.6 debug guests | `otto-kmodcov-kernel:2.6.32` | 4.7.3 | `gcov-4.7-wrapper` |
 | `kg313-64`, `kg313-64-gcov` | `otto-kmodcov-kernel:3.13-amd64` | 4.8.4 | `gcov-4.8-wrapper` |
 | `kg44-64`, `kg44-64-gcov` | `otto-kmodcov-kernel:4.4-amd64` | 5.4.0 | `gcov-5-wrapper` |
 | `kg54-64`, `kg54-64-gcov` | `otto-kmodcov-kernel:5.4-amd64` | 9.4.0 | `gcov-9-wrapper` |
@@ -244,8 +270,8 @@ guests' trees in the recipe's order. It has three projections:
 
 - **supported**: every guest tree, published or not. `--list` shows these
   and the other columns, and any of them can be named to the script.
-- **provisioned by default**: the trees of the published guests, `-gcov` variants
-  included. A run of the script with no id provisions these and the other
+- **provisioned by default**: the trees of the published guests, `-gcov` and `-plain`
+  variants included. A run of the script with no id provisions these and the other
   columns.
 - **default build**: the trees of the published base guests built in the
   `2.6.32` column, never a variant. These are the guest trees `make kmodcov`
@@ -254,7 +280,17 @@ guests' trees in the recipe's order. It has three projections:
   series already has one (`3.13` to `6.17`) and their guest cells build the
   same modules against the same trees.
 
-Every guest is published, so the second projection is all twenty-eight trees.
+Every guest is published, so the second projection is all twenty-eight trees:
+a run of the script with no id provisions the eleven plain trees too.
+
+A plain guest's tree id is its base's with `-plain` after it
+(`2.6.16-x86_64-plain`, `6.17-x86_64-plain`), with one exception: the plain
+tree of `2.6.32-guest` is `2.6.32-x86_64-plain`. It builds in its base guest's
+column image, with the same gcc and gcov wrapper as the table above gives
+the base. The same script provisions it, and staging treats it like any
+other guest tree. Each plain tree holds the kernel's `Module.symvers` with
+non-zero CRCs and the tree's `genksyms`, which a versioned module build
+needs.
 
 ### The amd64 guest build columns
 
@@ -515,7 +551,7 @@ workflow's own id check equal to `ids`. It has two modes:
 - **Release mode** (`release_number` set, `only` empty) builds only the
   guests the pin file does not pin yet (`ids --unpublished`), smoke-boots
   each, and uploads their files as a **draft**
-  `ci-assets-kmodcov-guests-<n>`. The five 2.6 guests stay in release 1
+  `ci-assets-kmodcov-guests-<n>`. The five 2.6 debug guests stay in release 1
   and are never rebuilt. The shared userland (`initramfs-<w>.cpio.gz`,
   `userland-source-<w>.tar.xz`) also stays in release 1: the run rebuilds
   it and fails unless the bytes equal their pins, and does not upload it.

@@ -169,7 +169,7 @@ never the module's own files, and they need no setting.
 The library builds against every kernel from 2.6.16 on, proven through 6.17,
 each compiled with a gcc of its kernel's own era, 4.7 for 2.6.32 up to 15
 for 6.17. On eleven guests it is loaded as well as built: otto's
-conformance suite for the library runs on emulated two-CPU guests of x86_64
+conformance suite for the library runs on emulated two-CPU `-plain` guests of x86_64
 2.6.16.62, 2.6.25.20, 2.6.32.71, 3.13.11, 4.4.302, 5.4.302, 5.15.227 and
 6.17.13 and i386 2.6.16.62, 2.6.25.20 and 5.15.227, once with the library
 and two consumers built through kbuild by the gcc of the kernel's era (4.7.3
@@ -292,7 +292,8 @@ module takes from elsewhere. The module's version entries (its `__versions`
 section) must give each symbol the CRC its exporter has: the kernel's, from
 the kernel's `Module.symvers`, and the library's for `kmodcov_register`,
 `kmodcov_unregister` and the coverage hooks. What the loader does was
-measured on 2.6.16, 2.6.25 and 2.6.32:
+measured on 2.6.16, 2.6.25 and 2.6.32, and on 3.13, 4.4, 5.4, 5.15 and 6.17.
+The three cases below describe the 2.6 kernels; the newer ones follow them.
 
 - **A wrong CRC** refuses the load on all three:
 
@@ -309,6 +310,18 @@ measured on 2.6.16, 2.6.25 and 2.6.32:
   2.6.32 with `invalid module format` and no kernel log line. On 2.6.16 and
   2.6.25 it loads and taints the kernel, naming the loader's layout symbol:
   `no version for "struct_module" found: kernel tainted.`
+
+The newer kernels behave like 2.6.32, with one difference. On 3.13 and 4.4
+all three cases are refused with the same kernel log lines as on 2.6.32.
+From 5.4 on, a wrong CRC and a missing table are still refused, but a
+missing entry only warns,
+`no symbol version for kmodcov_register`, and the module loads.
+
+A refused load can print its kernel log lines twice. BusyBox `insmod` from
+1.35 on, on a kernel from 3.8 on, tries the `finit_module` call first and,
+when the kernel refuses the module, tries again with `init_module`; measured
+on 6.17 with BusyBox 1.35. A load that succeeds prints once, and BusyBox 1.21
+calls `init_module` only.
 
 With kbuild, modpost writes the entries when it can read the library's CRCs.
 Three kernels were measured, one way each:

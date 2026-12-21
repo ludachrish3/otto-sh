@@ -1,7 +1,7 @@
 # otto_kmodcov on kernels 2.6.16 to 2.6.31: the ladder's lower arms, a build without kbuild, and proof on booted guests
 
 **Date:** 2026-12-10
-**Status:** draft for Chris's review. Rulings of 2026-12-10 and 2026-12-11 are quoted in §3; the landing order is §9; the decisions of 2026-12-11 and the calls I made are in §10.
+**Status:** draft for Chris's review. Rulings of 2026-12-10 and 2026-12-11 are quoted in §3; the landing order is §9; the decisions of 2026-12-11 and the calls I made are in §10. The plain-guest conformance target is implemented by `2026-12-20-kmodcov-plain-guests-and-nightly-design.md` (#2212).
 **Issue:** #1956 (user-requested, P0 - HIGH, milestone 0.24.0)
 **Depends on:** `2026-09-28-kgcov-kernel-compatibility-ladder-design.md` (the ladder, the override surface, the build columns)
 
