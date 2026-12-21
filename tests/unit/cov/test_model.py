@@ -254,6 +254,27 @@ class TestCoverageStore:
         loaded_lr = next(iter(loaded.files())).lines[1]
         assert loaded_lr.state is None
 
+    def test_save_writes_the_store_compact_on_one_line(self, tmp_path):
+        """Perf is CPU: the store is written without indentation.
+
+        A report's store holds a record per source line, tens of megabytes
+        for a few hundred files. Indenting it nearly triples the file and,
+        before Python 3.13, was about a third of the CPU of ``otto cov report``.
+        Its readers parse it as JSON, so the layout is the encoder's plain one.
+        """
+        store = CoverageStore(tier_order=["system"])
+        store.add_run(tier="system", source="run", board="h1", host="h1", product="app")
+        lr = store.get_or_create_file(path=Path("/a.c")).get_or_create_line(1)
+        lr.hits.add("system", 5)
+        lr.branches.append(BranchHits(block=0, branch=0, hits=LineHits(counts={"system": 2})))
+        path = tmp_path / "store.json"
+        store.save(path=path)
+
+        text = path.read_text()
+        assert "\n" not in text
+        assert text == json.dumps(json.loads(text))
+        assert CoverageStore.load(path=path).file_count() == 1
+
     def test_store_has_no_provenance_attribute(self, tmp_path):
         store = CoverageStore()
         assert not hasattr(store, "provenance")

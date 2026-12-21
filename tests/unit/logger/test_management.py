@@ -822,6 +822,21 @@ def test_log_days_never_deletes_a_symlinked_run_dir(tmp_path):
     assert layout.is_run_dir(target)
 
 
+def test_log_days_never_deletes_an_old_symlink_to_a_run_dir(tmp_path):
+    """The age read first is the link's own; an old link is still refused as a run."""
+    target = _old_run(tmp_path / "elsewhere")
+    management.init_cli_logging(xdir=tmp_path / "xdir", log_level="INFO", keep_days=7)
+    cmd = layout.command_output_dir(tmp_path / "xdir", "test")
+    cmd.mkdir(parents=True)
+    link = cmd / "20200101_000000_000"
+    link.symlink_to(target)
+    past = time.time() - 3600
+    os.utime(link, (past, past), follow_symlinks=False)
+    management.remove_old_logs(seconds=60)
+    assert link.is_symlink()
+    assert layout.is_run_dir(target)
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 directory")
 @pytest.mark.parametrize("where", ["project-root", "home-root"])
 def test_log_days_survives_an_unreadable_child(tmp_path, monkeypatch, where):
@@ -923,6 +938,48 @@ def test_log_days_spends_no_stat_on_an_entry_without_a_run_name(tmp_path, monkey
     assert len(walked) <= 3 * command_dirs, walked
     assert len(calls) - len(walked) >= 1
     assert not [c for c in calls if c[1].name.startswith("entry")], "a non-run entry was statted"
+
+
+def test_log_days_spends_one_file_operation_on_a_run_too_young_to_prune(tmp_path, monkeypatch):
+    """Perf is file operations: a run's age is read before its marker.
+
+    Every command walks every kept run, and almost all of them are young. A
+    young run costs the one ``lstat`` that reads its age; the real-directory
+    test and the marker are read only for a run old enough to delete.
+    """
+    management.init_cli_logging(xdir=tmp_path, log_level="INFO", keep_days=7)
+    cmd = layout.command_output_dir(tmp_path, "test")
+    young = [layout.make_run_dir(cmd / f"20200101_000000_{i:03d}") for i in range(20)]
+    old = _old_run(cmd, "20200101_000001_000")
+
+    calls = []
+    inside_lstat = []
+    real_stat, real_lstat = Path.stat, Path.lstat
+
+    def counting_stat(self, *args, **kwargs):
+        # Some Pythons spell lstat as stat(follow_symlinks=False): one operation, counted once.
+        if not inside_lstat:
+            calls.append(("stat", self))
+        return real_stat(self, *args, **kwargs)
+
+    def counting_lstat(self, *args, **kwargs):
+        calls.append(("lstat", self))
+        inside_lstat.append(self)
+        try:
+            return real_lstat(self, *args, **kwargs)
+        finally:
+            inside_lstat.pop()
+
+    monkeypatch.setattr(Path, "stat", counting_stat)
+    monkeypatch.setattr(Path, "lstat", counting_lstat)
+    management.remove_old_logs(seconds=60)
+    monkeypatch.undo()
+
+    assert not old.exists()
+    assert all(layout.is_run_dir(run) for run in young)
+    for run in young:
+        spent = [c for c in calls if run in (c[1], *c[1].parents)]
+        assert len(spent) == 1, spent
 
 
 def test_the_time_budget_is_checked_between_command_dirs(tmp_path, monkeypatch):

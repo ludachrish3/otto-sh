@@ -210,10 +210,47 @@ def _apply_preprocessor_rule(lexed: LexedSource, rule: PreprocessorRule) -> "set
     return hits
 
 
+MarkerCandidate = tuple[str, int, str]
+"""One marker token a rule derives: ``(token, index of its rule, kind)``."""
+
+
+def _marker_candidates(marker_rules: "list[MarkerRule]") -> "list[MarkerCandidate]":
+    """Return every token *marker_rules* derive, longest first ACROSS rules.
+
+    The one list of what a marker scan looks for, read from each rule's own
+    :meth:`~otto.coverage.exclusions.rules.MarkerRule.tokens`:
+    :func:`_marker_events` resolves a line against it, and
+    :func:`_names_a_marker` asks it whether a file names any marker at all.
+    """
+    candidates: list[MarkerCandidate] = []
+    for rule_index, rule in enumerate(marker_rules):
+        for kind, token in rule.tokens().items():
+            candidates.append((token, rule_index, kind))
+    candidates.sort(key=lambda candidate: len(candidate[0]), reverse=True)
+    return candidates
+
+
+def _names_a_marker(lines: "list[str]", candidates: "list[MarkerCandidate]") -> bool:
+    """Whether any line of *lines* could hold one of *candidates*' tokens.
+
+    The question that lets a file with no marker skip the per-line scan: most
+    source files name none. Asked of the lines joined, in one search per
+    token; a line that holds a token is part of that text, so a file this
+    answers no for has no event on any line. It may answer yes for a file
+    whose lines hold none (a token with a line break in it), which only costs
+    that file the scan.
+    """
+    text = "\n".join(lines)
+    return any(token in text for token, _rule_index, _kind in candidates)
+
+
 def _marker_events(
-    text: str, marker_rules: "list[MarkerRule]"
+    text: str, candidates: "list[MarkerCandidate]", rule_count: int
 ) -> "dict[int, list[tuple[int, str]]]":
     """Per-rule ``(position, kind)`` events, longest token first ACROSS rules.
+
+    *candidates* is :func:`_marker_candidates` of the rules, *rule_count* how
+    many rules there are.
 
     Longest-first has to be resolved globally, not per rule. Base ``A``
     derives the start token ``A_START``, which is a substring of base
@@ -230,14 +267,8 @@ def _marker_events(
     ``_check_marker_collisions`` cannot reject the pair at config time —
     this predicate is the only thing standing between them.
     """
-    candidates: list[tuple[str, int, str]] = []
-    for rule_index, rule in enumerate(marker_rules):
-        for kind, token in rule.tokens().items():
-            candidates.append((token, rule_index, kind))
-    candidates.sort(key=lambda candidate: len(candidate[0]), reverse=True)
-
     claimed: list[tuple[int, int]] = []
-    events: dict[int, list[tuple[int, str]]] = {i: [] for i in range(len(marker_rules))}
+    events: dict[int, list[tuple[int, str]]] = {i: [] for i in range(rule_count)}
     for token, rule_index, kind in candidates:
         start = 0
         while True:
@@ -259,13 +290,18 @@ def _apply_marker_rules(lexed: LexedSource, marker_rules: "list[MarkerRule]") ->
 
     Every marker rule advances together in one pass, because token
     resolution is global (see :func:`_marker_events`); each rule still keeps
-    its own block state.
+    its own block state. A file that names no marker
+    (:func:`_names_a_marker`) is not walked: no line of it has an event, so
+    no rule excludes anything.
     """
     results: list[set[int]] = [set() for _ in marker_rules]
+    candidates = _marker_candidates(marker_rules)
+    if not _names_a_marker(lexed.lines, candidates):
+        return results
     in_block = [False] * len(marker_rules)
     for offset, text in enumerate(lexed.lines):
         lineno = offset + 1
-        events = _marker_events(text, marker_rules)
+        events = _marker_events(text, candidates, len(marker_rules))
         for rule_index in range(len(marker_rules)):
             line_excluded = in_block[rule_index]
             for _position, kind in events[rule_index]:

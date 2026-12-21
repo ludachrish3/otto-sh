@@ -1,6 +1,9 @@
 """Source lexing and marker-rule resolution."""
 
 import re
+from dataclasses import dataclass
+
+import pytest
 
 from otto.coverage.exclusions.rules import (
     BUILTIN_MARKER_RULES,
@@ -290,3 +293,81 @@ def test_a_stray_else_or_endif_without_an_opener_reports_depth_zero() -> None:
     """
     assert lex_source("#else\nx;\n").directives[0].depth == 0
     assert lex_source("#endif\nx;\n").directives[0].depth == 0
+
+
+def test_a_file_naming_no_marker_is_not_walked_line_by_line(monkeypatch) -> None:
+    """Perf is CPU: most source files name no marker, and those skip the per-line scan."""
+    from otto.coverage.exclusions import scan
+
+    resolved: list[str] = []
+    real_events = scan._marker_events
+
+    def counting_events(text, candidates, rule_count):
+        resolved.append(text)
+        return real_events(text, candidates, rule_count)
+
+    monkeypatch.setattr(scan, "_marker_events", counting_events)
+
+    plain = "int a;\nint b; /* LCOV_EXCL and _LINE apart */\nint c;\n"
+    assert scan_source(plain, BUILTIN_MARKER_RULES).lines == set()
+    assert resolved == []
+
+    assert scan_source("int a;\nint b; // LCOV_EXCL_LINE\n", BUILTIN_MARKER_RULES).lines == {2}
+    assert resolved == ["int a;", "int b; // LCOV_EXCL_LINE"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _OddlyNamedMarkers(MarkerRule):
+    """A marker family whose members follow no naming scheme of the built-in ones."""
+
+    def tokens(self) -> dict[str, str]:
+        return {"line": f"@{self.name}!", "start": f"<<{self.name}", "stop": f"{self.name}>>"}
+
+
+@pytest.mark.parametrize(
+    ("src", "expected"),
+    [
+        ("a;\nb; // @skip!\nc;\n", {2}),
+        ("a;\n// <<skip\nb;\nc;\n", {2, 3, 4}),
+        ("a;\n// <<skip\nb;\n// skip>>\nc;\n", {2, 3, 4}),
+        ("a;\n// skip>>\nb;\n", set()),
+    ],
+    ids=["line", "start", "start-stop", "stop-alone"],
+)
+def test_the_no_marker_skip_asks_for_the_tokens_the_rules_derive(src, expected) -> None:
+    """The skip and the scan read one token list, each rule's own ``tokens()``.
+
+    A skip that looked for marker text by any other description (a name, a
+    suffix, the built-in families) would pass these files by: nothing in them
+    is spelled like a built-in marker.
+    """
+    assert scan_source(src, [_OddlyNamedMarkers(name="skip")]).lines == expected
+
+
+def test_the_no_marker_skip_never_changes_what_a_scan_excludes(monkeypatch) -> None:
+    """Every source scans to the same lines whether or not the skip is asked."""
+    from otto.coverage.exclusions import scan
+
+    rules = [
+        *BUILTIN_MARKER_RULES,
+        MarkerRule(name="A"),
+        MarkerRule(name="A_START"),
+        MarkerRule(name="START", stat="branch"),
+        _OddlyNamedMarkers(name="skip"),
+    ]
+    tokens = [token for rule in rules for token in rule.tokens().values()]
+    sources = ["", "\n", "a;\nb;\n", "LCOV_EXCL\n_LINE\n", "LCOV_EXCL_\r\nLINE\n"]
+    for token in tokens:
+        sources.append(f"a;\nb; // {token}\nc;\nd;\n")
+        sources.append(f'a;\nputs("{token}");\nc;')
+        sources.append(f"a;\r\n// {token}\r\nc;\r\n")
+        sources.append(f"a;\n// {token[:-1]}\n{token[-1]}\nc;\n")
+        sources.extend(f"// {token} {other}\nb;\n// {other}\n" for other in tokens)
+
+    skipped = [scan_source(src, rules) for src in sources]
+    monkeypatch.setattr(scan, "_names_a_marker", lambda lines, candidates: True)
+    walked = [scan_source(src, rules) for src in sources]
+
+    assert skipped == walked
+    assert any(result.lines or result.branch_lines for result in walked)
+    assert any(not result.lines and not result.branch_lines for result in walked)

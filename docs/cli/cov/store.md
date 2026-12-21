@@ -25,6 +25,10 @@ rarely-exercised migration code. The committed manual captures it is built
 from are not affected: their format is `capture.json`'s, and the store's
 labels are derived from them at report time.
 
+The file is one line of JSON without indentation: it holds a record for every
+source line, and indenting it nearly triples its size. To read it by eye,
+format it first, for example `python -m json.tool store.json`.
+
 This is otto's own renderer-shaped schema: a reshape bumps the version, and
 dropping the old version from what otto reads and writes is a breaking
 change, marked like any other. The one export built for consumers otto

@@ -1169,6 +1169,37 @@ class TestTierSets:
         assert top["stats"]["lines"]["tier_sets"] == {"0+1": 1, "1": 2, "2*": 1, "0+2*": 1}
         assert top["stats"]["branches"]["tier_sets"] == {"1": 1}
 
+    def test_tier_sets_are_emitted_in_line_order_with_asserted_apart(self, tmp_path):
+        """The order of a map's keys is part of the emitted report.
+
+        Each signature is listed where a line first meets it, and each context
+        and product where a line first credits it. A real hit of a tier and an
+        asserted hit of the same tier are two signatures, whichever comes first.
+        """
+        store = self._store(tmp_path)
+        fr = store.get_or_create_file(path=tmp_path / "top.c")
+        fr.get_or_create_line(7).hits.add("manual", 1)  # line 3's tier set, not asserted
+        second = BranchHits(block=0, branch=1)
+        second.hits.add("system", 1)
+        second.hits.add("unit", 1)
+        fr.get_or_create_line(5).branches.append(second)
+
+        payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
+        stats = _find_file(payload["tree"], "top.c")["stats"]
+
+        assert list(stats["lines"]["tier_sets"].items()) == [
+            ("0+1", 1),
+            ("1", 2),
+            ("2*", 1),
+            ("0+2*", 1),
+            ("2", 1),
+        ]
+        assert list(stats["branches"]["tier_sets"].items()) == [("1", 1), ("0+1", 1)]
+        assert list(stats["ctx_lines"].items()) == [("h1/app", 1), ("h2/app", 3), ("h1/agent", 1)]
+        assert list(stats["ctx_tier_sets"]) == ["h1/app", "h2/app", "h1/agent"]
+        assert list(stats["product_lines"].items()) == [("app", 3), ("agent", 1)]
+        assert list(stats["product_tier_sets"]["app"].items()) == [("0+1", 1), ("1", 2)]
+
     def test_file_and_dir_tier_sets_partition_hits(self, tmp_path):
         payload = build_index_payload(
             self._store(tmp_path), report_title="P", prefix=tmp_path, stamp="S"
