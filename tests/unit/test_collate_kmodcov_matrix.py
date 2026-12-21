@@ -221,7 +221,7 @@ def test_read_records_answers_every_record_sorted(tmp_path):
 
 def test_every_surface_is_a_contract_the_hook_would_place():
     for surface in SURFACES:
-        assert surface.venue in (BED, BUILD, GUEST, METHODS)
+        assert surface.venue in (BED, BUILD, GUEST, METHODS, kmodcov_matrix.ROUNDTRIP)
     assert CONTROL_SURFACE.venue == BED
 
 
@@ -236,6 +236,16 @@ def _item_for_surface(surface, *, config, profile="gcc-12"):
         return (
             _item(f"{surface.contract}[{guest}]", config=config, params={"kmodcov_guest": guest}),
             guest,
+        )
+    if surface.venue == kmodcov_matrix.ROUNDTRIP:
+        column = "kg2625-64-roundtrip"
+        return (
+            _item(
+                f"{surface.contract}[{column}]",
+                config=config,
+                params={"kmodcov_round_trip_guest": column},
+            ),
+            column,
         )
     if surface.venue == METHODS:
         twin = "kg54-64-gcov"
@@ -268,6 +278,30 @@ def test_every_surface_places_in_its_own_declared_venue_and_writes(surface, tmp_
     record = json.loads(path.read_text())
     assert record["venue"] == surface.venue
     assert record["profile"] == profile
+
+
+def test_an_empty_parameter_set_places_nothing_and_writes_nothing(tmp_path):
+    # pytest's stand-in item for a fixture parametrized with no cell at all.
+    from _pytest.compat import NOTSET
+
+    contract = next(s.contract for s in SURFACES if s.id == "guest-version-wrong-crc")
+    item = _item(f"{contract}[NOTSET]", config=_Config(), params={"kmodcov_guest": NOTSET})
+    assert profile_of_item(item) is None
+    for when in ("setup", "call", "teardown"):
+        assert record_phase(item, _report(when, skipped=True), tmp_path) is None
+    assert not list(tmp_path.glob("*.json"))
+
+
+@pytest.mark.parametrize("odd", [object(), 7, None], ids=["object", "int", "none"])
+def test_a_parameter_that_is_no_column_name_is_refused_by_name(tmp_path, odd):
+    # Only the empty set's stand-in is no cell: anything else that is no string is a
+    # fixture parametrized wrongly, and is named at the item's first phase.
+    contract = next(s.contract for s in SURFACES if s.id == "guest-version-wrong-crc")
+    item = _item(f"{contract}[odd]", config=_Config(), params={"kmodcov_guest": odd})
+    for when in ("setup", "call", "teardown"):
+        with pytest.raises(RuntimeError, match=r"wrong_version_is_refused\[odd\].*not a column id"):
+            record_phase(item, _report(when), tmp_path)
+    assert not list(tmp_path.glob("*.json"))
 
 
 def test_a_nodeid_the_surface_table_does_not_name_writes_nothing(tmp_path):
@@ -614,6 +648,12 @@ def _unretire(matrix, profile_id):
     _profile(matrix, profile_id).pop("lane")
 
 
+def _only_the_lane_is_missing(matrix, profile_id):
+    """Whether :func:`_unretire` is all the schema holds against *matrix*."""
+    at = next(i for i, p in enumerate(matrix["profiles"]) if p["id"] == profile_id)
+    return validation_errors(matrix) == [f"profiles/{at}: 'lane' is a required property"]
+
+
 def test_a_guest_record_lands_in_a_loaded_cell(guest_matrix):
     record = _record(GUEST_CONTRACT, "kg2625-64-plain-gcc", "passed", venue=GUEST, version="4.7.3")
     record["kernel_release"] = "2.6.25.20"
@@ -655,7 +695,7 @@ def test_a_build_record_never_marks_a_cell_loaded():
     assert validation_errors(claimed), "a build column claiming loaded must not validate"
 
 
-def test_a_2_6_16_cell_requires_its_attribution_note(guest_matrix, tmp_path, capsys):
+def test_a_2_6_16_cell_requires_its_attribution_note(guest_matrix):
     _unretire(guest_matrix, "kg2616-64-gcc")
     record = _record(GUEST_CONTRACT, "kg2616-64-gcc", "passed", venue=GUEST, version="4.7.3")
     refused = collate(guest_matrix, [record])
@@ -669,17 +709,7 @@ def test_a_2_6_16_cell_requires_its_attribution_note(guest_matrix, tmp_path, cap
             "on the column -- its cells are not claimed until that note clears them"
         )
     ]
-    assert validation_errors(refused.matrix) == []
-
-    records = tmp_path / "records"
-    records.mkdir()
-    (records / "a.json").write_text(json.dumps(record))
-    path = tmp_path / "kmodcov_matrix.json"
-    path.write_text(json.dumps(guest_matrix))
-    assert collate_main(["--records", str(records), "--matrix", str(path), "--write"]) == 1
-    assert "no attribution note FINDINGS-5" in capsys.readouterr().out
-    written = json.loads(path.read_text())
-    assert written["cells"]["guest-library-loads"]["kg2616-64-gcc"] == {"status": "untested"}
+    assert _only_the_lane_is_missing(refused.matrix, "kg2616-64-gcc")
 
     attributed = json.loads(json.dumps(guest_matrix))
     _profile(attributed, "kg2616-64-gcc")["attribution"] = "FINDINGS-5"
@@ -688,7 +718,25 @@ def test_a_2_6_16_cell_requires_its_attribution_note(guest_matrix, tmp_path, cap
         "measured-ok"
     )
     assert accepted.ok
-    assert validation_errors(accepted.matrix) == []
+    assert _only_the_lane_is_missing(accepted.matrix, "kg2616-64-gcc")
+
+
+def test_main_exits_one_when_an_attribution_note_is_missing(
+    guest_matrix, tmp_path, monkeypatch, capsys
+):
+    # Only retired columns stand on a note today, so one live column is given one here.
+    column = "kg2616-64-plain-gcc"
+    monkeypatch.setitem(kmodcov_matrix.CLEARANCE, column, "FINDINGS-5")
+    record = _record(GUEST_CONTRACT, column, "passed", venue=GUEST, version="4.7.3")
+    records = tmp_path / "records"
+    records.mkdir()
+    (records / "a.json").write_text(json.dumps(record))
+    path = tmp_path / "kmodcov_matrix.json"
+    path.write_text(json.dumps(guest_matrix))
+    assert collate_main(["--records", str(records), "--matrix", str(path), "--write"]) == 1
+    assert "no attribution note FINDINGS-5" in capsys.readouterr().out
+    written = json.loads(path.read_text())
+    assert written["cells"]["guest-library-loads"][column] == {"status": "untested"}
 
 
 def test_a_refused_2_6_16_pass_leaves_an_earlier_verdict_exactly_as_it_was(guest_matrix):
@@ -816,7 +864,7 @@ def test_a_revoked_note_retracts_the_columns_measured_ok_cells(guest_matrix, tmp
     ]
     lines = report(result, records_dir=Path("records"), writing=False)
     assert any("FINDINGS-5 no longer clears it" in line for line in lines)
-    assert validation_errors(result.matrix) == []
+    assert _only_the_lane_is_missing(result.matrix, "kg2616-64-gcc")
 
 
 def test_a_retracted_cell_measured_again_keeps_its_first_before(
@@ -883,14 +931,8 @@ GUEST_CONTRACT_REAL = next(s.contract for s in SURFACES if s.id == "guest-reset-
 
 
 @pytest.fixture
-def round_trip_matrix(monkeypatch):
-    row = Surface(
-        "guest-debug-round-trip",
-        "debug guest: the library round trips under the checks",
-        kmodcov_matrix.ROUNDTRIP,
-        ROUND_TRIP_CONTRACT,
-    )
-    monkeypatch.setattr(kmodcov_matrix, "SURFACES", (*SURFACES, row))
+def round_trip_matrix():
+    assert kmodcov_matrix.surface_for(ROUND_TRIP_CONTRACT).venue == kmodcov_matrix.ROUNDTRIP
     return build_matrix(None)
 
 
@@ -944,3 +986,39 @@ def test_a_revoked_note_leaves_a_retired_columns_cells_as_measured(
     grid = next(x for x in page.splitlines() if x.startswith("| guest: the library loads |"))
     columns = [p["id"] for p in result.matrix["profiles"] if p["venue"] == GUEST]
     assert grid.split(" | ")[1 + columns.index("kg2616-64-gcc")] == "○"
+
+
+def test_a_version_control_record_for_a_retired_column_moves_nothing():
+    matrix = build_matrix(None)
+    contract = next(s.contract for s in SURFACES if s.id == "guest-version-wrong-crc")
+    assert "kg2625-64-gcc" not in matrix["cells"]["guest-version-wrong-crc"]
+    stray = _record(contract, "kg2625-64-gcc", "passed", venue=GUEST, version="4.7.3")
+    live = _record(contract, "kg2625-64-plain-gcc", "passed", venue=GUEST, version="4.7.3")
+    result = collate(matrix, [stray, live])
+    assert result.kept == 1
+    assert result.matrix["cells"]["guest-version-wrong-crc"]["kg2625-64-plain-gcc"]["status"] == (
+        "measured-ok"
+    )
+    assert "kg2625-64-gcc" not in result.matrix["cells"]["guest-version-wrong-crc"]
+
+
+@pytest.mark.parametrize("damage", ["lane", "stray"])
+def test_main_refuses_a_matrix_whose_retired_column_is_damaged(tmp_path, capsys, damage):
+    doc = kmodcov_matrix.load_matrix()
+    if damage == "lane":
+        _unretire(doc, "kg2625-64-gcc")
+    else:
+        row = next(s for s in SURFACES if s.live_only)
+        old = doc["cells"]["guest-reset-zeroes"]["kg2625-64-gcc"]
+        doc["cells"][row.id]["kg2625-64-gcc"] = {**old, "nodeid": row.contract}
+    path = tmp_path / "matrix.json"
+    path.write_text(json.dumps(doc))
+    before = path.read_bytes()
+    records = tmp_path / "records"
+    records.mkdir()
+    record = _record(GUEST_CONTRACT_REAL, "kg2625-64-gcc", "failed", venue=GUEST, version="4.7.3")
+    (records / "r.json").write_text(json.dumps(record))
+    assert collate_main(["--records", str(records), "--matrix", str(path), "--write"]) == 2
+    out = capsys.readouterr().out
+    assert ("'lane' is a required property" if damage == "lane" else "kg2625-64-gcc") in out
+    assert path.read_bytes() == before

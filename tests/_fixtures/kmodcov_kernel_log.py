@@ -11,6 +11,14 @@ report can follow a letter (``Starting dropbeBUG: soft lockup``). The one except
 is ``BUG:`` after ``ODE``, which 2.6.32's debugobjects prints at every boot
 (``ODEBUG: 0 of 0 active objects replaced``) and is no fault. Standard library
 only: the builder imports it before anything is installed.
+
+The suites read the module loader's symbol-version diagnostics as faults too
+(:data:`VERSION_DIAGNOSTICS`), so a module that loads with a version line, or is
+refused for a symbol, fails the test it loaded in unless that test predicted the
+exact line (:func:`diagnostics_mismatch`). The image smoke does not: it loads a
+module of its own, built without versions, on every image. The forced-module taint
+(:data:`FORCED_MODULE`) is read from ``/proc/sys/kernel/tainted`` where the kernel
+has it, otherwise from the log (:func:`forced_taint`).
 """
 
 import re
@@ -39,14 +47,120 @@ KERNEL_FAULT_MARKERS: "tuple[str, ...]" = (
 )
 
 
+VERSION_DIAGNOSTICS: "tuple[str, ...]" = (
+    # A module with no version for a symbol, before 2.6.32: loaded, the kernel tainted.
+    r"no version for",
+    # A library whose exports have no CRCs, before 2.6.32: loaded, the kernel tainted.
+    r"No versions for exported symbols",
+    # A version entry whose CRC is not the exporter's: refused, everywhere.
+    r"disagrees about version of symbol",
+    # A version entry missing from 2.6.32 on: refused to 4.4, a warning from 5.4.
+    r"no symbol version for",
+    # A symbol the loader did not resolve, for whatever reason: the load is refused.
+    r"Unknown symbol",
+    # A module built for another kernel: refused before any symbol is read.
+    r"version magic",
+)
+"""The module loader's symbol-version lines, as markers the suites read and the smoke does not."""
+
+
 def markers_pattern(*extra: str) -> "re.Pattern[str]":
     """One pattern: *extra* (tried first), then :data:`KERNEL_FAULT_MARKERS`."""
     return re.compile("|".join((*extra, *KERNEL_FAULT_MARKERS)))
 
 
-_FAULTS = markers_pattern()
+_FAULTS = markers_pattern(*VERSION_DIAGNOSTICS)
 
 
 def kernel_log_faults(text: str) -> "list[str]":
-    """The lines of a guest's kernel log that report a fault, in order."""
+    """The lines of a guest's kernel log that report a fault or a version diagnostic, in order."""
     return [line for line in text.splitlines() if _FAULTS.search(line)]
+
+
+FORCED_MODULE = 1 << 1
+"""The taint bit a module loaded without the versions the kernel checks sets
+(``TAINT_FORCED_MODULE``). From 3.2 every out-of-tree module sets bit 12
+(4096), a refused load too; that one is expected, this one never is."""
+
+FORCED_TAINT_LINES = ("kernel tainted", "Tainting kernel")
+"""What the loader prints when it sets :data:`FORCED_MODULE` for missing versions."""
+
+ABSENT_TAINT = "absent"
+"""What the guest's taint read prints where the kernel has no ``/proc/sys/kernel/tainted``."""
+
+TAINT_READ = f"cat /proc/sys/kernel/tainted 2>/dev/null || echo {ABSENT_TAINT}"
+"""The shell command a test reads the taint with; :func:`taint_value` parses its output."""
+
+
+TAINT_FILE_ABSENT_SERIES = ("2.6.16",)
+"""The kernel series whose guests have no ``/proc/sys/kernel/tainted`` (measured: every
+2.6.16 guest, debug and plain, reads ``absent``; every other guest a number)."""
+
+
+def taint_file_absent(release: str) -> bool:
+    """Whether a guest of kernel *release* has no taint file, so the log is the evidence."""
+    return ".".join(release.split(".")[:3]) in TAINT_FILE_ABSENT_SERIES
+
+
+def taint_value(output: str) -> "int | None":
+    """The taint :data:`TAINT_READ` printed; None where the kernel has no taint file.
+
+    No 2.6.16 guest, debug or plain, has the file (:data:`TAINT_FILE_ABSENT_SERIES`):
+    there the log is the evidence.
+    """
+    text = output.strip()
+    if text == ABSENT_TAINT:
+        return None
+    if not text.isdigit():
+        raise ValueError(f"the taint read printed {output!r}, neither a number nor {ABSENT_TAINT}")
+    return int(text)
+
+
+def forced_taint(taint: "int | None", log: str) -> bool:
+    """Whether the forced-module taint is set: from *taint* when read, else from *log*."""
+    if taint is not None:
+        return bool(taint & FORCED_MODULE)
+    return any(mark in line for line in log.splitlines() for mark in FORCED_TAINT_LINES)
+
+
+_KERNEL_PREFIX = re.compile(r"(?:<\d+>)?(?:\[ *\d+\.\d+\] )?")
+"""The priority (``<4>``) and printk timestamp (``[   12.5] ``) a kernel line may start with."""
+
+_ERRNO_SUFFIX = re.compile(r" \(err -?\d+\)$")
+
+
+def without_kernel_prefix(line: str) -> str:
+    """*line* without the kernel's own priority and timestamp, or a trailing carriage return."""
+    return _KERNEL_PREFIX.sub("", line.rstrip(), count=1)
+
+
+def _is_diagnostic(line: str, expected: str) -> bool:
+    """Whether *line* is *expected* and nothing else, behind the kernel's own prefix.
+
+    An ``Unknown symbol`` line may also carry the ``(err N)`` 3.13 and later print.
+    """
+    text = without_kernel_prefix(line)
+    if "Unknown symbol" in expected:
+        text = _ERRNO_SUFFIX.sub("", text)
+    return text == expected
+
+
+def diagnostics_mismatch(
+    faults: "list[str]", expected: "list[str] | tuple[str, ...]"
+) -> "tuple[list[str], list[str]]":
+    """The *faults* no *expected* line accounts for, and the *expected* lines no fault printed.
+
+    Each expected line accounts for one fault line that is that diagnostic and
+    nothing else (:func:`_is_diagnostic`), so a line that also reports a fault of
+    its own, or names another module, is never excused. A line expected once and
+    printed twice is unexpected the second time.
+    """
+    left = list(expected)
+    unexpected = []
+    for line in faults:
+        match = next((e for e in left if _is_diagnostic(line, e)), None)
+        if match is None:
+            unexpected.append(line)
+        else:
+            left.remove(match)
+    return unexpected, left

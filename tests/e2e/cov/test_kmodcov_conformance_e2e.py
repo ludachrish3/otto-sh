@@ -100,26 +100,22 @@ Carries ``kmodcov``: excluded from every default lane, selected by `make kmodcov
 import asyncio
 import json
 import re
-import shlex
 import shutil
 import subprocess
 import time
-from pathlib import Path
 
 import pytest
 import pytest_asyncio
 
 from otto import layout
 from otto.coverage.store.model import CoverageStore
-from otto.host.factory import create_host_from_dict
 from otto.kmodcov import interface_of, modinfo_version
-from tests._fixtures.kmodcov_kernel_log import kernel_log_faults
+from tests._fixtures.kmodcov_kernel_log import FORCED_MODULE, forced_taint
 from tests._fixtures.kmodcov_matrix import CLEARANCE, cleared
-from tests._fixtures.labdata import element_for, host_data
+from tests._fixtures.kmodcov_routes import conformance_guests
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e._otto_subprocess import PROJECT5, run_otto
 from tests.e2e.cov._kmod_assertions import (
-    DEMO2_TICK_LINE,
     DEMO_POLICY_SWITCH_LINE,
     has_a_taken_and_an_untaken_branch,
 )
@@ -133,21 +129,39 @@ from tests.e2e.cov._kmodcov_cells import (
     cell_overlay,
     cells_from_env,
     compiler_version,
-    gcda_name,
-    line_counts,
     ottopath,
     staged_order,
     trees_kept_as_found,
     unknown_symbol,
 )
-from tests.e2e.cov._kmodcov_guests import LAB, RESULTS_DIR, guest_session, hop_context
+from tests.e2e.cov._kmodcov_guests import RESULTS_DIR, guest_session, hop_context
+from tests.e2e.cov._kmodcov_session import (
+    COV,
+    DEMO,
+    DEMO2,
+    DRAINED,
+    ENQUEUE_CALLS,
+    ENQUEUED,
+    EXIT_LINE,
+    INIT_LINE,
+    LIB,
+    MIX,
+    RO,
+    TICKS,
+    UNITS,
+    CellSession,
+    Guest,
+    final_unload,
+    hits,
+    host_for,
+    prepare,
+    unload_all,
+)
 from tests.e2e.cov._project5_build import (
-    DEMO2_SRC,
-    DEMO_SRC,
     Toolchain,
     _hits,
-    _line_of,
     _record,
+    forget_toolchain,
     note_toolchain,
 )
 
@@ -165,53 +179,11 @@ KMODCOV_N = int(
     re.search(r"^#define KMODCOV_INTERFACE (\d+)$", KMODCOV_H.read_text(), re.MULTILINE).group(1)  # type: ignore[union-attr]
 )
 
-LIB, DEMO, DEMO2 = "otto_kmodcov", "otto_kmod_demo", "otto_kmod_demo2"
-REMOTE = "/tmp/kmodcov"
-COV = {DEMO: "/var/cov/otto_kmod_demo", DEMO2: "/var/cov/otto_kmod_demo2"}
-RO = "/ro"
-UNITS = {DEMO: ("demo_main", "demo_parse", "demo_policy"), DEMO2: ("demo2_main",)}
-
-MIX = [
-    "limit 3",
-    "enqueue 1",
-    "enqueue 2",
-    "enqueue 3",
-    "enqueue 4",
-    "enqueue 5",
-    "enqueue 6",
-    "drain",
-]
-
-
-def _line(unit_file: str, needle: str) -> int:
-    src = DEMO2_SRC if unit_file.startswith("demo2") else DEMO_SRC
-    return _line_of(src / unit_file, needle)
-
-
-ENQUEUED = ("demo_policy.c", _line("demo_policy.c", "q->enqueued++;"))
-DRAINED = ("demo_policy.c", _line("demo_policy.c", "q->drained += n;"))
-ENQUEUE_CALLS = ("demo_main.c", _line("demo_main.c", "err = demo_enqueue(&queue, (int)req.arg);"))
-INIT_LINE = ("demo_main.c", _line("demo_main.c", 'pr_info("loaded, queue capacity'))
-EXIT_LINE = ("demo_main.c", _line("demo_main.c", 'pr_info("unloaded after'))
-TICKS = ("demo2_main.c", DEMO2_TICK_LINE)
-
-
-class CellSession:
-    """One booted cell: what it built, where its results go, and its timings."""
-
-    def __init__(self, cell, build, results: Path, scratch: Path) -> None:
-        self.cell = cell
-        self.build = build
-        self.results = results
-        self.scratch = scratch
-        self.host_id = f"{cell.guest}-qemu"
-        self.timings: "dict[str, float]" = {}
-        self.watch = KernelLogWatch()
-
 
 @pytest.fixture(scope="module", params=[c.column for c in CELLS], ids=[c.id for c in CELLS])
-def kmodcov_guest(request, tmp_path_factory, kmodcov_tree_stager):
+def kmodcov_guest(request, tmp_path_factory, kmodcov_tree_stager, kmodcov_cell_builds):
     """The cell, built on the dev VM, its guest booted once, the modules pushed to it."""
+    forget_toolchain(request.config, request.param)
     (c,) = [c for c in CELLS if c.column == request.param]
     kmodcov_tree_stager.hold([c.kernel_id])
     if c.needs_attribution:
@@ -231,6 +203,8 @@ def kmodcov_guest(request, tmp_path_factory, kmodcov_tree_stager):
         t0 = time.monotonic()
         build = build_cell(c, scratch)
         (results / "build.log").write_text(build.output)
+        # The version controls of this cell build from these copies, not again.
+        kmodcov_cell_builds.put(c.column, build, scratch / "cached")
         built = time.monotonic()
         session = CellSession(c, build, results, scratch)
         session.timings["build_s"] = built - t0
@@ -239,7 +213,11 @@ def kmodcov_guest(request, tmp_path_factory, kmodcov_tree_stager):
             session.timings["boot_to_login_s"] = booted.boot_to_login_s
             session.timings["start_to_login_s"] = time.monotonic() - started
             pushed = time.monotonic()
-            release = asyncio.run(_prepare(session))
+            other = scratch / "otto_kmod_demo_other.ko"
+            shutil.copy(build.control.ko, other)
+            release = asyncio.run(
+                prepare(session, [build.lib_ko, build.demo_ko, build.demo2_ko, other])
+            )
             session.timings["push_s"] = time.monotonic() - pushed
             note_toolchain(
                 request.config,
@@ -253,7 +231,7 @@ def kmodcov_guest(request, tmp_path_factory, kmodcov_tree_stager):
             tests_begin = time.monotonic()
             yield session
             session.timings["tests_s"] = time.monotonic() - tests_begin
-            asyncio.run(_final_unload(session))
+            asyncio.run(final_unload(session))
             stop_begins = time.monotonic()
         session.timings["stop_s"] = time.monotonic() - stop_begins
         session.timings["session_s"] = time.monotonic() - started
@@ -261,211 +239,52 @@ def kmodcov_guest(request, tmp_path_factory, kmodcov_tree_stager):
         log.write(f"{c.id} " + " ".join(f"{k}={v:.1f}" for k, v in session.timings.items()) + "\n")
 
 
-async def _host(session: CellSession):
-    return create_host_from_dict(
-        {**host_data(session.cell.guest), "term": "telnet", "transfer": "nc"},
-        lab_name=LAB,
-        element=element_for(session.cell.guest),
-    )
-
-
-async def _prepare(session: CellSession) -> str:
-    """Push the four modules; check the boot's kernel log; answer the guest's release."""
-    host = await _host(session)
-    try:
-        res = await host.exec(f"mkdir -p {REMOTE}")
-        assert res.retcode == 0, res.output
-        other = session.scratch / "otto_kmod_demo_other.ko"
-        shutil.copy(session.build.control.ko, other)
-        for ko in (session.build.lib_ko, session.build.demo_ko, session.build.demo2_ko, other):
-            put = await host.put(ko, Path(REMOTE))
-            assert put.status.is_ok, f"pushing {ko.name} to {session.cell.guest}: {put}"
-        boot = await host.exec("dmesg")
-        assert boot.retcode == 0, boot.output
-        (session.results / "boot-dmesg.txt").write_text(boot.output)
-        faults = kernel_log_faults(boot.output)
-        assert faults == [], f"{session.cell.guest}'s kernel log after boot:\n" + "\n".join(faults)
-        release = await host.exec("uname -r")
-        assert release.retcode == 0, release.output
-        assert session.build.vermagic.startswith(release.output + " "), (
-            session.build.vermagic,
-            release.output,
-        )
-        return release.output
-    finally:
-        await host.close()
-
-
-class Guest:
-    """The booted guest over telnet, with the few verbs the tests speak."""
-
-    def __init__(self, session: CellSession, host, marker: str) -> None:
-        self.session = session
-        self.host = host
-        self.marker = marker
-
-    async def sh(self, cmd: str) -> "tuple[int, str]":
-        res = await self.host.exec(cmd)
-        return res.retcode, res.output
-
-    async def ok(self, cmd: str) -> str:
-        rc, out = await self.sh(cmd)
-        assert rc == 0, f"{self.session.cell.guest}: `{cmd}` exited {rc}: {out!r}"
-        return out
-
-    async def insmod(self, module: str, cov_dir: "str | None" = None) -> "tuple[int, str]":
-        ko = {DEMO: "otto_kmod_demo.ko", DEMO2: "otto_kmod_demo2.ko", LIB: "otto_kmodcov.ko"}
-        path = f"{REMOTE}/{ko.get(module, module)}"
-        param = f" cov_dir={cov_dir}" if cov_dir else ""
-        return await self.sh(f"insmod {path}{param}")
-
-    async def load(self, *modules: str, cov_dir: "str | None" = None) -> None:
-        for module in modules:
-            where = None if module == LIB else (cov_dir or COV[module])
-            rc, out = await self.insmod(module, where)
-            assert rc == 0, f"insmod {module} on {self.session.cell.guest}: {out!r}"
-
-    async def rmmod(self, module: str) -> "tuple[int, str]":
-        return await self.sh(f"rmmod {module}")
-
-    async def write(self, path: str, value: str) -> "tuple[int, str]":
-        return await self.sh(f"echo {shlex.quote(value)} > {path}")
-
-    async def cmd(self, module: str, *commands: str) -> None:
-        for command in commands:
-            rc, out = await self.write(f"/sys/module/{module}/parameters/cmd", command)
-            assert rc == 0, f"{module} `{command}` on {self.session.cell.guest}: {out!r}"
-
-    async def dump(self, module: str) -> None:
-        rc, out = await self.write(f"/sys/module/{module}/kmodcov/dump", "1")
-        assert rc == 0, f"dump of {module} on {self.session.cell.guest}: {out!r}"
-
-    async def ls(self, directory: str) -> "list[str]":
-        return (await self.ok(f"ls {directory} | cat")).split()
-
-    async def dmesg_tail(self) -> str:
-        """The kernel log since this test's marker line."""
-        text = await self.ok("dmesg")
-        _, _, tail = text.rpartition(self.marker)
-        return tail
-
-    def gcda_path(self, module: str, unit: str, cov_dir: "str | None" = None) -> str:
-        notes = self.session.build.objects[module][unit]
-        return f"{cov_dir or COV[module]}{notes.parent}/{gcda_name(notes)}"
-
-    async def counts(
-        self, module: str, cov_dir: "str | None" = None
-    ) -> "dict[str, dict[int, int]]":
-        """Each unit of *module*'s line counts, from its ``.gcda`` files fetched off the guest."""
-        local = self.session.scratch / "fetched" / module
-        if local.exists():
-            shutil.rmtree(local)
-        local.mkdir(parents=True)
-        data = {}
-        for unit in UNITS[module]:
-            remote = Path(self.gcda_path(module, unit, cov_dir))
-            got = await self.host.get(remote, local)
-            assert got.status.is_ok, f"fetching {remote.name} of {module}: {got}"
-            data[unit] = (local / remote.name).read_bytes()
-        counts = line_counts(
-            self.session.build.objects[module],
-            data,
-            self.session.scratch / "gcov" / module,
-            self.session.cell.gcov,
-            DEMO2_SRC if module == DEMO2 else DEMO_SRC,
-        )
-        return {f"{unit}.c": lines for unit, lines in counts.items()}
-
-    async def md5(self, module: str) -> str:
-        paths = " ".join(self.gcda_path(module, u) for u in UNITS[module])
-        return await self.ok(f"md5sum {paths}")
-
-
-def hits(counts: "dict[str, dict[int, int]]", where: "tuple[str, int]") -> int:
-    name, line = where
-    assert line in counts[name], f"{name}:{line} carries no count: {sorted(counts[name])}"
-    return counts[name][line]
-
-
 @pytest_asyncio.fixture
 async def guest(kmodcov_guest, request):
-    host = await _host(kmodcov_guest)
+    host = await host_for(kmodcov_guest)
     yield Guest(kmodcov_guest, host, KernelLogWatch.marker_for(request.node.name))
     await host.close()
-
-
-async def _unload_all(sh) -> None:
-    """Unload every otto module, then unmount the read-only test's file system; then check.
-
-    Unload first, so an exit dump into a ``cov_dir`` under ``/ro`` lands there, not on
-    the root file system once ``/ro`` is gone. Whether each module went is read from
-    ``/proc/modules``, never from ``rmmod``'s exit status (BusyBox 1.21.1 exits 0 after a
-    refusal); ``rmmod`` of a module that is not loaded fails, harmlessly.
-    """
-    said = {}
-    for module in (DEMO2, DEMO, LIB):
-        res = await sh.exec(f"rmmod {module}")
-        said[module] = res.output
-    await sh.exec(f"umount {RO} 2>/dev/null; true")
-    listing = await sh.exec("cat /proc/modules")
-    assert listing.retcode == 0, listing.output
-    resident = {line.split()[0] for line in listing.output.splitlines() if line.split()}
-    left = [m for m in (DEMO2, DEMO, LIB) if m in resident]
-    assert left == [], f"would not unload: {left}; rmmod said {said}\n{listing.output}"
-
-
-async def _final_unload(session: CellSession) -> None:
-    """After the cell's last test: unload, then read the kernel log since its last marker."""
-    host = await _host(session)
-    try:
-        await _unload_all(host)
-        log = await host.exec("dmesg")
-        assert log.retcode == 0, log.output
-        (session.results / "final-unload.dmesg").write_text(
-            log.output.rpartition(session.watch.marker or "\0")[2]
-        )
-        faults = session.watch.close(log.output)
-        assert faults == [], (
-            f"{session.cell.guest}'s kernel log while unloading what "
-            f"{session.watch.owner_of_last_window} left loaded, at the end of the cell:\n"
-            + "\n".join(faults)
-        )
-    finally:
-        await host.close()
 
 
 @pytest_asyncio.fixture(autouse=True)
 async def fresh_modules(guest):
     """No otto module loaded, no ``cov_dir`` left, the log read and marked: every test starts here.
 
-    Unloading what the previous test left runs its exit dumps; the kernel log up to here
-    is read before this test's marker is written, and a fault in it is named for that test.
+    Unloading what the previous test left runs its exit dumps; this test's marker is
+    then written and the log read once, and a fault before the marker is named for that
+    test.
     """
-    await _unload_all(guest.host)
+    await unload_all(guest.host)
     await guest.ok(f"rm -rf {COV[DEMO]} {COV[DEMO2]}")
-    name = guest.marker.split(" ", 1)[1]
-    watch = guest.session.watch
-    faults = watch.begin(await guest.ok("dmesg"), name)
+    faults = await guest.open_window()
     assert faults == [], (
         f"{guest.session.cell.guest}'s kernel log while unloading what "
-        f"{watch.owner_of_last_window} left loaded:\n" + "\n".join(faults)
+        f"{guest.session.watch.owner_of_last_window} left loaded:\n" + "\n".join(faults)
     )
-    await guest.ok(f"echo {shlex.quote(guest.marker)} > /dev/kmsg")
     yield
 
 
 @pytest_asyncio.fixture(autouse=True)
 async def kernel_log_is_clean(fresh_modules, guest):
-    """After the test: the kernel log since its marker holds no fault report; kept either way."""
+    """After the test: the module loaded cleanly, and its log is kept either way.
+
+    The kernel log since the marker holds no fault report and no version diagnostic
+    but those the test predicted (``guest.expected``), and the forced-module taint is
+    not set: read from the kernel, or from the log where it has no taint file.
+    """
     yield
     log = await guest.ok("dmesg")
     name = guest.marker.split(" ", 1)[1]
-    (guest.session.results / f"{name.replace('/', '-')}.dmesg").write_text(
-        log.rpartition(guest.marker)[2]
-    )
-    faults = guest.session.watch.end(log)
+    kept = guest.session.results / f"{name.replace('/', '-')}.dmesg"
+    tail = KernelLogWatch.keep(kept, log, guest.marker)
+    faults = guest.session.watch.end(log, guest.expected)
     assert faults == [], f"{guest.session.cell.guest}'s kernel log during {name}:\n" + "\n".join(
         faults
+    )
+    taint = await guest.taint()
+    assert not forced_taint(taint, tail), (
+        f"{guest.session.cell.guest}: the forced-module taint ({FORCED_MODULE}) is set "
+        f"after {name}: taint {taint}"
     )
 
 
@@ -624,7 +443,26 @@ async def test_two_consumers_keep_independent_counts(kmodcov_guest, guest):
     assert hits(await guest.counts(DEMO), ENQUEUED) == 3 + 1
 
 
+def other_family_refusal(control, attempts: int) -> "tuple[str, ...]":
+    """The kernel-log lines the refused other-family control prints, and only those.
+
+    One ``Unknown symbol`` per symbol the library does not give it (its coverage
+    hooks, and on a versioned tree each registration symbol it takes at another
+    CRC), and one ``disagrees about version of symbol`` per such registration symbol,
+    all of it once per time ``insmod`` asks the kernel (*attempts*).
+    """
+    return attempts * (
+        *(f"{DEMO}: Unknown symbol {s}" for s in sorted(control.expected_unresolved)),
+        *(
+            f"{DEMO}: disagrees about version of symbol {s}"
+            for s in sorted(control.version_mismatches)
+        ),
+    )
+
+
 async def test_a_consumer_from_the_other_compiler_family_is_refused(kmodcov_guest, guest):
+    attempts = await guest.insmod_attempts()
+    guest.expected = other_family_refusal(kmodcov_guest.build.control, attempts)
     await guest.load(LIB)
     rc, out = await guest.insmod("otto_kmod_demo_other.ko", COV[DEMO])
     assert rc != 0, out
@@ -652,7 +490,7 @@ async def test_a_consumer_from_the_other_compiler_family_is_refused(kmodcov_gues
     disagreeing = sorted(
         line.rsplit(" ", 1)[1] for line in versions if "disagrees about version of symbol" in line
     )
-    assert disagreeing == sorted(control.version_mismatches), dmesg_tail
+    assert disagreeing == sorted(list(control.version_mismatches) * attempts), dmesg_tail
     assert len(versions) == len(disagreeing), dmesg_tail
     assert DEMO not in await guest.ls("/sys/module")
 
@@ -684,6 +522,9 @@ async def test_debugfs_is_not_mounted_during_module_method_tests(kmodcov_guest, 
     await guest.cmd(DEMO, *MIX)
     await guest.dump(DEMO)
     assert "debugfs" not in await guest.ok("cat /proc/mounts")
+    if kmodcov_guest.cell.guest in conformance_guests():
+        # A plain kernel is built without debugfs at all.
+        assert "debugfs" not in await guest.ok("cat /proc/filesystems")
 
 
 async def test_otto_test_cov_end_to_end_report_has_exact_hits(kmodcov_guest, tmp_path):

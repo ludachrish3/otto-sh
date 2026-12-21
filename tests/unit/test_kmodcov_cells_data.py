@@ -1,15 +1,27 @@
 """The kmodcov guest cells take their word, toolchain, attribution and releases from their homes."""
 
+import asyncio
 import dataclasses
+import importlib
 import json
 import re
+import shlex
+import shutil
 import struct
+import types
 from pathlib import Path, PurePosixPath
 
 import pytest
 
 from tests._fixtures import kmodcov_guests, kmodcov_routes
-from tests._fixtures.kmodcov_matrix import CLEARANCE, guest_profiles, methods_profiles
+from tests._fixtures.kmodcov_matrix import (
+    CLEARANCE,
+    GUEST,
+    SURFACES,
+    guest_profiles,
+    methods_profiles,
+    round_trip_profiles,
+)
 from tests._fixtures.kmodcov_published_all import (  # noqa: F401 -- fixtures
     published_all,
     published_five,
@@ -25,6 +37,9 @@ from tests._fixtures.kmodcov_routes import (
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e.cov import _kmodcov_cells as cells
 from tests.e2e.cov import _kmodcov_guests as guests
+from tests.e2e.cov import _kmodcov_session
+from tests.e2e.cov._kmodcov_observation import observation_record, profile_of_item
+from tests.e2e.cov._project5_build import TOOLCHAINS_KEY, Toolchain, note_toolchain
 
 FIVE = ["kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64"]
 NEWER = ["kg313-64", "kg44-64", "kg54-64", "kg515-64", "kg515-32", "kg617-64"]
@@ -303,7 +318,8 @@ def synthetic(monkeypatch, request):
 @pytest.mark.parametrize("synthetic", [("kg2616-64",)], indirect=True)
 def test_an_unpinned_recipe_entry_is_no_guest_column_or_cell(synthetic):
     assert kmodcov_guests.GUESTS == ("kg2616-64",)
-    assert {p.guest for p in guest_profiles()} == {"kg2616-64"}
+    assert [p.guest for p in guest_profiles() if p.lane is None] == []
+    assert [p.guest for p in round_trip_profiles()] == ["kg2616-64"]
     for spec in ("kg515-32/gcc", "kg515-32-gcov/gcc"):
         with pytest.raises(ValueError, match=NOT_BUILDABLE):
             cells.cell(spec)
@@ -313,7 +329,7 @@ def test_an_unpinned_recipe_entry_is_no_guest_column_or_cell(synthetic):
 @pytest.mark.parametrize("synthetic", [("kg2616-64", "kg515-32", "kg515-32-gcov")], indirect=True)
 def test_an_i386_variant_id_is_32_bit_everywhere(synthetic):
     assert kmodcov_guests.GUESTS == ("kg2616-64", "kg515-32", "kg515-32-gcov")
-    words = {p.guest: p.word for p in [*guest_profiles(), *methods_profiles()]}
+    words = {p.guest: p.word for p in [*round_trip_profiles(), *methods_profiles()]}
     assert words == {"kg2616-64": 64, "kg515-32": 32, "kg515-32-gcov": 32}
     assert cells.cell("kg515-32/gcc").word == 32
     assert cells.cell("kg515-32/gcc").needs_attribution is False
@@ -1225,3 +1241,654 @@ def test_round_trip_cells_are_the_eleven_debug_bases_with_gcc():
     ]
     assert set.union(*lists) == published
     assert sum(len(s) for s in lists) == len(published)
+
+
+# --- Version controls on the kbuild route: a built module's version data rewritten.
+
+
+def _section_size(ko: Path, name: str) -> "int | None":
+    where = cells._read_elf(ko).sections.get(name)
+    return None if where is None else where[1]
+
+
+def test_a_real_consumer_without_its_version_table_has_no_entries(tmp_path):
+    demo = FIXTURE_2616_I386 / "otto_kmod_demo.ko"
+    out = cells.without_version_tables(demo, tmp_path / "no-table.ko")
+    assert cells.import_crcs(out) == {}
+    assert _section_size(out, "__versions") is None
+    # Renamed, not removed: the module is otherwise the one built.
+    assert len(out.read_bytes()) == len(demo.read_bytes())
+    assert cells._undefined_symbols(out) == cells._undefined_symbols(demo)
+
+
+def test_a_real_consumer_missing_one_entry_keeps_every_other_in_order(tmp_path):
+    demo = FIXTURE_2616_I386 / "otto_kmod_demo.ko"
+    before = cells.import_crcs(demo)
+    out = cells.without_version_entry(demo, "kmodcov_register", tmp_path / "missing.ko")
+    after = cells.import_crcs(out)
+    assert list(after.items()) == [(k, v) for k, v in before.items() if k != "kmodcov_register"]
+    assert _section_size(out, "__versions") == _section_size(demo, "__versions") - 64
+
+
+def test_a_real_consumer_with_a_wrong_crc_differs_in_that_entry_only(tmp_path):
+    demo = FIXTURE_2616_I386 / "otto_kmod_demo.ko"
+    before = cells.import_crcs(demo)
+    out = cells.with_wrong_version(demo, "kmodcov_register", tmp_path / "wrong.ko")
+    after = cells.import_crcs(out)
+    assert after["kmodcov_register"] == before["kmodcov_register"] ^ 0xFFFFFFFF
+    assert {k: v for k, v in after.items() if k != "kmodcov_register"} == {
+        k: v for k, v in before.items() if k != "kmodcov_register"
+    }
+
+
+def test_a_real_library_without_export_crcs_has_no_crc_table_the_loader_reads(tmp_path):
+    library = FIXTURE_2616_I386 / "otto_kmodcov.ko"
+    assert cells.crc_table_problems(library) == []
+    out = cells.without_export_crcs(library, tmp_path / "no-crcs.ko")
+    problems = cells.crc_table_problems(out)
+    assert problems, problems
+    assert all("but no __kcrctab" in p for p in problems), problems
+    assert _section_size(out, "__kcrctab") is None
+    assert _section_size(out, "__kcrctab_gpl") is None
+    assert cells.exported_symbols(out) == cells.exported_symbols(library)
+
+
+def test_what_a_real_consumer_takes_from_its_library():
+    assert cells.taken_from(
+        FIXTURE_2616_I386 / "otto_kmod_demo.ko", FIXTURE_2616_I386 / "otto_kmodcov.ko"
+    ) == {"kmodcov_register", "kmodcov_unregister", "__gcov_init", "__gcov_merge_add"}
+
+
+def _real_controls(tmp_path) -> "dict[str, Path]":
+    """The four controls of a real gcc cell's modules, as the check of them takes them."""
+    library, demo = (FIXTURE_2616_I386 / n for n in ("otto_kmodcov.ko", "otto_kmod_demo.ko"))
+    symbol = "kmodcov_register"
+    return {
+        "library": library,
+        "consumer": demo,
+        "no_table": cells.without_version_tables(demo, tmp_path / "no-table.ko"),
+        "missing": cells.without_version_entry(demo, symbol, tmp_path / "missing.ko"),
+        "wrong": cells.with_wrong_version(demo, symbol, tmp_path / "wrong.ko"),
+        "bare_library": cells.without_export_crcs(library, tmp_path / "bare.ko"),
+    }
+
+
+def test_the_controls_of_a_real_cell_have_their_one_defect_each(tmp_path):
+    cells.assert_version_controls(symbol="kmodcov_register", **_real_controls(tmp_path))
+
+
+def _kept_table(good: "dict[str, Path]", out: Path) -> Path:
+    # Every entry dropped, the section itself still there: not the defect it is meant to be.
+    ko = good["consumer"]
+    for i, symbol in enumerate(cells.import_crcs(good["consumer"])):
+        ko = cells.without_version_entry(ko, symbol, out.with_suffix(f".{i}.ko"))
+    return ko
+
+
+@pytest.mark.parametrize(
+    ("control", "damage", "message"),
+    [
+        ("no_table", _kept_table, r"still has \['__versions'\]"),
+        (
+            "missing",
+            lambda good, out: cells.with_wrong_version(good["missing"], "kmodcov_unregister", out),
+            "not .* entries less kmodcov_register's",
+        ),
+        ("missing", lambda good, out: good["consumer"], "not .* entries less kmodcov_register's"),
+        (
+            "wrong",
+            lambda good, out: cells.with_wrong_version(good["wrong"], "kmodcov_unregister", out),
+            "another entry than kmodcov_register's differs",
+        ),
+        ("wrong", lambda good, out: good["consumer"], "kmodcov_register's CRC"),
+        ("wrong", lambda good, out: good["missing"], "kmodcov_register's CRC"),
+        ("bare_library", lambda good, out: good["library"], r"still has \['__kcrctab"),
+        (
+            "bare_library",
+            lambda good, out: cells.without_version_tables(good["bare_library"], out),
+            "its own version entries are not",
+        ),
+    ],
+    ids=[
+        "an empty table left in",
+        "another entry damaged beside the missing one",
+        "nothing missing",
+        "a second wrong entry",
+        "no wrong entry",
+        "the wrong entry missing",
+        "export CRCs left in",
+        "the library's own versions gone too",
+    ],
+)
+def test_a_control_with_another_defect_than_its_own_is_refused(tmp_path, control, damage, message):
+    good = _real_controls(tmp_path)
+    bad = {**good, control: damage(good, tmp_path / "bad.ko")}
+    with pytest.raises(AssertionError, match=message):
+        cells.assert_version_controls(symbol="kmodcov_register", **bad)
+
+
+def test_one_export_crc_table_of_two_left_in_a_bare_library_is_refused(tmp_path):
+    # Either license's table alone is still read by the loader.
+    good = _real_controls(tmp_path)
+    versions = dict(KERNEL_VERSIONS)
+    library, bare = tmp_path / "two-tables.ko", tmp_path / "one-table.ko"
+    crcs = {"a": 5, "kmodcov_register": cells.export_crcs(good["library"])["kmodcov_register"]}
+    tables = {
+        "exports": ("a",),
+        "gpl_exports": ("kmodcov_register",),
+        "section_crcs": crcs,
+        "versions": versions,
+    }
+    library.write_bytes(_module_bytes(64, **tables))
+    bare.write_bytes(_module_bytes(64, **tables, kcrctab={"__kcrctab_gpl": None}))
+    with pytest.raises(AssertionError, match=r"still has \['__kcrctab'\]"):
+        cells.assert_version_controls(
+            symbol="kmodcov_register", **{**good, "library": library, "bare_library": bare}
+        )
+
+
+@pytest.mark.parametrize("cached", [True, False], ids=["cached build", "built here"])
+def test_a_control_that_cannot_be_built_still_has_its_cells_provenance(
+    tmp_path, monkeypatch, cached
+):
+    from tests.e2e.cov import test_kmodcov_versions_e2e as versions
+
+    cell = types.SimpleNamespace(column="kg-plain/gcc", id="kg-plain/gcc")
+    build = types.SimpleNamespace(release="5.15.0-plain")
+    config = types.SimpleNamespace(stash=pytest.Stash())
+    built = []
+    monkeypatch.setattr(versions, "IN_PLACE_TREES", [])
+    monkeypatch.setattr(versions, "compiler_version", lambda c: "11.4.0")
+    monkeypatch.setattr(versions, "build_cell", lambda c, scratch: built.append(c) or build)
+
+    def no_control(*args):
+        raise AssertionError("the damaged module cannot be made")
+
+    monkeypatch.setattr(versions, "_version_cell", no_control)
+    with pytest.raises(AssertionError, match="cannot be made"):
+        versions.prepare_cell(
+            config, cell, build if cached else None, tmp_path, tmp_path, tmp_path / "backup"
+        )
+    assert built == ([] if cached else [cell])
+    noted = config.stash[TOOLCHAINS_KEY]["kg-plain/gcc"]
+    assert (noted.compiler_version, noted.kernel_release) == ("11.4.0", "5.15.0-plain")
+
+
+def _staging_failure_record(tmp_path, monkeypatch, module, *, noted_before: bool) -> dict:
+    """The record of a test of *module* whose cell's tree could not be staged."""
+    column = "kg515-64-plain-gcc"
+    monkeypatch.setattr(module, "CELLS", [cells.cell("kg515-64-plain/gcc")])
+    config = types.SimpleNamespace(stash=pytest.Stash())
+    if noted_before:
+        # The other module of the same column ran first and noted its own build.
+        note_toolchain(
+            config, Toolchain(column, {}, compiler_version="11.4.0", kernel_release="5.15.227")
+        )
+
+    def unstaged(trees):
+        raise RuntimeError(f"no tree for {trees}")
+
+    request = types.SimpleNamespace(param=column, config=config)
+    setup = module.kmodcov_guest.__wrapped__
+    stager, builds = types.SimpleNamespace(hold=unstaged), cells.CellBuildCache()
+
+    def set_up() -> None:
+        started = setup(request, None, stager, builds)
+        next(started)  # the conformance fixture is a generator
+
+    with pytest.raises(RuntimeError, match="no tree for"):
+        set_up()
+    contract = next(
+        s.contract
+        for s in SURFACES
+        if s.venue == GUEST and Path(module.__file__).name in s.contract
+    )
+    item = types.SimpleNamespace(
+        nodeid=f"{contract}[x]",
+        config=config,
+        callspec=types.SimpleNamespace(params={"kmodcov_guest": column}),
+    )
+    assert profile_of_item(item) == (column, GUEST)
+    record = observation_record(
+        item=item, profile=column, venue=GUEST, outcome="error", summary=None
+    )
+    return {k: v for k, v in record.items() if k != "run_id"}
+
+
+@pytest.mark.usefixtures("published_all")
+@pytest.mark.parametrize(
+    "name", ["test_kmodcov_versions_e2e", "test_kmodcov_conformance_e2e"], ids=["versions", "conf"]
+)
+def test_a_staging_failure_is_recorded_the_same_whichever_module_ran_first(
+    tmp_path, monkeypatch, name
+):
+    module = importlib.import_module(f"tests.e2e.cov.{name}")
+    alone = _staging_failure_record(tmp_path, monkeypatch, module, noted_before=False)
+    after = _staging_failure_record(tmp_path, monkeypatch, module, noted_before=True)
+    assert alone == after
+    # No build of its own, so nothing measured: the collator discards such a record.
+    assert (alone["compiler_version"], alone["kernel_release"]) == (None, None)
+
+
+class _LoggedHost:
+    """A guest whose kernel log is a ring of *size* lines; a push prints *per_push* lines."""
+
+    def __init__(self, boot: "list[str]", *, size: int = 100, per_push: "tuple[str, ...]" = ()):
+        self.lines, self.size, self.per_push = list(boot), size, per_push
+        self.pushed: "list[str]" = []
+
+    def _print(self, *lines: str) -> None:
+        self.lines = [*self.lines, *lines][-self.size :]
+
+    async def exec(self, cmd: str):
+        output = ""
+        if cmd == "dmesg":
+            output = "\n".join(self.lines)
+        elif cmd == "uname -r":
+            output = "5.15.227"
+        elif cmd.endswith("> /dev/kmsg"):
+            self._print(shlex.split(cmd)[1])
+        elif "tainted" in cmd:
+            output = "0"
+        return types.SimpleNamespace(retcode=0, output=output)
+
+    async def put(self, ko, where):
+        self.pushed.append(ko.name)
+        self._print(*self.per_push)
+        return types.SimpleNamespace(status=types.SimpleNamespace(is_ok=True))
+
+
+def _start_clean(tmp_path, host: _LoggedHost) -> None:
+    from tests.e2e.cov import test_kmodcov_versions_e2e as versions
+
+    session = versions.CellSession(
+        cells.cell("kg515-64-plain/gcc"), None, tmp_path, tmp_path / "scratch"
+    )
+    guest = versions.Guest(session, host, cells.KernelLogWatch.marker_for("wrong-crc"))
+    asyncio.run(versions.start_clean(guest, "5.15.227", [Path("a.ko"), Path("b.ko")]))
+
+
+@pytest.mark.usefixtures("published_all")
+def test_a_clean_boot_and_clean_pushes_start_a_control(tmp_path):
+    host = _LoggedHost(["Linux version 5.15.227"], per_push=("eth0: link up",))
+    _start_clean(tmp_path, host)
+    assert host.pushed == ["a.ko", "b.ko"]
+    assert host.lines[-1] == "OTTO_KMODCOV_TEST wrong-crc"
+    assert (tmp_path / "boot-dmesg.txt").read_text() == "Linux version 5.15.227"
+
+
+@pytest.mark.usefixtures("published_all")
+def test_a_fault_in_the_saved_boot_log_fails_the_control_before_anything_is_pushed(tmp_path):
+    # The pushes would wrap it out of the ring.
+    host = _LoggedHost(["WARNING: at boot"], size=3, per_push=("x", "y"))
+    with pytest.raises(AssertionError, match=r"after boot.*WARNING: at boot"):
+        _start_clean(tmp_path, host)
+    assert host.pushed == []
+    assert "WARNING: at boot" in (tmp_path / "boot-dmesg.txt").read_text()
+
+
+@pytest.mark.usefixtures("published_all")
+def test_a_fault_while_the_modules_are_pushed_fails_the_control(tmp_path):
+    with pytest.raises(AssertionError, match=r"pushing.*BUG: bad page state"):
+        _start_clean(tmp_path, _LoggedHost(["boot"], per_push=("BUG: bad page state",)))
+
+
+@pytest.mark.usefixtures("published_all")
+def test_a_log_that_wraps_while_the_modules_are_pushed_fails_the_control(tmp_path):
+    host = _LoggedHost(["boot"], size=3, per_push=("BUG: bad page state", "x", "y", "z"))
+    with pytest.raises(AssertionError, match="wrapped past"):
+        _start_clean(tmp_path, host)
+
+
+def _prepare(tmp_path, monkeypatch, host: _LoggedHost) -> _kmodcov_session.CellSession:
+    """What the conformance cells and the round trip do between the boot and the first test."""
+    host.close = _nothing
+    monkeypatch.setattr(_kmodcov_session, "host_for", _answering(host))
+    session = _kmodcov_session.CellSession(
+        cells.cell("kg515-64-plain/gcc"),
+        types.SimpleNamespace(vermagic="5.15.227 SMP mod_unload"),
+        tmp_path,
+        tmp_path / "scratch",
+    )
+    assert asyncio.run(_kmodcov_session.prepare(session, [Path("a.ko")])) == "5.15.227"
+    return session
+
+
+async def _nothing() -> None:
+    pass
+
+
+def _answering(host: _LoggedHost):
+    async def host_for(session):
+        return host
+
+    return host_for
+
+
+@pytest.mark.usefixtures("published_all")
+def test_a_boot_fault_fails_a_cell_before_its_modules_are_pushed(tmp_path, monkeypatch):
+    host = _LoggedHost(["WARNING: at boot"], size=3, per_push=("x", "y", "z"))
+    with pytest.raises(AssertionError, match=r"after boot.*WARNING: at boot"):
+        _prepare(tmp_path, monkeypatch, host)
+    assert host.pushed == []
+    assert "WARNING: at boot" in (tmp_path / "boot-dmesg.txt").read_text()
+
+
+@pytest.mark.usefixtures("published_all")
+def test_a_log_that_wraps_while_a_cells_modules_are_pushed_fails_the_cell(tmp_path, monkeypatch):
+    host = _LoggedHost(["boot"], size=3, per_push=("BUG: bad page state", "x", "y", "z"))
+    with pytest.raises(AssertionError, match="wrapped past"):
+        _prepare(tmp_path, monkeypatch, host)
+
+
+@pytest.mark.usefixtures("published_all")
+def test_a_line_after_a_cells_pushes_is_read_by_its_first_test(tmp_path, monkeypatch):
+    host = _LoggedHost(["boot"], per_push=("eth0: link up",))
+    session = _prepare(tmp_path, monkeypatch, host)
+    host.lines.append("BUG: after the pushes")
+    first = _kmodcov_session.Guest(session, host, cells.KernelLogWatch.marker_for("first"))
+    assert asyncio.run(first.open_window()) == ["BUG: after the pushes"]
+
+
+@pytest.mark.usefixtures("published_all")
+def test_a_round_trip_repeated_on_one_boot_writes_a_marker_of_its_own_each_time(
+    tmp_path, monkeypatch
+):
+    # pytest-repeat runs one item several times on the module's one boot.
+    from tests.e2e.cov import test_kmodcov_debug_round_trip_e2e as round_trip
+
+    host = _LoggedHost(["boot"])
+    session = _prepare(tmp_path, monkeypatch, host)
+    monkeypatch.setattr(round_trip, "host_for", _answering(host))
+    monkeypatch.setattr(round_trip, "unload_all", _stop_after_the_window(host))
+    for name in ("test_it[kg-1-2]", "test_it[kg-2-2]"):
+        request = types.SimpleNamespace(node=types.SimpleNamespace(name=name))
+        with pytest.raises(_WindowOpened):
+            asyncio.run(round_trip.test_library_round_trips_under_the_checks(session, request))
+    marks = [line for line in host.lines if line.startswith("OTTO_KMODCOV_TEST test_it")]
+    assert marks == ["OTTO_KMODCOV_TEST test_it[kg-1-2]", "OTTO_KMODCOV_TEST test_it[kg-2-2]"]
+
+
+class _WindowOpened(Exception):  # noqa: N818 -- reads as the event it reports
+    pass
+
+
+def _stop_after_the_window(host: _LoggedHost):
+    """An ``unload_all`` after which the first ``insmod`` stops the test: its window is open."""
+    answer = _LoggedHost.exec
+
+    async def stop_at_insmod(cmd: str):
+        if cmd.startswith("insmod"):
+            raise _WindowOpened
+        return await answer(host, cmd)
+
+    async def unload_all(_):
+        host.exec = stop_at_insmod
+
+    return unload_all
+
+
+def _both_tables(tmp_path) -> Path:
+    ko = tmp_path / "consumer.ko"
+    versions = {"module_layout": 1, "kmodcov_register": 2, "kfree": 3}
+    ko.write_bytes(
+        _module_bytes(
+            64, undefined=("kmodcov_register", "kfree"), versions=versions, extended=versions
+        )
+    )
+    return ko
+
+
+def test_every_version_table_of_a_module_is_renamed_away(tmp_path):
+    out = cells.without_version_tables(_both_tables(tmp_path), tmp_path / "out.ko")
+    for name in ("__versions", "__version_ext_crcs", "__version_ext_names"):
+        assert _section_size(out, name) is None, name
+    assert cells.import_crcs(out) == {}
+
+
+def test_an_entry_is_dropped_from_the_basic_and_the_extended_tables(tmp_path):
+    ko = _both_tables(tmp_path)
+    out = cells.without_version_entry(ko, "kmodcov_register", tmp_path / "out.ko")
+    assert cells.import_crcs(out) == {"module_layout": 1, "kfree": 3}
+    assert _section_size(out, "__version_ext_crcs") == 8
+    assert _section_size(out, "__versions") == 128
+    names = cells._read_elf(out).section("__version_ext_names")
+    assert names == b"module_layout\0kfree\0\0"
+    # The basic table, read alone, lacks the entry too.
+    basic = tmp_path / "basic.ko"
+    basic.write_bytes(
+        _module_bytes(64, undefined=("kmodcov_register",), versions={"module_layout": 1, "x": 2})
+    )
+    dropped = cells.without_version_entry(basic, "x", tmp_path / "basic-out.ko")
+    assert cells.import_crcs(dropped) == {"module_layout": 1}
+
+
+def test_a_wrong_crc_is_written_to_every_table_and_is_never_zero(tmp_path):
+    ko = tmp_path / "consumer.ko"
+    versions = {"module_layout": 1, "kmodcov_register": 0xFFFFFFFF}
+    ko.write_bytes(
+        _module_bytes(64, undefined=("kmodcov_register",), versions=versions, extended=versions)
+    )
+    out = cells.with_wrong_version(ko, "kmodcov_register", tmp_path / "out.ko")
+    assert cells.import_crcs(out) == {"module_layout": 1, "kmodcov_register": 1}
+    # The basic table, which the loader does not read beside the extended one, too.
+    entry = cells._read_elf(out).section("__versions")[64:72]
+    assert struct.unpack("<Q", entry)[0] == 1
+
+
+@pytest.mark.parametrize("word", [32, 64])
+def test_a_wrong_crc_in_a_basic_table_of_either_word_size(tmp_path, word):
+    ko = tmp_path / "consumer.ko"
+    ko.write_bytes(
+        _module_bytes(word, undefined=("s",), versions={"module_layout": 7, "s": 0x12345678})
+    )
+    out = cells.with_wrong_version(ko, "s", tmp_path / "out.ko")
+    assert cells.import_crcs(out) == {"module_layout": 7, "s": 0x12345678 ^ 0xFFFFFFFF}
+
+
+def test_a_descriptor_era_library_loses_both_crc_tables(tmp_path):
+    ko = tmp_path / "otto_kmodcov.ko"
+    ko.write_bytes(
+        _module_bytes(
+            64,
+            exports=("a",),
+            gpl_exports=("kmodcov_register",),
+            section_crcs={"a": 5, "kmodcov_register": 6},
+        )
+    )
+    out = cells.without_export_crcs(ko, tmp_path / "out.ko")
+    assert cells.crc_table_problems(out) == [
+        "1 export(s) in __ksymtab but no __kcrctab",
+        "1 export(s) in __ksymtab_gpl but no __kcrctab_gpl",
+        # The labels stay where they were, in tables the loader no longer finds.
+        "the CRC of a sits in X_kcrctab, not __kcrctab",
+        "the CRC of kmodcov_register sits in X_kcrctab_gpl, not __kcrctab_gpl",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rewrite", "message"),
+    [
+        (
+            lambda ko, out: cells.without_version_entry(ko, "absent", out),
+            "no version entry for absent",
+        ),
+        (
+            lambda ko, out: cells.with_wrong_version(ko, "absent", out),
+            "no version entry for absent",
+        ),
+    ],
+    ids=["drop", "break"],
+)
+def test_rewriting_an_entry_the_module_does_not_have_is_refused(tmp_path, rewrite, message):
+    ko = tmp_path / "consumer.ko"
+    ko.write_bytes(_module_bytes(64, undefined=("s",), versions={"module_layout": 1, "s": 2}))
+    with pytest.raises(AssertionError, match=message):
+        rewrite(ko, tmp_path / "out.ko")
+
+
+def test_a_module_with_no_version_table_cannot_lose_one(tmp_path):
+    ko = tmp_path / "consumer.ko"
+    ko.write_bytes(_module_bytes(64, undefined=("s",)))
+    with pytest.raises(AssertionError, match="no version table"):
+        cells.without_version_tables(ko, tmp_path / "out.ko")
+
+
+def test_a_library_with_no_crc_table_cannot_lose_one(tmp_path):
+    ko = tmp_path / "otto_kmodcov.ko"
+    ko.write_bytes(_module_bytes(64, exports=("a",), kcrctab={"__kcrctab": None}))
+    with pytest.raises(AssertionError, match="no CRC table"):
+        cells.without_export_crcs(ko, tmp_path / "out.ko")
+
+
+@pytest.mark.parametrize(
+    ("symvers", "layout"),
+    [
+        ("0x1\tstruct_module\tvmlinux\n0x2\tkfree\tvmlinux\n", "struct_module"),
+        (KERNEL_SYMVERS, "module_layout"),
+    ],
+)
+def test_the_layout_symbol_is_read_from_the_trees_symvers(tmp_path, symvers, layout):
+    path = tmp_path / "Module.symvers"
+    path.write_text(symvers)
+    assert cells.layout_symbol(path) == layout
+
+
+def test_a_64_bit_module_loses_one_middle_entry_and_keeps_its_other_sections(tmp_path):
+    ko = tmp_path / "otto_kmod_demo.ko"
+    versions = {"module_layout": 0xB3FD5FC6, "kmodcov_register": 0x11, "kfree": 0x037A0CBA}
+    ko.write_bytes(_consumer_bytes(0x11, versions=versions))
+    out = cells.without_version_entry(ko, "kmodcov_register", tmp_path / "out.ko")
+    assert list(cells.import_crcs(out).items()) == [
+        ("module_layout", 0xB3FD5FC6),
+        ("kfree", 0x037A0CBA),
+    ]
+    assert _section_size(out, "__versions") == 128
+    before, after = cells._read_elf(ko), cells._read_elf(out)
+    for name in before.sections:
+        if name != "__versions":
+            assert after.section(name) == before.section(name), name
+    assert after.symbols == before.symbols
+
+
+def _cached_build(tmp_path, compiler: str) -> "cells.CellBuild":
+    tree = tmp_path / "tree"
+    tree.mkdir(parents=True)
+    (tree / "Module.symvers").write_text(KERNEL_SYMVERS)
+    built = tmp_path / "build"
+    built.mkdir(parents=True)
+    for name in ("otto_kmodcov.ko", "otto_kmod_demo.ko", "Module.symvers"):
+        (built / name).write_text(name)
+    return cells.CellBuild(
+        release="2.6.25.20",
+        vermagic="2.6.25.20 SMP",
+        lib_ko=built / "otto_kmodcov.ko",
+        demo_ko=built / "otto_kmod_demo.ko",
+        demo2_ko=built / "otto_kmod_demo.ko",
+        control=cells.ControlBuild(built / "otto_kmod_demo.ko", frozenset(), ""),
+        objects={},
+        output="built",
+        versioned=True,
+        library_symvers=built / "Module.symvers" if compiler == "clang21" else None,
+        kernel_symvers=tree / "Module.symvers",
+    )
+
+
+@pytest.mark.parametrize("compiler", ["gcc", "clang21"])
+def test_the_cell_build_cache_keeps_copies_that_outlive_the_trees(tmp_path, compiler):
+    cache = cells.CellBuildCache()
+    build = _cached_build(tmp_path, compiler)
+    assert cache.get("kg2625-64-plain-gcc") is None
+    cache.put("kg2625-64-plain-gcc", build, tmp_path / "kept")
+    shutil.rmtree(tmp_path / "build")
+    kept = cache.get("kg2625-64-plain-gcc")
+    assert kept is not None
+    assert (kept.release, kept.vermagic, kept.versioned) == ("2.6.25.20", "2.6.25.20 SMP", True)
+    assert kept.lib_ko.read_text() == "otto_kmodcov.ko"
+    assert kept.demo_ko.read_text() == "otto_kmod_demo.ko"
+    assert kept.kernel_symvers == tmp_path / "tree" / "Module.symvers"
+    assert kept.library.lib_ko == kept.lib_ko
+    assert kept.library.vermagic == "2.6.25.20 SMP"
+    if compiler == "clang21":
+        assert kept.library.symvers.read_text() == "Module.symvers"
+    else:
+        assert kept.library.symvers is None
+    assert cache.get("kg2625-64-plain-clang") is None
+
+
+def test_a_repeated_cell_reuses_its_first_entry(tmp_path):
+    # A module repeated in one session (``--count``) builds the cell again.
+    cache = cells.CellBuildCache()
+    first = cache.put("c", _cached_build(tmp_path, "gcc"), tmp_path / "kept")
+    again = cache.put("c", _cached_build(tmp_path / "again", "gcc"), tmp_path / "kept2")
+    assert again is first
+    assert cache.get("c") is first
+    assert not (tmp_path / "kept2").exists()
+
+
+CONF = "test_kmodcov_conformance_e2e.py"
+VERS = "test_kmodcov_versions_e2e.py"
+
+
+def test_items_of_one_tree_run_together_across_modules_in_their_own_order():
+    # (module, tree): a tree's items move up to run right after its first one.
+    keys = [
+        ("test_other.py", None),
+        (CONF, "t1"),
+        (CONF, "t1"),
+        (CONF, "t2"),
+        ("test_round_trip.py", None),
+        (VERS, "t1"),
+        (VERS, "t2"),
+        (VERS, "t1"),
+    ]
+    assert cells.tree_grouped_order([(t, m) for m, t in keys]) == [0, 1, 2, 5, 7, 3, 6, 4]
+
+
+def test_a_trees_conformance_items_run_before_its_version_controls_whatever_the_shuffle():
+    keys = [(VERS, "t1"), (CONF, "t2"), (VERS, "t2"), (CONF, "t1"), (VERS, "t1"), (CONF, "t1")]
+    order = cells.tree_grouped_order([(t, m) for m, t in keys])
+    assert [keys[i] for i in order] == [
+        (CONF, "t1"),
+        (CONF, "t1"),
+        (VERS, "t1"),
+        (VERS, "t1"),
+        (CONF, "t2"),
+        (VERS, "t2"),
+    ]
+    # Within one module of one tree the collection order stays.
+    assert order == [3, 5, 0, 4, 1, 2]
+
+
+def _item(module: str, column: "str | None"):
+    from types import SimpleNamespace
+
+    params = {} if column is None else {"kmodcov_guest": column}
+    return SimpleNamespace(
+        path=Path("tests/e2e/cov") / module, callspec=SimpleNamespace(params=params)
+    )
+
+
+def test_the_collection_hook_groups_by_the_kmodcov_guest_parameter(monkeypatch):
+    from tests.e2e.cov import conftest
+
+    monkeypatch.setattr(
+        conftest,
+        "cells_from_env",
+        lambda: [cells.cell("kg2616-64-plain/gcc"), cells.cell("kg2625-64-plain/gcc")],
+    )
+    tree = {c: cells.cell(c).kernel_id for c in ("kg2616-64-plain/gcc", "kg2625-64-plain/gcc")}
+    assert tree["kg2616-64-plain/gcc"] != tree["kg2625-64-plain/gcc"]
+    a, b = cells.cell("kg2616-64-plain/gcc").column, cells.cell("kg2625-64-plain/gcc").column
+    items = [_item(VERS, a), _item(CONF, b), _item("test_other.py", None), _item(CONF, a)]
+    conftest.pytest_collection_modifyitems(items)
+    assert [(i.path.name, i.callspec.params.get("kmodcov_guest")) for i in items] == [
+        (CONF, a),
+        (VERS, a),
+        (CONF, b),
+        ("test_other.py", None),
+    ]
+
+
+def test_items_without_a_tree_keep_their_order():
+    assert cells.tree_grouped_order([(None, "a.py"), (None, CONF), (None, VERS)]) == [0, 1, 2]

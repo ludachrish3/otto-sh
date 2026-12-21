@@ -161,6 +161,16 @@ def note_toolchain(config: pytest.Config, tc: Toolchain) -> None:
     slot[tc.name] = tc
 
 
+def forget_toolchain(config: pytest.Config, name: str) -> None:
+    """Drop what an earlier fixture recorded under *name*.
+
+    Two modules measure one guest column. Each fixture calls this first, so a
+    record's provenance is what its own fixture's build supplied: a setup that
+    fails before its build is in hand records none, whichever module ran before.
+    """
+    config.stash.get(TOOLCHAINS_KEY, {}).pop(name, None)
+
+
 LISTING_ENV = {"COLUMNS": "400"}
 """A console wide enough that a long otto line or table row is never wrapped or elided.
 

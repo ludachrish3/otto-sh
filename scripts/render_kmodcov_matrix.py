@@ -32,6 +32,8 @@ from tests._fixtures.kmodcov_matrix import (
     PAGE_PATH,
     RETIRED,
     ROUNDTRIP,
+    SURFACES,
+    UNTESTED,
     UNTESTED_STATUS,
     axes_mismatch,
     cleared,
@@ -53,6 +55,14 @@ STATE_MEANING = {
     UNTESTED_STATUS: "no run has drawn this cell; not a claim either way",
 }
 
+LIVE_ONLY = frozenset(s.id for s in SURFACES if s.live_only)
+"""The rows the retired columns never ran: :data:`NOT_RUN_HERE` there."""
+NOT_RUN_HERE = "n/a"
+"""A grid cell the artifact does not hold: a row its column never ran (a retired column)."""
+NOT_RUN_HERE_MEANING = (
+    "the contract is not run on this column: a retired column stopped before the contract was added"
+)
+
 #: How much of a failure summary a table cell can hold before it crowds the grid out.
 SUMMARY_LIMIT = 160
 
@@ -72,6 +82,17 @@ def _claimed(profile: dict) -> bool:
     return note is None or (profile.get("attribution") == note and cleared(profile["id"]))
 
 
+def _cell_or_none(matrix: dict, surface: dict, profile: dict) -> "dict | None":
+    """Return the cell of *surface* and *profile*; None only where the row never runs there.
+
+    That is a ``live_only`` row (the surface table says which) on a retired column.
+    Any other missing cell is a fault of the artifact, and raises the KeyError.
+    """
+    if profile.get("lane") == RETIRED and surface["id"] in LIVE_ONLY:
+        return None
+    return matrix["cells"][surface["id"]][profile["id"]]
+
+
 def _grid(matrix: dict, venue: str) -> "list[str]":
     """One venue's grid: its contracts down the side, its compilers across the top."""
     rows = [s for s in matrix["surfaces"] if s["venue"] == venue]
@@ -89,7 +110,10 @@ def _grid(matrix: dict, venue: str) -> "list[str]":
     for s in rows:
         cells = []
         for p in cols:
-            cell = matrix["cells"][s["id"]][p["id"]]
+            cell = _cell_or_none(matrix, s, p)
+            if cell is None:
+                cells.append(NOT_RUN_HERE)
+                continue
             status = cell["status"]
             if status == MEASURED_OK and not _claimed(p):
                 status = UNTESTED_STATUS
@@ -138,7 +162,7 @@ def _measured(matrix: dict, profile: dict) -> "list[dict]":
         c
         for s in matrix["surfaces"]
         if s["venue"] == profile["venue"]
-        for c in [matrix["cells"][s["id"]][profile["id"]]]
+        for c in [_cell_or_none(matrix, s, profile) or UNTESTED]
         if c["status"] != UNTESTED_STATUS
     ]
 
@@ -356,8 +380,10 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
         "",
         "## Loaded on a booted kernel",
         "",
-        "Every cell in this section loaded the module on a running kernel: the bed's 6.8",
-        "kernel, or an old-kernel QEMU guest.",
+        "Every cell in this section gave the module to a running kernel's loader: the bed's",
+        "6.8 kernel, or an old-kernel QEMU guest. Given a version control's damaged module,",
+        "the kernel must do what its loader contract says: refuse it, load it with a warning,",
+        "or load it and force-taint the kernel.",
         "",
         "### Bed columns",
         "",
@@ -372,12 +398,14 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
         "### Guest columns",
         "",
         *_guest_intro(matrix),
-        "without it. A measured cell loaded the module on the guest and was driven by otto;",
-        "a column marked *not measured yet* below proves nothing so far. The live columns are",
-        "the plain guest kernels (`-plain`), built without the kernel's debug options. The",
-        "debug guest kernels' columns follow them: the lane no longer runs them, and their",
-        "cells are what was measured on the date each says. A debug 2.6.16 cell is ✅ only",
-        "when its attribution note backs it; a pass without the note stays ○.",
+        "without it. In a measured cell otto drove the guest's booted kernel. A measured",
+        "version-control cell proves the kernel did with a damaged module what its loader",
+        "contract says: refuse it, load it with a warning, or load it and force-taint the",
+        "kernel. A column marked *not measured yet* below proves nothing so far. The live",
+        "columns are the plain guest kernels (`-plain`), built without the kernel's debug",
+        "options. The debug guest kernels' columns follow them: the lane no longer runs them,",
+        "and their cells are what was measured on the date each says. A debug 2.6.16 cell is",
+        "✅ only when its attribution note backs it; a pass without the note stays ○.",
         "",
         *_grid(matrix, GUEST),
         "",
@@ -402,6 +430,7 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
         "## Legend",
         "",
         *(f"- {SYMBOL[state]} `{state}` — {meaning}" for state, meaning in STATE_MEANING.items()),
+        f"- {NOT_RUN_HERE} — {NOT_RUN_HERE_MEANING}",
         "",
         (
             f"Rendered {rendered_on.isoformat()} from `schemas/kmodcov_matrix.json` "

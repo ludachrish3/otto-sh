@@ -66,7 +66,8 @@ import signal
 import struct
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import IO, Literal
 
@@ -75,7 +76,11 @@ from tests._ambient_env import ambient
 from tests._fixtures.kmodcov_guests import (
     word_of,
 )
-from tests._fixtures.kmodcov_kernel_log import kernel_log_faults
+from tests._fixtures.kmodcov_kernel_log import (
+    diagnostics_mismatch,
+    kernel_log_faults,
+    without_kernel_prefix,
+)
 from tests._fixtures.kmodcov_matrix import CLEARANCE, base_guest
 from tests._fixtures.kmodcov_routes import (
     ROUTES,
@@ -902,6 +907,195 @@ def _expect_versions(control: "ControlBuild", lib_ko: Path, *, versioned: bool) 
     )
 
 
+def taken_from(consumer: Path, library: Path) -> "frozenset[str]":
+    """The exports of *library* that *consumer* takes."""
+    return _undefined_symbols(consumer) & exported_symbols(library)
+
+
+def layout_symbol(kernel_symvers: Path) -> str:
+    """The loader's layout symbol the tree's Module.symvers lists: ``module_layout`` from
+    2.6.30, ``struct_module`` before."""
+    return "module_layout" if "module_layout" in _symvers_crcs(kernel_symvers) else "struct_module"
+
+
+# --- Version controls on the kbuild route ------------------------------------------
+#
+# kbuild has no switch to build a module with damaged versions, so the controls take
+# the cell's built modules and rewrite their version data here, in place in a copy:
+# a table is "removed" by renaming its section, which the loader finds by name (as
+# ``objcopy --rename-section`` would, the way the loader table was measured), and an
+# entry is removed by compacting the table and shrinking the section, so the module
+# holds no entry for the symbol at all, as modpost would have written it.
+
+_VERSION_TABLES = ("__versions", "__version_ext_crcs", "__version_ext_names")
+_CRC_TABLES = ("__kcrctab", "__kcrctab_gpl")
+
+
+def _section_header(data: "bytes | bytearray", index: int) -> int:
+    """The file offset of section *index*'s header."""
+    _, _, shoff, shentsize, _, _ = _elf_header_table(data)
+    return shoff + index * shentsize
+
+
+def _only_index(elf: _Elf, name: str, ko: Path) -> int:
+    assert elf.names.count(name) == 1, f"{ko}: {elf.names.count(name)} sections named {name}"
+    return elf.names.index(name)
+
+
+def _rename_away(data: bytearray, elf: _Elf, name: str, ko: Path) -> None:
+    """Rename section *name* to ``X<name[1:]>``, a name of the same length no loader reads."""
+    index = _only_index(elf, name, ko)
+    _, _, _, _, _, shstrndx = _elf_header_table(data)
+    at = elf.by_index[shstrndx][0] + struct.unpack_from("<I", data, _section_header(data, index))[0]
+    assert data[at : at + len(name)] == name.encode(), f"{ko}: {name} is not where its header says"
+    # A linker may share the name's string with the tail of ``.rela<name>``, which is then
+    # renamed too: harmless, as the loader pairs a relocation section by sh_info, not name.
+    data[at] = ord("X")
+
+
+def _resize(data: bytearray, elf: _Elf, name: str, contents: bytes, ko: Path) -> None:
+    """Write *contents* at the start of section *name* and make it that long; it may only shrink."""
+    index = _only_index(elf, name, ko)
+    assert index not in elf.relocations, f"{ko}: {name} is relocated; it cannot be rewritten"
+    offset, size = elf.by_index[index]
+    assert len(contents) <= size, f"{ko}: {name} cannot grow"
+    data[offset : offset + size] = contents.ljust(size, b"\0")
+    at = _section_header(data, index) + (0x20 if elf.word == 64 else 0x14)
+    struct.pack_into("<Q" if elf.word == 64 else "<I", data, at, len(contents))
+
+
+def _wrong_crc(crc: int) -> int:
+    """A CRC the exporter does not have, never zero (as the no-kbuild script's aid makes it)."""
+    return (crc ^ 0xFFFFFFFF) or 1
+
+
+def _extended_names(names: bytes, count: int) -> "tuple[list[str], bytes]":
+    """The *count* names of an extended table, and what follows them (the literal's own NUL)."""
+    listed, at = [], 0
+    for _ in range(count):
+        end = names.index(b"\0", at)
+        listed.append(names[at:end].decode())
+        at = end + 1
+    return listed, names[at:]
+
+
+def _edit_entry(data: bytearray, elf: _Elf, symbol: str, ko: Path, *, drop: bool) -> None:
+    """Drop *symbol*'s entry from every version table *ko* has, or give it a wrong CRC."""
+    found = False
+    table = elf.section("__versions")
+    if table is not None:
+        size, rows = elf.word // 8, []
+        for at in range(0, len(table) - _VERSION_ENTRY + 1, _VERSION_ENTRY):
+            row = table[at : at + _VERSION_ENTRY]
+            if row[size:].split(b"\0", 1)[0].decode() != symbol:
+                rows.append(row)
+                continue
+            found = True
+            if not drop:
+                crc = struct.unpack_from("<Q" if size == 8 else "<I", row)[0]
+                wrong = struct.pack("<Q" if size == 8 else "<I", _wrong_crc(crc))
+                rows.append(wrong + row[size:])
+        _resize(data, elf, "__versions", b"".join(rows), ko)
+    crcs, names = elf.section("__version_ext_crcs"), elf.section("__version_ext_names")
+    if crcs is not None and names is not None:
+        listed, rest = _extended_names(names, len(crcs) // 4)
+        values = list(struct.unpack(f"<{len(listed)}I", crcs))
+        if symbol in listed:
+            found = True
+            i = listed.index(symbol)
+            if drop:
+                del listed[i], values[i]
+            else:
+                values[i] = _wrong_crc(values[i])
+        _resize(data, elf, "__version_ext_crcs", struct.pack(f"<{len(values)}I", *values), ko)
+        blob = b"".join(n.encode() + b"\0" for n in listed) + rest
+        _resize(data, elf, "__version_ext_names", blob, ko)
+    assert found, f"{ko}: no version entry for {symbol}"
+
+
+def _rewritten(ko: Path, out: Path, edit: "Callable[[bytearray, _Elf], None]") -> Path:
+    data = bytearray(ko.read_bytes())
+    edit(data, _read_elf(ko))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(bytes(data))
+    return out
+
+
+def without_version_tables(ko: Path, out: Path) -> Path:
+    """*ko* written to *out* with every symbol version table renamed away: no versions at all."""
+
+    def edit(data: bytearray, elf: _Elf) -> None:
+        present = [name for name in _VERSION_TABLES if name in elf.sections]
+        assert present, f"{ko} has no version table"
+        for name in present:
+            _rename_away(data, elf, name, ko)
+
+    return _rewritten(ko, out, edit)
+
+
+def without_version_entry(ko: Path, symbol: str, out: Path) -> Path:
+    """*ko* written to *out* with no version entry for *symbol*, in every table it has."""
+    return _rewritten(ko, out, lambda data, elf: _edit_entry(data, elf, symbol, ko, drop=True))
+
+
+def with_wrong_version(ko: Path, symbol: str, out: Path) -> Path:
+    """*ko* written to *out* with a wrong CRC in *symbol*'s version entry, in every table."""
+    return _rewritten(ko, out, lambda data, elf: _edit_entry(data, elf, symbol, ko, drop=False))
+
+
+def without_export_crcs(ko: Path, out: Path) -> Path:
+    """The library *ko* written to *out* with its export CRC tables renamed away."""
+
+    def edit(data: bytearray, elf: _Elf) -> None:
+        present = [name for name in _CRC_TABLES if name in elf.sections]
+        assert present, f"{ko} has no CRC table"
+        for name in present:
+            _rename_away(data, elf, name, ko)
+
+    return _rewritten(ko, out, edit)
+
+
+def sections_named(ko: Path, names: "tuple[str, ...]") -> "dict[str, bytes]":
+    """The contents of each of *names* that *ko* has a section of."""
+    elf = _read_elf(ko)
+    return {n: elf.section(n) or b"" for n in names if n in elf.sections}
+
+
+def assert_version_controls(
+    *,
+    library: Path,
+    consumer: Path,
+    symbol: str,
+    no_table: Path,
+    missing: Path,
+    wrong: Path,
+    bare_library: Path,
+) -> None:
+    """Fail unless each version control has its one defect and is otherwise the cell's module.
+
+    Read off the modules before any is loaded. *no_table* has no version table
+    section at all; *missing* every entry of *consumer* but *symbol*'s; *wrong* the
+    same entries, *symbol*'s alone at another CRC. *bare_library* has neither export
+    CRC table, and *library*'s exports and version tables, byte for byte.
+    """
+    assert symbol in taken_from(consumer, library), f"{consumer} takes no {symbol} of {library}"
+    imports = import_crcs(consumer)
+    assert imports.get(symbol) == export_crcs(library)[symbol], f"{consumer}: {symbol}'s CRC"
+    tables = sorted(sections_named(no_table, _VERSION_TABLES))
+    assert not tables, f"{no_table} still has {tables}"
+    others = {s: crc for s, crc in imports.items() if s != symbol}
+    assert import_crcs(missing) == others, f"{missing}: not {consumer}'s entries less {symbol}'s"
+    damaged = import_crcs(wrong)
+    assert damaged.pop(symbol, None) not in (None, imports[symbol]), f"{wrong}: {symbol}'s CRC"
+    assert damaged == others, f"{wrong}: another entry than {symbol}'s differs from {consumer}'s"
+    tables = sorted(sections_named(bare_library, _CRC_TABLES))
+    assert not tables, f"{bare_library} still has {tables}"
+    assert exported_symbols(bare_library) == exported_symbols(library), f"{bare_library}: exports"
+    assert sections_named(bare_library, _VERSION_TABLES) == sections_named(
+        library, _VERSION_TABLES
+    ), f"{bare_library}: its own version entries are not {library}'s"
+
+
 def tree_versioned(tree: Path) -> bool:
     """Whether *tree* is configured with CONFIG_MODVERSIONS, as the no-kbuild script decides.
 
@@ -965,7 +1159,7 @@ def assert_versions(build: "CellBuild") -> None:
     assert not tables, f"{build.lib_ko}: {tables}"
     assert build.kernel_symvers is not None, "a versioned cell names its tree's Module.symvers"
     kernel = _symvers_crcs(build.kernel_symvers)
-    layout = "module_layout" if "module_layout" in kernel else "struct_module"
+    layout = layout_symbol(build.kernel_symvers)
     for ko in (build.lib_ko, build.demo_ko, build.demo2_ko):
         imports = import_crcs(ko)
         strong = _undefined_symbols(ko, weak=False) - exports
@@ -1044,6 +1238,94 @@ class BuiltConsumer:
     notes: "dict[str, Path]"
     """Its units' notes (:func:`unit_notes`)."""
     output: str
+
+
+@dataclasses.dataclass(frozen=True)
+class CachedBuild:
+    """What one cell's build leaves for another module on the same cell: copies, outside
+    project5's trees, so they outlive the trees' restoring."""
+
+    release: str
+    vermagic: str
+    lib_ko: Path
+    demo_ko: Path
+    library_symvers: "Path | None"
+    kernel_symvers: "Path | None"
+    """The staged tree's own, not copied: it lives as long as the tree is held."""
+    versioned: bool
+    output: str
+
+    @property
+    def library(self) -> ResidentLibrary:
+        """The library, as :func:`build_consumer` builds another consumer against it."""
+        return ResidentLibrary(self.lib_ko, self.library_symvers, self.vermagic)
+
+
+class CellBuildCache:
+    """Each cell's build, by column, for the session: built by whichever module runs it first.
+
+    The conformance cells put theirs here; the version controls take it, and build
+    only when the cell is not there (the module run alone, or a cell named only there).
+    """
+
+    def __init__(self) -> None:
+        self.entries: "dict[str, CachedBuild]" = {}
+
+    def get(self, column: str) -> "CachedBuild | None":
+        return self.entries.get(column)
+
+    def put(self, column: str, build: CellBuild, into: Path) -> CachedBuild:
+        """Copy what a later module needs of *build* into *into*, and keep it under *column*.
+
+        A cell built again in one session (its module repeated) keeps its first entry.
+        """
+        if column in self.entries:
+            return self.entries[column]
+        into.mkdir(parents=True, exist_ok=True)
+
+        def kept(path: Path) -> Path:
+            return Path(shutil.copy(path, into / path.name))
+
+        entry = CachedBuild(
+            release=build.release,
+            vermagic=build.vermagic,
+            lib_ko=kept(build.lib_ko),
+            demo_ko=kept(build.demo_ko),
+            library_symvers=None if build.library_symvers is None else kept(build.library_symvers),
+            kernel_symvers=build.kernel_symvers,
+            versioned=build.versioned,
+            output=build.output,
+        )
+        self.entries[column] = entry
+        return entry
+
+
+CONFORMANCE_MODULE = "test_kmodcov_conformance_e2e.py"
+"""The module whose cells build first, so the others on a tree reuse the build."""
+
+
+def tree_grouped_order(keys: "list[tuple[str | None, str]]") -> "list[int]":
+    """The order to run items in, given each item's ``(build tree, module file name)``.
+
+    An item of no cell has tree None. Every item of a tree runs right after the first
+    item of that tree, conformance cells first (:data:`CONFORMANCE_MODULE`, whose
+    builds the version controls reuse), then by collection order, so one staging of
+    the tree serves both modules whatever order a shuffle collected them in. Trees
+    keep the order they first appear in. Items of no tree keep their order, those
+    after the first cell's item following every cell's.
+    """
+    trees = [tree for tree, _ in keys]
+    first = next((i for i, tree in enumerate(trees) if tree is not None), len(trees))
+    rank: "dict[str, int]" = {}
+    for tree in trees:
+        if tree is not None:
+            rank.setdefault(tree, len(rank))
+    grouped = sorted(
+        (i for i, tree in enumerate(trees) if tree is not None),
+        key=lambda i: (rank[trees[i]], keys[i][1] != CONFORMANCE_MODULE, i),  # type: ignore[index]
+    )
+    rest = [i for i, tree in enumerate(trees) if tree is None]
+    return [*(i for i in rest if i < first), *grouped, *(i for i in rest if i > first)]
 
 
 def unit_notes(directory: Path) -> "dict[str, Path]":
@@ -1712,45 +1994,142 @@ def line_counts(
 class KernelLogWatch:
     """Which stretch of a cell's kernel log each check reads, so no line goes unread.
 
-    Each test writes a marker line (:meth:`marker_for`) to the kernel log and its own
-    check (:meth:`end`) reads from that marker. What a test leaves loaded is unloaded
-    by the next test's setup before it writes its marker; :meth:`begin` reads that
-    stretch first and names the test that left the modules. :meth:`close` reads what
-    follows the last marker once the cell's final unload has run, before the guest
-    stops. A marker missing from the log makes a read cover the whole log.
+    Each test writes a marker line (:meth:`marker_for`) to the kernel log, then reads
+    the log once: :meth:`begin` takes what stands before the marker and after the body
+    :meth:`end` last read (the unload of what the previous test left loaded), and
+    names the test that left the modules; what follows the marker is the new test's,
+    read by :meth:`end`. One snapshot split at a marker leaves no gap between two
+    reads. :meth:`close` reads what follows the last body once the cell's final
+    unload has run, before the guest stops.
+
+    A marker missing from the log means the ring wrapped past it: lines were lost, so
+    the read reports that (:meth:`_wrapped`) instead of judging what is left. A marker
+    line that stands more than once in a log is refused by every read (:meth:`_lines`).
+
+    A test that predicts version diagnostics (a module the loader must refuse) hands
+    them to :meth:`end`: there, and only there, exactly those lines are allowed.
     """
 
     def __init__(self) -> None:
         self.marker: "str | None" = None
         self.owner: "str | None" = None
         self.owner_of_last_window: "str | None" = None
+        self._body: "list[str]" = []
+        """The lines after the current marker that :meth:`end` read."""
 
     @staticmethod
     def marker_for(name: str) -> str:
         """The kernel-log line test *name* writes before its body."""
         return f"OTTO_KMODCOV_TEST {name}"
 
-    def _since_marker(self, log: str) -> "list[str]":
-        tail = log if self.marker is None else log.rpartition(self.marker)[2]
-        return kernel_log_faults(tail)
+    @staticmethod
+    def _lines(log: str) -> "list[str]":
+        """The lines of *log*; an AssertionError where any marker line stands more than once.
+
+        Which of two equal markers opens a stretch cannot be told, and a cut at either
+        could leave the lines between them unread.
+        """
+        lines = log.splitlines()
+        texts = (without_kernel_prefix(line) for line in lines)
+        times = Counter(text for text in texts if text.startswith(KernelLogWatch.marker_for("")))
+        repeated = [f"{m!r} stands {n} times" for m, n in times.items() if n > 1]
+        assert not repeated, (
+            f"the kernel log cannot be cut at a marker: {'; '.join(repeated)}; each test "
+            "of one boot writes a marker of its own, once"
+        )
+        return lines
+
+    @staticmethod
+    def _after(lines: "list[str]", marker: str) -> "int | None":
+        """The index after *marker*'s line; None when there is none.
+
+        A marker line is *marker* and nothing else behind the kernel's own prefix. Any
+        other line that holds its text (a fault printed onto it) stays in a window.
+        """
+        at = (i for i, line in enumerate(lines, 1) if without_kernel_prefix(line) == marker)
+        return next(at, None)
+
+    @staticmethod
+    def tail(log: str, marker: "str | None") -> str:
+        """What *log* holds after *marker*'s line, to keep and show; all of it without one."""
+        lines = KernelLogWatch._lines(log)
+        at = None if marker is None else KernelLogWatch._after(lines, marker)
+        return "\n".join(lines[at or 0 :])
+
+    @staticmethod
+    def keep(path: Path, log: str, marker: "str | None") -> str:
+        """Write :meth:`tail` to *path* and answer it; the whole *log* where it cannot be cut."""
+        path.write_text(log)
+        tail = KernelLogWatch.tail(log, marker)
+        path.write_text(tail)
+        return tail
+
+    @staticmethod
+    def _wrapped(marker: str) -> str:
+        return (
+            f"the kernel log wrapped past {marker!r}: lines are lost, so this stretch "
+            "cannot be judged; boot the guest with a larger log buffer (log_buf_len=)"
+        )
+
+    def _since(self, lines: "list[str]") -> "list[str] | None":
+        """The *lines* after the current marker, all before the first; None when it is gone."""
+        if self.marker is None:
+            return lines
+        at = self._after(lines, self.marker)
+        return None if at is None else lines[at:]
+
+    def _after_body(self, lines: "list[str]") -> "list[str]":
+        """Faults in what followed the body :meth:`end` read.
+
+        The log only grows between two reads, so the body's lines open the stretch
+        after its marker; where they do not, the whole stretch is read.
+        """
+        since = self._since(lines)
+        if since is None:
+            return [self._wrapped(str(self.marker))]
+        if since[: len(self._body)] == self._body:
+            since = since[len(self._body) :]
+        return kernel_log_faults("\n".join(since))
 
     def begin(self, log: str, name: str) -> "list[str]":
-        """Faults since the previous marker (its test's leftovers unloaded); then *name* owns."""
-        faults = self._since_marker(log)
+        """Faults between the previous body and *name*'s marker, which *log* must hold.
+
+        The marker is written before *log* is read; *name* owns the log from there,
+        whatever the stretch before it holds.
+        """
+        lines = self._lines(log)
+        marker = self.marker_for(name)
+        at = self._after(lines, marker)
+        assert at is not None, (
+            f"{marker!r} was not written to the kernel log before it was read, or shares a "
+            f"line with other text: {[line for line in lines if marker in line]}"
+        )
+        faults = self._after_body(lines[: at - 1])
         self.owner_of_last_window = self.owner
-        self.marker = self.marker_for(name)
+        self.marker = marker
         self.owner = name
+        self._body = []
         return faults
 
-    def end(self, log: str) -> "list[str]":
-        """Faults since the current test's marker, at the end of its body."""
+    def end(self, log: str, expected: "tuple[str, ...] | list[str]" = ()) -> "list[str]":
+        """Faults since the current test's marker, at the end of its body.
+
+        Each *expected* line allows one line that is that diagnostic
+        (:func:`~tests._fixtures.kmodcov_kernel_log.diagnostics_mismatch`); one that
+        did not appear is reported as ``missing: <line>``.
+        """
         self.owner_of_last_window = self.owner
-        return self._since_marker(log)
+        body = self._since(self._lines(log))
+        if body is None:
+            return [self._wrapped(str(self.marker))]
+        self._body = body
+        unexpected, missing = diagnostics_mismatch(kernel_log_faults("\n".join(body)), expected)
+        return [*unexpected, *(f"missing: {line}" for line in missing)]
 
     def close(self, log: str) -> "list[str]":
-        """Faults since the last marker, after the cell's final unload."""
+        """Faults since the last body, after the cell's final unload."""
         self.owner_of_last_window = self.owner
-        return self._since_marker(log)
+        return self._after_body(self._lines(log))
 
 
 CELL_LAB = "kmodcov-cell"
