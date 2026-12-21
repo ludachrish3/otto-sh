@@ -34,8 +34,15 @@ done
 rm -rf "$BUILD"
 mkdir -p "$BUILD"
 # As the invoking user, so nothing root-owned lands in the checkout.
+# The column's grep shim when provisioning installed one (a workaround for an emulator
+# crash; scripts/provision_kmodcov_kernels.sh, GREP_SHIM_SOURCE): sourcing the script
+# runs nothing, and grep_shim_mounts prints nothing when there is no shim.
+# shellcheck source=scripts/provision_kmodcov_kernels.sh
+source "$HERE/../../scripts/provision_kmodcov_kernels.sh"
+SHIM=()
+grep_shim_args "$(grep_shim_dir "${COMPILER_IMAGE#*:}")" SHIM
 in_compiler() {
-    docker run --rm -u "$(id -u):$(id -g)" -v "$HERE:/build" -w /build "$COMPILER_IMAGE" "$@"
+    docker run --rm -u "$(id -u):$(id -g)" "${SHIM[@]}" -v "$HERE:/build" -w /build "$COMPILER_IMAGE" "$@"
 }
 in_compiler gcc --coverage -O0 -g -c src/main.c -o build/main.o
 in_compiler gcc --coverage -O0 -g -c src/ops.c -o build/ops.o
