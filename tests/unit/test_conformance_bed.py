@@ -5052,7 +5052,7 @@ def test_leg_entry_logs_in_through_via_and_becomes_the_login() -> None:
         ],
     }
     before = repr(entry)
-    proxied = leg_entry(entry, path=("vagrant", "test"))
+    proxied = leg_entry(entry, path=("vagrant", "test"), term="ssh")
     assert proxied["creds"] == [
         {"login": "test", "password": "t", "proxy": "su", "via": "vagrant"},
         {"login": "vagrant", "password": "v"},
@@ -5076,7 +5076,7 @@ def test_leg_entry_walks_a_declared_middle_account_to_the_login() -> None:
             {"login": "other", "password": "o"},
         ]
     }
-    chained = leg_entry(entry, path=("vagrant", "mysql", "test"))
+    chained = leg_entry(entry, path=("vagrant", "mysql", "test"), term="ssh")
     assert chained["creds"] == [
         {"login": "test", "password": "t", "proxy": "su", "via": "mysql"},
         {"login": "mysql", "proxy": "sudo-su-shell", "via": "vagrant"},
@@ -5085,7 +5085,7 @@ def test_leg_entry_walks_a_declared_middle_account_to_the_login() -> None:
     ]
     undeclared = {**entry, "creds": [*entry["creds"][:2], {"login": "mysql", "password": "m"}]}
     with pytest.raises(ValueError, match="cannot reach"):
-        leg_entry(undeclared, path=("vagrant", "mysql", "test"))
+        leg_entry(undeclared, path=("vagrant", "mysql", "test"), term="ssh")
 
 
 @pytest.mark.parametrize(("login", "via"), [("nobody", "vagrant"), ("test", "mysql")])
@@ -5101,7 +5101,7 @@ def test_leg_entry_refuses_a_login_or_a_direct_via_the_entry_lacks(login, via) -
         ]
     }
     with pytest.raises(ValueError, match="cannot reach"):
-        leg_entry(entry, path=(via, login))
+        leg_entry(entry, path=(via, login), term="ssh")
 
 
 def _bed_legs() -> "list[tuple[ResolvedCell, ResolvedCell]]":
@@ -5116,6 +5116,52 @@ def _bed_legs() -> "list[tuple[ResolvedCell, ResolvedCell]]":
     return pairs
 
 
+def _bed_leg_misses() -> "list[tuple[str, str, bool]]":
+    """Every ``(cell, leg, owed)`` of the bed space where a leg's presence differs from what is
+    owed for that ``(element, term, transfer)``: each leg judged on its own, none conditioned
+    on another's presence, so losing both path legs of one cell is two misses."""
+    from tests.conformance._entry import ALL_LEGS, CHAINED, OWN_CREDENTIAL, leg_of, with_entry
+    from tests.conformance._transfer import signs_in_for_itself
+
+    misses = []
+    for base in bed_space():
+        cell = base.cell
+        takes = base.family == "unix" and cell.term in ("ssh", "telnet")
+        path = takes and cell.element in _BED_LEG_FACTS
+        owed = dict.fromkeys(ALL_LEGS, path) | {
+            CHAINED: path and bool(_BED_LEG_PROXY_USERS.get(cell.element)),
+            OWN_CREDENTIAL: takes
+            and signs_in_for_itself(cell.transfer)
+            and base.switch_user is not None,
+        }
+        for name in ALL_LEGS:
+            present = leg_of(with_entry(base, RUN), name) is not None
+            if present != owed[name]:
+                misses.append((cell_label(base), name, owed[name]))
+    return misses
+
+
+def test_each_bed_leg_is_owed_per_cell_independently_of_the_others(monkeypatch) -> None:
+    """The guard on which legs exist judges each leg on its own: a bed space that loses both
+    path legs of one ftp cell is two misses, not one skipped."""
+    from tests.conformance._entry import CHAINED, PROXIED, leg_of, with_entry
+
+    assert _bed_leg_misses() == []
+    cells = bed_space()
+    victim = next(
+        b
+        for b in cells
+        if b.cell.transfer == "ftp" and leg_of(with_entry(b, RUN), CHAINED) is not None
+    )
+    stripped = [
+        dataclasses.replace(b, proxied=None, chained=None) if b is victim else b for b in cells
+    ]
+    monkeypatch.setattr(sys.modules[__name__], "bed_space", lambda: stripped)
+    assert sorted(_bed_leg_misses()) == sorted(
+        (cell_label(victim), name, True) for name in (PROXIED, CHAINED)
+    )
+
+
 def test_the_bed_proxied_legs_are_the_unix_guests_over_ssh_and_telnet() -> None:
     """Which bed cells have a leg: the unix guests with a `BED_SUDO` row, never a console.
 
@@ -5124,6 +5170,7 @@ def test_the_bed_proxied_legs_are_the_unix_guests_over_ssh_and_telnet() -> None:
     """
     with_leg = {(base.cell.element, base.cell.term) for base, _leg in _bed_legs()}
     assert with_leg == {(element, term) for element in _BED_LEG_FACTS for term in ("ssh", "telnet")}
+    assert _bed_leg_misses() == [], "a leg is missing or unowed on some bed cell"
     assert any(
         base.cell.element == "test2" and base.cell.term == "console" for base in bed_space()
     ), "test2 has no console cell, so its exclusion from the leg is vacuous"
@@ -5140,7 +5187,9 @@ def test_the_bed_proxied_legs_read_their_facts_off_the_transformed_entry() -> No
 
     for base, leg in _bed_legs():
         label = cell_label(leg)
-        entry = leg_entry(host_data(base.cell.element, BED_TECH), path=("vagrant", "test"))
+        entry = leg_entry(
+            host_data(base.cell.element, BED_TECH), path=("vagrant", "test"), term=base.cell.term
+        )
         login = login_on(entry, base.cell.term, family=leg.family)
         assert login == "test", label
         assert leg.login == login, label
@@ -5187,14 +5236,13 @@ def test_the_bed_chained_legs_walk_the_declared_proxy_user_to_the_proxied_login(
         leg = leg_of(with_entry(base, RUN), CHAINED)
         proxied = proxied_leg(with_entry(base, RUN))
         element = base.cell.element
-        if not _BED_LEG_PROXY_USERS.get(element) or proxied is None:
-            assert leg is None, cell_label(base)
+        if leg is None:
             continue
-        assert leg is not None, cell_label(base)
+        assert proxied is not None, cell_label(base)
         chained += 1
         label = cell_label(leg)
         path = ("vagrant", "mysql", "test")
-        entry = leg_entry(host_data(element, BED_TECH), path=path)
+        entry = leg_entry(host_data(element, BED_TECH), path=path, term=base.cell.term)
         assert login_on(entry, base.cell.term, family=leg.family) == leg.login == "test", label
         assert leg.hops == ("vagrant", "mysql"), label
         assert proxied.hops == ("vagrant",), label
@@ -5206,6 +5254,335 @@ def test_the_bed_chained_legs_walk_the_declared_proxy_user_to_the_proxied_login(
         cell = base.cell
         assert label == f"bed-unix+chained[{element}:{cell.term}:{cell.transfer}:run]"
     assert chained, "no bed cell has a chained leg"
+
+
+def test_own_credential_entry_scopes_the_second_user_to_the_transfer_first() -> None:
+    """The second user's cred, scoped to the transfer, ahead of every cred as declared: the
+    transfer's pick is that user, the term's is still the login."""
+    from otto.host.login_proxy import default_login
+    from tests.conformance._entry import entry_creds, login_on, own_credential_entry
+
+    entry = {
+        "creds": [
+            {"login": "vagrant", "password": "v"},
+            {"login": "test", "password": "t"},
+            {"login": "mysql", "proxy": "sudo-su-shell", "via": "vagrant"},
+        ]
+    }
+    before = repr(entry)
+    scoped = own_credential_entry(entry, account="test", protocol="ftp")
+    assert scoped["creds"] == [
+        {"login": "test", "password": "t", "protocols": ["ftp"]},
+        *entry["creds"],
+    ]
+    assert repr(entry) == before, "own_credential_entry changed the entry it was given"
+    assert default_login(entry_creds(scoped), "ftp") == "test"
+    assert login_on(scoped, "ssh", family="unix") == "vagrant"
+    for refused in ("nobody", "mysql"):
+        with pytest.raises(ValueError, match="declares no direct cred"):
+            own_credential_entry(entry, account=refused, protocol="ftp")
+    with pytest.raises(ValueError, match="already scopes"):
+        own_credential_entry(scoped, account="test", protocol="ftp")
+
+
+def test_own_credential_entry_copies_the_cred_that_applies_not_the_first_by_login() -> None:
+    """A cred of the account scoped to another protocol comes first; the copied password is
+    the one of the cred the product's lookup gives over the transfer."""
+    from tests.conformance._entry import own_credential_entry
+
+    entry = {
+        "creds": [
+            {"login": "vagrant", "password": "v"},
+            {"login": "test", "password": "telnet-only", "protocols": ["telnet"]},
+            {"login": "test", "password": "t"},
+        ]
+    }
+    scoped = own_credential_entry(entry, account="test", protocol="ftp")
+    assert scoped["creds"][0] == {"login": "test", "password": "t", "protocols": ["ftp"]}
+
+
+def test_a_login_s_unscoped_proxied_cred_does_not_list_the_login_as_its_own_proxy_user():
+    """A login with a term-scoped direct cred and an unscoped proxied one: the proxied cred is
+    the login's own account, so it is no proxy user of it; another account's still is."""
+    from tests.conformance._entry import login_on, proxy_users_on
+
+    entry = {
+        "creds": [
+            {"login": "t", "password": "t", "protocols": ["ssh"]},
+            {"login": "t", "password": "t", "proxy": "su", "via": "v"},
+            {"login": "v", "password": "v"},
+            {"login": "m", "proxy": "sudo-su-shell", "via": "t"},
+        ]
+    }
+    assert login_on(entry, "ssh", family="unix") == "t"
+    assert proxy_users_on(entry, "ssh", family="unix") == (
+        ProxyUser(login="m", proxy="sudo-su-shell", via="t"),
+    )
+
+
+def _pinned_entries() -> "list[tuple[dict, tuple[str, ...]]]":
+    """Each bed cell's lab entry and each of its legs' transformed entries, rebuilt from the
+    cells' own facts (their accounts, term and transfer), with the protocols each is read
+    over: the cell's term, ``ssh``, ``telnet`` and its transfer."""
+    from tests.conformance._entry import (
+        ALL_LEGS,
+        OWN_CREDENTIAL,
+        leg_entry,
+        leg_of,
+        own_credential_entry,
+        with_entry,
+    )
+
+    pinned = []
+    for base in bed_space():
+        cell = base.cell
+        entry = dict(host_data(cell.element, BED_TECH))
+        if "creds" not in entry:
+            continue
+        protocols = tuple(sorted({cell.term, "ssh", "telnet", cell.transfer}))
+        pinned.append((entry, protocols))
+        for name in ALL_LEGS:
+            leg = leg_of(with_entry(base, RUN), name)
+            if leg is None:
+                continue
+            if name == OWN_CREDENTIAL:
+                assert base.switch_user is not None
+                built = own_credential_entry(
+                    entry, account=base.switch_user, protocol=cell.transfer
+                )
+            else:
+                assert leg.login is not None
+                built = leg_entry(entry, path=(*leg.hops, leg.login), term=cell.term)
+            pinned.append((built, protocols))
+    return pinned
+
+
+_MIXED_SCOPES = [
+    # (a) the login's unscoped proxied cred first, its transfer-scoped direct one later,
+    # so the scoped cred wins the transfer by precedence, not by order
+    {
+        "creds": [
+            {"login": "t", "password": "t", "proxy": "su", "via": "v"},
+            {"login": "v", "password": "v"},
+            {"login": "t", "password": "t2", "protocols": ["ftp"]},
+        ]
+    },
+    # (b) a term-scoped first cred, a via-less proxied cred, an unscoped direct cred ahead
+    # of a ftp-scoped one
+    {
+        "creds": [
+            {"login": "s", "password": "s", "protocols": ["telnet"]},
+            {"login": "t", "password": "t", "proxy": "su"},
+            {"login": "v", "password": "v"},
+            {"login": "f", "password": "f", "protocols": ["ftp"]},
+        ]
+    },
+    # (c) unscoped creds first, then a scoped proxied cred whose via holds several creds,
+    # one of them proxied and of the same scope
+    {
+        "creds": [
+            {"login": "t", "password": "t", "proxy": "su", "via": "v"},
+            {"login": "v", "password": "v2"},
+            {"login": "t", "password": "t", "proxy": "su", "via": "v", "protocols": ["ftp"]},
+            {"login": "v", "password": "v1", "proxy": "su", "via": "r", "protocols": ["ftp"]},
+            {"login": "r", "password": "r"},
+        ]
+    },
+    # an empty scope is no scope
+    {"creds": [{"login": "v", "password": "v", "protocols": []}, {"login": "t"}]},
+]
+
+
+def test_the_suite_s_own_reading_of_an_entry_agrees_with_the_product_s() -> None:
+    """The venue reads each entry for itself; over every bed cell's entry and its legs'
+    transformed ones, and the mixed scopes, its login per protocol is the product's
+    ``default_login``, and the account ftp signs in as is ``resolve_chain``'s direct end."""
+    from otto.host.login_proxy import default_login, resolve_chain
+    from tests.conformance._entry import entry_creds, login_on, proxied_on, transfer_login_on
+
+    pinned = [
+        *_pinned_entries(),
+        *((entry, ("ssh", "telnet", "ftp")) for entry in _MIXED_SCOPES),
+    ]
+    assert any(len(entry["creds"]) > 2 for entry, _ in pinned), pinned
+    for entry, protocols in pinned:
+        creds = entry_creds(entry)
+        for protocol in protocols:
+            owed = default_login(creds, protocol) or None
+            assert login_on(entry, protocol, family="unix") == owed, (entry, protocol)
+            chained = bool(owed) and bool(
+                resolve_chain(creds, target_login=owed, protocol=protocol)[1]
+            )
+            assert proxied_on(entry, protocol, family="unix") == chained, (entry, protocol)
+        target = default_login(creds, "ftp")
+        direct = resolve_chain(creds, target_login=target, protocol="ftp")[0] if target else None
+        assert transfer_login_on(entry, "ftp") == (direct.login if direct else None), entry
+
+
+def test_an_entry_scoping_a_leg_account_to_ftp_first_still_builds_its_path_legs() -> None:
+    """A lab entry whose first cred of the proxied login is scoped to ftp: the path legs
+    pick each account's cred by the term, so venue resolution builds them as before."""
+    from tests.conformance._bed import _bed_legs
+    from tests.conformance._entry import CHAINED, PROXIED, leg_of, with_entry
+
+    base = next(
+        b
+        for b in bed_space()
+        if b.cell.transfer == "ftp"
+        and b.cell.term == "ssh"
+        and leg_of(with_entry(b, RUN), CHAINED) is not None
+    )
+    entry = dict(host_data(base.cell.element, BED_TECH))
+    login = leg_of(with_entry(base, RUN), PROXIED).login
+    scoped = {
+        **entry,
+        "creds": [{"login": login, "password": "f", "protocols": ["ftp"]}, *entry["creds"]],
+    }
+    built = _bed_legs(dataclasses.replace(base, proxied=None, chained=None), scoped, "unix")
+    for name in (PROXIED, CHAINED):
+        leg = leg_of(with_entry(built, RUN), name)
+        assert leg is not None, name
+        assert leg.login == login, name
+
+
+@pytest.mark.parametrize(
+    ("login_scope", "leg_scope", "owed"),
+    [
+        (["ssh"], None, False),
+        (["ssh", "telnet"], ["ssh"], False),
+        (["ssh"], ["ssh"], True),
+    ],
+    ids=["ssh-only-login-unscoped-leg", "differing-scope-lists", "same-scope"],
+)
+def test_a_path_leg_exists_only_where_its_transformed_chain_resolves(
+    login_scope, leg_scope, owed
+) -> None:
+    """The product reaches a proxied cred's ``via`` through that account's cred of the same
+    scope, else its unscoped one: where the transformed chain's hop finds neither there is
+    no proxied leg, and where the scopes match there is one."""
+    from tests.conformance._bed import _bed_legs
+    from tests.conformance._entry import PROXIED, leg_of, with_entry
+
+    base = next(
+        b
+        for b in bed_space()
+        if b.cell.term == "ssh" and leg_of(with_entry(b, RUN), PROXIED) is not None
+    )
+    entry = dict(host_data(base.cell.element, BED_TECH))
+    login = leg_of(with_entry(base, RUN), PROXIED).login
+
+    def scoped(cred: dict) -> dict:
+        scope = {base.login: login_scope, login: leg_scope}.get(cred["login"], "keep")
+        if scope == "keep":
+            return cred
+        bare = {k: v for k, v in cred.items() if k != "protocols"}
+        return bare if scope is None else {**bare, "protocols": scope}
+
+    rescoped = {**entry, "creds": [scoped(cred) for cred in entry["creds"]]}
+    built = _bed_legs(dataclasses.replace(base, proxied=None, chained=None), rescoped, "unix")
+    leg = leg_of(with_entry(built, RUN), PROXIED)
+    assert (leg is not None) is owed, rescoped["creds"]
+
+
+def test_an_entry_the_own_credential_transform_cannot_take_gives_no_leg() -> None:
+    """A second user already scoped to the transfer, or with no direct cred and password,
+    gives no own-credential leg, so one lab entry never breaks collection."""
+    from tests.conformance._entry import OWN_CREDENTIAL, leg_of, own_credential_cell, with_entry
+
+    base = next(
+        b
+        for b in bed_space()
+        if b.cell.transfer == "ftp"
+        and b.cell.term == "ssh"
+        and leg_of(with_entry(b, RUN), OWN_CREDENTIAL)
+    )
+    entry = dict(host_data(base.cell.element, BED_TECH))
+    scoped = {
+        **entry,
+        "creds": [{"login": "test", "password": "t", "protocols": ["ftp"]}, *entry["creds"]],
+    }
+    passwordless = {
+        **entry,
+        "creds": [
+            {k: v for k, v in c.items() if k != "password"} if c["login"] == "test" else c
+            for c in entry["creds"]
+        ],
+    }
+    for bad in (scoped, passwordless):
+        built = own_credential_cell(base, bad, open_host_for=lambda _t: base.open_host, sudo={})
+        assert built is None
+
+
+def test_a_login_cred_with_an_empty_scope_applies_to_every_protocol_as_the_product_reads_it():
+    """``protocols: []`` is unscoped to the product (``default_login``), so to this reader."""
+    from tests.conformance._entry import login_on
+
+    entry = {"creds": [{"login": "vagrant", "password": "v", "protocols": []}]}
+    assert login_on(entry, "ssh", family="unix") == "vagrant"
+
+
+def test_the_bed_own_credential_legs_exist_exactly_over_a_transfer_that_signs_in() -> None:
+    """The own-credential leg: on every bed unix cell over ssh or telnet whose transfer signs
+    in for itself, the same login with no hops, its transfer signed in as the second user,
+    read off its own transformed entry by the suite's own reading; on no other cell."""
+    from tests.conformance._entry import (
+        OWN_CREDENTIAL,
+        leg_of,
+        own_credential_entry,
+        transfer_login_on,
+        with_entry,
+    )
+    from tests.conformance._transfer import signs_in_for_itself
+
+    built = 0
+    for base in bed_space():
+        leg = leg_of(with_entry(base, RUN), OWN_CREDENTIAL)
+        cell = base.cell
+        owed = (
+            base.family == "unix"
+            and cell.term in ("ssh", "telnet")
+            and signs_in_for_itself(cell.transfer)
+            and base.switch_user is not None
+        )
+        if not owed:
+            assert leg is None, cell_label(base)
+            continue
+        assert leg is not None, cell_label(base)
+        built += 1
+        label = cell_label(leg)
+        entry = own_credential_entry(
+            host_data(cell.element, BED_TECH), account="test", protocol=cell.transfer
+        )
+        assert transfer_login_on(entry, cell.transfer) == leg.transfer_login == "test", label
+        assert (leg.leg, leg.login, leg.hops, leg.proxied_login) == (
+            OWN_CREDENTIAL,
+            base.login,
+            (),
+            False,
+        ), label
+        assert leg.switch_user == base.switch_user, label
+        assert leg.login_sudo == base.login_sudo, label
+        assert (leg.open_setup_host, leg.setup_login) == (base.open_host, base.login), label
+        assert (leg.proxied, leg.chained, leg.own_credential) == (None, None, None), label
+        assert label == f"bed-unix+own-credential[{cell.element}:{cell.term}:{cell.transfer}:run]"
+    assert built, "no bed cell has an own-credential leg"
+
+
+def test_a_path_leg_over_a_transfer_that_signs_in_reads_its_transfer_login_too() -> None:
+    """Every leg goes through one core: a proxied leg over ftp names the account ftp signs in
+    as off its own entry (the path's directly-loginable end, the account the session
+    connected as), and one over scp names none."""
+    from tests.conformance._entry import PROXIED, leg_of, with_entry
+
+    seen = set()
+    for base in bed_space():
+        leg = leg_of(with_entry(base, RUN), PROXIED)
+        if leg is None:
+            continue
+        seen.add(base.cell.transfer)
+        owed = base.login if base.cell.transfer == "ftp" else None
+        assert leg.transfer_login == owed, cell_label(leg)
+    assert {"ftp", "scp"} <= seen
 
 
 def _bed_base(element: str, term: str) -> ResolvedCell:
@@ -6405,8 +6782,10 @@ def test_a_bed_element_without_a_sudo_row_for_the_leg_gets_no_leg() -> None:
     ), "a leg whose second user has no sudo row was built"
 
 
-def test_a_leg_whose_login_is_scoped_to_another_term_is_refused() -> None:
-    """A target cred scoped away from the cell's term would log the leg in as someone else."""
+def test_a_leg_whose_login_is_scoped_to_another_term_gives_no_leg() -> None:
+    """A target cred scoped away from the cell's term would log the leg in as someone else:
+    the path picks each account's cred by the term, so there is none, and no leg, rather
+    than a collection that breaks."""
     from tests.conformance._entry import PROXIED as PROXIED_LEG
     from tests.conformance._entry import leg_cell
 
@@ -6416,15 +6795,15 @@ def test_a_leg_whose_login_is_scoped_to_another_term_is_refused() -> None:
         {**cred, "protocols": ["telnet"]} if cred["login"] == "test" else cred
         for cred in entry["creds"]
     ]
-    with pytest.raises(ValueError, match="'test' over ssh"):
-        leg_cell(
-            base,
-            entry,
-            leg=PROXIED_LEG,
-            login="test",
-            open_host_for=_never_called,
-            sudo=_bed.BED_SUDO,
-        )
+    built = leg_cell(
+        base,
+        entry,
+        leg=PROXIED_LEG,
+        login="test",
+        open_host_for=_never_called,
+        sudo=_bed.BED_SUDO,
+    )
+    assert built is None
 
 
 def test_the_leg_opens_with_the_venue_s_opener_given_the_proxied_transform() -> None:
@@ -6513,7 +6892,9 @@ def test_the_bed_opener_builds_test1_logged_in_as_test_through_vagrant() -> None
         )
         host = build_bed_host(
             cell,
-            entry_transform=lambda entry: leg_entry(entry, path=("vagrant", "test")),
+            entry_transform=lambda entry, term=term: leg_entry(
+                entry, path=("vagrant", "test"), term=term
+            ),
         )
         assert [(c.login, c.proxy, c.via) for c in host.creds][:2] == [
             ("test", "su", "vagrant"),
@@ -6540,7 +6921,9 @@ def test_the_bed_opener_builds_test1_chained_through_vagrant_then_mysql() -> Non
         )
         host = build_bed_host(
             cell,
-            entry_transform=lambda entry: leg_entry(entry, path=("vagrant", "mysql", "test")),
+            entry_transform=lambda entry, term=term: leg_entry(
+                entry, path=("vagrant", "mysql", "test"), term=term
+            ),
         )
         target = default_login(host.creds, term)
         direct, hops = resolve_chain(host.creds, target_login=target, protocol=term)

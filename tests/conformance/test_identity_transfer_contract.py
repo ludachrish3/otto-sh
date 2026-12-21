@@ -43,12 +43,19 @@ root.
 The access account itself, naming no user, is asked ``login/put/keeps-owner``
 and ``login/put/denied-file`` in a directory it may write: a file another
 account owns keeps that owner where the login may write it, and the put
-fails, changing nothing, where it may not. On each of the cell's legs (the
-proxied leg, and the chained one whose login is two hops deep), the leg's
-login naming no user is asked the six parts of a named user, as
-``<leg>/login/...``: the work is owed to the login, not to the account you
-connected as. On the proxied leg each user :func:`subjects` gives for the
-leg's own facts is asked too, as ``proxied/<user>/...``, denied by the leg's
+fails, changing nothing, where it may not. Where no named user is asked a denial
+over the carrier's own route and answers it (:func:`login_asks_denials`: every ftp
+cell, and a console cell whose users are refused or elevated), the access account is
+also asked ``login/put/denied-dir`` and ``login/get/denied``, another account's 755
+directory and 600 file, so a passing part reads the route's denials, and the control
+offers them wrong. On each of the cell's legs (the
+proxied leg, the chained one whose login is two hops deep, and, where the
+transfer signs in for itself, the own-credential one whose transfer signs in
+as the second user), the leg's login naming no user is asked the six parts of
+a named user, as ``<leg>/login/...``: the work is owed to the login, not to
+the account you connected as or the one the transfer signs in as. On the
+proxied and own-credential legs each user :func:`subjects` gives for the
+leg's own facts is asked too, as ``<leg>/<user>/...``, denied by the leg's
 login. Over scp and sftp a user with a credential of their own is carried by a
 connection signed in as that user, so only the nc cells prove there that a
 named user is not an ignored ``user=``. Each leg's login is also asked
@@ -56,15 +63,18 @@ named user is not an ignored ``user=``. Each leg's login is also asked
 as owns and anyone may read, which passes as either account, so a get that
 does not work at all is never absorbed by an expected failure. The legs are
 asked inside the base cell's item, opened from
-:attr:`~tests.conformance._resolved.ResolvedCell.proxied` and
-:attr:`~tests.conformance._resolved.ResolvedCell.chained`, rather than by
+:attr:`~tests.conformance._resolved.ResolvedCell.proxied`,
+:attr:`~tests.conformance._resolved.ResolvedCell.chained` and
+:attr:`~tests.conformance._resolved.ResolvedCell.own_credential`, rather than by
 ``@pytest.mark.legs``: a leg needs an ``entries`` mark, and an entries mark
 projects the space to one cell per ``(element, term)``, which would drop the
 transfer axis this contract crosses.
 
 WHICH ACCOUNT A DENIED CASE IS DENIED BY is the one a broken road would run
 as, so that road is not also denied: the cell's login for a user named, the
-base cell's login (the account the leg connected as) for a leg's own login. A
+base cell's login (the account the leg connected as) for a path leg's own
+login, and the account the transfer signs in as for the own-credential leg's
+(:func:`broken_road`). A
 directory only the user may write is one that account may not write, so a
 ``user=`` that was ignored fails ``lands`` too.
 
@@ -88,10 +98,16 @@ Only an error of the class a subject is owed (a console's refusal) is a
 part's value; any other error a transfer raises fails the item as itself
 (:func:`~tests.conformance._options.caught_refusal`).
 
+A transfer that signs in for itself (``ftp``) is owed every part any
+carrier is: the login naming no user is the account ftp signs in as on the
+base cell, so its parts pass there, and every user named is owed as on any
+cell; otto raises ``NotImplementedError`` for each today
+(:data:`~tests.conformance._known_failure.OWN_SIGN_IN_USER_ISSUE`), before a
+console's own refusal, which is what a part of such a user takes as its
+bounded answer (:func:`own_sign_in_refusal`).
+
 The domain is the bed's unix cells, whose file permissions are real, over
-every transfer backend but ``ftp`` (:func:`applicable_cell`). ``ftp`` signs
-in with a credential of its own and otto refuses ``user=`` over it; who owns
-a file it carries is not judged here. Bed venue only
+every transfer backend (:func:`applicable_cell`). Bed venue only
 (``tests/conformance/_venue.py``, ``BED_ONLY_MODULES``): a hermetic cell's
 users are stand-ins with no files of their own.
 """
@@ -110,11 +126,20 @@ from otto.host.errors import ConsoleError, StagingRefusedError, UnsupportedOnUse
 from otto.host.host import BaseHost
 from otto.host.identity import ROOT_LOGIN
 from otto.result import Result, Status
-from tests.conformance._entry import ALL_LEGS, PROXIED, UNIX, leg_of, on_console
+from tests.conformance._entry import (
+    ALL_LEGS,
+    OWN_CREDENTIAL,
+    PROXIED,
+    UNIX,
+    leg_of,
+    on_console,
+)
 from tests.conformance._halves import fresh_dir, local_source
 from tests.conformance._identity import judge_refusal, passing_directions, root_target
 from tests.conformance._known_failure import (
     NAMED_USER_TRANSFER_ISSUE,
+    OWN_CREDENTIAL_TRANSFER_ISSUE,
+    OWN_SIGN_IN_USER_ISSUE,
     PROXIED_TRANSFER_ISSUE,
     KnownFailure,
 )
@@ -123,6 +148,7 @@ from tests.conformance._options import (
     caught_refusal,
     described,
     fresh_token,
+    login_answered,
     named_targets,
     naming_another,
     proves_files,
@@ -133,7 +159,6 @@ from tests.conformance._owned_files import (
     OwnedDir,
     OwnedFile,
     PlaceState,
-    entries,
     file_bytes,
     file_state,
     opened_up,
@@ -141,12 +166,13 @@ from tests.conformance._owned_files import (
     owned_file,
     place_state,
     read_back,
+    road_answer,
     setup_host,
 )
 from tests.conformance._parts import Parts, parts_failed
 from tests.conformance._resolved import OWN_LOGIN, ResolvedCell, may_sudo
 from tests.conformance._sample import cell_label
-from tests.conformance._transfer import opens_its_own_ssh
+from tests.conformance._transfer import opens_its_own_ssh, signs_in_for_itself
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -202,6 +228,13 @@ NC_GET_DENIAL = (
 )
 """nc's get whose remote end's redirect from the source failed."""
 
+FTP_PUT_DENIAL = r"cannot write {path}: .*\b553\b"
+"""ftp's put the server refused to create: its ``553`` reply, after the remote path."""
+
+FTP_GET_DENIAL = r"^{path}: the server refused to send it: .*\b550\b"
+"""ftp's get the server refused to open: its ``550`` reply, the per-file message starting
+with the remote source as ``BaseFileTransfer`` prefixes it (measured on the bed)."""
+
 ELEVATED_DIAGNOSIS = Diagnosis(put_path=True, permission=True)
 """A user reached by elevation: the write (``cat > target``) or the copy (``cp``) runs as
 them and its shell or ``cp`` line, naming the remote path and the refusal, is the file's
@@ -221,6 +254,15 @@ CARRIER_DIAGNOSES: "dict[str, Diagnosis]" = {
         permission=False,
         put_shape=NC_PUT_DENIAL,
         get_shape=NC_GET_DENIAL,
+    ),
+    # The server's reply code, no reason text: vsftpd answers "553 Could not create file."
+    # and "550 Failed to open file." (measured on the bed guests); a missing directory or
+    # file reads the same, which the place's own state before the call rules out.
+    "ftp": Diagnosis(
+        put_path=False,
+        permission=False,
+        put_shape=FTP_PUT_DENIAL,
+        get_shape=FTP_GET_DENIAL,
     ),
 }
 """A carrier's own denial, for an account it moves files as directly."""
@@ -257,6 +299,14 @@ refusal of a command's value, prompt and sudoers line, not otto's probe report, 
 not this match. A probe that timed out reads otherwise and is no part's
 answer."""
 
+OWN_SIGN_IN_SENTENCE = (
+    ": {verb}(user=...) over {transfer} — the {transfer} backend authenticates separately "
+    "with its own creds"
+)
+"""otto's refusal, today, of ``user=`` over a transfer that signs in for itself, after the
+host's name (``UnixHost.put`` and ``UnixHost.get``): worded the same for every user."""
+
+
 CONSOLE_REFUSAL_SENTENCE = (
     ": console is single-client; a transfer runs on its one session as {login!r}, "
     "so it cannot run as '{{account}}'"
@@ -267,6 +317,20 @@ CONSOLE_REFUSAL_SENTENCE = (
 Got = Any
 """What a transfer gave back: its :class:`~otto.result.Result`, or the owed refusal it
 raised."""
+
+
+@dataclasses.dataclass(frozen=True)
+class KnownRefusal:
+    """A filed defect a subject meets instead of the owed transfer: its issue, and the
+    refusal otto raises for each verb (a ``put`` answering the ``get`` sentence is not it)."""
+
+    issue: int
+    put: Refusal
+    get: Refusal
+
+    def refusal(self, verb: str) -> Refusal:
+        """The refusal *verb* raises."""
+        return self.put if verb == PUT else self.get
 
 
 @dataclasses.dataclass(frozen=True)
@@ -300,23 +364,25 @@ class Subject:
     connected as owns and anyone may read (644), which a get passes as either account and
     fails only where get does not work. Asked of each leg's login; never expected to fail."""
 
-    defect: "Refusal | None" = None
+    defect: "KnownRefusal | None" = None
     """The error a known defect raises instead of the owed transfer: taken as the parts'
-    answer, which they then fail, so the expected failure bounds it; any other error is
-    raised as itself."""
+    answer, by verb, which they then fail, so the expected failure bounds it; any other
+    error is raised as itself."""
+
+    wrong_account: bool = False
+    """Whether a known defect runs this subject's transfer naming no user as another
+    account (:func:`wrong_account_issue`). Each part that defect fails is then bounded by
+    its known shape: ``put/lands`` and ``get/fetched`` by the route's own permission denial
+    (:func:`carrier_denied`), the get leaving nothing locally; ``put/denied-file``,
+    ``put/denied-dir`` and ``get/denied`` by the transfer succeeding as the other
+    account. Any other failure of theirs is named as not the known one."""
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """A bed unix cell whose file permissions are real, with somewhere to put a file, a login
-    that is not root, and a transfer backend that is not ``ftp``.
-
-    ``ftp`` signs in with a credential of its own, never the user named, and
-    otto refuses ``user=`` over it (``UnixHost.put``); this contract does not
-    judge whose a file it carries is.
-    """
+    """A bed unix cell whose file permissions are real, with somewhere to put a file and a
+    login that is not root, over any transfer backend."""
     return (
         resolved.family == UNIX
-        and resolved.cell.transfer != "ftp"
         and resolved.remote_scratch is not None
         and resolved.login not in (None, ROOT_LOGIN)
         and proves_files(resolved)
@@ -344,39 +410,64 @@ def as_connected_parts(prefix: str) -> "tuple[str, ...]":
     )
 
 
+def wrong_account_issue(leg: ResolvedCell) -> "int | None":
+    """The filed defect that makes *leg*'s transfer naming no user run as another account
+    than its login, or ``None``: on the own-credential leg, the account the transfer signs in
+    as; on a path leg whose carrier opens a connection of its own, its ssh connection's or
+    the one it signs in on itself (``ResolvedCell.transfer_login``), the account the leg
+    connected as."""
+    if leg.leg == OWN_CREDENTIAL:
+        return OWN_CREDENTIAL_TRANSFER_ISSUE
+    if opens_its_own_ssh(leg.cell.transfer) or leg.transfer_login not in (None, leg.login):
+        return PROXIED_TRANSFER_ISSUE
+    return None
+
+
+WRONG_ACCOUNT_SAID = {
+    PROXIED_TRANSFER_ISSUE: "the account you connected as",
+    OWN_CREDENTIAL_TRANSFER_ISSUE: "the account it signs in as",
+}
+"""Whose a file a leg's transfer naming no user moves is, by the defect that moves it."""
+
+
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """On a cell with a leg: where the carrier opens its own ssh connection, the leg's
-    transfer naming no user runs as the account the leg connected as; and a user the proxied
-    leg reaches by elevation is refused. One declaration, the union of the parts each fails;
-    the parts of a user with a credential of their own, and each leg's keeps-owner, are not
-    among them, so "every leg transfer fails" is not this expected failure."""
+    """Where a leg's transfer naming no user runs as another account than its login
+    (:func:`wrong_account_issue`), that leg's login parts it fails; and every subject with a
+    known :attr:`Subject.defect`: a user named over a transfer that signs in for itself, and a
+    user the proxied leg reaches by elevation. One declaration, the union of the parts each
+    fails; the base cell's own login parts, each leg's keeps-owner and readable, and the
+    parts of a user with a credential of their own over a carrier that carries them, are not
+    among them, so "every transfer fails" is not this expected failure."""
     if test_name != _ITEM:
         return None
     failing: "list[str]" = []
-    as_connected: "list[str]" = []
+    wrong: "dict[int, list[str]]" = {}
     said: "list[str]" = []
+    transfer = resolved.cell.transfer
+    places = [
+        ("", subjects(resolved)),
+        *((leg.leg, asked) for leg, asked in leg_subjects(resolved)),
+    ]
     for leg, asked in leg_subjects(resolved):
-        if opens_its_own_ssh(leg.cell.transfer):
+        issue = wrong_account_issue(leg)
+        if issue is not None:
             failing += as_connected_parts(asked[0].prefix)
-            as_connected.append(leg.leg)
-        refused = [subject.user or "" for subject in asked if subject.defect is not None]
-        failing += [
-            name
-            for subject in asked
-            if subject.defect is not None
-            for name in subject_parts(subject)
-        ]
-        if refused:
-            said.append(
-                f"{resolved.cell.transfer} as {'/'.join(refused)} on the {leg.leg} login is "
-                f"refused (#{NAMED_USER_TRANSFER_ISSUE})"
-            )
-    if as_connected:
-        said.insert(
-            0,
-            f"on the {' and the '.join(as_connected)} login, {resolved.cell.transfer} naming no "
-            f"user moves the file as the account you connected as (#{PROXIED_TRANSFER_ISSUE})",
-        )
+            wrong.setdefault(issue, []).append(leg.leg)
+    for where, asked in places:
+        defective = [subject for subject in asked if subject.defect is not None]
+        failing += [name for subject in defective for name in subject_parts(subject)]
+        by_issue: "dict[int, list[str]]" = {}
+        for subject in defective:
+            assert subject.defect is not None
+            by_issue.setdefault(subject.defect.issue, []).append(subject.user or "")
+        for issue, users in by_issue.items():
+            on = f" on the {where} login" if where else ""
+            said.append(f"{transfer} as {'/'.join(users)}{on} is refused (#{issue})")
+    said[:0] = [
+        f"on the {' and the '.join(legs)} login, {transfer} naming no user moves the file as "
+        f"{WRONG_ACCOUNT_SAID[issue]} (#{issue})"
+        for issue, legs in wrong.items()
+    ]
     if not failing:
         return None
     return KnownFailure(reason="; ".join(said), raises=parts_failed(*failing))
@@ -407,20 +498,55 @@ def subjects(resolved: ResolvedCell) -> "list[Subject]":
         own = target.reached_by == OWN_LOGIN
         refusal = console_refusal(resolved, target.user) if console and own else None
         route = diagnosis(resolved.cell.transfer, elevated=not own)
-        named.append(Subject(target.user, target.user, target.user, login, refusal, route, not own))
+        named.append(
+            Subject(
+                target.user,
+                target.user,
+                target.user,
+                login,
+                refusal,
+                route,
+                not own,
+                defect=own_sign_in_refusal(resolved, target.user),
+            )
+        )
     if root_target(resolved) is not None:
         refusal = (
             console_refusal(resolved, ROOT_LOGIN) if console and resolved.root_by_name else None
         )
-        named.append(Subject(ROOT_LOGIN, ROOT_LOGIN, ROOT_LOGIN, login, refusal))
+        named.append(
+            Subject(
+                ROOT_LOGIN,
+                ROOT_LOGIN,
+                ROOT_LOGIN,
+                login,
+                refusal,
+                defect=own_sign_in_refusal(resolved, ROOT_LOGIN),
+            )
+        )
     return named
+
+
+def own_sign_in_refusal(resolved: ResolvedCell, user: str) -> "KnownRefusal | None":
+    """What otto raises today for ``user=`` *user* over *resolved*'s transfer where it signs
+    in for itself, each verb its own sentence (:data:`OWN_SIGN_IN_SENTENCE`); ``None``
+    elsewhere."""
+    transfer = resolved.cell.transfer
+    if not signs_in_for_itself(transfer):
+        return None
+
+    def said(verb: str) -> Refusal:
+        sentence = OWN_SIGN_IN_SENTENCE.format(verb=verb, transfer=transfer)
+        return Refusal(NotImplementedError, user, (sentence,))
+
+    return KnownRefusal(OWN_SIGN_IN_USER_ISSUE, said(PUT), said(GET))
 
 
 def leg_subjects(resolved: ResolvedCell) -> "list[tuple[ResolvedCell, list[Subject]]]":
     """Each leg of *resolved* with the subjects asked through it, its login naming no user
-    first (denied what the account the leg connected as owns); on the proxied leg, then each
-    subject :func:`subjects` gives for the leg's own facts, under ``proxied/``. A leg with
-    no login or no setup road is not asked."""
+    first (denied what :func:`broken_road` owns); on the proxied and own-credential legs,
+    then each subject :func:`subjects` gives for the leg's own facts, under ``<leg>/``. A
+    leg with no login or no setup road is not asked."""
     asked = []
     for name in ALL_LEGS:
         leg = leg_of(resolved, name)
@@ -428,33 +554,53 @@ def leg_subjects(resolved: ResolvedCell) -> "list[tuple[ResolvedCell, list[Subje
             continue
         route = diagnosis(leg.cell.transfer, elevated=False)
         own = Subject(
-            f"{leg.leg}/login", None, leg.login, leg.setup_login, None, route, readable=True
+            f"{leg.leg}/login",
+            None,
+            leg.login,
+            broken_road(leg),
+            None,
+            route,
+            readable=True,
+            wrong_account=wrong_account_issue(leg) is not None,
         )
         named = (
             [
                 dataclasses.replace(
-                    subject, prefix=f"{leg.leg}/{subject.prefix}", defect=leg_defect(leg, subject)
+                    subject,
+                    prefix=f"{leg.leg}/{subject.prefix}",
+                    defect=subject.defect or leg_defect(leg, subject),
                 )
                 for subject in subjects(leg)
             ]
-            if leg.leg == PROXIED
+            if leg.leg in (PROXIED, OWN_CREDENTIAL)
             else []
         )
         asked.append((leg, [own, *named]))
     return asked
 
 
-def leg_defect(leg: ResolvedCell, subject: Subject) -> "Refusal | None":
+def leg_defect(leg: ResolvedCell, subject: Subject) -> "KnownRefusal | None":
     """What otto raises today for *subject* on *leg* where the declared chain is owed: a user
-    reached by elevation, and root. ``None`` for a user with a credential of their own."""
-    if not subject.elevated and subject.account != ROOT_LOGIN:
+    reached by elevation, and root. ``None`` for a user with a credential of their own, and
+    on a leg with no hops, whose login is no proxied one."""
+    if not leg.hops or (not subject.elevated and subject.account != ROOT_LOGIN):
         return None
     assert leg.login is not None
     assert leg.setup_login is not None
     sudo = may_sudo(leg.login_sudo)
     sentence = LEG_DEFECT_SENTENCES[sudo].format(transfer=leg.cell.transfer, via=leg.setup_login)
     raises = StagingRefusedError if sudo else UnsupportedOnUserlandError
-    return Refusal(raises, leg.login, (sentence,))
+    refused = Refusal(raises, leg.login, (sentence,))
+    return KnownRefusal(NAMED_USER_TRANSFER_ISSUE, refused, refused)
+
+
+def broken_road(leg: ResolvedCell) -> str:
+    """The account *leg*'s transfer naming no user would run as if it were not the login's:
+    the one the transfer signs in as where that is another account, else the one the leg
+    connected as."""
+    assert leg.setup_login is not None
+    signed_in = leg.transfer_login
+    return signed_in if signed_in not in (None, leg.login) else leg.setup_login
 
 
 def other_account(resolved: ResolvedCell) -> str:
@@ -475,9 +621,22 @@ def part_names(resolved: ResolvedCell) -> "list[str]":
     the access account's two, then the leg's."""
     names = [name for subject in subjects(resolved) for name in subject_parts(subject)]
     names += [f"login/{PUT}/keeps-owner", f"login/{PUT}/denied-file"]
+    if login_asks_denials(resolved):
+        names += [f"login/{PUT}/denied-dir", f"login/{GET}/denied"]
     for _, asked in leg_subjects(resolved):
         names += [name for subject in asked for name in subject_parts(subject)]
     return names
+
+
+def login_asks_denials(resolved: ResolvedCell) -> bool:
+    """Whether the access account is also asked ``login/put/denied-dir`` and
+    ``login/get/denied``: where no named user is asked a denial over the carrier's own route
+    and answers it (one with a known defect gives no answer), so a passing part still reads
+    the route's denial of a directory and of a get (over ``ftp``, its ``553`` and ``550``)."""
+    return not any(
+        asks_denials(subject) and subject.defect is None and not subject.elevated
+        for subject in subjects(resolved)
+    )
 
 
 def subject_parts(subject: Subject) -> "list[str]":
@@ -514,6 +673,11 @@ class Landed:
     got: Got
     token: str
     state: "FileState | None"
+    source: "Path | None" = None
+    """The local source, where a refusal of the put is bounded (:func:`carrier_denied`)."""
+
+    dest: "PurePath | None" = None
+    """The remote path the put was asked to write, likewise."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -523,6 +687,17 @@ class Fetched:
     got: Got
     local: Path
     token: str
+    source: "PurePath | None" = None
+    """The remote source, where a refusal of the get is bounded (:func:`carrier_denied`)."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Watched:
+    """A put and its place as root read it before and after (:meth:`Asker.watched_put`)."""
+
+    got: Got
+    before: "PlaceState | None"
+    after: "PlaceState | None"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -593,8 +768,7 @@ def transfer_text(got: Got) -> str:
 
 def judge_transferred(got: Got, label: str, what: str) -> None:
     """*got* is a transfer that answered success."""
-    ok = isinstance(got, Result) and got.is_ok
-    assert ok, f"{label}: {what} did not transfer: {transfer_text(got)}"
+    assert succeeded(got), f"{label}: {what} did not transfer: {transfer_text(got)}"
 
 
 def judge_failed(got: Got, label: str, what: str) -> None:
@@ -621,14 +795,49 @@ def judge_diagnosed(
 ) -> None:
     """*got*'s entry for *key* matches *pattern* where one is given, and says a permission
     refusal where *permission*."""
-    entry = got.value.get(key) if isinstance(got, Result) and isinstance(got.value, dict) else None
-    said = entry.msg if isinstance(entry, Result) else ""
-    named = (pattern is None or re.search(pattern, said) is not None) and (
-        not permission or PERMISSION_REFUSAL in said.lower()
-    )
-    assert named, (
+    assert diagnosed_as(got, key, pattern, permission), (
         f"{label}: {what} failed for another reason than a permission refusal: {transfer_text(got)}"
     )
+
+
+def diagnosed_as(got: Got, key: PurePath, pattern: "str | None", permission: bool) -> bool:
+    """Whether *got*'s entry for *key* matches *pattern* where one is given and says a
+    permission refusal where *permission*: THE ONE READING of a denial's message."""
+    entry = got.value.get(key) if isinstance(got, Result) and isinstance(got.value, dict) else None
+    said = entry.msg if isinstance(entry, Result) else ""
+    return (pattern is None or re.search(pattern, said) is not None) and (
+        not permission or PERMISSION_REFUSAL in said.lower()
+    )
+
+
+def succeeded(got: Got) -> bool:
+    """Whether *got* is a transfer that answered success: ``Success`` itself, never a
+    ``Skipped`` that ``Result.is_ok`` also passes."""
+    return isinstance(got, Result) and got.status == Status.Success
+
+
+def fetched_exactly(denied: "DeniedGet") -> bool:
+    """Whether a denied get's repeat, once the file was opened, came back byte for byte: a
+    wrong-account ``get/denied`` counts toward its declaration only with the whole ask
+    working, its unexpected success then a repeat that succeeds."""
+    owed = file_bytes(denied.token)
+    return (
+        succeeded(denied.again) and denied.local.is_file() and (denied.local.read_bytes() == owed)
+    )
+
+
+def carrier_denied(
+    got: Got, diagnosed: Diagnosis, verb: str, key: PurePath, path: PurePath
+) -> bool:
+    """Whether *got* is a failed transfer whose message is the route's own permission denial
+    (*diagnosed*) of *path*: what bounds a wrong-account defect's refused ``lands`` and
+    ``fetched``, so another failure of theirs is not absorbed."""
+    if verb == PUT:
+        pattern = denial_pattern(diagnosed.put_shape, diagnosed.put_path, path)
+    else:
+        pattern = denial_pattern(diagnosed.get_shape, False, path)
+    failed = isinstance(got, Result) and not got.is_ok
+    return failed and diagnosed_as(got, key, pattern, diagnosed.permission)
 
 
 def judge_state(
@@ -726,18 +935,18 @@ async def transfer(
     host: BaseHost, verb: str, source: Path, dest_dir: Path, subject: Subject
 ) -> Got:
     """One ``put`` or ``get`` of *source* into *dest_dir* as *subject*: its result, or the
-    owed refusal it raised. Any other error is raised as itself."""
+    error it raised where that is its known :attr:`Subject.defect` (matched first: otto
+    refuses ``user=`` over a transfer that signs in for itself before a console's own
+    refusal) or the class of its owed refusal. Any other error is raised as itself."""
     kwargs: "dict[str, Any]" = {"show_progress": False}
     if subject.user is not None:
         kwargs["user"] = subject.user
     try:
         return await getattr(host, verb)(source, dest_dir, **kwargs)
-    except Exception as error:
-        owed = subject.refusal or subject.defect
-        caught = caught_refusal(error, owed)
-        if subject.defect is not None and not subject.defect.matches(caught):
-            raise
-        return caught
+    except Exception as error:  # noqa: BLE001 - caught_refusal raises what is not owed
+        if subject.defect is not None and subject.defect.refusal(verb).matches(error):
+            return error
+        return caught_refusal(error, subject.refusal)
 
 
 def refused_unchanged(got: Got, before: Any, after: Any) -> bool:
@@ -818,10 +1027,38 @@ class Asker:
         return fresh_dir(self.work, fresh_token())
 
     async def put(self, subject: Subject, source: Path, dest: Path) -> Got:
-        return await transfer(self.host, PUT, source, dest, subject)
+        """A put as *subject*; for one otto may refuse, watched (:meth:`watched_put`)."""
+        if subject.defect is None and subject.refusal is None:
+            return await transfer(self.host, PUT, source, dest, subject)
+        return (await self.watched_put(subject, source, dest)).got
+
+    async def watched_put(self, subject: Subject, source: Path, dest: Path) -> "Watched":
+        """A put as *subject* with *dest* read as root before and after it: THE ONE PAIR of
+        reads a put's place gets. A put otto refused (a known defect's, or a console's) must
+        have changed nothing there; else the item fails as itself, outside every expected
+        failure."""
+        before = await place_state(self.setup, self.resolved, dest)
+        got = await transfer(self.host, PUT, source, dest, subject)
+        after = await place_state(self.setup, self.resolved, dest)
+        if isinstance(got, BaseException):
+            assert after == before, (
+                f"{self.label}: {described(got)} refused a put as {subject.prefix} and changed "
+                f"{dest} from {before!r} to {after!r}"
+            )
+        return Watched(got, before, after)
 
     async def get(self, subject: Subject, source: Path, dest: Path) -> Got:
-        return await transfer(self.host, GET, source, dest, subject)
+        """A get as *subject*. One otto refuses must have left *dest*, the local directory,
+        as it was; else the item fails as itself."""
+        before = local_entries(dest)
+        got = await transfer(self.host, GET, source, dest, subject)
+        if isinstance(got, BaseException):
+            after = local_entries(dest)
+            assert after == before, (
+                f"{self.label}: {described(got)} refused a get as {subject.prefix} and left "
+                f"{after} in {dest}"
+            )
+        return got
 
     async def landed(self, subject: Subject) -> Landed:
         """A fresh file put into a directory only *subject* may write."""
@@ -832,7 +1069,7 @@ class Asker:
             source = self.source(f"{fresh_token()}.bin", token)
             got = await self.put(subject, source, own.path)
             state = await file_state(self.setup, self.resolved, own.path / source.name)
-        return Landed(got, token, state)
+        return Landed(got, token, state, source, own.path / source.name)
 
     async def fetched(self, subject: Subject) -> Fetched:
         """A file only *subject* may read, got into a fresh local directory."""
@@ -841,7 +1078,7 @@ class Asker:
         ) as mine:
             dest = self.dest()
             got = await self.get(subject, mine.path, dest)
-        return Fetched(got, dest / mine.path.name, mine.token)
+        return Fetched(got, dest / mine.path.name, mine.token, mine.path)
 
     async def readable(self, subject: Subject) -> Fetched:
         """A file of the account *subject* is denied by, which anyone may read, got into a
@@ -863,9 +1100,8 @@ class Asker:
         """A put onto *kept*, which *subject* may not write; then again once it is 666."""
         place, token = kept.path.parent, fresh_token()
         source = self.source(kept.path.name, token)
-        before = await place_state(self.setup, self.resolved, place)
-        got = await self.put(subject, source, place)
-        after = await place_state(self.setup, self.resolved, place)
+        watched = await self.watched_put(subject, source, place)
+        got, before, after = watched.got, watched.before, watched.after
         dest = kept.path
         if not refused_unchanged(got, before, after):
             return DeniedPut(got, source, dest, before, after, got, None, token, kept.owner)
@@ -878,9 +1114,8 @@ class Asker:
         """A put into *closed*, which *subject* may not write; then again once it is 777."""
         token = fresh_token()
         source = self.source(f"{fresh_token()}.bin", token)
-        before = await place_state(self.setup, self.resolved, closed.path)
-        got = await self.put(subject, source, closed.path)
-        after = await place_state(self.setup, self.resolved, closed.path)
+        watched = await self.watched_put(subject, source, closed.path)
+        got, before, after = watched.got, watched.before, watched.after
         dest, owner = closed.path / source.name, subject.account
         if not refused_unchanged(got, before, after):
             return DeniedPut(got, source, dest, before, after, got, None, token, owner)
@@ -890,14 +1125,17 @@ class Asker:
         return DeniedPut(got, source, dest, before, after, again, landed, token, owner)
 
     async def get_denied(self, subject: Subject, withheld: OwnedFile) -> DeniedGet:
-        """A get of *withheld*, which *subject* may not read; then again once it is 644."""
+        """A get of *withheld*, which *subject* may not read; then again once it is 644, into
+        a fresh destination, so a repeat that succeeds without writing cannot pass off a
+        file the first get left."""
         present = await file_state(self.setup, self.resolved, withheld.path)
         dest = self.dest()
         got = await self.get(subject, withheld.path, dest)
         left = local_entries(dest)
         await opened_up(self.setup, self.resolved, withheld, READABLE)
-        again = await self.get(subject, withheld.path, dest)
-        local = dest / withheld.path.name
+        fresh = self.dest()
+        again = await self.get(subject, withheld.path, fresh)
+        local = fresh / withheld.path.name
         return DeniedGet(got, withheld.path, present, left, again, local, withheld.token)
 
     async def refused(self, subject: Subject) -> Refused:
@@ -908,12 +1146,15 @@ class Asker:
             ) as box,
             owned_file(self.setup, self.resolved, box.path, owner=subject.account) as mine,
         ):
-            put = await self.put(subject, self.source(f"{fresh_token()}.bin", "x"), box.path)
-            landed = await entries(self.setup, self.resolved, box.path)
+            source = self.source(f"{fresh_token()}.bin", "x")
+            watched = await self.watched_put(subject, source, box.path)
             dest = self.dest()
             get = await self.get(subject, mine.path, dest)
-        landed = None if landed is None else [name for name in landed if name != mine.path.name]
-        return Refused(put, landed, get, local_entries(dest))
+        after = watched.after
+        landed = (
+            None if after is None else [name for name, _ in after.entries if name != mine.path.name]
+        )
+        return Refused(watched.got, landed, get, local_entries(dest))
 
 
 # --------------------------------------------------------------------------
@@ -930,46 +1171,77 @@ async def ask(asker: Asker, subject: Subject, part: "Callable[..., Any]") -> Non
     another name, outside every expected failure, and a success is judged as any."""
     label, what = asker.label, f"as {subject.prefix}"
 
-    def owned(name: str, *gots: Got) -> Any:
-        if subject.defect is None or all(subject.defect.matches(got) for got in gots):
-            return part(name)
-        return part(name, f"{name} (failed, but not with the known refusal)")
+    def owned(name: str, verb: str, *gots: Got, denied: bool = True) -> Any:
+        if subject.defect is not None:
+            known = all(subject.defect.refusal(verb).matches(got) for got in gots)
+        else:
+            known = denied or not subject.wrong_account
+        return (
+            part(name) if known else part(name, f"{name} (failed, but not with the known refusal)")
+        )
 
     if subject.refusal is not None:
         refused = await asker.refused(subject)
-        with part(f"{subject.prefix}/{PUT}/refused"):
+        with owned(f"{subject.prefix}/{PUT}/refused", PUT, refused.put):
             judge_put_refused(refused, subject.refusal, label, what)
-        with part(f"{subject.prefix}/{GET}/refused"):
+        with owned(f"{subject.prefix}/{GET}/refused", GET, refused.get):
             judge_get_refused(refused, subject.refusal, label, what)
         return
     put_case, get_case = (
         ("reached", "reached") if subject.account == ROOT_LOGIN else ("lands", "fetched")
     )
+    route = subject.diagnosis
     landed = await asker.landed(subject)
-    with owned(f"{subject.prefix}/{PUT}/{put_case}", landed.got):
+    assert landed.source is not None
+    assert landed.dest is not None
+    refused_put = carrier_denied(landed.got, route, PUT, landed.source, landed.dest)
+    with owned(f"{subject.prefix}/{PUT}/{put_case}", PUT, landed.got, denied=refused_put):
         judge_landed(landed, subject.account, label, f"put {what}")
     fetched = await asker.fetched(subject)
-    with owned(f"{subject.prefix}/{GET}/{get_case}", fetched.got):
+    assert fetched.source is not None
+    refused_get = (
+        carrier_denied(fetched.got, route, GET, fetched.source, fetched.source)
+        and local_entries(fetched.local.parent) == []
+    )
+    with owned(f"{subject.prefix}/{GET}/{get_case}", GET, fetched.got, denied=refused_get):
         judge_fetched(fetched, label, f"get {what}")
     if subject.readable:
         shared = await asker.readable(subject)
-        with owned(f"{subject.prefix}/{GET}/readable", shared.got):
+        with owned(f"{subject.prefix}/{GET}/readable", GET, shared.got):
             judge_fetched(shared, label, f"get of a 644 file {what}")
     if not asks_denials(subject):
         return
     async with denied_by(asker.setup, asker.resolved, asker.scratch, subject.denier) as given:
         kept = await asker.onto(subject, given.shared)
-        with owned(f"{subject.prefix}/{PUT}/keeps-owner", kept.got):
+        with owned(f"{subject.prefix}/{PUT}/keeps-owner", PUT, kept.got):
             judge_landed(kept, subject.denier, label, f"put onto a 666 file {what}", SHARED_MODE)
         denied_file = await asker.put_denied_file(subject, given.kept)
-        with owned(f"{subject.prefix}/{PUT}/denied-file", denied_file.got, denied_file.again):
-            judge_put_denied(denied_file, subject.diagnosis, label, f"put onto a 644 file {what}")
+        with owned(
+            f"{subject.prefix}/{PUT}/denied-file",
+            PUT,
+            denied_file.got,
+            denied_file.again,
+            denied=succeeded(denied_file.got),
+        ):
+            judge_put_denied(denied_file, route, label, f"put onto a 644 file {what}")
         denied_dir = await asker.put_denied_dir(subject, given.closed)
-        with owned(f"{subject.prefix}/{PUT}/denied-dir", denied_dir.got, denied_dir.again):
-            judge_put_denied(denied_dir, subject.diagnosis, label, f"put into a 755 dir {what}")
+        with owned(
+            f"{subject.prefix}/{PUT}/denied-dir",
+            PUT,
+            denied_dir.got,
+            denied_dir.again,
+            denied=succeeded(denied_dir.got),
+        ):
+            judge_put_denied(denied_dir, route, label, f"put into a 755 dir {what}")
         denied_get = await asker.get_denied(subject, given.withheld)
-        with owned(f"{subject.prefix}/{GET}/denied", denied_get.got, denied_get.again):
-            judge_get_denied(denied_get, subject.diagnosis, label, f"get {what}")
+        with owned(
+            f"{subject.prefix}/{GET}/denied",
+            GET,
+            denied_get.got,
+            denied_get.again,
+            denied=succeeded(denied_get.got) and fetched_exactly(denied_get),
+        ):
+            judge_get_denied(denied_get, route, label, f"get {what}")
 
 
 @contextlib.asynccontextmanager
@@ -988,8 +1260,30 @@ async def access_places(
         yield shared, kept
 
 
+@contextlib.asynccontextmanager
+async def login_denials(asker: Asker, subject: Subject) -> AsyncIterator["LoginDenied"]:
+    """Another account's 755 directory and 600 file, the access account's denied directory
+    and denied get: THE ONE PLACEMENT the item and its control ask them in."""
+    setup, resolved, other = asker.setup, asker.resolved, subject.denier
+    async with (
+        owned_dir(setup, resolved, asker.scratch, owner=other, mode=CLOSED_DIR_MODE) as closed,
+        owned_file(setup, resolved, asker.scratch, owner=other) as withheld,
+    ):
+        yield LoginDenied(closed, withheld)
+
+
+@dataclasses.dataclass(frozen=True)
+class LoginDenied:
+    """What the access account is denied where :func:`login_asks_denials`."""
+
+    closed: OwnedDir
+    withheld: OwnedFile
+
+
 async def ask_access_account(asker: Asker, part: "Callable[[str], Any]") -> None:
-    """``login/put/keeps-owner`` and ``login/put/denied-file``, in the login's directory."""
+    """``login/put/keeps-owner`` and ``login/put/denied-file``, in the login's directory;
+    and where :func:`login_asks_denials`, ``login/put/denied-dir`` and ``login/get/denied``,
+    in another account's 755 directory and of its 600 file."""
     subject = access_subject(asker.resolved)
     other, label = subject.denier, asker.label
     async with access_places(asker, subject) as (shared, kept):
@@ -1003,6 +1297,19 @@ async def ask_access_account(asker: Asker, part: "Callable[[str], Any]") -> None
             judge_put_denied(
                 denied, subject.diagnosis, label, f"the login's put onto {other}'s 644 file"
             )
+    if not login_asks_denials(asker.resolved):
+        return
+    async with login_denials(asker, subject) as given:
+        denied_dir = await asker.put_denied_dir(subject, given.closed)
+        with part(f"login/{PUT}/denied-dir"):
+            judge_put_denied(
+                denied_dir, subject.diagnosis, label, f"the login's put into {other}'s 755 dir"
+            )
+        denied_get = await asker.get_denied(subject, given.withheld)
+        with part(f"login/{GET}/denied"):
+            judge_get_denied(
+                denied_get, subject.diagnosis, label, f"the login's get of {other}'s 600 file"
+            )
 
 
 @pytest.mark.observable(
@@ -1015,9 +1322,12 @@ async def ask_access_account(asker: Asker, part: "Callable[[str], Any]") -> None
     "get(user=) fetches a file only that user may read, byte for byte, and is refused a file "
     "another account owns, writing nothing locally, until it is opened up. Root reaches a "
     "directory and a file only root may. The login's own put onto another account's file "
-    "keeps its owner where the login may write it and fails where it may not; on a console, "
+    "keeps its owner where the login may write it and fails where it may not, and where no "
+    "user named is asked a denial over the carrier's own route, the login's put into "
+    "another account's directory and get of its file fail for permission; on a console, "
     "an account otto would authenticate is refused; on each leg, a put and a get naming no "
-    "user are the leg's login's, and on the proxied leg each user named is that user"
+    "user are the leg's login's, also where the transfer signs in with a credential of "
+    "another account, and on the proxied and own-credential legs each user named is that user"
 )
 async def test_a_transfer_runs_as_the_user_it_names(
     resolved_cell: ResolvedCell, remote_scratch: Path, transfer_work: Path
@@ -1054,6 +1364,14 @@ async def _ask_leg(
     """*leg*'s subjects through the leg's own host; its files placed through the base cell's
     login, which the setup road proves (:func:`~tests.conformance._owned_files.setup_host`)."""
     async with leg.open_host() as host, setup_host(host, leg) as setup:
+        if not leg.hops:
+            # A leg whose session logs in directly must be its login: a product that took
+            # the transfer's credential for the terminal too fails here, as itself.
+            said = await road_answer(host, leg)
+            assert login_answered(said) == leg.login, (
+                f"{cell_label(leg)}: the leg's own host must answer as {leg.login!r}: "
+                f"{described(said)}"
+            )
         asker = Asker(host, leg, setup, scratch, work)
         for subject in asked:
             await ask(asker, subject, part)
@@ -1067,9 +1385,12 @@ async def _ask_leg(
 def control_subjects(resolved: ResolvedCell) -> "list[Subject]":
     """One subject of each kind the item asks: refused outright, root, a user otto signs in
     as, a user reached by elevation (two routes with their own denial messages), and the
-    access account."""
+    access account. A subject with a known :attr:`Subject.defect` gives no honest answer to
+    judge, so it is not one of them."""
     kinds: "dict[str, Subject]" = {}
     for subject in [*subjects(resolved), access_subject(resolved)]:
+        if subject.defect is not None:
+            continue
         if subject.refusal is not None:
             kind = "refused"
         elif subject.account == ROOT_LOGIN:
@@ -1113,6 +1434,8 @@ async def test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused(
                 wrong |= await _control_refused(asker, subject)
             elif subject.user is None:
                 wrong |= await _control_access(asker, subject)
+                if login_asks_denials(resolved):
+                    wrong |= await _control_login_denials(asker, subject)
             else:
                 wrong |= await _control_lands(asker, subject)
                 if asks_denials(subject):
@@ -1232,6 +1555,44 @@ async def _control_denials(asker: Asker, subject: Subject) -> "dict[str, Callabl
         denied_get = await asker.get_denied(subject, given.withheld)
     judge_landed(kept, subject.denier, label, "the honest keeps-owner", SHARED_MODE)
     judge_put_denied(denied_file, diagnosed, label, "the honest denied put onto a file")
+    return {
+        **_narrowed_offer(kept, subject.denier, label, p),
+        **await _denial_offers(asker, subject, denied_dir, denied_get),
+    }
+
+
+def _narrowed_offer(
+    kept: Landed, owner: str, label: str, prefix: str
+) -> "dict[str, Callable[[], None]]":
+    """A put onto *owner*'s 666 file offered back as 644: keeps-owner must refuse it, so mode
+    enforcement is proved wherever a keeps-owner is asked, by a named user or the login."""
+    assert kept.state is not None
+    narrowed = dataclasses.replace(kept, state=dataclasses.replace(kept.state, mode=KEPT_MODE))
+    return {
+        f"{prefix}'s 666 file that came back 644": lambda: judge_landed(
+            narrowed, owner, label, "c", SHARED_MODE
+        )
+    }
+
+
+async def _control_login_denials(asker: Asker, subject: Subject) -> "dict[str, Callable[[], None]]":
+    """The access account's denied directory and denied get, in :func:`login_denials`, the
+    placement the item asks them in."""
+    async with login_denials(asker, subject) as given:
+        denied_dir = await asker.put_denied_dir(subject, given.closed)
+        denied_get = await asker.get_denied(subject, given.withheld)
+    return await _denial_offers(asker, subject, denied_dir, denied_get)
+
+
+async def _denial_offers(
+    asker: Asker, subject: Subject, denied_dir: DeniedPut, denied_get: DeniedGet
+) -> "dict[str, Callable[[], None]]":
+    """The denied directory and get judged honest, and their wrong look-alikes: a put into a
+    directory and a get of a file that were never there, a refused get that left a file, a
+    success offered as each denial, a failed put that left an entry, and
+    :func:`_wrong_denials`."""
+    label, setup, resolved, p = asker.label, asker.setup, asker.resolved, subject.prefix
+    diagnosed = subject.diagnosis
     judge_put_denied(denied_dir, diagnosed, label, "the honest denied put into a directory")
     judge_get_denied(denied_get, diagnosed, label, "the honest denied get")
     async with owned_dir(
@@ -1251,20 +1612,15 @@ async def _control_denials(asker: Asker, subject: Subject) -> "dict[str, Callabl
         missing, source, never / source.name, absent, absent, missing, None, token, subject.account
     )
     never_get = DeniedGet(unfound, ghost, nothing, unfound_left, unfound, dest / ghost.name, "")
-    assert kept.state is not None
-    narrowed = dataclasses.replace(kept, state=dataclasses.replace(kept.state, mode=KEPT_MODE))
     after = denied_dir.after
     assert after is not None
     grown = dataclasses.replace(
         denied_dir, after=dataclasses.replace(after, entries=(*after.entries, ("stray", None)))
     )
-    left = dataclasses.replace(denied_get, left=[given.withheld.path.name])
+    left = dataclasses.replace(denied_get, left=[PurePath(denied_get.source).name])
     got_ok = dataclasses.replace(denied_get, got=denied_get.again)
     put_ok = dataclasses.replace(denied_dir, got=denied_dir.again)
     return {
-        f"{p}'s 666 file that came back 644": lambda: judge_landed(
-            narrowed, subject.denier, label, "c", SHARED_MODE
-        ),
         f"{p}'s put into a directory that was never there": lambda: judge_put_denied(
             never_put, diagnosed, label, "c"
         ),
@@ -1312,5 +1668,6 @@ async def _control_access(asker: Asker, subject: Subject) -> "dict[str, Callable
             another, label, "c"
         ),
         "the login's failed get of a 644 file": lambda: judge_fetched(failed, label, "c"),
+        **_narrowed_offer(landed, other, label, "the login"),
         **_wrong_denials(denied, subject.diagnosis, label, "the login"),
     }

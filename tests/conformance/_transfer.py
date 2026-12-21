@@ -13,7 +13,7 @@ both a contract and a control call.
 
 from otto.host.host import BaseHost
 from otto.host.transfer import BaseFileTransfer
-from otto.host.transfer.registry import connection_protocol
+from otto.host.transfer.registry import TRANSFER_BACKENDS, connection_protocol
 from tests._fixtures.profiles import Cell
 
 
@@ -55,3 +55,15 @@ def opens_its_own_ssh(transfer: str) -> bool:
     (:func:`otto.host.transfer.registry.connection_protocol`), never restated here.
     """
     return connection_protocol(transfer) == "ssh"
+
+
+def signs_in_for_itself(transfer: str) -> bool:
+    """Whether the backend named *transfer* logs in with a credential of its own, so a cred
+    may be scoped to it and ``user=`` over it is a separate sign-in.
+
+    Read from the product's own registration (``TransferMetadata.authenticates``, the
+    declaration ``otto.host.capability.authenticating_protocols`` reads), never restated here;
+    ``False`` for a name no backend is registered under.
+    """
+    entry = TRANSFER_BACKENDS.find(name=transfer)
+    return entry is not None and entry.metadata.authenticates

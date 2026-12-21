@@ -1038,3 +1038,14 @@ def test_the_traced_contracts_expect_only_their_own_leak():
         )
     name = "test_a_follow_up_returns_only_its_own_answer"
     assert follow_up_module.expected_frame_leak(cell, name) is None
+
+
+def test_a_legs_marker_naming_the_own_credential_leg_is_refused_at_selection(monkeypatch):
+    """The own-credential leg has no hops for a command contract's walk to read: it is asked
+    inside the transfer item, and a legs mark naming it is refused with the legs it may name."""
+    marked = _function('@pytest.mark.legs("own-credential")\ndef test_x(): pass')
+    monkeypatch.setattr(_entry, "_contract_node", lambda _contract: marked)
+    with pytest.raises(ValueError, match="own-credential"):
+        _entry.legs_declared("tests/conformance/test_x.py::test_x")
+    assert _entry.OWN_CREDENTIAL in _entry.ALL_LEGS
+    assert _entry.OWN_CREDENTIAL not in _entry.MARKABLE_LEGS

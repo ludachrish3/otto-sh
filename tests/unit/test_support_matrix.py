@@ -5618,7 +5618,9 @@ def test_the_collate_step_really_does_cut_at_the_cap_the_page_names(committed):
     the collator writes must be exactly the cap, not the whole text.
     """
     label = _bed_label("bb1161", "telnet", "nc")
-    long_reason = "call: expected failure -- " + "a very long reason. " * 300
+    long_reason = "call: expected failure -- " + "a very long reason. " * (
+        FAILURE_SUMMARY_LIMIT // 10
+    )
     records = [
         _observation("bb1161", label=label, outcome=XFAILED, failure_summary=long_reason),
         _control("bb1161", label=label, outcome=XFAILED),
@@ -10332,17 +10334,28 @@ def test_only_a_surface_with_command_pages_points_to_them_for_its_defect():
 
 def test_the_transfer_defect_is_the_one_its_contract_declares():
     """The page's issues for the transfer are the contract's expected failure's: the proxied
-    transfer naming no user, and a named user the leg reaches by elevation."""
+    transfer naming no user, a named user the leg reaches by elevation, the transfer naming
+    no user where ftp has a credential of another account, and any user named over ftp."""
     from tests.conformance._known_failure import (
         NAMED_USER_TRANSFER_ISSUE,
+        OWN_CREDENTIAL_TRANSFER_ISSUE,
+        OWN_SIGN_IN_USER_ISSUE,
         PROXIED_TRANSFER_ISSUE,
     )
 
     defects = VOICE["identity-transfer"].defects
-    assert [d.issue for d in defects] == [PROXIED_TRANSFER_ISSUE, NAMED_USER_TRANSFER_ISSUE]
-    naming_none, naming_one = defects
+    assert [d.issue for d in defects] == [
+        PROXIED_TRANSFER_ISSUE,
+        NAMED_USER_TRANSFER_ISSUE,
+        OWN_CREDENTIAL_TRANSFER_ISSUE,
+        OWN_SIGN_IN_USER_ISSUE,
+    ]
+    naming_none, naming_one, own_credential, own_sign_in = defects
     assert "the account you connected as" in naming_none.text
+    assert "(`scp`, `sftp`, `ftp`)" in naming_none.text
     assert "is refused" in naming_one.text
+    assert "naming no user runs as that account" in own_credential.text
+    assert "`NotImplementedError`" in own_sign_in.text
     assert "the account you connected as" in VOICE["identity-transfer"].capability
 
 

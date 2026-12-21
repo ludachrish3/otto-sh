@@ -205,16 +205,26 @@ async def _prove_setup_login(setup: BaseHost, resolved: ResolvedCell) -> None:
         OwnedFileError: the cell declares no setup login or no who-am-I command, or the
             road answered another account or nothing usable.
     """
-    whoami = resolved.vocabulary.whoami_command
     declared = resolved.setup_login
-    if whoami is None or declared is None:
-        raise OwnedFileError(
-            f"{cell_label(resolved)}: a setup road needs a declared login and a who-am-I "
-            f"command to prove it ({declared!r}, {whoami!r})"
-        )
-    answered_as = clean((await setup.run(whoami)).only, resolved, whoami)
+    if declared is None:
+        raise OwnedFileError(f"{cell_label(resolved)}: a setup road needs a declared login")
+    answered_as = await road_answer(setup, resolved)
     if login_answered(answered_as) != declared:
         _refuse(resolved, f"the setup road must answer as {declared!r}", answered_as)
+
+
+async def road_answer(host: BaseHost, resolved: ResolvedCell) -> CommandResult:
+    """*host*'s answer to the vocabulary's who-am-I, asked through ``run`` and judged clean
+    of frame: THE ONE ASK of the account a road is, a setup road's and a judged host's alike;
+    each caller reads it with :func:`~tests.conformance._options.login_answered`.
+
+    Raises:
+        OwnedFileError: the cell's vocabulary has no who-am-I command.
+    """
+    whoami = resolved.vocabulary.whoami_command
+    if whoami is None:
+        raise OwnedFileError(f"{cell_label(resolved)}: no who-am-I command to ask a road with")
+    return clean((await host.run(whoami)).only, resolved, whoami)
 
 
 async def _elevated(setup: BaseHost, resolved: ResolvedCell, command: str) -> CommandResult:

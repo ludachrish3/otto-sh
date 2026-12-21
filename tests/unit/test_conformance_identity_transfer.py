@@ -25,7 +25,12 @@ from otto.utils import Status
 from tests._fixtures.profiles import Cell
 from tests.conformance import _owned_files
 from tests.conformance import test_identity_transfer_contract as contract
-from tests.conformance._known_failure import NAMED_USER_TRANSFER_ISSUE, PROXIED_TRANSFER_ISSUE
+from tests.conformance._known_failure import (
+    NAMED_USER_TRANSFER_ISSUE,
+    OWN_CREDENTIAL_TRANSFER_ISSUE,
+    OWN_SIGN_IN_USER_ISSUE,
+    PROXIED_TRANSFER_ISSUE,
+)
 from tests.conformance._mints import watch_mints
 from tests.conformance._owned_files import (
     FileState,
@@ -75,6 +80,10 @@ class Lies:
     fails_for: "frozenset[str]" = frozenset()
     raises_on_get: bool = False
     repeat_fails: "frozenset[str]" = frozenset()
+    own_sign_in_said: "str | None" = None
+    loses_get: "tuple[str, int] | None" = None
+    leaves_stray: bool = False
+    repeat_writes_nothing: bool = False
 
 
 class Device:
@@ -102,7 +111,12 @@ class Device:
     *fails_for* answers a failed result for every transfer as those users, and
     *raises_on_get* fails every get naming no user. *repeat_fails* answers a
     failed result for a transfer as those users of a source already asked,
-    before any refusal. ``ls -A``
+    before any refusal. Over ``ftp`` every ``user=`` raises otto's
+    ``NotImplementedError`` first, as the product does today, worded
+    *own_sign_in_said* where given. *loses_get* loses the connection on a get
+    of a file of that ``(owner, mode)``. *leaves_stray* leaves a partial file of
+    another name locally when a get is refused. *repeat_writes_nothing* answers a
+    second successful get of one file success without writing it. ``ls -A``
     puts every name on one line, as on a terminal.
     """
 
@@ -127,6 +141,11 @@ class Device:
         self.refusal_names, self.refusal_wording = told.refusal_names, told.refusal_wording
         self.fails_for, self.raises_on_get = told.fails_for, told.raises_on_get
         self.repeat_fails = told.repeat_fails
+        self.own_sign_in_said = told.own_sign_in_said
+        self.loses_get = told.loses_get
+        self.leaves_stray = told.leaves_stray
+        self.repeat_writes_nothing = told.repeat_writes_nothing
+        self.fetched: "set[tuple[str | None, str]]" = set()
         self.asked: "set[tuple[str, str | None, str]]" = set()
         self.dirs: "dict[str, tuple[str, int]]" = (
             shares.dirs if shares is not None else {str(_SCRATCH): (ROOT_LOGIN, 0o1777)}
@@ -238,6 +257,12 @@ class Device:
 
     def _enter(self, verb: str, user: "str | None", src: Path) -> "Result | None":
         self.transfers.append((verb, user))
+        if user is not None and self.carrier == "ftp":
+            raise NotImplementedError(
+                self.own_sign_in_said
+                or f"modelled: {verb}(user=...) over ftp — the ftp backend authenticates "
+                f"separately with its own creds"
+            )
         asked = (verb, user, str(src))
         if user in self.repeat_fails and asked in self.asked:
             return _failed(src, f"{src}: Connection lost")
@@ -306,7 +331,14 @@ class Device:
         repeat = self._enter("get", user, src)
         if repeat is not None:
             return repeat
-        if self.transport or user in self.fails_for or (self.raises_on_get and user is None):
+        held = self.files.get(str(src))
+        lost = held is not None and (held[0], held[1]) == self.loses_get
+        if (
+            lost
+            or self.transport
+            or user in self.fails_for
+            or (self.raises_on_get and user is None)
+        ):
             return _failed(src, f"{src}: Connection lost")
         account = self._as(user)
         path = str(src)
@@ -318,9 +350,14 @@ class Device:
         if refused:
             if self.leaves_empty:
                 local.write_bytes(b"")
+            if self.leaves_stray:
+                (dest / "stray.part").write_bytes(b"")
             if path not in self.files:
                 return _failed(src, f"{src}: No such file")
             return self._denied(src, path, "get", user)
+        if self.repeat_writes_nothing and (user, path) in self.fetched:
+            return Result(status=Status.Success, value={src: Result(status=Status.Success)})
+        self.fetched.add((user, path))
         local.write_text(f"{self.files[path][2]}\n")
         return Result(status=Status.Success, value={src: Result(status=Status.Success)})
 
@@ -335,6 +372,11 @@ _DENIALS = {
         "127.0.0.1 port 1: the sender command exited with status 1",
     },
     "shell": {"put": "the transfer failed", "get": "the transfer failed"},
+    "ftp": {
+        "put": "cannot write {path}: Waiting for ('1xx',) but got 553 [' Could not create file.']",
+        "get": "the server refused to send it: Waiting for ('1xx',) but got 550 "
+        "[' Failed to open file.']",
+    },
     "elevated": {
         "put": "uploaded, but writing it as 'u' failed: sh: 1: cannot create {path}: "
         "Permission denied",
@@ -357,6 +399,7 @@ _UNRELATED = {
         "rc=1); a size is required to bound the transfer",
     },
     "shell": {"put": "the transfer failed", "get": "the transfer failed"},
+    "ftp": _LOST,
     "elevated": {
         "put": "uploaded, but root did not take it from the staging directory: mv: failed",
         "get": "copied as 'u', but root did not take the copy: mv: failed",
@@ -463,7 +506,7 @@ def test_the_parts_name_user_verb_and_case():
     ("facts", "applies"),
     [
         ({}, True),
-        ({"cell": Cell("modelled", "ssh", "ftp")}, False),
+        ({"cell": Cell("modelled", "ssh", "ftp")}, True),
         ({"login": ROOT_LOGIN, "switch_user": None, "login_sudo": None}, False),
         ({"family": "embedded"}, False),
         ({"kind": "local"}, False),
@@ -471,7 +514,7 @@ def test_the_parts_name_user_verb_and_case():
     ],
     ids=["unix", "ftp", "root login", "embedded", "runner", "no scratch"],
 )
-def test_the_domain_is_bed_unix_cells_off_ftp_with_a_login_that_is_not_root(facts, applies):
+def test_the_domain_is_bed_unix_cells_with_a_login_that_is_not_root(facts, applies):
     assert contract.applicable_cell(_cell(**facts)) is applies
 
 
@@ -800,6 +843,7 @@ _CONSOLE = {"cell": Cell("modelled", "console", "scp")}
                 f"{_OTHER}'s 666 file that came back 644",
                 "root's landed file with another owner",
                 "the login's put onto another's file, offered owned by the login",
+                "the login's 666 file that came back 644",
             ],
         ),
         ("judge_fetched", {}, [f"{_OTHER}'s fetched file offered as another"]),
@@ -1444,3 +1488,377 @@ async def test_the_chained_leg_asks_its_login_alone_and_declares_where_the_carri
     assert known.raises is parts_failed(*_as_connected("chained/login"))
     with pytest.raises(known.raises):
         await _leg_item(resolved, tmp_path)
+
+
+# --------------------------------------------------------------------------
+# A transfer that signs in for itself (ftp), and the own-credential leg
+# --------------------------------------------------------------------------
+
+_FTP = Cell("modelled", "ssh", "ftp")
+_OWN_SIGN_IN_ISSUE = f"#{OWN_SIGN_IN_USER_ISSUE}"
+_OWN_CREDENTIAL_ISSUE = f"#{OWN_CREDENTIAL_TRANSFER_ISSUE}"
+_ROOT_TWO = ["root/put/reached", "root/get/reached"]
+
+
+@pytest.mark.parametrize("verb", ["put", "get"])
+def test_the_own_sign_in_refusal_matches_otto_s_sentence_and_no_other_error(verb):
+    known = contract.own_sign_in_refusal(_cell(cell=_FTP), _OTHER)
+    assert known is not None
+    assert known.issue == OWN_SIGN_IN_USER_ISSUE
+    other_verb = "get" if verb == "put" else "put"
+
+    def said(named: str) -> str:
+        return (
+            f"modelled: {named}(user=...) over ftp — the ftp backend authenticates separately "
+            f"with its own creds"
+        )
+
+    refusal = known.refusal(verb)
+    assert refusal.matches(NotImplementedError(said(verb)))
+    assert not refusal.matches(NotImplementedError(said(other_verb))), "the sentences swapped"
+    assert not refusal.matches(RuntimeError(said(verb)))
+    embedded = "modelled: transfer ownership follows the connection's own identity"
+    assert not refusal.matches(NotImplementedError(embedded))
+    assert contract.own_sign_in_refusal(_cell(), _OTHER) is None
+
+
+def test_over_ftp_every_named_user_is_owed_and_declared_refused_and_the_login_s_parts_are_not():
+    resolved = _cell(cell=_FTP)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    assert known.raises is parts_failed(*_six(_OTHER), *_ROOT_TWO)
+    assert _OWN_SIGN_IN_ISSUE in known.reason
+    assert {"login/put/keeps-owner", "login/put/denied-file"} <= set(contract.part_names(resolved))
+
+
+def test_on_an_ftp_console_the_refused_parts_are_declared_since_otto_refuses_ftp_first():
+    resolved = _cell(cell=Cell("modelled", "console", "ftp"))
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    assert known.raises is parts_failed(
+        f"{_OTHER}/put/refused", f"{_OTHER}/get/refused", *_ROOT_TWO
+    )
+
+
+@pytest.mark.parametrize("term", ["ssh", "console"])
+@pytest.mark.asyncio
+async def test_the_product_over_ftp_fails_exactly_as_declared(term, tmp_path):
+    resolved = _cell(Device(carrier="ftp"), cell=Cell("modelled", term, "ftp"))
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(known.raises):
+        await _leg_item(resolved, tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_the_control_passes_over_ftp_on_the_login_alone(tmp_path):
+    """A subject with a known defect gives the control no honest answer, so over ftp the
+    control judges the login's own parts, and passes."""
+    await _control(Device(carrier="ftp"), tmp_path, cell=_FTP)
+    assert [s.prefix for s in contract.control_subjects(_cell(cell=_FTP))] == ["login"]
+
+
+@pytest.mark.asyncio
+async def test_another_not_implemented_error_over_ftp_escapes_as_itself(tmp_path):
+    said = "modelled: put over ftp is not built yet"
+    with pytest.raises(NotImplementedError, match="not built yet"):
+        await _item(Device(carrier="ftp", own_sign_in_said=said), tmp_path, cell=_FTP)
+
+
+@pytest.mark.asyncio
+async def test_a_login_s_ftp_part_that_fails_is_not_absorbed(tmp_path):
+    """Every ftp transfer failing (a lost connection) fails the login's own parts too, which
+    no declaration holds."""
+    resolved = _cell(Device(carrier="ftp", transport=True), cell=_FTP)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as failed:
+        await _leg_item(resolved, tmp_path)
+    assert not isinstance(failed.value, known.raises)
+
+
+def _own_credential(*, signs_in_as: "str | None", terminal_as: str = _LOGIN) -> ResolvedCell:
+    """An ftp cell with its own-credential leg: the same login, its transfer signed in as
+    *signs_in_as* (the second user, as the product does today; ``None``: the login), its
+    terminal answering as *terminal_as*."""
+    base = Device(carrier="ftp")
+
+    @contextlib.asynccontextmanager
+    async def open_base():
+        yield base
+
+    leg_device = Device(login=terminal_as, shares=base, carrier="ftp", no_user_as=signs_in_as)
+
+    @contextlib.asynccontextmanager
+    async def open_leg():
+        yield leg_device
+
+    leg = _cell(
+        cell=_FTP,
+        open_host=open_leg,
+        leg="own-credential",
+        transfer_login=_OTHER,
+        open_setup_host=open_base,
+        setup_login=_LOGIN,
+    )
+    return _cell(cell=_FTP, open_host=open_base, own_credential=leg)
+
+
+_OWN_LOGIN = "own-credential/login"
+
+
+def test_the_own_credential_leg_asks_its_login_denied_by_the_transfer_s_account():
+    ((leg, asked),) = contract.leg_subjects(_own_credential(signs_in_as=_OTHER))
+    assert leg.leg == "own-credential"
+    login = asked[0]
+    assert (login.prefix, login.user, login.account, login.denier) == (
+        _OWN_LOGIN,
+        None,
+        _LOGIN,
+        _OTHER,
+    )
+    assert [s.prefix for s in asked[1:]] == [f"own-credential/{_OTHER}", "own-credential/root"]
+    assert all(s.defect is not None for s in asked[1:])
+
+
+def test_the_own_credential_union_is_the_login_s_five_and_every_user_s_parts():
+    known = contract.expected_item_failure(_own_credential(signs_in_as=_OTHER), contract._ITEM)
+    assert known is not None
+    assert known.raises is parts_failed(
+        *_six(_OTHER),
+        *_ROOT_TWO,
+        *_as_connected(_OWN_LOGIN),
+        *_six(f"own-credential/{_OTHER}"),
+        "own-credential/root/put/reached",
+        "own-credential/root/get/reached",
+    )
+    assert _OWN_CREDENTIAL_ISSUE in known.reason
+    assert _OWN_SIGN_IN_ISSUE in known.reason
+
+
+@pytest.mark.asyncio
+async def test_the_own_credential_leg_as_the_product_is_fails_exactly_as_declared(tmp_path):
+    resolved = _own_credential(signs_in_as=_OTHER)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(known.raises):
+        await _leg_item(resolved, tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_an_honest_own_credential_leg_turns_the_strict_declaration_red(tmp_path):
+    """The leg's transfer signing in as the login passes its five parts: the failed set
+    shrinks, another class."""
+    resolved = _own_credential(signs_in_as=None)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as failed:
+        await _leg_item(resolved, tmp_path)
+    assert not isinstance(failed.value, known.raises)
+
+
+def test_a_path_leg_whose_own_sign_in_is_the_connected_account_declares_that_defect():
+    """Over ftp a path leg's transfer signs in as the account the leg connected as (its
+    transfer_login), the same wrong account scp and sftp use; signed in as its login, none."""
+    as_connected = _cell(cell=_FTP, leg="proxied", login=_LEG, transfer_login=_LOGIN)
+    assert contract.wrong_account_issue(as_connected) == PROXIED_TRANSFER_ISSUE
+    as_login = dataclasses.replace(as_connected, transfer_login=_LEG)
+    assert contract.wrong_account_issue(as_login) is None
+    own = dataclasses.replace(as_connected, leg="own-credential", login=_LOGIN)
+    assert contract.wrong_account_issue(own) == OWN_CREDENTIAL_TRANSFER_ISSUE
+
+
+@pytest.mark.asyncio
+async def test_an_own_credential_leg_whose_terminal_took_the_ftp_credential_fails_as_itself(
+    tmp_path,
+):
+    """The leg's own host must answer as its login before any part: a terminal signed in as
+    the transfer's account fails the item as itself, never as the declared five."""
+    resolved = _own_credential(signs_in_as=_OTHER, terminal_as=_OTHER)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError, match="must answer as") as failed:
+        await _leg_item(resolved, tmp_path)
+    assert not isinstance(failed.value, known.raises)
+
+
+def test_the_own_credential_leg_is_predicted_no_proxied_chain_refusal():
+    """A leg with no hops has no proxied chain to refuse: its users' known refusal is ftp's
+    alone, so it goes once that is fixed."""
+    leg = _own_credential(signs_in_as=_OTHER).own_credential
+    assert leg is not None
+    elevated = contract.Subject("p", "p", "p", _LOGIN, elevated=True)
+    assert contract.leg_defect(leg, elevated) is None
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_that_left_a_file_fails_the_item_as_itself(tmp_path, monkeypatch):
+    """A known refusal is a part's answer only where it changed nothing: one that left a
+    file where the put was asked fails the item as itself."""
+    device = Device(carrier="ftp")
+    real = device.put
+
+    async def put_and_leave(src, dest, *, user=None, show_progress=True):
+        if user is not None:
+            device.files[f"{dest}/left-behind"] = [_LOGIN, 0o644, "x"]
+        return await real(src, dest, user=user, show_progress=show_progress)
+
+    monkeypatch.setattr(device, "put", put_and_leave)
+    resolved = _cell(device, cell=_FTP)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError, match="changed") as failed:
+        await _leg_item(resolved, tmp_path)
+    assert not isinstance(failed.value, known.raises)
+
+
+@pytest.mark.parametrize(
+    ("shape", "failed"),
+    [
+        ("get_shape", {"login/get/denied"}),
+        ("put_shape", {"login/put/denied-file", "login/put/denied-dir"}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_broken_ftp_denial_shape_turns_the_login_s_parts_red(
+    shape, failed, tmp_path, monkeypatch
+):
+    """On an ftp cell the login, which ftp signs in as, is asked a denied get and a denied
+    directory beside its denied file: a shape that no longer reads the server's 550 or 553
+    fails exactly those parts beside the declared ones."""
+    broken = dataclasses.replace(contract.CARRIER_DIAGNOSES["ftp"], **{shape: r"never {path}"})
+    monkeypatch.setitem(contract.CARRIER_DIAGNOSES, "ftp", broken)
+    resolved = _cell(Device(carrier="ftp"), cell=_FTP)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as raised:
+        await _leg_item(resolved, tmp_path)
+    assert getattr(raised.value, "parts", None) == known.raises.parts | failed
+
+
+def test_over_ftp_the_login_is_asked_a_denied_directory_and_get_and_over_scp_not():
+    assert {"login/put/denied-dir", "login/get/denied"} <= set(
+        contract.part_names(_cell(cell=_FTP))
+    )
+    assert "login/get/denied" not in contract.part_names(_cell())
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_account_lands_that_fails_another_way_is_not_absorbed(tmp_path):
+    """A leg login's ``put/lands`` counts toward the wrong-account declaration only when the
+    put was refused for permission: refused by a lost connection, it fails under another
+    name."""
+    resolved = _with_legs("scp", as_via=True, unrelated=True)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as raised:
+        await _leg_item(resolved, tmp_path)
+    parts = getattr(raised.value, "parts", frozenset())
+    assert "proxied/login/put/lands (failed, but not with the known refusal)" in parts
+    assert not isinstance(raised.value, known.raises)
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_account_denial_part_lost_alone_is_not_absorbed(tmp_path):
+    """On a wrong-account leg login, ``get/denied`` counts toward the declaration only where
+    the get succeeded as the other account: a lost connection on that get alone is named as
+    not the known failure, and the rest stays declared."""
+    resolved = _with_legs("scp", as_via=True, loses_get=(_LOGIN, 0o600))
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as raised:
+        await _leg_item(resolved, tmp_path)
+    parts = getattr(raised.value, "parts", frozenset())
+    other = " (failed, but not with the known refusal)"
+    assert parts == (known.raises.parts - {"proxied/login/get/denied"}) | {
+        f"proxied/login/get/denied{other}"
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_account_refused_get_that_left_an_empty_file_is_not_absorbed(tmp_path):
+    """``get/fetched`` refused for permission counts toward the declaration only where it
+    left nothing locally."""
+    resolved = _with_legs("scp", as_via=True, leaves_empty=True)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as raised:
+        await _leg_item(resolved, tmp_path)
+    parts = getattr(raised.value, "parts", frozenset())
+    assert "proxied/login/get/fetched (failed, but not with the known refusal)" in parts
+    assert not isinstance(raised.value, known.raises)
+
+
+@pytest.mark.parametrize(
+    ("facts", "asks"),
+    [
+        ({"cell": _FTP}, True),
+        ({"cell": Cell("modelled", "console", "scp")}, True),
+        (
+            {
+                "switch_user": None,
+                "proxy_users": (ProxyUser(login=_PROXY, proxy="sudo-su-shell", via=_LOGIN),),
+            },
+            True,
+        ),
+        ({"switch_user": None, "proxy_users": ()}, True),
+        ({}, False),
+    ],
+    ids=["ftp", "console", "elevated only", "root only", "a user with a credential"],
+)
+def test_the_login_is_asked_denials_where_no_named_user_answers_one_over_the_carrier(facts, asks):
+    resolved = _cell(**facts)
+    assert contract.login_asks_denials(resolved) is asks
+    names = set(contract.part_names(resolved))
+    assert ({"login/put/denied-dir", "login/get/denied"} <= names) is asks
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_account_denied_get_whose_repeat_is_lost_is_not_absorbed(tmp_path):
+    """``get/denied`` counts toward the wrong-account declaration only with the whole ask
+    working: its unexpected success, then a repeat once opened that comes back byte for
+    byte. A repeat that loses the connection is named as not the known failure."""
+    resolved = _with_legs("scp", as_via=True, repeat_fails=frozenset({None}))
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as raised:
+        await _leg_item(resolved, tmp_path)
+    other = " (failed, but not with the known refusal)"
+    assert getattr(raised.value, "parts", None) == (
+        known.raises.parts - {"proxied/login/get/denied"}
+    ) | {f"proxied/login/get/denied{other}"}
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_account_denied_get_whose_repeat_writes_nothing_is_not_absorbed(tmp_path):
+    """The repeat of a wrong-account ``get/denied`` fetches into a fresh destination: a repeat
+    that answers success without writing cannot pass off the first get's copy, so the part is
+    named as not the known failure."""
+    resolved = _with_legs("scp", as_via=True, repeat_writes_nothing=True)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as raised:
+        await _leg_item(resolved, tmp_path)
+    other = " (failed, but not with the known refusal)"
+    assert getattr(raised.value, "parts", None) == (
+        known.raises.parts - {"proxied/login/get/denied"}
+    ) | {f"proxied/login/get/denied{other}"}
+
+
+def test_a_skipped_transfer_is_no_success():
+    assert contract.succeeded(Result(status=Status.Success))
+    assert not contract.succeeded(Result(status=Status.Skipped))
+    assert not contract.succeeded(RuntimeError("raised"))
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_account_refused_get_that_left_another_file_is_not_absorbed(tmp_path):
+    """ "Left nothing" is judged on the whole fresh destination: a partial file of another
+    name fails ``get/fetched`` under another name."""
+    resolved = _with_legs("scp", as_via=True, leaves_stray=True)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as raised:
+        await _leg_item(resolved, tmp_path)
+    parts = getattr(raised.value, "parts", frozenset())
+    assert "proxied/login/get/fetched (failed, but not with the known refusal)" in parts

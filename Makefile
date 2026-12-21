@@ -1548,8 +1548,19 @@ conformance: ## Run the host-contract conformance suite (`conformance`-marked; e
 # about 220 s run on its own with three workers, which puts the lane at about
 # 2850 s: every denial is proved by repeating the transfer once the place is
 # opened, with the place read before and after.
+#
+# RAISED FROM 3150s TO 3450s on 2026-12-20, by that same step, with the
+# transfer contract's ftp cells and its own-credential leg folded in (3024
+# items: the lane's 3006 and the nine ftp cells' item and control). The
+# lane's pytest run was last measured at 2935 s without them, and the
+# transfer module now takes 418 s run on its own with three workers on a
+# quiet machine, against 303 s before, which puts the lane at about 3050 s:
+# every ftp cell over ssh or telnet asks each user it names, the login, and
+# its legs (three where its guest declares the proxy user the chained leg
+# passes through, two on test4, none on the console cell), and every refused
+# put is proved to have changed nothing.
 CONFORMANCE_CELLS ?= all
-CONFORMANCE_BED_TIMEOUT := 3150s
+CONFORMANCE_BED_TIMEOUT := 3450s
 MATRIX_CANDIDATE := reports/.support-matrix-candidate.json
 # A VERIFY LANE: it folds the run into $(MATRIX_CANDIDATE), judges that against
 # the committed matrix (a downgrade fails the lane) and leaves schemas/ alone;
