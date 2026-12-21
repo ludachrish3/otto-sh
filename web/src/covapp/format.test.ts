@@ -7,17 +7,19 @@
 // One shared function now answers it, so the pages cannot drift again.
 import { describe, expect, it } from "vitest";
 
-import type { FocusScope } from "./contexts";
+import { type FocusScope, resolveScope } from "./contexts";
 import {
   chunkTierRows,
+  focusedFileRow,
   focusedTreeRow,
   keyColumnLabel,
+  lineInScope,
   type RowFilter,
   rowCounts,
   scopeLine,
   tierRows,
 } from "./format";
-import { emptyStats, makeIndex, tierSetsFor } from "./testUtils";
+import { emptyStats, makeIndex, makeRun, tierSetsFor } from "./testUtils";
 import { EVERY_TIER, type TierSelection } from "./tiers";
 import type { FileChunk, Stats } from "./types";
 
@@ -96,6 +98,7 @@ describe("focusedTreeRow under a product scope", () => {
         memberRuns: [],
         ctxLabel: null,
         product: "app",
+        readsProductFold: false,
         emptiedBySelection: false,
       },
       EVERY_TIER,
@@ -117,12 +120,142 @@ describe("focusedTreeRow under a product scope", () => {
         memberRuns: [],
         ctxLabel: "nightly",
         product: "app",
+        readsProductFold: false,
         emptiedBySelection: false,
       },
       EVERY_TIER,
     );
     expect(row.line).toEqual([5, 20]);
     expect(row.dotColor).toBe("green");
+  });
+});
+
+// The one line-membership rule (`lineInScope`): a context scope reads the
+// line's per-run map; a bare product reads it too when the report recorded
+// run contexts, and the line's product fold for the scope's selected tiers
+// when it did not (the only report whose lines carry a product fold).
+describe("lineInScope", () => {
+  // Run 1: `app` in system. Run 2: productless, also system. Run 3: `app` in unit.
+  const index = makeIndex({
+    products: ["app"],
+    runs: [
+      makeRun({ id: 1, label: "h1/app", tier: "system", product: "app" }),
+      makeRun({ id: 2, label: "system", tier: "system", product: "" }),
+      makeRun({ id: 3, label: "h3/app", tier: "unit", product: "app" }),
+    ],
+    breakdown: { contexts: false, products: true },
+  });
+  const appScope = resolveScope(index, null, "app", EVERY_TIER, {
+    contextsRecorded: false,
+  }) as FocusScope;
+  const unitOnly: TierSelection = { indices: new Set([1]), hideAsserted: false };
+  const appUnitScope = resolveScope(index, null, "app", unitOnly, {
+    contextsRecorded: false,
+  }) as FocusScope;
+  // The same report with run contexts recorded (the default).
+  const onIndex = { ...index, breakdown: { contexts: true, products: true } };
+  const onAppScope = resolveScope(onIndex, null, "app", EVERY_TIER, {
+    contextsRecorded: true,
+  }) as FocusScope;
+  const onAppUnitScope = resolveScope(onIndex, null, "app", unitOnly, {
+    contextsRecorded: true,
+  }) as FocusScope;
+  const runHit = (run: Record<string, number>) => ({
+    hits: { system: 4 },
+    branches: [],
+    state: null,
+    run,
+  });
+
+  it("contexts on: a product scope reads its member runs' run map, no product fold needed", () => {
+    expect(lineInScope(runHit({ "1": 4 }), onAppScope)).toBe(true);
+    expect(lineInScope(runHit({ "3": 1 }), onAppScope)).toBe(true);
+    // Run 2 names no product: its hit is no `app` hit.
+    expect(lineInScope(runHit({ "2": 4 }), onAppScope)).toBe(false);
+  });
+
+  it("contexts on: a product scope counts only its runs in the selected tiers", () => {
+    expect(lineInScope(runHit({ "1": 4 }), onAppUnitScope)).toBe(false);
+    expect(lineInScope(runHit({ "1": 4, "3": 1 }), onAppUnitScope)).toBe(true);
+  });
+
+  it("contexts on: focusedFileRow counts product-scope lines off the run map", () => {
+    const chunk: FileChunk = {
+      stamp: "stamp-1",
+      chunk: "a.c",
+      path: "a.c",
+      source: "a\nb\nc\n",
+      lines: {
+        "1": { hits: { system: 3 }, branches: [], state: null, run: { "1": 3 } },
+        "2": { hits: { system: 3 }, branches: [], state: null, run: { "2": 3 } },
+        "3": { hits: {}, branches: [], state: null },
+      },
+      excluded: [],
+    };
+    expect(focusedFileRow(onIndex, chunk, onAppScope)[0]?.line).toEqual([1, 3]);
+  });
+
+  it("contexts off: a product scope reads the line's product fold, no run map needed", () => {
+    expect(
+      lineInScope(
+        { hits: { system: 4 }, branches: [], state: null, product: { app: { system: 4 } } },
+        appScope,
+      ),
+    ).toBe(true);
+  });
+
+  it("a line only the productless run hit is not in the product scope", () => {
+    // Tier `system` was hit (by run 2, in its run map), and `app` has a
+    // system run, but the line's product fold names no `app` hit: neither a
+    // tier hit nor a non-member run's credit puts the line in scope.
+    expect(
+      lineInScope({ hits: { system: 4 }, branches: [], state: null, run: { "2": 4 } }, appScope),
+    ).toBe(false);
+  });
+
+  it("a product hit counts only in the scope's selected tiers", () => {
+    const systemHit = {
+      hits: { system: 4 },
+      branches: [],
+      state: null,
+      product: { app: { system: 4 } },
+    };
+    expect(lineInScope(systemHit, appUnitScope)).toBe(false);
+    expect(
+      lineInScope({ ...systemHit, product: { app: { system: 4, unit: 1 } } }, appUnitScope),
+    ).toBe(true);
+  });
+
+  it("a context scope reads the line's run map for its member runs", () => {
+    const ctx = resolveScope(onIndex, "h1/app", null, EVERY_TIER, {
+      contextsRecorded: true,
+    }) as FocusScope;
+    expect(lineInScope({ hits: {}, branches: [], state: null, run: { "1": 2 } }, ctx)).toBe(true);
+    expect(lineInScope({ hits: {}, branches: [], state: null, run: { "3": 2 } }, ctx)).toBe(false);
+    // A product fold alone never puts a line in a context scope.
+    expect(
+      lineInScope({ hits: {}, branches: [], state: null, product: { app: { system: 2 } } }, ctx),
+    ).toBe(false);
+  });
+
+  it("no line record is never in scope", () => {
+    expect(lineInScope(undefined, appScope)).toBe(false);
+  });
+
+  it("focusedFileRow counts product-scope lines off the product fold with contexts off", () => {
+    const chunk: FileChunk = {
+      stamp: "stamp-1",
+      chunk: "a.c",
+      path: "a.c",
+      source: "a\nb\nc\n",
+      lines: {
+        "1": { hits: { system: 3 }, branches: [], state: null, product: { app: { system: 3 } } },
+        "2": { hits: { system: 3 }, branches: [], state: null },
+        "3": { hits: {}, branches: [], state: null },
+      },
+      excluded: [],
+    };
+    expect(focusedFileRow(index, chunk, appScope)[0]?.line).toEqual([1, 3]);
   });
 });
 
@@ -275,6 +408,7 @@ describe("rowCounts under a tier selection", () => {
     memberRuns: [],
     ctxLabel: "nightly",
     product: null,
+    readsProductFold: false,
     emptiedBySelection,
   });
 
@@ -387,6 +521,7 @@ describe("rowCounts under a tier selection", () => {
       memberRuns: [],
       ctxLabel: null,
       product: "app",
+      readsProductFold: false,
       emptiedBySelection: false,
     };
     const counts = rowCounts(index, stats, { scope: app, ticketActive: false, selection: only(0) });

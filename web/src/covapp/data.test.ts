@@ -54,6 +54,7 @@ function makeIndex(overrides: Partial<IndexPayload> = {}): IndexPayload {
     stat_types: ["line", "branch", "decision"],
     runs: [],
     products: [],
+    breakdown: { contexts: true, products: true },
     overrides: [],
     run_contrib: {},
     total_lines: 0,

@@ -1152,6 +1152,17 @@ class CoverageReportSpec(OttoModel):
     fail_under: float | None = Field(default=None, ge=0, le=100)
     """The floor. ``otto cov report`` exits 1 when the overall line coverage it
     prints is below this percentage; ``None`` (the default) sets no floor."""
+    contexts: StrictBool = True
+    """Break each line's hits down per run. ``False`` drops everything per run: the
+    per-line ``run`` map and the file page's run drilldown, the host scope filter
+    and the Runs page's per-run contributions. Turn it off on a project whose
+    captures x hit lines make the report too big to build or serve. The CLI's
+    ``--contexts/--no-contexts`` wins over this."""
+    products: StrictBool = True
+    """Break each line's hits down per product. ``False`` drops the per-product
+    breakdown (the product scope filter); the combined host-and-product breakdown
+    needs this and ``contexts`` both on. The CLI's ``--products/--no-products``
+    wins over this."""
 
     @model_validator(mode="after")
     def _medium_not_above_high(self) -> "CoverageReportSpec":

@@ -351,6 +351,7 @@ name	otto.coverage:CoverageStore	class
 mro	otto.coverage:CoverageStore	-
 call	otto.coverage:CoverageStore	sync	@manifest:construct=false
 member	otto.coverage:CoverageStore.add_run	method	sync	KO:tier:- KO:source:- KO:board:S:"" KO:host:S:"" KO:product:S:"" KO:run_dir:S:"" KO:labs:N KO:captured_at:S:"" KO:tester:N KO:ticket:N KO:note:N KO:base_commit:S:"" KO:dirty_remap:B:false
+member	otto.coverage:CoverageStore.credit_run	method	sync	PK:line:- PK:run_id:- PK:count:-
 member	otto.coverage:CoverageStore.file_count	method	sync	-
 member	otto.coverage:CoverageStore.files	method	sync	-
 member	otto.coverage:CoverageStore.get_or_create_file	method	sync	KO:path:-
@@ -358,6 +359,7 @@ member	otto.coverage:CoverageStore.load	classmethod	sync	KO:path:-
 member	otto.coverage:CoverageStore.merge_file	method	sync	KO:record:-
 member	otto.coverage:CoverageStore.overall_branch_pct	method	sync	KO:tier:N KO:conservative:B:true
 member	otto.coverage:CoverageStore.overall_pct	method	sync	KO:tier:N
+member	otto.coverage:CoverageStore.product_hits	method	sync	PK:line:-
 member	otto.coverage:CoverageStore.register_tier	method	sync	PK:tier:-
 member	otto.coverage:CoverageStore.remove_file	method	sync	KO:path:-
 member	otto.coverage:CoverageStore.save	method	sync	KO:path:-
@@ -415,6 +417,7 @@ mro	otto.coverage:ReportInputs	-
 call	otto.coverage:ReportInputs	sync	@manifest:construct=false
 member	otto.coverage:ReportInputs.__eq__	method	sync	PK:other:-
 member	otto.coverage:ReportInputs.__hash__	method	sync	-
+member	otto.coverage:ReportInputs.breakdown	field
 member	otto.coverage:ReportInputs.exclusion_rules	field
 member	otto.coverage:ReportInputs.fail_under	field
 member	otto.coverage:ReportInputs.overrides	field
@@ -447,7 +450,7 @@ call	otto.coverage:get_coverage	coroutine	KO:output_dir:N KO:tier:N KO:ticket:N 
 name	otto.coverage:resolve_get_tier	function
 call	otto.coverage:resolve_get_tier	sync	KO:tiers:- KO:name:-
 name	otto.coverage:resolve_report_inputs	function
-call	otto.coverage:resolve_report_inputs	sync	PK:projects:-
+call	otto.coverage:resolve_report_inputs	sync	PK:projects:- KO:contexts:N KO:products:N
 name	otto.coverage:run_coverage_report	function
 call	otto.coverage:run_coverage_report	coroutine	PK:cov_dirs:- KO:output_dir:- KO:inputs:- KO:report_title:S:"Coverage\u0020Report" KO:tier_specs:N KO:prefix:N KO:overwrite:B:false
 name	otto.creds:CompiledCreds	class
@@ -7268,7 +7271,7 @@ call	otto:use_options	sync	VP:instances:-
 format	check-echo-sentinel	S:"v1"	S:"v1"
 format	check-report	-	S:"otto-check/1"
 format	coverage-capture	I:4	I:4
-format	coverage-store	I:9	I:9
+format	coverage-store	I:10 I:9	I:10
 format	coverage-tickets	-	I:2
 format	kmodcov-interface	I:2	-
 format	link-impairment-sentinel	S:"v1" S:"v2" S:"v3"	S:"v1" S:"v3"

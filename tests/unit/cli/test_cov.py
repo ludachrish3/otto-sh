@@ -1977,3 +1977,92 @@ def test_the_get_report_prints_capture_paths_literally(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert_one_verbatim_line(out, str(capture))
     assert_one_verbatim_line(out, f"Coverage captured: 1 product(s) -> {cov_dir}")
+
+
+class TestCovReportBreakdownFlags:
+    """``--contexts/--no-contexts`` and ``--products/--no-products`` reach the report."""
+
+    @pytest.fixture
+    def cov_tree(self, tmp_path):
+        (tmp_path / "cov" / "host1").mkdir(parents=True)
+        return tmp_path
+
+    def _run(self, cov_tree, *args, inputs=None):
+        store = MagicMock()
+        store.overall_pct.return_value = 75.0
+        store.file_count.return_value = 1
+        mock = AsyncMock(return_value=store)
+        resolve = MagicMock(return_value=inputs or ReportInputs())
+        with (
+            patch.object(reporter_module, "run_coverage_report", mock),
+            patch("otto.coverage.report_inputs.resolve_report_inputs", resolve),
+        ):
+            result = runner.invoke(cov_app, ["report", *args, "--dir", str(cov_tree / "report")])
+        assert result.exit_code == 0, result.output
+        return mock, resolve
+
+    def test_the_settings_path_hands_run_coverage_report_the_resolved_breakdown(self, cov_tree):
+        """The setting decides the switch no flag names; the flag decides the other."""
+        from otto.coverage.store.model import Breakdown
+
+        project = MagicMock()
+        project.root = cov_tree
+        project.settings = {
+            "coverage": {
+                "tiers": {"e2e": {"kind": "e2e", "precedence": 1}},
+                "report": {"products": False},
+            }
+        }
+        mock = AsyncMock(return_value=MagicMock(**{"overall_pct.return_value": 75.0}))
+        with (
+            patch.object(reporter_module, "run_coverage_report", mock),
+            patch("otto.declared.get_projects", return_value=[project]),
+        ):
+            result = runner.invoke(
+                cov_app, ["report", "--no-contexts", "--dir", str(cov_tree / "report")]
+            )
+        assert result.exit_code == 0, result.output
+        assert mock.call_args.kwargs["inputs"].breakdown == Breakdown(
+            contexts=False, products=False
+        )
+
+    def test_the_flags_reach_the_resolver(self, cov_tree):
+        _, resolve = self._run(cov_tree, str(cov_tree), "--no-contexts", "--products")
+        assert resolve.call_args.kwargs == {"contexts": False, "products": True}
+
+    def test_an_omitted_flag_is_none_so_the_setting_is_used(self, cov_tree):
+        _, resolve = self._run(cov_tree, str(cov_tree))
+        assert resolve.call_args.kwargs == {"contexts": None, "products": None}
+
+    def test_the_tier_path_applies_the_flags_without_settings(self, cov_tree):
+        from otto.coverage.store.model import Breakdown
+
+        mock, resolve = self._run(cov_tree, "--tier", "unit=u.info", "--no-products", "--contexts")
+        resolve.assert_not_called()
+        assert mock.call_args.kwargs["inputs"].breakdown == Breakdown(True, False)
+
+    @pytest.mark.asyncio
+    async def test_the_tier_path_value_reaches_the_reporter_and_its_store(
+        self, tmp_path, monkeypatch
+    ):
+        from otto.coverage.store.model import Breakdown
+
+        seen: list[Breakdown] = []
+        real_run = reporter_module.CoverageReporter.run
+
+        async def spy(self):
+            seen.append(self.breakdown)
+            return await real_run(self)
+
+        monkeypatch.setattr(reporter_module.CoverageReporter, "run", spy)
+        info = tmp_path / "u.info"
+        info.write_text(f"TN:\nSF:{tmp_path / 'f.c'}\nDA:1,1\nend_of_record\n")
+        (tmp_path / "f.c").write_text("int x;\n")
+        from otto.coverage.report_config import resolve_breakdown
+
+        inputs = ReportInputs(breakdown=resolve_breakdown({}, contexts=False, products=False))
+        store = await reporter_module.run_coverage_report(
+            [], output_dir=tmp_path / "out", inputs=inputs, tier_specs=[("unit", info)]
+        )
+        assert seen == [Breakdown(False, False)]
+        assert store.breakdown == Breakdown(False, False)

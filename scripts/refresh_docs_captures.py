@@ -136,7 +136,7 @@ from otto.config.env import without_otto_env
 from otto.host.privilege import SUDO_PROMPT_SHAPE
 
 if TYPE_CHECKING:
-    from otto.coverage.store.model import CoverageStore, FileRecord
+    from otto.coverage.store.model import CoverageStore, FileRecord, LineRecord
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -1050,6 +1050,32 @@ def _load_store(cap: Capture, raw_path: str, subs: dict[str, str]) -> "CoverageS
         raise CaptureError(f"capture {cap.id!r}: cannot read the store {path}: {exc}") from exc
 
 
+def _require_products(store: "CoverageStore", product: str, where: str) -> None:
+    """Refuse a product assertion on a store that recorded no per-product counts."""
+    if not store.breakdown.products:
+        raise CaptureError(
+            f"{where}: the store recorded no per-product counts (products off), "
+            f"so product {product!r} cannot be checked"
+        )
+
+
+def _product_credit(
+    store: "CoverageStore", line: "LineRecord | None", product: str, tier: str, where: str
+) -> int:
+    """Return the hits *product*'s runs in *tier* credited *line*: the one read of product credit.
+
+    Reads the store's own products (``CoverageStore.product_hits``): its run
+    maps when it recorded run contexts, its per-line fold when it did not. A
+    store that recorded no per-product counts cannot answer, so a product
+    assertion on it is refused rather than read as zero.
+    """
+    _require_products(store, product, where)
+    if line is None:
+        return 0
+    hits = store.product_hits(line).get(product)
+    return hits.for_tier(tier) if hits else 0
+
+
 def _check_store(cap: Capture, want: StoreAssertion, subs: dict[str, str]) -> None:
     """Raise CaptureError unless the capture's coverage store records *want*'s count."""
     store = _load_store(cap, want.path, subs)
@@ -1065,14 +1091,9 @@ def _check_store(cap: Capture, want: StoreAssertion, subs: dict[str, str]) -> No
             raise CaptureError(f"{where}: no run in tier {want.tier!r}")
         recorded = line.hits.for_tier(want.tier) if line else 0
     else:
-        runs = [
-            run_id
-            for run_id, run in enumerate(store.runs)
-            if run.tier == want.tier and run.product == want.product
-        ]
-        if not runs:
+        if not any(run.tier == want.tier and run.product == want.product for run in store.runs):
             raise CaptureError(f"{where}: no run of product {want.product!r} in tier {want.tier!r}")
-        recorded = sum(line.run_hits.get(run_id, 0) for run_id in runs) if line else 0
+        recorded = _product_credit(store, line, want.product, want.tier, where)
     if recorded != want.hits:
         product = f", product {want.product!r}" if want.product else ""
         raise CaptureError(
@@ -1088,26 +1109,38 @@ def _check_sources(cap: Capture, want: StoreSources, subs: dict[str, str]) -> No
     included: the loader records an instrumented line the run never executed
     with a zero count, so a foreign source (a test file, a header) that ran
     no code is caught too. A run is credited only with the lines it executed,
-    so a source no run in the tier executed cannot be traced to a product:
-    every product's set counts it, and must name it.
+    so a source no run in the tier executed (no positive count in the tier)
+    cannot be traced to a product: every product's set counts it, and must
+    name it. A product's credit is read through :func:`_product_credit`.
     """
     store = _load_store(cap, want.path, subs)
     where = f"capture {cap.id!r}: store_sources in tier {want.tier!r}"
     if want.product is not None:
         where += f", product {want.product!r}"
-    tier_runs = [run_id for run_id, run in enumerate(store.runs) if run.tier == want.tier]
-    runs = [r for r in tier_runs if want.product is None or store.runs[r].product == want.product]
-    if not runs:
+    if not any(
+        run.tier == want.tier and (want.product is None or run.product == want.product)
+        for run in store.runs
+    ):
         raise CaptureError(f"{where}: no such run")
-
-    def credited(record: "FileRecord", run_ids: list[int]) -> bool:
-        return any(line.run_hits.get(r, 0) for line in record.lines.values() for r in run_ids)
 
     in_tier = [
         f for f in store.files() if any(want.tier in line.hits.counts for line in f.lines.values())
     ]
     if want.product is not None:
-        in_tier = [f for f in in_tier if credited(f, runs) or not credited(f, tier_runs)]
+        product = want.product
+        # Up front: a tier holding no files would otherwise never ask.
+        _require_products(store, product, where)
+
+        def executed(record: "FileRecord") -> bool:
+            return any(line.hits.for_tier(want.tier) > 0 for line in record.lines.values())
+
+        def credited(record: "FileRecord") -> bool:
+            return any(
+                _product_credit(store, line, product, want.tier, where) > 0
+                for line in record.lines.values()
+            )
+
+        in_tier = [f for f in in_tier if credited(f) or not executed(f)]
     held = {f.path.as_posix() for f in in_tier}
     wanted = {_substitute(f, subs) for f in want.files}
     if held != wanted:

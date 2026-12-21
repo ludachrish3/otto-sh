@@ -104,6 +104,21 @@ const STATUS_BADGE: Record<
   stale: { label: "stale", color: "error" },
 };
 
+/** Why a per-run figure reads "not recorded": the report was built with run
+ * contexts off, so it carries no per-run contributions to show. */
+const CONTEXTS_OFF_TITLE =
+  "Run contexts were turned off for this report ([coverage.report] contexts, or --no-contexts).";
+
+/** Stands in for a per-run figure the report did not record — never a zero,
+ * which would claim the run contributed nothing. */
+function NotRecorded({ testId }: { testId?: string }) {
+  return (
+    <span data-testid={testId} title={CONTEXTS_OFF_TITLE} className="text-xs text-quaternary">
+      not recorded
+    </span>
+  );
+}
+
 function FilterChip({
   active,
   onClick,
@@ -179,11 +194,15 @@ function ContribCell({
   ctx,
   totalLines,
   tierColor,
+  recorded,
 }: {
   ctx: Context;
   totalLines: number;
   tierColor: string;
+  /** The report recorded run contexts (`useFocus().breakdown.contexts`). */
+  recorded: boolean;
 }) {
+  if (!recorded) return <NotRecorded testId="lines-not-recorded" />;
   const isStale = ctx.status === "stale";
   const width = isStale ? 0 : (pct(ctx.lines, totalLines) ?? 0);
   return (
@@ -201,14 +220,35 @@ function ContribCell({
   );
 }
 
-function StatusCell({ ctx }: { ctx: Context }) {
+/** A context's validity badge. With run contexts off (`recorded` false) the
+ * rollup it is read from was not recorded, so the badge reads "not recorded"
+ * rather than an ok (or a stale) nothing backs; a member run's own `aging`
+ * flag is the runs table's, recorded per run, so it still shows. */
+function StatusCell({ ctx, recorded }: { ctx: Context; recorded: boolean }) {
+  const remapped = ctx.remapped && (
+    <div className="mt-1 text-[10.5px] text-quaternary">✎ remapped</div>
+  );
+  if (!recorded) {
+    const { label, color } = STATUS_BADGE.aging;
+    return (
+      <div className="flex flex-col items-start gap-1">
+        <NotRecorded testId="status-not-recorded" />
+        {ctx.aging && (
+          <Badge size="sm" color={color}>
+            {label}
+          </Badge>
+        )}
+        {remapped}
+      </div>
+    );
+  }
   const { label, color } = STATUS_BADGE[ctx.status];
   return (
     <div>
       <Badge size="sm" color={color}>
         {label}
       </Badge>
-      {ctx.remapped && <div className="mt-1 text-[10.5px] text-quaternary">✎ remapped</div>}
+      {remapped}
     </div>
   );
 }
@@ -249,14 +289,21 @@ function CaptureMeta({ run, index }: { run: RunJson; index: IndexPayload }) {
   );
 }
 
+/** One context's expanded detail. With run contexts off (`recorded`
+ * false) the per-run figures (per-host lines, the line contribution, top
+ * files) read "not recorded" and no focus button is offered: the report can
+ * resolve no context pin. The capture metadata is the runs table, which
+ * every report keeps. */
 function ContextDetail({
   ctx,
   index,
   onFocus,
+  recorded,
 }: {
   ctx: Context;
   index: IndexPayload;
   onFocus: (label: string) => void;
+  recorded: boolean;
 }) {
   const tierColor = index.tier_colors[ctx.tier] ?? "currentColor";
   const maxHost = Math.max(1, ...ctx.hosts.map(([, n]) => n));
@@ -289,36 +336,40 @@ function ContextDetail({
         <h5 className="mb-1.5 text-[10.5px] font-semibold tracking-wide text-quaternary uppercase">
           Per-host lines
         </h5>
-        <div className="flex flex-col gap-1">
-          {ctx.hosts.map(([host, lines, excluded], i) => (
-            // A run in a tier the pin leaves out keeps its value, dimmed
-            // (`groupContexts` decides which).
-            <div
-              // biome-ignore lint/suspicious/noArrayIndexKey: see HostPills
-              key={i}
-              data-testid={`host-lines-${i}`}
-              title={excluded ? EXCLUDED_TIER_TITLE : undefined}
-              className={cx(
-                "grid grid-cols-[minmax(0,auto)_44px_1fr] items-center gap-2 text-xs",
-                excluded && EXCLUDED_TIER_CLASS,
-              )}
-            >
-              <span className="break-words rounded border border-secondary bg-tertiary px-1.5 font-mono text-[10.5px] text-tertiary">
-                {host}
-              </span>
-              <span className="text-right tabular-nums text-quaternary">{lines}</span>
-              <span className="h-1 overflow-hidden rounded-full bg-tertiary">
-                <span
-                  className="block h-full rounded-full"
-                  style={{
-                    width: `${(100 * lines) / maxHost}%`,
-                    backgroundColor: tierColor,
-                  }}
-                />
-              </span>
-            </div>
-          ))}
-        </div>
+        {!recorded ? (
+          <NotRecorded />
+        ) : (
+          <div className="flex flex-col gap-1">
+            {ctx.hosts.map(([host, lines, excluded], i) => (
+              // A run in a tier the pin leaves out keeps its value, dimmed
+              // (`groupContexts` decides which).
+              <div
+                // biome-ignore lint/suspicious/noArrayIndexKey: see HostPills
+                key={i}
+                data-testid={`host-lines-${i}`}
+                title={excluded ? EXCLUDED_TIER_TITLE : undefined}
+                className={cx(
+                  "grid grid-cols-[minmax(0,auto)_44px_1fr] items-center gap-2 text-xs",
+                  excluded && EXCLUDED_TIER_CLASS,
+                )}
+              >
+                <span className="break-words rounded border border-secondary bg-tertiary px-1.5 font-mono text-[10.5px] text-tertiary">
+                  {host}
+                </span>
+                <span className="text-right tabular-nums text-quaternary">{lines}</span>
+                <span className="h-1 overflow-hidden rounded-full bg-tertiary">
+                  <span
+                    className="block h-full rounded-full"
+                    style={{
+                      width: `${(100 * lines) / maxHost}%`,
+                      backgroundColor: tierColor,
+                    }}
+                  />
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="min-w-0">
@@ -334,7 +385,14 @@ function ContextDetail({
             </tr>
           </thead>
           <tbody>
-            {ctx.status === "stale" ? (
+            {!recorded ? (
+              <tr>
+                <td className="px-3 py-1.5 text-left font-medium text-secondary">Line</td>
+                <td colSpan={2} className="px-3 py-1.5 text-right">
+                  <NotRecorded />
+                </td>
+              </tr>
+            ) : ctx.status === "stale" ? (
               <tr>
                 <td className="px-3 py-1.5 text-left font-medium text-secondary">Line</td>
                 <td colSpan={2} className="px-3 py-1.5 text-right font-medium text-secondary">
@@ -386,7 +444,9 @@ function ContextDetail({
         <h5 className="mb-1.5 text-[10.5px] font-semibold tracking-wide text-quaternary uppercase">
           Top files
         </h5>
-        {topFiles.length === 0 ? (
+        {!recorded ? (
+          <NotRecorded />
+        ) : topFiles.length === 0 ? (
           <p className="text-xs text-quaternary">
             no live credits — every line this capture touched has changed
           </p>
@@ -425,21 +485,23 @@ function ContextDetail({
           `<div>`s above, not nested inside the last one, so it visually
           spans the FULL detail width rather than just the Top-files
           column. */}
-      <button
-        type="button"
-        data-testid="focus-context-btn"
-        disabled={ctx.emptiedBySelection}
-        title={ctx.emptiedBySelection ? NO_SELECTED_TIER_HIT_CONTEXT : undefined}
-        aria-description={ctx.emptiedBySelection ? NO_SELECTED_TIER_HIT_CONTEXT : undefined}
-        onClick={() => onFocus(ctx.label)}
-        className="col-span-full inline-flex w-fit items-center gap-1.5 rounded-lg border
+      {recorded && (
+        <button
+          type="button"
+          data-testid="focus-context-btn"
+          disabled={ctx.emptiedBySelection}
+          title={ctx.emptiedBySelection ? NO_SELECTED_TIER_HIT_CONTEXT : undefined}
+          aria-description={ctx.emptiedBySelection ? NO_SELECTED_TIER_HIT_CONTEXT : undefined}
+          onClick={() => onFocus(ctx.label)}
+          className="col-span-full inline-flex w-fit items-center gap-1.5 rounded-lg border
           border-fg-brand-primary_alt bg-brand-primary_alt px-3.5 py-1.5 text-xs font-medium
           text-brand-secondary hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50
           disabled:hover:brightness-100"
-      >
-        <Target02 aria-hidden className="size-3.5" />
-        Focus this context
-      </button>
+        >
+          <Target02 aria-hidden className="size-3.5" />
+          Focus this context
+        </button>
+      )}
     </div>
   );
 }
@@ -450,12 +512,15 @@ function ContextRow({
   expanded,
   onToggle,
   onFocus,
+  recorded,
 }: {
   ctx: Context;
   index: IndexPayload;
   expanded: boolean;
   onToggle: () => void;
   onFocus: (label: string) => void;
+  /** The report recorded run contexts (`useFocus().breakdown.contexts`). */
+  recorded: boolean;
 }) {
   const tierColor = index.tier_colors[ctx.tier] ?? "currentColor";
   const first = ctx.runs[0];
@@ -500,10 +565,15 @@ function ContextRow({
           {first && first.labs.length > 0 ? first.labs.join(", ") : "—"}
         </span>
         <span className="text-tertiary tabular-nums">{first?.captured_at_display || "—"}</span>
-        <ContribCell ctx={ctx} totalLines={index.total_lines} tierColor={tierColor} />
-        <StatusCell ctx={ctx} />
+        <ContribCell
+          ctx={ctx}
+          totalLines={index.total_lines}
+          tierColor={tierColor}
+          recorded={recorded}
+        />
+        <StatusCell ctx={ctx} recorded={recorded} />
       </button>
-      {expanded && <ContextDetail ctx={ctx} index={index} onFocus={onFocus} />}
+      {expanded && <ContextDetail ctx={ctx} index={index} onFocus={onFocus} recorded={recorded} />}
     </div>
   );
 }
@@ -516,7 +586,17 @@ export function RunsPage({ index }: RunsPageProps) {
   const [tier, setTier] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [expandedLabel, setExpandedLabel] = useState<string | null>(null);
-  const { focus, setFocus, hideAsserted, product, setProduct, selection, tiers } = useFocus();
+  const {
+    focus,
+    setFocus,
+    hideAsserted,
+    product,
+    setProduct,
+    selection,
+    tiers,
+    breakdown,
+    pinnableProducts,
+  } = useFocus();
 
   const contexts = groupContexts(index, selection);
   // Counted off the RUN records, not off `ctx.hosts`: those carry the pill
@@ -529,7 +609,10 @@ export function RunsPage({ index }: RunsPageProps) {
   // defensive pattern every other focus-aware page uses — reusing the
   // `contexts` grouping above rather than making `resolveScope` compute a
   // second one per render.
-  const scope = resolveScope(index, focus, product, selection, contexts);
+  const scope = resolveScope(index, focus, product, selection, {
+    contextsRecorded: breakdown.contexts,
+    contexts,
+  });
 
   const q = query.trim().toLowerCase();
   const visible = contexts.filter((ctx) => {
@@ -608,8 +691,10 @@ export function RunsPage({ index }: RunsPageProps) {
             separator included — is absent rather than offering a lone "All
             products". Unlike the tier chips (local `useState`), these drive
             the REPORT-WIDE pin, so the app-bar chip and every other page
-            follow along. */}
-        {index.products.length > 0 && (
+            follow along. A report that did not record the product breakdown
+            has no product pin: `pinnableProducts`, the list `PRODUCT_PIN`
+            resolves against, is empty then too. */}
+        {pinnableProducts.length > 0 && (
           <>
             <span className="mx-1 h-4 w-px bg-border-secondary" aria-hidden />
             <FilterChip
@@ -619,7 +704,7 @@ export function RunsPage({ index }: RunsPageProps) {
             >
               All products
             </FilterChip>
-            {index.products.map((name) => (
+            {pinnableProducts.map((name) => (
               <FilterChip
                 key={name}
                 active={product === name}
@@ -691,6 +776,7 @@ export function RunsPage({ index }: RunsPageProps) {
                 expanded={expandedLabel === ctx.label}
                 onToggle={() => setExpandedLabel((prev) => (prev === ctx.label ? null : ctx.label))}
                 onFocus={setFocus}
+                recorded={breakdown.contexts}
               />
             ))}
           </div>

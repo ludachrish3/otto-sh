@@ -37,7 +37,7 @@ checkout and a copy), neither loads, and otto names both roots: keep one.
 <!-- skill:file docs/examples/agent-skills/.otto/settings.toml -->
 
 <!-- skill:fact name-version-required -->
-<!-- skill:derived docs/configuration/settings.md#field-reference sha=06e5919483dc -->
+<!-- skill:derived docs/configuration/settings.md#field-reference sha=e0e67ef7609a -->
 `name` and `version` are required (`version` a string such as `"0.1.0"`); every
 other key is optional.
 <!-- skill:end-derived -->
@@ -111,7 +111,7 @@ import time: do that inside an instruction.
 ### 4. Scope the project to its labs
 
 <!-- skill:fact project-scope -->
-<!-- skill:derived docs/configuration/settings.md#field-reference sha=06e5919483dc -->
+<!-- skill:derived docs/configuration/settings.md#field-reference sha=e0e67ef7609a -->
 The optional `[project]` table says which labs and hosts this project targets:
 
 ```toml

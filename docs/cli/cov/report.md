@@ -110,6 +110,8 @@ otto --lab my_lab cov report run1_output/ run2_output/ run3_output/ --dir ./comb
 | `--overwrite-dir`         | Allow `--dir` to clear an existing non-empty directory               | off                 |
 | `--report-title STR`      | Title shown in the report header                                     | `Coverage Report`   |
 | `--tier NAME=PATH`        | Report an lcov tracefile as a tier, git-less (see below); repeatable, order = precedence | none: the configured tiers are reported |
+| `--contexts / --no-contexts` | Record or drop the per-run breakdown; the flag wins over `[coverage.report] contexts` ({ref}`coverage-report-breakdown`) | the setting (on) |
+| `--products / --no-products` | Record or drop the per-product breakdown; the flag wins over `[coverage.report] products` ({ref}`coverage-report-breakdown`) | the setting (on) |
 | `--tickets-json PATH`     | Also write a per-ticket coverage summary (see {ref}`coverage-tickets-json`).  Requires `[coverage.tickets]` to have attributed at least one ticket; fails loud (exit 1) otherwise | not written |
 
 (coverage-report-stale-builds)=

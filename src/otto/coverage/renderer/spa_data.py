@@ -32,12 +32,19 @@ from uuid import uuid4
 from ...version import get_version
 from ..colors import STATE_COLORS, default_tier_color
 from ..passthrough import for_display, read_source_text
-from ..store.model import STAT_TYPES, CoverageStore, FileRecord, LineRecord, RunRecord
+from ..store.model import (
+    STAT_TYPES,
+    Breakdown,
+    CoverageStore,
+    FileRecord,
+    LineRecord,
+    RunRecord,
+)
 from ..ticket_export import group_ranges as _group_ranges
 
 logger = logging.getLogger(__name__)
 
-OTTO_COV_DATA_FORMAT: int = 4
+OTTO_COV_DATA_FORMAT: int = 5
 """``IndexPayload["format"]`` / ``FileChunk["stamp"]``-adjacent format marker.
 
 Version 3 adds the product dimension: ``products``, per-node
@@ -47,6 +54,13 @@ Version 4 adds the tier signature maps (see :func:`tier_signature`):
 ``lines.tier_sets``, ``branches.tier_sets``, ``ctx_tier_sets``,
 ``product_tier_sets`` and ``ctx_product_tier_sets`` on every node's stats,
 and drops ``ctx_product_lines``.
+
+Version 5 adds the payload's ``breakdown`` (``contexts`` and ``products``
+booleans): which breakdowns the report recorded. A breakdown that is off leaves
+its maps empty, and ``run_contrib`` is ``{}`` with ``contexts`` off. A chunk
+line carries a ``product`` map (product -> tier -> hits) only with ``contexts``
+off and ``products`` on (:attr:`~otto.coverage.store.model.Breakdown.line_products`);
+otherwise its ``run`` map names every product's hits.
 
 Bump alongside the TypeScript ``EXPECTED_DATA_FORMAT`` constant, or never."""
 
@@ -232,24 +246,6 @@ def _resolve_tier_colors(store: CoverageStore, tier_order: list[str]) -> dict[st
     return {t: store.tier_colors.get(t) or default_tier_color(t) for t in tier_order}
 
 
-def _line_to_json(lr: LineRecord) -> dict[str, Any]:
-    """One line's JSON shape, matching ``FileRecord.to_dict()``'s per-line shape exactly."""
-    d: dict[str, Any] = {
-        "hits": lr.hits.to_dict(),
-        "branches": [b.to_dict() for b in lr.branches],
-        "state": lr.state,
-    }
-    if lr.run_hits:
-        d["run"] = {str(rid): n for rid, n in lr.run_hits.items()}
-    if lr.stale_runs:
-        d["stale_run"] = list(lr.stale_runs)
-    if lr.ticket:
-        d["ticket"] = list(lr.ticket)
-    if lr.asserted:
-        d["asserted"] = {tier: list(ids) for tier, ids in lr.asserted.items()}
-    return d
-
-
 # ----------------------------------------------------------------------
 # Stats aggregation (rolled up bottom-up into the directory tree)
 # ----------------------------------------------------------------------
@@ -377,6 +373,7 @@ def _mixed_product_labels(runs: Iterable[RunRecord]) -> frozenset[str]:
 
 
 def _file_stats(
+    store: CoverageStore,
     fr: FileRecord,
     tier_order: list[str],
     runs_by_id: dict[int, RunRecord],
@@ -394,6 +391,8 @@ def _file_stats(
     the signatures of that (label, product) pair's runs alone. The entry is
     present (possibly empty) wherever the label is in ``ctx_tier_sets``, so a
     reader that finds the label there never falls back to the label's map.
+    A line's products are read through *store*'s
+    :meth:`~otto.coverage.store.model.CoverageStore.product_hits`.
     """
     stats = _empty_stats(tier_order)
     lines = list(fr.lines.values())
@@ -434,7 +433,10 @@ def _file_stats(
     ctx_products = stats["ctx_product_tier_sets"]
     for lr in lines:
         labels: dict[str, set[str]] = {}
-        seen_products: dict[str, set[str]] = {}
+        seen_products: dict[str, set[str]] = {
+            product: {tier for tier, n in hits.counts.items() if n > 0}
+            for product, hits in store.product_hits(lr).items()
+        }
         pairs: dict[tuple[str, str], set[str]] = {}
         for run_id, count in lr.run_hits.items():
             if count <= 0:
@@ -443,10 +445,8 @@ def _file_stats(
             if run is None:
                 continue
             labels.setdefault(run.label, set()).add(run.tier)
-            if run.product:
-                seen_products.setdefault(run.product, set()).add(run.tier)
-                if run.label in mixed_labels:
-                    pairs.setdefault((run.label, run.product), set()).add(run.tier)
+            if run.product and run.label in mixed_labels:
+                pairs.setdefault((run.label, run.product), set()).add(run.tier)
         for label, tiers_hit in labels.items():
             ctx[label] = ctx.get(label, 0) + 1
             if label in mixed_labels:
@@ -456,6 +456,8 @@ def _file_stats(
                 tier_signature(tiers_hit, (), tier_index),
             )
         for product, tiers_hit in seen_products.items():
+            if not tiers_hit:
+                continue
             products[product] = products.get(product, 0) + 1
             _count_signature(
                 stats["product_tier_sets"].setdefault(product, {}),
@@ -529,6 +531,8 @@ def _finalize(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def _build_run_contrib(store: CoverageStore, prefix: Path | None) -> dict[str, Any]:
+    if not store.breakdown.contexts:
+        return {}
     contrib: dict[int, dict[str, Any]] = {
         r.id: {"lines": 0, "revoked": 0, "files": {}} for r in store.runs
     }
@@ -707,13 +711,19 @@ def build_index_payload(
     tier_colors = _resolve_tier_colors(store, tier_order)
     tier_labels = {t: _label_for(t) for t in tier_order}
     runs_by_id = {r.id: r for r in store.runs}
-    mixed_labels = _mixed_product_labels(store.runs)
+    # ``ctx_product_tier_sets`` needs both breakdowns: each of its entries is a
+    # (context, product) pair.
+    mixed_labels = (
+        _mixed_product_labels(store.runs)
+        if store.breakdown.contexts and store.breakdown.products
+        else frozenset()
+    )
 
     root = _new_dir(report_title)
     root["stats"] = _empty_stats(tier_order)
     for fr in store.files():
         display_path = _display_path(fr, prefix)
-        stats = _file_stats(fr, tier_order, runs_by_id, mixed_labels)
+        stats = _file_stats(store, fr, tier_order, runs_by_id, mixed_labels)
         file_node = {
             "name": Path(display_path).name,
             "path": display_path,
@@ -740,6 +750,7 @@ def build_index_payload(
         "stat_types": list(STAT_TYPES),
         "runs": [_run_json(r) for r in store.runs],
         "products": sorted({r.product for r in store.runs if r.product}),
+        "breakdown": store.breakdown.to_dict(),
         "overrides": [o.to_dict() for o in sorted(store.overrides, key=lambda o: o.id)],
         "run_contrib": _build_run_contrib(store, prefix),
         "total_lines": tree["stats"]["lines"]["total"],
@@ -751,6 +762,7 @@ def build_index_payload(
 
 def _build_file_chunk(
     fr: FileRecord,
+    breakdown: Breakdown,
     prefix: Path | None,
     stamp: str,
 ) -> dict[str, Any]:
@@ -770,7 +782,7 @@ def _build_file_chunk(
         )
         source_text = ""
 
-    lines_json = {str(lineno): _line_to_json(lr) for lineno, lr in fr.lines.items()}
+    lines_json = {str(lineno): lr.to_dict(breakdown=breakdown) for lineno, lr in fr.lines.items()}
 
     return {
         "stamp": stamp,
@@ -817,7 +829,7 @@ def emit_chunks(
     records: dict[str, FileRecord] = {}
     sources: dict[str, str] = {}
     for fr in store.files():
-        chunk = _build_file_chunk(fr, prefix, stamp)
+        chunk = _build_file_chunk(fr, store.breakdown, prefix, stamp)
         records[chunk["chunk"]] = fr
         sources[chunk["chunk"]] = chunk["source"]
         out = files_dir / f"{chunk['chunk']}.js"

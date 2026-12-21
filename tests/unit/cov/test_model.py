@@ -8,6 +8,7 @@ import pytest
 from otto.coverage.store.model import (
     STORE_FORMAT_VERSION,
     BranchHits,
+    Breakdown,
     CoverageStore,
     FileRecord,
     FunctionRecord,
@@ -393,7 +394,7 @@ class TestRuns:
         path = tmp_path / "store.json"
         store.save(path=path)
         raw = json.loads(path.read_text())
-        assert raw["format"] == 9
+        assert raw["format"] == STORE_FORMAT_VERSION
         assert raw["runs"][0]["base_commit"] == "deadbeef"
         line5 = raw["files"][0]["lines"]["5"]
         assert line5["run"] == {"0": 4}
@@ -441,7 +442,7 @@ class TestStoreConfig:
         p = tmp_path / "store.json"
         store.save(path=p)
         raw = json.loads(p.read_text())
-        assert raw["format"] == 9
+        assert raw["format"] == STORE_FORMAT_VERSION
         assert raw["thresholds"] == {"high": 80.0, "medium": 70.0}
         assert raw["stat_types"] == ["line", "branch", "decision"]
 
@@ -549,15 +550,15 @@ class TestLineTicketSlot:
         assert c.ticket == ["PROJ-2"]
 
 
-def test_format_is_nine():
-    """v9 labels a run ``<host>/<product>`` and adds a per-run ``source`` and ``run_dir``."""
-    assert STORE_FORMAT_VERSION == 9
+def test_format_is_ten():
+    """v10 adds the ``breakdown`` switches and a per-line ``product`` map."""
+    assert STORE_FORMAT_VERSION == 10
 
 
 def test_v8_store_fails_loud(tmp_path):
     """The v9 bump is real for on-disk data: a v8 store is refused, not read."""
     (tmp_path / "store.json").write_text('{"format": 8}')
-    with pytest.raises(ValueError, match="v9 required"):
+    with pytest.raises(ValueError, match="v9 or v10 required"):
         CoverageStore.load(path=tmp_path / "store.json")
 
 
@@ -680,14 +681,14 @@ def test_line_merge_unions_asserted_ids_per_tier():
 
 def test_v5_store_fails_loud(tmp_path):
     (tmp_path / "store.json").write_text('{"format": 5}')
-    with pytest.raises(ValueError, match="v9 required"):
+    with pytest.raises(ValueError, match="v9 or v10 required"):
         CoverageStore.load(path=tmp_path / "store.json")
 
 
 def test_v6_store_fails_loud(tmp_path):
     """A v6 store is refused, not read."""
     (tmp_path / "store.json").write_text('{"format": 6}')
-    with pytest.raises(ValueError, match="v9 required"):
+    with pytest.raises(ValueError, match="v9 or v10 required"):
         CoverageStore.load(path=tmp_path / "store.json")
 
 
@@ -789,5 +790,5 @@ class TestFunctions:
         rec.get_or_create_function("zeta", start_line=10)
         rec.get_or_create_function("alpha", start_line=10)
         rec.get_or_create_function("main", start_line=1)
-        names = [f["name"] for f in rec.to_dict()["functions"]]
+        names = [f["name"] for f in rec.to_dict(breakdown=Breakdown())["functions"]]
         assert names == ["main", "alpha", "zeta"]

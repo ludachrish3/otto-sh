@@ -30,11 +30,13 @@ from otto.coverage.renderer.spa_data import (
 )
 from otto.coverage.store.model import (
     BranchHits,
+    Breakdown,
     CoverageStore,
     OverrideRecord,
     RunRecord,
     TicketRecord,
 )
+from tests._fixtures.breakdown_differential import breakdown_id
 from tests._fixtures.paths import TESTS_ROOT
 
 CONTRACT = json.loads((TESTS_ROOT / "_fixtures" / "covapp_contract.json").read_text())
@@ -48,7 +50,7 @@ def _ticket_store(tmp_path: Path) -> CoverageStore:
     first = record.get_or_create_line(1)
     first.ticket = ["PROJ-1"]
     first.hits.add("unit", 1)
-    first.run_hits[run_id] = 1
+    store.credit_run(first, run_id, 1)
     second = record.get_or_create_line(2)
     second.ticket = ["PROJ-1"]
     store.tickets["PROJ-1"] = TicketRecord(id="PROJ-1", url="u/1", commits=["abc"])
@@ -158,7 +160,7 @@ def test_emitted_scripts_invoke_the_contract_callback_names(tmp_path):
 # ── The rest of the payload surface ───────────────────────────────────────────
 
 
-def _rich_store(tmp_path: Path) -> CoverageStore:
+def _rich_store(tmp_path: Path, breakdown: Breakdown | None = None) -> CoverageStore:
     """A store that emits EVERY key in the contract, optional ones included.
 
     `LineJson`'s `run` / `stale_run` / `ticket` / `asserted` are omitted when
@@ -166,10 +168,12 @@ def _rich_store(tmp_path: Path) -> CoverageStore:
     rather than merely present, so a minimal store would silently under-assert
     the key set — the
     contract would then describe less than the emitter produces, which is the
-    drift it exists to catch.
+    drift it exists to catch. A line's `product` map is emitted only with run
+    contexts off (*breakdown*), so no one store carries both it and `run`.
     """
     (tmp_path / "a.c").write_text("int main(void) { return 0; }\nint x;\n")
     store = CoverageStore(tier_order=["unit"])
+    store.breakdown = breakdown or Breakdown()
     store.runs.append(
         RunRecord(
             id=0,
@@ -190,7 +194,7 @@ def _rich_store(tmp_path: Path) -> CoverageStore:
     record = store.get_or_create_file(path=tmp_path / "a.c")
     line = record.get_or_create_line(1)
     line.hits.add("unit", 1)
-    line.run_hits[0] = 1
+    store.credit_run(line, 0, 1)
     line.stale_runs = [0]
     line.ticket = ["PROJ-1"]
     line.asserted = {"unit": [0]}
@@ -206,11 +210,11 @@ def _rich_index(tmp_path: Path) -> dict:
     return build_index_payload(_rich_store(tmp_path), report_title="P", prefix=tmp_path, stamp="S")
 
 
-def _rich_file_chunk(tmp_path: Path) -> dict:
-    out = tmp_path / "report"
-    out.mkdir()
+def _rich_file_chunk(tmp_path: Path, breakdown: Breakdown | None = None) -> dict:
+    out = tmp_path / "report" / breakdown_id(breakdown or Breakdown())
+    out.mkdir(parents=True)
     emit_chunks(
-        _rich_store(tmp_path),
+        _rich_store(tmp_path, breakdown),
         out,
         report_title="P",
         prefix=tmp_path,
@@ -274,11 +278,18 @@ def test_run_contrib_entry_keys_match_the_contract(tmp_path):
 
 
 def test_file_chunk_and_line_shapes_match_the_contract(tmp_path):
-    """`LineJson` carries a SECOND copy of the state vocabulary, so it drifts twice."""
+    """`LineJson` carries a SECOND copy of the state vocabulary, so it drifts twice.
+
+    Its keys are read off a both-on chunk and a contexts-off one: `run` is in
+    the first only, `product` in the second only.
+    """
     chunk = _rich_file_chunk(tmp_path)
     assert sorted(chunk) == CONTRACT["file_chunk_keys"]
     line = next(iter(chunk["lines"].values()))
-    assert sorted(line) == CONTRACT["line_json_keys"]
+    off = _rich_file_chunk(tmp_path, Breakdown(contexts=False))
+    off_line = next(iter(off["lines"].values()))
+    assert ("product" in line, "run" in off_line) == (False, False)
+    assert sorted(set(line) | set(off_line)) == CONTRACT["line_json_keys"]
 
 
 def test_emitted_cov_data_layout_matches_the_contract(tmp_path):

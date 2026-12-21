@@ -36,6 +36,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useToastStore } from "@/ui/Toast";
+import { pinnableProducts, recordedBreakdown } from "./breakdown";
 import { contextLabels } from "./contexts";
 import { getIndex } from "./data";
 import { selectionFor, type TierSelection, tierLabels } from "./tiers";
@@ -98,12 +99,12 @@ function stringPin(
 
 /** The context focus: a single pinned run label, resolved against
  * `contextLabels(index)` (whether the label exists, whatever the tier pin
- * would empty). Narrows the NUMERATOR (only that run's hits count, all code
- * stays visible). */
+ * would empty), and only when the report recorded run contexts. Narrows the
+ * NUMERATOR (only that run's hits count, all code stays visible). */
 export const CTX_PIN = stringPin(
   "ctx",
   "focus",
-  (label, index) => contextLabels(index).has(label),
+  (label, index) => recordedBreakdown(index).contexts && contextLabels(index).has(label),
   (label) => (label === null ? "Focus cleared" : `Focused ${label}`),
 );
 
@@ -148,11 +149,12 @@ export const ASSERTED_PIN: PinDescriptor<true> = {
 // axis `ctx` narrows (by run label). Resolved against `index.products` — the
 // report's sorted, distinct, NON-EMPTY run products: a run whose `product`
 // is `""` (a `--tier` tracefile run) is absent from that list and can never
-// be pinned, so `""` resolves to no pin like any other unknown value.
+// be pinned, so `""` resolves to no pin like any other unknown value. A
+// report that did not record the product breakdown has no product pin.
 export const PRODUCT_PIN = stringPin(
   "product",
   "product",
-  (name, index) => index.products.includes(name),
+  (name, index) => pinnableProducts(index).includes(name),
   (name) => (name === null ? "Product pin cleared" : `Pinned product ${name}`),
 );
 
@@ -426,6 +428,15 @@ export interface UseFocusResult {
   /** `selectionFor(index, tiers, hideAsserted)` — the one value every page
    * reads to count under the tier pin and hide-asserted; never rebuilt. */
   selection: TierSelection;
+  /** `recordedBreakdown(index)`: the breakdowns the report recorded, the
+   * same answer the ctx and product pins resolve through. A page offers a
+   * context or product picker, or shows per-run figures, only when its
+   * breakdown is on. */
+  breakdown: IndexPayload["breakdown"];
+  /** `pinnableProducts(index)`: the products a picker offers, the same list
+   * `PRODUCT_PIN` resolves against. Empty when the report recorded no
+   * product breakdown or its runs carry no product. */
+  pinnableProducts: string[];
 }
 
 const FocusContext = createContext<UseFocusResult | null>(null);
@@ -695,6 +706,8 @@ export function FocusProvider({ children }: { children: ReactNode }) {
       addTier,
       removeTier,
       selection,
+      breakdown: recordedBreakdown(index),
+      pinnableProducts: pinnableProducts(index),
     }),
     [
       ctxPin,
@@ -706,6 +719,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
       addTier,
       removeTier,
       selection,
+      index,
     ],
   );
   return <FocusContext.Provider value={value}>{children}</FocusContext.Provider>;

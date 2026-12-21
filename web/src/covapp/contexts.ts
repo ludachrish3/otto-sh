@@ -25,6 +25,7 @@
 // a context and product that do not match are no scope at all (`undefined`),
 // decided before any narrowing; a scope the selection empties is a live
 // scope (`emptiedBySelection`) that reads 0 everywhere.
+import { pinnableProducts } from "./breakdown";
 import { EVERY_TIER, isTierSelected, selectedHits, type TierSelection } from "./tiers";
 import type { DirNode, IndexPayload, RunJson, Stats } from "./types";
 
@@ -41,7 +42,7 @@ export interface FocusScope {
    * dot/column", never look it up in `tier_colors`. */
   tier: string;
   /** Member runs whose tier the selection keeps — the file-page numerator
-   * (`lineHasMemberHit`). Empty only when `emptiedBySelection`. */
+   * (`lineInScope`). Empty only when `emptiedBySelection`. */
   runs: RunJson[];
   /** Every member run BEFORE the tier narrowing: the file page's hit cells
    * show an unselected tier's real member-run hits, dimmed. Equal to `runs`
@@ -49,6 +50,11 @@ export interface FocusScope {
   memberRuns: RunJson[];
   ctxLabel: string | null;
   product: string | null;
+  /** A bare product in a report that recorded no run contexts: its lines
+   * carry no run map, so `lineInScope` reads each line's product fold
+   * (`line.product[product]`) in the member runs' tiers. Every other scope
+   * reads the line's run map for its member runs. */
+  readsProductFold: boolean;
   /** The tier selection left this scope no member run: it is still the
    * pinned scope (never "no scope") and reads 0 everywhere. */
   emptiedBySelection: boolean;
@@ -75,6 +81,8 @@ export interface Context {
   /** Always `null`: a context is a run LABEL grouping, never a product
    * one (`resolveScope` builds the composed scope instead). */
   product: null;
+  /** Always `false`: a context's lines are read off their run maps. */
+  readsProductFold: false;
   /** `[hostDisplay, lines, excluded]` — one entry PER MEMBER RUN, each that
    * run's own `run_contrib` count, even when two runs report the same host
    * display (e.g. the same product captured in two tiers). Never
@@ -92,8 +100,13 @@ export interface Context {
    * count then asc by path (ties broken deterministically). */
   files: [string, number][];
   /** From the UNFILTERED line count, so the tier pin never turns a context
-   * stale. */
+   * stale. Read only when the report recorded run contexts: without them the
+   * rollup is missing, and the runs page's badge reads "not recorded". */
   status: "ok" | "aging" | "stale";
+  /** Some member run carries its own `aging` flag (the runs table's, recorded
+   * per run whatever the breakdown): the one reading of "aging", which
+   * `status` and the runs page's badge both use. */
+  aging: boolean;
   remapped: boolean;
   /** The selection keeps none of this context's member runs (`lines` is 0). */
   emptiedBySelection: boolean;
@@ -230,11 +243,13 @@ export function groupContexts(payload: IndexPayload, selection: TierSelection): 
       memberRuns: runs,
       ctxLabel: label,
       product: null,
+      readsProductFold: false,
       hosts,
       lines,
       revoked,
       files: files.get(label) ?? [],
       status,
+      aging: anyAging,
       remapped: anyRemapped,
       emptiedBySelection: selectedRuns(runs, payload.tier_order, selection).length === 0,
     };
@@ -262,13 +277,20 @@ export function groupContexts(payload: IndexPayload, selection: TierSelection): 
  * keeps its label and `tier`, and carries the members before the cut as
  * `memberRuns`.
  *
- * A product NOT in `index.products` is ignored (falls back to the ctx scope):
- * `FocusProvider` (`PRODUCT_PIN.resolve`) already validates `?product=`
- * against that same list, so this is the defensive half. A run with
- * `product: ""` (a `--tier` tracefile run) matches no product pin — `""` is
- * never a member of `index.products`, which carries non-empty names only.
+ * A product NOT in `pinnableProducts(index)` (absent from `index.products`,
+ * or any product of a report without the product breakdown) is ignored
+ * (falls back to the ctx scope): `FocusProvider` (`PRODUCT_PIN.resolve`)
+ * already validates `?product=` against that same list, so this is the
+ * defensive half. A run with `product: ""` (a `--tier` tracefile run) matches
+ * no product pin — `""` is never a member of `index.products`, which carries
+ * non-empty names only.
  *
- * Optional `contexts`: a caller that already holds
+ * `report.contextsRecorded` is whether the report recorded run contexts
+ * (`useFocus().breakdown.contexts`): without them a bare product's lines are
+ * read off their product fold (`readsProductFold`), since no line carries a
+ * run map.
+ *
+ * Optional `report.contexts`: a caller that already holds
  * `groupContexts(index, selection)` (RunsPage renders off that same list)
  * passes it so the grouping runs ONCE per render instead of twice. It must
  * be `groupContexts` of this same `index` and `selection` — it is used only
@@ -279,15 +301,16 @@ export function resolveScope(
   focus: string | null,
   product: string | null,
   selection: TierSelection,
-  contexts?: Context[],
+  report: { contextsRecorded: boolean; contexts?: Context[] },
 ): FocusScope | undefined {
+  const { contextsRecorded, contexts } = report;
   const ctx =
     focus === null
       ? undefined
       : (contexts ?? groupContexts(index, selection)).find((c) => c.label === focus);
   if (focus !== null && ctx === undefined) return undefined;
   let scope: FocusScope;
-  if (product === null || !index.products.includes(product)) {
+  if (product === null || !pinnableProducts(index).includes(product)) {
     if (ctx === undefined) return undefined;
     scope = ctx;
   } else {
@@ -300,6 +323,7 @@ export function resolveScope(
       memberRuns: runs,
       ctxLabel: ctx ? ctx.label : null,
       product,
+      readsProductFold: !ctx && !contextsRecorded,
       emptiedBySelection: false,
     };
   }
@@ -312,6 +336,7 @@ export function resolveScope(
     memberRuns: scope.memberRuns,
     ctxLabel: scope.ctxLabel,
     product: scope.product,
+    readsProductFold: scope.readsProductFold,
     emptiedBySelection: runs.length === 0,
   };
 }
@@ -325,13 +350,16 @@ export const NO_SELECTED_TIER_HIT_PRODUCT = "No selected tier hit this product";
 
 /** Whether pinning `product` under `selection` would leave it no member run:
  * the pickers show such a product disabled. `resolveScope`'s own answer for
- * the bare product, so the two can never disagree. */
+ * the bare product, so the two can never disagree. Whether the report
+ * recorded run contexts decides only which line map the scope reads, never
+ * its member runs, so any value answers the same here. */
 export function productEmptiedBySelection(
   index: IndexPayload,
   product: string,
   selection: TierSelection,
 ): boolean {
-  return resolveScope(index, null, product, selection)?.emptiedBySelection === true;
+  const scope = resolveScope(index, null, product, selection, { contextsRecorded: true });
+  return scope?.emptiedBySelection === true;
 }
 
 /** The signature map of the lines credited to `scope` within whatever tree

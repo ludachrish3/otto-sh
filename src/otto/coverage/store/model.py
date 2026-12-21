@@ -14,7 +14,7 @@ highest precedence).
 """
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -71,11 +71,26 @@ The host's display name no longer reaches the store. It adds a per-run
 run was folded from) and ``run_dir`` (the run directory an e2e capture came
 from; ``""`` for every other source). ``load`` rebuilds each row's label and
 refuses a row whose stored label differs, naming the run id.
+Version 10 adds the report's breakdown switches: a top-level ``breakdown``
+(``{"contexts": bool, "products": bool}``) and a per-line ``product`` map
+(product -> tier -> hits, the run hits folded per product), written only with
+``products`` on and ``contexts`` off (:attr:`Breakdown.line_products`); with
+``contexts`` off no line carries a ``run`` map. Where a line keeps its ``run``
+map (``contexts`` on, and every v9 store), its products are read from that map
+(:meth:`CoverageStore.product_hits`), so nothing is folded on load.
 The version ``save`` writes: the one entry of ``STORE_WRITE_VERSIONS``
 (``otto.coverage.formats``), unpacked so that a second write version fails at
-import until a writer chooses it. There is no migration shim: ``load``
-accepts only ``STORE_READ_VERSIONS`` and fails loud on anything else, telling
-the caller to regenerate rather than mis-reading renamed or reshaped keys.
+import until a writer chooses it. ``load`` accepts only ``STORE_READ_VERSIONS``
+and fails loud on anything else, telling the caller to regenerate rather than
+mis-reading renamed or reshaped keys.
+"""
+
+_LEGACY_STORE_FORMAT = 9
+"""The read version that predates the breakdown switches (store v10).
+
+``load`` reads it as both switches on: each line's ``run`` map is replayed
+through :meth:`CoverageStore.credit_run` (as for a v10 store with ``contexts``
+on), and its products are read from that map.
 """
 
 RunSource = Literal["run", "manual", "unit", "tracefile"]
@@ -108,6 +123,54 @@ STAT_TYPES: tuple[str, ...] = ("line", "branch", "decision")
 """The type-extensible stats vocabulary (design §6), emitted into
 ``store.json`` for UI consumers.  ``decision`` is a declared slot with no
 producer yet — consumers render "no decision data" until one exists."""
+
+
+@final
+@dataclass(frozen=True)
+class Breakdown:
+    """Which per-run and per-product breakdowns a report records.
+
+    Both default on. ``contexts`` off drops everything per run; ``products`` off
+    drops the per-product counts. Resolved once by
+    :func:`otto.coverage.report_config.resolve_breakdown`.
+    """
+
+    contexts: bool = True
+    products: bool = True
+
+    @property
+    def line_products(self) -> bool:
+        """Whether each line carries its own per-product map (``products`` on, ``contexts`` off).
+
+        With run contexts on, a line's products are its run map's (each run
+        names its product and tier): the line keeps no copy, in memory or in
+        ``store.json``, and :meth:`CoverageStore.product_hits` folds them from
+        the run map when they are read.
+        """
+        return self.products and not self.contexts
+
+    def to_dict(self) -> dict[str, bool]:
+        """Return the ``breakdown`` shape ``store.json`` and the report data share."""
+        return {"contexts": self.contexts, "products": self.products}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "Breakdown":
+        """Rebuild a breakdown from :meth:`to_dict`'s shape; a missing switch is on.
+
+        Raises:
+            ValueError: A switch is present but not a JSON bool (a hand-edited
+                ``"false"`` would otherwise read as true).
+        """
+        values: dict[str, bool] = {}
+        for key in ("contexts", "products"):
+            value = d.get(key, True)
+            if not isinstance(value, bool):
+                raise ValueError(  # noqa: TRY004 — every malformed store.json is the loader's one ValueError
+                    f"coverage store breakdown {key} {value!r} is not a bool — "
+                    "regenerate with otto cov get/report"
+                )
+            values[key] = value
+        return cls(**values)
 
 
 @dataclass
@@ -413,6 +476,13 @@ class LineRecord:
     run_hits: dict[int, int] = field(default_factory=dict)
     stale_runs: list[int] = field(default_factory=list)
 
+    # Per-product traceability: product -> that product's runs' hits per
+    # tier, kept only while the per-run map is off (``Breakdown.line_products``);
+    # with it on, the products are folded from ``run_hits`` when read. Both are
+    # written only by :meth:`CoverageStore.credit_run`; every read of a line's
+    # products goes through :meth:`CoverageStore.product_hits`.
+    product_hits: dict[str, LineHits] = field(default_factory=dict)
+
     # Per-line ticket ids (design §6): the ticket(s) named by the commit
     # that last touched this line, per commit-message attribution. A
     # commit may name several tickets, so every one of them owns the
@@ -445,6 +515,8 @@ class LineRecord:
 
         for run_id, count in other.run_hits.items():
             self.run_hits[run_id] = self.run_hits.get(run_id, 0) + count
+        for product, hits in other.product_hits.items():
+            self.product_hits.setdefault(product, LineHits()).merge(hits)
         for run_id in other.stale_runs:
             if run_id not in self.stale_runs:
                 self.stale_runs.append(run_id)
@@ -460,6 +532,32 @@ class LineRecord:
             for entry_id in ids:
                 if entry_id not in mine:
                     mine.append(entry_id)
+
+    def to_dict(self, *, breakdown: Breakdown) -> dict[str, Any]:
+        """Return this line's JSON shape, the one ``store.json`` and the report data share.
+
+        ``run``, ``product``, ``stale_run``, ``ticket`` and ``asserted`` are
+        omitted when empty. ``run`` is written only with *breakdown*'s run
+        contexts on, and ``product`` only when it keeps per-line product maps
+        (:attr:`Breakdown.line_products`): with run contexts on, the ``run``
+        map already names every product's hits.
+        """
+        d: dict[str, Any] = {
+            "hits": self.hits.to_dict(),
+            "branches": [b.to_dict() for b in self.branches],
+            "state": self.state,
+        }
+        if self.run_hits and breakdown.contexts:
+            d["run"] = {str(rid): n for rid, n in self.run_hits.items()}
+        if self.product_hits and breakdown.line_products:
+            d["product"] = {p: hits.to_dict() for p, hits in self.product_hits.items()}
+        if self.stale_runs:
+            d["stale_run"] = list(self.stale_runs)
+        if self.ticket:
+            d["ticket"] = list(self.ticket)
+        if self.asserted:
+            d["asserted"] = {tier: list(ids) for tier, ids in self.asserted.items()}
+        return d
 
 
 @dataclass
@@ -582,28 +680,16 @@ class FileRecord:
         """Yield :class:`LineRecord` objects in ascending line-number order."""
         yield from (self.lines[k] for k in sorted(self.lines))
 
-    @staticmethod
-    def _line_to_dict(rec: "LineRecord") -> dict[str, Any]:
-        d: dict[str, Any] = {
-            "hits": rec.hits.to_dict(),
-            "branches": [b.to_dict() for b in rec.branches],
-            "state": rec.state,
-        }
-        if rec.run_hits:
-            d["run"] = {str(rid): n for rid, n in rec.run_hits.items()}
-        if rec.stale_runs:
-            d["stale_run"] = list(rec.stale_runs)
-        if rec.ticket:
-            d["ticket"] = list(rec.ticket)
-        if rec.asserted:
-            d["asserted"] = {tier: list(ids) for tier, ids in rec.asserted.items()}
-        return d
+    def to_dict(self, *, breakdown: Breakdown) -> dict[str, Any]:
+        """Return a JSON-serialisable dict representation of this file record.
 
-    def to_dict(self) -> dict[str, Any]:
-        """Return a JSON-serialisable dict representation of this file record."""
+        Each line is :meth:`LineRecord.to_dict` under *breakdown*.
+        """
         return {
             "path": str(self.path),
-            "lines": {str(lineno): self._line_to_dict(rec) for lineno, rec in self.lines.items()},
+            "lines": {
+                str(lineno): rec.to_dict(breakdown=breakdown) for lineno, rec in self.lines.items()
+            },
             "excluded_lines": sorted(self.excluded_lines),
             "branch_excluded_lines": sorted(self.branch_excluded_lines),
             "functions": [
@@ -655,6 +741,17 @@ def _load_run(rd: dict[str, Any]) -> RunRecord:
     )
 
 
+def _fold_run(products: dict[str, LineHits], run: RunRecord, count: int) -> None:
+    """Add *count* hits of *run* to its product under its tier: the one product fold.
+
+    A run that names no product (a ``--tier`` tracefile) folds into none.
+    :meth:`CoverageStore.credit_run` folds into a line's own map with it;
+    :meth:`CoverageStore.product_hits` folds a line's run map with it.
+    """
+    if run.product:
+        products.setdefault(run.product, LineHits()).add(run.tier, count)
+
+
 @final
 class CoverageStore:
     """Central store for all coverage data across all files, hosts, and tiers.
@@ -674,6 +771,7 @@ class CoverageStore:
         self.tier_colors: dict[str, str] = {}
         self.runs: list[RunRecord] = []
         self.thresholds: Thresholds = Thresholds()
+        self.breakdown: Breakdown = Breakdown()
         self.tickets: dict[str, TicketRecord] = {}
         self.overrides: list[OverrideRecord] = []
         # Manual-overrides spec §7: true whenever an override FILE is
@@ -743,6 +841,53 @@ class CoverageStore:
         )
         return run_id
 
+    def credit_run(self, line: LineRecord, run_id: int | None, count: int) -> None:
+        """Credit *count* executed hits on *line* to run *run_id*: the one place a line meets a run.
+
+        Does nothing for no run or a non-positive count: a run that
+        instrumented a line but never executed it is not listed for it. With
+        ``breakdown.contexts`` on, the hits go to the run's own entry in
+        ``line.run_hits`` (which :meth:`product_hits` folds into products when
+        read); with ``contexts`` off and ``products`` on
+        (:attr:`Breakdown.line_products`), they fold into the line's own
+        ``product_hits``, under the run's product and tier, unless the run
+        names no product (a ``--tier`` tracefile). The line's per-tier ``hits``
+        are the caller's, whatever the switches say.
+
+        Raises:
+            ValueError: *run_id* is not an index into ``runs``.
+        """
+        if run_id is None:
+            return
+        if not 0 <= run_id < len(self.runs):
+            raise ValueError(f"run id {run_id} is not in the run table ({len(self.runs)} runs)")
+        if count <= 0:
+            return
+        if self.breakdown.contexts:
+            line.run_hits[run_id] = line.run_hits.get(run_id, 0) + count
+        if self.breakdown.line_products:
+            _fold_run(line.product_hits, self.runs[run_id], count)
+
+    def product_hits(self, line: LineRecord) -> Mapping[str, LineHits]:
+        """Return *line*'s hits per product and tier: the one read of a line's products.
+
+        With ``breakdown.products`` off, none. With run contexts off
+        (:attr:`Breakdown.line_products`), the line's own map, as
+        :meth:`credit_run` folded it. With run contexts on, a fold of the
+        line's run map built for this read and not kept, so a large report
+        holds each line's credit once; a run id the table lacks or a
+        non-positive count folds into nothing.
+        """
+        if not self.breakdown.products:
+            return {}
+        if self.breakdown.line_products:
+            return line.product_hits
+        folded: dict[str, LineHits] = {}
+        for run_id, count in line.run_hits.items():
+            if count > 0 and 0 <= run_id < len(self.runs):
+                _fold_run(folded, self.runs[run_id], count)
+        return folded
+
     def source_counts(self) -> list[TierSources]:
         """Count each tier's runs by the input they were folded from, in ``tier_order``.
 
@@ -781,7 +926,31 @@ class CoverageStore:
         return self._files[canonical]
 
     def merge_file(self, *, record: FileRecord) -> None:
-        """Merge *record* into the store, accumulating data for an existing path or inserting it."""
+        """Merge *record* into the store, accumulating data for an existing path or inserting it.
+
+        The record is judged by what its lines hold: per-run hits need run
+        contexts, and a line's own product map needs
+        :attr:`Breakdown.line_products`. A record holding only what this
+        store's breakdown keeps (or neither) merges whatever store built it,
+        so no credit is dropped on the way in.
+
+        Raises:
+            ValueError: A line holds per-run hits this store does not record
+                (``contexts`` off), or a per-line product map it does not keep
+                (run contexts on, or ``products`` off).
+        """
+        for line in record.lines.values():
+            if line.run_hits and not self.breakdown.contexts:
+                held = "per-run hits"
+            elif line.product_hits and not self.breakdown.line_products:
+                held = "a per-line product map"
+            else:
+                continue
+            raise ValueError(
+                f"cannot merge {record.path}: line {line.line_number} holds {held}, which "
+                f"this store ({self.breakdown!r}) does not keep; merge records only into a "
+                "store with the breakdown they were built with"
+            )
         if record.path in self._files:
             self._files[record.path].merge(record)
         else:
@@ -832,10 +1001,11 @@ class CoverageStore:
         data = {
             "format": STORE_FORMAT_VERSION,
             "tier_order": list(self.tier_order),
-            "files": [f.to_dict() for f in self.files()],
+            "files": [f.to_dict(breakdown=self.breakdown) for f in self.files()],
             "runs": [r.to_dict() for r in self.runs],
             "tier_colors": dict(self.tier_colors),
             "thresholds": self.thresholds.to_dict(),
+            "breakdown": self.breakdown.to_dict(),
             "stat_types": list(STAT_TYPES),
             "tickets": {k: v.to_dict() for k, v in self.tickets.items()},
             "overrides": [o.to_dict() for o in self.overrides],
@@ -851,8 +1021,11 @@ class CoverageStore:
             ValueError: The file's ``"format"`` key is not one of
                 ``STORE_READ_VERSIONS`` (including files with no
                 ``"format"`` key at all), a run row names an unknown
-                ``source``, or a run row's ``label`` is not the
-                :func:`run_label` of its tier, host and product.
+                ``source``, a run row's ``id`` is not its position in the run
+                table, a run row's ``label`` is not the :func:`run_label` of
+                its tier, host and product, the ``breakdown`` holds a switch
+                that is not a bool, or a line's ``run`` map (v9, or v10 with
+                ``contexts`` on) names a run id the run table lacks.
         """
         data = json.loads(path.read_text())
         found_format = data.get("format") if isinstance(data, dict) else None
@@ -874,6 +1047,17 @@ class CoverageStore:
         store.thresholds = Thresholds(
             high=float(th.get("high", 80.0)), medium=float(th.get("medium", 70.0))
         )
+        # A v9 store predates the switches: it kept every run's hits and no
+        # per-product counts, so it reads as both on and its run maps are
+        # replayed through credit_run below.
+        if found_format != _LEGACY_STORE_FORMAT:
+            raw = data.get("breakdown", {})
+            if not isinstance(raw, dict):
+                raise ValueError(
+                    f"coverage store breakdown {raw!r} is not an object — "
+                    "regenerate with otto cov get/report"
+                )
+            store.breakdown = Breakdown.from_dict(raw)
         for tid, td in (data.get("tickets") or {}).items():
             store.tickets[tid] = TicketRecord(
                 id=td["id"], url=td.get("url"), commits=list(td.get("commits") or [])
@@ -896,8 +1080,16 @@ class CoverageStore:
         # only stores old enough to lack this key predate the overrides
         # feature entirely (never carried a nonempty `overrides` list either).
         store.overrides_file_active = bool(data.get("overrides_file_active", False))
-        for rd in runs_data:
-            store.runs.append(_load_run(rd))
+        for index, rd in enumerate(runs_data):
+            run = _load_run(rd)
+            # A line's run map names runs by position: a row whose id is not its
+            # position would credit each line to another run.
+            if run.id != index:
+                raise ValueError(
+                    f"coverage store run row {index} declares id {run.id}; a run's id is its "
+                    "position in the run table — regenerate with otto cov get/report"
+                )
+            store.runs.append(run)
         for fd in files_data:
             record = FileRecord(path=Path(fd["path"]))
             record.excluded_lines = set(fd.get("excluded_lines") or [])
@@ -921,7 +1113,25 @@ class CoverageStore:
                     ticket=list(ld.get("ticket") or []),
                     asserted={t: list(v) for t, v in (ld.get("asserted") or {}).items()},
                 )
-                lr.run_hits = {int(k): v for k, v in (ld.get("run") or {}).items()}
+                run_map = {int(k): v for k, v in (ld.get("run") or {}).items()}
+                if store.breakdown.line_products:
+                    # Run contexts off: no run map, the line's own product map.
+                    lr.product_hits = {
+                        p: LineHits(counts=dict(c)) for p, c in (ld.get("product") or {}).items()
+                    }
+                else:
+                    # The run map is replayed through credit_run, which checks
+                    # each run id against the run table; the line's products
+                    # are read from it (product_hits). A v9 store reads as both
+                    # switches on.
+                    try:
+                        for run_id, count in run_map.items():
+                            store.credit_run(lr, run_id, count)
+                    except ValueError as e:
+                        raise ValueError(
+                            f"coverage store {fd['path']} line {lineno_str}: {e} — "
+                            "regenerate with otto cov get/report"
+                        ) from e
                 lr.stale_runs = list(ld.get("stale_run") or [])
                 record.lines[int(lineno_str)] = lr
                 for tier in hits.counts:

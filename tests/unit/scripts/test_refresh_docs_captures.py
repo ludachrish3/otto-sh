@@ -21,10 +21,12 @@ from pathlib import Path
 import pytest
 
 from otto.config.env import without_otto_env
+from otto.coverage.store.model import Breakdown
 from scripts import refresh_docs_captures as rdc
 from scripts.docs_display_env import DISPLAY_ENV
 from tests._fixtures._host_pool import DOCKER_HOST
 from tests._fixtures.bed_locks import bed_lock_root
+from tests._fixtures.breakdown_differential import ALL_BREAKDOWNS, breakdown_id
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.project_scaffold import make_project
 
@@ -546,20 +548,30 @@ def test_a_capture_keeps_no_trailing_spaces_and_keeps_everything_else(tmp_path):
     assert lines[1:] == ["a  b", "", "  c", "", ""]
 
 
-def _store(path: Path, *, tier: str, product: str, file: str, line: int, hits: int) -> Path:
+def _store(
+    path: Path,
+    *,
+    tier: str,
+    product: str,
+    file: str,
+    line: int,
+    hits: int,
+    breakdown: Breakdown | None = None,
+) -> Path:
     """Write a one-line coverage store with otto's own model, so the format cannot drift."""
     from otto.coverage.store.model import CoverageStore
 
     store = CoverageStore()
+    store.breakdown = breakdown or Breakdown()
     run_id = store.add_run(tier=tier, source="unit", product=product)
     record = store.get_or_create_file(path=Path(file)).get_or_create_line(line)
     record.hits.add(tier, hits)
-    record.run_hits[run_id] = hits
+    store.credit_run(record, run_id, hits)
     store.save(path=path)
     return path
 
 
-def _store_manifest(tmp_path: Path, assertion: str) -> Path:
+def _store_manifest(tmp_path: Path, assertion: str, breakdown: Breakdown | None = None) -> Path:
     """A capture that puts a prepared store under {xdir}, then asserts on it."""
     src = _store(
         tmp_path / "prepared.json",
@@ -568,6 +580,7 @@ def _store_manifest(tmp_path: Path, assertion: str) -> Path:
         file="src/main.cpp",
         line=12,
         hits=3,
+        breakdown=breakdown,
     )
     copy = "import shutil, sys; shutil.copy(sys.argv[1], sys.argv[2])"
     return _manifest(
@@ -591,6 +604,19 @@ def test_a_store_assertion_passes_on_the_recorded_count(tmp_path):
 def test_a_store_assertion_without_a_product_reads_the_tier_total(tmp_path):
     m = _store_manifest(tmp_path, 'tier = "manual"\nhits = 3\n')
     rdc.refresh(rdc.load_manifest(m), _ctx(tmp_path))
+
+
+@pytest.mark.parametrize("breakdown", ALL_BREAKDOWNS, ids=breakdown_id)
+def test_a_store_assertion_reads_product_credit_whatever_the_breakdown(tmp_path, breakdown):
+    """Product credit is read from the run maps or the recorded fold; never a missing map as 0."""
+    tier_total = _store_manifest(tmp_path, 'tier = "manual"\nhits = 3\n', breakdown)
+    rdc.refresh(rdc.load_manifest(tier_total), _ctx(tmp_path))
+    m = _store_manifest(tmp_path, 'tier = "manual"\nproduct = "app"\nhits = 3\n', breakdown)
+    if breakdown.products:
+        rdc.refresh(rdc.load_manifest(m), _ctx(tmp_path))
+    else:
+        with pytest.raises(rdc.CaptureError, match=r"recorded no per-product counts"):
+            rdc.refresh(rdc.load_manifest(m), _ctx(tmp_path))
 
 
 def test_a_store_assertion_fails_on_a_different_count(tmp_path):
@@ -1072,7 +1098,9 @@ def test_check_overlays_accepts_a_project_s_bed_overlay(tmp_path):
 # --- Final review: a source set counts every file in the tier, hit or not ---
 
 
-def _two_file_store(path: Path, *, product: str, other_hits: int) -> Path:
+def _two_file_store(
+    path: Path, *, product: str, other_hits: int, breakdown: Breakdown | None = None
+) -> Path:
     """A unit-tier store: ``/p/x.cpp`` hit twice and ``/p/foreign.cpp`` hit *other_hits* times.
 
     Loaded the way otto loads counters, so a zero-hit line keeps its tier
@@ -1086,6 +1114,7 @@ def _two_file_store(path: Path, *, product: str, other_hits: int) -> Path:
         f"SF:/p/x.cpp\nDA:1,2\nend_of_record\nSF:/p/foreign.cpp\nDA:1,{other_hits}\nend_of_record\n"
     )
     store = CoverageStore()
+    store.breakdown = breakdown or Breakdown()
     run_id = store.add_run(tier="unit", source="unit", product=product)
     TracefileLoader(store).load(info, "unit", run_id=run_id)
     store.save(path=path)
@@ -1113,11 +1142,46 @@ def test_a_source_set_refuses_an_extra_file_the_tier_never_executed(tmp_path, pr
         rdc.refresh(rdc.load_manifest(m), _ctx(tmp_path))
 
 
-def test_a_product_s_source_set_leaves_out_a_file_only_another_product_ran(tmp_path):
+@pytest.mark.parametrize("breakdown", ALL_BREAKDOWNS, ids=breakdown_id)
+def test_a_source_set_reads_product_credit_whatever_the_breakdown(tmp_path, breakdown):
+    """A product's set is the files it executed, read through the one product reader."""
+    src = _two_file_store(
+        tmp_path / "prepared.json", product="app", other_hits=0, breakdown=breakdown
+    )
+    tier_wide = _sources_manifest(tmp_path, src, "")
+    with pytest.raises(rdc.CaptureError, match=r"extra \['/p/foreign\.cpp'\]"):
+        rdc.refresh(rdc.load_manifest(tier_wide), _ctx(tmp_path))
+    m = _sources_manifest(tmp_path, src, "app")
+    said = r"extra \['/p/foreign\.cpp'\]" if breakdown.products else "recorded no per-product"
+    with pytest.raises(rdc.CaptureError, match=said):
+        rdc.refresh(rdc.load_manifest(m), _ctx(tmp_path))
+
+
+@pytest.mark.parametrize("breakdown", ALL_BREAKDOWNS, ids=breakdown_id)
+def test_an_empty_product_source_set_is_refused_without_the_product_breakdown(tmp_path, breakdown):
+    """An empty tier never makes a product set pass on a store that cannot answer it."""
+    from otto.coverage.store.model import CoverageStore
+
+    store = CoverageStore()
+    store.breakdown = breakdown
+    store.add_run(tier="unit", source="unit", product="app")
+    store.save(path=tmp_path / "prepared.json")
+    m = _sources_manifest(tmp_path, tmp_path / "prepared.json", "app")
+    m.write_text(m.read_text().replace('files = ["/p/x.cpp"]', "files = []"))
+    if breakdown.products:
+        rdc.refresh(rdc.load_manifest(m), _ctx(tmp_path))
+    else:
+        with pytest.raises(rdc.CaptureError, match="recorded no per-product counts"):
+            rdc.refresh(rdc.load_manifest(m), _ctx(tmp_path))
+
+
+@pytest.mark.parametrize("breakdown", ALL_BREAKDOWNS, ids=breakdown_id)
+def test_a_product_s_source_set_leaves_out_a_file_only_another_product_ran(tmp_path, breakdown):
     from otto.coverage.merge.tracefile import TracefileLoader
     from otto.coverage.store.model import CoverageStore
 
     store = CoverageStore()
+    store.breakdown = breakdown
     for product, sf in (("app", "/p/x.cpp"), ("other", "/p/foreign.cpp")):
         info = tmp_path / f"{product}.info"
         info.write_text(f"SF:{sf}\nDA:1,2\nend_of_record\n")
@@ -1126,7 +1190,11 @@ def test_a_product_s_source_set_leaves_out_a_file_only_another_product_ran(tmp_p
         )
     store.save(path=tmp_path / "prepared.json")
     m = _sources_manifest(tmp_path, tmp_path / "prepared.json", "app")
-    rdc.refresh(rdc.load_manifest(m), _ctx(tmp_path))
+    if breakdown.products:
+        rdc.refresh(rdc.load_manifest(m), _ctx(tmp_path))
+    else:
+        with pytest.raises(rdc.CaptureError, match="recorded no per-product counts"):
+            rdc.refresh(rdc.load_manifest(m), _ctx(tmp_path))
 
 
 # --- The manifest is read once; an ordered set is selected whole ----------

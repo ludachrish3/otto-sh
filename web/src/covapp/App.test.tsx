@@ -103,6 +103,21 @@ describe("App (Task 3 chrome wiring)", () => {
     expect(screen.getByTestId("tree-row-file:x.c")).toBeTruthy();
   });
 
+  it("refuses a format-4 payload (no breakdown) with the unsupported-format guard", () => {
+    window.__OTTO_COV__ = { ...makeIndex(), format: 4 };
+    render(<App />);
+    expect(screen.getByTestId("guard-screen").textContent).toContain("unsupported data format");
+    expect(screen.queryByTestId("app-bar")).toBeNull();
+  });
+
+  it("with both breakdowns off, the tree still renders its totals", () => {
+    window.__OTTO_COV__ = { ...makeIndex(), breakdown: { contexts: false, products: false } };
+    render(<App />);
+    // The root's line count, hit over total, exactly as the both-on report shows it.
+    expect(screen.getByTestId("stats-row-all").textContent).toContain("7/10");
+    expect(screen.getByTestId("tree-row-file:x.c")).toBeTruthy();
+  });
+
   it("#/coverage/x.c renders the real FilePage with crumbs + stats resolved via findNode", async () => {
     vi.spyOn(dataModule, "loadFileChunk").mockResolvedValue(makeFileChunk());
     window.location.hash = "#/coverage/x.c";

@@ -12,9 +12,9 @@
 // working denominator recompute from a no-op passthrough of the original
 // stats (standing requirement: red-proof against a fixture that could fail).
 import { describe, expect, it } from "vitest";
-import type { Context } from "./contexts";
+import { type Context, type FocusScope, resolveScope } from "./contexts";
 import { rowCounts } from "./format";
-import { emptyStats, makeIndex } from "./testUtils";
+import { emptyStats, makeIndex, makeRun } from "./testUtils";
 import {
   scopeTreeToTicket,
   ticketChunkScope,
@@ -491,7 +491,9 @@ const MANUAL_RUN_CTX: Context = {
   revoked: 0,
   files: [],
   status: "ok",
+  aging: false,
   remapped: false,
+  readsProductFold: false,
   emptiedBySelection: false,
 };
 
@@ -573,6 +575,37 @@ describe("ticketFileRow", () => {
         decision: null,
       },
     ]);
+  });
+
+  it("contexts off: a product scope credits owned lines off the product fold, never a productless run's hit", () => {
+    const productIndex = makeIndex({
+      products: ["app"],
+      runs: [
+        makeRun({ id: 1, label: "h1/app", tier: "system", product: "app" }),
+        makeRun({ id: 2, label: "system", tier: "system", product: "" }),
+      ],
+      breakdown: { contexts: false, products: true },
+    });
+    const appScope = resolveScope(productIndex, null, "app", EVERY_TIER, {
+      contextsRecorded: false,
+    }) as FocusScope;
+    const productChunk = makeFileChunk({
+      lines: {
+        // Owned, folded into `app`.
+        "1": {
+          hits: { system: 2 },
+          branches: [],
+          state: null,
+          ticket: ["PROJ-1"],
+          product: { app: { system: 2 } },
+        },
+        // Owned, hit only by the productless run 2: no product fold.
+        "2": { hits: { system: 5 }, branches: [], state: null, ticket: ["PROJ-1"] },
+        "3": { hits: {}, branches: [], state: null, ticket: ["PROJ-1"] },
+      },
+    });
+    const rows = ticketFileRow(productIndex, productChunk, "PROJ-1", EVERY_TIER, appScope);
+    expect(rows[0]?.line).toEqual([1, 3]);
   });
 
   it("a file with no lines owned by the ticket at all reports 0/0 (StatsCard renders '—', not a crash)", () => {

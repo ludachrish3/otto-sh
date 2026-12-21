@@ -510,6 +510,48 @@ describe("AppShell", () => {
       expect(screen.queryByTestId("product-menu-all")).toBeNull();
     });
   });
+
+  // A breakdown the report did not record offers no picker for it.
+  describe("a breakdown switched off", () => {
+    function withBreakdown(breakdown: IndexPayload["breakdown"]): IndexPayload {
+      return makeIndex({
+        products: ["app"],
+        runs: [makeRun({ id: 1, label: "nightly", tier: "system", product: "app" })],
+        breakdown,
+      });
+    }
+
+    async function openMenu() {
+      fireEvent.click(screen.getByTestId("appbar-menu"));
+      // The shortcuts row proves the menu opened, so an absence is real.
+      expect(await screen.findByTestId("menu-shortcuts")).toBeTruthy();
+    }
+
+    it("contexts off: no context picker, the product picker stays", async () => {
+      window.__OTTO_COV__ = withBreakdown({ contexts: false, products: true });
+      renderShell();
+      await openMenu();
+      expect(screen.queryByTestId("menu-focus-all")).toBeNull();
+      expect(screen.queryByTestId("menu-focus-nightly")).toBeNull();
+      expect(screen.getByTestId("product-menu-app")).toBeTruthy();
+    });
+
+    it("products off: no product picker, the context picker stays", async () => {
+      window.__OTTO_COV__ = withBreakdown({ contexts: true, products: false });
+      renderShell();
+      await openMenu();
+      expect(screen.queryByTestId("product-menu-all")).toBeNull();
+      expect(screen.getByTestId("menu-focus-nightly")).toBeTruthy();
+    });
+
+    it("both off: neither picker", async () => {
+      window.__OTTO_COV__ = withBreakdown({ contexts: false, products: false });
+      renderShell();
+      await openMenu();
+      expect(screen.queryByTestId("menu-focus-all")).toBeNull();
+      expect(screen.queryByTestId("product-menu-all")).toBeNull();
+    });
+  });
 });
 
 // Task 11 (manual-overrides spec §6): the ⋮ menu's "Overrides" section (a

@@ -81,6 +81,7 @@ def _record_stale_run_for_line(line_rec: LineRecord, run_id: int | None) -> None
 
 
 def _insert_lines(
+    store: CoverageStore,
     file_rec: FileRecord,
     tier: str,
     lines: dict[int, int],
@@ -96,14 +97,14 @@ def _insert_lines(
     insertion path shared by :func:`load_capture_into_store` and
     :func:`apply_manual_capture`.
 
-    Only executed lines (count > 0) credit the run — a run that
-    instrumented but never hit a line is not listed for it.
+    Each line is credited to *run_id* through *store*'s
+    :meth:`~otto.coverage.store.model.CoverageStore.credit_run`, which skips
+    an unexecuted line (count 0) and records only the breakdowns that are on.
     """
     for lineno, count in lines.items():
         line_rec = file_rec.get_or_create_line(lineno)
         line_rec.hits.add(tier, count)
-        if run_id is not None and count > 0:
-            line_rec.run_hits[run_id] = line_rec.run_hits.get(run_id, 0) + count
+        store.credit_run(line_rec, run_id, count)
     for lineno, triples in branches.items():
         _insert_branch_triples(file_rec.get_or_create_line(lineno), tier, triples)
 
@@ -122,7 +123,7 @@ def load_capture_into_store(
     store.register_tier(capture.tier)
     for rel_str, fc in capture.files.items():
         file_rec = store.get_or_create_file(path=project_root / Path(rel_str))
-        _insert_lines(file_rec, capture.tier, fc.lines, fc.branches, run_id=run_id)
+        _insert_lines(store, file_rec, capture.tier, fc.lines, fc.branches, run_id=run_id)
 
 
 def load_dirty_capture_into_store(
@@ -158,7 +159,7 @@ def load_dirty_capture_into_store(
                 mapped_branches.setdefault(new_line, []).extend(triples)
 
         file_rec = store.get_or_create_file(path=project_root / relpath)
-        _insert_lines(file_rec, capture.tier, mapped_lines, mapped_branches, run_id=run_id)
+        _insert_lines(store, file_rec, capture.tier, mapped_lines, mapped_branches, run_id=run_id)
 
 
 def _is_aging(capture: Capture, max_age_days: int | None, today: datetime | None) -> bool:
@@ -256,7 +257,7 @@ def apply_manual_capture(
             if new_line is not None:
                 mapped_branches.setdefault(new_line, []).extend(triples)
 
-        _insert_lines(file_rec, capture.tier, mapped_lines, mapped_branches, run_id=run_id)
+        _insert_lines(store, file_rec, capture.tier, mapped_lines, mapped_branches, run_id=run_id)
 
         # Covered wins over a stale marker from an earlier capture: when this
         # (later) capture validly credits a line that a previous capture left

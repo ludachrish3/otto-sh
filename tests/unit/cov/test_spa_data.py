@@ -6,10 +6,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import ClassVar
 
+import pytest
+
 from otto.coverage.renderer import spa_data
 from otto.coverage.renderer.spa_data import (
     OTTO_COV_DATA_FORMAT,
     SEARCH_CHUNK_WARN_BYTES,
+    _build_file_chunk,
     asserted_only,
     build_index_payload,
     build_search_payload,
@@ -24,12 +27,20 @@ from otto.coverage.renderer.spa_data import (
 )
 from otto.coverage.store.model import (
     BranchHits,
+    Breakdown,
     CoverageStore,
     FileRecord,
+    LineHits,
     LineRecord,
     OverrideRecord,
     Thresholds,
     TicketRecord,
+)
+from tests._fixtures.breakdown_differential import (
+    ALL_BREAKDOWNS,
+    breakdown_id,
+    build_project,
+    report,
 )
 from tests._fixtures.paths import TESTS_ROOT
 
@@ -125,12 +136,12 @@ class TestTreeRollupAndCtxLines:
         for lineno in (1, 2):
             lr = fr_x.get_or_create_line(lineno)
             lr.hits.add("system", 1)
-            lr.run_hits[run_r1] = 1
+            store.credit_run(lr, run_r1, 1)
 
         fr_y = store.get_or_create_file(path=y)
         lr_hit = fr_y.get_or_create_line(1)
         lr_hit.hits.add("system", 1)
-        lr_hit.run_hits[run_r1] = 1
+        store.credit_run(lr_hit, run_r1, 1)
         fr_y.get_or_create_line(2)  # miss, no run credit
 
         payload = build_index_payload(store, report_title="Proj", prefix=tmp_path, stamp="S")
@@ -160,7 +171,8 @@ class TestTreeRollupAndCtxLines:
         lr = store.get_or_create_file(path=src).get_or_create_line(1)
         lr.hits.add("manual", 1)
         lr.hits.add("bench", 1)
-        lr.run_hits = {r_manual: 1, r_bench: 1}
+        store.credit_run(lr, r_manual, 1)
+        store.credit_run(lr, r_bench, 1)
 
         payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
 
@@ -172,21 +184,23 @@ class TestTreeRollupAndCtxLines:
 
 
 class TestProductDimension:
-    def _store(self, tmp_path):
+    def _store(self, tmp_path, breakdown=None):
         store = CoverageStore(tier_order=["e2e"])
+        store.breakdown = breakdown or Breakdown()
         r_app = store.add_run(tier="e2e", source="run", board="h1", host="h1", product="app")
         r_agent = store.add_run(tier="e2e", source="run", board="h1", host="h1", product="agent")
         r_unit = store.add_run(tier="unit", source="tracefile")  # unnamed
         fr = store.get_or_create_file(path=tmp_path / "a.c")
         l1 = fr.get_or_create_line(1)
         l1.hits.add("e2e", 1)
-        l1.run_hits = {r_app: 1, r_agent: 1}
+        store.credit_run(l1, r_app, 1)
+        store.credit_run(l1, r_agent, 1)
         l2 = fr.get_or_create_line(2)
         l2.hits.add("e2e", 1)
-        l2.run_hits = {r_app: 1}
+        store.credit_run(l2, r_app, 1)
         l3 = fr.get_or_create_line(3)
         l3.hits.add("unit", 1)
-        l3.run_hits = {r_unit: 1}
+        store.credit_run(l3, r_unit, 1)
         return store
 
     def test_products_list_is_sorted_distinct_and_skips_unnamed(self, tmp_path):
@@ -223,7 +237,7 @@ class TestProductDimension:
         nested = store.get_or_create_file(path=tmp_path / "sub" / "b.c")
         line = nested.get_or_create_line(1)
         line.hits.add("e2e", 1)
-        line.run_hits = {r_app: 1}
+        store.credit_run(line, r_app, 1)
         payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
         root = payload["tree"]
         sub = next(d for d in root["dirs"] if d["name"] == "sub")
@@ -239,37 +253,168 @@ class TestProductDimension:
             is not sub["stats"]["product_tier_sets"]["app"]
         )
 
-    def test_a_label_two_products_share_gets_a_per_product_map(self, tmp_path):
+    @pytest.mark.parametrize("breakdown", ALL_BREAKDOWNS, ids=breakdown_id)
+    def test_a_label_two_products_share_gets_a_per_product_map(self, tmp_path, breakdown):
         """A ``--tier`` name is free-form: tracefile tier ``h/app`` (no
         product) carries the same label as host ``h`` product ``app``. The
         label's ``ctx_tier_sets`` mixes both, so the pair (``h/app``, ``app``)
         reads ``ctx_product_tier_sets``: only the product's run's lines, and
         the entry stands (empty) in a file only the tracefile hit."""
         store = CoverageStore(tier_order=["h/app", "system", "unit"])
+        store.breakdown = breakdown
         run_a = store.add_run(tier="h/app", source="tracefile")
         run_b = store.add_run(tier="system", source="run", host="h", product="app")
         fr = store.get_or_create_file(path=tmp_path / "a.c")
         line1 = fr.get_or_create_line(1)
         line1.hits.add("h/app", 1)
-        line1.run_hits = {run_a: 1}
+        store.credit_run(line1, run_a, 1)
         line2 = fr.get_or_create_line(2)
         line2.hits.add("system", 1)
-        line2.run_hits = {run_b: 1}
+        store.credit_run(line2, run_b, 1)
         only_a = store.get_or_create_file(path=tmp_path / "b.c").get_or_create_line(1)
         only_a.hits.add("h/app", 1)
-        only_a.run_hits = {run_a: 1}
+        store.credit_run(only_a, run_a, 1)
 
         payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
 
         assert {r["label"] for r in payload["runs"]} == {"h/app"}
         files = {f["name"]: f["stats"] for f in payload["tree"]["files"]}
-        assert files["a.c"]["ctx_tier_sets"] == {"h/app": {"0": 1, "1": 1}}
-        assert files["a.c"]["ctx_product_tier_sets"] == {"h/app": {"app": {"1": 1}}}
-        assert files["b.c"]["ctx_product_tier_sets"] == {"h/app": {}}
-        assert payload["tree"]["stats"]["ctx_product_tier_sets"] == {"h/app": {"app": {"1": 1}}}
+        both_on = breakdown.contexts and breakdown.products
+        assert files["a.c"]["ctx_tier_sets"] == (
+            {"h/app": {"0": 1, "1": 1}} if breakdown.contexts else {}
+        )
+        assert files["a.c"]["ctx_product_tier_sets"] == (
+            {"h/app": {"app": {"1": 1}}} if both_on else {}
+        )
+        assert files["b.c"]["ctx_product_tier_sets"] == ({"h/app": {}} if both_on else {})
+        assert payload["tree"]["stats"]["ctx_product_tier_sets"] == (
+            {"h/app": {"app": {"1": 1}}} if both_on else {}
+        )
 
-    def test_format_is_four(self):
-        assert OTTO_COV_DATA_FORMAT == 4
+    @pytest.mark.parametrize("breakdown", ALL_BREAKDOWNS, ids=breakdown_id)
+    def test_chunk_lines_carry_a_product_map_only_without_run_contexts(self, tmp_path, breakdown):
+        """The default report (both on) is no bigger than before the product breakdown:
+        its lines' products are read off their run maps, so no line carries one."""
+        store = self._store(tmp_path, breakdown)
+        (record,) = store.files()
+        lines = _build_file_chunk(record, store.breakdown, tmp_path, "S")["lines"]
+        with_product = {n for n, d in lines.items() if "product" in d}
+        expected = {"1", "2"} if breakdown.products and not breakdown.contexts else set()
+        assert with_product == expected
+        assert {n for n, d in lines.items() if "run" in d} == (
+            {"1", "2", "3"} if breakdown.contexts else set()
+        )
+
+    def test_product_tier_sets_from_product_hits(self, tmp_path):
+        """Without run contexts, a line's product signature is its own ``product_hits``."""
+        store = CoverageStore(tier_order=["e2e", "unit"])
+        store.breakdown = Breakdown(contexts=False)
+        line = store.get_or_create_file(path=tmp_path / "a.c").get_or_create_line(1)
+        line.hits.add("e2e", 1)
+        line.hits.add("unit", 2)
+        line.product_hits = {"fw": LineHits({"e2e": 1, "unit": 2})}
+
+        payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
+
+        stats = payload["tree"]["stats"]
+        assert stats["product_lines"] == {"fw": 1}
+        assert stats["product_tier_sets"] == {"fw": {"0+1": 1}}
+        assert stats["ctx_lines"] == {}
+
+    def test_contexts_off_drops_per_run_stats(self, tmp_path):
+        payload = build_index_payload(
+            self._store(tmp_path, Breakdown(contexts=False)),
+            report_title="P",
+            prefix=tmp_path,
+            stamp="S",
+        )
+        for stats in _walk_nodes(payload["tree"]):
+            assert stats["ctx_lines"] == {}
+            assert stats["ctx_tier_sets"] == {}
+            assert stats["ctx_product_tier_sets"] == {}
+        assert payload["run_contrib"] == {}
+        assert payload["tree"]["stats"]["product_lines"] == {"app": 2, "agent": 1}
+        assert len(payload["runs"]) == 3
+
+    def test_products_off_drops_product_stats(self, tmp_path):
+        payload = build_index_payload(
+            self._store(tmp_path, Breakdown(products=False)),
+            report_title="P",
+            prefix=tmp_path,
+            stamp="S",
+        )
+        for stats in _walk_nodes(payload["tree"]):
+            assert stats["product_tier_sets"] == {}
+            assert stats["product_lines"] == {}
+            assert stats["ctx_product_tier_sets"] == {}
+        assert payload["tree"]["stats"]["ctx_tier_sets"]["h1/app"] == {"0": 2}
+        assert payload["tree"]["stats"]["ctx_lines"] == {"h1/app": 2, "h1/agent": 1, "unit": 1}
+        assert payload["products"] == ["agent", "app"]
+
+    @pytest.mark.parametrize("breakdown", ALL_BREAKDOWNS, ids=breakdown_id)
+    def test_payload_reports_breakdown(self, tmp_path, breakdown):
+        payload = build_index_payload(
+            self._store(tmp_path, breakdown), report_title="P", prefix=tmp_path, stamp="S"
+        )
+        assert payload["breakdown"] == {
+            "contexts": breakdown.contexts,
+            "products": breakdown.products,
+        }
+        assert payload["format"] == 5
+
+    def test_a_zero_count_product_tier_makes_no_product_entry(self, tmp_path):
+        """A ``product_hits`` entry with no positive tier is no line of that product."""
+        store = CoverageStore(tier_order=["e2e"])
+        store.breakdown = Breakdown(contexts=False)
+        line = store.get_or_create_file(path=tmp_path / "a.c").get_or_create_line(1)
+        line.product_hits = {"fw": LineHits({"e2e": 0})}
+
+        payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
+
+        stats = payload["tree"]["stats"]
+        assert stats["product_lines"] == {}
+        assert stats["product_tier_sets"] == {}
+
+
+def _stat_view(stats: dict) -> dict:
+    """The stats buckets no breakdown switch may move.
+
+    The tier sets come in through ``lines`` and ``branches``.
+    """
+    return {
+        "lines": stats["lines"],
+        "branches": stats["branches"],
+        "flags": stats["flags"],
+    }
+
+
+class TestSwitchesKeepTotals:
+    @pytest.mark.asyncio
+    async def test_switches_keep_totals(self, tmp_path):
+        """Four stores from the same captures: every total, tier set, flag and line agrees."""
+        project = build_project(tmp_path)
+        payloads = {}
+        chunks = {}
+        for breakdown in ALL_BREAKDOWNS:
+            store = await report(project, tmp_path / f"out-{breakdown_id(breakdown)}", breakdown)
+            payloads[breakdown] = build_index_payload(
+                store, report_title="P", prefix=project.root, stamp="S"
+            )
+            (record,) = store.files()
+            lines = _build_file_chunk(record, store.breakdown, project.root, "S")["lines"]
+            chunks[breakdown] = {
+                n: {k: v for k, v in d.items() if k not in ("run", "product")}
+                for n, d in lines.items()
+            }
+        reference = ALL_BREAKDOWNS[0]
+        for breakdown in ALL_BREAKDOWNS[1:]:
+            ref_nodes = list(_walk_nodes(payloads[reference]["tree"]))
+            nodes = list(_walk_nodes(payloads[breakdown]["tree"]))
+            assert [_stat_view(s) for s in nodes] == [_stat_view(s) for s in ref_nodes]
+            assert chunks[breakdown] == chunks[reference]
+            assert payloads[breakdown]["runs"] == payloads[reference]["runs"]
+            assert payloads[breakdown]["total_lines"] == payloads[reference]["total_lines"]
+        assert any("stale_run" in d for d in chunks[reference].values())
 
 
 class TestRunContrib:
@@ -283,7 +428,7 @@ class TestRunContrib:
         fr_x = store.get_or_create_file(path=x)
         l1 = fr_x.get_or_create_line(1)
         l1.hits.add("system", 1)
-        l1.run_hits[run_id] = 1
+        store.credit_run(l1, run_id, 1)
         l2 = fr_x.get_or_create_line(2)
         l2.state = "stale"
         l2.stale_runs.append(run_id)
@@ -291,7 +436,7 @@ class TestRunContrib:
         fr_y = store.get_or_create_file(path=y)
         l3 = fr_y.get_or_create_line(1)
         l3.hits.add("system", 1)
-        l3.run_hits[run_id] = 1
+        store.credit_run(l3, run_id, 1)
 
         payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
         contrib = payload["run_contrib"][str(run_id)]
@@ -377,7 +522,7 @@ class TestEmitChunks:
 
         lr1 = fr.get_or_create_line(1)
         lr1.hits.add("system", 3)
-        lr1.run_hits[run_a] = 3
+        store.credit_run(lr1, run_a, 3)
 
         lr2 = fr.get_or_create_line(2)
         lr2.state = "stale"
@@ -401,7 +546,7 @@ class TestEmitChunks:
         body = text[len("window.__OTTO_COV_FILE__(") : -len(");\n")]
         chunk = json.loads(body)
 
-        expected_lines = fr.to_dict()["lines"]
+        expected_lines = fr.to_dict(breakdown=store.breakdown)["lines"]
         for lineno_str in ("1", "2", "3"):
             assert chunk["lines"][lineno_str] == expected_lines[lineno_str]
         assert "run" in chunk["lines"]["1"]
@@ -1141,17 +1286,20 @@ class TestTierSets:
             both = fr.get_or_create_line(1)
             both.hits.add("system", 1)
             both.hits.add("unit", 2)
-            both.run_hits = {r_sys: 1, r_unit: 2, r_unit2: 0}
+            store.credit_run(both, r_sys, 1)
+            store.credit_run(both, r_unit, 2)
+            store.credit_run(both, r_unit2, 0)
             only_unit = fr.get_or_create_line(2)
             only_unit.hits.add("unit", 1)
-            only_unit.run_hits = {r_unit: 1, r_unit2: 1}
+            store.credit_run(only_unit, r_unit, 1)
+            store.credit_run(only_unit, r_unit2, 1)
             asserted = fr.get_or_create_line(3)
             asserted.hits.add("manual", 1)
             asserted.asserted = {"manual": [0]}
             fr.get_or_create_line(4)  # unhit
             branchy = fr.get_or_create_line(5)
             branchy.hits.add("unit", 1)
-            branchy.run_hits = {r_unit: 1}
+            store.credit_run(branchy, r_unit, 1)
             branch = BranchHits(block=0, branch=0)
             branch.hits.add("unit", 1)
             branchy.branches.append(branch)

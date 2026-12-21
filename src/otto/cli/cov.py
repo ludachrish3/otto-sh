@@ -186,6 +186,8 @@ _REPORT_FLAGS = {
     "tier_specs": "--tier",
     "output_dir": "--dir",
     "overwrite": "--overwrite-dir",
+    "contexts": "--contexts/--no-contexts",
+    "products": "--products/--no-products",
 }
 
 
@@ -259,6 +261,29 @@ def report(
             help="Allow --dir to clear an existing non-empty directory.",
         ),
     ] = False,
+    contexts: Annotated[
+        bool | None,
+        typer.Option(
+            "--contexts/--no-contexts",
+            help=(
+                "Break each line's hits down per run (default: \\[coverage.report] "
+                "contexts, on). --no-contexts drops everything per run (run drilldown, "
+                "host filter, per-run contributions) to keep a very large report "
+                "small; totals and tiers are unchanged."
+            ),
+        ),
+    ] = None,
+    products: Annotated[
+        bool | None,
+        typer.Option(
+            "--products/--no-products",
+            help=(
+                "Break each line's hits down per product (default: \\[coverage.report] "
+                "products, on). --no-products drops the product filter; totals and "
+                "tiers are unchanged."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """Generate a coverage report from otto test --cov output directories."""
     from ..coverage.errors import (
@@ -277,13 +302,15 @@ def report(
     # try block) reads the collection-model inputs (project_root + declared
     # tiers) from settings; a tree where no project's [coverage] declares a
     # target gets ReportInputs(), which reports no run directory.
+    from ..coverage.report_config import resolve_breakdown
     from ..coverage.report_inputs import ReportInputs, resolve_report_inputs
 
-    inputs = ReportInputs()
-    # --tier never resolves settings (see precedence rule above), so inputs
-    # stays ReportInputs() there — run_coverage_report defaults to
+    # --tier never resolves settings (see precedence rule above), so the --tier
+    # path stays settings-free: inputs holds only the breakdown the flags
+    # resolve to (the flags still apply there), run_coverage_report defaults to
     # Thresholds()'s 80.0/70.0 and runs no ticket attribution (it has no git
     # project_root to walk).
+    inputs = ReportInputs(breakdown=resolve_breakdown({}, contexts=contexts, products=products))
     tier_specs: "list[TierSpec] | None" = _parse_tier_specs(tier) if tier else None
 
     from .. import layout
@@ -322,7 +349,7 @@ def report(
             del bootstrap
             from ..declared import get_projects
 
-            inputs = resolve_report_inputs(get_projects())
+            inputs = resolve_report_inputs(get_projects(), contexts=contexts, products=products)
         store = run_command(
             run_coverage_report(
                 cov_dirs,

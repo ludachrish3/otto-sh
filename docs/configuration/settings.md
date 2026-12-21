@@ -243,7 +243,8 @@ version
   Each part's reference: `hosts` in {ref}`coverage-configuration`; tiers in
   {doc}`../cli/cov/tiers`; `[coverage.exclusions]` in
   {doc}`../cli/cov/exclusions`; `[coverage.report]` in
-  {doc}`../cli/cov/thresholds`; `[coverage.tickets]` and
+  {doc}`../cli/cov/thresholds` (its `contexts` and `products` keys leave a
+  breakdown out of a very large report: {ref}`coverage-report-breakdown`); `[coverage.tickets]` and
   `[coverage.overrides]` in {doc}`../cli/cov/tickets`; `[coverage.embedded]`
   in [Embedded coverage configuration](../cli/cov/instrumenting/embedded-reference.md#embedded-coverage-configuration).
 
