@@ -22,5 +22,44 @@ for arg in "$@"; do
       if [ -L "$notes" ]; then mount_ro "$(dirname "$(readlink -f "$notes")")"; fi ;;
   esac
 done
+# The column's grep shim, when provisioning installed one (GREP_SHIM_SOURCE in
+# scripts/provision_kmodcov_kernels.sh says why): its files mounted read-only.
+GREP_SHIM_FILES="/usr/bin/grep /usr/lib/x86_64-linux-gnu/libpcre.so.3"
+grep_shim_mounts () 
+{ 
+    [ -e "$1" ] || [ -L "$1" ] || return 0;
+    g=${1%/grep-shim};
+    if [ ! -L "$1" ]; then
+        echo "$1: not a grep shim (it is not a link); remove it by hand, then run scripts/provision_kmodcov_kernels.sh --grep-shims ${g##*/}" 1>&2;
+        return 1;
+    fi;
+    for f in $GREP_SHIM_FILES;
+    do
+        bad=;
+        if [ -L "$1$f" ] || [ ! -f "$1$f" ]; then
+            bad="is missing or not a regular file";
+        else
+            if [ ! -s "$1$f" ]; then
+                bad="is empty";
+            else
+                case "$f" in 
+                    */bin/*)
+                        [ -x "$1$f" ] || bad="is not executable"
+                    ;;
+                esac;
+            fi;
+        fi;
+        if [ -n "$bad" ]; then
+            echo "$1: incomplete grep shim ($f $bad); run scripts/provision_kmodcov_kernels.sh --grep-shims ${g##*/}" 1>&2;
+            return 1;
+        fi;
+    done;
+    for f in $GREP_SHIM_FILES;
+    do
+        printf -- '-v\n%s:%s:ro\n' "$1$f" "$f";
+    done
+}
+shim=$(grep_shim_mounts @ROOT@/2.6.32/grep-shim) || exit 1
+mounts="$mounts $shim"
 # shellcheck disable=SC2086 # each mount is one word: the paths have no spaces
 exec docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" $mounts -w "$PWD" otto-kmodcov-kernel:2.6.32 gcov-4.7 "$@"

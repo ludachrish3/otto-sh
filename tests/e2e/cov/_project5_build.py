@@ -37,6 +37,7 @@ Two things both bed e2es need, and one the kmodcov build e2e needs:
   (``test_kmodcov_kernel_builds.py``), not the two e2es named above.
 """
 
+import dataclasses
 import json
 import os
 import re
@@ -568,6 +569,61 @@ DEFAULT_KERNELS_DIR = Path("/home/vagrant/build/kmodcov-kernels")
 Makefile's ``KMODCOV_KERNELS_DIR ?=``). A column's printed ``provision`` remedy is prefixed with
 ``OTTO_KMODCOV_KERNELS_DIR=<dir>`` only when its *kernels_dir* differs from this, so the remedy
 still works when `make kmodcov` was pointed somewhere else."""
+GREP_SHIM_FILES = ("/usr/bin/grep", "/usr/lib/x86_64-linux-gnu/libpcre.so.3")
+"""The grep shim's files, each mounted at this path: ``GREP_SHIM_FILES`` in
+``scripts/provision_kmodcov_kernels.sh``, which a unit test holds equal."""
+_COLUMN_IMAGE_PREFIX = "otto-kmodcov-kernel:"
+
+
+def grep_shim_dir(kernels_dir: Path, image: str) -> Path | None:
+    """Where the grep shim of the column image *image* lives; None for any other image.
+
+    The shim is a workaround for an emulator crash, not part of a column: on a
+    non-x86 machine, where an amd64 column runs under qemu-user, some images'
+    own GNU grep dies on every call, and kbuild then skips genksyms without a
+    word. Provisioning (``scripts/provision_kmodcov_kernels.sh``, ``GREP_SHIM_SOURCE``)
+    probes grep in each column image and, only where it crashes, puts the
+    5.4-amd64 column's grep and its library here. On an x86 machine the probe
+    passes and the directory never exists.
+    """
+    if not image.startswith(_COLUMN_IMAGE_PREFIX):
+        return None
+    return kernels_dir / image.removeprefix(_COLUMN_IMAGE_PREFIX) / "grep-shim"
+
+
+def grep_shim_mounts(shim: Path | None) -> list[str]:
+    """``docker run`` options mounting each of :data:`GREP_SHIM_FILES` from *shim* read-only.
+
+    Nothing when *shim* is None or does not exist: a column whose own grep
+    runs keeps its image exactly as built. Anything there but a link is no shim
+    and raises naming the remedy, and so does a shim whose files are not all
+    regular (no directory, no link), non-empty and, for a program, executable:
+    a grep that cannot start would make kbuild skip genksyms silently again.
+    The same rule as the script's ``grep_shim_mounts``.
+    """
+    if shim is None or not (shim.exists() or shim.is_symlink()):
+        return []
+    remedy = f"`{PROVISION} --grep-shims {shim.parent.name}`"
+    if not shim.is_symlink():
+        raise RuntimeError(
+            f"{shim}: not a grep shim (it is not a link); remove it by hand, then run {remedy}"
+        )
+    mounts: list[str] = []
+    for path in GREP_SHIM_FILES:
+        file = Path(f"{shim}{path}")
+        bad = ""
+        if file.is_symlink() or not file.is_file():
+            bad = "is missing or not a regular file"
+        elif file.stat().st_size == 0:
+            bad = "is empty"
+        elif "/bin/" in path and not os.access(file, os.X_OK):
+            bad = "is not executable"
+        if bad:
+            raise RuntimeError(f"{shim}: incomplete grep shim ({path} {bad}); run {remedy}")
+        mounts += ["-v", f"{file}:{path}:ro"]
+    return mounts
+
+
 ISA_MACHINE = {
     "x86_64": "Advanced Micro Devices X86-64",
     "i386": "Intel 80386",
@@ -642,6 +698,9 @@ class KernelColumn:
     (``KBUILD_EXTRA_SYMBOLS``, 2.6.26 on), ``copy`` (only that module's
     ``Module.symvers`` copied into the consumer's directory, 2.6.18 to 2.6.25) or
     ``none`` (2.6.16: modpost reads the kernel's ``Module.symvers`` alone)."""
+    grep_shim: Path | None = None
+    """The column's grep shim directory (:func:`grep_shim_dir`), mounted when it exists;
+    None for a host build."""
 
 
 def kernel_columns(kernels_dir: Path, cross_kdir: Path) -> list[KernelColumn]:
@@ -723,7 +782,12 @@ def kernel_columns(kernels_dir: Path, cross_kdir: Path) -> list[KernelColumn]:
                 kernel_id.split("-")[0], "extra"
             ),
         )
-    by_id = {c.id: c for c in [cross, oldest, *headers, *guests.values()]}
+    by_id = {
+        c.id: dataclasses.replace(c, grep_shim=grep_shim_dir(kernels_dir, c.image))
+        if c.image
+        else c
+        for c in [cross, oldest, *headers, *guests.values()]
+    }
     return [by_id[kernel_id] for kernel_id in KERNEL_IDS]
 
 
@@ -855,6 +919,25 @@ def run_in_column(
         return subprocess.run(
             argv, cwd=cwd, env={**os.environ, **env}, check=True, capture_output=True, text=True
         )
+    cmd = column_docker_argv(column, argv, cwd=cwd, env=env, mounts=mounts)
+    return subprocess.run(cmd, check=True, capture_output=True, text=True)
+
+
+def column_docker_argv(
+    column: KernelColumn,
+    argv: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    mounts: list[Path],
+) -> list[str]:
+    """The ``docker run`` command that runs *argv* in *column*'s image (see :func:`run_in_column`).
+
+    The column's grep shim, when provisioning installed one, is mounted over the
+    image's own grep: a workaround for an emulator crash on a non-x86 machine
+    (:func:`grep_shim_dir`), absent everywhere else.
+    """
+    assert column.image is not None
     assert column.platform is not None
     cmd = [
         "docker",
@@ -866,6 +949,7 @@ def run_in_column(
         f"{os.getuid()}:{os.getgid()}",
         "-v",
         f"{CHECKOUT_ROOT}:{CHECKOUT_ROOT}:ro",
+        *grep_shim_mounts(column.grep_shim),
         "-w",
         str(cwd),
     ]
@@ -874,7 +958,7 @@ def run_in_column(
     for key, value in env.items():
         cmd += ["-e", f"{key}={value}"]
     cmd += [column.image, *argv]
-    return subprocess.run(cmd, check=True, capture_output=True, text=True)
+    return cmd
 
 
 def tree_mount(column: KernelColumn) -> Path:

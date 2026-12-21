@@ -379,6 +379,46 @@ Building a 4.16-or-newer tree under amd64 emulation on the dev VM fails at
 runs) while generating `scripts/kconfig/lexer.lex.c`. This hits 5.4, 5.15
 and 6.17; the hosted x86_64 workflow is the route for them.
 
+Under the same emulator, GNU grep in the `5.15-amd64` and `6.17-amd64-gnu`
+images crashes on every call, even `grep --version`. kbuild then skips
+`genksyms` without a message, and a module built against a kernel with
+`CONFIG_MODVERSIONS=y` exports no symbol versions. The fix is a grep shim,
+a workaround that changes no image. Provisioning runs `grep --version`
+in each column image it sets up. Where that fails, it copies the grep of
+the `5.4-amd64` image (GNU grep 3.4, which runs under the emulator) and the
+`libpcre.so.3` it needs into `$OTTO_KMODCOV_KERNELS_DIR/<column>/grep-shim/`.
+That path is a link to a directory beside it that the script made and marked,
+and a new shim replaces the old one in a single rename, so a build that starts
+meanwhile finds one or the other.
+Every container that runs in that column, from the test harness, the gcov
+wrappers or the script itself, then mounts these two files read-only over the
+image's own. Those columns build with grep 3.4 instead of their image's
+grep. A shim that is missing a file, or whose grep is not executable, is
+refused, never mounted in part.
+Where the probe passes, there is no shim and nothing is mounted. On an
+x86_64 machine the probe always passes, so no column there gets a shim. A
+probe that ends with any status other than the crash's own (139), such as a
+docker error or a timeout, is refused and changes nothing.
+`scripts/build_kmodcov_guest_images.py` never uses the shim: the published
+guests are built on x86_64.
+`scripts/provision_kmodcov_kernels.sh --grep-shims [<column>...]`, given
+first, does this step alone, for the given columns or for every column
+image present.
+
+The grep shim has these limits:
+
+- Anything at the shim path that the script did not make, such as a plain
+  directory or a link to an unmarked one, is refused, and nothing is changed.
+  Remove it by hand, then run `--grep-shims` again.
+- The replaced directory stays until the next replacement, for a build that was
+  already reading it. A build that spans two replacements can still lose it. A
+  replacement happens only when the shim's content changes.
+- When an image's own grep starts to work, its shim is removed at once. A build
+  that is just starting in that column can fail.
+- Nothing coordinates two provisioning runs of one column. Two at the same
+  moment can leave an unused `grep-shim.<random>` directory behind. Remove it by
+  hand.
+
 ### The 6.17 module-build column
 
 Ubuntu 25.10 makes the Rust core utilities the default: `/usr/bin/ls` and

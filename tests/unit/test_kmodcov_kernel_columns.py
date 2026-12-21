@@ -26,6 +26,7 @@ from tests.e2e.cov._project5_build import (
     KernelColumn,
     assert_bracketed,
     column_compiler_version,
+    column_docker_argv,
     column_env,
     column_prerequisite_error,
     compiler_version_from_banner,
@@ -117,6 +118,63 @@ def test_a_non_default_kernels_dir_names_itself_in_the_provision_remedy():
     # The cross column's own recipe never goes through the script, so it is unaffected.
     cross = kernel_column(CROSS_KERNEL, kernels_dir=non_default, cross_kdir=CROSS)
     assert "OTTO_KMODCOV_KERNELS_DIR" not in cross.provision
+
+
+def _shim(kernels: Path, column: str) -> Path:
+    shim = kernels / column / "grep-shim"
+    for rel in ("usr/bin/grep", "usr/lib/x86_64-linux-gnu/libpcre.so.3"):
+        file = shim.with_name("grep-shim.made") / rel
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"x")
+        file.chmod(0o755)
+    shim.symlink_to("grep-shim.made")
+    return shim
+
+
+def _argv(column: KernelColumn) -> "list[str]":
+    return column_docker_argv(
+        column, ["make"], cwd=Path("/w"), env={"KDIR": "/k"}, mounts=[Path("/w")]
+    )
+
+
+def test_every_image_column_names_its_grep_shim_and_the_host_build_none():
+    for c in kernel_columns(KERNELS, CROSS):
+        if c.image is None:
+            assert c.grep_shim is None
+        else:
+            assert c.grep_shim == KERNELS / c.image.split(":", 1)[1] / "grep-shim", c.id
+
+
+def test_a_column_without_a_grep_shim_runs_its_image_exactly_as_built(tmp_path: Path):
+    """No shim directory (always, on an x86 machine): no mount over anything in the image."""
+    column = kernel_column("5.15-x86_64-plain", kernels_dir=tmp_path, cross_kdir=CROSS)
+    argv = _argv(column)
+    assert not any(a.endswith(":ro") and "grep-shim" in a for a in argv)
+    assert argv[-2:] == [column.image, "make"]
+
+
+def test_a_column_with_a_grep_shim_mounts_each_file_read_only_at_its_path(tmp_path: Path):
+    column = kernel_column("5.15-x86_64-plain", kernels_dir=tmp_path, cross_kdir=CROSS)
+    assert column.image == "otto-kmodcov-kernel:5.15-amd64"
+    shim = _shim(tmp_path, "5.15-amd64")
+    argv = _argv(column)
+    lib = "usr/lib/x86_64-linux-gnu/libpcre.so.3"
+    for spec in (f"{shim}/usr/bin/grep:/usr/bin/grep:ro", f"{shim}/{lib}:/{lib}:ro"):
+        assert spec in argv
+        assert argv[argv.index(spec) - 1] == "-v"
+        assert argv.index(spec) < argv.index(column.image)
+    # Another column's shim is not this column's.
+    other = kernel_column("5.4-x86_64-plain", kernels_dir=tmp_path, cross_kdir=CROSS)
+    assert not any("grep-shim" in a for a in _argv(other))
+
+
+def test_a_column_with_an_incomplete_grep_shim_refuses_to_run(tmp_path: Path):
+    """grep mounted without its library would fail to load and kbuild skip genksyms again."""
+    column = kernel_column("6.17-x86_64-plain", kernels_dir=tmp_path, cross_kdir=CROSS)
+    shim = _shim(tmp_path, "6.17-amd64-gnu")
+    (shim / "usr/lib/x86_64-linux-gnu/libpcre.so.3").unlink()
+    with pytest.raises(RuntimeError, match=r"--grep-shims 6\.17-amd64-gnu"):
+        _argv(column)
 
 
 def test_tree_mount_covers_the_headers_symlink_farms_usr_src():

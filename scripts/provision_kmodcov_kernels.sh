@@ -4,6 +4,7 @@
 #   scripts/provision_kmodcov_kernels.sh [<id>...]   # default: the columns and the published guest trees
 #   scripts/provision_kmodcov_kernels.sh --list      # the pin table, no network, no docker
 #   scripts/provision_kmodcov_kernels.sh --clear-trees <id>...   # drop fetched guest trees
+#   scripts/provision_kmodcov_kernels.sh --grep-shims [<column>...]   # only the grep shims (below)
 #
 # For each kernel, idempotently, under ${OTTO_KMODCOV_KERNELS_DIR:-/home/vagrant/build/kmodcov-kernels}/<id>/:
 #   1. fetch its files into _downloads/ and verify each against the sha256 pinned here;
@@ -154,6 +155,28 @@ TOOLCHAINS_DIR="${BASH_SOURCE[0]%/*}/kmodcov_guests/toolchains"
 MODULE_BUILD_COLUMNS=(6.17-amd64-gnu)
 GNU_PATH="/usr/local/gnubin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 GNU_SMOKE_SECONDS=60
+# The grep shim: a workaround for an emulator crash, not part of any column's recipe. On a
+# non-x86 machine the amd64 columns run under qemu-user, and there (qemu-user 8.2.2 on arm64,
+# measured) the GNU grep of 5.15-amd64 (3.7) and 6.17-amd64-gnu (3.11) dies with SIGSEGV on
+# every call, even `grep --version`. kbuild's `objdump -h $@ | grep -q __ksymtab` is then false,
+# genksyms is skipped without a word, and a module built on a CONFIG_MODVERSIONS kernel exports
+# no CRCs. One fixed rule: provisioning runs `grep --version` in each column image it sets up;
+# where grep crashes, it copies 5.4-amd64's grep (GNU grep 3.4, which runs under the same
+# emulator) and the libpcre it links into $ROOT/<column>/grep-shim/, each file at its path
+# relative to /, and every launcher mounts each file there read-only over the image's own
+# (grep_shim_mounts; a shim missing a file is refused, never mounted in part). The guest-image
+# builder (scripts/build_kmodcov_guest_images.py) never uses it: the published guests are
+# built on x86. This changes those columns' build environment (grep 3.4 instead of the
+# image's grep) only where the image's grep cannot run at all; where the probe passes -- always
+# on an x86 machine -- there is no shim and nothing is mounted. The images are never changed.
+GREP_SHIM_SOURCE=5.4-amd64
+# The shim's files, named once (tests/e2e/cov/_project5_build.py mirrors them); a plain
+# string, because the POSIX gcov wrapper carries it too. The library path is the x86_64
+# userland's: an i386 (-m32) build runs the same amd64 userland's grep.
+GREP_SHIM_FILES="/usr/bin/grep /usr/lib/x86_64-linux-gnu/libpcre.so.3"
+GREP_PROBE_SECONDS=120
+# What the probe exits with in both images whose grep crashes: 128 + SIGSEGV, through sh.
+GREP_CRASH_STATUS=139
 # The Rust tools with no GNU version, measured in the 25.10 base: they stay Rust. A new entry
 # means someone checked that kbuild and the module builds never call that tool.
 GNU_RUST_ONLY="b3sum hashsum sha3-224sum sha3-256sum sha3-384sum sha3-512sum sha3sum shake128sum shake256sum"
@@ -371,6 +394,7 @@ column_field() { # <id> <n>: the n-th |-separated field of the id's row; pure ba
 
 usage_text() {
   printf 'usage: %s [--list] [--help] [--clear-trees] [<id>...]   ids: %s\n' "$0" "$(all_ids | tr '\n' ' ')"
+  printf '       %s --grep-shims [<column>...]   only the grep shims; --grep-shims must come first\n' "$0"
   printf 'guest build columns: %s\n' "${GUEST_BUILD_COLUMNS[*]}"
   printf 'module-build columns: %s (6.17-amd64 with GNU coreutils first, which build on an arm64 machine under emulation)\n' "${MODULE_BUILD_COLUMNS[*]}"
 }
@@ -692,10 +716,11 @@ prepare_tree() { # <id> <recipe>
     # Mirror-only: the column image must be the one built or loaded here, never pulled.
     local pull=()
     if [ "${OTTO_KMODCOV_NO_PULL:-}" = 1 ]; then pull=(--pull never); fi
+    local shim=(); grep_shim_args "$(grep_shim_dir "$id")" shim
     local name; name=$(prep_container "$id")
     remove_stale_container "$name"
     local labels=(); mapfile -t labels < <(container_labels)
-    docker run --rm --name "$name" "${labels[@]}" "${pull[@]}" --platform "$platform" --user "$(id -u):$(id -g)" -v "$dir/src:$dir/src" -w "$tree" "$image" \
+    docker run --rm --name "$name" "${labels[@]}" "${pull[@]}" "${shim[@]}" --platform "$platform" --user "$(id -u):$(id -g)" -v "$dir/src:$dir/src" -w "$tree" "$image" \
       make CC=gcc-4.7 HOSTCC=gcc-4.7 defconfig modules_prepare > "$dir/prepare.log" 2>&1 \
       || { tail -30 "$dir/prepare.log" >&2; echo "$tree: modules_prepare failed (log: $dir/prepare.log)" >&2; exit 1; }
   else
@@ -753,12 +778,228 @@ for arg in "\$@"; do
       if [ -L "\$notes" ]; then mount_ro "\$(dirname "\$(readlink -f "\$notes")")"; fi ;;
   esac
 done
+# The column's grep shim, when provisioning installed one (GREP_SHIM_SOURCE in
+# scripts/provision_kmodcov_kernels.sh says why): its files mounted read-only.
+GREP_SHIM_FILES="$GREP_SHIM_FILES"
+$(declare -f grep_shim_mounts)
+shim=\$(grep_shim_mounts $(grep_shim_dir "$column")) || exit 1
+mounts="\$mounts \$shim"
 # shellcheck disable=SC2086 # each mount is one word: the paths have no spaces
 exec docker run --rm --platform $platform --user "\$(id -u):\$(id -g)" \$mounts -w "\$PWD" $IMAGE_PREFIX:$column $tool "\$@"
 WRAPPER
   chmod 0755 "$wrapper.part"
   mv "$wrapper.part" "$wrapper"
   echo "$wrapper: written"
+}
+
+grep_shim_dir() { # <column>: where the column's grep shim lives when it has one: a link to the
+                  # directory beside it that holds the files (publish_grep_shim)
+  printf '%s/%s/grep-shim\n' "$ROOT" "$1"
+}
+
+# <shim>: the read-only bind mounts of GREP_SHIM_FILES from the shim, one docker word per line
+# (`-v`, then `<shim><file>:<file>:ro`); nothing when the path does not exist. Anything but a
+# link is no shim and fails naming the remedy, and so does a shim whose files are not all regular
+# (no directory, no link), non-empty and, for a program, executable: a grep that cannot start
+# would let kbuild skip genksyms silently again. POSIX sh, because write_gcov_wrapper copies it
+# (and GREP_SHIM_FILES) into the wrapper it writes.
+grep_shim_mounts() {
+  [ -e "$1" ] || [ -L "$1" ] || return 0
+  g=${1%/grep-shim}
+  if [ ! -L "$1" ]; then
+    echo "$1: not a grep shim (it is not a link); remove it by hand, then run scripts/provision_kmodcov_kernels.sh --grep-shims ${g##*/}" >&2
+    return 1
+  fi
+  for f in $GREP_SHIM_FILES; do
+    bad=
+    if [ -L "$1$f" ] || [ ! -f "$1$f" ]; then bad="is missing or not a regular file"
+    elif [ ! -s "$1$f" ]; then bad="is empty"
+    else case "$f" in */bin/*) [ -x "$1$f" ] || bad="is not executable" ;; esac
+    fi
+    if [ -n "$bad" ]; then
+      echo "$1: incomplete grep shim ($f $bad); run scripts/provision_kmodcov_kernels.sh --grep-shims ${g##*/}" >&2
+      return 1
+    fi
+  done
+  for f in $GREP_SHIM_FILES; do printf -- '-v\n%s:%s:ro\n' "$1$f" "$f"; done
+}
+
+grep_shim_args() { # <shim dir> <array name>: grep_shim_mounts into a bash array; exits on a bad shim
+  local out
+  out=$(grep_shim_mounts "$1") || exit 1
+  if [ -n "$out" ]; then mapfile -t "$2" <<<"$out"; fi
+}
+
+image_present() { # <image>: 0 when docker has it, 1 when it does not; exits when docker cannot say
+  local err
+  if err=$(docker image inspect "$1" 2>&1 >/dev/null); then return 0; fi
+  case "$err" in *"No such image"*) return 1 ;; esac
+  echo "$1: docker image inspect failed: $err" >&2; exit 1
+}
+
+# A shim is a link to a generation: a directory beside it, <shim>.<random>, that this script made
+# with mktemp -d and marked before publishing it (begin_generation). A launcher reads through the
+# link, so it finds the whole old shim or the whole new one. The generation just replaced is kept,
+# named in the new one's `previous` file, until the next replacement: a container that was
+# starting may have followed the link already.
+# Anything else at the shim path, or named by `previous`, is refused before anything is changed
+# (check_grep_shim): the script writes only into the directory it has just made.
+# Accepted limits: a reader that spans two replacements can lose its generation (a replacement
+# happens only when the shim's content changes); a shim is removed at once, with its generations,
+# when the image's own grep starts to run; there is no lock between provisioners, so two at the
+# same moment can leave an unused generation behind.
+SHIM_STAGE="" # this run's generation while it is built and published; the link to it waits at
+              # $SHIM_STAGE.link, and publishing takes that link away
+
+# The ownership mark names the directory too, so a copy of a generation does not pass for one.
+generation_mark() { printf 'made by scripts/provision_kmodcov_kernels.sh as %s\n' "$1"; } # <name>
+
+begin_generation() { # <shim>: SHIM_STAGE, a new marked directory beside the shim, and the link to it
+  local dir
+  dir=$(mktemp -d "$1.XXXXXX")
+  { chmod 0755 "$dir" && generation_mark "${dir##*/}" > "$dir/.generation" && ln -sT "${dir##*/}" "$dir.link"; } \
+    || { rm -rf "$dir"; shim_failed "$dir: could not start a new grep shim; nothing was changed"; }
+  SHIM_STAGE=$dir
+}
+
+drop_shim_stage() { # on every exit during an install: remove this run's unpublished generation
+  # Published once our link has left its temporary path: a reader may be in the generation, even
+  # if another run has replaced it since.
+  if [ -n "$SHIM_STAGE" ] && [ "$(readlink "$SHIM_STAGE.link")" = "${SHIM_STAGE##*/}" ]; then
+    rm -f "$SHIM_STAGE.link"; rm -rf "$SHIM_STAGE"
+  fi
+}
+
+owns_generation() { # <shim> <name>: 0 when the name is a generation this script made
+  local dir="${1%/*}/$2" mark
+  case "$2" in ""|*/*) return 1 ;; esac
+  [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "$dir/.generation" ] && [ ! -L "$dir/.generation" ] || return 1
+  mark=$(cat "$dir/.generation") || return 1
+  [ "$mark" = "$(generation_mark "$2")" ]
+}
+
+check_grep_shim() { # <shim>: SHIM_OLD and SHIM_OLDER, the generations the shim names ("" for
+                    # none); exits, changing nothing, unless this script made all of it
+  local live=$1 bad=""
+  SHIM_OLD=""; SHIM_OLDER=""
+  [ -e "$live" ] || [ -L "$live" ] || return 0
+  if [ ! -L "$live" ] || ! SHIM_OLD=$(readlink "$live") || ! owns_generation "$live" "$SHIM_OLD"; then
+    bad="$live: not a grep shim this script made"
+  elif [ -L "$live/previous" ] || { [ -e "$live/previous" ] && [ ! -f "$live/previous" ]; }; then
+    bad="$live/previous: not a record this script made"
+  elif [ -e "$live/previous" ]; then
+    SHIM_OLDER=$(cat "$live/previous") || bad="$live/previous: cannot be read"
+    # One that is gone was removed by another provisioner, or by hand.
+    if [[ "$SHIM_OLDER" != */* ]] && [ ! -e "${live%/*}/$SHIM_OLDER" ] && [ ! -L "${live%/*}/$SHIM_OLDER" ]; then
+      SHIM_OLDER=""
+    elif [ -z "$bad" ] && ! owns_generation "$live" "$SHIM_OLDER"; then
+      bad="$live/previous names ${live%/*}/$SHIM_OLDER, which this script did not make"
+    fi
+  fi
+  [ -z "$bad" ] || shim_failed "$bad; nothing was changed. Remove it by hand when nothing builds in this column, then run --grep-shims again"
+}
+
+drop_generation() { # <shim> <name>: remove a generation, if this script made it
+  if owns_generation "$1" "$2"; then rm -rf "${1%/*}/${2:?}"; fi
+}
+
+publish_grep_shim() { # <shim>: point the shim link at SHIM_STAGE; the path is never absent
+  check_grep_shim "$1"
+  if [ -n "$SHIM_OLD" ]; then printf '%s\n' "$SHIM_OLD" > "$SHIM_STAGE/previous"; fi
+  # -T: over the link itself, never into the directory it names.
+  mv -fT "$SHIM_STAGE.link" "$1" || shim_failed "$1: could not publish the new shim; the shim is unchanged"
+  if [ "$SHIM_OLDER" != "$SHIM_OLD" ]; then drop_generation "$1" "$SHIM_OLDER"; fi
+}
+
+remove_grep_shim() { # <shim>: gone in one unlink, then its generations
+  check_grep_shim "$1"
+  rm -f "$1"; drop_generation "$1" "$SHIM_OLD"; drop_generation "$1" "$SHIM_OLDER"
+}
+
+shim_failed() { # <message>: the shim install stops; its exit trap removes what was not published
+  echo "$1" >&2; exit 1
+}
+
+shim_run() { # <name> <docker run args...>: bounded, named; a timed-out container is removed
+  local name=$1 rc=0 labels=(); shift
+  mapfile -t labels < <(container_labels)
+  timeout -k 10 "$GREP_PROBE_SECONDS" docker run --rm --name "$name" "${labels[@]}" --pull never --network none "$@" || rc=$?
+  if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then docker rm -f "$name" >/dev/null 2>&1 || true; fi
+  return "$rc"
+}
+
+install_grep_shim() { # <column>: probe the image's grep; shim it only where grep crashes
+  local column=$1 image platform shim source file out rc=0 name
+  image="$IMAGE_PREFIX:$column"; platform=$(column_field "$column" 2); shim=$(grep_shim_dir "$column")
+  # This run's own names: another provisioner of the column never meets, or removes, them.
+  name="otto-kmodcov-grep-$(kernels_digest)-$column-$$-$RANDOM"
+  image_present "$image" \
+    || { echo "$image: not present; provision the column first (nothing about its grep shim changed)" >&2; exit 1; }
+  if [ "$platform" = linux/amd64 ] && [ ! -e "$PROVISION_BINFMT_CHECK" ]; then
+    echo "$column runs amd64 under emulation: install qemu-user-static and binfmt-support (no $PROVISION_BINFMT_CHECK)" >&2; exit 1
+  fi
+  check_grep_shim "$shim"
+  # Through sh, never as the container's PID 1: qemu-user's crash kills its own process with
+  # SIGSEGV, which PID 1 ignores, so a crashing grep run directly hangs instead of failing.
+  # Only GREP_CRASH_STATUS takes the shim. A timeout (124, 137), an interrupted probe (130, 143),
+  # docker's own failures (125-127) and every other status are refused and change nothing.
+  shim_run "$name-probe" --platform "$platform" "$image" sh -c 'grep --version >/dev/null' >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0)
+      if [ -L "$shim" ]; then remove_grep_shim "$shim"; echo "$shim: removed (the image's own grep runs)"; fi
+      return 0 ;;
+    124|137) echo "$image: the grep probe did not finish in ${GREP_PROBE_SECONDS}s, or was killed; its grep shim is unchanged" >&2; exit 1 ;;
+    "$GREP_CRASH_STATUS") ;;
+    *) echo "$image: the grep probe failed (docker exit $rc), and only exit $GREP_CRASH_STATUS is the known crash of grep; its grep shim is unchanged" >&2; exit 1 ;;
+  esac
+  [ "$column" != "$GREP_SHIM_SOURCE" ] \
+    || { echo "$image: grep crashes in the image (exit $rc), and it is the grep shim's own source" >&2; exit 1; }
+  echo "$image: grep crashes in the image (exit $rc); mounting $GREP_SHIM_SOURCE's grep over it"
+  source="$IMAGE_PREFIX:$GREP_SHIM_SOURCE"
+  image_present "$source" || ensure_column_image "$GREP_SHIM_SOURCE"
+  mkdir -p "${shim%/*}"
+  trap drop_shim_stage EXIT; trap 'exit 130' INT TERM
+  begin_generation "$shim"
+  # cp -L: the library is a link to libpcre.so.3.<minor> in the source image.
+  # shellcheck disable=SC2016,SC2086 # expanded by the container's shell; the paths have no spaces
+  shim_run "$name-copy" --platform linux/amd64 --user "$(id -u):$(id -g)" -v "$SHIM_STAGE:/out" "$source" \
+      sh -c 'set -e; for f in "$@"; do mkdir -p "/out${f%/*}"; cp -L "$f" "/out$f"; done' sh $GREP_SHIM_FILES \
+    || shim_failed "$source: could not copy $GREP_SHIM_FILES out of the image"
+  out=$(grep_shim_mounts "$SHIM_STAGE.link") || shim_failed "$source: its copied grep is not usable; nothing installed"
+  local mounts=(); mapfile -t mounts <<<"$out"
+  # The shim must cure the crash for the test kbuild relies on, not just print a version.
+  # shellcheck disable=SC2016 # expanded by the container's shell
+  shim_run "$name-check" --platform "$platform" "${mounts[@]}" \
+      "$image" sh -c 'grep --version >/dev/null && echo __ksymtab | grep -q __ksymtab' >/dev/null 2>&1 \
+    || shim_failed "$image: $GREP_SHIM_SOURCE's grep does not run in it either; nothing installed"
+  # The same bytes in a shim the launchers accept: keep it in place.
+  local same=1
+  grep_shim_mounts "$shim" >/dev/null 2>&1 || same=0
+  for file in $GREP_SHIM_FILES; do cmp -s "$SHIM_STAGE$file" "$shim$file" || same=0; done
+  if [ "$same" = 1 ]; then
+    drop_shim_stage
+    echo "$shim: unchanged"
+  else
+    publish_grep_shim "$shim"
+    echo "$shim: installed"
+  fi
+  trap - EXIT INT TERM; SHIM_STAGE=""
+}
+
+grep_shims() { # [<column>...]: only the grep shims; no column = every column image present here
+  local columns=("$@") column
+  require docker docker.io
+  if [ ${#columns[@]} -eq 0 ]; then
+    for column in "${inventory[@]}" "${GUEST_BUILD_COLUMNS[@]}" "${MODULE_BUILD_COLUMNS[@]}"; do
+      is_guest "$column" && continue
+      [[ " ${columns[*]} " == *" $column "* ]] && continue
+      if image_present "$IMAGE_PREFIX:$column"; then columns+=("$column"); fi
+    done
+  fi
+  for column in "${columns[@]}"; do
+    column_field "$column" 1 >/dev/null || { echo "$column is not a column" >&2; exit 1; }
+    install_grep_shim "$column"
+  done
 }
 
 ensure_column_image() { # <column>: the image a guest tree builds in, built once per run
@@ -844,11 +1085,13 @@ provision() { # <id>
     || { echo "$id: context_pins_for ($ctx_n) + tree_pins_for ($tree_n) != downloads_for ($total) -- every pin line must belong to exactly one" >&2; exit 1; }
   recipe=$(recipe_for "$id")
   build_image "$id" "$recipe"
+  install_grep_shim "$id"
   if [ "$(column_field "$id" 5)" != - ]; then prepare_tree "$id" "$recipe"; fi
 }
 
 main() {
   local ids=() columns=() arg clear=0 column
+  if [ "${1:-}" = --grep-shims ]; then shift; grep_shims "$@"; exit 0; fi
   for arg in "$@"; do
     case "$arg" in
       --list) list_table; exit 0 ;;
@@ -900,7 +1143,7 @@ main() {
       write_gcov_wrapper "$column" "$(guest_gcov_of_column "$column")"
     done
     provision_clang
-    for column in "${columns[@]}"; do ensure_column_image "$column"; done
+    for column in "${columns[@]}"; do ensure_column_image "$column"; install_grep_shim "$column"; done
   fi
   for arg in "${ids[@]}"; do
     if is_guest "$arg"; then provision_guest "$arg"; else provision "$arg"; fi
