@@ -55,6 +55,17 @@ def test_releases_are_the_recipe_versions_of_the_published_guests():
         "kg515-32-gcov": "5.15.227",
         "kg617-64": "6.17.13",
         "kg617-64-gcov": "6.17.13",
+        "kg2616-64-plain": "2.6.16.62",
+        "kg2616-32-plain": "2.6.16.62",
+        "kg2625-64-plain": "2.6.25.20",
+        "kg2625-32-plain": "2.6.25.20",
+        "kg2632-64-plain": "2.6.32.71",
+        "kg313-64-plain": "3.13.11",
+        "kg44-64-plain": "4.4.302",
+        "kg54-64-plain": "5.4.302",
+        "kg515-64-plain": "5.15.227",
+        "kg515-32-plain": "5.15.227",
+        "kg617-64-plain": "6.17.13",
     }
 
 
@@ -306,12 +317,12 @@ def _support_file(tmp_path, monkeypatch, data: dict) -> None:
     monkeypatch.setattr(kmodcov_routes, "ROUTE_SUPPORT", path)
 
 
-def test_every_base_guest_tree_has_a_clang_route_verdict():
+def test_every_base_and_plain_guest_tree_has_a_clang_route_verdict():
     recipe = kmodcov_guests.load_guest_recipe()
     bases = [
         g
         for g in kmodcov_guests.guest_ids(recipe)
-        if "variant" not in kmodcov_guests.kernel_entry(recipe, g)
+        if kmodcov_guests.kernel_entry(recipe, g).get("variant") in (None, "plain")
     ]
     trees = [kmodcov_guests.tree_id(g, recipe) for g in bases]
     assert sorted(kmodcov_routes.route_support()) == sorted(trees)

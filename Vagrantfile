@@ -2265,12 +2265,12 @@ EOF
     end
 
     # The old-kernel kmodcov guests on test1 (docs/architecture/subsystems/
-    # kmodcov-guests.md): seventeen QEMU guests, one per kernel the kmodcov
-    # suite proves (from 3.13 on, each base then its kernel-gcov twin), each on
-    # its own /30 through a TAP. Booted on demand by the suite
-    # through the kmodcov-guest@<id> template, never at boot, so nothing here is
-    # enabled or started. Images come from the pinned release only, through
-    # tests/_fixtures/kmodcov_guests.py, which reads and checks
+    # kmodcov-guests.md): twenty-eight QEMU guests, one per kernel the kmodcov
+    # suite proves (from 3.13 on, each base then its kernel-gcov twin), each
+    # followed by its plain build, each on its own /30 through a TAP. Booted on
+    # demand by the suite through the kmodcov-guest@<id> template, never at
+    # boot, so nothing here is enabled or started. Images come from the pinned
+    # release only, through tests/_fixtures/kmodcov_guests.py, which reads and checks
     # tests/_fixtures/kmodcov_guest_pins.json itself: no hash is restated here.
     # Idempotent: the helper refetches only a file whose sha256 is not the pin,
     # a copy is replaced only when it differs, and a TAP is added only if absent.
@@ -2326,22 +2326,33 @@ EOF
             # kernel command line) the fetch helper reads from
             # scripts/kmodcov_guests/recipe.json.
             for entry in "kg2616-64:203.0.113.65:203.0.113.66:kgeth-1:2460" \
+                         "kg2616-64-plain:203.0.113.193:203.0.113.194:kgeth-18:2477" \
                          "kg2616-32:203.0.113.69:203.0.113.70:kgeth-2:2461" \
+                         "kg2616-32-plain:203.0.113.197:203.0.113.198:kgeth-19:2478" \
                          "kg2625-64:203.0.113.73:203.0.113.74:kgeth-3:2462" \
+                         "kg2625-64-plain:203.0.113.201:203.0.113.202:kgeth-20:2479" \
                          "kg2625-32:203.0.113.77:203.0.113.78:kgeth-4:2463" \
+                         "kg2625-32-plain:203.0.113.205:203.0.113.206:kgeth-21:2480" \
                          "kg2632-64:203.0.113.81:203.0.113.82:kgeth-5:2464" \
+                         "kg2632-64-plain:203.0.113.209:203.0.113.210:kgeth-22:2481" \
                          "kg313-64:203.0.113.129:203.0.113.130:kgeth-6:2465" \
                          "kg313-64-gcov:203.0.113.133:203.0.113.134:kgeth-7:2466" \
+                         "kg313-64-plain:203.0.113.213:203.0.113.214:kgeth-23:2482" \
                          "kg44-64:203.0.113.137:203.0.113.138:kgeth-8:2467" \
                          "kg44-64-gcov:203.0.113.141:203.0.113.142:kgeth-9:2468" \
+                         "kg44-64-plain:203.0.113.217:203.0.113.218:kgeth-24:2483" \
                          "kg54-64:203.0.113.145:203.0.113.146:kgeth-10:2469" \
                          "kg54-64-gcov:203.0.113.149:203.0.113.150:kgeth-11:2470" \
+                         "kg54-64-plain:203.0.113.221:203.0.113.222:kgeth-25:2484" \
                          "kg515-64:203.0.113.153:203.0.113.154:kgeth-12:2471" \
                          "kg515-64-gcov:203.0.113.157:203.0.113.158:kgeth-13:2472" \
+                         "kg515-64-plain:203.0.113.225:203.0.113.226:kgeth-26:2485" \
                          "kg515-32:203.0.113.161:203.0.113.162:kgeth-14:2473" \
                          "kg515-32-gcov:203.0.113.165:203.0.113.166:kgeth-15:2474" \
+                         "kg515-32-plain:203.0.113.229:203.0.113.230:kgeth-27:2486" \
                          "kg617-64:203.0.113.169:203.0.113.170:kgeth-16:2475" \
-                         "kg617-64-gcov:203.0.113.173:203.0.113.174:kgeth-17:2476"; do
+                         "kg617-64-gcov:203.0.113.173:203.0.113.174:kgeth-17:2476" \
+                         "kg617-64-plain:203.0.113.233:203.0.113.234:kgeth-28:2487"; do
                 IFS=: read -r id hip gip tap port <<< "$entry"
                 install -d -o vagrant -g vagrant "$D/$id"
                 # set -e does not see a failure inside a for list, so ask once

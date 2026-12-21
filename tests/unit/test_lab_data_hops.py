@@ -125,7 +125,7 @@ def test_the_chaos_guest_hops_through_test4(tech: str) -> None:
 
 @pytest.mark.parametrize("tech", _TECHS)
 def test_the_kmodcov_guests_hop_through_test1(tech: str) -> None:
-    """The third carve-out: exactly the seventeen kmodcov guests hop, through test1."""
+    """The third carve-out: exactly the twenty-eight kmodcov guests hop, through test1."""
     hosts = flat_hosts(tech, with_labs=True)
     guests = [h for h in hosts if _is_kmodcov_guest(h)]
     expected = _KMODCOV_GUESTS if tech in _KMODCOV_TECHS else ()

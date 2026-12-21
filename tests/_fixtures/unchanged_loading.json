@@ -1256,6 +1256,47 @@
     },
     "kmodcov": {
       "hosts": {
+        "kg2616-32-plain-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": false,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 2478,
+            "rows": 24,
+            "server": "test1",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "kg2616-32-plain",
+          "hop": "test1",
+          "id": "kg2616-32-plain-qemu",
+          "interfaces": {
+            "eth0": {
+              "ip": "203.0.113.198",
+              "subnet": "203.0.113.196/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.198",
+          "lab_info": "kmodcov",
+          "logins": [
+            "root"
+          ],
+          "os_type": "busybox",
+          "resources": [],
+          "source_lab": "kmodcov"
+        },
         "kg2616-32-qemu": {
           "class": "UnixHost",
           "console_options": {
@@ -1289,6 +1330,47 @@
           "inventory_backend": "",
           "inventory_key": "",
           "ip": "203.0.113.70",
+          "lab_info": "kmodcov",
+          "logins": [
+            "root"
+          ],
+          "os_type": "busybox",
+          "resources": [],
+          "source_lab": "kmodcov"
+        },
+        "kg2616-64-plain-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": false,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 2477,
+            "rows": 24,
+            "server": "test1",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "kg2616-64-plain",
+          "hop": "test1",
+          "id": "kg2616-64-plain-qemu",
+          "interfaces": {
+            "eth0": {
+              "ip": "203.0.113.194",
+              "subnet": "203.0.113.192/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.194",
           "lab_info": "kmodcov",
           "logins": [
             "root"
@@ -1338,6 +1420,47 @@
           "resources": [],
           "source_lab": "kmodcov"
         },
+        "kg2625-32-plain-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": false,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 2480,
+            "rows": 24,
+            "server": "test1",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "kg2625-32-plain",
+          "hop": "test1",
+          "id": "kg2625-32-plain-qemu",
+          "interfaces": {
+            "eth0": {
+              "ip": "203.0.113.206",
+              "subnet": "203.0.113.204/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.206",
+          "lab_info": "kmodcov",
+          "logins": [
+            "root"
+          ],
+          "os_type": "busybox",
+          "resources": [],
+          "source_lab": "kmodcov"
+        },
         "kg2625-32-qemu": {
           "class": "UnixHost",
           "console_options": {
@@ -1379,6 +1502,47 @@
           "resources": [],
           "source_lab": "kmodcov"
         },
+        "kg2625-64-plain-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": false,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 2479,
+            "rows": 24,
+            "server": "test1",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "kg2625-64-plain",
+          "hop": "test1",
+          "id": "kg2625-64-plain-qemu",
+          "interfaces": {
+            "eth0": {
+              "ip": "203.0.113.202",
+              "subnet": "203.0.113.200/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.202",
+          "lab_info": "kmodcov",
+          "logins": [
+            "root"
+          ],
+          "os_type": "busybox",
+          "resources": [],
+          "source_lab": "kmodcov"
+        },
         "kg2625-64-qemu": {
           "class": "UnixHost",
           "console_options": {
@@ -1412,6 +1576,47 @@
           "inventory_backend": "",
           "inventory_key": "",
           "ip": "203.0.113.74",
+          "lab_info": "kmodcov",
+          "logins": [
+            "root"
+          ],
+          "os_type": "busybox",
+          "resources": [],
+          "source_lab": "kmodcov"
+        },
+        "kg2632-64-plain-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": false,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 2481,
+            "rows": 24,
+            "server": "test1",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "kg2632-64-plain",
+          "hop": "test1",
+          "id": "kg2632-64-plain-qemu",
+          "interfaces": {
+            "eth0": {
+              "ip": "203.0.113.210",
+              "subnet": "203.0.113.208/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.210",
           "lab_info": "kmodcov",
           "logins": [
             "root"
@@ -1502,6 +1707,47 @@
           "resources": [],
           "source_lab": "kmodcov"
         },
+        "kg313-64-plain-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": false,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 2482,
+            "rows": 24,
+            "server": "test1",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "kg313-64-plain",
+          "hop": "test1",
+          "id": "kg313-64-plain-qemu",
+          "interfaces": {
+            "eth0": {
+              "ip": "203.0.113.214",
+              "subnet": "203.0.113.212/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.214",
+          "lab_info": "kmodcov",
+          "logins": [
+            "root"
+          ],
+          "os_type": "busybox",
+          "resources": [],
+          "source_lab": "kmodcov"
+        },
         "kg313-64-qemu": {
           "class": "UnixHost",
           "console_options": {
@@ -1576,6 +1822,47 @@
           "inventory_backend": "",
           "inventory_key": "",
           "ip": "203.0.113.142",
+          "lab_info": "kmodcov",
+          "logins": [
+            "root"
+          ],
+          "os_type": "busybox",
+          "resources": [],
+          "source_lab": "kmodcov"
+        },
+        "kg44-64-plain-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": false,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 2483,
+            "rows": 24,
+            "server": "test1",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "kg44-64-plain",
+          "hop": "test1",
+          "id": "kg44-64-plain-qemu",
+          "interfaces": {
+            "eth0": {
+              "ip": "203.0.113.218",
+              "subnet": "203.0.113.216/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.218",
           "lab_info": "kmodcov",
           "logins": [
             "root"
@@ -1666,6 +1953,47 @@
           "resources": [],
           "source_lab": "kmodcov"
         },
+        "kg515-32-plain-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": false,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 2486,
+            "rows": 24,
+            "server": "test1",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "kg515-32-plain",
+          "hop": "test1",
+          "id": "kg515-32-plain-qemu",
+          "interfaces": {
+            "eth0": {
+              "ip": "203.0.113.230",
+              "subnet": "203.0.113.228/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.230",
+          "lab_info": "kmodcov",
+          "logins": [
+            "root"
+          ],
+          "os_type": "busybox",
+          "resources": [],
+          "source_lab": "kmodcov"
+        },
         "kg515-32-qemu": {
           "class": "UnixHost",
           "console_options": {
@@ -1740,6 +2068,47 @@
           "inventory_backend": "",
           "inventory_key": "",
           "ip": "203.0.113.158",
+          "lab_info": "kmodcov",
+          "logins": [
+            "root"
+          ],
+          "os_type": "busybox",
+          "resources": [],
+          "source_lab": "kmodcov"
+        },
+        "kg515-64-plain-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": false,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 2485,
+            "rows": 24,
+            "server": "test1",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "kg515-64-plain",
+          "hop": "test1",
+          "id": "kg515-64-plain-qemu",
+          "interfaces": {
+            "eth0": {
+              "ip": "203.0.113.226",
+              "subnet": "203.0.113.224/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.226",
           "lab_info": "kmodcov",
           "logins": [
             "root"
@@ -1830,6 +2199,47 @@
           "resources": [],
           "source_lab": "kmodcov"
         },
+        "kg54-64-plain-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": false,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 2484,
+            "rows": 24,
+            "server": "test1",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "kg54-64-plain",
+          "hop": "test1",
+          "id": "kg54-64-plain-qemu",
+          "interfaces": {
+            "eth0": {
+              "ip": "203.0.113.222",
+              "subnet": "203.0.113.220/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.222",
+          "lab_info": "kmodcov",
+          "logins": [
+            "root"
+          ],
+          "os_type": "busybox",
+          "resources": [],
+          "source_lab": "kmodcov"
+        },
         "kg54-64-qemu": {
           "class": "UnixHost",
           "console_options": {
@@ -1904,6 +2314,47 @@
           "inventory_backend": "",
           "inventory_key": "",
           "ip": "203.0.113.174",
+          "lab_info": "kmodcov",
+          "logins": [
+            "root"
+          ],
+          "os_type": "busybox",
+          "resources": [],
+          "source_lab": "kmodcov"
+        },
+        "kg617-64-plain-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": false,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 2487,
+            "rows": 24,
+            "server": "test1",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "kg617-64-plain",
+          "hop": "test1",
+          "id": "kg617-64-plain-qemu",
+          "interfaces": {
+            "eth0": {
+              "ip": "203.0.113.234",
+              "subnet": "203.0.113.232/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.234",
           "lab_info": "kmodcov",
           "logins": [
             "root"
@@ -2022,6 +2473,20 @@
             "port": null
           }
         },
+        "kg2616-32-plain-qemu--test1": {
+          "a": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          },
+          "b": {
+            "host": "kg2616-32-plain-qemu",
+            "interface": null,
+            "ip": "203.0.113.198",
+            "port": null
+          }
+        },
         "kg2616-32-qemu--test1": {
           "a": {
             "host": "test1",
@@ -2033,6 +2498,20 @@
             "host": "kg2616-32-qemu",
             "interface": null,
             "ip": "203.0.113.70",
+            "port": null
+          }
+        },
+        "kg2616-64-plain-qemu--test1": {
+          "a": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          },
+          "b": {
+            "host": "kg2616-64-plain-qemu",
+            "interface": null,
+            "ip": "203.0.113.194",
             "port": null
           }
         },
@@ -2050,6 +2529,20 @@
             "port": null
           }
         },
+        "kg2625-32-plain-qemu--test1": {
+          "a": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          },
+          "b": {
+            "host": "kg2625-32-plain-qemu",
+            "interface": null,
+            "ip": "203.0.113.206",
+            "port": null
+          }
+        },
         "kg2625-32-qemu--test1": {
           "a": {
             "host": "test1",
@@ -2064,6 +2557,20 @@
             "port": null
           }
         },
+        "kg2625-64-plain-qemu--test1": {
+          "a": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          },
+          "b": {
+            "host": "kg2625-64-plain-qemu",
+            "interface": null,
+            "ip": "203.0.113.202",
+            "port": null
+          }
+        },
         "kg2625-64-qemu--test1": {
           "a": {
             "host": "test1",
@@ -2075,6 +2582,20 @@
             "host": "kg2625-64-qemu",
             "interface": null,
             "ip": "203.0.113.74",
+            "port": null
+          }
+        },
+        "kg2632-64-plain-qemu--test1": {
+          "a": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          },
+          "b": {
+            "host": "kg2632-64-plain-qemu",
+            "interface": null,
+            "ip": "203.0.113.210",
             "port": null
           }
         },
@@ -2106,6 +2627,20 @@
             "port": null
           }
         },
+        "kg313-64-plain-qemu--test1": {
+          "a": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          },
+          "b": {
+            "host": "kg313-64-plain-qemu",
+            "interface": null,
+            "ip": "203.0.113.214",
+            "port": null
+          }
+        },
         "kg313-64-qemu--test1": {
           "a": {
             "host": "test1",
@@ -2131,6 +2666,20 @@
             "host": "kg44-64-gcov-qemu",
             "interface": null,
             "ip": "203.0.113.142",
+            "port": null
+          }
+        },
+        "kg44-64-plain-qemu--test1": {
+          "a": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          },
+          "b": {
+            "host": "kg44-64-plain-qemu",
+            "interface": null,
+            "ip": "203.0.113.218",
             "port": null
           }
         },
@@ -2162,6 +2711,20 @@
             "port": null
           }
         },
+        "kg515-32-plain-qemu--test1": {
+          "a": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          },
+          "b": {
+            "host": "kg515-32-plain-qemu",
+            "interface": null,
+            "ip": "203.0.113.230",
+            "port": null
+          }
+        },
         "kg515-32-qemu--test1": {
           "a": {
             "host": "test1",
@@ -2187,6 +2750,20 @@
             "host": "kg515-64-gcov-qemu",
             "interface": null,
             "ip": "203.0.113.158",
+            "port": null
+          }
+        },
+        "kg515-64-plain-qemu--test1": {
+          "a": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          },
+          "b": {
+            "host": "kg515-64-plain-qemu",
+            "interface": null,
+            "ip": "203.0.113.226",
             "port": null
           }
         },
@@ -2218,6 +2795,20 @@
             "port": null
           }
         },
+        "kg54-64-plain-qemu--test1": {
+          "a": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          },
+          "b": {
+            "host": "kg54-64-plain-qemu",
+            "interface": null,
+            "ip": "203.0.113.222",
+            "port": null
+          }
+        },
         "kg54-64-qemu--test1": {
           "a": {
             "host": "test1",
@@ -2243,6 +2834,20 @@
             "host": "kg617-64-gcov-qemu",
             "interface": null,
             "ip": "203.0.113.174",
+            "port": null
+          }
+        },
+        "kg617-64-plain-qemu--test1": {
+          "a": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          },
+          "b": {
+            "host": "kg617-64-plain-qemu",
+            "interface": null,
+            "ip": "203.0.113.234",
             "port": null
           }
         },
@@ -2296,22 +2901,33 @@
       },
       "resources": [
         "kg2616-32",
+        "kg2616-32-plain",
         "kg2616-64",
+        "kg2616-64-plain",
         "kg2625-32",
+        "kg2625-32-plain",
         "kg2625-64",
+        "kg2625-64-plain",
         "kg2632-64",
+        "kg2632-64-plain",
         "kg313-64",
         "kg313-64-gcov",
+        "kg313-64-plain",
         "kg44-64",
         "kg44-64-gcov",
+        "kg44-64-plain",
         "kg515-32",
         "kg515-32-gcov",
+        "kg515-32-plain",
         "kg515-64",
         "kg515-64-gcov",
+        "kg515-64-plain",
         "kg54-64",
         "kg54-64-gcov",
+        "kg54-64-plain",
         "kg617-64",
         "kg617-64-gcov",
+        "kg617-64-plain",
         "test1"
       ]
     },

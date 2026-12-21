@@ -17,7 +17,6 @@ from tests._fixtures.kmodcov_guests import (
     guest_ids,
     load_guest_recipe,
 )
-from tests._fixtures.kmodcov_guests import tree_id as tree_of
 from tests._fixtures.kmodcov_published_all import (  # noqa: F401 -- fixtures
     published_all,
     published_five,
@@ -155,11 +154,10 @@ def test_projections_with_all_published():
     assert default_build_trees() == FIVE
 
 
-def test_projections_as_pinned_leave_out_exactly_the_trees_awaiting_release():
+def test_projections_as_pinned_cover_every_supported_tree():
     provisionable = provisionable_trees()
-    assert provisionable == [t for t in supported_trees() if t in provisionable]
-    awaiting = {tree_of(g) for g in AWAITING_RELEASE}
-    assert {t for t in supported_trees() if t not in provisionable} == awaiting
+    assert provisionable == supported_trees()
+    assert not AWAITING_RELEASE
     assert default_build_trees() == FIVE
 
 
@@ -213,7 +211,7 @@ def test_a_no_argument_run_resolves_the_published_trees_and_the_columns():
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.split() == [*TODAYS_ORDER, *TWELVE]
+    assert done.stdout.split() == [*TODAYS_ORDER, *NEWER]
 
 
 def test_the_gcov_wrapper_of_a_column_runs_its_gcov_in_its_image(tmp_path: Path):

@@ -2,9 +2,10 @@
 
 `otto_kmodcov` is proven on kernels far older than any lab VM runs, 2.6.16, 2.6.25 and
 2.6.32, and on newer ones from 3.13 to 6.17. A module built for one kernel loads only
-into that kernel, so the proof needs a running kernel of each version. Seventeen small
+into that kernel, so the proof needs a running kernel of each version. Twenty-eight small
 QEMU guests behind `test1` are those kernels: the five 2.6 guests, and from 3.13 on each
-guest with its `-gcov` twin, the same kernel built with the kernel's own gcov. Each
+guest with its `-gcov` twin, the same kernel built with the kernel's own gcov. Every
+kernel also has a `-plain` build: versioned symbols and no debug options. Each
 boots a pinned `bzImage` with a BusyBox initramfs, and otto reaches it through `test1` like the {doc}`BusyBox guests <busybox-bed>`.
 
 This page covers what the guests are, where they sit on `test1`, how long they live
@@ -16,24 +17,35 @@ and how they are provisioned. How the images are built and published is in
 | Guest | Kernel | QEMU | Guest address | TAP on `test1` | Console port |
 | --- | --- | --- | --- | --- | --- |
 | `kg2616-64` | 2.6.16.62, x86_64 | `qemu-system-x86_64` | 203.0.113.66 | `kgeth-1` (203.0.113.65) | 2460 |
+| `kg2616-64-plain` | 2.6.16.62, x86_64 | `qemu-system-x86_64` | 203.0.113.194 | `kgeth-18` (203.0.113.193) | 2477 |
 | `kg2616-32` | 2.6.16.62, i386 | `qemu-system-i386` | 203.0.113.70 | `kgeth-2` (203.0.113.69) | 2461 |
+| `kg2616-32-plain` | 2.6.16.62, i386 | `qemu-system-i386` | 203.0.113.198 | `kgeth-19` (203.0.113.197) | 2478 |
 | `kg2625-64` | 2.6.25.20, x86_64 | `qemu-system-x86_64` | 203.0.113.74 | `kgeth-3` (203.0.113.73) | 2462 |
+| `kg2625-64-plain` | 2.6.25.20, x86_64 | `qemu-system-x86_64` | 203.0.113.202 | `kgeth-20` (203.0.113.201) | 2479 |
 | `kg2625-32` | 2.6.25.20, i386 | `qemu-system-i386` | 203.0.113.78 | `kgeth-4` (203.0.113.77) | 2463 |
+| `kg2625-32-plain` | 2.6.25.20, i386 | `qemu-system-i386` | 203.0.113.206 | `kgeth-21` (203.0.113.205) | 2480 |
 | `kg2632-64` | 2.6.32.71, x86_64 | `qemu-system-x86_64` | 203.0.113.82 | `kgeth-5` (203.0.113.81) | 2464 |
+| `kg2632-64-plain` | 2.6.32.71, x86_64 | `qemu-system-x86_64` | 203.0.113.210 | `kgeth-22` (203.0.113.209) | 2481 |
 | `kg313-64` | 3.13.11, x86_64 | `qemu-system-x86_64` | 203.0.113.130 | `kgeth-6` (203.0.113.129) | 2465 |
 | `kg313-64-gcov` | 3.13.11, x86_64 | `qemu-system-x86_64` | 203.0.113.134 | `kgeth-7` (203.0.113.133) | 2466 |
+| `kg313-64-plain` | 3.13.11, x86_64 | `qemu-system-x86_64` | 203.0.113.214 | `kgeth-23` (203.0.113.213) | 2482 |
 | `kg44-64` | 4.4.302, x86_64 | `qemu-system-x86_64` | 203.0.113.138 | `kgeth-8` (203.0.113.137) | 2467 |
 | `kg44-64-gcov` | 4.4.302, x86_64 | `qemu-system-x86_64` | 203.0.113.142 | `kgeth-9` (203.0.113.141) | 2468 |
+| `kg44-64-plain` | 4.4.302, x86_64 | `qemu-system-x86_64` | 203.0.113.218 | `kgeth-24` (203.0.113.217) | 2483 |
 | `kg54-64` | 5.4.302, x86_64 | `qemu-system-x86_64` | 203.0.113.146 | `kgeth-10` (203.0.113.145) | 2469 |
 | `kg54-64-gcov` | 5.4.302, x86_64 | `qemu-system-x86_64` | 203.0.113.150 | `kgeth-11` (203.0.113.149) | 2470 |
+| `kg54-64-plain` | 5.4.302, x86_64 | `qemu-system-x86_64` | 203.0.113.222 | `kgeth-25` (203.0.113.221) | 2484 |
 | `kg515-64` | 5.15.227, x86_64 | `qemu-system-x86_64` | 203.0.113.154 | `kgeth-12` (203.0.113.153) | 2471 |
 | `kg515-64-gcov` | 5.15.227, x86_64 | `qemu-system-x86_64` | 203.0.113.158 | `kgeth-13` (203.0.113.157) | 2472 |
+| `kg515-64-plain` | 5.15.227, x86_64 | `qemu-system-x86_64` | 203.0.113.226 | `kgeth-26` (203.0.113.225) | 2485 |
 | `kg515-32` | 5.15.227, i386 | `qemu-system-i386` | 203.0.113.162 | `kgeth-14` (203.0.113.161) | 2473 |
 | `kg515-32-gcov` | 5.15.227, i386 | `qemu-system-i386` | 203.0.113.166 | `kgeth-15` (203.0.113.165) | 2474 |
+| `kg515-32-plain` | 5.15.227, i386 | `qemu-system-i386` | 203.0.113.230 | `kgeth-27` (203.0.113.229) | 2486 |
 | `kg617-64` | 6.17.13, x86_64 | `qemu-system-x86_64` | 203.0.113.170 | `kgeth-16` (203.0.113.169) | 2475 |
 | `kg617-64-gcov` | 6.17.13, x86_64 | `qemu-system-x86_64` | 203.0.113.174 | `kgeth-17` (203.0.113.173) | 2476 |
+| `kg617-64-plain` | 6.17.13, x86_64 | `qemu-system-x86_64` | 203.0.113.234 | `kgeth-28` (203.0.113.233) | 2487 |
 
-The lab host id is the guest id with `-qemu` added (`kg2616-64-qemu`). All seventeen are in
+The lab host id is the guest id with `-qemu` added (`kg2616-64-qemu`). All twenty-eight are in
 the lab `kmodcov` of `tech1` with `test1`, and in no other lab, so the conformance suite,
 which crosses the `unix`, `busybox` and `embedded` labs, never reaches them. Each entry
 declares `telnet`, `ssh` and `console`, the `shell` and `nc` transfers, `root`/`otto`, and
@@ -43,8 +55,8 @@ as its gcov the wrapper of the column its modules build in: the gcov 4.7 wrapper
 
 ## Addresses and ports
 
-The five 2.6 guests share `203.0.113.64/27` and the newer guests `203.0.113.128/26`, each
-block cut into one /30 per guest; `test1`'s side of each
+The five 2.6 guests share `203.0.113.64/27`, the newer guests `203.0.113.128/26` and the
+`-plain` guests `203.0.113.192/26`, each block cut into one /30 per guest; `test1`'s side of each
 /30 is the lower address. The kernel takes its address from the command line
 (`otto.ip=`, `otto.mask=`, `otto.gw=`), so one initramfs per word size serves every
 guest of that size. The addresses are routable from `test1` and nowhere else.
