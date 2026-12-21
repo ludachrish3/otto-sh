@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pytest
 from pydantic import SecretStr
 
+from otto.host import process_stop
 from otto.host.host import (
     SuppressCommandOutput,
     _HostFilter,
@@ -879,51 +880,40 @@ async def test_close():
 # ---------------------------------------------------------------------------
 
 
-def _open_fds() -> set[str]:
-    """This process's currently-open file descriptors."""
-    return {entry.name for entry in Path("/proc/self/fd").iterdir()}
-
-
 @pytest.mark.asyncio
-async def test_timed_out_exec_does_not_leak_its_pipe_fds():
-    """A timed-out command must release its pipes, not leave them to the GC.
+async def test_timed_out_exec_does_not_leak_its_pipe_fds(monkeypatch, request):
+    """A timeout must release both shell pipes before exec returns.
 
-    asyncio retires a subprocess transport only once the child has exited AND
-    every pipe has reached EOF. The timeout path cancels the output drain, so
-    stdout never reaches EOF — the child is reaped, but the read-pipe
-    transport, that pipe's fd and the subprocess transport itself all survived
-    until the collector complained. Three ResourceWarnings per timed-out
-    command, and because unraisable warnings are attributed to whoever is
-    running when the GC notices them, they landed on an unrelated test in a
-    different file each run. That is why this was a drifting CI flake and
-    never a failure of the code that caused it.
-
-    Counts descriptors rather than watching for those ResourceWarnings ON
-    PURPOSE. A first cut of this test did watch for them and PASSED against
-    the unfixed code: inside a test the loop is still open, so nothing is
-    collectable yet and no warning has fired — the leak is entirely real and
-    entirely invisible at that moment, which is the same property that made it
-    land on a stranger in CI. The descriptor is either open or it is not.
-
-    The command loops forever, so the timeout is what ends it on any machine
-    at any load — there is no race here to lose, and nothing to widen.
+    Track the actual pipes, including any duplicated ends. Worker-wide fd
+    numbers can be reused or opened independently during the timeout.
+    ResourceWarnings alone would miss leaks until garbage collection.
     """
     host = LocalHost()
-    await host.exec("true", timeout=5.0, log=LogMode.NEVER)  # let the loop take its own fds first
-    before = _open_fds()
+    spawn = process_stop.spawn_local_group
+    shell_pipes = set()
+
+    async def observe_shell(*args, **kwargs):
+        group = await spawn(*args, **kwargs)
+        for fd in (0, 1, 2):
+            pipe = str(Path(f"/proc/{group.process.pid}/fd/{fd}").readlink())
+            assert pipe.startswith("pipe:")
+            shell_pipes.add(pipe)
+        assert shell_pipes <= _pipes_held_here()
+        # An unrelated pipe in this worker must not count as a shell leak.
+        for unrelated in os.pipe():
+            request.addfinalizer(lambda fd=unrelated: os.close(fd))
+        return group
+
+    monkeypatch.setattr(process_stop, "spawn_local_group", observe_shell)
 
     result = await host.exec(
         "while true; do echo tick; sleep 0.05; done", timeout=0.5, log=LogMode.NEVER
     )
     assert result.timed_out is True, "premise: this must take the timeout path"
 
-    # Closing a pipe transport schedules the descriptor's actual close through
-    # call_soon, so yield once to let that callback run. This is a handoff to
-    # an already-queued callback, not a wait for anything timing-dependent.
-    await asyncio.sleep(0)
-
-    leaked = _open_fds() - before
-    assert not leaked, f"timed-out exec leaked file descriptor(s) {sorted(leaked)}"
+    assert len(shell_pipes) == 2, "the shell has stdin and a shared stdout/stderr"
+    leaked = shell_pipes & _pipes_held_here()
+    assert not leaked, f"timed-out exec leaked shell pipes {sorted(leaked)}"
 
 
 @pytest.mark.asyncio
