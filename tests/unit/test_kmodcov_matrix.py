@@ -33,6 +33,7 @@ from tests._fixtures.kmodcov_matrix import (
     load_matrix,
     methods_profiles,
     profiles,
+    round_trip_profiles,
     validation_errors,
     venue_of_contract,
 )
@@ -40,7 +41,11 @@ from tests._fixtures.kmodcov_published_all import (  # noqa: F401 -- fixtures
     published_all,
     published_five,
 )
-from tests._fixtures.kmodcov_routes import method_guests, module_guests
+from tests._fixtures.kmodcov_routes import (
+    conformance_guests,
+    method_guests,
+    round_trip_guests,
+)
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -76,17 +81,19 @@ def test_exactly_one_bed_surface_is_the_control(committed):
     assert controls[0]["venue"] == BED
 
 
-def test_the_column_axis_is_the_two_makefile_defaults_then_the_guests_then_the_twins(committed):
+def test_the_column_axis_is_the_makefile_defaults_then_guests_round_trips_and_twins(committed):
     makefile = (CHECKOUT_ROOT / "Makefile").read_text(encoding="utf-8")
     bed = re.search(r"^KMODCOV_TOOLCHAINS \?= (.+)$", makefile, re.MULTILINE)
     build = re.search(r"^KMODCOV_KERNELS \?= (.+)$", makefile, re.MULTILINE)
     assert bed, "the Makefile no longer declares KMODCOV_TOOLCHAINS ?= …"
     assert build, "the Makefile no longer declares KMODCOV_KERNELS ?= …"
     guests = [p.id for p in guest_profiles()]
-    assert guests[:2] == ["kg2616-64-gcc", "kg2616-64-clang"]
+    assert guests[:2] == ["kg2616-64-plain-gcc", "kg2616-64-plain-clang"]
+    trips = [p.id for p in round_trip_profiles()]
+    assert trips == [f"{g}-roundtrip" for g in round_trip_guests()] != []
     twins = [p.id for p in methods_profiles()]
     assert twins == method_guests() != []
-    expected = [*bed.group(1).split(","), *build.group(1).split(","), *guests, *twins]
+    expected = [*bed.group(1).split(","), *build.group(1).split(","), *guests, *trips, *twins]
     assert [p["id"] for p in committed["profiles"]] == expected
     assert bed_profile_ids() == bed.group(1).split(",")
     assert build_profile_ids() == build.group(1).split(",")
@@ -96,6 +103,7 @@ def test_the_column_axis_is_the_two_makefile_defaults_then_the_guests_then_the_t
     assert all(venues[p] == BUILD for p in build_profile_ids())
     assert all(venues[p] == BED for p in bed_profile_ids())
     assert all(venues[p] == GUEST for p in guests)
+    assert all(venues[p] == kmodcov_matrix.ROUNDTRIP for p in trips)
     assert all(venues[p] == METHODS for p in twins)
 
 
@@ -554,7 +562,7 @@ def test_the_guest_section_says_which_guest_columns_were_measured(monkeypatch):
     row = Surface("guest-library-loads", "guest: the library loads", GUEST, _GUEST_CONTRACT)
     monkeypatch.setattr(kmodcov_matrix, "SURFACES", (*SURFACES, row))
     doc = build_matrix(None)
-    doc["cells"]["guest-library-loads"]["kg2625-64-gcc"] = {
+    doc["cells"]["guest-library-loads"]["kg2625-64-plain-gcc"] = {
         **_OK,
         "nodeid": _GUEST_CONTRACT,
         "venue": GUEST,
@@ -574,11 +582,12 @@ def test_the_guest_section_says_which_guest_columns_were_measured(monkeypatch):
     def guest_row(column):
         return next(line for line in loaded.splitlines() if line.startswith(f"| `{column}` | kg"))
 
-    assert "measured, as of 2026-09-19" in guest_row("kg2625-64-gcc")
-    assert "not measured yet" in guest_row("kg2625-64-clang")
+    assert "measured, as of 2026-09-19" in guest_row("kg2625-64-plain-gcc")
+    assert "not measured yet" in guest_row("kg2625-64-plain-clang")
     assert "not measured yet" in guest_row("kg2616-64-gcc")
     assert "FINDINGS-5 missing" in guest_row("kg2616-64-gcc")
     assert "not needed" in guest_row("kg2625-64-gcc")
+    assert "not needed" in guest_row("kg2625-64-plain-gcc")
 
     noted = json.loads(json.dumps(doc))
     next(p for p in noted["profiles"] if p["id"] == "kg2616-64-gcc")["attribution"] = "FINDINGS-5"
@@ -593,22 +602,26 @@ def test_the_guest_section_says_which_guest_columns_were_measured(monkeypatch):
     def provenance_row(column):
         return next(line for line in lines if line.startswith(f"| `{column}` | guest |"))
 
-    measured = provenance_row("kg2625-64-gcc")
+    measured = provenance_row("kg2625-64-plain-gcc")
     assert "| loaded |" in measured
     assert "4.7.3" in measured
     assert "2.6.25.20" in measured
     assert "loaded on the guest's booted kernel" in measured
-    never = provenance_row("kg2625-64-clang")
+    never = provenance_row("kg2625-64-plain-clang")
     assert "not measured yet" in never
     assert "| loaded |" not in never
 
 
-def test_guest_columns_are_the_published_base_guests_only():
-    assert sorted({p.guest for p in guest_profiles()}) == sorted(module_guests())
-    # The plain guests have no matrix column yet: every other published guest has one.
-    others = [g for g in kmodcov_guests.GUESTS if not g.endswith("-plain")]
-    assert sorted([*module_guests(), *method_guests()]) == sorted(others)
-    assert {p.guest: p.word for p in guest_profiles()}["kg2616-32"] == 32
+def test_every_published_guest_is_a_conformance_a_method_or_a_round_trip_guest():
+    lists = [conformance_guests(), method_guests(), round_trip_guests()]
+    assert sorted(g for guests in lists for g in guests) == sorted(kmodcov_guests.GUESTS)
+    live = [p for p in guest_profiles() if p.lane is None]
+    retired = [p for p in guest_profiles() if p.lane == kmodcov_matrix.RETIRED]
+    assert sorted({p.guest for p in live}) == sorted(conformance_guests())
+    assert sorted({p.guest for p in retired}) == sorted(round_trip_guests())
+    assert sorted(p.guest for p in round_trip_profiles()) == sorted(round_trip_guests())
+    words = {p.guest: p.word for p in guest_profiles()}
+    assert words["kg2616-32"] == words["kg2616-32-plain"] == 32
 
 
 TWINS = [
@@ -626,8 +639,8 @@ PAGE_GOLDEN = CHECKOUT_ROOT / "tests" / "_fixtures" / "goldens" / "kmodcov-matri
 def test_guest_columns_leave_out_the_kernel_gcov_twins():
     guests = [p.guest for p in guest_profiles()]
     assert not [g for g in guests if g.endswith("-gcov")]
-    assert sorted(set(guests)) == sorted(module_guests())
-    assert "kg54-64" in guests
+    assert sorted(set(guests)) == sorted([*conformance_guests(), *round_trip_guests()])
+    assert "kg54-64-plain" in guests
 
 
 @pytest.mark.usefixtures("published_all")
@@ -651,6 +664,7 @@ def test_the_methods_columns_are_the_six_twins_in_recipe_order():
 @pytest.mark.usefixtures("published_all")
 def test_a_modern_guest_column_names_its_era_gcc():
     titles = {p.id: p.title for p in guest_profiles()}
+    assert titles["kg54-64-plain-gcc"] == "kg54-64-plain gcc 9.4.0 (kbuild)"
     assert titles["kg54-64-gcc"] == "kg54-64 gcc 9.4.0 (kbuild)"
     assert titles["kg54-64-clang"] == "kg54-64 clang 21.1.8 (nokbuild)"
     assert titles["kg617-64-gcc"] == "kg617-64 gcc 15.2.0 (kbuild)"
@@ -666,7 +680,8 @@ def test_the_2_6_column_titles_do_not_move(committed):
     want = [(p["id"], p["title"]) for p in committed["profiles"] if p["venue"] == GUEST]
     got = [(p.id, p.title) for p in guest_profiles()]
     assert len(got) == 10
-    assert got == want[: len(got)]
+    debug = [(i, t) for i, t in want if "-plain-" not in i]
+    assert got == debug[: len(got)]
     assert methods_profiles() == []
 
 
@@ -787,25 +802,28 @@ def _one_unsupported_tree(tmp_path, monkeypatch, tree="5.4-x86_64"):
 def test_an_unsupported_route_gives_its_clang_column_the_table_s_reason(
     tmp_path, monkeypatch, committed
 ):
-    _one_unsupported_tree(tmp_path, monkeypatch)
+    _one_unsupported_tree(tmp_path, monkeypatch, "5.4-x86_64-plain")
     # Even a measured verdict carried over is dropped: the route was not run.
     existing = json.loads(json.dumps(committed))
     doc = kmodcov_matrix.build_matrix(existing)
     by_id = {p["id"]: p for p in doc["profiles"]}
-    assert by_id["kg54-64-clang"]["unsupported"] == {
+    assert by_id["kg54-64-plain-clang"]["unsupported"] == {
         "reason": "the descriptor does not compile",
         "evidence": "a build log",
     }
-    assert "unsupported" not in by_id["kg54-64-gcc"]
-    assert "unsupported" not in by_id["kg515-64-clang"]
+    assert "unsupported" not in by_id["kg54-64-plain-gcc"]
+    # A retired column keeps its cells and what its entry said, whatever the table says now.
+    assert "unsupported" not in by_id["kg54-64-clang"]
+    assert doc["cells"]["guest-reset-zeroes"]["kg54-64-clang"]["status"] == "measured-ok"
+    assert "unsupported" not in by_id["kg515-64-plain-clang"]
     assert all(
-        row["kg54-64-clang"] == {"status": "untested"}
+        row["kg54-64-plain-clang"] == {"status": "untested"}
         for row in doc["cells"].values()
-        if "kg54-64-clang" in row
+        if "kg54-64-plain-clang" in row
     )
     assert validation_errors(doc) == []
     page = render(doc, rendered_on=dt.date(2026, 12, 18))
-    line = next(x for x in page.splitlines() if x.startswith("- `kg54-64-clang`"))
+    line = next(x for x in page.splitlines() if x.startswith("- `kg54-64-plain-clang`"))
     assert "the descriptor does not compile" in line
     assert "a build log" in line
 
@@ -828,8 +846,9 @@ def _attribution_cell(page: str, column: str) -> str:
     return next(line for line in page.splitlines() if line.startswith(f"| `{column}` | kg"))
 
 
-def test_every_guest_and_methods_column_states_its_attribution(committed):
-    columns = {p["id"] for p in committed["profiles"] if p["venue"] in ("guest", "methods")}
+def test_every_guest_round_trip_and_methods_column_states_its_attribution(committed):
+    venues = ("guest", "roundtrip", "methods")
+    columns = {p["id"] for p in committed["profiles"] if p["venue"] in venues}
     assert set(kmodcov_matrix.ATTRIBUTION) == columns
     assert set(kmodcov_matrix.ATTRIBUTION.values()) <= {"required", "not needed"}
     assert all(kmodcov_matrix.ATTRIBUTION[c] == "required" for c in kmodcov_matrix.CLEARANCE)
@@ -843,3 +862,66 @@ def test_a_column_whose_attribution_runs_are_required_and_not_run_says_so(commit
         assert "not needed" not in row
     assert "| not needed |" in _attribution_cell(page, "kg2625-64-gcc")
     assert "FINDINGS-5 present" in _attribution_cell(page, "kg2616-64-gcc")
+
+
+# Plain columns are live; the debug columns' conformance results are retired, not dropped.
+
+DEBUG = [
+    "kg2616-64",
+    "kg2616-32",
+    "kg2625-64",
+    "kg2625-32",
+    "kg2632-64",
+    "kg313-64",
+    "kg44-64",
+    "kg54-64",
+    "kg515-64",
+    "kg515-32",
+    "kg617-64",
+]
+
+
+@pytest.mark.usefixtures("published_all")
+def test_plain_profiles_carry_no_clearance():
+    plain = [p for p in guest_profiles() if p.lane is None]
+    assert [p.guest for p in plain][::2] == [f"{g}-plain" for g in DEBUG]
+    assert [p.id for p in plain][:2] == ["kg2616-64-plain-gcc", "kg2616-64-plain-clang"]
+    for p in plain:
+        assert p.id not in kmodcov_matrix.CLEARANCE
+        assert kmodcov_matrix.ATTRIBUTION[p.id] == "not needed"
+    kg = next(p for p in plain if p.id == "kg2616-64-plain-gcc")
+    assert kg.checks == tuple(
+        kmodcov_guests.kernel_entry(kmodcov_guests.load_guest_recipe(), "kg2616-64-plain")["checks"]
+    )
+    assert set(kmodcov_matrix.CLEARANCE) == {
+        f"kg2616-{w}-{c}" for w in ("64", "32") for c in ("gcc", "clang")
+    }
+
+
+def test_retired_profiles_survive_regeneration_with_their_dates(committed):
+    retired = [p for p in committed["profiles"] if p.get("lane") == "retired"]
+    assert [p["id"] for p in retired] == [f"{g}-{c}" for g in DEBUG for c in ("gcc", "clang")]
+    assert all(p["venue"] == GUEST for p in retired)
+    dates = {
+        (s, p["id"]): committed["cells"][s][p["id"]].get("as_of")
+        for s in committed["cells"]
+        for p in retired
+        if p["id"] in committed["cells"][s]
+    }
+    assert dates
+    assert all(d is not None for d in dates.values())
+    rebuilt = build_matrix(json.loads(json.dumps(committed)))
+    assert rebuilt == committed
+    for (s, pid), date in dates.items():
+        assert rebuilt["cells"][s][pid]["as_of"] == date
+    page = render(committed, rendered_on=dt.date(2026, 12, 21))
+    row = next(x for x in page.splitlines() if x.startswith("| `kg2625-64-gcc` | kg2625-64 |"))
+    assert "measured 2026-12-14, no longer run" in row
+    assert "as of" not in row
+
+
+@pytest.mark.parametrize("column", ["kg2625-64-plain-gcc", "kg54-64-gcov", "kg54-64-roundtrip"])
+def test_only_a_debug_guest_column_may_be_retired(committed, column):
+    doc = json.loads(json.dumps(committed))
+    next(p for p in doc["profiles"] if p["id"] == column)["lane"] = "retired"
+    assert validation_errors(doc)

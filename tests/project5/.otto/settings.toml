@@ -25,13 +25,13 @@ paths = ["../_fixtures/lab_data/tech1"]
 # kernel; both bed hosts run the same one. The kmodcov conformance suite builds
 # all three for one old-kernel guest at a time and drives them there, in a lab
 # holding test1 and that guest alone, so the kernel-module entries also match
-# the `kmodcov` lab's guest hosts (kg2616-64-qemu, ...).
+# the `kmodcov` lab's guest hosts (kg2616-64-plain-qemu, kg2616-64-qemu, ...).
 [[dev_tools]]
 name = "otto_kmodcov"
 kind = "kmodcov"
 artifact = "build/lib/otto_kmodcov.ko"
 source = "third_party/otto_kmodcov"
-match = { id = "test[12]|kg[0-9]+-[0-9]+-qemu" }
+match = { id = "test[12]|kg[0-9]+-[0-9]+(-plain)?-qemu" }
 
 # The demo builds IN PLACE under kmod/demo/, alongside its committed sources:
 # a capture anchors every measured file to a committed git blob under this
@@ -43,7 +43,7 @@ kind = "kmod"
 artifact = "kmod/demo/otto_kmod_demo.ko"
 coverage = "module"
 cov_dir = "/var/cov/otto_kmod_demo"
-match = { id = "test[12]|kg[0-9]+-[0-9]+-qemu" }
+match = { id = "test[12]|kg[0-9]+-[0-9]+(-plain)?-qemu" }
 
 # The second consumer of the same library, beside the demo: two modules'
 # counters kept apart under one otto_kmodcov.
@@ -53,7 +53,7 @@ kind = "kmod"
 artifact = "kmod/demo2/otto_kmod_demo2.ko"
 coverage = "module"
 cov_dir = "/var/cov/otto_kmod_demo2"
-match = { id = "test[12]|kg[0-9]+-[0-9]+-qemu" }
+match = { id = "test[12]|kg[0-9]+-[0-9]+(-plain)?-qemu" }
 
 # The container-image products, both on the daemon host (test3). The
 # tarball form is built by docker/build.sh on the dev VM (git-ignored
@@ -94,7 +94,7 @@ match = { id = "test3" }
 # product the coverage-method comparison layers over this project is fetched
 # from them.
 [coverage]
-hosts = "test[1-3]|kg[0-9]+-[0-9]+(-gcov)?-qemu"
+hosts = "test[1-3]|kg[0-9]+-[0-9]+(-gcov|-plain)?-qemu"
 
 # The unit view is the stopped-container report proof: reporting it reads
 # cov_container_ref's object list from its container, running or stopped, to

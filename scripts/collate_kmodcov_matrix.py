@@ -36,9 +36,14 @@ THE FIVE RULES, each structural:
    exits 1, as for a control that did not pass. Such a column's existing
    ``measured-ok`` cells are retracted to ``untested``, the note named in
    the report, once the note no longer clears it: they stood on that note.
-   A retraction is reported only; it leaves the exit code unchanged.
+   A retraction is reported only; it leaves the exit code unchanged. A
+   retired column is never retracted: it cannot be measured again, so its
+   cells stay, and the page shows them unclaimed while the note does not
+   clear them.
    A record for a column whose route is recorded unsupported is discarded
-   with its reason: that column's cells stay untested.
+   with its reason: that column's cells stay untested. A record for a
+   retired column (``"lane": "retired"``) is discarded with its reason:
+   the lane no longer runs it, and its cells stay as they were measured.
 4. A cell the run did not draw is copied across unchanged; the collator
    never downgrades what it did not measure, but for a retraction under
    rule 3.
@@ -68,6 +73,7 @@ from tests._fixtures.kmodcov_matrix import (
     MEASURED_BROKEN,
     MEASURED_OK,
     METHODS,
+    RETIRED,
     UNTESTED,
     surface_for,
     validation_errors,
@@ -117,6 +123,7 @@ class Collation:
 def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Discarded]]":
     columns = {p["id"]: p["venue"] for p in matrix["profiles"]}
     unsupported = {p["id"] for p in matrix["profiles"] if "unsupported" in p}
+    retired = {p["id"] for p in matrix["profiles"] if p.get("lane") == RETIRED}
     reasons = (
         f"not format {FORMAT} -- an unversioned or future record, unreadable here",
         "not an observation record",
@@ -128,7 +135,8 @@ def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Disc
         ),
         (
             "row and column do not meet -- this contract is not measured in that venue "
-            "(the grid holds each venue's rows by that venue's columns: bed, build, guest)"
+            "(the grid holds each venue's rows by that venue's columns: bed, build, guest, "
+            "roundtrip, methods)"
         ),
         (
             "not evidence about the contract -- a skip, an xfail or an unexpected pass "
@@ -146,6 +154,10 @@ def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Disc
             "names an unsupported column -- the route is recorded unsupported, so its "
             "cells stay untested whatever a run of it says"
         ),
+        (
+            "names a retired column -- the lane no longer runs it, so its cells stay as "
+            "they were measured whatever a run of it says"
+        ),
     )
     buckets = {reason: Discarded(reason) for reason in reasons}
     kept: "list[dict]" = []
@@ -159,6 +171,8 @@ def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Disc
             buckets[reasons[2]].records.append(r)
         elif r.get("profile") not in columns:
             buckets[reasons[3]].records.append(r)
+        elif r["profile"] in retired:
+            buckets[reasons[10]].records.append(r)
         elif r["profile"] in unsupported:
             buckets[reasons[9]].records.append(r)
         elif columns[r["profile"]] != r.get("venue"):
@@ -241,6 +255,10 @@ def _retract(result: Collation) -> None:
     """Untest the measured-ok cells of every column whose clearance note no longer clears it."""
     for profile in result.matrix["profiles"]:
         note = CLEARANCE.get(profile["id"])
+        # A retired column is never measured again, so its cells are kept; the page
+        # shows them unclaimed while the note does not clear them.
+        if profile.get("lane") == RETIRED:
+            continue
         if note is None or kmodcov_matrix.cleared(profile["id"]):
             continue
         for surface, row in result.matrix["cells"].items():

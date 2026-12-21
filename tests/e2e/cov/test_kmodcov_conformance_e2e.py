@@ -1,6 +1,6 @@
 """otto_kmodcov conformance on the old-kernel guests: real loads, exact counts, one cell at a time.
 
-    OTTO_KMODCOV_GUEST_CELLS=kg2625-64/gcc uv run pytest \\
+    OTTO_KMODCOV_GUEST_CELLS=kg2625-64-plain/gcc uv run pytest \\
         tests/e2e/cov/test_kmodcov_conformance_e2e.py -m kmodcov -n0 --no-cov
 
 (`make kmodcov` sets the variable from KMODCOV_GUEST_CELLS.) A cell is one guest
@@ -19,8 +19,8 @@ The kernel log is read in windows that leave no line unread
 (``KernelLogWatch`` in tests/e2e/cov/_kmodcov_cells.py): each test's body from its
 marker; the unload of what a test left loaded, exit dumps included, by the next test's
 setup before it writes its marker, named for the test that left them; and the cell's
-final unload before the guest stops. Every window must hold no fault report. A 2.6.16
-cell runs only while the attribution note clears it.
+final unload before the guest stops. Every window must hold no fault report. A debug
+2.6.16 cell, named by hand, runs only while the attribution note clears it.
 
 The demo's mix (``MIX``, the one tests/project5/tests/test_kmod_guest.py runs
 too): ``limit 3``, six ``enqueue``s (three refused full) and a ``drain``, all

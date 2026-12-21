@@ -1,13 +1,23 @@
 """The build routes of a kmodcov guest cell, and which published guests each kind of test runs on.
 
 A cell is one guest and one route: the guest kernel's era gcc through kbuild
-(``gcc``) or the pinned clang 21 without kbuild (``clang21``). A published
-base guest (no recipe ``variant``) runs the module conformance cells; its
-kernel-gcov twin (``variant == "gcov"``) runs only the coverage-method
-comparison. Both lists follow the pin file, read on every call.
+(``gcc``) or the pinned clang 21 without kbuild (``clang21``). Four lists, each
+following the pin file and read on every call, say which published guest runs what:
+
+- :func:`buildable_guests`: every image a module can be built for, the plain
+  images (recipe ``variant == "plain"``) and the debug bases (no ``variant``);
+- :func:`conformance_guests`: the plain images, which carry the module
+  conformance cells;
+- :func:`method_guests`: the kernel-gcov twins (``variant == "gcov"``), which
+  run only the coverage-method comparison;
+- :func:`round_trip_guests`: the debug bases, which keep one short round trip
+  under their kernel checks.
+
+Every published guest is in exactly one of the last three.
 
 Whether the clang route serves a guest's tree is recorded once, in
-``kmodcov_route_support.json``; ``clang_cells`` is the published base guests'
+``kmodcov_route_support.json``; every buildable guest's tree must be there
+(:class:`RouteSupportMissing`), and ``clang_cells`` is the conformance guests'
 clang cells whose tree it serves.
 """
 
@@ -40,16 +50,29 @@ def _variant(gid: str, recipe: dict) -> "str | None":
     return kmodcov_guests.kernel_entry(recipe, gid).get("variant")
 
 
-def module_guests() -> "list[str]":
-    """Return the published base guests, in recipe order."""
+def _published(*variants: "str | None") -> "list[str]":
     recipe = kmodcov_guests.load_guest_recipe()
-    return [g for g in kmodcov_guests.published_guests() if _variant(g, recipe) is None]
+    return [g for g in kmodcov_guests.published_guests() if _variant(g, recipe) in variants]
+
+
+def buildable_guests() -> "list[str]":
+    """Return the published plain images and debug bases, in recipe order."""
+    return _published(None, "plain")
+
+
+def conformance_guests() -> "list[str]":
+    """Return the published plain images, in recipe order: the conformance targets."""
+    return _published("plain")
+
+
+def round_trip_guests() -> "list[str]":
+    """Return the published debug bases, in recipe order: one round trip each."""
+    return _published(None)
 
 
 def method_guests() -> "list[str]":
     """Return the published kernel-gcov twins, in recipe order."""
-    recipe = kmodcov_guests.load_guest_recipe()
-    return [g for g in kmodcov_guests.published_guests() if _variant(g, recipe) == "gcov"]
+    return _published("gcov")
 
 
 ROUTE_SUPPORT = Path(__file__).with_name("kmodcov_route_support.json")
@@ -80,24 +103,44 @@ def check_route_support(data: dict) -> None:
                     raise ValueError(f"{where}: {key} must be non-empty text")
 
 
+class RouteSupportMissing(LookupError):  # noqa: N818 -- named for what is missing
+    """A buildable guest's tree has no entry in the route-support table."""
+
+    def __init__(self, tree: str) -> None:
+        super().__init__(
+            f"{tree}: no entry in {ROUTE_SUPPORT.name}; every tree a module is built for "
+            "records whether the clang route serves it"
+        )
+        self.tree = tree
+
+
 def route_support() -> dict:
-    """Return the route-support table, checked; read on every call."""
+    """Return the route-support table, checked; read on every call.
+
+    A buildable guest's tree the table does not name is a :class:`RouteSupportMissing`,
+    never a silently absent clang cell.
+    """
     data = json.loads(ROUTE_SUPPORT.read_text())
     check_route_support(data)
+    recipe = kmodcov_guests.load_guest_recipe()
+    for gid in buildable_guests():
+        tree = kmodcov_guests.tree_id(gid, recipe)
+        if tree not in data:
+            raise RouteSupportMissing(tree)
     return data
 
 
 def clang_cells() -> "list[str]":
-    """Return the clang cells of the published base guests whose tree the clang route serves.
+    """Return the clang cells of the conformance guests whose tree the clang route serves.
 
-    A guest whose tree is recorded ``unsupported``, or not recorded, has no clang
-    cell here, so the default run neither fails nor skips on it.
+    A guest whose tree is recorded ``unsupported`` has no clang cell here, so the
+    default run neither fails nor skips on it.
     """
     support = route_support()
     recipe = kmodcov_guests.load_guest_recipe()
     return [
         f"{g}/clang21"
-        for g in module_guests()
-        if support.get(kmodcov_guests.tree_id(g, recipe), {}).get("clang21", {}).get("status")
+        for g in conformance_guests()
+        if support[kmodcov_guests.tree_id(g, recipe)].get("clang21", {}).get("status")
         == "supported"
     ]

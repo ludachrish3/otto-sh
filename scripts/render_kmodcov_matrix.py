@@ -30,8 +30,11 @@ from tests._fixtures.kmodcov_matrix import (
     MEASURED_OK,
     METHODS,
     PAGE_PATH,
+    RETIRED,
+    ROUNDTRIP,
     UNTESTED_STATUS,
     axes_mismatch,
+    cleared,
     validation_errors,
 )
 
@@ -59,6 +62,16 @@ def _esc(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
 
+def _claimed(profile: dict) -> bool:
+    """Whether *profile*'s measured-ok cells may show as ✅: no note needed, or its note clears.
+
+    A column whose clearance note is missing or no longer clears it keeps its cells in
+    the artifact (a retired column could never earn them again), and shows them ○.
+    """
+    note = CLEARANCE.get(profile["id"])
+    return note is None or (profile.get("attribution") == note and cleared(profile["id"]))
+
+
 def _grid(matrix: dict, venue: str) -> "list[str]":
     """One venue's grid: its contracts down the side, its compilers across the top."""
     rows = [s for s in matrix["surfaces"] if s["venue"] == venue]
@@ -77,7 +90,10 @@ def _grid(matrix: dict, venue: str) -> "list[str]":
         cells = []
         for p in cols:
             cell = matrix["cells"][s["id"]][p["id"]]
-            token = SYMBOL[cell["status"]]
+            status = cell["status"]
+            if status == MEASURED_OK and not _claimed(p):
+                status = UNTESTED_STATUS
+            token = SYMBOL[status]
             if cell["status"] == MEASURED_BROKEN:
                 token += f" {_esc(cell['failure_summary'][:SUMMARY_LIMIT])}"
             cells.append(token)
@@ -136,12 +152,29 @@ def _attribution(profile: dict) -> str:
     if note is None:
         return "not needed" if ATTRIBUTION.get(profile["id"]) == "not needed" else "not run"
     if profile.get("attribution") == note:
+        if not cleared(profile["id"]):
+            return f"{note} no longer clears this column — no cell of it is claimed"
         return f"{note} present"
     return f"{note} missing — no cell of this column is claimed"
 
 
-def _guests(matrix: dict) -> "list[str]":
-    """Say what each guest column is, whether it was measured, and its attribution note."""
+def _state(matrix: dict, profile: dict) -> str:
+    """Say whether *profile*'s column was measured and when.
+
+    A retired column says the date its cells were last measured and that the
+    lane no longer runs it: that date is history, not the column's latest run.
+    """
+    measured = _measured(matrix, profile)
+    if not measured:
+        return NOT_MEASURED
+    date = max(c["as_of"] for c in measured)
+    if profile.get("lane") == RETIRED:
+        return f"measured {date}, no longer run"
+    return f"measured, as of {date}"
+
+
+def _guests(matrix: dict, venue: str = GUEST) -> "list[str]":
+    """Say what each of *venue*'s guest columns is, whether it was measured, and its note."""
     out = [
         (
             "| column | guest | word | compiler | build route | measured | attribution note | "
@@ -150,13 +183,12 @@ def _guests(matrix: dict) -> "list[str]":
         "|---|---|---|---|---|---|---|---|---|",
     ]
     for p in matrix["profiles"]:
-        if p["venue"] != GUEST:
+        if p["venue"] != venue:
             continue
-        measured = _measured(matrix, p)
-        state = f"measured, as of {max(c['as_of'] for c in measured)}" if measured else NOT_MEASURED
         out.append(
             f"| `{p['id']}` | {p['guest']} | {p['word']}-bit | {p['compiler']} | {p['route']} | "
-            f"{state} | {_attribution(p)} | {', '.join(p['checks'])} | {', '.join(p['access'])} |"
+            f"{_state(matrix, p)} | {_attribution(p)} | {', '.join(p['checks']) or '—'} | "
+            f"{', '.join(p['access'])} |"
         )
     return out
 
@@ -167,7 +199,7 @@ def _guest_intro(matrix: dict) -> "list[str]":
         {
             p["compiler"].removeprefix("gcc ")
             for p in matrix["profiles"]
-            if p["venue"] == GUEST and p["route"] == "kbuild"
+            if p["venue"] == GUEST and p["route"] == "kbuild" and p.get("lane") != RETIRED
         },
         key=lambda v: tuple(int(x) for x in v.split(".") if x.isdigit()),
     )
@@ -206,7 +238,7 @@ def _methods(matrix: dict) -> "list[str]":
         if p["venue"] != METHODS:
             continue
         measured = _measured(matrix, p)
-        state = f"measured, as of {max(c['as_of'] for c in measured)}" if measured else NOT_MEASURED
+        state = _state(matrix, p)
         out.append(
             f"| `{p['id']}` | {p['guest']} | {p['base']} | {p['word']}-bit | {p['compiler']} | "
             f"{state} | {_versions(measured, 'kernel_release')} | "
@@ -215,6 +247,26 @@ def _methods(matrix: dict) -> "list[str]":
             f"{', '.join(p['access'])} |"
         )
     return out
+
+
+def _round_trip_section(matrix: dict) -> "list[str]":
+    """Render the debug round-trip columns' grid and table; nothing when there are none."""
+    if not any(p["venue"] == ROUNDTRIP for p in matrix["profiles"]):
+        return []
+    return [
+        "### Debug round-trip columns",
+        "",
+        "One column per debug guest kernel, the one built with the kernel's lock prover,",
+        "address checker and leak detector where its era has them: the library and the demo",
+        "built with the era gcc through kbuild, loaded, exercised, dumped with exact counts and",
+        "unloaded, and the kernel log clean of the checks' reports.",
+        "",
+        *_grid(matrix, ROUNDTRIP),
+        "",
+        *_guests(matrix, ROUNDTRIP),
+        *_unsupported(matrix, ROUNDTRIP),
+        "",
+    ]
 
 
 def _methods_section(matrix: dict) -> "list[str]":
@@ -253,7 +305,7 @@ def _provenance(matrix: dict) -> "list[str]":
         if p["venue"] == BED:
             control = matrix["cells"][CONTROL_SURFACE.id][p["id"]]
             control_text = f"{SYMBOL[control['status']]} {control['status']}"
-        elif p["venue"] == GUEST:
+        elif p["venue"] in (GUEST, ROUNDTRIP):
             control_text = "none — the module was loaded on the guest's booted kernel"
         elif p["venue"] == METHODS:
             control_text = (
@@ -321,14 +373,18 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
         "",
         *_guest_intro(matrix),
         "without it. A measured cell loaded the module on the guest and was driven by otto;",
-        "a column marked *not measured yet* below proves nothing so far. A 2.6.16 cell is",
-        "✅ only when its attribution note backs it; a pass without the note stays ○.",
+        "a column marked *not measured yet* below proves nothing so far. The live columns are",
+        "the plain guest kernels (`-plain`), built without the kernel's debug options. The",
+        "debug guest kernels' columns follow them: the lane no longer runs them, and their",
+        "cells are what was measured on the date each says. A debug 2.6.16 cell is ✅ only",
+        "when its attribution note backs it; a pass without the note stays ○.",
         "",
         *_grid(matrix, GUEST),
         "",
         *_guests(matrix),
         *_unsupported(matrix, GUEST),
         "",
+        *_round_trip_section(matrix),
         *_methods_section(matrix),
         "## Compiled only",
         "",

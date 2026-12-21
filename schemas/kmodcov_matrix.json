@@ -378,6 +378,380 @@
       "proof": "compiled"
     },
     {
+      "id": "kg2616-64-plain-gcc",
+      "title": "kg2616-64-plain gcc 4.7.3 (kbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg2616-64-plain",
+      "word": 64,
+      "compiler": "gcc 4.7.3",
+      "route": "kbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2616-64-plain-clang",
+      "title": "kg2616-64-plain clang 21.1.8 (nokbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg2616-64-plain",
+      "word": 64,
+      "compiler": "clang 21.1.8",
+      "route": "nokbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2616-32-plain-gcc",
+      "title": "kg2616-32-plain gcc 4.7.3 (kbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg2616-32-plain",
+      "word": 32,
+      "compiler": "gcc 4.7.3",
+      "route": "kbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2616-32-plain-clang",
+      "title": "kg2616-32-plain clang 21.1.8 (nokbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg2616-32-plain",
+      "word": 32,
+      "compiler": "clang 21.1.8",
+      "route": "nokbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2625-64-plain-gcc",
+      "title": "kg2625-64-plain gcc 4.7.3 (kbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg2625-64-plain",
+      "word": 64,
+      "compiler": "gcc 4.7.3",
+      "route": "kbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2625-64-plain-clang",
+      "title": "kg2625-64-plain clang 21.1.8 (nokbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg2625-64-plain",
+      "word": 64,
+      "compiler": "clang 21.1.8",
+      "route": "nokbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2625-32-plain-gcc",
+      "title": "kg2625-32-plain gcc 4.7.3 (kbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg2625-32-plain",
+      "word": 32,
+      "compiler": "gcc 4.7.3",
+      "route": "kbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2625-32-plain-clang",
+      "title": "kg2625-32-plain clang 21.1.8 (nokbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg2625-32-plain",
+      "word": 32,
+      "compiler": "clang 21.1.8",
+      "route": "nokbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2632-64-plain-gcc",
+      "title": "kg2632-64-plain gcc 4.7.3 (kbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg2632-64-plain",
+      "word": 64,
+      "compiler": "gcc 4.7.3",
+      "route": "kbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2632-64-plain-clang",
+      "title": "kg2632-64-plain clang 21.1.8 (nokbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg2632-64-plain",
+      "word": 64,
+      "compiler": "clang 21.1.8",
+      "route": "nokbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg313-64-plain-gcc",
+      "title": "kg313-64-plain gcc 4.8.4 (kbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg313-64-plain",
+      "word": 64,
+      "compiler": "gcc 4.8.4",
+      "route": "kbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg313-64-plain-clang",
+      "title": "kg313-64-plain clang 21.1.8 (nokbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg313-64-plain",
+      "word": 64,
+      "compiler": "clang 21.1.8",
+      "route": "nokbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg44-64-plain-gcc",
+      "title": "kg44-64-plain gcc 5.4.0 (kbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg44-64-plain",
+      "word": 64,
+      "compiler": "gcc 5.4.0",
+      "route": "kbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg44-64-plain-clang",
+      "title": "kg44-64-plain clang 21.1.8 (nokbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg44-64-plain",
+      "word": 64,
+      "compiler": "clang 21.1.8",
+      "route": "nokbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg54-64-plain-gcc",
+      "title": "kg54-64-plain gcc 9.4.0 (kbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg54-64-plain",
+      "word": 64,
+      "compiler": "gcc 9.4.0",
+      "route": "kbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg54-64-plain-clang",
+      "title": "kg54-64-plain clang 21.1.8 (nokbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg54-64-plain",
+      "word": 64,
+      "compiler": "clang 21.1.8",
+      "route": "nokbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg515-64-plain-gcc",
+      "title": "kg515-64-plain gcc 11.4.0 (kbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg515-64-plain",
+      "word": 64,
+      "compiler": "gcc 11.4.0",
+      "route": "kbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg515-64-plain-clang",
+      "title": "kg515-64-plain clang 21.1.8 (nokbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg515-64-plain",
+      "word": 64,
+      "compiler": "clang 21.1.8",
+      "route": "nokbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg515-32-plain-gcc",
+      "title": "kg515-32-plain gcc 11.4.0 (kbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg515-32-plain",
+      "word": 32,
+      "compiler": "gcc 11.4.0",
+      "route": "kbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg515-32-plain-clang",
+      "title": "kg515-32-plain clang 21.1.8 (nokbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg515-32-plain",
+      "word": 32,
+      "compiler": "clang 21.1.8",
+      "route": "nokbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg617-64-plain-gcc",
+      "title": "kg617-64-plain gcc 15.2.0 (kbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg617-64-plain",
+      "word": 64,
+      "compiler": "gcc 15.2.0",
+      "route": "kbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg617-64-plain-clang",
+      "title": "kg617-64-plain clang 21.1.8 (nokbuild)",
+      "venue": "guest",
+      "proof": "loaded",
+      "guest": "kg617-64-plain",
+      "word": 64,
+      "compiler": "clang 21.1.8",
+      "route": "nokbuild",
+      "checks": [
+        "MODVERSIONS"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
       "id": "kg2616-64-gcc",
       "title": "kg2616-64 gcc 4.7.3 (kbuild)",
       "venue": "guest",
@@ -400,7 +774,8 @@
         "telnet",
         "ssh"
       ],
-      "attribution": "FINDINGS-5"
+      "attribution": "FINDINGS-5",
+      "lane": "retired"
     },
     {
       "id": "kg2616-64-clang",
@@ -425,7 +800,8 @@
         "telnet",
         "ssh"
       ],
-      "attribution": "FINDINGS-5"
+      "attribution": "FINDINGS-5",
+      "lane": "retired"
     },
     {
       "id": "kg2616-32-gcc",
@@ -453,7 +829,8 @@
         "telnet",
         "ssh"
       ],
-      "attribution": "FINDINGS-5"
+      "attribution": "FINDINGS-5",
+      "lane": "retired"
     },
     {
       "id": "kg2616-32-clang",
@@ -481,7 +858,8 @@
         "telnet",
         "ssh"
       ],
-      "attribution": "FINDINGS-5"
+      "attribution": "FINDINGS-5",
+      "lane": "retired"
     },
     {
       "id": "kg2625-64-gcc",
@@ -510,7 +888,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg2625-64-clang",
@@ -539,7 +918,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg2625-32-gcc",
@@ -571,7 +951,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg2625-32-clang",
@@ -603,7 +984,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg2632-64-gcc",
@@ -641,7 +1023,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg2632-64-clang",
@@ -679,7 +1062,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg313-64-gcc",
@@ -729,7 +1113,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg313-64-clang",
@@ -779,7 +1164,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg44-64-gcc",
@@ -832,7 +1218,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg44-64-clang",
@@ -885,7 +1272,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg54-64-gcc",
@@ -944,7 +1332,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg54-64-clang",
@@ -1003,7 +1392,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg515-64-gcc",
@@ -1066,7 +1456,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg515-64-clang",
@@ -1129,7 +1520,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg515-32-gcc",
@@ -1193,7 +1585,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg515-32-clang",
@@ -1257,7 +1650,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg617-64-gcc",
@@ -1325,7 +1719,8 @@
       "access": [
         "telnet",
         "ssh"
-      ]
+      ],
+      "lane": "retired"
     },
     {
       "id": "kg617-64-clang",
@@ -1336,6 +1731,514 @@
       "word": 64,
       "compiler": "clang 21.1.8",
       "route": "nokbuild",
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "SLUB_DEBUG",
+        "SLUB_DEBUG_ON",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DEBUG_OBJECTS_TIMERS",
+        "DEBUG_OBJECTS_WORK",
+        "DEBUG_OBJECTS_RCU_HEAD",
+        "DEBUG_OBJECTS_PERCPU_COUNTER",
+        "DEBUG_KMEMLEAK",
+        "DEBUG_VM",
+        "DEBUG_VM_RB",
+        "DEBUG_VIRTUAL",
+        "DEBUG_MEMORY_INIT",
+        "DEBUG_PER_CPU_MAPS",
+        "DEBUG_SHIRQ",
+        "DETECT_HUNG_TASK",
+        "DEBUG_PREEMPT",
+        "DEBUG_RT_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_ATOMIC_SLEEP",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_PAGEALLOC",
+        "SOFTLOCKUP_DETECTOR",
+        "SOFTLOCKUP_DETECTOR_INTR_STORM",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_PGFLAGS",
+        "DEBUG_VM_PGTABLE",
+        "DEBUG_VM_MAPLE_TREE",
+        "DEBUG_PLIST",
+        "WQ_WATCHDOG",
+        "PAGE_POISONING",
+        "DEBUG_WX",
+        "DEBUG_IRQFLAGS",
+        "CSD_LOCK_WAIT_DEBUG",
+        "DETECT_HUNG_TASK_BLOCKER",
+        "PAGE_TABLE_CHECK",
+        "SLUB_RCU_DEBUG",
+        "RCU_EQS_DEBUG",
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_RWSEMS",
+        "DEBUG_WW_MUTEX_SLOWPATH",
+        "DEBUG_VM_IRQSOFF",
+        "DEBUG_MAPLE_TREE",
+        "KASAN",
+        "KASAN_GENERIC"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ],
+      "lane": "retired"
+    },
+    {
+      "id": "kg2616-64-roundtrip",
+      "title": "kg2616-64 round trip under the checks (gcc 4.7.3)",
+      "venue": "roundtrip",
+      "proof": "loaded",
+      "guest": "kg2616-64",
+      "word": 64,
+      "compiler": "gcc 4.7.3",
+      "route": "kbuild",
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "DETECT_SOFTLOCKUP",
+        "DEBUG_SLAB",
+        "DEBUG_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_SPINLOCK_SLEEP",
+        "DEBUG_VM"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2616-32-roundtrip",
+      "title": "kg2616-32 round trip under the checks (gcc 4.7.3)",
+      "venue": "roundtrip",
+      "proof": "loaded",
+      "guest": "kg2616-32",
+      "word": 32,
+      "compiler": "gcc 4.7.3",
+      "route": "kbuild",
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "DETECT_SOFTLOCKUP",
+        "DEBUG_SLAB",
+        "DEBUG_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_SPINLOCK_SLEEP",
+        "DEBUG_VM",
+        "M686",
+        "HIGHMEM4G",
+        "DEBUG_HIGHMEM"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2625-64-roundtrip",
+      "title": "kg2625-64 round trip under the checks (gcc 4.7.3)",
+      "venue": "roundtrip",
+      "proof": "loaded",
+      "guest": "kg2625-64",
+      "word": 64,
+      "compiler": "gcc 4.7.3",
+      "route": "kbuild",
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "DETECT_SOFTLOCKUP",
+        "DEBUG_SLAB",
+        "DEBUG_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_SPINLOCK_SLEEP",
+        "DEBUG_VM",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_RT_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_PAGEALLOC"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2625-32-roundtrip",
+      "title": "kg2625-32 round trip under the checks (gcc 4.7.3)",
+      "venue": "roundtrip",
+      "proof": "loaded",
+      "guest": "kg2625-32",
+      "word": 32,
+      "compiler": "gcc 4.7.3",
+      "route": "kbuild",
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "DETECT_SOFTLOCKUP",
+        "DEBUG_SLAB",
+        "DEBUG_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_SPINLOCK_SLEEP",
+        "DEBUG_VM",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_RT_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_PAGEALLOC",
+        "M686",
+        "HIGHMEM4G",
+        "DEBUG_HIGHMEM"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg2632-64-roundtrip",
+      "title": "kg2632-64 round trip under the checks (gcc 4.7.3)",
+      "venue": "roundtrip",
+      "proof": "loaded",
+      "guest": "kg2632-64",
+      "word": 64,
+      "compiler": "gcc 4.7.3",
+      "route": "kbuild",
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "DETECT_SOFTLOCKUP",
+        "DEBUG_SLAB",
+        "DEBUG_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_SPINLOCK_SLEEP",
+        "DEBUG_VM",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_RT_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_WRITECOUNT",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DETECT_HUNG_TASK",
+        "DEBUG_KMEMLEAK",
+        "PM",
+        "ACPI",
+        "X86_PM_TIMER",
+        "HPET_TIMER"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg313-64-roundtrip",
+      "title": "kg313-64 round trip under the checks (gcc 4.8.4)",
+      "venue": "roundtrip",
+      "proof": "loaded",
+      "guest": "kg313-64",
+      "word": 64,
+      "compiler": "gcc 4.8.4",
+      "route": "kbuild",
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "SLUB_DEBUG",
+        "SLUB_DEBUG_ON",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DEBUG_OBJECTS_TIMERS",
+        "DEBUG_OBJECTS_WORK",
+        "DEBUG_OBJECTS_RCU_HEAD",
+        "DEBUG_OBJECTS_PERCPU_COUNTER",
+        "DEBUG_KMEMLEAK",
+        "DEBUG_VM",
+        "DEBUG_VM_RB",
+        "DEBUG_VIRTUAL",
+        "DEBUG_MEMORY_INIT",
+        "DEBUG_PER_CPU_MAPS",
+        "DEBUG_SHIRQ",
+        "DETECT_HUNG_TASK",
+        "DEBUG_PREEMPT",
+        "DEBUG_RT_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_ATOMIC_SLEEP",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_PAGEALLOC",
+        "DEBUG_STACKOVERFLOW",
+        "DEBUG_CREDENTIALS",
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_PI_LIST",
+        "DEBUG_WRITECOUNT"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg44-64-roundtrip",
+      "title": "kg44-64 round trip under the checks (gcc 5.4.0)",
+      "venue": "roundtrip",
+      "proof": "loaded",
+      "guest": "kg44-64",
+      "word": 64,
+      "compiler": "gcc 5.4.0",
+      "route": "kbuild",
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "SLUB_DEBUG",
+        "SLUB_DEBUG_ON",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DEBUG_OBJECTS_TIMERS",
+        "DEBUG_OBJECTS_WORK",
+        "DEBUG_OBJECTS_RCU_HEAD",
+        "DEBUG_OBJECTS_PERCPU_COUNTER",
+        "DEBUG_KMEMLEAK",
+        "DEBUG_VM",
+        "DEBUG_VM_RB",
+        "DEBUG_VIRTUAL",
+        "DEBUG_MEMORY_INIT",
+        "DEBUG_PER_CPU_MAPS",
+        "DEBUG_SHIRQ",
+        "DETECT_HUNG_TASK",
+        "DEBUG_PREEMPT",
+        "DEBUG_RT_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_ATOMIC_SLEEP",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_PAGEALLOC",
+        "DEBUG_STACKOVERFLOW",
+        "DEBUG_CREDENTIALS",
+        "LOCKUP_DETECTOR",
+        "DEBUG_PI_LIST",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_VMACACHE",
+        "RCU_EQS_DEBUG",
+        "PROVE_RCU",
+        "KASAN"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg54-64-roundtrip",
+      "title": "kg54-64 round trip under the checks (gcc 9.4.0)",
+      "venue": "roundtrip",
+      "proof": "loaded",
+      "guest": "kg54-64",
+      "word": 64,
+      "compiler": "gcc 9.4.0",
+      "route": "kbuild",
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "SLUB_DEBUG",
+        "SLUB_DEBUG_ON",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DEBUG_OBJECTS_TIMERS",
+        "DEBUG_OBJECTS_WORK",
+        "DEBUG_OBJECTS_RCU_HEAD",
+        "DEBUG_OBJECTS_PERCPU_COUNTER",
+        "DEBUG_KMEMLEAK",
+        "DEBUG_VM",
+        "DEBUG_VM_RB",
+        "DEBUG_VIRTUAL",
+        "DEBUG_MEMORY_INIT",
+        "DEBUG_PER_CPU_MAPS",
+        "DEBUG_SHIRQ",
+        "DETECT_HUNG_TASK",
+        "DEBUG_PREEMPT",
+        "DEBUG_RT_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_ATOMIC_SLEEP",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_PAGEALLOC",
+        "DEBUG_CREDENTIALS",
+        "SOFTLOCKUP_DETECTOR",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_VMACACHE",
+        "DEBUG_VM_PGFLAGS",
+        "DEBUG_PLIST",
+        "WQ_WATCHDOG",
+        "PAGE_POISONING",
+        "RCU_EQS_DEBUG",
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_RWSEMS",
+        "DEBUG_WW_MUTEX_SLOWPATH",
+        "KASAN",
+        "KASAN_GENERIC"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg515-64-roundtrip",
+      "title": "kg515-64 round trip under the checks (gcc 11.4.0)",
+      "venue": "roundtrip",
+      "proof": "loaded",
+      "guest": "kg515-64",
+      "word": 64,
+      "compiler": "gcc 11.4.0",
+      "route": "kbuild",
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "SLUB_DEBUG",
+        "SLUB_DEBUG_ON",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DEBUG_OBJECTS_TIMERS",
+        "DEBUG_OBJECTS_WORK",
+        "DEBUG_OBJECTS_RCU_HEAD",
+        "DEBUG_OBJECTS_PERCPU_COUNTER",
+        "DEBUG_KMEMLEAK",
+        "DEBUG_VM",
+        "DEBUG_VM_RB",
+        "DEBUG_VIRTUAL",
+        "DEBUG_MEMORY_INIT",
+        "DEBUG_PER_CPU_MAPS",
+        "DEBUG_SHIRQ",
+        "DETECT_HUNG_TASK",
+        "DEBUG_PREEMPT",
+        "DEBUG_RT_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_ATOMIC_SLEEP",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_PAGEALLOC",
+        "DEBUG_CREDENTIALS",
+        "SOFTLOCKUP_DETECTOR",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_VMACACHE",
+        "DEBUG_VM_PGFLAGS",
+        "DEBUG_VM_PGTABLE",
+        "DEBUG_PLIST",
+        "WQ_WATCHDOG",
+        "PAGE_POISONING",
+        "DEBUG_WX",
+        "DEBUG_IRQFLAGS",
+        "CSD_LOCK_WAIT_DEBUG",
+        "RCU_EQS_DEBUG",
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_RWSEMS",
+        "DEBUG_WW_MUTEX_SLOWPATH",
+        "KASAN",
+        "KASAN_GENERIC"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg515-32-roundtrip",
+      "title": "kg515-32 round trip under the checks (gcc 11.4.0)",
+      "venue": "roundtrip",
+      "proof": "loaded",
+      "guest": "kg515-32",
+      "word": 32,
+      "compiler": "gcc 11.4.0",
+      "route": "kbuild",
+      "checks": [
+        "DEBUG_KERNEL",
+        "DEBUG_FS",
+        "SLUB_DEBUG",
+        "SLUB_DEBUG_ON",
+        "DEBUG_OBJECTS",
+        "DEBUG_OBJECTS_FREE",
+        "DEBUG_OBJECTS_TIMERS",
+        "DEBUG_OBJECTS_WORK",
+        "DEBUG_OBJECTS_RCU_HEAD",
+        "DEBUG_OBJECTS_PERCPU_COUNTER",
+        "DEBUG_KMEMLEAK",
+        "DEBUG_VM",
+        "DEBUG_VM_RB",
+        "DEBUG_VIRTUAL",
+        "DEBUG_MEMORY_INIT",
+        "DEBUG_PER_CPU_MAPS",
+        "DEBUG_SHIRQ",
+        "DETECT_HUNG_TASK",
+        "DEBUG_PREEMPT",
+        "DEBUG_RT_MUTEXES",
+        "DEBUG_SPINLOCK",
+        "DEBUG_MUTEXES",
+        "PROVE_LOCKING",
+        "DEBUG_ATOMIC_SLEEP",
+        "DEBUG_LIST",
+        "DEBUG_SG",
+        "DEBUG_NOTIFIERS",
+        "DEBUG_PAGEALLOC",
+        "DEBUG_STACKOVERFLOW",
+        "DEBUG_CREDENTIALS",
+        "SOFTLOCKUP_DETECTOR",
+        "SCHED_STACK_END_CHECK",
+        "DEBUG_VM_VMACACHE",
+        "DEBUG_VM_PGFLAGS",
+        "DEBUG_VM_PGTABLE",
+        "DEBUG_PLIST",
+        "WQ_WATCHDOG",
+        "PAGE_POISONING",
+        "DEBUG_IRQFLAGS",
+        "RCU_EQS_DEBUG",
+        "LOCKUP_DETECTOR",
+        "PROVE_RCU",
+        "DEBUG_RWSEMS",
+        "DEBUG_WW_MUTEX_SLOWPATH",
+        "M686",
+        "HIGHMEM4G",
+        "DEBUG_HIGHMEM",
+        "DEBUG_KMAP_LOCAL"
+      ],
+      "access": [
+        "telnet",
+        "ssh"
+      ]
+    },
+    {
+      "id": "kg617-64-roundtrip",
+      "title": "kg617-64 round trip under the checks (gcc 15.2.0)",
+      "venue": "roundtrip",
+      "proof": "loaded",
+      "guest": "kg617-64",
+      "word": 64,
+      "compiler": "gcc 15.2.0",
+      "route": "kbuild",
       "checks": [
         "DEBUG_KERNEL",
         "DEBUG_FS",
@@ -3973,6 +4876,72 @@
       }
     },
     "guest-library-version": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_library_loads_with_the_version_and_interface_of_its_build",
@@ -4195,6 +5164,72 @@
       }
     },
     "guest-control-file-modes": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_consumer_control_files_have_documented_modes",
@@ -4417,6 +5452,72 @@
       }
     },
     "guest-dump-one-file-per-unit": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_exercise_then_dump_writes_one_file_per_unit_with_exact_counts",
@@ -4639,6 +5740,72 @@
       }
     },
     "guest-reset-zeroes": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_reset_zeroes_then_counts_are_exact",
@@ -4861,6 +6028,72 @@
       }
     },
     "guest-no-double-count": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_mid_run_dump_then_unload_dump_does_not_double_count",
@@ -5083,6 +6316,72 @@
       }
     },
     "guest-unload-writes": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_unload_writes_counters_and_leaves_nothing",
@@ -5305,6 +6604,72 @@
       }
     },
     "guest-library-held": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_library_cannot_unload_while_a_consumer_holds_it",
@@ -5527,6 +6892,72 @@
       }
     },
     "guest-loads-sum": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_loading_again_sums_with_the_earlier_capture",
@@ -5749,6 +7180,72 @@
       }
     },
     "guest-two-consumers": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_two_consumers_keep_independent_counts",
@@ -5971,6 +7468,72 @@
       }
     },
     "guest-other-family-refused": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_a_consumer_from_the_other_compiler_family_is_refused",
@@ -6193,6 +7756,72 @@
       }
     },
     "guest-unwritable-cov-dir": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_an_unwritable_cov_dir_reports_and_leaves_modules_working",
@@ -6415,6 +8044,72 @@
       }
     },
     "guest-no-debugfs": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_debugfs_is_not_mounted_during_module_method_tests",
@@ -6637,6 +8332,72 @@
       }
     },
     "guest-otto-test-cov": {
+      "kg2616-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2616-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2625-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg2632-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg313-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg313-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg44-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg44-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg54-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg54-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-64-plain-clang": {
+        "status": "untested"
+      },
+      "kg515-32-plain-gcc": {
+        "status": "untested"
+      },
+      "kg515-32-plain-clang": {
+        "status": "untested"
+      },
+      "kg617-64-plain-gcc": {
+        "status": "untested"
+      },
+      "kg617-64-plain-clang": {
+        "status": "untested"
+      },
       "kg2616-64-gcc": {
         "status": "measured-ok",
         "nodeid": "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_otto_test_cov_end_to_end_report_has_exact_hits",

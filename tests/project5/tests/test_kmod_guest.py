@@ -34,7 +34,7 @@ from otto.fleet import all_hosts, do_for_all_hosts
 from otto.host.unix_host import UnixHost
 
 CMD = "/sys/module/otto_kmod_demo/parameters/cmd"
-_GUESTS = re.compile(r"kg\d+-\d+(?:-gcov)?-qemu")
+_GUESTS = re.compile(r"kg\d+-\d+(?:-gcov|-plain)?-qemu")
 _TWINS = re.compile(r"kg\d+-\d+-gcov-qemu")
 DEBUGFS = "/sys/kernel/debug"
 

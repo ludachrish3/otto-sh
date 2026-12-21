@@ -21,12 +21,17 @@ release.
     in the bed venue; and its default KMODCOV_KERNELS (build_profile_ids), one
     column each, in the build venue — x86_64-cross first, the 6.8 source
     tree built on the host, then each provisioned kernel built in an image
-    of its own era; then one ``guest`` column per published base guest of
+    of its own era; then one ``guest`` column per published plain image of
     ``scripts/kmodcov_guests/recipe.json`` and build route (the guest's era gcc
-    with kbuild, clang 21 without); then one ``methods`` column per published
-    kernel-gcov twin, where the module method and the kernel's own gcov are
-    compared. Each column says what its cells prove: ``loaded`` (bed, guest,
-    methods) or ``compiled`` (build). A column id is the
+    with kbuild, clang 21 without), and after them the debug bases' guest
+    columns, which the lane no longer runs (``"lane": "retired"``): their
+    conformance results stay as measured, with their dates, and the collator
+    takes no new record for them; then one ``roundtrip`` column per published
+    debug base, its round trip under the kernel's checks with its era gcc; then
+    one ``methods`` column per published kernel-gcov twin, where the module
+    method and the kernel's own gcov are compared. Each column says what its
+    cells prove: ``loaded`` (bed, guest, roundtrip, methods) or ``compiled``
+    (build). A column id is the
     NAME the lane selects by, so the ``clang`` column keeps its id when the
     VM's clang changes; the measured full version is provenance on the cell.
 
@@ -53,7 +58,13 @@ from jsonschema import Draft202012Validator
 
 from tests._fixtures import kmodcov_guests
 from tests._fixtures.kmodcov_guests import kernel_entry, release_of, word_of
-from tests._fixtures.kmodcov_routes import ROUTES, method_guests, module_guests, route_support
+from tests._fixtures.kmodcov_routes import (
+    ROUTES,
+    conformance_guests,
+    method_guests,
+    round_trip_guests,
+    route_support,
+)
 from tests._fixtures.kmodcov_toolchain import guest_toolchain
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -69,12 +80,15 @@ BED = "bed"
 BUILD = "build"
 GUEST = "guest"
 METHODS = "methods"
+ROUNDTRIP = "roundtrip"
 LOADED = "loaded"
 COMPILED = "compiled"
-PROOF_OF_VENUE = {BED: LOADED, GUEST: LOADED, METHODS: LOADED, BUILD: COMPILED}
-"""What a column's cells can prove, by venue: a bed, a guest or a kernel-gcov twin loads
-the module on a booted kernel; a build only compiles it. Fixed by the venue, never by a
-record."""
+PROOF_OF_VENUE = {BED: LOADED, GUEST: LOADED, ROUNDTRIP: LOADED, METHODS: LOADED, BUILD: COMPILED}
+"""What a column's cells can prove, by venue: a bed, a guest, a debug round trip or a
+kernel-gcov twin loads the module on a booted kernel; a build only compiles it. Fixed by
+the venue, never by a record."""
+RETIRED = "retired"
+"""A guest column's ``lane`` when the lane no longer runs it: its cells stay as measured."""
 CROSS_PROFILE = "x86_64-cross"
 MEASURED_OK = "measured-ok"
 MEASURED_BROKEN = "measured-broken"
@@ -89,6 +103,7 @@ PARAM_VENUES = {
     "kernel_build": BUILD,
     "kmodcov_guest": GUEST,
     "kmodcov_methods_guest": METHODS,
+    "kmodcov_round_trip_guest": ROUNDTRIP,
 }
 
 #: The fixtures a test takes to be a contract, and the venue each one measures in:
@@ -117,11 +132,14 @@ CLEARANCE: "dict[str, str]" = {
 _JUDGED = "not needed"
 _REQUIRED = "required"
 
-#: Whether each guest and methods column needs attribution runs, one value per column.
-#: ``required``: the design repeats the attribution runs on every guest, and a column with
-#: no note in :data:`CLEARANCE` renders "not run". ``not needed`` is a judgment, made for
-#: the 2.6.25 and 2.6.32 columns: their guests' attribution runs are in FINDINGS-5, and
-#: the design gates claiming cells on a clearance note only for 2.6.16.
+#: Whether each guest, round-trip and methods column needs attribution runs, one value per
+#: column. ``required``: the design repeats the attribution runs on every guest, and a column
+#: with no note in :data:`CLEARANCE` renders "not run". ``not needed`` is a judgment, made for
+#: the debug 2.6.25 and 2.6.32 columns: their guests' attribution runs are in FINDINGS-5, and
+#: the design gates claiming cells on a clearance note only for the debug 2.6.16 kernels;
+#: and for the plain and round-trip columns: the stop the note is about was seen on a debug
+#: kernel, so a plain cell is claimed when it passes, and a round trip is a load under the
+#: checks, not a conformance claim.
 ATTRIBUTION: "dict[str, str]" = {
     **{
         f"{g}-{c}": _REQUIRED
@@ -141,6 +159,39 @@ ATTRIBUTION: "dict[str, str]" = {
     **{
         f"{g}-gcov": _REQUIRED
         for g in ("kg313-64", "kg44-64", "kg54-64", "kg515-64", "kg515-32", "kg617-64")
+    },
+    **{
+        f"{g}-{c}": _JUDGED
+        for g in (
+            "kg2616-64-plain",
+            "kg2616-32-plain",
+            "kg2625-64-plain",
+            "kg2625-32-plain",
+            "kg2632-64-plain",
+            "kg313-64-plain",
+            "kg44-64-plain",
+            "kg54-64-plain",
+            "kg515-64-plain",
+            "kg515-32-plain",
+            "kg617-64-plain",
+        )
+        for c in ("gcc", "clang")
+    },
+    **{
+        f"{g}-roundtrip": _JUDGED
+        for g in (
+            "kg2616-64",
+            "kg2616-32",
+            "kg2625-64",
+            "kg2625-32",
+            "kg2632-64",
+            "kg313-64",
+            "kg44-64",
+            "kg54-64",
+            "kg515-64",
+            "kg515-32",
+            "kg617-64",
+        )
     },
 }
 
@@ -439,6 +490,8 @@ class Profile:
     """Whether the route-support table is this column's one source of ``unsupported``."""
     unsupported: "tuple[str, str] | None" = None
     """The table's ``(reason, evidence)`` when it records this column's route unsupported."""
+    lane: "str | None" = None
+    """:data:`RETIRED` for a guest column the lane no longer runs; None for a live one."""
 
     def as_json(self, existing: "dict | None" = None) -> dict:
         """The artifact's form of this column.
@@ -448,7 +501,7 @@ class Profile:
         """
         doc: dict = {"id": self.id, "title": self.title, "venue": self.venue}
         doc["proof"] = PROOF_OF_VENUE[self.venue]
-        if self.venue in (GUEST, METHODS):
+        if self.venue in (GUEST, ROUNDTRIP, METHODS):
             doc["guest"] = self.guest
             if self.venue == METHODS:
                 doc["base"] = self.base
@@ -467,6 +520,8 @@ class Profile:
                 if self.unsupported is not None:
                     reason, evidence = self.unsupported
                     doc["unsupported"] = {"reason": reason, "evidence": evidence}
+            if self.lane is not None:
+                doc["lane"] = self.lane
         return doc
 
 
@@ -533,33 +588,72 @@ def _compiler(guest: str, suffix: str, version: "str | None", recipe: dict) -> s
     return f"{suffix} {version or guest_toolchain(guest, recipe).gcc_version}"
 
 
+def _guest_columns(guest: str, recipe: dict, support: dict, lane: "str | None") -> "list[Profile]":
+    """*guest*'s two guest columns, one per build route.
+
+    A live column takes ``unsupported`` from the route-support table; a retired
+    one keeps whatever its artifact entry says, as it keeps its cells.
+    """
+    tree = kmodcov_guests.tree_id(guest, recipe)
+    columns = []
+    for name, route in ROUTES.items():
+        compiler = _compiler(guest, route.suffix, route.version, recipe)
+        entry = support[tree].get(name) if route.route == "nokbuild" else None
+        verdict = None
+        if entry is not None and entry["status"] == "unsupported":
+            verdict = (entry["reason"], entry["evidence"])
+        live = lane is None
+        columns.append(
+            Profile(
+                f"{guest}-{route.suffix}",
+                f"{guest} {compiler} ({route.route})",
+                GUEST,
+                guest=guest,
+                word=int(word_of(guest, recipe)),
+                compiler=compiler,
+                route=route.route,
+                checks=tuple(kernel_entry(recipe, guest)["checks"]),
+                route_verdict=live and route.route == "nokbuild",
+                unsupported=verdict if live else None,
+                lane=lane,
+            )
+        )
+    return columns
+
+
 def guest_profiles() -> "list[Profile]":
-    """One column per published base guest and build route, in the guest recipe's order."""
+    """The guest columns, in the guest recipe's order within each group.
+
+    First one live column per published plain image and build route, then the
+    debug bases' columns, retired: the lane no longer runs them, and their
+    cells stay as they were measured.
+    """
     recipe = kmodcov_guests.load_guest_recipe()
     support = route_support()
+    return [
+        *(c for g in conformance_guests() for c in _guest_columns(g, recipe, support, None)),
+        *(c for g in round_trip_guests() for c in _guest_columns(g, recipe, support, RETIRED)),
+    ]
+
+
+def round_trip_profiles() -> "list[Profile]":
+    """One column per published debug base: its round trip under the checks, era gcc, kbuild."""
+    recipe = kmodcov_guests.load_guest_recipe()
     columns = []
-    for guest in module_guests():
-        tree = kmodcov_guests.tree_id(guest, recipe)
-        for name, route in ROUTES.items():
-            compiler = _compiler(guest, route.suffix, route.version, recipe)
-            entry = support.get(tree, {}).get(name) if route.route == "nokbuild" else None
-            verdict = None
-            if entry is not None and entry["status"] == "unsupported":
-                verdict = (entry["reason"], entry["evidence"])
-            columns.append(
-                Profile(
-                    f"{guest}-{route.suffix}",
-                    f"{guest} {compiler} ({route.route})",
-                    GUEST,
-                    guest=guest,
-                    word=int(word_of(guest, recipe)),
-                    compiler=compiler,
-                    route=route.route,
-                    checks=tuple(kernel_entry(recipe, guest)["checks"]),
-                    route_verdict=route.route == "nokbuild",
-                    unsupported=verdict,
-                )
+    for gid in round_trip_guests():
+        compiler = _compiler(gid, "gcc", None, recipe)
+        columns.append(
+            Profile(
+                f"{gid}-roundtrip",
+                f"{gid} round trip under the checks ({compiler})",
+                ROUNDTRIP,
+                guest=gid,
+                word=int(word_of(gid, recipe)),
+                compiler=compiler,
+                route=ROUTES["gcc"].route,
+                checks=tuple(kernel_entry(recipe, gid)["checks"]),
             )
+        )
     return columns
 
 
@@ -608,11 +702,12 @@ def _build_title(kernel_id: str) -> str:
 
 
 def profiles() -> "list[Profile]":
-    """Every matrix column: the bed toolchains, the build kernels, the guests, the twins."""
+    """Every matrix column: bed toolchains, build kernels, guests, round trips, then twins."""
     return [
         *(Profile(n, n, BED) for n in bed_profile_ids()),
         *(Profile(k, _build_title(k), BUILD) for k in build_profile_ids()),
         *guest_profiles(),
+        *round_trip_profiles(),
         *methods_profiles(),
     ]
 
