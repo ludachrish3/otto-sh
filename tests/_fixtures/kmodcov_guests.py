@@ -253,21 +253,7 @@ def published_guests() -> "tuple[str, ...]":
     return tuple(g for g in guest_ids(load_guest_recipe()) if f"{g}.bzImage" in assets)
 
 
-AWAITING_RELEASE: "frozenset[str]" = frozenset(
-    {
-        "kg2616-64-plain",
-        "kg2616-32-plain",
-        "kg2625-64-plain",
-        "kg2625-32-plain",
-        "kg2632-64-plain",
-        "kg313-64-plain",
-        "kg44-64-plain",
-        "kg54-64-plain",
-        "kg515-64-plain",
-        "kg515-32-plain",
-        "kg617-64-plain",
-    }
-)
+AWAITING_RELEASE: "frozenset[str]" = frozenset()
 """The recipe ids built but not yet published: exactly the recipe ids not pinned.
 
 Publishing a guest (or several) removes its id here in the same commit as its pins.

@@ -254,7 +254,7 @@ guests' trees in the recipe's order. It has three projections:
   series already has one (`3.13` to `6.17`) and their guest cells build the
   same modules against the same trees.
 
-Every guest is published, so the second projection is all seventeen trees.
+Every guest is published, so the second projection is all twenty-eight trees.
 
 ### The amd64 guest build columns
 

@@ -605,7 +605,9 @@ def test_the_guest_section_says_which_guest_columns_were_measured(monkeypatch):
 
 def test_guest_columns_are_the_published_base_guests_only():
     assert sorted({p.guest for p in guest_profiles()}) == sorted(module_guests())
-    assert sorted([*module_guests(), *method_guests()]) == sorted(kmodcov_guests.GUESTS)
+    # The plain guests have no matrix column yet: every other published guest has one.
+    others = [g for g in kmodcov_guests.GUESTS if not g.endswith("-plain")]
+    assert sorted([*module_guests(), *method_guests()]) == sorted(others)
     assert {p.guest: p.word for p in guest_profiles()}["kg2616-32"] == 32
 
 

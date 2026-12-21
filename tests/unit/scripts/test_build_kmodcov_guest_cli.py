@@ -58,15 +58,12 @@ def test_ids_refuses_a_guest_whose_toolchain_is_not_mirrored(capsys, monkeypatch
     assert "5.4-amd64: its toolchain is not mirrored yet" in out.err
 
 
-def test_unpublished_is_exactly_the_ids_awaiting_release(capsys):
+def test_unpublished_is_empty_once_every_id_is_pinned(capsys):
     assert main(["ids", "--unpublished"]) == 0
     unpublished = capsys.readouterr().out.split()
-    # Published ids are the pinned recipe ids in recipe order; only the ids awaiting
-    # release may be unpinned.
-    assert unpublished == [g for g in GUEST_IDS if g in AWAITING_RELEASE]
-    assert set(unpublished) == AWAITING_RELEASE
-    published = [g for g in GUEST_IDS if g not in unpublished]
-    assert list(builder.published_guests()) == published
+    assert unpublished == []
+    assert not AWAITING_RELEASE
+    assert list(builder.published_guests()) == list(GUEST_IDS)
 
 
 def test_columns_are_distinct_in_first_seen_order(capsys):
@@ -86,10 +83,8 @@ def test_assets_of_a_32_bit_variant(capsys):
     ]
 
 
-def test_assets_of_every_published_guest_with_userland_are_the_pinned_assets(capsys):
-    published = list(builder.published_guests())
-    assert {g for g in GUEST_IDS if g not in published} == AWAITING_RELEASE
-    assert main(["assets", "--with-userland", *published]) == 0
+def test_assets_of_every_guest_with_userland_are_the_pinned_assets(capsys):
+    assert main(["assets", "--with-userland", *GUEST_IDS]) == 0
     assert sorted(capsys.readouterr().out.split()) == sorted(_pins()["assets"])
     assert len(GUEST_IDS) == 28
 

@@ -934,6 +934,9 @@ def test_no_view_leases_every_declared_lab_as_it_always_did(root):
         "kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64",
         "kg313-64", "kg313-64-gcov", "kg44-64", "kg44-64-gcov", "kg54-64", "kg54-64-gcov",
         "kg515-64", "kg515-64-gcov", "kg515-32", "kg515-32-gcov", "kg617-64", "kg617-64-gcov",
+        "kg2616-64-plain", "kg2616-32-plain", "kg2625-64-plain", "kg2625-32-plain",
+        "kg2632-64-plain", "kg313-64-plain", "kg44-64-plain", "kg54-64-plain",
+        "kg515-64-plain", "kg515-32-plain", "kg617-64-plain",
     }  # fmt: skip
     cell = bed_lease.load_cell(LAB, root)
     assert cell.labs == declared

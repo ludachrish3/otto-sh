@@ -27,6 +27,7 @@ _FIVE_IDS = ("kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64")
 _RELEASES = "https://github.com/ludachrish3/otto-sh/releases/download/"
 RELEASE_BASE = f"{_RELEASES}ci-assets-kmodcov-guests-1/"
 RELEASE_2_BASE = f"{_RELEASES}ci-assets-kmodcov-guests-2/"
+RELEASE_3_BASE = f"{_RELEASES}ci-assets-kmodcov-guests-3/"
 
 
 def _pins() -> dict:
@@ -58,9 +59,11 @@ def test_pins_cover_every_recipe_output():
 def test_the_published_guests_are_the_pinned_ids_in_recipe_order():
     pins = _pins()["assets"]
     assert tuple(g for g in GUEST_IDS if f"{g}.bzImage" in pins) == kmodcov_guests.GUESTS
-    # Ids in the recipe before they are published: exactly they are unpublished.
-    assert set(GUEST_IDS) - set(kmodcov_guests.GUESTS) == kmodcov_guests.AWAITING_RELEASE
-    assert kmodcov_guests.GUESTS[: len(_FIVE_IDS)] == _FIVE_IDS
+    assert tuple(GUEST_IDS) == kmodcov_guests.GUESTS
+    assert not kmodcov_guests.AWAITING_RELEASE
+    # The five 2.6 guests lead, each followed by its plain build.
+    bases = tuple(g for g in kmodcov_guests.GUESTS if not g.endswith("-plain"))
+    assert bases[: len(_FIVE_IDS)] == _FIVE_IDS
 
 
 def test_word_and_release_come_from_the_recipe():
@@ -266,16 +269,23 @@ def test_fetch_url_is_the_release_only():
     assert pins["release"] == "ci-assets-kmodcov-guests-1"
     assert pins["inputs_release"] == "ci-assets-kmodcov-inputs-2"
     later = pins["asset_release"]
-    assert set(later.values()) == {"ci-assets-kmodcov-guests-2"}
-    # Release 2 holds the newer guests' 48 files; the five 2.6 guests and the
+    assert set(later.values()) == {"ci-assets-kmodcov-guests-2", "ci-assets-kmodcov-guests-3"}
+    # Release 2 holds the 3.13 to 6.17 guests and their kernel-gcov twins (48 files),
+    # release 3 the eleven plain guests (44 files); the five 2.6 guests and the
     # shared userland (24 files) stay in release 1.
-    assert len(later) == 48
+    assert len(later) == 48 + 44
     assert len(pins["assets"]) - len(later) == 24
     for name in pins["assets"]:
-        gid = next((g for g in GUEST_IDS if name.startswith((f"{g}.", f"{g}-"))), None)
-        newer = gid is not None and gid not in _FIVE_IDS
-        assert (name in later) == newer, name
-        assert kmodcov_guests.url_for(name) == (RELEASE_2_BASE if newer else RELEASE_BASE) + name
+        owners = [g for g in GUEST_IDS if name.startswith((f"{g}.", f"{g}-"))]
+        gid = max(owners, key=len, default=None)
+        if gid is None or gid in _FIVE_IDS:
+            base = RELEASE_BASE
+        elif gid.endswith("-plain"):
+            base = RELEASE_3_BASE
+        else:
+            base = RELEASE_2_BASE
+        assert (name in later) == (base != RELEASE_BASE), name
+        assert kmodcov_guests.url_for(name) == base + name
 
 
 def _steps() -> "list[dict]":
