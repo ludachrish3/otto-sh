@@ -52,6 +52,7 @@ Codecov
 (?i)covapp
 (?i)coverable
 CPython
+CRCs
 (?i)creds
 (?i)ctx
 (?i)cwd
