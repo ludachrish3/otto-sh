@@ -14,13 +14,22 @@ from tests._fixtures.kmodcov_published_all import (  # noqa: F401 -- fixtures
     published_all,
     published_five,
 )
-from tests._fixtures.kmodcov_routes import ROUTES, clang_cells, method_guests, module_guests
+from tests._fixtures.kmodcov_routes import (
+    ROUTES,
+    buildable_guests,
+    clang_cells,
+    conformance_guests,
+    method_guests,
+    round_trip_guests,
+)
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e.cov import _kmodcov_cells as cells
 from tests.e2e.cov import _kmodcov_guests as guests
 
 FIVE = ["kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64"]
 NEWER = ["kg313-64", "kg44-64", "kg54-64", "kg515-64", "kg515-32", "kg617-64"]
+PLAIN = [f"{g}-plain" for g in [*FIVE, *NEWER]]
+NOT_BUILDABLE = "is not a published kmodcov guest a module is built for"
 
 
 def test_cells_take_word_and_attribution_from_their_homes():
@@ -97,13 +106,13 @@ def test_a_clang_cell_reads_with_llvm_cov_21():
 
 @pytest.mark.usefixtures("published_all")
 def test_a_kernel_gcov_twin_is_no_cell():
-    with pytest.raises(ValueError, match="'kg44-64-gcov' is not a published kmodcov base guest"):
+    with pytest.raises(ValueError, match=f"'kg44-64-gcov' {NOT_BUILDABLE}"):
         cells.cell("kg44-64-gcov/gcc")
 
 
 @pytest.mark.usefixtures("published_five")
 def test_an_unpublished_guest_is_no_cell():
-    with pytest.raises(ValueError, match="'kg54-64' is not a published kmodcov base guest"):
+    with pytest.raises(ValueError, match=f"'kg54-64' {NOT_BUILDABLE}"):
         cells.cell("kg54-64/gcc")
 
 
@@ -113,15 +122,18 @@ def test_the_old_route_name_is_refused():
 
 
 @pytest.mark.usefixtures("published_five")
-def test_default_cells_with_five_published():
-    assert module_guests() == FIVE
-    assert method_guests() == []
-    assert cells.default_cells() == [f"{g}/gcc" for g in FIVE]
+def test_with_the_five_debug_guests_published_there_is_no_default_cell():
+    assert buildable_guests() == round_trip_guests() == FIVE
+    assert conformance_guests() == method_guests() == []
+    assert cells.default_cells() == clang_cells() == []
+    assert cells.round_trip_cells() == [f"{g}/gcc" for g in FIVE]
 
 
 @pytest.mark.usefixtures("published_all")
 def test_default_cells_with_all_published():
-    assert cells.default_cells() == [f"{g}/gcc" for g in [*FIVE, *NEWER]]
+    pairs = zip([*FIVE, *NEWER], PLAIN, strict=True)
+    assert buildable_guests() == [g for pair in pairs for g in pair]
+    assert cells.default_cells() == [f"{g}/gcc" for g in PLAIN]
     assert method_guests() == [
         "kg313-64-gcov",
         "kg44-64-gcov",
@@ -147,7 +159,7 @@ def test_guest_cells_unset_or_empty_are_the_gcc_and_supported_clang_cells(
         monkeypatch.setenv("OTTO_KMODCOV_GUEST_CELLS", value)
     expected = cells.default_cells() + clang_cells()
     assert [c.id for c in cells.cells_from_env()] == expected
-    guests = FIVE if pins == "five published" else [*FIVE, *NEWER]
+    guests = [] if pins == "five published" else PLAIN
     assert expected == [f"{g}/gcc" for g in guests] + [f"{g}/clang21" for g in guests]
 
 
@@ -172,7 +184,8 @@ def test_guest_cells_one(monkeypatch):
 
 @pytest.mark.usefixtures("published_all")
 def test_guest_cells_all(monkeypatch):
-    every = [f"{g}/{r}" for g in [*FIVE, *NEWER] for r in ROUTES]
+    every = [f"{g}/{r}" for g in buildable_guests() for r in ROUTES]
+    assert len(every) == 44
     monkeypatch.setenv("OTTO_KMODCOV_GUEST_CELLS", ",".join(every))
     assert [c.id for c in cells.cells_from_env()] == every
 
@@ -180,8 +193,9 @@ def test_guest_cells_all(monkeypatch):
 @pytest.mark.parametrize(
     ("spec", "match"),
     [
-        ("kgX/gcc", "'kgX' is not a published kmodcov base guest"),
-        ("kg54-64/gcc", "'kg54-64' is not a published kmodcov base guest"),
+        ("kgX/gcc", f"'kgX' {NOT_BUILDABLE}"),
+        ("kg54-64/gcc", f"'kg54-64' {NOT_BUILDABLE}"),
+        ("kg2625-64-plain/gcc", f"'kg2625-64-plain' {NOT_BUILDABLE}"),
         ("kg2625-64/gcc47", "the compiler is one of"),
     ],
 )
@@ -291,7 +305,7 @@ def test_an_unpinned_recipe_entry_is_no_guest_column_or_cell(synthetic):
     assert kmodcov_guests.GUESTS == ("kg2616-64",)
     assert {p.guest for p in guest_profiles()} == {"kg2616-64"}
     for spec in ("kg515-32/gcc", "kg515-32-gcov/gcc"):
-        with pytest.raises(ValueError, match="is not a published kmodcov base guest"):
+        with pytest.raises(ValueError, match=NOT_BUILDABLE):
             cells.cell(spec)
     assert "kg515-32-gcc" not in CLEARANCE
 
@@ -304,7 +318,7 @@ def test_an_i386_variant_id_is_32_bit_everywhere(synthetic):
     assert cells.cell("kg515-32/gcc").word == 32
     assert cells.cell("kg515-32/gcc").needs_attribution is False
     assert cells.cell("kg2616-64/gcc").needs_attribution is True
-    assert module_guests() == ["kg2616-64", "kg515-32"]
+    assert buildable_guests() == round_trip_guests() == ["kg2616-64", "kg515-32"]
     assert method_guests() == ["kg515-32-gcov"]
 
 
@@ -333,21 +347,19 @@ def test_clang_cells_follow_the_table_and_the_default_leaves_an_unsupported_rout
     tmp_path, monkeypatch
 ):
     data = kmodcov_routes.route_support()
-    data["5.4-x86_64"]["clang21"] = {
+    data["5.4-x86_64-plain"]["clang21"] = {
         "status": "unsupported",
         "reason": "the descriptor does not compile",
         "evidence": "a build log",
     }
-    del data["6.17-x86_64"]
     _support_file(tmp_path, monkeypatch, data)
-    every = [*FIVE, *NEWER]
-    expected = [f"{g}/clang21" for g in every if g not in ("kg54-64", "kg617-64")]
+    expected = [f"{g}/clang21" for g in PLAIN if g != "kg54-64-plain"]
     assert clang_cells() == expected
     monkeypatch.delenv("OTTO_KMODCOV_GUEST_CELLS", raising=False)
-    assert [c.id for c in cells.cells_from_env()] == [f"{g}/gcc" for g in every] + expected
+    assert [c.id for c in cells.cells_from_env()] == [f"{g}/gcc" for g in PLAIN] + expected
     # Named, the cell still runs: an attempt is reported, not refused.
-    monkeypatch.setenv("OTTO_KMODCOV_GUEST_CELLS", "kg54-64/clang21")
-    assert [c.id for c in cells.cells_from_env()] == ["kg54-64/clang21"]
+    monkeypatch.setenv("OTTO_KMODCOV_GUEST_CELLS", "kg54-64-plain/clang21")
+    assert [c.id for c in cells.cells_from_env()] == ["kg54-64-plain/clang21"]
 
 
 @pytest.mark.parametrize(
@@ -380,7 +392,7 @@ def test_staged_order_groups_each_guests_cells(request, monkeypatch, pins):
     request.getfixturevalue("published_all" if pins == "all published" else "published_five")
     monkeypatch.delenv("OTTO_KMODCOV_GUEST_CELLS", raising=False)
     order = [c.id for c in cells.staged_order(cells.cells_from_env())]
-    guests = FIVE if pins == "five published" else [*FIVE, *NEWER]
+    guests = [] if pins == "five published" else PLAIN
     supported = set(clang_cells())
     expected = []
     for g in guests:
@@ -1153,3 +1165,63 @@ def test_a_crlf_tree_is_read_like_any_other(tmp_path):
     (tmp_path / "include" / "linux").mkdir(parents=True)
     (tmp_path / "include" / "linux" / "autoconf.h").write_bytes(b"#define CONFIG_MODVERSIONS 1\r\n")
     assert cells.tree_versioned(tmp_path) is True
+
+
+# The four guest lists: plain images carry conformance, debug bases a round trip.
+
+
+@pytest.mark.usefixtures("published_all")
+def test_default_cells_are_the_22_plain_cells(monkeypatch):
+    assert kmodcov_routes.conformance_guests() == PLAIN
+    assert cells.default_cells() == [f"{g}/gcc" for g in PLAIN]
+    assert clang_cells() == [f"{g}/clang21" for g in PLAIN]
+    monkeypatch.delenv("OTTO_KMODCOV_GUEST_CELLS", raising=False)
+    ids = [c.id for c in cells.cells_from_env()]
+    assert len(ids) == len(set(ids)) == 22
+    assert sorted(ids) == sorted(f"{g}/{r}" for g in PLAIN for r in ROUTES)
+
+
+@pytest.mark.usefixtures("published_all")
+def test_a_debug_base_is_buildable_but_no_default_cell(monkeypatch):
+    assert "kg2625-64" in kmodcov_routes.buildable_guests()
+    assert "kg2625-64-plain" in kmodcov_routes.buildable_guests()
+    assert "kg54-64-gcov" not in kmodcov_routes.buildable_guests()
+    assert cells.cell("kg2625-64/gcc").column == "kg2625-64-gcc"
+    assert cells.cell("kg2625-64-plain/clang21").column == "kg2625-64-plain-clang"
+    monkeypatch.delenv("OTTO_KMODCOV_GUEST_CELLS", raising=False)
+    assert not [c for c in cells.cells_from_env() if c.guest == "kg2625-64"]
+
+
+@pytest.mark.usefixtures("published_all")
+def test_a_tree_missing_from_route_support_is_an_error(tmp_path, monkeypatch):
+    data = kmodcov_routes.route_support()
+    del data["6.17-x86_64-plain"]
+    _support_file(tmp_path, monkeypatch, data)
+    with pytest.raises(kmodcov_routes.RouteSupportMissing, match=r"6\.17-x86_64-plain") as caught:
+        clang_cells()
+    assert caught.value.tree == "6.17-x86_64-plain"
+
+
+@pytest.mark.usefixtures("published_all")
+def test_a_debug_tree_missing_from_route_support_is_an_error(tmp_path, monkeypatch):
+    data = kmodcov_routes.route_support()
+    del data["2.6.32-guest"]
+    _support_file(tmp_path, monkeypatch, data)
+    with pytest.raises(kmodcov_routes.RouteSupportMissing, match=r"2\.6\.32-guest"):
+        kmodcov_routes.route_support()
+    with pytest.raises(kmodcov_routes.RouteSupportMissing, match=r"2\.6\.32-guest"):
+        guest_profiles()
+
+
+@pytest.mark.usefixtures("published_all")
+def test_round_trip_cells_are_the_eleven_debug_bases_with_gcc():
+    assert kmodcov_routes.round_trip_guests() == [*FIVE, *NEWER]
+    assert cells.round_trip_cells() == [f"{g}/gcc" for g in [*FIVE, *NEWER]]
+    published = set(kmodcov_guests.GUESTS)
+    lists = [
+        set(kmodcov_routes.conformance_guests()),
+        set(method_guests()),
+        set(kmodcov_routes.round_trip_guests()),
+    ]
+    assert set.union(*lists) == published
+    assert sum(len(s) for s in lists) == len(published)

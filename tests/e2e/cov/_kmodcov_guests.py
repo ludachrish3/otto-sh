@@ -127,7 +127,7 @@ class GuestSession:
 
 
 def selected_guests() -> "list[str]":
-    """``OTTO_KMODCOV_GUESTS`` as a list of guest ids; unset or empty, all five."""
+    """``OTTO_KMODCOV_GUESTS`` as a list of guest ids; unset or empty, every published guest."""
     names = [n.strip() for n in ambient("OTTO_KMODCOV_GUESTS", "").split(",") if n.strip()]
     unknown = [n for n in names if n not in GUESTS]
     if unknown:

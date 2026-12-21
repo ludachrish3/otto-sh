@@ -10,7 +10,7 @@
     "$schema": {"type": "string", "title": "$schema"},
     "format": {"const": 1, "type": "integer", "title": "Format", "description": "Document version. Required with no default: an unversioned file fails loud rather than validating as an empty modern one."},
     "surfaces": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/Surface"}, "title": "Surfaces", "description": "The matrix rows, in render order. tests/unit/test_kmodcov_matrix.py asserts this set equals the contracts the tree declares, both ways."},
-    "profiles": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/Profile"}, "title": "Profiles", "description": "The matrix columns, in render order: the Makefile's default KMODCOV_TOOLCHAINS (bed), then its default KMODCOV_KERNELS (build), then one per published base guest and build route (guest), then one per published kernel-gcov twin (methods)."},
+    "profiles": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/Profile"}, "title": "Profiles", "description": "The matrix columns, in render order: the Makefile's default KMODCOV_TOOLCHAINS (bed), then its default KMODCOV_KERNELS (build), then one per published plain guest and build route (guest), then the debug guests' columns the lane no longer runs (guest, lane retired), then one round trip per published debug guest (roundtrip), then one per published kernel-gcov twin (methods)."},
     "cells": {
       "type": "object",
       "title": "Cells",
@@ -36,17 +36,18 @@
       "required": ["id", "title", "venue", "proof"],
       "title": "Profile",
       "properties": {
-        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "title": "Id", "description": "The name the lane selects by (gcc-12, clang, x86_64-cross, 3.13, kg2625-64-gcc, kg54-64-gcov); the measured version lives on the cell."},
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "title": "Id", "description": "The name the lane selects by (gcc-12, clang, x86_64-cross, 3.13, kg2625-64-plain-gcc, kg2625-64-roundtrip, kg54-64-gcov); the measured version lives on the cell."},
         "title": {"type": "string", "minLength": 1, "title": "Title"},
         "venue": {"$ref": "#/$defs/Venue"},
-        "proof": {"type": "string", "enum": ["loaded", "compiled"], "title": "Proof", "description": "What this column's measured cells prove: loaded, the module was loaded on a booted kernel (bed, guest, methods); compiled, it was only built (build). Fixed by the venue: a build column is never loaded."},
-        "guest": {"type": "string", "pattern": "^kg[0-9]+-[0-9]{2}(-gcov)?$", "title": "Guest", "description": "The QEMU guest's id in scripts/kmodcov_guests/recipe.json: a base guest (guest columns) or a kernel-gcov twin (methods columns)."},
+        "proof": {"type": "string", "enum": ["loaded", "compiled"], "title": "Proof", "description": "What this column's measured cells prove: loaded, the module was loaded on a booted kernel (bed, guest, roundtrip, methods); compiled, it was only built (build). Fixed by the venue: a build column is never loaded."},
+        "guest": {"type": "string", "pattern": "^kg[0-9]+-[0-9]{2}(-gcov|-plain)?$", "title": "Guest", "description": "The QEMU guest's id in scripts/kmodcov_guests/recipe.json: a plain guest (live guest columns), a debug guest (retired guest columns and roundtrip columns) or a kernel-gcov twin (methods columns)."},
         "base": {"type": "string", "pattern": "^kg[0-9]+-[0-9]{2}$", "title": "Base", "description": "A methods column's base guest: the twin's kernel built without gcov, which the module method runs on."},
         "word": {"type": "integer", "enum": [32, 64], "title": "Word", "description": "The guest kernel's word size."},
         "compiler": {"type": "string", "pattern": "^(gcc [0-9]+\\.[0-9]+\\.[0-9]+|clang [0-9]+\\.[0-9]+\\.[0-9]+)$", "title": "Compiler", "description": "The family and full version of the compiler the column builds with: the guest's era gcc, or the pinned clang."},
         "route": {"type": "string", "enum": ["kbuild", "nokbuild"], "title": "Route", "description": "kbuild: built through the kernel's own build; nokbuild: built without it."},
         "checks": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z0-9_]+$"}, "title": "Checks", "description": "The guest kernel's debug options, from the recipe's checks."},
         "access": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "enum": ["telnet", "ssh", "console"]}, "title": "Access", "description": "How otto reaches the guest."},
+        "lane": {"type": "string", "enum": ["retired"], "title": "Lane", "description": "retired: a guest column the lane no longer runs. Its cells stay as measured, with their dates; the collator takes no new record for it. Absent: the lane runs the column."},
         "attribution": {"type": "string", "pattern": "^FINDINGS-[0-9]+(-[a-z0-9-]+)?$", "title": "Attribution", "description": "The clearance note a guest or methods column's measured-ok cells stand on (tests/_fixtures/kmodcov_matrix.py's CLEARANCE); the collator refuses them without it."},
         "unsupported": {
           "type": "object", "additionalProperties": false,
@@ -65,15 +66,32 @@
           "then": {"properties": {"proof": {"const": "compiled"}}}
         },
         {
-          "if": {"required": ["venue"], "properties": {"venue": {"enum": ["bed", "guest", "methods"]}}},
+          "if": {"required": ["venue"], "properties": {"venue": {"enum": ["bed", "guest", "roundtrip", "methods"]}}},
           "then": {"properties": {"proof": {"const": "loaded"}}}
         },
         {
           "if": {"required": ["venue"], "properties": {"venue": {"const": "guest"}}},
           "then": {
             "required": ["guest", "word", "compiler", "route", "checks", "access"],
+            "propertyNames": {"enum": ["id", "title", "venue", "proof", "guest", "word", "compiler", "route", "checks", "access", "attribution", "unsupported", "lane"]},
+            "properties": {"guest": {"pattern": "^kg[0-9]+-[0-9]{2}(-plain)?$"}}
+          }
+        },
+        {
+          "if": {"required": ["venue", "lane"], "properties": {"venue": {"const": "guest"}}},
+          "then": {"properties": {"guest": {"pattern": "^kg[0-9]+-[0-9]{2}$"}}}
+        },
+        {
+          "if": {"required": ["venue"], "properties": {"venue": {"const": "roundtrip"}}},
+          "then": {
+            "required": ["guest", "word", "compiler", "route", "checks", "access"],
             "propertyNames": {"enum": ["id", "title", "venue", "proof", "guest", "word", "compiler", "route", "checks", "access", "attribution", "unsupported"]},
-            "properties": {"guest": {"pattern": "^kg[0-9]+-[0-9]{2}$"}}
+            "properties": {
+              "id": {"pattern": "^kg[0-9]+-[0-9]{2}-roundtrip$"},
+              "guest": {"pattern": "^kg[0-9]+-[0-9]{2}$"},
+              "compiler": {"pattern": "^gcc "},
+              "route": {"const": "kbuild"}
+            }
           }
         },
         {
@@ -107,8 +125,8 @@
         "as_of": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "title": "As Of"},
         "outcome": {"type": "string", "enum": ["passed", "failed", "error"], "title": "Outcome", "description": "What pytest reported. A skip never reaches the artifact: the collate step discards it with a reason."},
         "compiler_version": {"type": "string", "minLength": 1, "title": "Compiler Version", "description": "The compiler's -dumpfullversion (clang: -dumpversion) on the machine that measured."},
-        "kernel_release": {"type": "string", "minLength": 1, "title": "Kernel Release", "description": "The release the modules were built for: the bed's running kernel (bed), the built tree's include/config/kernel.release (build), or the guest kernel the module was loaded on (guest)."},
-        "control": {"oneOf": [{"$ref": "#/$defs/NodeId"}, {"type": "null"}], "title": "Control", "description": "For a bed cell, the control contract's nodeid whose passing record backs this verdict; null for the build columns, which have no control and whose cells prove what a build can prove; null for the guest and methods columns, which have no control and whose cells loaded the module on a guest's booted kernel."},
+        "kernel_release": {"type": "string", "minLength": 1, "title": "Kernel Release", "description": "The release the modules were built for: the bed's running kernel (bed), the built tree's include/config/kernel.release (build), or the guest kernel the modules were loaded on, or refused by (guest, roundtrip; methods: the twin's, with base_release beside it)."},
+        "control": {"oneOf": [{"$ref": "#/$defs/NodeId"}, {"type": "null"}], "title": "Control", "description": "For a bed cell, the control contract's nodeid whose passing record backs this verdict; null for the build columns, which have no control and whose cells prove what a build can prove; null for the guest, roundtrip and methods columns, which have no control and whose cells loaded the module on a guest's booted kernel."},
         "failure_summary": {"type": "string", "minLength": 1, "title": "Failure Summary", "description": "How a measured-broken cell broke: the failing phase's last E line, or the control's own outcome when the control did not pass."},
         "base_release": {"type": "string", "minLength": 1, "title": "Base Release", "description": "A methods cell's base guest kernel release, measured beside the twin's kernel_release."},
         "base_compiler_version": {"type": "string", "minLength": 1, "title": "Base Compiler Version", "description": "The compiler version the methods cell's base guest build was measured with."}
@@ -146,6 +164,6 @@
       "title": "NodeId",
       "description": "A pytest nodeid rooted at tests/, WITHOUT parametrization: the matrix's column is the parametrization."
     },
-    "Venue": {"type": "string", "enum": ["bed", "build", "guest", "methods"], "title": "Venue", "description": "bed: the module was loaded on the lab's unix hosts; build: it was only built (the cross and provisioned kernel builds); guest: it was loaded on a QEMU guest; methods: the module method on a base guest was compared with the kernel's own gcov on its kernel-gcov twin."}
+    "Venue": {"type": "string", "enum": ["bed", "build", "guest", "roundtrip", "methods"], "title": "Venue", "description": "bed: the module was loaded on the lab's unix hosts; build: it was only built (the cross and provisioned kernel builds); guest: it was loaded on a QEMU guest; roundtrip: it was loaded, exercised, dumped and unloaded on a debug QEMU guest under its kernel checks; methods: the module method on a base guest was compared with the kernel's own gcov on its kernel-gcov twin."}
   }
 }

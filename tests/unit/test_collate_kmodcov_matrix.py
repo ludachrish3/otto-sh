@@ -11,6 +11,7 @@ from scripts.collate_kmodcov_matrix import collate, report
 from scripts.collate_kmodcov_matrix import main as collate_main
 from scripts.render_kmodcov_matrix import render
 from tests._fixtures import kmodcov_matrix, kmodcov_routes
+from tests._fixtures.kmodcov_guests import kernel_entry
 from tests._fixtures.kmodcov_matrix import (
     BED,
     BUILD,
@@ -608,29 +609,34 @@ def _profile(matrix, profile_id):
     return next(p for p in matrix["profiles"] if p["id"] == profile_id)
 
 
+def _unretire(matrix, profile_id):
+    """Make retired column *profile_id* live: the clearance rules, on the columns they name."""
+    _profile(matrix, profile_id).pop("lane")
+
+
 def test_a_guest_record_lands_in_a_loaded_cell(guest_matrix):
-    record = _record(GUEST_CONTRACT, "kg2625-64-gcc", "passed", venue=GUEST, version="4.7.3")
+    record = _record(GUEST_CONTRACT, "kg2625-64-plain-gcc", "passed", venue=GUEST, version="4.7.3")
     record["kernel_release"] = "2.6.25.20"
     result = collate(guest_matrix, [record])
-    cell = result.matrix["cells"]["guest-library-loads"]["kg2625-64-gcc"]
+    cell = result.matrix["cells"]["guest-library-loads"]["kg2625-64-plain-gcc"]
     assert cell["status"] == "measured-ok"
     assert cell["venue"] == GUEST
     assert cell["control"] is None
     assert result.ok
-    recipe = json.loads(RECIPE_PATH.read_text(encoding="utf-8"))["kernels"]
-    assert _profile(result.matrix, "kg2625-64-gcc") == {
-        "id": "kg2625-64-gcc",
-        "title": "kg2625-64 gcc 4.7.3 (kbuild)",
+    recipe = json.loads(RECIPE_PATH.read_text(encoding="utf-8"))
+    assert _profile(result.matrix, "kg2625-64-plain-gcc") == {
+        "id": "kg2625-64-plain-gcc",
+        "title": "kg2625-64-plain gcc 4.7.3 (kbuild)",
         "venue": GUEST,
         "proof": LOADED,
-        "guest": "kg2625-64",
+        "guest": "kg2625-64-plain",
         "word": 64,
         "compiler": "gcc 4.7.3",
         "route": "kbuild",
-        "checks": recipe["kg2625-64"]["checks"],
+        "checks": kernel_entry(recipe, "kg2625-64-plain")["checks"],
         "access": ["telnet", "ssh"],
     }
-    clang32 = _profile(result.matrix, "kg2625-32-clang")
+    clang32 = _profile(result.matrix, "kg2625-32-plain-clang")
     assert (clang32["word"], clang32["compiler"], clang32["route"]) == (
         32,
         "clang 21.1.8",
@@ -650,6 +656,7 @@ def test_a_build_record_never_marks_a_cell_loaded():
 
 
 def test_a_2_6_16_cell_requires_its_attribution_note(guest_matrix, tmp_path, capsys):
+    _unretire(guest_matrix, "kg2616-64-gcc")
     record = _record(GUEST_CONTRACT, "kg2616-64-gcc", "passed", venue=GUEST, version="4.7.3")
     refused = collate(guest_matrix, [record])
     # The module did not break: a pass the note does not back is no claim either way.
@@ -685,6 +692,7 @@ def test_a_2_6_16_cell_requires_its_attribution_note(guest_matrix, tmp_path, cap
 
 
 def test_a_refused_2_6_16_pass_leaves_an_earlier_verdict_exactly_as_it_was(guest_matrix):
+    _unretire(guest_matrix, "kg2616-64-gcc")
     earlier = {
         "status": "measured-broken",
         "nodeid": GUEST_CONTRACT,
@@ -706,6 +714,7 @@ def test_a_refused_2_6_16_pass_leaves_an_earlier_verdict_exactly_as_it_was(guest
 
 
 def test_a_refused_2_6_16_pass_is_not_counted_as_re_measured(guest_matrix):
+    _unretire(guest_matrix, "kg2616-64-gcc")
     record = _record(GUEST_CONTRACT, "kg2616-64-gcc", "passed", venue=GUEST, version="4.7.3")
     result = collate(guest_matrix, [record])
     assert result.unchanged_with_records == []
@@ -762,8 +771,9 @@ def test_a_methods_record_without_its_base_provenance_is_discarded(methods_matri
 
 
 def test_a_guest_record_carries_no_base_fields(guest_matrix):
-    record = _record(GUEST_CONTRACT, "kg2625-64-gcc", "passed", venue=GUEST, version="4.7.3")
-    cell = collate(guest_matrix, [record]).matrix["cells"]["guest-library-loads"]["kg2625-64-gcc"]
+    record = _record(GUEST_CONTRACT, "kg2625-64-plain-gcc", "passed", venue=GUEST, version="4.7.3")
+    cells = collate(guest_matrix, [record]).matrix["cells"]
+    cell = cells["guest-library-loads"]["kg2625-64-plain-gcc"]
     assert "base_release" not in cell
 
 
@@ -784,6 +794,7 @@ def _ok_2616(matrix) -> dict:
 
 
 def test_a_revoked_note_retracts_the_columns_measured_ok_cells(guest_matrix, tmp_path, monkeypatch):
+    _unretire(guest_matrix, "kg2616-64-gcc")
     earlier = _ok_2616(guest_matrix)
     note = tmp_path / "FINDINGS-5-attribution.md"
     monkeypatch.setitem(kmodcov_matrix.NOTES, "FINDINGS-5", note)
@@ -815,6 +826,7 @@ def test_a_retracted_cell_measured_again_keeps_its_first_before(
     note = tmp_path / "FINDINGS-5-attribution.md"
     note.write_text("2.6.16 cells: BLOCKED (revoked)\n")
     monkeypatch.setitem(kmodcov_matrix.NOTES, "FINDINGS-5", note)
+    _unretire(guest_matrix, "kg2616-64-gcc")
     record = _record(GUEST_CONTRACT, "kg2616-64-gcc", "failed", venue=GUEST, version="4.7.3")
     result = collate(guest_matrix, [record])
     before, after = result.changed[("guest-library-loads", "kg2616-64-gcc")]
@@ -824,6 +836,7 @@ def test_a_retracted_cell_measured_again_keeps_its_first_before(
 
 
 def test_a_pass_the_note_no_longer_clears_moves_nothing(guest_matrix, tmp_path, monkeypatch):
+    _unretire(guest_matrix, "kg2616-64-gcc")
     _profile(guest_matrix, "kg2616-64-gcc")["attribution"] = "FINDINGS-5"
     monkeypatch.setitem(kmodcov_matrix.NOTES, "FINDINGS-5", tmp_path / "absent.md")
     record = _record(GUEST_CONTRACT, "kg2616-64-gcc", "passed", venue=GUEST, version="4.7.3")
@@ -850,13 +863,84 @@ def _one_unsupported_tree(tmp_path, monkeypatch, tree="5.4-x86_64"):
 def test_a_record_under_an_unsupported_column_is_discarded_and_the_cell_stays_untested(
     guest_matrix, tmp_path, monkeypatch
 ):
-    _one_unsupported_tree(tmp_path, monkeypatch)
+    _one_unsupported_tree(tmp_path, monkeypatch, "5.4-x86_64-plain")
     matrix = build_matrix(None)
-    record = _record(GUEST_CONTRACT, "kg54-64-clang", "passed", venue=GUEST, version="21.1.8")
+    record = _record(GUEST_CONTRACT, "kg54-64-plain-clang", "passed", venue=GUEST, version="21.1.8")
     record["kernel_release"] = "5.4.302"
     result = collate(matrix, [record])
     assert result.kept == 0
     reasons = [d.reason for d in result.discarded]
     assert any("names an unsupported column" in r for r in reasons), reasons
-    assert result.matrix["cells"]["guest-library-loads"]["kg54-64-clang"] == {"status": "untested"}
+    cell = result.matrix["cells"]["guest-library-loads"]["kg54-64-plain-clang"]
+    assert cell == {"status": "untested"}
     assert result.matrix == matrix
+
+
+ROUND_TRIP_CONTRACT = (
+    "tests/e2e/cov/test_kmodcov_debug_round_trip_e2e.py::test_library_round_trips_under_the_checks"
+)
+GUEST_CONTRACT_REAL = next(s.contract for s in SURFACES if s.id == "guest-reset-zeroes")
+
+
+@pytest.fixture
+def round_trip_matrix(monkeypatch):
+    row = Surface(
+        "guest-debug-round-trip",
+        "debug guest: the library round trips under the checks",
+        kmodcov_matrix.ROUNDTRIP,
+        ROUND_TRIP_CONTRACT,
+    )
+    monkeypatch.setattr(kmodcov_matrix, "SURFACES", (*SURFACES, row))
+    return build_matrix(None)
+
+
+def test_a_round_trip_observation_never_lands_in_a_retired_profile(round_trip_matrix):
+    retired = _profile(round_trip_matrix, "kg2625-64-gcc")
+    assert retired["lane"] == "retired"
+    assert "guest-debug-round-trip" not in [
+        s for s, row in round_trip_matrix["cells"].items() if "kg2625-64-gcc" in row
+    ]
+    assert list(round_trip_matrix["cells"]["guest-debug-round-trip"]) == [
+        p["id"] for p in round_trip_matrix["profiles"] if p["venue"] == kmodcov_matrix.ROUNDTRIP
+    ]
+    live = _record(
+        ROUND_TRIP_CONTRACT,
+        "kg2625-64-roundtrip",
+        "passed",
+        venue=kmodcov_matrix.ROUNDTRIP,
+        version="4.7.3",
+    )
+    stray = _record(ROUND_TRIP_CONTRACT, "kg2625-64-gcc", "passed", venue=GUEST, version="4.7.3")
+    old = _record(GUEST_CONTRACT_REAL, "kg2625-64-gcc", "failed", venue=GUEST, version="4.7.3")
+    result = collate(round_trip_matrix, [live, stray, old])
+    cell = result.matrix["cells"]["guest-debug-round-trip"]["kg2625-64-roundtrip"]
+    assert cell["status"] == "measured-ok"
+    assert cell["control"] is None
+    assert result.kept == 1
+    reasons = [d.reason for d in result.discarded]
+    assert any("retired column" in r for r in reasons), reasons
+    assert all(
+        row.get("kg2625-64-gcc") == round_trip_matrix["cells"][s].get("kg2625-64-gcc")
+        for s, row in result.matrix["cells"].items()
+    )
+    assert validation_errors(result.matrix) == []
+
+
+def test_a_revoked_note_leaves_a_retired_columns_cells_as_measured(
+    guest_matrix, tmp_path, monkeypatch
+):
+    earlier = _ok_2616(guest_matrix)
+    assert _profile(guest_matrix, "kg2616-64-gcc")["lane"] == "retired"
+    note = tmp_path / "FINDINGS-5-attribution.md"
+    note.write_text("2.6.16 cells: BLOCKED (revoked)\n")
+    monkeypatch.setitem(kmodcov_matrix.NOTES, "FINDINGS-5", note)
+    result = collate(guest_matrix, [])
+    assert result.matrix["cells"]["guest-library-loads"]["kg2616-64-gcc"] == earlier
+    assert result.retracted == []
+    assert result.changed == {}
+    page = render(result.matrix, rendered_on=dt.date(2026, 12, 21))
+    row = next(x for x in page.splitlines() if x.startswith("| `kg2616-64-gcc` | kg"))
+    assert "FINDINGS-5 no longer clears" in row
+    grid = next(x for x in page.splitlines() if x.startswith("| guest: the library loads |"))
+    columns = [p["id"] for p in result.matrix["profiles"] if p["venue"] == GUEST]
+    assert grid.split(" | ")[1 + columns.index("kg2616-64-gcc")] == "○"

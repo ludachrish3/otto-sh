@@ -1,12 +1,16 @@
 """The guest cells of the kmodcov conformance suite: which ones a run measures, how each builds.
 
-A cell is one published base guest (``tests/e2e/cov/_kmodcov_guests.py``) and
-one build route (``tests/_fixtures/kmodcov_routes.py``): the guest kernel's era
-gcc through kbuild (``gcc``) or clang 21 without kbuild (``clang21``). A guest's
+A cell is one published guest a module can be built for, a plain image or a
+debug base (``tests/e2e/cov/_kmodcov_guests.py``), and one build route
+(``tests/_fixtures/kmodcov_routes.py``): the guest kernel's era gcc through
+kbuild (``gcc``) or clang 21 without kbuild (``clang21``). A guest's
 kernel-gcov twin is no cell: it runs only the coverage-method comparison.
 ``OTTO_KMODCOV_GUEST_CELLS`` names the cells as ``<guest>/<compiler>``
-(``kg2625-64/gcc``); the matrix column a cell measures is ``<guest>-gcc`` or
-``<guest>-clang`` (``tests/_fixtures/kmodcov_matrix.py``).
+(``kg2625-64-plain/gcc``); unset, the conformance suite measures the plain
+images' cells (:func:`default_cells`, :func:`~tests._fixtures.kmodcov_routes.clang_cells`),
+and each debug base keeps one round trip with its era gcc
+(:func:`round_trip_cells`). The matrix column a cell measures is
+``<guest>-gcc`` or ``<guest>-clang`` (``tests/_fixtures/kmodcov_matrix.py``).
 
 A gcc cell builds project5's kernel-module half IN PLACE (the library into
 ``tests/project5/build/lib``, the demo and the second consumer under
@@ -73,7 +77,14 @@ from tests._fixtures.kmodcov_guests import (
 )
 from tests._fixtures.kmodcov_kernel_log import kernel_log_faults
 from tests._fixtures.kmodcov_matrix import CLEARANCE, base_guest
-from tests._fixtures.kmodcov_routes import ROUTES, clang_cells, method_guests, module_guests
+from tests._fixtures.kmodcov_routes import (
+    ROUTES,
+    buildable_guests,
+    clang_cells,
+    conformance_guests,
+    method_guests,
+    round_trip_guests,
+)
 from tests._fixtures.kmodcov_toolchain import gcov_wrapper_path, guest_toolchain
 from tests._fixtures.labdata import tech1_document
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -191,11 +202,11 @@ class Cell:
 def cell(spec: str) -> Cell:
     """Parse ``<guest>/<compiler>``, or a ValueError naming what is allowed."""
     guest, _, compiler = spec.partition("/")
-    guests = module_guests()
+    guests = buildable_guests()
     if guest not in guests:
         raise ValueError(
-            f"{spec!r}: {guest!r} is not a published kmodcov base guest ({', '.join(guests)});"
-            " a kernel-gcov twin runs only the coverage-method comparison"
+            f"{spec!r}: {guest!r} is not a published kmodcov guest a module is built for"
+            f" ({', '.join(guests)}); a kernel-gcov twin runs only the coverage-method comparison"
         )
     if compiler not in ROUTES:
         raise ValueError(f"{spec!r}: the compiler is one of {', '.join(ROUTES)}, not {compiler!r}")
@@ -204,8 +215,13 @@ def cell(spec: str) -> Cell:
 
 
 def default_cells() -> "list[str]":
-    """The cells a run measures when none are named: each published base guest's gcc cell."""
-    return [f"{g}/gcc" for g in module_guests()]
+    """The gcc cells a conformance run measures when none are named: each plain image's."""
+    return [f"{g}/gcc" for g in conformance_guests()]
+
+
+def round_trip_cells() -> "list[str]":
+    """The round-trip cells: each published debug base with its era gcc."""
+    return [f"{g}/gcc" for g in round_trip_guests()]
 
 
 def _names(variable: str) -> "list[str]":
@@ -215,9 +231,12 @@ def _names(variable: str) -> "list[str]":
 def cells_from_env() -> "list[Cell]":
     """``OTTO_KMODCOV_GUEST_CELLS`` as cells, in the order given.
 
-    Unset or empty, every gcc cell and the clang cells whose tree the route
-    serves (``clang_cells``): an unsupported clang route is left out, neither
-    failed nor skipped.
+    A debug guest's cell named here builds and runs, but its column is retired:
+    the collator discards its records, so it moves nothing in the matrix.
+
+    Unset or empty, every plain image's gcc cell and the clang cells whose tree
+    the route serves (``clang_cells``): an unsupported clang route is left out,
+    neither failed nor skipped.
     """
     return [cell(n) for n in _names("OTTO_KMODCOV_GUEST_CELLS") or default_cells() + clang_cells()]
 
@@ -440,9 +459,11 @@ def _note_cleanup_failure(original: BaseException, failure: BaseException) -> No
 class TreeStager:
     """The trees a lane holds now: switching to another cell's set clears what it no longer needs.
 
-    One stager serves the whole lane, so cells sharing a tree (a guest's gcc and
-    clang cells, then its methods pair) share one staging, and at most the trees
-    of one cell or pair are staged at once. Only trees it provisioned are ever
+    One stager serves the whole lane, so cells sharing a tree (a plain guest's gcc
+    and clang cells with their version controls, grouped by the collection hook)
+    share one staging, and at most the trees of one cell or methods pair are staged
+    at once. A methods pair's base tree is a debug tree, staged again for that
+    guest's round trip. Only trees it provisioned are ever
     cleared; a tree stays recorded until its clear succeeds, and :meth:`release`
     clears the rest at the end of the run.
 

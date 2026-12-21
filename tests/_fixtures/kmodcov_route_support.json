@@ -10,7 +10,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg2616-64-plain build tree; no matrix column yet"
+      "evidence": "measured on the development machine against the kg2616-64-plain build tree; its guest column is not measured yet"
     }
   },
   "2.6.16-i386": {
@@ -24,7 +24,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg2616-32-plain build tree; no matrix column yet"
+      "evidence": "measured on the development machine against the kg2616-32-plain build tree; its guest column is not measured yet"
     }
   },
   "2.6.25-x86_64": {
@@ -38,7 +38,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg2625-64-plain build tree; no matrix column yet"
+      "evidence": "measured on the development machine against the kg2625-64-plain build tree; its guest column is not measured yet"
     }
   },
   "2.6.25-i386": {
@@ -51,8 +51,8 @@
   "2.6.25-i386-plain": {
     "clang21": {
       "status": "supported",
-      "reason": "its 64-bit sibling's tree builds and loads clean; this tree was built and smoke-booted, its module route not measured on its own",
-      "evidence": "the kg2625-64-plain measurement on the development machine; the kg2625-32-plain image's boot smoke in the guest image workflow"
+      "reason": "built and loaded clean on the guest's versioned tree",
+      "evidence": "measured on the development machine against the kg2625-32-plain build tree; its guest column is not measured yet"
     }
   },
   "2.6.32-guest": {
@@ -66,7 +66,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg2632-64-plain build tree; no matrix column yet"
+      "evidence": "measured on the development machine against the kg2632-64-plain build tree; its guest column is not measured yet"
     }
   },
   "3.13-x86_64": {
@@ -80,7 +80,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg313-64-plain build tree; no matrix column yet"
+      "evidence": "measured on the development machine against the kg313-64-plain build tree; its guest column is not measured yet"
     }
   },
   "4.4-x86_64": {
@@ -94,7 +94,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg44-64-plain build tree; no matrix column yet"
+      "evidence": "measured on the development machine against the kg44-64-plain build tree; its guest column is not measured yet"
     }
   },
   "5.4-x86_64": {
@@ -108,7 +108,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg54-64-plain build tree; no matrix column yet"
+      "evidence": "measured on the development machine against the kg54-64-plain build tree; its guest column is not measured yet"
     }
   },
   "5.15-x86_64": {
@@ -122,7 +122,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg515-64-plain build tree; no matrix column yet"
+      "evidence": "measured on the development machine against the kg515-64-plain build tree; its guest column is not measured yet"
     }
   },
   "5.15-i386": {
@@ -136,7 +136,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg515-32-plain build tree; no matrix column yet"
+      "evidence": "measured on the development machine against the kg515-32-plain build tree; its guest column is not measured yet"
     }
   },
   "6.17-x86_64": {
@@ -150,7 +150,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg617-64-plain build tree; no matrix column yet"
+      "evidence": "measured on the development machine against the kg617-64-plain build tree; its guest column is not measured yet"
     }
   }
 }

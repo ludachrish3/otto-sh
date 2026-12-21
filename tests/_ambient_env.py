@@ -150,15 +150,15 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
     "OTTO_KMODCOV_GUESTS": (
         "which old-kernel QEMU guests behind test1 the kmodcov guest tests boot, "
         "comma-separated guest ids (tests/e2e/cov/_kmodcov_guests.py, read at "
-        "collection). Stripped, all five are booted, one at a time"
+        "collection). Stripped, every published guest is booted, one at a time"
     ),
     "OTTO_KMODCOV_GUEST_CELLS": (
         "which old-kernel guest cells the kmodcov conformance suite measures, "
         "comma-separated <guest>/<gcc|clang21> (tests/e2e/cov/_kmodcov_cells.py, "
         "read at collection); set by `make kmodcov` from KMODCOV_GUEST_CELLS. "
-        "Stripped or empty, each published base guest's gcc cell and its clang21 "
+        "Stripped or empty, each published plain guest's gcc cell and its clang21 "
         "cell where tests/_fixtures/kmodcov_route_support.json records that tree's "
-        "route supported, one guest at a time"
+        "route supported, one guest at a time; a debug guest's cell runs only when named"
     ),
     "OTTO_KMODCOV_METHOD_GUESTS": (
         "which published kernel-gcov guests the kmodcov coverage-method comparison "
