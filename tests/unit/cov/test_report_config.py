@@ -5,10 +5,15 @@ import math
 
 import pytest
 
-from otto.coverage.report_config import load_fail_under, load_report_thresholds, printed_pct
+from otto.coverage.report_config import (
+    load_fail_under,
+    load_report_thresholds,
+    printed_pct,
+    resolve_breakdown,
+)
 from otto.coverage.report_inputs import ReportInputs
 from otto.coverage.reporter import run_coverage_report
-from otto.coverage.store.model import Thresholds
+from otto.coverage.store.model import Breakdown, Thresholds
 from otto.coverage.tiers import load_tiers
 
 
@@ -64,3 +69,24 @@ async def test_run_coverage_report_stamps_thresholds_into_store_json(tmp_path) -
     assert store is not None
     raw = json.loads((out / "store.json").read_text())
     assert raw["thresholds"] == {"high": 90.0, "medium": 75.0}
+
+
+def test_resolve_breakdown_defaults_on() -> None:
+    assert resolve_breakdown({}) == Breakdown(True, True)
+
+
+def test_resolve_breakdown_reads_settings() -> None:
+    cfg = {"report": {"contexts": False, "products": False}}
+    assert resolve_breakdown(cfg) == Breakdown(False, False)
+
+
+@pytest.mark.parametrize("key", ["contexts", "products"])
+@pytest.mark.parametrize(
+    ("setting", "flag", "expected"),
+    [(False, True, True), (True, False, False), (False, None, False)],
+)
+def test_resolve_breakdown_flag_wins_both_directions(key, setting, expected, flag) -> None:
+    got = resolve_breakdown({"report": {key: setting}}, **{key: flag})
+    assert getattr(got, key) is expected
+    other = "products" if key == "contexts" else "contexts"
+    assert getattr(got, other) is True

@@ -274,6 +274,7 @@ const INDEX_PAYLOAD_KEYS: Record<keyof IndexPayload, true> = {
   tickets: true,
   tickets_totals: true,
   products: true,
+  breakdown: true,
 };
 
 const RUN_JSON_KEYS: Record<keyof RunJson, true> = {
@@ -389,7 +390,7 @@ const FILE_CHUNK_KEYS: Record<keyof FileChunk, true> = {
   excluded: true,
 };
 
-// Four of these are optional (`run`, `stale_run`, `ticket`, `asserted`) —
+// Five of these are optional (`run`, `product`, `stale_run`, `ticket`, `asserted`) —
 // `keyof` includes optional keys already, so no `Required<>` is needed. The
 // Python half emits a line carrying every one, so both sides describe the
 // FULL set rather than the minimum. Neither half notices OPTIONALITY moving,
@@ -399,6 +400,7 @@ const LINE_JSON_KEYS: Record<keyof LineJson, true> = {
   branches: true,
   state: true,
   run: true,
+  product: true,
   stale_run: true,
   ticket: true,
   asserted: true,

@@ -22,7 +22,7 @@ from otto.coverage.capture.store_dir import (
     manual_store_dir,
     write_manual_capture,
 )
-from otto.coverage.store.model import CoverageStore
+from otto.coverage.store.model import Breakdown, CoverageStore
 from otto.coverage.ticket_export import build_ticket_export
 from tests._fixtures.paths import TESTS_ROOT
 
@@ -66,6 +66,21 @@ def _store_v9(store: CoverageStore) -> None:
     assert store.tier_order == ["system", "manual"]
 
 
+def _store_v10(store: CoverageStore) -> None:
+    """v10 is v9 plus the breakdown switches; with run contexts on, each line's
+    per-product hits are read from its run map."""
+    _store_v9(store)
+    assert store.breakdown == Breakdown(contexts=True, products=True)
+    (rec,) = list(store.files())
+
+    def products(n: int) -> dict[str, dict[str, int]]:
+        return {p: h.counts for p, h in store.product_hits(rec.lines[n]).items()}
+
+    assert products(1) == {"app": {"system": 3}}
+    assert products(2) == {"app": {"manual": 1}}
+    assert products(3) == {}
+
+
 def _capture_v4(capture: Capture) -> None:
     assert (capture.tier, capture.product, capture.board) == ("manual", "app", "board1")
     assert capture.files["src/app.c"].lines == {1: 2, 2: 0}
@@ -73,7 +88,7 @@ def _capture_v4(capture: Capture) -> None:
     assert (capture.tester, capture.ticket) == ({"name": "Ada"}, "PROJ-2")
 
 
-STORE_MEANING = {9: _store_v9}
+STORE_MEANING = {9: _store_v9, 10: _store_v10}
 """What each declared store read version's sample must load as; a version with no entry fails."""
 
 CAPTURE_MEANING = {4: _capture_v4}
@@ -100,6 +115,11 @@ def test_the_readers_and_writers_hold_the_declared_lists():
     assert capture_model.CAPTURE_WRITE_VERSIONS is formats.CAPTURE_WRITE_VERSIONS
 
 
+def test_a_v9_store_reads_with_the_products_v10_would_hold():
+    """A v9 store predates the switches; its products are read from its run hits."""
+    _store_v10(CoverageStore.load(path=_store_sample(9)))
+
+
 def test_store_load_accepts_only_the_declared_read_versions(monkeypatch):
     monkeypatch.setattr(store_model, "STORE_READ_VERSIONS", [10])
     with pytest.raises(ValueError, match=r"coverage store format v10 required; found v9"):
@@ -110,7 +130,8 @@ def test_a_v8_store_names_the_regenerate_fix(tmp_path):
     path = tmp_path / "store.json"
     path.write_text(json.dumps({"format": 8}))
     with pytest.raises(
-        ValueError, match=r"format v9 required; found v8 — regenerate with otto cov get/report"
+        ValueError,
+        match=r"format v9 or v10 required; found v8 — regenerate with otto cov get/report",
     ):
         CoverageStore.load(path=path)
 

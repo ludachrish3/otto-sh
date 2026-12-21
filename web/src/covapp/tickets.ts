@@ -30,7 +30,7 @@ import type { FocusScope } from "./contexts";
 import {
   type Count,
   cardCount,
-  lineHasMemberHit,
+  lineInScope,
   rowCounts,
   type TierFigure,
   tierFigureRows,
@@ -277,17 +277,15 @@ export function ticketTreeRow(
  * Optional `scope` composes run/product focus's numerator with the ticket's
  * denominator (spec's headline example: "PROJ-412's lines, as proven by the
  * manual run") — a line counts toward `hit` only if BOTH the ticket owns it
- * AND a member run of `scope` hit it (`lineHasMemberHit`, the same per-run
- * membership test `FilePage.tsx`'s own row tinting and `format.ts`'s
- * `focusedFileRow` use); without `scope`, `lineCovered` under `selection`
- * (the tier pin, which carries hide-asserted) — the file page's one "is this
- * line covered" decision, the one `chunkTierRows` asks. A product (or
- * ctx ∧ product) scope needs no extra handling: `resolveScope` already
- * reduced it to the member runs this reads, cut to the selected tiers (a
- * scope the selection emptied has no member run, so it reads 0). The `scope`
- * branch needs no hide-asserted narrowing: `lineHasMemberHit` reads
- * `line.run` (a run actually recording hits), which an override never
- * populates — real per-run evidence is never asserted-only by construction. */
+ * AND it is in `scope` (`lineInScope`, the same membership rule
+ * `FilePage.tsx`'s own row tinting and `format.ts`'s `focusedFileRow` use);
+ * without `scope`, `lineCovered` under `selection` (the tier pin, which
+ * carries hide-asserted) — the file page's one "is this line covered"
+ * decision, the one `chunkTierRows` asks. The tier pin needs no extra
+ * handling: `resolveScope` already cut the scope's runs to the selected tiers
+ * (a scope the selection emptied has no member run, so it reads 0). The
+ * `scope` branch needs no hide-asserted narrowing: `lineInScope` reads
+ * recorded run and product hits, which an override never populates. */
 export function ticketFileRow(
   index: IndexPayload,
   chunk: FileChunk,
@@ -295,15 +293,12 @@ export function ticketFileRow(
   selection: TierSelection,
   scope?: FocusScope,
 ): TierStatRow[] {
-  const memberIds = scope ? new Set(scope.runs.map((r) => r.id)) : null;
   let owned = 0;
   let hit = 0;
   for (const line of Object.values(chunk.lines)) {
     if (!line.ticket?.includes(ticketId)) continue;
     owned++;
-    const isHit = memberIds
-      ? lineHasMemberHit(line, memberIds)
-      : lineCovered(line, index, selection);
+    const isHit = scope ? lineInScope(line, scope) : lineCovered(line, index, selection);
     if (isHit) hit++;
   }
   return [

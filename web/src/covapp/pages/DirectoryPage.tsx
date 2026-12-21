@@ -306,7 +306,7 @@ type TicketChunkState =
 
 export function DirectoryPage({ index, segments }: DirectoryPageProps) {
   const [, navigate] = useHashLocation();
-  const { focus, ticket, hideAsserted, product, selection, tiers } = useFocus();
+  const { focus, ticket, hideAsserted, product, selection, tiers, breakdown } = useFocus();
 
   // Ticket context: resolved/loaded here, unconditionally, BEFORE
   // the `node === null` guard below — same reasoning as `useFocus()` itself
@@ -363,7 +363,9 @@ export function DirectoryPage({ index, segments }: DirectoryPageProps) {
   // trusted blindly off `focus`/`product`, which are only ever strings) —
   // same defensive pattern AppShell.tsx uses, so a pin that doesn't resolve
   // here just renders unscoped instead of crashing.
-  const scope = resolveScope(index, focus, product, selection);
+  const scope = resolveScope(index, focus, product, selection, {
+    contextsRecorded: breakdown.contexts,
+  });
 
   const ticketLoading = ticketSummary !== undefined && ticketChunkState.status === "loading";
   const ticketOtherError =

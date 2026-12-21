@@ -269,22 +269,39 @@ export function focusedTreeRow(
   ];
 }
 
-/** Shared by `focusedFileRow` and `FilePage.tsx`'s own row tinting: a line
- * is "covered" under a focused context iff any of its member run ids
- * recorded hits > 0 on it — `line.run` (present only when at least one run
- * hit the line, per types.ts) is the only per-run source v4 carries. */
-export function lineHasMemberHit(line: LineJson | undefined, memberRunIds: Set<number>): boolean {
-  if (!line?.run) return false;
-  for (const id of memberRunIds) {
-    if ((line.run[String(id)] ?? 0) > 0) return true;
+/** Whether `line` counts as hit under `scope`: the ONE line-membership rule,
+ * shared by `focusedFileRow`, `FilePage.tsx`'s row tinting and
+ * `tickets.ts`'s `ticketFileRow`.
+ *
+ * - A scope with a context (alone, or composed with a product) reads the
+ *   line's per-run map (`line.run`): a member run recorded a hit on it.
+ *   `resolveScope` already intersected the composed scope's runs and cut
+ *   them to the selected tiers. Such a scope exists only when the report
+ *   recorded run contexts (`CTX_PIN` resolves through the breakdown).
+ * - A bare product reads the line's run map too when the report recorded
+ *   run contexts: its member runs are every run of the product, cut to the
+ *   selected tiers. Without run contexts no line carries a run map, so the
+ *   scope reads the line's product fold instead (`readsProductFold`,
+ *   `line.product[P]`, which only such a report emits): the product hit the
+ *   line in a tier one of the scope's runs carries — the same run-set rule
+ *   read off the fold. A productless run's hit is in no product's fold.
+ *
+ * Member-run and product hits are recorded evidence, never an override's,
+ * so hide-asserted needs nothing here. */
+export function lineInScope(line: LineJson | undefined, scope: FocusScope): boolean {
+  if (!line) return false;
+  if (scope.readsProductFold && scope.product !== null) {
+    const perTier = line.product?.[scope.product];
+    return perTier !== undefined && scope.runs.some((run) => (perTier[run.tier] ?? 0) > 0);
   }
-  return false;
+  const perRun = line.run;
+  return perRun !== undefined && scope.runs.some((run) => (perRun[String(run.id)] ?? 0) > 0);
 }
 
 /** `focusedTreeRow`'s file-page counterpart: line hit/total computed
  * directly from the loaded `FileChunk` rather than a tree `Stats` — a line
- * counts as "hit" for this scope iff `lineHasMemberHit` (the same
- * per-run membership test `FilePage.tsx`'s row tinting uses), over the
+ * counts as "hit" for this scope iff `lineInScope` (the same membership
+ * rule `FilePage.tsx`'s row tinting uses), over the
  * same `lineTotal` `chunkTierRows` uses (every key in `chunk.lines`,
  * including past-EOF ones — the report emitter pins that those still
  * count). Because the numerator is the scope's MEMBER RUNS, the composed
@@ -297,11 +314,10 @@ export function focusedFileRow(
   chunk: FileChunk,
   scope: FocusScope,
 ): TierStatRow[] {
-  const memberIds = new Set(scope.runs.map((r) => r.id));
   const lineTotal = Object.keys(chunk.lines).length;
   let hit = 0;
   for (const line of Object.values(chunk.lines)) {
-    if (lineHasMemberHit(line, memberIds)) hit++;
+    if (lineInScope(line, scope)) hit++;
   }
   return [
     {

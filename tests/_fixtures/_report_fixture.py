@@ -162,12 +162,18 @@ PRODUCT_AGENT = "agent"
 PRODUCT_BOOTLOADER = "bootloader"
 
 
-def _line(number: int, hits: dict[str, int], run_hits: dict[int, int] | None = None) -> LineRecord:
+def _line(
+    store: CoverageStore,
+    number: int,
+    hits: dict[str, int],
+    run_hits: dict[int, int] | None = None,
+) -> LineRecord:
+    """One line's tier hits, each run's share credited the way the loaders credit it."""
     rec = LineRecord(line_number=number)
     for tier, n in hits.items():
         rec.hits.add(tier, n)
-    if run_hits:
-        rec.run_hits = dict(run_hits)
+    for run_id, n in (run_hits or {}).items():
+        store.credit_run(rec, run_id, n)
     return rec
 
 
@@ -298,7 +304,7 @@ def build_fixture_report(base_dir: Path) -> Path:
         (11, {"system": 4}, {run_sys_b: 4}),
         (12, {"system": 4}, {run_sys_b: 4}),
     ]:
-        main_rec.lines[lineno] = _line(lineno, hits, run_hits)
+        main_rec.lines[lineno] = _line(store, lineno, hits, run_hits)
     # The `if (a > 0 && b > 0)` line: one taken pair-half, one never-taken,
     # one unreachable — all three pill classes on one line.
     main_rec.lines[4].branches = [
@@ -315,7 +321,7 @@ def build_fixture_report(base_dir: Path) -> Path:
     stale_line.stale_runs = [run_smoke_old]
     # Line 9 (blank, same reasoning): bench-7/bootloader's manual claim is
     # still valid (unlike bench-3/bootloader above) but old enough to render aging
-    # (s-aging) — credited via `run_hits` only, deliberately no per-tier
+    # (s-aging) — credited to its run only (`credit_run`), deliberately no per-tier
     # `hits` entry: the SPA's row-precedence (Global Constraints) reads a
     # tier hit ahead of aging/stale, so a `hits`-bearing "manual" entry
     # here would render `t-manual`, not `s-aging` (see FilePage.test.tsx's
@@ -324,7 +330,7 @@ def build_fixture_report(base_dir: Path) -> Path:
     # insertion order happens to produce today.
     aging_line = main_rec.get_or_create_line(9)
     aging_line.state = "aging"
-    aging_line.run_hits[run_field] = 3
+    store.credit_run(aging_line, run_field, 3)
     # PROJ-204 (Task 13, per-ticket attribution): owns checked_add()'s body
     # through the stale brace (3-7) — 4 hit lines, 1 uncovered (the stale
     # line 6, which carries no per-tier hit) — and nothing in utils.c, so a
@@ -339,7 +345,7 @@ def build_fixture_report(base_dir: Path) -> Path:
     # a recorded, non-override hit sitting right next to line 2's
     # override-sourced one, so the file page's solid-vs-hollow marker pair
     # is on neighboring rows. Neither carries a ticket.
-    main_rec.lines[1] = _line(1, {"bench": 3})
+    main_rec.lines[1] = _line(store, 1, {"bench": 3})
     # Line 2 (blank) is asserted-only on bench: its sole bench evidence is
     # override entry id 0 (registered on `store.overrides` below), so the
     # SPA renders it with the hollow "asserted" marker, not a solid count.
@@ -356,18 +362,18 @@ def build_fixture_report(base_dir: Path) -> Path:
 
     # -- utils.c -----------------------------------------------------------
     utils_rec = FileRecord(path=src_dir / "utils.c")
-    utils_rec.lines[2] = _line(2, {"unit": 6}, {run_unit: 6})
+    utils_rec.lines[2] = _line(store, 2, {"unit": 6}, {run_unit: 6})
     # Line 6 is LCOV_EXCL_LINE-marked in the source: the filter stage below
     # DELETES this record and records 6 in `excluded_lines` instead, which is
     # what the s-excl row renders from. It is written here rather than simply
     # omitted so the deletion is the fixture's own observation of the filter
     # doing its job, not an assumption about it.
-    utils_rec.lines[6] = _line(6, {})
+    utils_rec.lines[6] = _line(store, 6, {})
     # An ordinary uncovered line, which line 6 used to double as. Exclusion now
     # moves the numbers, so the two states can no longer be the same record:
     # without this, utils.c would be 1/1 = 100%, inverting the ascending
     # file-sort order the browser suite pins.
-    utils_rec.lines[10] = _line(10, {})
+    utils_rec.lines[10] = _line(store, 10, {})
     # PROJ-9: owns only this one, fully-covered line — never touches
     # main.c, and carries no tracker `url` (PROJ-204 does), exercising
     # TicketIdCell's plain-text render variant.
@@ -405,7 +411,7 @@ def build_fixture_report(base_dir: Path) -> Path:
         (26, {}, None),
         (27, {}, None),
     ]:
-        ring_rec.lines[lineno] = _line(lineno, hits, run_hits)
+        ring_rec.lines[lineno] = _line(store, lineno, hits, run_hits)
     # Each check's branch 0 is the fall-through to the happy path (system's
     # five calls), branch 1 the early return (unit's one call): both
     # outcomes of both checks seen, each by exactly one tier.

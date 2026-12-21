@@ -287,7 +287,9 @@ class TracefileLoader:
 
         Returns the number of source files loaded.
 
-        Optional run id credited for every DA line with a nonzero count.
+        *run_id*, when given, is credited through
+        :meth:`~otto.coverage.store.model.CoverageStore.credit_run` for every
+        DA line with a nonzero count.
         """
         info_path = Path(info_path)
         logger.info("Loading %s as %s coverage", info_path.name, tier)
@@ -317,8 +319,7 @@ class TracefileLoader:
             for lineno, count in record.lines.items():
                 lr = current_file.get_or_create_line(lineno)
                 lr.hits.add(tier, count)
-                if run_id is not None and count > 0:
-                    lr.run_hits[run_id] = lr.run_hits.get(run_id, 0) + count
+                self.store.credit_run(lr, run_id, count)
 
             for (lineno, block, branch), taken in record.branches.items():
                 reachable = taken is not None

@@ -21,7 +21,7 @@ import {
   crumbsFor,
   focusedFileRow,
   keyColumnLabel,
-  lineHasMemberHit,
+  lineInScope,
   scopeLine,
 } from "../format";
 import { hashQueryOf, useHash } from "../hashState";
@@ -75,9 +75,9 @@ export function rowClassFor(
 }
 
 /** `rowClassFor`'s under-focus counterpart (spec §4): excluded still
- * wins; otherwise a line tints by the FOCUSED SCOPE's tier iff any of
- * its member run ids recorded a hit (`lineHasMemberHit`, shared with
- * `focusedFileRow` in format.ts) — no aging/stale distinction here (those
+ * wins; otherwise a line tints by the FOCUSED SCOPE's tier iff it is in the
+ * scope (`lineInScope`, shared with `focusedFileRow` in format.ts and
+ * `ticketFileRow` in tickets.ts) — no aging/stale distinction here (those
  * are report-wide staleness flags, not per-context; the spec collapses
  * everything that isn't a member-run hit into plain "uncovered/neutral").
  * `""` (uncoverable) only when there's no `LineJson` at all, same as
@@ -90,12 +90,11 @@ export function rowClassFor(
 export function rowClassForFocus(
   line: LineJson | undefined,
   excluded: boolean,
-  memberRunIds: Set<number>,
-  tier: string,
+  scope: FocusScope,
 ): string {
   if (excluded) return "s-excl";
   if (!line) return "";
-  return lineHasMemberHit(line, memberRunIds) ? `t-${tier}` : "s-unc";
+  return lineInScope(line, scope) ? `t-${scope.tier}` : "s-unc";
 }
 
 /** Inline tint/accent for a `t-<tier>` row — tier names are data-driven and
@@ -137,9 +136,12 @@ function ownedByTicket(line: LineJson | undefined, ticketId: string): boolean {
   return line?.ticket?.includes(ticketId) ?? false;
 }
 
-function collectRunIds(line: LineJson | undefined): Set<number> {
+/** The run ids a line's drilldown lists: the runs that hit it (`line.run`),
+ * only when the report recorded run contexts, then its revoked runs
+ * (`stale_run`), which every report keeps. */
+function collectRunIds(line: LineJson | undefined, contexts: boolean): Set<number> {
   if (!line) return new Set();
-  const fromRun = line.run ? Object.keys(line.run).map(Number) : [];
+  const fromRun = contexts && line.run ? Object.keys(line.run).map(Number) : [];
   const fromStale = line.stale_run ?? [];
   return new Set([...fromRun, ...fromStale]);
 }
@@ -504,11 +506,14 @@ function AssertedChip({ entryId, index }: { entryId: number; index: IndexPayload
   );
 }
 
-function renderExpansionFor(chunk: FileChunk, index: IndexPayload) {
+/** The expander's chips: one per run `collectRunIds` lists, then one per
+ * asserted override. With run contexts off only the revoked and asserted
+ * chips remain, through the same expander. */
+function renderExpansionFor(chunk: FileChunk, index: IndexPayload, contexts: boolean) {
   return (codeLine: CodeLine): ReactNode => {
     const line = chunk.lines[String(codeLine.number)];
     if (!line) return null;
-    const runIds = collectRunIds(line);
+    const runIds = collectRunIds(line, contexts);
     const assertedIds = [...new Set(Object.values(line.asserted ?? {}).flat())];
     if (runIds.size === 0 && assertedIds.length === 0) return null;
     return (
@@ -571,13 +576,14 @@ export interface FilePageProps {
 export function FilePage({ index, segments, node }: FilePageProps) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [openLines, setOpenLines] = useState<Set<number>>(new Set());
-  const { focus, ticket, hideAsserted, product, selection, tiers } = useFocus();
+  const { focus, ticket, hideAsserted, product, selection, tiers, breakdown } = useFocus();
   const { columns: cols } = useSourceColumns(index.tier_order.length);
   // Independently re-resolved against THIS page's own `index` prop, same
   // defensive pattern AppShell.tsx/DirectoryPage.tsx use — a pin
   // that doesn't resolve here just renders unscoped instead of crashing.
-  const scope = resolveScope(index, focus, product, selection);
-  const memberRunIds = scope ? new Set(scope.runs.map((r) => r.id)) : undefined;
+  const scope = resolveScope(index, focus, product, selection, {
+    contextsRecorded: breakdown.contexts,
+  });
   // `ticket` is already validated against `index.tickets` by
   // `FocusProvider` (`TICKET_PIN.resolve`) before it ever reaches here — no second
   // lookup needed, unlike `scope` above (which derives display fields that
@@ -744,10 +750,9 @@ export function FilePage({ index, segments, node }: FilePageProps) {
     const lineNo = i + 1;
     const line = chunk.lines[String(lineNo)];
     const excluded = excludedSet.has(lineNo);
-    const rowClass =
-      scope && memberRunIds
-        ? rowClassForFocus(line, excluded, memberRunIds, scope.tier)
-        : rowClassFor(line, excluded, index.tier_order, selection);
+    const rowClass = scope
+      ? rowClassForFocus(line, excluded, scope)
+      : rowClassFor(line, excluded, index.tier_order, selection);
     // Dim (never hide) a line the pinned ticket doesn't own — orthogonal
     // to `rowClass`'s coverage-state tinting above, so an
     // excluded/stale/aging/blank line dims exactly the same as a hit one.
@@ -760,7 +765,9 @@ export function FilePage({ index, segments, node }: FilePageProps) {
       html: htmlLines[i] ?? "",
       rowClass,
       cells: buildCells(lineNo, line, entries, cellView),
-      expandable: collectRunIds(line).size > 0 || Object.keys(line?.asserted ?? {}).length > 0,
+      expandable:
+        collectRunIds(line, breakdown.contexts).size > 0 ||
+        Object.keys(line?.asserted ?? {}).length > 0,
       style: dimStyleFor(rowClass, index, dimmed),
       ticketGutter: cols.tickets ? ticketGutters[i] : undefined,
       highlighted: highlight !== null && lineNo >= highlight.start && lineNo <= highlight.end,
@@ -901,7 +908,7 @@ export function FilePage({ index, segments, node }: FilePageProps) {
           lines={codeLines}
           header={header}
           columns={columns}
-          renderExpansion={renderExpansionFor(chunk, index)}
+          renderExpansion={renderExpansionFor(chunk, index, breakdown.contexts)}
           openLines={openLines}
           onToggleLine={onToggleLine}
           ticketGutterWidth={ticketGutterWidth}

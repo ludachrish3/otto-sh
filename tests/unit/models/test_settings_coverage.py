@@ -151,6 +151,23 @@ def test_report_rejects_a_floor_out_of_range(floor) -> None:
         _settings({"report": {"fail_under": floor}})
 
 
+def test_report_breakdown_switches_default_on() -> None:
+    report = SettingsModel.model_validate(BASE).coverage.report
+    assert (report.contexts, report.products) == (True, True)
+
+
+def test_report_breakdown_switches_parse_booleans() -> None:
+    report = _settings({"report": {"contexts": False, "products": False}}).coverage.report
+    assert (report.contexts, report.products) == (False, False)
+
+
+@pytest.mark.parametrize("key", ["contexts", "products"])
+@pytest.mark.parametrize("value", ["no", 0, "false"])
+def test_report_breakdown_switch_refuses_a_non_boolean(key, value) -> None:
+    with pytest.raises(ValidationError, match=rf"coverage\.report\.{key}"):
+        _settings({"report": {key: value}})
+
+
 def test_report_rejects_medium_above_high() -> None:
     with pytest.raises(
         ValidationError,

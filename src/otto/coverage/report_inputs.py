@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 
 from typing_extensions import final
 
+from .store.model import Breakdown
+
 if TYPE_CHECKING:
     from ..config.project import Project
     from .exclusions.rules import ExclusionRule
@@ -62,6 +64,11 @@ class ReportInputs:
     :func:`otto.coverage.overrides.load_override_config`. ``None`` is the
     feature-absent signal: no asserted entries fold in and no reattribution
     reaches ticket attribution.
+
+    ``breakdown`` is which per-run and per-product breakdowns the report
+    records, from ``[coverage.report]`` and the CLI flags
+    (:func:`otto.coverage.report_config.resolve_breakdown`). The default is
+    both on.
     """
 
     project_root: Path | None = None
@@ -72,15 +79,22 @@ class ReportInputs:
     fail_under: float | None = None
     ticket_spec: "TicketSpec | None" = None
     overrides: "OverrideConfig | None" = None
+    breakdown: Breakdown = dataclasses.field(default_factory=Breakdown)
 
 
-def resolve_report_inputs(projects: "list[Project]") -> ReportInputs:
+def resolve_report_inputs(
+    projects: "list[Project]", *, contexts: bool | None = None, products: bool | None = None
+) -> ReportInputs:
     """Resolve the report inputs from the first project that declares ``[coverage]``.
 
     The same first-project selection ``otto cov get`` and ``clean`` use
     (:func:`otto.config.coverage_settings.get_cov_project`). A tree with no
     ``[coverage]`` table gets ``ReportInputs()`` — the git-less fallback,
     which reports tracefiles alone.
+
+    *contexts* and *products* are the CLI's ``--contexts``/``--products``
+    overrides (``None`` = use the setting); they apply even with no
+    ``[coverage]`` table.
 
     Raises:
         otto.config.coverage_settings.CoverageConfigError: a malformed
@@ -90,13 +104,13 @@ def resolve_report_inputs(projects: "list[Project]") -> ReportInputs:
     from ..config.coverage_settings import get_cov_config, get_cov_project
     from .exclusions.rules import load_exclusion_rules
     from .overrides import load_override_config
-    from .report_config import load_fail_under, load_report_thresholds
+    from .report_config import load_fail_under, load_report_thresholds, resolve_breakdown
     from .tickets import load_ticket_spec
     from .tiers import load_tiers
 
     cov_project = get_cov_project(projects)
     if cov_project is None:
-        return ReportInputs()
+        return ReportInputs(breakdown=resolve_breakdown({}, contexts=contexts, products=products))
     cov_config = get_cov_config(projects)
     tier_configs = load_tiers(cov_config, root=cov_project.root)
     return ReportInputs(
@@ -108,4 +122,5 @@ def resolve_report_inputs(projects: "list[Project]") -> ReportInputs:
         fail_under=load_fail_under(cov_config),
         ticket_spec=load_ticket_spec(cov_config),
         overrides=load_override_config(cov_config, cov_project.root, tier_configs),
+        breakdown=resolve_breakdown(cov_config, contexts=contexts, products=products),
     )

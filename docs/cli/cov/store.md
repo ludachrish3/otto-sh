@@ -12,18 +12,20 @@ tooling or a foreign report viewer; the in-process renderer consumes the same st
 directly, in memory, before it is ever serialized. `CoverageStore.save`
 (`otto.coverage.store.model`) stamps every file with a top-level `"format"`
 key: the one version otto writes (`STORE_WRITE_VERSIONS` in
-`otto.coverage.formats`, today `9`). `CoverageStore.load` accepts only the
-versions otto declares it reads (`STORE_READ_VERSIONS`, today `9` alone): a
+`otto.coverage.formats`, today `10`). `CoverageStore.load` accepts only the
+versions otto declares it reads (`STORE_READ_VERSIONS`, today `9` and `10`): a
 file whose `"format"` is missing, the wrong type, or any other version fails
 loud with a `ValueError` naming the versions and telling the caller to
-regenerate — a v8 store reads `coverage store format v9 required; found v8 —
-regenerate with otto cov get/report` — rather than attempting to read
-renamed or reshaped keys under old assumptions. There is no migration shim,
-by design: `store.json` is a cheap-to-regenerate report artifact, not a
-long-lived source of truth, so "delete and regenerate" beats accreted,
-rarely-exercised migration code. The committed manual captures it is built
-from are not affected: their format is `capture.json`'s, and the store's
-labels are derived from them at report time.
+regenerate — a v8 store reads `coverage store format v9 or v10 required; found
+v8 — regenerate with otto cov get/report` — rather than attempting to read
+renamed or reshaped keys under old assumptions. `store.json` is a
+cheap-to-regenerate report artifact, not a long-lived source of truth, so a
+reshape drops the old version rather than translating it. A version that only
+adds what otto can rebuild from the old one keeps reading it: a v9 store has no
+`breakdown`, and loads as both switches on, each line's products folded from
+its `run` map as for a v10 store built with `contexts` on. The committed manual captures it
+is built from are not affected: their format is `capture.json`'s, and the
+store's labels are derived from them at report time.
 
 This is otto's own renderer-shaped schema: a reshape bumps the version, and
 dropping the old version from what otto reads and writes is a breaking
@@ -34,7 +36,7 @@ deliberately does **not** share this version counter; see
 
 ## Top-level keys
 
-`CoverageStore.save` writes exactly ten:
+`CoverageStore.save` writes exactly eleven:
 
 - **`format`** — the version stamp above.
 - **`tier_order`** — the tier precedence list, first entry highest. Drives
@@ -43,12 +45,20 @@ deliberately does **not** share this version counter; see
   `TierConfig.color`.
 - **`thresholds`** — `{"high", "medium"}`, sourced from `[coverage.report]`
   (see {doc}`index`); the render cutoffs.
+- **`breakdown`** — `{"contexts", "products"}`, the `[coverage.report]`
+  switches (or the `otto cov report` flags that override them) the report was
+  built with. They say which per-line breakdowns below are recorded at all:
+  with `contexts` off no line carries a `run` map, and only with `contexts`
+  off and `products` on does a line carry a `product` map. An absent map then
+  means "not recorded" or, for `product` with `contexts` on, "read off the
+  `run` map", never "no hits".
 - **`stat_types`** — the type-extensible stats vocabulary `("line",
   "branch", "decision")`. `decision` is a declared slot with no producer,
   so a consumer should render "no decision data" rather than assume every
   declared type carries values.
 - **`runs`** — the run table, one `RunRecord` per capture or synthetic
-  per-tier load; a record's `id` is its index here.
+  per-tier load; a record's `id` is its index here, and `load` refuses a row
+  whose `id` is not.
 - **`tickets`** — ticket id → `TicketRecord`: `id`, `url` (`None` when
   `[coverage.tickets]` configures no template, or the id doesn't match
   one), and `commits`, the shas that named it.
@@ -117,8 +127,16 @@ never counted.
 - **`state`** — `"stale"`, `"aging"`, or `null`, set by the manual-capture
   validity pass ({doc}`../../architecture/subsystems/coverage/manual`).
 - **`run`** — run id → hit count, written only for runs that actually
-  executed the line; **`stale_run`** — ids of runs whose evidence for this
-  line was revoked.
+  executed the line, and only with the `contexts` switch on; **`stale_run`** —
+  ids of runs whose evidence for this line was revoked, kept whatever the
+  switches say.
+- **`product`** — product → tier → hit count: the hits of every run that
+  names a product, summed per product under the run's tier. Written only with
+  the `products` switch on and the `contexts` switch off, where no `run` map
+  is left to sum. With both on, the `run` map already holds these counts, so
+  the line carries no copy and `CoverageStore.load` folds each line's `run`
+  map into its products. A `--tier` tracefile's run names no product and adds
+  nothing here.
 - **`ticket`** — the ticket id(s) named by the commit that last touched the
   line. A **list**, because a commit may name several ids and every one of
   them owns the line
@@ -130,7 +148,7 @@ never counted.
   key answers "is this tier's evidence here manual?" rather than "was an
   override ever written for it".
 
-`run`, `stale_run`, `ticket`, and `asserted` are omitted from the
+`run`, `product`, `stale_run`, `ticket`, and `asserted` are omitted from the
 serialized line entirely when empty, rather than written as `null`, `[]`,
 or `{}`.
 

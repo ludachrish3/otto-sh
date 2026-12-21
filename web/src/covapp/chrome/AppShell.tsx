@@ -226,6 +226,8 @@ export function AppShell({ crumbs, title, meta, stats, searchHit, children }: Ap
     addTier,
     removeTier,
     selection,
+    breakdown,
+    pinnableProducts,
   } = useFocus();
   const [theme, setTheme] = useState<Theme>(() => loadTheme());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -296,8 +298,10 @@ export function AppShell({ crumbs, title, meta, stats, searchHit, children }: Ap
   // "no data, no control" way — a report whose runs carry no product (every
   // run a `--tier` tracefile run) emits `products: []`, so there is nothing to
   // pin and the section stays absent rather than offering "All products"
-  // alone.
-  const products = index?.products ?? [];
+  // alone. A report that did not record the product breakdown has no
+  // product pin either: `pinnableProducts` is the list `PRODUCT_PIN`
+  // resolves against, empty in both cases.
+  const products = pinnableProducts;
   // Tier-pin spec, "The UI": a selection needs at least two tiers to choose
   // between, so a single-tier report gets neither the picker nor the key
   // row explaining dimmed columns ("no data, no control").
@@ -463,30 +467,34 @@ export function AppShell({ crumbs, title, meta, stats, searchHit, children }: Ap
                     data-testid="menu-shortcuts"
                   />
                 </Dropdown.Section>
-                <Dropdown.Separator />
-                <Dropdown.Section>
-                  <Dropdown.SectionHeader className="px-2.5 pt-2 pb-1 text-xs font-medium text-quaternary">
-                    Focus context
-                  </Dropdown.SectionHeader>
-                  <FocusMenuItem
-                    active={focus === null}
-                    label="All contexts"
-                    testId="menu-focus-all"
-                    onAction={() => setFocus(null)}
-                  />
-                  {contexts.map((ctx) => (
+                {(breakdown.contexts || products.length > 0) && <Dropdown.Separator />}
+                {/* A report that did not record run contexts has no context
+                    pin (`CTX_PIN` resolves through the same `breakdown`). */}
+                {breakdown.contexts && (
+                  <Dropdown.Section>
+                    <Dropdown.SectionHeader className="px-2.5 pt-2 pb-1 text-xs font-medium text-quaternary">
+                      Focus context
+                    </Dropdown.SectionHeader>
                     <FocusMenuItem
-                      key={ctx.label}
-                      active={focus === ctx.label}
-                      dotColor={tierColors[ctx.tier]}
-                      label={ctx.label}
-                      testId={`menu-focus-${ctx.label}`}
-                      onAction={() => setFocus(ctx.label)}
-                      disabled={ctx.emptiedBySelection}
-                      reason={NO_SELECTED_TIER_HIT_CONTEXT}
+                      active={focus === null}
+                      label="All contexts"
+                      testId="menu-focus-all"
+                      onAction={() => setFocus(null)}
                     />
-                  ))}
-                </Dropdown.Section>
+                    {contexts.map((ctx) => (
+                      <FocusMenuItem
+                        key={ctx.label}
+                        active={focus === ctx.label}
+                        dotColor={tierColors[ctx.tier]}
+                        label={ctx.label}
+                        testId={`menu-focus-${ctx.label}`}
+                        onAction={() => setFocus(ctx.label)}
+                        disabled={ctx.emptiedBySelection}
+                        reason={NO_SELECTED_TIER_HIT_CONTEXT}
+                      />
+                    ))}
+                  </Dropdown.Section>
+                )}
                 {products.length > 0 && (
                   <Dropdown.Section>
                     <Dropdown.SectionHeader className="px-2.5 pt-2 pb-1 text-xs font-medium text-quaternary">

@@ -43,7 +43,7 @@ from typing_extensions import final
 from ..layout import run_dir_of_cov
 from .merge.tracefile import TracefileLoader, open_info
 from .report_inputs import ReportInputs
-from .store.model import CoverageStore, Thresholds, TicketRecord
+from .store.model import Breakdown, CoverageStore, Thresholds, TicketRecord
 from .tree import ProductKey, iter_product_dirs
 
 if TYPE_CHECKING:
@@ -267,6 +267,9 @@ class CoverageReporter:
             When set, applied after ``_annotate_tickets`` in ``run()``,
             since asserted-entry resolution needs the final per-line sha map
             and ticket->commits map that attribution produces.
+        breakdown: Which per-run and per-product breakdowns the store records
+            (``[coverage.report] contexts``/``products``); ``None`` is both on.
+            Set on the store as ``store.breakdown``.
 
     Raises:
         ValueError: A tier is named twice or has no tracefile path.
@@ -284,6 +287,7 @@ class CoverageReporter:
         thresholds: "Thresholds | None" = None,
         ticket_spec: "TicketSpec | None" = None,
         overrides: "OverrideConfig | None" = None,
+        breakdown: Breakdown | None = None,
     ) -> None:
         self.source_root = source_root
         self.output_dir = output_dir
@@ -299,6 +303,7 @@ class CoverageReporter:
         self.unit_plan: "UnitPlan | None" = coll.unit_plan
         self.prefix = prefix
         self.thresholds: Thresholds = thresholds or Thresholds()
+        self.breakdown: Breakdown = breakdown or Breakdown()
         self.ticket_spec: "TicketSpec | None" = ticket_spec
         self.overrides: "OverrideConfig | None" = overrides
         self._validate_tiers()
@@ -333,6 +338,7 @@ class CoverageReporter:
                 tier_order.append(name)
         store = CoverageStore(tier_order=tier_order)
         store.thresholds = self.thresholds
+        store.breakdown = self.breakdown
         # "Active" tracks the override FILE's presence (parsed
         # successfully into an OverrideConfig), not whether it happens to
         # carry any asserted entries — a reattribute-only file must still
@@ -1164,7 +1170,7 @@ async def run_coverage_report(
     a superseded or deduped capture and a missing tracefile are not counted.
 
     Every other field of *inputs* — ``exclusion_rules``, ``thresholds``,
-    ``ticket_spec``, ``overrides`` — is documented on
+    ``ticket_spec``, ``overrides``, ``breakdown`` — is documented on
     :class:`~otto.coverage.report_inputs.ReportInputs` itself: what config
     table it comes from, and what its feature-absent default means. Ticket
     attribution and overrides need ``project_root`` to walk. The exclusion
@@ -1247,6 +1253,7 @@ async def run_coverage_report(
         thresholds=inputs.thresholds,
         ticket_spec=inputs.ticket_spec,
         overrides=inputs.overrides,
+        breakdown=inputs.breakdown,
     )
     store = await reporter.run()
     # What the report folded, from the finished store: never what it was offered.

@@ -854,6 +854,95 @@ describe("useFocus / FocusProvider: product", () => {
   });
 });
 
+/** Reads the breakdown `FocusProvider` hands every page. */
+function BreakdownConsumer() {
+  const { breakdown } = useFocus();
+  return (
+    <span data-testid="breakdown-value">
+      {`${String(breakdown.contexts)},${String(breakdown.products)}`}
+    </span>
+  );
+}
+
+// A breakdown the report did not record has no pin: a bookmarked or stored
+// pin for it is dropped at boot, and an enabled pin beside it still applies.
+describe("useFocus / FocusProvider: a breakdown switched off", () => {
+  function offIndex(breakdown: IndexPayload["breakdown"]): IndexPayload {
+    return buildIndex({
+      products: ["app"],
+      runs: [makeRun({ id: 1, label: "nightly", tier: "system", product: "app" })],
+      breakdown,
+    });
+  }
+
+  it("contexts off: a bookmarked ?ctx= is dropped and the ?product= beside it applies", () => {
+    window.__OTTO_COV__ = offIndex({ contexts: false, products: true });
+    window.location.hash = "#/coverage?ctx=nightly&product=app";
+    renderConsumer();
+
+    expect(screen.getByTestId("focus-value").textContent).toBe("null");
+    expect(screen.getByTestId("product-value").textContent).toBe("app");
+    expect(window.location.hash).toBe("#/coverage?product=app");
+  });
+
+  it("contexts off: a stored focus is dropped and wiped, a stored product survives", () => {
+    window.__OTTO_COV__ = offIndex({ contexts: false, products: true });
+    window.location.hash = "#/coverage";
+    localStorage.setItem("otto-cov:stamp-1:focus", "nightly");
+    localStorage.setItem("otto-cov:stamp-1:product", "app");
+    renderConsumer();
+
+    expect(screen.getByTestId("focus-value").textContent).toBe("null");
+    expect(localStorage.getItem("otto-cov:stamp-1:focus")).toBeNull();
+    expect(screen.getByTestId("product-value").textContent).toBe("app");
+    expect(localStorage.getItem("otto-cov:stamp-1:product")).toBe("app");
+  });
+
+  it("products off: a bookmarked ?product= is dropped and the ?ctx= beside it applies", () => {
+    window.__OTTO_COV__ = offIndex({ contexts: true, products: false });
+    window.location.hash = "#/coverage?ctx=nightly&product=app";
+    renderConsumer();
+
+    expect(screen.getByTestId("product-value").textContent).toBe("null");
+    expect(screen.getByTestId("focus-value").textContent).toBe("nightly");
+    expect(window.location.hash).toBe("#/coverage?ctx=nightly");
+  });
+
+  it("products off: a stored product is dropped and wiped, a stored focus survives", () => {
+    window.__OTTO_COV__ = offIndex({ contexts: true, products: false });
+    window.location.hash = "#/coverage";
+    localStorage.setItem("otto-cov:stamp-1:focus", "nightly");
+    localStorage.setItem("otto-cov:stamp-1:product", "app");
+    renderConsumer();
+
+    expect(screen.getByTestId("product-value").textContent).toBe("null");
+    expect(localStorage.getItem("otto-cov:stamp-1:product")).toBeNull();
+    expect(screen.getByTestId("focus-value").textContent).toBe("nightly");
+  });
+
+  it("contexts off: setFocus cannot pin a context", () => {
+    window.__OTTO_COV__ = offIndex({ contexts: false, products: true });
+    window.location.hash = "#/coverage";
+    window.__OTTO_COV__.runs = [makeRun({ id: 1, label: "ctx-a", tier: "system" })];
+    renderConsumer();
+
+    act(() => screen.getByTestId("set-a").click());
+
+    expect(screen.getByTestId("focus-value").textContent).toBe("null");
+    expect(window.location.hash).toBe("#/coverage");
+  });
+
+  it("hands the report's breakdown to every page", () => {
+    window.__OTTO_COV__ = offIndex({ contexts: false, products: true });
+    render(
+      <FocusProvider>
+        <BreakdownConsumer />
+      </FocusProvider>,
+    );
+    expect(screen.getByTestId("breakdown-value").textContent).toBe("false,true");
+  });
+});
+
 // Fix round 2 (task-9-report.md): the FIRST fix for "Back/Forward while
 // focused" used a `popstate` + "did `history.length` grow" heuristic —
 // provably wrong (found in review): a push made from MID-STACK (after at

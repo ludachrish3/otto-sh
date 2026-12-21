@@ -7,7 +7,7 @@
 /** `IndexPayload["format"]` / `FileChunk["stamp"]`-adjacent format marker.
  * Mirrors `OTTO_COV_DATA_FORMAT` in spa_data.py — bump both together or
  * never (Global Constraints). */
-export const EXPECTED_DATA_FORMAT = 4;
+export const EXPECTED_DATA_FORMAT = 5;
 
 export interface Thresholds {
   high: number;
@@ -157,6 +157,10 @@ export interface IndexPayload {
   runs: RunJson[];
   /** Sorted, distinct, non-empty run products. */
   products: string[];
+  /** Which breakdowns the report recorded (format 5). A breakdown that is off
+   * leaves its maps empty: `contexts` off empties every `ctx_*` map and
+   * `run_contrib`; `products` off empties `product_*` and `ctx_product_*`. */
+  breakdown: { contexts: boolean; products: boolean };
   /** Asserted manual-override entries (`store.overrides`, v6), sorted by
    * `id` — `LineJson.asserted` values are indexes into this table. */
   overrides: OverrideJson[];
@@ -240,6 +244,11 @@ export interface LineJson {
   state: "stale" | "aging" | null;
   /** Present only when at least one run recorded hits on this line. */
   run?: Record<string, number>;
+  /** product -> tier -> hits: the line's run hits folded per product. Present
+   * only when the report records the product breakdown but not run contexts
+   * (with run contexts, `run` already names every product's hits) and a run
+   * naming a product hit this line. */
+  product?: Record<string, Record<string, number>>;
   /** Present only when at least one run's evidence for this line was revoked. */
   stale_run?: number[];
   /** Ticket ids owning this line (commit-message attribution); omitted

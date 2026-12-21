@@ -205,6 +205,16 @@ describe("groupContexts", () => {
         },
       });
       expect(groupContexts(index, EVERY_TIER)[0].status).toBe("aging");
+      expect(groupContexts(index, EVERY_TIER)[0].aging).toBe(true);
+    });
+
+    it("'aging' is whether any member run carries its own aging flag, stale or not", () => {
+      const runs: RunJson[] = [makeRun({ id: 1, label: "weird", aging: true })];
+      const index = makeIndex({ runs, run_contrib: { "1": { lines: 0, revoked: 5, files: [] } } });
+      const [ctx] = groupContexts(index, EVERY_TIER);
+      expect([ctx.status, ctx.aging]).toEqual(["stale", true]);
+      const fresh = makeIndex({ runs: [makeRun({ id: 1, label: "ok" })] });
+      expect(groupContexts(fresh, EVERY_TIER)[0].aging).toBe(false);
     });
 
     it("is 'ok' otherwise", () => {
@@ -223,6 +233,23 @@ describe("groupContexts", () => {
         run_contrib: { "1": { lines: 0, revoked: 5, files: [] } },
       });
       expect(groupContexts(index, EVERY_TIER)[0].status).toBe("stale");
+    });
+
+    it("an empty rollup and no run contributions keep each run's aging/ok status and never read 'stale'", () => {
+      // What a contexts-off report hands groupContexts: the run-table aging
+      // flag survives, and 'stale' needs revoked credits, which only the
+      // (here empty) run contributions carry.
+      const runs: RunJson[] = [
+        makeRun({ id: 1, label: "bench-9/bl", aging: true }),
+        makeRun({ id: 2, label: "smoke-2025" }),
+      ];
+      const index = makeIndex({
+        runs,
+        run_contrib: {},
+      });
+      const statuses = groupContexts(index, EVERY_TIER).map((ctx) => ctx.status);
+      expect(statuses).toEqual(["aging", "ok"]);
+      expect(statuses).not.toContain("stale");
     });
 
     it("a context with zero lines and zero revoked (no data at all) is 'ok', not 'stale'", () => {
@@ -279,27 +306,61 @@ describe("resolveScope / scopedHits", () => {
   });
 
   it("a bare product scope spans contexts and tiers", () => {
-    const scope = resolveScope(index, null, "app", EVERY_TIER);
+    const scope = resolveScope(index, null, "app", EVERY_TIER, { contextsRecorded: true });
     expect(scope).toMatchObject({ label: "app", tier: "", ctxLabel: null, product: "app" });
     expect(scope?.runs.map((r) => r.id)).toEqual([0, 2]);
     expect(scope && scopedHits(index, stats, scope, EVERY_TIER)).toBe(6);
   });
 
   it("ctx ∧ product intersects the run sets and reads the context's count", () => {
-    const scope = resolveScope(index, "h1/app", "app", EVERY_TIER);
+    const scope = resolveScope(index, "h1/app", "app", EVERY_TIER, { contextsRecorded: true });
     expect(scope).toMatchObject({ label: "h1/app · app", ctxLabel: "h1/app", product: "app" });
     expect(scope?.runs.map((r) => r.id)).toEqual([0]);
     expect(scope && scopedHits(index, stats, scope, EVERY_TIER)).toBe(4);
   });
 
+  it("a product on a report without the product breakdown is no product scope", () => {
+    const productsOff = { ...index, breakdown: { contexts: true, products: false } };
+    expect(
+      resolveScope(productsOff, null, "app", EVERY_TIER, { contextsRecorded: true }),
+    ).toBeUndefined();
+    // With a context pinned, the product half falls away and the context stands.
+    const scope = resolveScope(productsOff, "h1/app", "app", EVERY_TIER, {
+      contextsRecorded: true,
+    });
+    expect(scope).toMatchObject({ label: "h1/app", ctxLabel: "h1/app", product: null });
+  });
+
   it("a bare ctx scope is the Context itself", () => {
-    const scope = resolveScope(index, "h1/app", null, EVERY_TIER);
+    const scope = resolveScope(index, "h1/app", null, EVERY_TIER, { contextsRecorded: true });
     expect(scope?.runs.map((r) => r.id)).toEqual([0]);
     expect(scope && scopedHits(index, stats, scope, EVERY_TIER)).toBe(4);
   });
 
+  it("only a bare product in a report without run contexts reads the product fold", () => {
+    const systemOnly: TierSelection = { indices: new Set([0]), hideAsserted: false };
+    expect(
+      resolveScope(index, null, "app", EVERY_TIER, { contextsRecorded: false })?.readsProductFold,
+    ).toBe(true);
+    expect(
+      resolveScope(index, null, "app", systemOnly, { contextsRecorded: false })?.readsProductFold,
+    ).toBe(true);
+    expect(
+      resolveScope(index, null, "app", EVERY_TIER, { contextsRecorded: true })?.readsProductFold,
+    ).toBe(false);
+    expect(
+      resolveScope(index, "h1/app", "app", EVERY_TIER, { contextsRecorded: true })
+        ?.readsProductFold,
+    ).toBe(false);
+    expect(
+      resolveScope(index, "h1/app", null, EVERY_TIER, { contextsRecorded: true })?.readsProductFold,
+    ).toBe(false);
+  });
+
   it("an empty intersection yields no scope", () => {
-    expect(resolveScope(index, "h2/app", "agent", EVERY_TIER)).toBeUndefined();
+    expect(
+      resolveScope(index, "h2/app", "agent", EVERY_TIER, { contextsRecorded: true }),
+    ).toBeUndefined();
   });
 
   it("a label two products share reads the pair's own map, never the label's", () => {
@@ -319,7 +380,7 @@ describe("resolveScope / scopedHits", () => {
       ctx_product_tier_sets: { "h/app": { app: { "1": 1 } } },
     });
     const pinned = { indices: new Set([0, 1]), hideAsserted: false };
-    const scope = resolveScope(shared, "h/app", "app", pinned);
+    const scope = resolveScope(shared, "h/app", "app", pinned, { contextsRecorded: true });
     expect(scope?.runs.map((r) => r.id)).toEqual([2]);
     expect(scope && scopedHits(shared, fileStats, scope, pinned)).toBe(1);
     // A file only the tracefile hit carries the label's entry, empty: 0, not 1.
@@ -329,7 +390,7 @@ describe("resolveScope / scopedHits", () => {
     });
     expect(scope && scopedHits(shared, tracefileOnly, scope, pinned)).toBe(0);
     // The bare context still reads the label's whole map.
-    const bare = resolveScope(shared, "h/app", null, pinned);
+    const bare = resolveScope(shared, "h/app", null, pinned, { contextsRecorded: true });
     expect(bare && scopedHits(shared, fileStats, bare, pinned)).toBe(2);
   });
 
@@ -337,11 +398,15 @@ describe("resolveScope / scopedHits", () => {
     // `FocusProvider`/`PRODUCT_PIN.resolve` already validates `?product=` against
     // `index.products` before it reaches a page; this is the defensive half,
     // so an unknown name can never silently empty the numerator.
-    expect(resolveScope(index, "h1/app", "ghost", EVERY_TIER)).toMatchObject({
+    expect(
+      resolveScope(index, "h1/app", "ghost", EVERY_TIER, { contextsRecorded: true }),
+    ).toMatchObject({
       label: "h1/app",
       product: null,
     });
-    expect(resolveScope(index, null, "ghost", EVERY_TIER)).toBeUndefined();
+    expect(
+      resolveScope(index, null, "ghost", EVERY_TIER, { contextsRecorded: true }),
+    ).toBeUndefined();
   });
 
   it("a run with no product ('' — a --tier tracefile run) never matches a product pin", () => {
@@ -349,21 +414,31 @@ describe("resolveScope / scopedHits", () => {
       products: ["app"],
       runs: [makeRun({ id: 7, label: "unit harvest", product: "" })],
     });
-    expect(resolveScope(unnamed, null, "app", EVERY_TIER)).toBeUndefined();
+    expect(
+      resolveScope(unnamed, null, "app", EVERY_TIER, { contextsRecorded: true }),
+    ).toBeUndefined();
   });
 
   it("an unresolvable focus label yields no scope, product pinned or not", () => {
-    expect(resolveScope(index, "ghost-label", null, EVERY_TIER)).toBeUndefined();
-    expect(resolveScope(index, "ghost-label", "app", EVERY_TIER)).toBeUndefined();
+    expect(
+      resolveScope(index, "ghost-label", null, EVERY_TIER, { contextsRecorded: true }),
+    ).toBeUndefined();
+    expect(
+      resolveScope(index, "ghost-label", "app", EVERY_TIER, { contextsRecorded: true }),
+    ).toBeUndefined();
   });
 
   it("resolves off a caller-supplied contexts list identically (RunsPage's one-grouping path)", () => {
     const contexts = groupContexts(index, EVERY_TIER);
-    expect(resolveScope(index, "h1/app", "app", EVERY_TIER, contexts)).toEqual(
-      resolveScope(index, "h1/app", "app", EVERY_TIER),
-    );
-    expect(resolveScope(index, "h1/app", null, EVERY_TIER, contexts)).toEqual(contexts[0]);
-    expect(resolveScope(index, "ghost-label", null, EVERY_TIER, contexts)).toBeUndefined();
+    expect(
+      resolveScope(index, "h1/app", "app", EVERY_TIER, { contextsRecorded: true, contexts }),
+    ).toEqual(resolveScope(index, "h1/app", "app", EVERY_TIER, { contextsRecorded: true }));
+    expect(
+      resolveScope(index, "h1/app", null, EVERY_TIER, { contextsRecorded: true, contexts }),
+    ).toEqual(contexts[0]);
+    expect(
+      resolveScope(index, "ghost-label", null, EVERY_TIER, { contextsRecorded: true, contexts }),
+    ).toBeUndefined();
   });
 
   it("hostDisplay appends the product and the haystack includes it", () => {
@@ -444,42 +519,52 @@ describe("scopes under a tier selection", () => {
   });
 
   it("a system context under {unit} is a live scope emptied by the selection, reading 0", () => {
-    const scope = resolveScope(index, "h1/app", null, only(UNIT));
+    const scope = resolveScope(index, "h1/app", null, only(UNIT), { contextsRecorded: true });
     expect(scope).toMatchObject({ label: "h1/app", ctxLabel: "h1/app", emptiedBySelection: true });
     expect(scope?.runs).toEqual([]);
     expect(scope && scopedHits(index, stats, scope, only(UNIT))).toBe(0);
     // The members before the cut stay on the scope, for the file page's cells.
     expect(scope?.memberRuns.map((r) => r.label)).toEqual(
-      resolveScope(index, "h1/app", null, EVERY_TIER)?.runs.map((r) => r.label),
+      resolveScope(index, "h1/app", null, EVERY_TIER, { contextsRecorded: true })?.runs.map(
+        (r) => r.label,
+      ),
     );
     expect(scope?.memberRuns.length).toBeGreaterThan(0);
   });
 
   it("a context with a product, emptied by the selection, reads 0 too", () => {
-    const scope = resolveScope(index, "h1/app", "app", only(UNIT));
+    const scope = resolveScope(index, "h1/app", "app", only(UNIT), { contextsRecorded: true });
     expect(scope).toMatchObject({ label: "h1/app · app", emptiedBySelection: true, runs: [] });
     expect(scope && scopedHits(index, stats, scope, only(UNIT))).toBe(0);
   });
 
   it("a bare-tier context under a product pin stays no scope, with or without a selection", () => {
-    expect(resolveScope(index, "unit", "app", EVERY_TIER)).toBeUndefined();
-    expect(resolveScope(index, "unit", "app", only(UNIT))).toBeUndefined();
-    expect(resolveScope(index, "unit", "app", only(SYSTEM))).toBeUndefined();
+    expect(
+      resolveScope(index, "unit", "app", EVERY_TIER, { contextsRecorded: true }),
+    ).toBeUndefined();
+    expect(
+      resolveScope(index, "unit", "app", only(UNIT), { contextsRecorded: true }),
+    ).toBeUndefined();
+    expect(
+      resolveScope(index, "unit", "app", only(SYSTEM), { contextsRecorded: true }),
+    ).toBeUndefined();
   });
 
   it("a context spanning system and unit under {unit} counts only its unit-hit lines, each once", () => {
-    const scope = resolveScope(index, "mixed/app", null, only(UNIT));
+    const scope = resolveScope(index, "mixed/app", null, only(UNIT), { contextsRecorded: true });
     expect(scope?.runs.map((r) => r.id)).toEqual([3]);
     expect(scope?.emptiedBySelection).toBe(false);
     expect(scope && scopedHits(index, stats, scope, only(UNIT))).toBe(6);
     // The same context with its product reads the same map.
-    const withProduct = resolveScope(index, "mixed/app", "app", only(UNIT));
+    const withProduct = resolveScope(index, "mixed/app", "app", only(UNIT), {
+      contextsRecorded: true,
+    });
     expect(withProduct?.runs.map((r) => r.id)).toEqual([3]);
     expect(withProduct && scopedHits(index, stats, withProduct, only(UNIT))).toBe(6);
   });
 
   it("a bare product under a selection reads its own signature map", () => {
-    const scope = resolveScope(index, null, "app", only(UNIT));
+    const scope = resolveScope(index, null, "app", only(UNIT), { contextsRecorded: true });
     expect(scope?.runs.map((r) => r.id)).toEqual([3]);
     expect(scope && scopedHits(index, stats, scope, only(UNIT))).toBe(6);
     expect(scope && scopedHits(index, stats, scope, EVERY_TIER)).toBe(12);
@@ -487,7 +572,9 @@ describe("scopes under a tier selection", () => {
 
   it("no pin leaves a bare context scope the Context itself, unnarrowed", () => {
     const contexts = groupContexts(index, EVERY_TIER);
-    expect(resolveScope(index, "mixed/app", null, EVERY_TIER, contexts)).toBe(contexts[1]);
+    expect(
+      resolveScope(index, "mixed/app", null, EVERY_TIER, { contextsRecorded: true, contexts }),
+    ).toBe(contexts[1]);
     expect(contexts[1].emptiedBySelection).toBe(false);
   });
 

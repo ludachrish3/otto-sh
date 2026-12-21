@@ -18,7 +18,7 @@
     "groups the ticket's owned lines by tier signature as [first, last]",
     "ranges, and the key \"\" (empty string) holds the owned lines no tier hit."
   ],
-  "data_format": 4,
+  "data_format": 5,
   "sentinel_ticket_ids": [
     "(no ticket)",
     "(uncommitted)"
@@ -67,6 +67,7 @@
     "uncovered"
   ],
   "index_payload_keys": [
+    "breakdown",
     "format",
     "generated_at",
     "otto_version",
@@ -170,6 +171,7 @@
     "asserted",
     "branches",
     "hits",
+    "product",
     "run",
     "stale_run",
     "state",

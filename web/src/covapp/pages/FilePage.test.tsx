@@ -109,53 +109,49 @@ describe("rowClassFor", () => {
 });
 
 describe("rowClassForFocus", () => {
-  const memberIds = new Set([1]);
+  // A context scope whose one member run is id 1.
+  const member = makeRun({ id: 1, label: "nightly-full", tier: "system" });
+  const scope: FocusScope = {
+    label: "nightly-full",
+    tier: "system",
+    runs: [member],
+    memberRuns: [member],
+    ctxLabel: "nightly-full",
+    product: null,
+    readsProductFold: false,
+    emptiedBySelection: false,
+  };
 
   it("excluded beats a member-run hit", () => {
     expect(
-      rowClassForFocus(
-        { hits: {}, branches: [], state: null, run: { "1": 4 } },
-        true,
-        memberIds,
-        "system",
-      ),
+      rowClassForFocus({ hits: {}, branches: [], state: null, run: { "1": 4 } }, true, scope),
     ).toBe("s-excl");
   });
 
   it("a member run's hit tints by the focused context's tier", () => {
     expect(
-      rowClassForFocus(
-        { hits: {}, branches: [], state: null, run: { "1": 3 } },
-        false,
-        memberIds,
-        "system",
-      ),
+      rowClassForFocus({ hits: {}, branches: [], state: null, run: { "1": 3 } }, false, scope),
     ).toBe("t-system");
   });
 
   it("a non-member run's hit is plain uncovered (s-unc), not tinted", () => {
     expect(
-      rowClassForFocus(
-        { hits: {}, branches: [], state: null, run: { "2": 9 } },
-        false,
-        memberIds,
-        "system",
-      ),
+      rowClassForFocus({ hits: {}, branches: [], state: null, run: { "2": 9 } }, false, scope),
     ).toBe("s-unc");
   });
 
   it("no run data at all is plain uncovered (s-unc) regardless of aging/stale state", () => {
-    expect(
-      rowClassForFocus({ hits: {}, branches: [], state: "stale" }, false, memberIds, "system"),
-    ).toBe("s-unc");
+    expect(rowClassForFocus({ hits: {}, branches: [], state: "stale" }, false, scope)).toBe(
+      "s-unc",
+    );
   });
 
   it("no LineRecord at all is uncoverable — empty string, never a state class", () => {
-    expect(rowClassForFocus(undefined, false, memberIds, "system")).toBe("");
+    expect(rowClassForFocus(undefined, false, scope)).toBe("");
   });
 
   it("excluded still wins even with no LineRecord", () => {
-    expect(rowClassForFocus(undefined, true, memberIds, "system")).toBe("s-excl");
+    expect(rowClassForFocus(undefined, true, scope)).toBe("s-excl");
   });
 });
 
@@ -268,6 +264,7 @@ describe("tierEntriesFocused", () => {
       memberRuns: members,
       ctxLabel: "h1/app",
       product: null,
+      readsProductFold: false,
       emptiedBySelection: false,
     };
     // system: run 11 (4); unit: run 12 (3) — run 21's 9 is not a member;
@@ -287,6 +284,7 @@ describe("tierEntriesFocused", () => {
       memberRuns: members,
       ctxLabel: "h1/app",
       product: null,
+      readsProductFold: false,
       emptiedBySelection: false,
     };
     const unit: TierSelection = { indices: new Set([1]), hideAsserted: false };
@@ -305,6 +303,7 @@ describe("tierEntriesFocused", () => {
       memberRuns: members,
       ctxLabel: null,
       product: "app",
+      readsProductFold: false,
       emptiedBySelection: false,
     };
     expect(tierEntriesFocused(line, index, scope, EVERY_TIER).map((e) => e.value)).toEqual([
@@ -1062,7 +1061,11 @@ describe("FilePage", () => {
       });
       window.__OTTO_COV__ = index;
       window.location.hash = "#/coverage/src/net/tcp.c?product=app";
-      mockChunkLoad({ resolve: makeChunk() });
+      // As a report that recorded run contexts emits it: line 6 carries its
+      // run-3 hit in its `run` map and no per-line product map.
+      const chunk = makeChunk();
+      expect(Object.values(chunk.lines).some((line) => line.product !== undefined)).toBe(false);
+      mockChunkLoad({ resolve: chunk });
       renderPage({ index, segments: ["src", "net", "tcp.c"], node: NODE });
     }
 
@@ -1089,6 +1092,92 @@ describe("FilePage", () => {
       renderProductPinned();
       const row6 = await screen.findByTestId("code-row-6"); // run 3 (unit, app) hit it
       expect((row6.textContent?.match(/·/gu) ?? []).length).toBe(2);
+    });
+  });
+
+  // Run contexts switched off: the live per-run drilldown is hidden, the
+  // revoked and asserted chips stay reachable through the same expander, and
+  // the product pin keeps working off each line's product fold.
+  describe("with run contexts off", () => {
+    // Run 3 (tier unit) is the only `app` run; run 1 (system) is productless.
+    const PRODUCT_RUNS = RUNS.map((run) => (run.id === 3 ? { ...run, product: "app" } : run));
+
+    /** `makeChunk()`'s lines as a contexts-off report emits them: no `run`
+     * map (`stale_run` is always kept), line 6 folded into its product, and
+     * an asserted-only line 7. Line 1 keeps a `run` map anyway, so the page
+     * is seen to hide the drilldown on the breakdown flag, not because the
+     * map happens to be missing. */
+    function contextsOffChunk(): FileChunk {
+      const chunk = makeChunk();
+      for (const key of ["5", "6"]) {
+        const line = chunk.lines[key];
+        if (line) delete line.run;
+      }
+      const line6 = chunk.lines["6"];
+      if (line6) {
+        line6.hits = { system: 0, unit: 9 };
+        line6.product = { app: { unit: 9 } };
+      }
+      chunk.lines["7"] = {
+        hits: { system: 1, unit: 0 },
+        branches: [],
+        state: null,
+        asserted: { system: [0] },
+      };
+      return chunk;
+    }
+
+    function renderContextsOff(hash = "#/coverage/src/net/tcp.c") {
+      const index = makeFileIndex({
+        products: ["app"],
+        runs: PRODUCT_RUNS,
+        overrides: [
+          { id: 0, tier: "system", key: "ticket:#1", reason: "legacy bench pass", as_of: null },
+        ],
+        breakdown: { contexts: false, products: true },
+      });
+      window.__OTTO_COV__ = index;
+      window.location.hash = hash;
+      mockChunkLoad({ resolve: contextsOffChunk() });
+      renderPage({ index, segments: ["src", "net", "tcp.c"], node: NODE });
+    }
+
+    it("hides the live run drilldown: a line no run revoked has no expander", async () => {
+      renderContextsOff();
+      await screen.findByTestId("code-row-1");
+      expect(screen.queryByTestId("code-expander-1")).toBeNull();
+      expect(screen.queryByTestId("code-expander-6")).toBeNull();
+      expect(screen.queryByTestId("code-expander-2")).toBeNull();
+    });
+
+    it("a stale_run line still opens run 2's struck 'revoked' chip, labelled from the runs table", async () => {
+      renderContextsOff();
+      fireEvent.click(await screen.findByTestId("code-expander-5"));
+      const chips = within(screen.getByTestId("ctx-panel-5")).getAllByTestId("run-chip");
+      expect(chips).toHaveLength(1);
+      expect(chips[0]?.textContent).toContain("legacy checksum");
+      expect(chips[0]?.textContent).toContain("revoked");
+    });
+
+    it("'Expand contexts' still reaches the revoked and asserted chips", async () => {
+      renderContextsOff();
+      await screen.findByTestId("code-row-1");
+      fireEvent.click(screen.getByTestId("expand-contexts"));
+      expect(within(screen.getByTestId("ctx-panel-5")).getByTestId("run-chip")).toBeTruthy();
+      const asserted = within(screen.getByTestId("ctx-panel-7")).getByTestId("asserted-chip");
+      expect(asserted.textContent).toContain("legacy bench pass");
+      expect(screen.queryByTestId("ctx-panel-1")).toBeNull();
+    });
+
+    it("the product pin still credits and tints the lines its runs hit", async () => {
+      renderContextsOff("#/coverage/src/net/tcp.c?product=app");
+      const row = await screen.findByTestId("stats-row-ctx");
+      // Line 6 (folded into `app`) of the 6 chunk.lines keys.
+      expect(row.textContent).toContain("1/6");
+      expect(screen.getByTestId("code-row-6").className).toContain("t-");
+      expect(screen.getByTestId("code-row-6").className).not.toContain("s-unc");
+      // Line 1: hit by the productless run only.
+      expect(screen.getByTestId("code-row-1").className).toContain("s-unc");
     });
   });
 

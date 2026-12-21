@@ -539,13 +539,19 @@ describe("RunsPage", () => {
     }
 
     it("renders a chip per product plus 'All products'; a report with no products renders none", () => {
-      renderPage(buildProductIndex());
+      // The chips list the products the report's pin can name, read off the
+      // payload `FocusProvider` loads (the same one the page is handed).
+      const withProducts = buildProductIndex();
+      window.__OTTO_COV__ = withProducts;
+      renderPage(withProducts);
       expect(screen.getByTestId("product-chip-all")).toBeTruthy();
       expect(screen.getByTestId("product-chip-app").textContent).toBe("app");
       expect(screen.getByTestId("product-chip-agent")).toBeTruthy();
 
       cleanup();
-      renderPage(buildIndex());
+      const withoutProducts = buildIndex();
+      window.__OTTO_COV__ = withoutProducts;
+      renderPage(withoutProducts);
       expect(screen.queryByTestId("product-chip-all")).toBeNull();
       expect(screen.queryByTestId("product-chip-app")).toBeNull();
     });
@@ -644,6 +650,95 @@ describe("RunsPage", () => {
       expect(card.textContent).toContain("focused: nightly-full · app");
       expect(card.textContent).toContain("Context · Product");
     });
+  });
+});
+
+// A breakdown the report did not record: the runs table still lists every
+// run, and the per-run contributions it would show say they were not
+// recorded instead of reading as zero lines or "every line changed".
+describe("RunsPage: a breakdown switched off", () => {
+  const NOT_RECORDED_TITLE =
+    "Run contexts were turned off for this report ([coverage.report] contexts, or --no-contexts).";
+
+  function contextsOff(): IndexPayload {
+    const index = buildIndex({
+      products: ["agent", "app"],
+      runs: RUNS.map((run) => ({ ...run, product: run.tier === "system" ? "app" : "agent" })),
+      run_contrib: {},
+      tree: ctxTree({}, 1836),
+      breakdown: { contexts: false, products: true },
+    });
+    window.__OTTO_COV__ = index;
+    return index;
+  }
+
+  it("lists every run, and 'Lines contributed' reads 'not recorded' with the reason", () => {
+    renderPage(contextsOff());
+    for (const label of ["nightly-full", "unit harvest", "field bring-up", "smoke-2025"]) {
+      const row = screen.getByTestId(`run-row-${label}`);
+      const cell = within(row).getByTestId("lines-not-recorded");
+      expect(cell.textContent).toBe("not recorded");
+      expect(cell.getAttribute("title")).toBe(NOT_RECORDED_TITLE);
+      expect(row.textContent).not.toContain("0 / 1836");
+    }
+    expect(screen.getByTestId("run-row-nightly-full").textContent).toContain("router-a");
+  });
+
+  it("keeps a run's own aging status", () => {
+    renderPage(contextsOff());
+    expect(screen.getByTestId("run-row-field bring-up").textContent).toContain("aging");
+  });
+
+  it("the validity badge reads 'not recorded', never an OK the missing rollup cannot back", () => {
+    renderPage(contextsOff());
+    for (const label of ["nightly-full", "unit harvest", "field bring-up", "smoke-2025"]) {
+      const row = screen.getByTestId(`run-row-${label}`);
+      const status = within(row).getByTestId("status-not-recorded");
+      expect(status.textContent).toBe("not recorded");
+      expect(status.getAttribute("title")).toBe(NOT_RECORDED_TITLE);
+      expect(within(row).queryByText("OK")).toBeNull();
+      expect(within(row).queryByText("stale")).toBeNull();
+    }
+    // A run's own aging flag is the runs table's, recorded per run: it still shows.
+    expect(within(screen.getByTestId("run-row-field bring-up")).getByText("aging")).toBeTruthy();
+    expect(within(screen.getByTestId("run-row-nightly-full")).queryByText("aging")).toBeNull();
+  });
+
+  it("the expanded details say 'not recorded', never that every line changed", () => {
+    renderPage(contextsOff());
+    fireEvent.click(screen.getByTestId("run-row-nightly-full"));
+    const detail = screen.getByTestId("run-detail-nightly-full");
+    expect(within(detail).getAllByText("not recorded").length).toBe(3);
+    expect(detail.textContent).not.toContain("every line this capture touched has changed");
+    expect(detail.textContent).not.toContain("0/1836");
+    // Per-host lines: the hosts are still named, only their counts are gone.
+    expect(detail.textContent).toContain("router-b");
+    expect(within(detail).queryByTestId("host-lines-0")).toBeNull();
+    // Capture metadata is the runs table, which every report keeps.
+    expect(screen.getByTestId("capture-meta-2")).toBeTruthy();
+  });
+
+  it("offers no 'Focus this context' button, and keeps the product chips", () => {
+    renderPage(contextsOff());
+    fireEvent.click(screen.getByTestId("run-row-nightly-full"));
+    expect(screen.getByTestId("run-detail-nightly-full")).toBeTruthy();
+    expect(screen.queryByTestId("focus-context-btn")).toBeNull();
+    expect(screen.getByTestId("product-chip-app")).toBeTruthy();
+  });
+
+  it("products off: no product chips, the focus button stays", () => {
+    const index = buildIndex({
+      products: ["agent", "app"],
+      runs: RUNS.map((run) => ({ ...run, product: run.tier === "system" ? "app" : "agent" })),
+      breakdown: { contexts: true, products: false },
+    });
+    window.__OTTO_COV__ = index;
+    renderPage(index);
+    expect(screen.queryByTestId("product-chip-all")).toBeNull();
+    expect(screen.queryByTestId("product-chip-app")).toBeNull();
+    fireEvent.click(screen.getByTestId("run-row-nightly-full"));
+    expect(screen.getByTestId("focus-context-btn")).toBeTruthy();
+    expect(screen.getByTestId("run-row-nightly-full").textContent).toContain("/ 1836");
   });
 });
 

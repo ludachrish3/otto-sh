@@ -8,7 +8,7 @@ settings-parse time; this module re-reads the raw dict at report time.
 import math
 from typing import Any
 
-from .store.model import Thresholds
+from .store.model import Breakdown, Thresholds
 from .tickets import TicketSpec, load_ticket_spec  # noqa: F401 — re-export for reporter
 
 
@@ -25,6 +25,21 @@ def load_fail_under(cov_config: dict[str, Any]) -> float | None:
     """Read ``[coverage.report] fail_under`` from a raw ``[coverage]`` dict; ``None`` when unset."""
     floor = (cov_config.get("report") or {}).get("fail_under")
     return None if floor is None else float(floor)
+
+
+def resolve_breakdown(
+    cov_config: dict[str, Any], *, contexts: bool | None = None, products: bool | None = None
+) -> Breakdown:
+    """Resolve the report's breakdown choice: ``[coverage.report]``, then the CLI flags.
+
+    The only place the settings and the ``--contexts``/``--products`` flags
+    combine. Both default on; a flag that is not ``None`` wins over the setting.
+    """
+    report = cov_config.get("report") or {}
+    return Breakdown(
+        contexts=report.get("contexts", True) if contexts is None else contexts,
+        products=report.get("products", True) if products is None else products,
+    )
 
 
 _HALF = 0.5

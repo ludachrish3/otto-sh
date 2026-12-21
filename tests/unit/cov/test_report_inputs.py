@@ -1,12 +1,13 @@
 """resolve_report_inputs is the one resolver otto cov report and run_tests share."""
 
+import asyncio
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from otto.coverage.report_inputs import ReportInputs, resolve_report_inputs
-from otto.coverage.store.model import CoverageStore, Thresholds
+from otto.coverage.store.model import Breakdown, CoverageStore, Thresholds
 from tests._fixtures.gitrepo import TmpGitRepo
 
 
@@ -177,3 +178,71 @@ class TestResolveReportInputsExclusionRules:
         assert inputs.overrides is not None
         assert [e.key for e in inputs.overrides.asserted] == [f"commit:{sha}"]
         assert inputs.overrides.asserted[0].tier == "bench"
+
+
+# ── the contexts / products switches ────────────────────────────────────────
+
+_TIERS = {"tiers": {"e2e": {"kind": "e2e", "precedence": 1}}}
+
+
+def test_the_switches_default_on_and_come_from_settings(tmp_path):
+    assert resolve_report_inputs([_project(_TIERS, tmp_path)]).breakdown == Breakdown()
+    cov = {**_TIERS, "report": {"contexts": False}}
+    got = resolve_report_inputs([_project(cov, tmp_path)])
+    assert got.breakdown == Breakdown(False, True)
+
+
+def test_a_flag_override_wins_over_settings(tmp_path):
+    cov = {**_TIERS, "report": {"contexts": False, "products": True}}
+    got = resolve_report_inputs([_project(cov, tmp_path)], contexts=True, products=False)
+    assert got.breakdown == Breakdown(True, False)
+
+
+def test_overrides_apply_when_no_coverage_table_declares_a_project(tmp_path):
+    with patch("otto.config.coverage_settings.get_cov_project", return_value=None):
+        got = resolve_report_inputs([_project(None, tmp_path)], contexts=False)
+    assert got.breakdown == Breakdown(False, True)
+
+
+def test_library_and_cli_entry_points_resolve_the_same_breakdown(tmp_path, monkeypatch):
+    """One input, both entry points: the library call shape (suite/run.py) and
+    ``otto cov report`` reach the store with the same value."""
+    from typer.testing import CliRunner
+
+    from otto.cli.cov import cov_app
+    from otto.coverage import reporter as reporter_module
+
+    seen: list[Breakdown] = []
+
+    async def fake_run(self):
+        seen.append(self.breakdown)
+        return CoverageStore()
+
+    monkeypatch.setattr(reporter_module.CoverageReporter, "run", fake_run)
+    cov = {**_TIERS, "report": {"contexts": False, "products": True}}
+    project = _project(cov, tmp_path)
+
+    asyncio.run(
+        reporter_module.run_coverage_report(
+            [], output_dir=tmp_path / "lib", inputs=resolve_report_inputs([project])
+        )
+    )
+    with (
+        patch("otto.declared.get_projects", return_value=[project]),
+        patch("otto.config.coverage_settings.get_cov_project", return_value=project),
+    ):
+        result = CliRunner().invoke(cov_app, ["report", "--dir", str(tmp_path / "cli")])
+    # The fake store holds no data, so the CLI exits 1 after the report ran;
+    # what is under test is the Breakdown each entry point built it with.
+    assert seen == [Breakdown(False, True)] * 2, result.output
+
+
+@pytest.mark.asyncio
+async def test_the_reporter_hands_its_breakdown_to_the_store_it_builds(tmp_path):
+    from otto.coverage.reporter import CoverageReporter
+
+    reporter = CoverageReporter(tmp_path, tmp_path / "out", breakdown=Breakdown(False, True))
+    store = await reporter.run()
+    assert store.breakdown == Breakdown(False, True)
+    default = await CoverageReporter(tmp_path, tmp_path / "out2").run()
+    assert default.breakdown == Breakdown()
