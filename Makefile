@@ -1652,11 +1652,14 @@ KMODCOV_METHOD_GUESTS ?=
 # removes it after, so the lane never holds every tree at once; 0 uses the
 # trees already provisioned under KMODCOV_KERNELS_DIR.
 KMODCOV_STAGE_TREES ?= 1
-# The bound on the whole lane. With every published guest, the guest cells
-# alone measured about 34 minutes (88 to 239 s a session) and the method pairs
-# about 19 (119 to 249 s a pair), on top of the toolchain and kernel builds;
+# The bound on the whole lane: the measured run times 1.3, rounded up to 600 s.
+# With every published guest, one run (2026-12-21) took 6136 s for 752 tests:
+# the toolchain and kernel builds, the 22 plain cells' conformance suite and
+# version controls, the eleven debug round trips (894 s, about 81 s a base),
+# the method pairs and the guest-access tests. Two plain cells with their
+# version controls took 300 s together.
 # KMODCOV_GUEST_CELLS and KMODCOV_METHOD_GUESTS select a subset.
-KMODCOV_TIMEOUT := 7200s
+KMODCOV_TIMEOUT := 8400s
 KMODCOV_MATRIX_CANDIDATE := reports/.kmodcov-matrix-candidate.json
 # A VERIFY LANE, like `conformance-bed`: it folds into
 # $(KMODCOV_MATRIX_CANDIDATE), judges that against the committed matrix (a

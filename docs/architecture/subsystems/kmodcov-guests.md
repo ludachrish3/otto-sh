@@ -3,10 +3,11 @@
 `otto_kmodcov` is proven on kernels far older than any lab VM runs, 2.6.16, 2.6.25 and
 2.6.32, and on newer ones from 3.13 to 6.17. A module built for one kernel loads only
 into that kernel, so the proof needs a running kernel of each version. Twenty-eight small
-QEMU guests behind `test1` are those kernels: the five 2.6 guests, and from 3.13 on each
+QEMU guests behind `test1` are those kernels: the five 2.6 debug guests, and from 3.13 on each
 guest with its `-gcov` twin, the same kernel built with the kernel's own gcov. Every
 kernel also has a `-plain` build: versioned symbols and no debug options. Each
 boots a pinned `bzImage` with a BusyBox initramfs, and otto reaches it through `test1` like the {doc}`BusyBox guests <busybox-bed>`.
+Which image runs which tests is under [Plain and debug images](#plain-and-debug-images).
 
 This page covers what the guests are, where they sit on `test1`, how long they live
 and how they are provisioned. How the images are built and published is in
@@ -46,16 +47,62 @@ and how they are provisioned. How the images are built and published is in
 | `kg617-64-plain` | 6.17.13, x86_64 | `qemu-system-x86_64` | 203.0.113.234 | `kgeth-28` (203.0.113.233) | 2487 |
 
 The lab host id is the guest id with `-qemu` added (`kg2616-64-qemu`). All twenty-eight are in
-the lab `kmodcov` of `tech1` with `test1`, and in no other lab, so the conformance suite,
+the lab `kmodcov` of `tech1` with `test1`, and in no other lab, so the host-contract conformance suite,
 which crosses the `unix`, `busybox` and `embedded` labs, never reaches them. Each entry
 declares `telnet`, `ssh` and `console`, the `shell` and `nc` transfers, `root`/`otto`, and
 as its gcov the wrapper of the column its modules build in: the gcov 4.7 wrapper for the
 2.6 guests, and for the newer ones the wrapper
 [the guest-tree build columns](../../developing/kmodcov-provisioning.md#the-guest-tree-build-columns) names.
 
+## Plain and debug images
+
+A typical user's kernel has symbol versions and no debug options. The plain images are the
+closest the bed has to such a kernel, so the conformance suite runs there. The debug
+images came first and still carry the tests that need them: each debug base carries one
+round trip of the library, and each `-gcov` twin carries the method tests.
+
+Each kernel has up to three images, and each serves different tests:
+
+| Image | Ids | What runs on it |
+| --- | --- | --- |
+| plain | `<base>-plain` | the module-method conformance suite, gcc and clang 21 cells, and four version controls per cell |
+| debug base | `kg2616-64`, ..., `kg617-64` | one short round trip of the library per guest, with the gcc of its build column |
+| kernel gcov | `<base>-gcov` | the module-vs-kernel-method comparison, paired with the debug base |
+
+A plain image is the base kernel with the debugging options off: no `DEBUG_KERNEL`, no
+debugfs, and no forced module loading. Module symbol versions are on
+(`CONFIG_MODVERSIONS=y`), so every module the suite loads carries a version table and
+the kernel checks it. The reference's
+[Symbol versions](../../cli/cov/instrumenting/kmodcov-reference.md#symbol-versions) section
+describes the loader on the 2.6 kernels. The four version controls load a module whose
+versions are removed or wrong on purpose, and check what each kernel's loader was measured
+to do with it: refuse it, taint the kernel, or, from 5.4, warn about a missing entry and
+load the module.
+
+The plain kernel command line adds nothing to the lab words (`console=ttyS0`, `panic=1`
+and the address): no `pci=noacpi` and no `page_poison=1`. A plain image has no debugfs, so
+the suite checks that `/proc/filesystems` does not list it. The plain 2.6.16 images have
+no `/proc/sys`, so the suite cannot read the taint flags there and looks for the taint
+in the kernel log instead.
+
+The debug base images keep their debugging options and have no symbol versions. They
+used to carry the conformance suite. Those matrix columns are retired: the
+{ref}`compatibility matrix <kmodcov-matrix>` keeps their results with their dates and
+shows them as `measured <date>, no longer run`. The 2.6.16 clearance note belongs to the
+retired debug 2.6.16 columns only: their measured cells stand on it. The plain columns
+stand on no note.
+
+The three 5.15 i386 images (`kg515-32`, `kg515-32-gcov` and `kg515-32-plain`) have a
+known defect. Their kernels were built without `CONFIG_COMPAT_32BIT_TIME`, and their
+BusyBox 1.21.1 sleeps only through the system calls that option provides. `sleep`
+returns at once on them, so `timeout -t`, which counts seconds by sleeping, ends its
+command in milliseconds. The lab entries of these three guests declare
+`timeout_style: 'absent'`, and otto then starts its netcat listener there without
+`timeout`. A rebuilt image with the option on needs no such entry.
+
 ## Addresses and ports
 
-The five 2.6 guests share `203.0.113.64/27`, the newer guests `203.0.113.128/26` and the
+The five 2.6 debug guests share `203.0.113.64/27`, the newer guests `203.0.113.128/26` and the
 `-plain` guests `203.0.113.192/26`, each block cut into one /30 per guest; `test1`'s side of each
 /30 is the lower address. The kernel takes its address from the command line
 (`otto.ip=`, `otto.mask=`, `otto.gw=`), so one initramfs per word size serves every
@@ -162,6 +209,9 @@ at a time (`reports/kmodcov-guests/access-samples/samples.txt`). All 24 boots re
 | `kg617-64` | 14.8 to 15.2 s |
 | `kg617-64-gcov` | 14.9 to 15.1 s |
 
+The plain guests' boots were not timed one by one. In the lane run of 2026-12-21 each
+reached its login in a few seconds.
+
 The slowest boot, 32.8 s, is well inside the suite's 120 s login budget
 (`LOGIN_BUDGET_S` in `tests/e2e/cov/_kmodcov_guests.py`).
 
@@ -174,6 +224,13 @@ answered on its telnet port. `test1` already had 526 MB in swap, and with three 
 setting to boot more.
 
 ### One coverage cell, end to end
+
+The cells below ran on the debug base images, before the plain images existed, so they
+time the retired debug columns. On the plain images, measured on 2026-12-21 on the
+development VM with the test bed: two plain cells, a 2.6.16 gcc cell and a 6.17 clang
+cell, each with the conformance suite and the four version controls, took 300 s
+together. The eleven debug round trips took 894 s, about 81 s a base. One full
+`make kmodcov` run with every published guest, 752 tests, took 6136 s (1 h 42 min).
 
 Measured on 2026-12-14 by `tests/e2e/cov/test_kmodcov_conformance_e2e.py`, one gcc 4.7
 cell per guest (`reports/kmodcov-guests/cell-timings.txt`). The build of the library and
