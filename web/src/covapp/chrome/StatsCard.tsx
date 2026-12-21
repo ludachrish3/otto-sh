@@ -16,7 +16,13 @@ import {
 import type { Thresholds } from "../types";
 
 export interface TierStatRow {
+  /** Test id suffix (`stats-row-<key>`); with `summary`, the React key. A
+   * tier's name is data and may equal a summary row's key (`ctx`, `all`), so
+   * `key` alone does not tell the two apart. */
   key: string;
+  /** Set on the row that sums the card (`all`, `ctx`, `ticket`), never on a
+   * tier's row. */
+  summary?: true;
   label: string;
   /** `| undefined` explicitly, not just `?`: the colour comes from the wire
    * payload's `tier_colors` record, so a tier listed in `tier_order` with no
@@ -57,7 +63,7 @@ export interface StatsCardProps {
   rows: TierStatRow[];
   thresholds: Thresholds;
   /** First column header text — "Tier" for the normal per-tier matrix,
-   * "Context" for the focused single-row variant.
+   * "Context" (or "Product", or both) for the focused variant.
    * @default "Tier" */
   keyColumnLabel?: string;
 }
@@ -134,10 +140,10 @@ export function StatsCard({
         </thead>
         <tbody>
           {rows.map((row) => {
-            const isAll = row.key === "all";
+            const isAll = row.summary === true && row.key === "all";
             return (
               <tr
-                key={row.key}
+                key={`${row.summary ? "summary" : "tier"}:${row.key}`}
                 data-testid={`stats-row-${row.key}`}
                 title={row.excluded ? EXCLUDED_TIER_TITLE : undefined}
                 className={cx(

@@ -340,7 +340,8 @@ const PINS: [string, string, string, string, boolean][] = [
   ["ticket and product", "ticket=PROJ-7&product=app", "—", "ticket", false],
   ["context", `ctx=${encodeURIComponent(CTX_A)}`, "4/20", "ctx", false],
   ["context, hide asserted", `ctx=${encodeURIComponent(CTX_A)}&asserted=1`, "4/20", "ctx", false],
-  ["product", "product=app", "6/20", "ctx", false],
+  // A bare product also leads the card with its own per-tier rows.
+  ["product", "product=app", "6/20", "ctx", true],
   ["context and product", `ctx=${encodeURIComponent(CTX_A)}&product=app`, "4/20", "ctx", false],
   ["hide asserted", "asserted=1", "8/20", "all", true],
   // a.c: unit hit 4 of its lines, b.c none.
@@ -364,7 +365,13 @@ const TIERS = ["system", "unit"] as const;
 /** Each tier column's text in one tree row (cells 4.. follow Lines, Line %, Branch %). */
 function tierCellsOf(rowId: string): Record<string, string> {
   const cells = screen.getByTestId(`tree-row-${rowId}`).children;
-  return Object.fromEntries(TIERS.map((t, i) => [t, cells[4 + i]?.textContent ?? ""]));
+  return Object.fromEntries(
+    TIERS.map((t, i) => {
+      const cell = cells[4 + i];
+      if (!cell) throw new Error(`tree row ${rowId} has no tier cell for ${t}`);
+      return [t, cell.textContent ?? ""];
+    }),
+  );
 }
 
 describe("DirectoryPage: a directory's tree row agrees with its own page's stats card", () => {
@@ -400,7 +407,10 @@ describe("DirectoryPage: a directory's tree row agrees with its own page's stats
     expect(tierLines.map((l) => l !== null)).toEqual(TIERS.map(() => hasTierRows));
     const disagreeing = TIERS.filter((tier, i) => {
       const line = tierLines[i];
-      return line !== null && line !== undefined && !line.startsWith(tierCells[tier] ?? "");
+      const text = tierCells[tier];
+      if (text === undefined) throw new Error(`no tree cell for tier ${tier}`);
+      const cell = text === "—" ? "no data" : text;
+      return line !== null && line !== undefined && !line.startsWith(cell);
     });
     expect(disagreeing).toEqual([]);
   });

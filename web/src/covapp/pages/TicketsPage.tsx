@@ -76,6 +76,7 @@ function ticketStatsRows(index: IndexPayload, selection: TierSelection): TierSta
   const rows = tierFigureRows(index, { line: figures.line, branch: "na", tiers: figures.tiers });
   rows.push({
     key: "all",
+    summary: true,
     label: summaryRowLabel(selection),
     line: cardCount(figures.line),
     branch: null,

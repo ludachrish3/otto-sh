@@ -11,7 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { deferred } from "../../__tests__/_deferred";
-import type { FocusScope } from "../contexts";
+import { type FocusScope, resolveScope } from "../contexts";
 import * as dataModule from "../data";
 import { _resetForTests, StampMismatchError } from "../data";
 import { MATCH_HIGHLIGHT_NAME } from "../matchHighlight";
@@ -295,22 +295,120 @@ describe("tierEntriesFocused", () => {
     ]);
   });
 
-  it("a bare product scope (ctxLabel null) is null in every tier", () => {
-    const scope: FocusScope = {
-      label: "app",
-      tier: "",
-      runs: members,
-      memberRuns: members,
-      ctxLabel: null,
-      product: "app",
-      readsProductFold: false,
-      emptiedBySelection: false,
+  // A bare product, resolved the way the page resolves it. `app` has an e2e
+  // run (#1), a unit run (#2) and a second unit run (#4); run #3 is
+  // productless and run #5 is another product's.
+  const productRuns: RunJson[] = [
+    makeRun({ id: 1, tier: "e2e", label: "h1/app", product: "app" }),
+    makeRun({ id: 2, tier: "unit", label: "h2/app", product: "app" }),
+    makeRun({ id: 3, tier: "e2e", label: "h3/x", product: "" }),
+    makeRun({ id: 4, tier: "unit", label: "h4/app", product: "app" }),
+    makeRun({ id: 5, tier: "manual", label: "h5/other", product: "other" }),
+  ];
+  const productIndex = makeIndex({
+    tier_order: ["e2e", "unit", "manual"],
+    products: ["app", "other"],
+    runs: productRuns,
+  });
+  const bare = (selection: TierSelection = EVERY_TIER, contextsRecorded = true): FocusScope =>
+    resolveScope(productIndex, null, "app", selection, { contextsRecorded }) as FocusScope;
+  const values = (entries: { value: number | null }[]) => entries.map((e) => e.value);
+
+  it("a bare product shows its hits in the tiers it has runs in, null elsewhere", () => {
+    const hit = {
+      hits: {},
+      branches: [],
+      state: null,
+      run: { "1": 3, "2": 0, "3": 8, "5": 6 },
     };
-    expect(tierEntriesFocused(line, index, scope, EVERY_TIER).map((e) => e.value)).toEqual([
+    // e2e: run 1 (3); unit: runs 2 and 4 (0); manual: no `app` run, so null
+    // however hard the other product hit it; productless run 3 never counts.
+    expect(values(tierEntriesFocused(hit, productIndex, bare(), EVERY_TIER))).toEqual([3, 0, null]);
+  });
+
+  it("two same-tier runs of a product sum, and equal the product fold with contexts off", () => {
+    const onLine = { hits: {}, branches: [], state: null, run: { "2": 2, "4": 5 } };
+    const foldLine = { hits: {}, branches: [], state: null, product: { app: { unit: 7 } } };
+    expect(values(tierEntriesFocused(onLine, productIndex, bare(), EVERY_TIER))).toEqual([
+      0,
+      7,
+      null,
+    ]);
+    expect(
+      values(tierEntriesFocused(foldLine, productIndex, bare(EVERY_TIER, false), EVERY_TIER)),
+    ).toEqual([0, 7, null]);
+  });
+
+  it("contexts off reads the product fold; a productless run's fold hit is not the product's", () => {
+    const scope = bare(EVERY_TIER, false);
+    expect(scope.readsProductFold).toBe(true);
+    const foldedLine = {
+      hits: { e2e: 9 },
+      branches: [],
+      state: null,
+      product: { app: { e2e: 3 }, other: { manual: 6 } },
+      run: { "3": 8 },
+    };
+    expect(values(tierEntriesFocused(foldedLine, productIndex, scope, EVERY_TIER))).toEqual([
+      3,
+      0,
+      null,
+    ]);
+  });
+
+  it("a bare product with no line record is null in every tier", () => {
+    expect(values(tierEntriesFocused(undefined, productIndex, bare(), EVERY_TIER))).toEqual([
       null,
       null,
       null,
     ]);
+  });
+
+  it("a tier pin keeps the product's hits in a tier it leaves out, excluded", () => {
+    const unit: TierSelection = { indices: new Set([1]), hideAsserted: false };
+    const hit = { hits: {}, branches: [], state: null, run: { "1": 3, "2": 1 } };
+    expect(tierEntriesFocused(hit, productIndex, bare(unit), unit)).toEqual([
+      { value: 3, asserted: false, excluded: true },
+      { value: 1, asserted: false, excluded: false },
+      { value: null, asserted: false, excluded: true },
+    ]);
+  });
+
+  it("a pin that empties the product keeps its real hits, excluded; the row tints uncovered", () => {
+    const manual: TierSelection = { indices: new Set([2]), hideAsserted: false };
+    const scope = bare(manual);
+    expect(scope.emptiedBySelection).toBe(true);
+    expect(scope.runs).toEqual([]);
+    const hit = { hits: {}, branches: [], state: null, run: { "1": 3, "2": 1 } };
+    expect(tierEntriesFocused(hit, productIndex, scope, manual)).toEqual([
+      { value: 3, asserted: false, excluded: true },
+      { value: 1, asserted: false, excluded: true },
+      { value: null, asserted: false, excluded: false },
+    ]);
+    expect(rowClassForFocus(hit, false, scope)).toBe("s-unc");
+  });
+
+  it("a context with runs in two tiers reads as before, alone and composed with a product", () => {
+    const twoTier = makeIndex({
+      tier_order: ["e2e", "unit", "manual"],
+      products: ["app"],
+      runs: [
+        makeRun({ id: 1, tier: "e2e", label: "h1/app", product: "app" }),
+        makeRun({ id: 2, tier: "unit", label: "h1/app", product: "app" }),
+        makeRun({ id: 3, tier: "unit", label: "h1/app", product: "" }),
+      ],
+    });
+    const hit = { hits: {}, branches: [], state: null, run: { "1": 4, "2": 3, "3": 1 } };
+    const alone = resolveScope(twoTier, "h1/app", null, EVERY_TIER, {
+      contextsRecorded: true,
+    }) as FocusScope;
+    const composed = resolveScope(twoTier, "h1/app", "app", EVERY_TIER, {
+      contextsRecorded: true,
+    }) as FocusScope;
+    expect(alone.tier).toBe("");
+    expect(composed.tier).toBe("");
+    expect(values(tierEntriesFocused(hit, twoTier, alone, EVERY_TIER))).toEqual([4, 4, null]);
+    expect(values(tierEntriesFocused(hit, twoTier, composed, EVERY_TIER))).toEqual([4, 3, null]);
   });
 });
 
@@ -1088,10 +1186,41 @@ describe("FilePage", () => {
       expect(screen.getByTestId("code-row-6").className).not.toContain("s-unc");
     });
 
-    it("a bare product spans tiers: its hit line shows '·' in every tier column", async () => {
+    it("a bare product shows its hits per tier: · where it has no run, the count where it has", async () => {
       renderProductPinned();
       const row6 = await screen.findByTestId("code-row-6"); // run 3 (unit, app) hit it
-      expect((row6.textContent?.match(/·/gu) ?? []).length).toBe(2);
+      // Row DOM: [2] tier:system, [3] tier:unit. System is a tier `app` has
+      // no run in, so a dot; unit carries run 3's count.
+      expect(row6.children[2]?.textContent).toBe("·");
+      expect(row6.children[3]?.textContent).toBe("9");
+    });
+
+    it("a product and a ticket pinned: a line the ticket doesn't own is dimmed, its cells keep the product's hits", async () => {
+      const index = makeFileIndex({
+        products: ["app"],
+        runs: RUNS.map((run) => (run.id === 3 ? { ...run, product: "app" } : run)),
+        tickets: [
+          {
+            id: "PROJ-1",
+            url: null,
+            owned: 0,
+            covered: 0,
+            uncovered: 0,
+            per_tier: {},
+            asserted: {},
+            tier_sets: {},
+            chunk: "PROJ-1",
+          },
+        ],
+      });
+      window.__OTTO_COV__ = index;
+      window.location.hash = "#/coverage/src/net/tcp.c?ticket=PROJ-1&product=app";
+      mockChunkLoad({ resolve: chunkWithTickets({ 1: ["PROJ-1"] }) });
+      renderPage({ index, segments: ["src", "net", "tcp.c"], node: NODE });
+      const row6 = await screen.findByTestId("code-row-6"); // not owned by PROJ-1
+      expect(row6.style.opacity).toBe("0.4");
+      expect(row6.children[2]?.textContent).toBe("·");
+      expect(row6.children[3]?.textContent).toBe("9");
     });
   });
 
@@ -1178,6 +1307,18 @@ describe("FilePage", () => {
       expect(screen.getByTestId("code-row-6").className).not.toContain("s-unc");
       // Line 1: hit by the productless run only.
       expect(screen.getByTestId("code-row-1").className).toContain("s-unc");
+    });
+
+    it("each tier cell is the product's own fold: a dot where it has no run, the folded count where it has", async () => {
+      renderContextsOff("#/coverage/src/net/tcp.c?product=app");
+      const row6 = await screen.findByTestId("code-row-6");
+      // Row DOM: [2] tier:system, [3] tier:unit. Line 6 folded `unit: 9`.
+      expect(row6.children[2]?.textContent).toBe("·");
+      expect(row6.children[3]?.textContent).toBe("9");
+      // Line 1: the productless run's system hit is no `app` hit.
+      const row1 = screen.getByTestId("code-row-1");
+      expect(row1.children[2]?.textContent).toBe("·");
+      expect(row1.children[3]?.textContent).toBe("·");
     });
   });
 

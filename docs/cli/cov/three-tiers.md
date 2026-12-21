@@ -100,4 +100,6 @@ no path arguments needed for the unit or manual tiers.
 The report counts every tier together. To see the coverage from one tier
 alone, open the **Tiers** picker in the app bar and choose that tier, for
 example **System**. The other tiers' columns dim but keep their own counts;
-{ref}`the tier pin <coverage-tier-pin>` has the details.
+{ref}`the tier pin <coverage-tier-pin>` has the details. To see one
+product's coverage in each tier, pin the product instead:
+{ref}`product focus <coverage-product-focus>` shows it per tier.

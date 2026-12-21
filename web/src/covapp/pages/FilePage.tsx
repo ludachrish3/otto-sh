@@ -22,6 +22,7 @@ import {
   focusedFileRow,
   keyColumnLabel,
   lineInScope,
+  lineTierHits,
   scopeLine,
 } from "../format";
 import { hashQueryOf, useHash } from "../hashState";
@@ -317,8 +318,9 @@ export function tierEntries(
  * context has no capture in reads `null`, as does every tier when there's
  * no `LineJson` at all — a spec-pinned "other tiers ·", distinct from
  * `DirectoryPage`'s tree columns, which show a real 0.0% instead. A bare
- * PRODUCT scope (`ctxLabel: null`) spans tiers without being a run
- * grouping, so every tier reads `null`. Never asserted: member-run hits are
+ * PRODUCT scope reads the same way over its member runs (or, with run
+ * contexts off, the line's product fold): a tier the product has runs in
+ * shows its hits, any other tier `null`. Never asserted: member-run hits are
  * recorded evidence.
  *
  * The hits are read off `scope.memberRuns` (the members BEFORE the tier
@@ -331,12 +333,7 @@ export function tierEntriesFocused(
   scope: FocusScope,
   selection: TierSelection,
 ): TierEntry[] {
-  const perTier = new Map<string, number>();
-  if (line && scope.ctxLabel !== null) {
-    for (const run of scope.memberRuns) {
-      perTier.set(run.tier, (perTier.get(run.tier) ?? 0) + (line.run?.[String(run.id)] ?? 0));
-    }
-  }
+  const perTier = lineTierHits(line, scope, scope.memberRuns);
   return index.tier_order.map((tier, i) => ({
     value: perTier.get(tier) ?? null,
     asserted: false,

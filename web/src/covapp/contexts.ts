@@ -37,9 +37,11 @@ import type { DirNode, IndexPayload, RunJson, Stats } from "./types";
 export interface FocusScope {
   /** Display: "nightly", "app", or "nightly · app". */
   label: string;
-  /** `""` when the scope spans tiers (a bare product, or a context with
-   * captures in several tiers) — callers must treat `""` as "no tier
-   * dot/column", never look it up in `tier_colors`. */
+  /** `""` when there is no single tier to take a dot or tint from (a
+   * product, which usually spans tiers, or a context with captures in several
+   * tiers) — callers must treat `""` as "no tier dot/tint", never look it up
+   * in `tier_colors`. A bare product still has per-tier figures: they come
+   * from its member runs, not from this field. */
   tier: string;
   /** Member runs whose tier the selection keeps — the file-page numerator
    * (`lineInScope`). Empty only when `emptiedBySelection`. */
@@ -58,6 +60,15 @@ export interface FocusScope {
   /** The tier selection left this scope no member run: it is still the
    * pinned scope (never "no scope") and reads 0 everywhere. */
   emptiedBySelection: boolean;
+}
+
+/** A product pin alone (no context): the one scope whose per-tier columns are
+ * the product's own figures. A multi-tier context and a context composed with
+ * a product also span tiers (`tier: ""`), but keep declining. */
+export function isBareProduct(
+  scope: FocusScope,
+): scope is FocusScope & { ctxLabel: null; product: string } {
+  return scope.ctxLabel === null && scope.product !== null;
 }
 
 export interface Context {
@@ -149,10 +160,50 @@ function filesByLabel(tree: DirNode, selection: TierSelection): Map<string, [str
   return out;
 }
 
+const RUNS_BY_TIER = new WeakMap<readonly RunJson[], ReadonlyMap<string, readonly RunJson[]>>();
+
+/** `runs` grouped by tier, in first-appearance order: the ONE run-tier
+ * grouping. `tiersOf` (a context's tiers), `scopeRunTiers` (a scope's
+ * member-run tiers, which the directory tree's per-tier columns read) and
+ * `lineTierHits` (a line's hits per tier, the file page's cells) all go
+ * through it, so no site re-derives which tiers a set of runs covers.
+ *
+ * The file page asks once per line for the same `scope.runs` /
+ * `scope.memberRuns` array, so the grouping is computed once per array (a
+ * `WeakMap` keyed by it) and the same read-only Map comes back. No runs array
+ * is modified after it is built (`groupContexts` and `resolveScope` finish
+ * theirs before handing them out), so the cache never goes stale. */
+export function runsByTier(runs: readonly RunJson[]): ReadonlyMap<string, readonly RunJson[]> {
+  const cached = RUNS_BY_TIER.get(runs);
+  if (cached) return cached;
+  const out = new Map<string, RunJson[]>();
+  for (const run of runs) {
+    const group = out.get(run.tier);
+    if (group) group.push(run);
+    else out.set(run.tier, [run]);
+  }
+  RUNS_BY_TIER.set(runs, out);
+  return out;
+}
+
+/** The distinct tiers `runs` are in (`runsByTier`'s keys). */
+function runTiers(runs: readonly RunJson[]): Set<string> {
+  return new Set(runsByTier(runs).keys());
+}
+
+/** The tiers `scope` has member runs in, BEFORE the tier selection's cut
+ * (`scope.memberRuns`, so a tier the pin leaves out still counts). The ONE
+ * "which tiers does this scope have runs in" decision: a bare product's
+ * per-tier cells are real figures in exactly these tiers and "no data"
+ * elsewhere. */
+export function scopeRunTiers(scope: FocusScope): Set<string> {
+  return runTiers(scope.memberRuns);
+}
+
 /** The distinct tiers of `runs`, in `tierOrder` precedence; a tier not in
  * `tierOrder` follows in first-appearance order. */
 function tiersOf(runs: RunJson[], tierOrder: string[]): string[] {
-  const seen = new Set(runs.map((run) => run.tier));
+  const seen = runTiers(runs);
   return [
     ...tierOrder.filter((tier) => seen.has(tier)),
     ...[...seen].filter((tier) => !tierOrder.includes(tier)),
@@ -371,11 +422,9 @@ export function productEmptiedBySelection(
  * otherwise: such a label carries one product, which `resolveScope` has
  * already proved is the pinned one (a mismatch is no scope at all). */
 export function scopeTreeSets(stats: Stats, scope: FocusScope): Record<string, number> | undefined {
+  if (isBareProduct(scope)) return stats.product_tier_sets[scope.product];
   const { ctxLabel, product } = scope;
-  if (ctxLabel === null) {
-    return product !== null ? stats.product_tier_sets[product] : stats.ctx_tier_sets[scope.label];
-  }
-  if (product === null) return stats.ctx_tier_sets[ctxLabel];
+  if (ctxLabel === null || product === null) return stats.ctx_tier_sets[ctxLabel ?? scope.label];
   const perProduct = stats.ctx_product_tier_sets[ctxLabel];
   return perProduct !== undefined ? perProduct[product] : stats.ctx_tier_sets[ctxLabel];
 }

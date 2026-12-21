@@ -255,6 +255,7 @@ export function ticketTreeRow(
   const counts = rowCounts(index, node.stats, { scope, ticketActive: true, selection });
   const summary: TierStatRow = {
     key: "ticket",
+    summary: true,
     label: scope ? `${ticketId} · ${scope.label}` : ticketId,
     // No `dotColor`: a tree-level ticket row never carries a tier dot (and
     // under `exactOptionalPropertyTypes` omitting it differs from `undefined`).
@@ -304,6 +305,7 @@ export function ticketFileRow(
   return [
     {
       key: "ticket",
+      summary: true,
       label: scope ? `${ticketId} · ${scope.label}` : ticketId,
       // No dot for a tier-spanning scope (a bare product): `tier` is `""`
       // there, which is not a key into `tier_colors`.
