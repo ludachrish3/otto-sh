@@ -208,8 +208,12 @@ only modpost warnings are one per library symbol it uses, as in
 `*** Warning: "kmodcov_register" [.../otto_kmod_demo.ko] undefined!`
 (and the same for `kmodcov_unregister`, `__gcov_init` and
 `__gcov_merge_add`), and its `depends` is empty, so load `otto_kmodcov`
-first yourself. Without `CONFIG_MODVERSIONS` the warnings are harmless:
-the symbols resolve when the module loads after `otto_kmodcov`.
+first yourself. The warnings are harmless only on a kernel without
+`CONFIG_MODVERSIONS`, where the symbols resolve when the module loads after
+`otto_kmodcov`. On a kernel with it the consumer has no version for those
+symbols, and loading it taints the kernel with
+`otto_kmod_demo: no version for "kmodcov_register" found: kernel tainted.`;
+build it as [Symbol versions](#symbol-versions) shows instead.
 
 Every kernel-facing call goes through a `KMODCOV_` name whose
 default `kmodcov_compat.h` chooses by `LINUX_VERSION_CODE`, and a
@@ -280,6 +284,96 @@ lies about its APIs, or to replace an untested arm that misbehaves:
 /* kmodcov_local.h */
 #define KMODCOV_MKDIR(path) my_mkdir(path)
 ```
+
+### Symbol versions
+
+A kernel built with `CONFIG_MODVERSIONS` checks a CRC for every symbol a
+module takes from elsewhere. The module's version entries (its `__versions`
+section) must give each symbol the CRC its exporter has: the kernel's, from
+the kernel's `Module.symvers`, and the library's for `kmodcov_register`,
+`kmodcov_unregister` and the coverage hooks. What the loader does was
+measured on 2.6.16, 2.6.25 and 2.6.32:
+
+- **A wrong CRC** refuses the load on all three:
+
+  ```text
+  otto_kmod_demo: disagrees about version of symbol kmodcov_register
+  otto_kmod_demo: Unknown symbol kmodcov_register
+  ```
+
+- **A missing entry** for one symbol refuses the load on 2.6.32
+  (`no symbol version for kmodcov_register`, then `Unknown symbol
+  kmodcov_register`). On 2.6.16 and 2.6.25 the module loads and taints the
+  kernel: `no version for "kmodcov_register" found: kernel tainted.`
+- **A missing table**, a module with no `__versions` at all, is refused on
+  2.6.32 with `invalid module format` and no kernel log line. On 2.6.16 and
+  2.6.25 it loads and taints the kernel, naming the loader's layout symbol:
+  `no version for "struct_module" found: kernel tainted.`
+
+With kbuild, modpost writes the entries when it can read the library's CRCs.
+Three kernels were measured, one way each:
+
+- **2.6.32.** Pass `KBUILD_EXTRA_SYMBOLS=<library build>/Module.symvers`
+  when you build the consumer, as `consumer.mk` asks. By the kbuild
+  sources, every kernel from 2.6.26 on takes this variable.
+- **2.6.25.** Copy the library's `Module.symvers` into the consumer's
+  directory first.
+- **2.6.16.** Build the library and the consumer in one kbuild run, from a
+  directory that holds both, with a `Kbuild` of one line:
+
+  ```text
+  top/
+    Kbuild         obj-m := lib/ mymodule/
+    lib/           the library's sources, its own Kbuild among them
+    mymodule/      your module, its Kbuild including consumer.mk
+  ```
+
+  On x86_64:
+
+  ```console
+  $ make -C <kernel tree> M=$PWD/top KMODCOV=$PWD/top/lib CC=gcc-4.7 HOSTCC=gcc-4.7 modules
+  ```
+
+  On i386:
+
+  ```console
+  $ make -C <kernel tree> M=$PWD/top KMODCOV=$PWD/top/lib ARCH=i386 CC="gcc-4.7 -m32" HOSTCC=gcc-4.7 modules
+  ```
+
+  The consumer's own `Makefile` is not used here: kbuild reads the `Kbuild`
+  of each directory the top one names, so the consumer's `Kbuild` must
+  include `consumer.mk` itself. modpost then reads both modules at once: it
+  prints no `undefined!` warning, the consumer's entries carry the library's
+  CRCs, and its `depends` names `otto_kmodcov`. It still writes no
+  `Module.symvers` for the library; the library's CRCs are its absolute
+  `__crc_` symbols:
+
+  ```console
+  $ nm top/lib/otto_kmodcov.ko | grep ' A __crc_kmodcov_register'
+  00000000cd60359f A __crc_kmodcov_register
+  ```
+
+Load the `otto_kmodcov.ko` built in that same run, or one built from the same
+sources by the same compiler for the same tree, which has the same CRCs.
+
+Kernels between 2.6.16 and 2.6.25 were not measured. If modpost writes no
+`Module.symvers` for the library on yours, use the 2.6.16 way.
+
+On a kernel with `CONFIG_MODVERSIONS`, as on those three, kbuild compiles
+each object as `.tmp_<name>.o` first and renames only the object, so the
+coverage notes keep the name `.tmp_<name>.gcno` and the library writes
+`.tmp_<name>.gcda`. otto pairs either name with its source file.
+
+Without kbuild, the example script writes the version entries itself on a
+versioned tree, and the library's CRCs to `<out>/Module.symvers`, in the
+columns of the kernel's own file. A consumer takes the library's CRCs from
+that file, or with `--library-symvers <file>` from the `Module.symvers` of
+the library already loaded, which must be one the script built for the same
+interface: a library's CRCs depend only on its symbols and its interface
+number, not on the otto release. The script reads that file before it
+writes anything and refuses it when its CRCs differ from the library it
+builds in the same run, as they do for a library built by kbuild. Modules
+it built this way loaded on 2.6.16, 2.6.25 and 2.6.32 with no taint.
 
 ## Building without kbuild
 
@@ -448,7 +542,20 @@ Whatever your own build looks like, it must do what the example does:
   exported by the kernel (its `Module.symvers`, or the `__ksymtab_` entries
   of its `System.map`) or, for a consumer, by the library. A failure reads
   `undefined symbol <name> in <module>.ko is exported by neither the kernel
-  nor otto_kmodcov`.
+  nor otto_kmodcov`. A weak undefined symbol that neither exports is
+  accepted, as modpost accepts it: the loader leaves it at 0. A weak one
+  that the kernel or the library does export needs a version entry like
+  any other.
+- **Symbol versions.** On a kernel with `CONFIG_MODVERSIONS`, give every
+  export of the library a non-zero CRC in the CRC table of its export, and
+  each module a version table with an entry for every symbol it takes from
+  elsewhere, the loader's layout symbol first (`struct_module` on 2.6.16 and
+  2.6.25, `module_layout` on 2.6.32). That is `__versions`, or on a kernel
+  with `CONFIG_EXTENDED_MODVERSIONS` the extended tables, beside it or in its
+  place; where the extended tables are present the loader reads only them.
+  Each entry carries the exporter's CRC: the kernel's from its
+  `Module.symvers`, the library's for the library's symbols
+  ([Symbol versions](#symbol-versions)).
 - **Version magic.** A kernel whose version magic names its compiler (2.6.16
   does: `2.6.16.62 SMP preempt gcc-4.7`) rejects a module whose string differs, and clang
   reports itself as gcc 4.2, so the string cannot come from the headers.

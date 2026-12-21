@@ -133,6 +133,7 @@ from tests.e2e.cov._kmodcov_cells import (
     cell_overlay,
     cells_from_env,
     compiler_version,
+    gcda_name,
     line_counts,
     ottopath,
     staged_order,
@@ -349,7 +350,8 @@ class Guest:
         return tail
 
     def gcda_path(self, module: str, unit: str, cov_dir: "str | None" = None) -> str:
-        return f"{cov_dir or COV[module]}{self.session.build.objects[module]}/{unit}.gcda"
+        notes = self.session.build.objects[module][unit]
+        return f"{cov_dir or COV[module]}{notes.parent}/{gcda_name(notes)}"
 
     async def counts(
         self, module: str, cov_dir: "str | None" = None
@@ -361,9 +363,10 @@ class Guest:
         local.mkdir(parents=True)
         data = {}
         for unit in UNITS[module]:
-            got = await self.host.get(Path(self.gcda_path(module, unit, cov_dir)), local)
-            assert got.status.is_ok, f"fetching {unit}.gcda of {module}: {got}"
-            data[unit] = (local / f"{unit}.gcda").read_bytes()
+            remote = Path(self.gcda_path(module, unit, cov_dir))
+            got = await self.host.get(remote, local)
+            assert got.status.is_ok, f"fetching {remote.name} of {module}: {got}"
+            data[unit] = (local / remote.name).read_bytes()
         counts = line_counts(
             self.session.build.objects[module],
             data,
@@ -489,7 +492,8 @@ async def test_exercise_then_dump_writes_one_file_per_unit_with_exact_counts(kmo
     listing = await guest.ok(f"find {COV[DEMO]} -name '*.gcda' -type f")
     paths = sorted(listing.split())
     assert paths == sorted(guest.gcda_path(DEMO, u) for u in UNITS[DEMO])
-    gcda_names = [p.rsplit("/", 1)[1] for p in paths]
+    # A versioned kbuild names each object, and so its .gcda, .tmp_<unit>.
+    gcda_names = [p.rsplit("/", 1)[1].removeprefix(".tmp_") for p in paths]
     assert sorted(gcda_names) == ["demo_main.gcda", "demo_parse.gcda", "demo_policy.gcda"]
     sizes = [int(s) for s in (await guest.ok(f"stat -c %s {' '.join(paths)}")).split()]
     assert all(size > 0 and size % 4 == 0 for size in sizes), sizes
@@ -630,7 +634,26 @@ async def test_a_consumer_from_the_other_compiler_family_is_refused(kmodcov_gues
     # The symbols named are exactly the other family's hooks the control's own
     # `nm -u` lists, none of which this library exports.
     missing = {unknown_symbol(line) for line in refusals if DEMO in line}
-    assert missing == kmodcov_guest.build.control.expected_unresolved, dmesg_tail
+    control = kmodcov_guest.build.control
+    assert missing == control.expected_unresolved, dmesg_tail
+    # On a versioned tree, built against a library of its own family, the control
+    # may take a registration symbol at another CRC: one "disagrees" line for each
+    # such symbol, and no other version line. Unversioned, there is none.
+    versions = [
+        line
+        for line in dmesg_tail.splitlines()
+        if DEMO in line
+        and (
+            "version of symbol" in line
+            or "no version for" in line
+            or "no symbol version for" in line
+        )
+    ]
+    disagreeing = sorted(
+        line.rsplit(" ", 1)[1] for line in versions if "disagrees about version of symbol" in line
+    )
+    assert disagreeing == sorted(control.version_mismatches), dmesg_tail
+    assert len(versions) == len(disagreeing), dmesg_tail
     assert DEMO not in await guest.ls("/sys/module")
 
 

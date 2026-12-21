@@ -1,7 +1,10 @@
 """The kmodcov guest cells take their word, toolchain, attribution and releases from their homes."""
 
+import dataclasses
 import json
 import re
+import struct
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -412,3 +415,730 @@ def test_a_simulated_lane_never_holds_more_than_one_cells_trees(monkeypatch, tmp
     stager.release()
     assert present == set()
     assert max(peak) == 2
+
+
+# --- Symbol versions: small ELF relocatable files built here, in the layout a module has.
+
+_SHN_ABS = 0xFFF1
+
+
+def _crc_relocations(word: int, table: str, index: int, count: int, kind: int = 1) -> tuple:
+    """A relocation section filling *count* entries of the CRC *table* at *index*.
+
+    *kind* 1 is R_X86_64_64 / R_386_32 (a word each), 2 the PC-relative 32-bit type.
+    """
+    step = 4 if kind == 2 else word // 8
+    if word == 64:
+        rows = b"".join(struct.pack("<QQq", step * i, kind, 0) for i in range(count))
+        return (f".rela{table}", 4, rows, 0, index, 24)
+    rows = b"".join(struct.pack("<II", step * i, kind) for i in range(count))
+    return (f".rel{table}", 9, rows, 0, index, 8)
+
+
+def _module_bytes(  # noqa: C901, PLR0913 -- one keyword and branch per table a module holds
+    word: int,
+    *,
+    exports: "tuple[str, ...]" = (),
+    gpl_exports: "tuple[str, ...]" = (),
+    absolute_crcs: "dict[str, int] | None" = None,
+    section_crcs: "dict[str, int] | None" = None,
+    kcrctab: "dict[str, int | None] | None" = None,
+    relocations: "dict[str, int] | None" = None,
+    misplaced: "tuple[str, ...]" = (),
+    rodata_labels: "tuple[str, ...]" = (),
+    pc_relative: bool = False,
+    undefined: "tuple[str, ...]" = (),
+    weak: "tuple[str, ...]" = (),
+    versions: "dict[str, int] | None" = None,
+    extended: "dict[str, int] | None" = None,
+    extended_names: "bytes | None" = None,
+) -> bytes:
+    """A little-endian ELF relocatable with the sections and symbols a module's versions use.
+
+    *exports* sit in ``__ksymtab``, *gpl_exports* in ``__ksymtab_gpl``, each table with
+    its ``__kcrctab`` (``__kcrctab_gpl``) of one entry per export: 4 bytes where the CRCs
+    are labels, a word where they are absolute symbols, each word then with a relocation
+    (``R_X86_64_64`` / ``R_386_32``); *kcrctab* gives a table another size in bytes, or
+    ``None`` to leave it out, *relocations* a table another relocation count. *absolute_crcs* become
+    ``SHN_ABS`` ``__crc_<symbol>`` symbols (the kernels to 5.18); *section_crcs* 32-bit
+    words that ``__crc_<symbol>`` labels in the CRC table of the symbol's export (5.19
+    on), the label of each *misplaced* one in the other license's table, of each
+    *rodata_labels* one in ``.rodata``; with *pc_relative* each table gets one
+    PC-relative relocation per entry, as relative CRCs have. *undefined*
+    and *weak* are undefined symbols, global and weak; *versions* the 64-byte
+    ``__versions`` entries; *extended* the tables of ``CONFIG_EXTENDED_MODVERSIONS``,
+    *extended_names* its names section as given.
+    """
+    is64 = word == 64
+    # name, type, data, link, info, entsize
+    sections: "list[tuple[str, int, bytes, int, int, int]]" = []
+
+    def add(
+        name: str, kind: int, data: bytes, link: int = 0, info: int = 0, entsize: int = 0
+    ) -> int:
+        sections.append((name, kind, data, link, info, entsize))
+        return len(sections)  # index after the null section
+
+    ksymtab = add("__ksymtab", 1, b"\0" * (16 * max(1, len(exports))))
+    ksymtab_gpl = add("__ksymtab_gpl", 1, b"\0" * (16 * len(gpl_exports))) if gpl_exports else 0
+    crc_table = {}
+    width = 4 if section_crcs or not absolute_crcs else word // 8
+    for table, listed in (("__kcrctab", exports), ("__kcrctab_gpl", gpl_exports)):
+        size = (kcrctab or {}).get(table, width * len(listed))
+        if not listed and table not in (kcrctab or {}):
+            continue
+        if size is None:
+            continue
+        words = [(section_crcs or {}).get(symbol, 0) for symbol in listed]
+        data = b"".join(struct.pack("<I", c) for c in words)
+        crc_table[table] = add(table, 1, data[:size].ljust(size, b"\0"))
+    if (absolute_crcs and not section_crcs) or pc_relative:
+        for table, index in list(crc_table.items()):
+            listed = exports if table == "__kcrctab" else gpl_exports
+            count = (relocations or {}).get(table, len(listed))
+            add(*_crc_relocations(word, table, index, count, 2 if pc_relative else 1))
+    rodata = add(".rodata", 1, b"\0" * 64) if rodata_labels else 0
+    if versions is not None:
+        size = word // 8
+        entries = b"".join(
+            struct.pack("<Q" if is64 else "<I", crc) + name.encode().ljust(64 - size, b"\0")
+            for name, crc in versions.items()
+        )
+        add("__versions", 1, entries)
+    if extended is not None:
+        add("__version_ext_crcs", 1, b"".join(struct.pack("<I", c) for c in extended.values()))
+        # As C compiles the table: each name with its NUL, then the literal's own.
+        blob = b"".join(n.encode() + b"\0" for n in extended) + b"\0"
+        add("__version_ext_names", 1, blob if extended_names is None else extended_names)
+
+    strtab = bytearray(b"\0")
+
+    def name_of(text: str) -> int:
+        strtab.extend(text.encode() + b"\0")
+        return len(strtab) - len(text) - 1
+
+    rows = [(0, 0, 0, 0)]  # name, value, shndx, info
+    rows.append((0, 0, ksymtab, 3))  # the section symbol of __ksymtab
+    rows.append((name_of("__ksymtab_strings"), 0, ksymtab, 3))
+    for i, symbol in enumerate(exports):
+        rows.append((name_of(f"__ksymtab_{symbol}"), 16 * i, ksymtab, 1))
+    for i, symbol in enumerate(gpl_exports):
+        rows.append((name_of(f"__ksymtab_{symbol}"), 16 * i, ksymtab_gpl, 1))
+    for symbol, crc in (absolute_crcs or {}).items():
+        rows.append((name_of(f"__crc_{symbol}"), crc, _SHN_ABS, 0x10))
+    for symbol in section_crcs or {}:
+        gpl = (symbol in gpl_exports) != (symbol in misplaced)
+        listed = gpl_exports if symbol in gpl_exports else exports
+        table = "__kcrctab_gpl" if gpl else "__kcrctab"
+        if symbol in rodata_labels:
+            rows.append((name_of(f"__crc_{symbol}"), 4 * listed.index(symbol), rodata, 0x10))
+        elif table in crc_table:
+            at = 4 * listed.index(symbol)
+            rows.append((name_of(f"__crc_{symbol}"), at, crc_table[table], 0x10))
+    rows.extend((name_of(symbol), 0, 0, 0x10) for symbol in undefined)
+    rows.extend((name_of(symbol), 0, 0, 0x20) for symbol in weak)
+    if is64:
+        symtab = b"".join(struct.pack("<IBBHQQ", n, info, 0, ndx, v, 0) for n, v, ndx, info in rows)
+    else:
+        symtab = b"".join(struct.pack("<IIIBBH", n, v, 0, info, 0, ndx) for n, v, ndx, info in rows)
+    strtab_index = add(".strtab", 3, bytes(strtab))
+    add(".symtab", 2, symtab, link=strtab_index, info=1, entsize=24 if is64 else 16)
+    shstrtab = bytearray(b"\0")
+    offsets = []
+    for name, *_ in sections:
+        offsets.append(len(shstrtab))
+        shstrtab.extend(name.encode() + b"\0")
+    offsets.append(len(shstrtab))
+    shstrtab.extend(b".shstrtab\0")
+    sections.append((".shstrtab", 3, bytes(shstrtab), 0, 0, 0))
+
+    ehsize = 64 if is64 else 52
+    body = bytearray()
+    placed = []
+    for _, _, data, *_ in sections:
+        placed.append((ehsize + len(body), len(data)))
+        body.extend(data)
+        body.extend(b"\0" * (-len(body) % 8))
+    shoff = ehsize + len(body)
+    headers = bytearray(b"\0" * (64 if is64 else 40))
+    for (_, kind, _, link, info, entsize), (offset, size), name_offset in zip(
+        sections, placed, offsets, strict=True
+    ):
+        if is64:
+            headers += struct.pack(
+                "<IIQQQQIIQQ", name_offset, kind, 0, 0, offset, size, link, info, 8, entsize
+            )
+        else:
+            headers += struct.pack(
+                "<IIIIIIIIII", name_offset, kind, 0, 0, offset, size, link, info, 4, entsize
+            )
+    ident = b"\x7fELF" + bytes([2 if is64 else 1, 1, 1]) + b"\0" * 9
+    machine = 62 if is64 else 3
+    count = len(sections) + 1
+    if is64:
+        header = ident + struct.pack(
+            "<HHIQQQIHHHHHH", 1, machine, 1, 0, 0, shoff, 0, 64, 0, 0, 64, count, count - 1
+        )
+    else:
+        header = ident + struct.pack(
+            "<HHIIIIIHHHHHH", 1, machine, 1, 0, 0, shoff, 0, 52, 0, 0, 40, count, count - 1
+        )
+    return header + bytes(body) + bytes(headers)
+
+
+@pytest.mark.parametrize("word", [32, 64])
+def test_export_and_import_crcs_read_32_and_64_bit_modules(tmp_path, word):
+    library = tmp_path / "otto_kmodcov.ko"
+    library.write_bytes(
+        _module_bytes(
+            word,
+            exports=("kmodcov_register", "kmodcov_unregister"),
+            absolute_crcs={"kmodcov_register": 0xCD60359F},
+            section_crcs={"kmodcov_unregister": 0x4CB0E9CF},
+            undefined=("__crc_llvm_gcov_init",),
+        )
+    )
+    consumer = tmp_path / "otto_kmod_demo.ko"
+    consumer.write_bytes(
+        _module_bytes(
+            word,
+            undefined=("kmodcov_register", "printk"),
+            versions={"struct_module": 0xE5725C8E, "kmodcov_register": 0xCD60359F},
+        )
+    )
+    # A weak undefined __crc_ (an export with no CRC) is no CRC.
+    assert cells.export_crcs(library) == {
+        "kmodcov_register": 0xCD60359F,
+        "kmodcov_unregister": 0x4CB0E9CF,
+    }
+    assert cells.import_crcs(consumer) == {
+        "struct_module": 0xE5725C8E,
+        "kmodcov_register": 0xCD60359F,
+    }
+    assert cells.exported_symbols(library) == {"kmodcov_register", "kmodcov_unregister"}
+
+
+LONG_NAME = "a_symbol_whose_name_is_far_too_long_for_a_basic_version_entry_x"
+
+
+def _import_crcs_of(tmp_path, **tables) -> "dict[str, int]":
+    ko = tmp_path / "consumer.ko"
+    ko.write_bytes(_module_bytes(64, undefined=("kmodcov_register",), **tables))
+    return cells.import_crcs(ko)
+
+
+def test_the_extended_table_alone_is_read_where_it_is_present(tmp_path):
+    assert _import_crcs_of(
+        tmp_path,
+        versions={"module_layout": 1, "kmodcov_register": 2},
+        extended={"module_layout": 1, "kmodcov_register": 2, LONG_NAME: 7},
+    ) == {"module_layout": 1, "kmodcov_register": 2, LONG_NAME: 7}
+
+
+def test_an_extended_entry_that_conflicts_with_the_basic_one_wins(tmp_path):
+    # The loader reads the extended table alone: its CRC is the one checked.
+    imports = _import_crcs_of(
+        tmp_path,
+        versions={"module_layout": 1, "kmodcov_register": 2},
+        extended={"module_layout": 1, "kmodcov_register": 3},
+    )
+    assert imports["kmodcov_register"] == 3
+
+
+def test_an_entry_only_the_basic_table_has_is_missing_beside_an_extended_one(tmp_path):
+    imports = _import_crcs_of(
+        tmp_path,
+        versions={"module_layout": 1, "kmodcov_register": 2},
+        extended={"module_layout": 1},
+    )
+    assert "kmodcov_register" not in imports
+
+
+KERNEL_SYMVERS = (
+    "0xb3fd5fc6\tmodule_layout\tvmlinux\tEXPORT_SYMBOL\n"
+    "0x5a34a45c\t__kmalloc\tvmlinux\tEXPORT_SYMBOL\n"
+    "0x037a0cba\tkfree\tvmlinux\tEXPORT_SYMBOL\n"
+)
+KERNEL_VERSIONS = {"module_layout": 0xB3FD5FC6, "__kmalloc": 0x5A34A45C, "kfree": 0x037A0CBA}
+
+
+def _library_bytes(crc: int, **overrides) -> bytes:
+    tables = {
+        "gpl_exports": ("kmodcov_register",),
+        "absolute_crcs": {"kmodcov_register": crc},
+        "undefined": ("__kmalloc", "kfree"),
+        "versions": dict(KERNEL_VERSIONS),
+    }
+    return _module_bytes(64, **{**tables, **overrides})
+
+
+def _consumer_bytes(crc: int, **overrides) -> bytes:
+    tables = {
+        "undefined": ("kmodcov_register", "kfree"),
+        "versions": {
+            "module_layout": KERNEL_VERSIONS["module_layout"],
+            "kmodcov_register": crc,
+            "kfree": KERNEL_VERSIONS["kfree"],
+        },
+    }
+    return _module_bytes(64, **{**tables, **overrides})
+
+
+def _versioned_build(
+    tmp_path, *, library_crc: int, imported_crc: int, control_crc: "int | None" = None
+):
+    library = tmp_path / "otto_kmodcov.ko"
+    library.write_bytes(_library_bytes(library_crc))
+    kos = []
+    for name, crc in (
+        ("otto_kmod_demo", imported_crc),
+        ("otto_kmod_demo2", library_crc),
+    ):
+        ko = tmp_path / f"{name}.ko"
+        ko.write_bytes(_consumer_bytes(crc))
+        kos.append(ko)
+    control = tmp_path / "control.ko"
+    control.write_bytes(
+        _module_bytes(
+            64,
+            undefined=("kmodcov_register", "llvm_gcov_init"),
+            versions={
+                "module_layout": 0xB3FD5FC6,
+                "kmodcov_register": library_crc if control_crc is None else control_crc,
+            },
+        )
+    )
+    kos.append(control)
+    kernel_symvers = tmp_path / "kernel.symvers"
+    kernel_symvers.write_text(KERNEL_SYMVERS)
+    return cells.CellBuild(
+        release="2.6.32.71",
+        vermagic="2.6.32.71 SMP mod_unload modversions ",
+        lib_ko=library,
+        demo_ko=kos[0],
+        demo2_ko=kos[1],
+        control=cells.ControlBuild(
+            ko=kos[2], expected_unresolved=frozenset({"llvm_gcov_init"}), output=""
+        ),
+        objects={},
+        output="",
+        versioned=True,
+        library_symvers=None,
+        kernel_symvers=kernel_symvers,
+    )
+
+
+def test_matching_versions_pass_assert_versions(tmp_path):
+    cells.assert_versions(
+        _versioned_build(tmp_path, library_crc=0x45E5BD08, imported_crc=0x45E5BD08)
+    )
+
+
+def test_a_zero_library_crc_fails_assert_versions(tmp_path):
+    build = _versioned_build(tmp_path, library_crc=0, imported_crc=0)
+    with pytest.raises(AssertionError, match="kmodcov_register"):
+        cells.assert_versions(build)
+
+
+def test_an_import_that_differs_from_the_export_fails_assert_versions(tmp_path):
+    build = _versioned_build(tmp_path, library_crc=0x45E5BD08, imported_crc=0x12345678)
+    with pytest.raises(AssertionError, match=r"otto_kmod_demo\.ko.*kmodcov_register"):
+        cells.assert_versions(build)
+
+
+def test_a_control_versioned_against_its_own_familys_library_passes_assert_versions(tmp_path):
+    # The other family's control is built against a library of its own family, so
+    # its CRCs for the registration symbols may differ from the cell's library.
+    cells.assert_versions(
+        _versioned_build(tmp_path, library_crc=0x45E5BD08, imported_crc=0x45E5BD08, control_crc=1)
+    )
+
+
+def test_a_control_with_a_zero_registration_entry_fails_assert_versions(tmp_path):
+    build = _versioned_build(
+        tmp_path, library_crc=0x45E5BD08, imported_crc=0x45E5BD08, control_crc=0
+    )
+    with pytest.raises(AssertionError, match=r"control\.ko"):
+        cells.assert_versions(build)
+
+
+def test_a_control_without_a_registration_entry_fails_assert_versions(tmp_path):
+    build = _versioned_build(tmp_path, library_crc=0x45E5BD08, imported_crc=0x45E5BD08)
+    build.control.ko.write_bytes(
+        _module_bytes(64, undefined=("kmodcov_register",), versions={"module_layout": 1})
+    )
+    with pytest.raises(AssertionError, match=r"control\.ko.*kmodcov_register"):
+        cells.assert_versions(build)
+
+
+def _passing_build(tmp_path):
+    return _versioned_build(tmp_path, library_crc=0x45E5BD08, imported_crc=0x45E5BD08)
+
+
+def test_a_library_without_a_layout_entry_fails_assert_versions(tmp_path):
+    build = _passing_build(tmp_path)
+    versions = {k: v for k, v in KERNEL_VERSIONS.items() if k != "module_layout"}
+    build.lib_ko.write_bytes(_library_bytes(0x45E5BD08, versions=versions))
+    with pytest.raises(AssertionError, match=r"otto_kmodcov\.ko.*module_layout"):
+        cells.assert_versions(build)
+
+
+def test_a_consumer_kernel_entry_that_differs_from_the_tree_fails_assert_versions(tmp_path):
+    build = _passing_build(tmp_path)
+    versions = {"module_layout": 0xB3FD5FC6, "kmodcov_register": 0x45E5BD08, "kfree": 9}
+    build.demo2_ko.write_bytes(_consumer_bytes(0x45E5BD08, versions=versions))
+    with pytest.raises(AssertionError, match=r"otto_kmod_demo2\.ko.*kfree"):
+        cells.assert_versions(build)
+
+
+def test_a_consumer_without_a_kernel_entry_fails_assert_versions(tmp_path):
+    build = _passing_build(tmp_path)
+    versions = {"module_layout": 0xB3FD5FC6, "kmodcov_register": 0x45E5BD08}
+    build.demo_ko.write_bytes(_consumer_bytes(0x45E5BD08, versions=versions))
+    with pytest.raises(AssertionError, match=r"otto_kmod_demo\.ko.*kfree"):
+        cells.assert_versions(build)
+
+
+def test_a_weak_import_the_kernel_does_not_export_needs_no_entry(tmp_path):
+    build = _passing_build(tmp_path)
+    build.demo_ko.write_bytes(_consumer_bytes(0x45E5BD08, weak=("nobody_exports_this",)))
+    cells.assert_versions(build)
+
+
+def test_a_library_without_its_crc_table_fails_assert_versions(tmp_path):
+    # The CRC symbols are kept; the table the loader reads them from is gone.
+    build = _passing_build(tmp_path)
+    build.lib_ko.write_bytes(_library_bytes(0x45E5BD08, kcrctab={"__kcrctab_gpl": None}))
+    with pytest.raises(AssertionError, match=r"otto_kmodcov\.ko.*__kcrctab_gpl"):
+        cells.assert_versions(build)
+
+
+def test_a_library_crc_table_of_the_wrong_size_fails_assert_versions(tmp_path):
+    build = _passing_build(tmp_path)
+    build.lib_ko.write_bytes(_library_bytes(0x45E5BD08, kcrctab={"__kcrctab_gpl": 12}))
+    with pytest.raises(AssertionError, match=r"otto_kmodcov\.ko.*__kcrctab_gpl"):
+        cells.assert_versions(build)
+
+
+def test_a_descriptor_crc_outside_its_export_s_table_fails(tmp_path):
+    tables = {
+        "exports": ("kmodcov_unregister",),
+        "gpl_exports": ("kmodcov_register",),
+        "section_crcs": {"kmodcov_register": 5, "kmodcov_unregister": 6},
+    }
+    ko = tmp_path / "otto_kmodcov.ko"
+    ko.write_bytes(_module_bytes(64, **tables))
+    assert cells.crc_table_problems(ko) == []
+    ko.write_bytes(_module_bytes(64, misplaced=("kmodcov_register",), **tables))
+    problems = cells.crc_table_problems(ko)
+    assert problems == ["the CRC of kmodcov_register sits in __kcrctab, not __kcrctab_gpl"]
+
+
+def test_an_unversioned_control_reads_no_module(tmp_path):
+    control = cells.ControlBuild(
+        ko=tmp_path / "missing.ko", expected_unresolved=frozenset({"x"}), output=""
+    )
+    expected = cells._expect_versions(control, tmp_path / "missing_lib.ko", versioned=False)
+    assert expected == control
+
+
+def test_an_unversioned_build_asks_nothing_of_versions(tmp_path):
+    build = _versioned_build(tmp_path, library_crc=0, imported_crc=5)
+    cells.assert_versions(dataclasses.replace(build, versioned=False))
+
+
+def test_a_versioned_control_whose_crc_differs_expects_a_version_refusal():
+    assert cells.version_mismatches(
+        versioned=True,
+        library_crcs={"kmodcov_register": 0x45E5BD08, "kmodcov_unregister": 0xECB21175},
+        control_imports={"kmodcov_register": 0xF7E5793A, "kmodcov_unregister": 0xECB21175},
+        control_undefined=frozenset({"kmodcov_register", "kmodcov_unregister", "llvm_gcov_init"}),
+    ) == frozenset({"kmodcov_register"})
+
+
+def test_a_versioned_control_whose_crcs_match_expects_none():
+    assert (
+        cells.version_mismatches(
+            versioned=True,
+            library_crcs={"kmodcov_register": 5},
+            control_imports={"kmodcov_register": 5, "llvm_gcov_init": 9},
+            control_undefined=frozenset({"kmodcov_register", "llvm_gcov_init"}),
+        )
+        == frozenset()
+    )
+
+
+def test_an_unversioned_control_expects_no_version_refusal():
+    assert (
+        cells.version_mismatches(
+            versioned=False,
+            library_crcs={"kmodcov_register": 5},
+            control_imports={},
+            control_undefined=frozenset({"kmodcov_register"}),
+        )
+        == frozenset()
+    )
+
+
+def test_a_64_bit_version_entry_with_a_high_half_is_refused(tmp_path):
+    ko = tmp_path / "bad.ko"
+    ko.write_bytes(_module_bytes(64, versions={"kmodcov_register": 0x1_0000_0005}))
+    with pytest.raises(AssertionError, match="kmodcov_register"):
+        cells.import_crcs(ko)
+
+
+FIXTURE_2616_I386 = Path(__file__).parent / "fixtures" / "kmodcov_2616_i386"
+"""A real pair: the library and the demo kbuild built together in one invocation with
+gcc 4.7 against the 2.6.16.62 i386 guest kernel configured with CONFIG_MODVERSIONS,
+the modules that loaded cleanly on that guest."""
+
+
+def test_the_readers_give_a_real_2_6_16_i386_pairs_measured_crcs():
+    library = FIXTURE_2616_I386 / "otto_kmodcov.ko"
+    demo = FIXTURE_2616_I386 / "otto_kmod_demo.ko"
+    exports = cells.export_crcs(library)
+    assert exports["kmodcov_register"] == 0x569076C5
+    assert exports["kmodcov_unregister"] == 0x47FA4AB9
+    assert cells.exported_symbols(library) == exports.keys()
+    imports = cells.import_crcs(demo)
+    assert len(imports) == 15
+    assert next(iter(imports.items())) == ("struct_module", 0x3F60E0E6)
+    for symbol in ("kmodcov_register", "kmodcov_unregister", "__gcov_init", "__gcov_merge_add"):
+        assert imports[symbol] == exports[symbol], symbol
+
+
+def test_the_together_layout_links_the_consumer_and_copies_the_library(tmp_path):
+    lib = tmp_path / "build" / "lib"
+    lib.mkdir(parents=True)
+    for name in ("Kbuild", "kmodcov.c", "kmodcov.o", "otto_kmodcov.ko", "Module.symvers"):
+        (lib / name).write_text(name)
+    source = tmp_path / "kmod" / "demo"
+    source.mkdir(parents=True)
+    top = tmp_path / "build" / "together" / "demo"
+    consumer = cells.together_layout(top, lib, source)
+    assert consumer == top / "demo"
+    assert consumer.is_symlink()
+    assert consumer.resolve() == source.resolve()
+    assert (top / "Kbuild").read_text() == "obj-m := lib/ demo/\n"
+    assert sorted(p.name for p in (top / "lib").iterdir()) == ["Kbuild", "kmodcov.c"]
+    # Built again, the layout is made afresh and the consumer's sources stay.
+    (source / "demo_main.c").write_text("int x;")
+    cells.together_layout(top, lib, source)
+    assert (source / "demo_main.c").read_text() == "int x;"
+
+
+@pytest.mark.parametrize(
+    ("text", "versioned"),
+    [
+        ("CONFIG_MODVERSIONS=y\n", True),
+        ("# CONFIG_MODVERSIONS is not set\n", False),
+    ],
+)
+def test_a_tree_is_versioned_when_its_config_says_so(tmp_path, text, versioned):
+    (tmp_path / ".config").write_text(text)
+    assert cells.tree_versioned(tmp_path) is versioned
+
+
+def test_a_tree_without_a_config_reads_its_autoconf(tmp_path):
+    (tmp_path / "include" / "linux").mkdir(parents=True)
+    (tmp_path / "include" / "linux" / "autoconf.h").write_text("#define CONFIG_MODVERSIONS 1\n")
+    assert cells.tree_versioned(tmp_path) is True
+
+
+@pytest.mark.parametrize(
+    ("config", "autoconf", "versioned"),
+    [
+        ("CONFIG_MODVERSIONS=y\n", "#define CONFIG_MODVERSIONS 1\n", True),
+        ("# CONFIG_MODVERSIONS is not set\n", "#define CONFIG_X86_64 1\n", False),
+    ],
+)
+def test_a_tree_whose_config_and_autoconf_agree_is_read(tmp_path, config, autoconf, versioned):
+    (tmp_path / ".config").write_text(config)
+    (tmp_path / "include" / "generated").mkdir(parents=True)
+    (tmp_path / "include" / "generated" / "autoconf.h").write_text(autoconf)
+    assert cells.tree_versioned(tmp_path) is versioned
+
+
+@pytest.mark.parametrize(
+    ("config", "autoconf"),
+    [
+        ("CONFIG_MODVERSIONS=y\n", "#define CONFIG_X86_64 1\n"),
+        ("# CONFIG_MODVERSIONS is not set\n", "#define CONFIG_MODVERSIONS 1\n"),
+    ],
+)
+def test_a_tree_whose_config_and_autoconf_disagree_is_refused(tmp_path, config, autoconf):
+    (tmp_path / ".config").write_text(config)
+    (tmp_path / "include" / "linux").mkdir(parents=True)
+    (tmp_path / "include" / "linux" / "autoconf.h").write_text(autoconf)
+    with pytest.raises(AssertionError, match="disagree about CONFIG_MODVERSIONS"):
+        cells.tree_versioned(tmp_path)
+
+
+def test_an_elf_of_an_unknown_class_is_refused(tmp_path):
+    ko = tmp_path / "bad.ko"
+    data = bytearray(_module_bytes(64))
+    data[4] = 3
+    ko.write_bytes(bytes(data))
+    with pytest.raises(AssertionError, match="ELF32 nor ELF64"):
+        cells.export_crcs(ko)
+
+
+def test_tmp_prefixed_gcno_pairs_with_its_unit(tmp_path):
+    from otto.coverage.pairing import GcnoIndex, notes_for_stem
+
+    demo = tmp_path / "demo"
+    demo.mkdir()
+    for name in (".tmp_demo_main.gcno", "demo_parse.gcno"):
+        (demo / name).write_bytes(b"oncg")
+    notes = cells.unit_notes(demo)
+    assert notes == {
+        "demo_main": demo / ".tmp_demo_main.gcno",
+        "demo_parse": demo / "demo_parse.gcno",
+    }
+    # The .gcda the library writes is named after the object, prefix and all, and a
+    # report pairs it, or the unit's plain name, with these notes.
+    assert cells.gcda_name(notes["demo_main"]) == ".tmp_demo_main.gcda"
+    index = GcnoIndex(tmp_path)
+    assert notes_for_stem(PurePosixPath(demo / ".tmp_demo_main"), index) == notes["demo_main"]
+    assert notes_for_stem(PurePosixPath(demo / "demo_main"), index) == notes["demo_main"]
+
+
+def test_a_unit_with_both_names_is_refused(tmp_path):
+    for name in (".tmp_demo_main.gcno", "demo_main.gcno"):
+        (tmp_path / name).write_bytes(b"oncg")
+    with pytest.raises(AssertionError, match="demo_main"):
+        cells.unit_notes(tmp_path)
+
+
+# --- The loader-visible tables, exactly.
+
+
+@pytest.mark.parametrize("word", [32, 64])
+@pytest.mark.parametrize("factor", [0.5, 2])
+def test_an_absolute_era_crc_table_of_the_wrong_size_is_refused(tmp_path, word, factor):
+    ko = tmp_path / "otto_kmodcov.ko"
+    tables = {"gpl_exports": ("a", "b"), "absolute_crcs": {"a": 1, "b": 2}}
+    ko.write_bytes(_module_bytes(word, **tables))
+    assert cells.crc_table_problems(ko) == []
+    size = int(2 * word // 8 * factor)
+    ko.write_bytes(_module_bytes(word, kcrctab={"__kcrctab_gpl": size}, **tables))
+    assert cells.crc_table_problems(ko) == [
+        f"__kcrctab_gpl holds {size} bytes, not {2 * word // 8} (2 export(s) of {word // 8} bytes)"
+    ]
+
+
+@pytest.mark.parametrize("factor", [0.5, 2])
+def test_a_label_era_crc_table_of_the_wrong_size_is_refused(tmp_path, factor):
+    ko = tmp_path / "otto_kmodcov.ko"
+    tables = {"gpl_exports": ("a", "b"), "section_crcs": {"a": 1, "b": 2}}
+    size = int(8 * factor)
+    ko.write_bytes(_module_bytes(64, kcrctab={"__kcrctab_gpl": size}, **tables))
+    assert cells.crc_table_problems(ko) == [
+        f"__kcrctab_gpl holds {size} bytes, not 8 (2 export(s) of 4 bytes)"
+    ]
+
+
+def test_an_absolute_era_crc_table_needs_one_relocation_per_export(tmp_path):
+    ko = tmp_path / "otto_kmodcov.ko"
+    tables = {"gpl_exports": ("a", "b"), "absolute_crcs": {"a": 1, "b": 2}}
+    ko.write_bytes(_module_bytes(64, relocations={"__kcrctab_gpl": 1}, **tables))
+    assert cells.crc_table_problems(ko) == ["__kcrctab_gpl has 1 relocation(s) for 2 export(s)"]
+
+
+def _extended_consumer(tmp_path, **tables) -> Path:
+    ko = tmp_path / "consumer.ko"
+    ko.write_bytes(_module_bytes(64, undefined=("kmodcov_register",), **tables))
+    return ko
+
+
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        (b"module_layout\0kmodcov_register\0more\0", "more than 2 names"),
+        (b"module_layout\0kmodcov_register\0\0\0", "more than 2 names"),
+        (b"module_layout\0module_layout\0\0", "names module_layout twice"),
+        (b"module_layout\0kmodcov_register", "fewer than 2 names"),
+        (b"module_layout\0", "fewer than 2 names"),
+    ],
+    ids=["extra-name", "two-extra-nuls", "duplicate", "unterminated", "short"],
+)
+def test_damaged_extended_names_are_refused(tmp_path, names, message):
+    ko = _extended_consumer(
+        tmp_path, extended={"module_layout": 1, "kmodcov_register": 2}, extended_names=names
+    )
+    with pytest.raises(AssertionError, match=message):
+        cells.import_crcs(ko)
+
+
+def test_an_extended_crc_table_of_a_ragged_size_is_refused(tmp_path):
+    ko = _extended_consumer(tmp_path, extended={"module_layout": 1})
+    data = bytearray(ko.read_bytes())
+    elf = cells._read_elf(ko)
+    assert elf.sections["__version_ext_crcs"][1] == 4
+    # Lengthen the CRC section's recorded size by two bytes.
+    shoff = struct.unpack_from("<Q", data, 0x28)[0]
+    index = elf.names.index("__version_ext_crcs")
+    struct.pack_into("<Q", data, shoff + 64 * index + 0x20, 6)
+    ko.write_bytes(bytes(data))
+    with pytest.raises(AssertionError, match="not a whole number of CRCs"):
+        cells.import_crcs(ko)
+
+
+def test_an_empty_extended_name_keeps_its_place(tmp_path):
+    ko = _extended_consumer(
+        tmp_path,
+        extended={"module_layout": 1, "x": 2, "kmodcov_register": 3},
+        extended_names=b"module_layout\0\0kmodcov_register\0\0",
+    )
+    assert cells.import_crcs(ko) == {"module_layout": 1, "": 2, "kmodcov_register": 3}
+
+
+@pytest.mark.parametrize("names", [b"module_layout\0kfree\0\0", b"module_layout\0kfree\0"])
+def test_extended_names_with_or_without_the_literal_s_own_nul_are_read(tmp_path, names):
+    ko = _extended_consumer(
+        tmp_path, extended={"module_layout": 1, "kfree": 2}, extended_names=names
+    )
+    assert cells.import_crcs(ko) == {"module_layout": 1, "kfree": 2}
+
+
+def test_a_descriptor_era_crc_label_in_rodata_is_refused(tmp_path):
+    ko = tmp_path / "otto_kmodcov.ko"
+    tables = {"gpl_exports": ("a",), "section_crcs": {"a": 5}}
+    ko.write_bytes(_module_bytes(64, rodata_labels=("a",), **tables))
+    assert cells.crc_table_problems(ko) == ["the CRC of a sits in .rodata, not __kcrctab_gpl"]
+
+
+def test_a_relative_crc_label_in_rodata_is_accepted(tmp_path):
+    ko = tmp_path / "otto_kmodcov.ko"
+    tables = {"gpl_exports": ("a",), "section_crcs": {"a": 5}}
+    ko.write_bytes(_module_bytes(64, rodata_labels=("a",), pc_relative=True, **tables))
+    assert cells.crc_table_problems(ko) == []
+
+
+def test_a_strong_crc_reference_needs_a_kernel_entry(tmp_path):
+    build = _passing_build(tmp_path)
+    build.demo_ko.write_bytes(
+        _consumer_bytes(0x45E5BD08, undefined=("kmodcov_register", "kfree", "__crc_missing"))
+    )
+    with pytest.raises(AssertionError, match="__crc_missing"):
+        cells.assert_versions(build)
+
+
+def test_a_weak_crc_reference_needs_no_entry(tmp_path):
+    build = _passing_build(tmp_path)
+    build.demo_ko.write_bytes(_consumer_bytes(0x45E5BD08, weak=("__crc_missing",)))
+    cells.assert_versions(build)
+
+
+def test_a_symvers_listing_a_symbol_twice_with_two_crcs_is_refused(tmp_path):
+    symvers = tmp_path / "Module.symvers"
+    symvers.write_text("0x1\tprintk\tvmlinux\n0x2\tprintk\tvmlinux\n")
+    with pytest.raises(AssertionError, match="printk"):
+        cells._symvers_crcs(symvers)
+
+
+def test_a_crlf_tree_is_read_like_any_other(tmp_path):
+    (tmp_path / ".config").write_bytes(b"CONFIG_MODVERSIONS=y\r\n")
+    (tmp_path / "include" / "linux").mkdir(parents=True)
+    (tmp_path / "include" / "linux" / "autoconf.h").write_bytes(b"#define CONFIG_MODVERSIONS 1\r\n")
+    assert cells.tree_versioned(tmp_path) is True
