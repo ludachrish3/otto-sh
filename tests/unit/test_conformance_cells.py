@@ -422,7 +422,7 @@ async def test_both_openers_build_one_declared_entry_into_the_same_chain(monkeyp
     from tests.conformance._entry import leg_entry
 
     def transform(entry: dict) -> dict:
-        return leg_entry(entry, path=("vagrant", "test"))
+        return leg_entry(entry, path=("vagrant", "test"), term="ssh")
 
     (declared,) = [flat for flat in flat_hosts("tech1") if flat["element"] == "test1"]
     cell = next(b.cell for b in bed_space() if (b.cell.element, b.cell.term) == ("test1", "ssh"))
@@ -439,3 +439,13 @@ async def test_both_openers_build_one_declared_entry_into_the_same_chain(monkeyp
     stand_in = (_cells.STAND_IN_USER, "su", "vagrant")
     assert creds(hermetic_host) == [*creds(bed_host), stand_in]
     assert _chain(hermetic_host, "ssh") == _chain(bed_host, "ssh") == ("test", "vagrant", ["test"])
+
+
+def test_the_hermetic_venue_builds_no_own_credential_leg() -> None:
+    """The own-credential leg is a bed leg only: no hermetic cell's transfer signs in for
+    itself, and none carries the leg."""
+    from tests.conformance._entry import OWN_CREDENTIAL, RUN, leg_of, with_entry
+
+    for resolved in hermetic_space():
+        assert resolved.own_credential is None, resolved.cell
+        assert leg_of(with_entry(resolved, RUN), OWN_CREDENTIAL) is None, resolved.cell

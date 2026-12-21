@@ -68,6 +68,8 @@ from tests.conformance._known_failure import (
     LEFT_LOGIN_ISSUE,
     LOGIN_USER_ISSUE,
     NAMED_USER_TRANSFER_ISSUE,
+    OWN_CREDENTIAL_TRANSFER_ISSUE,
+    OWN_SIGN_IN_USER_ISSUE,
     PROXIED_TRANSFER_ISSUE,
     ROOT_REFUSAL_ISSUE,
 )
@@ -931,32 +933,30 @@ VOICE: "dict[str, Voice]" = {
             "user otto would sign in as, and root where the host declares root's credential, "
             "is refused, since the console carries every transfer as its login. Through a "
             "login proxy, a put or get naming no user is the proxied login's, not the account "
-            "you connected as, through one hop or two; and one naming a user is that user's"
+            "you connected as, through one hop or two; and one naming a user is that user's. "
+            "Over `ftp`, which signs in with a credential of its own, the same holds; where "
+            "the host gives `ftp` a credential of another account, a put or get naming no "
+            "user is still the login's"
         ),
         narrowed=(
             "the contract declares a host outside its own domain that is not a unix host, "
-            "that transfers over `ftp`, that has nowhere to put a file (`remote_scratch`), "
+            "that has nowhere to put a file (`remote_scratch`), "
             "whose login is root or unknown, whose file permissions are not real "
             "(`proves_files`), or that has no user to name and no proxied login (`subjects`, "
             "`leg_subjects`)"
         ),
-        narrowed_detail=(
-            "`ftp` signs in with a credential of its own, never the user named, so otto "
-            "refuses `user=` over it. Which account owns a file carried over `ftp` is not "
-            "checked yet: that waits on the check of a transfer that signs in with a "
-            "credential of its own."
-        ),
         reader_narrowed=(
             "the host has no other user to name: a BusyBox device logs in as root and "
-            "declares no second user; or it transfers over `ftp`; or it has no file "
-            "permissions to check, as an embedded board"
+            "declares no second user; or it has no file permissions to check, as an "
+            "embedded board"
         ),
         defects=(
             Defect(
                 issue=PROXIED_TRANSFER_ISSUE,
                 text=(
-                    "Through a login proxy, a put or get naming no user over `scp` or `sftp` "
-                    "runs as the account you connected as, not the proxied login"
+                    "Through a login proxy, a put or get naming no user over a transfer that "
+                    "opens a connection of its own (`scp`, `sftp`, `ftp`) runs as the account "
+                    "you connected as, not the proxied login"
                 ),
             ),
             Defect(
@@ -964,6 +964,19 @@ VOICE: "dict[str, Voice]" = {
                 text=(
                     "Through a login proxy, a put or get naming root, or a user the host "
                     "declares as reached through another account, is refused"
+                ),
+            ),
+            Defect(
+                issue=OWN_CREDENTIAL_TRANSFER_ISSUE,
+                text=(
+                    "Where the host gives `ftp` a credential of another account, a put or "
+                    "get naming no user runs as that account, not the login"
+                ),
+            ),
+            Defect(
+                issue=OWN_SIGN_IN_USER_ISSUE,
+                text=(
+                    "Over `ftp`, a put or get naming any user is refused with `NotImplementedError`"
                 ),
             ),
         ),

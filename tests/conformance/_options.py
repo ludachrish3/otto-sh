@@ -117,7 +117,8 @@ class Refusal:
     :attr:`account`, in that position (a sentence starting the template is
     matched at the start of the text). So an error of the right class about
     another account, naming this account elsewhere (in a host id, say), is
-    not this refusal.
+    not this refusal. A sentence with no ``{account}`` is a refusal the product words
+    the same for every account, matched as written.
     """
 
     raises: "type[BaseException]"
@@ -127,8 +128,9 @@ class Refusal:
     def _patterns(self) -> "list[str]":
         patterns = []
         for sentence in self.sentences:
-            before, _, after = sentence.partition("{account}")
-            body = re.escape(before) + re.escape(self.account) + re.escape(after)
+            before, named, after = sentence.partition("{account}")
+            account = self.account if named else ""
+            body = re.escape(before) + re.escape(account) + re.escape(after)
             patterns.append("^" + body if not before.startswith(":") else body)
         return patterns
 

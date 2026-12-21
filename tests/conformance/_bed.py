@@ -81,6 +81,7 @@ from tests.conformance._entry import (
     hooked,
     leg_cell,
     login_on,
+    own_credential_cell,
     password_sudo_on,
     proxied_on,
     proxy_users_on,
@@ -651,25 +652,37 @@ def _opener_for(
     return opener
 
 
-def _bed_leg(
-    base: ResolvedCell,
-    entry: "dict[str, Any]",
-    leg: str,
-    login: "str | None",
-    middle: "tuple[str, ...]",
-) -> "ResolvedCell | None":
-    """*base*'s *leg* (:func:`~tests.conformance._entry.leg_cell`), its files placed and
-    removed as root through the base login, which may sudo on every guest where a leg's
-    login may not."""
-    built = leg_cell(
+def _bed_legs(base: ResolvedCell, entry: "dict[str, Any]", family: str) -> ResolvedCell:
+    """*base* carrying each of its legs (:data:`~tests.conformance._entry.ALL_LEGS`), each
+    built by the venue's opener from *entry* and set up by :func:`_bed_leg`."""
+    open_for = partial(_transformed_opener, base.cell)
+    switch_user = base.switch_user
+
+    def path_leg(leg: str, middle: "tuple[str, ...]") -> "ResolvedCell | None":
+        built = leg_cell(
+            base,
+            entry,
+            leg=leg,
+            login=switch_user,
+            middle=middle,
+            open_host_for=open_for,
+            sudo=BED_SUDO,
+        )
+        return _bed_leg(base, built)
+
+    middle = chain_middle(entry, base.cell.term, family=family)
+    own = own_credential_cell(base, entry, open_host_for=open_for, sudo=BED_SUDO)
+    return dataclasses.replace(
         base,
-        entry,
-        leg=leg,
-        login=login,
-        middle=middle,
-        open_host_for=partial(_transformed_opener, base.cell),
-        sudo=BED_SUDO,
+        proxied=path_leg(PROXIED, ()),
+        chained=path_leg(CHAINED, (middle,)) if middle else None,
+        own_credential=_bed_leg(base, own),
     )
+
+
+def _bed_leg(base: ResolvedCell, built: "ResolvedCell | None") -> "ResolvedCell | None":
+    """*built*, a leg of *base*, its files placed and removed as root through the base
+    login, which may sudo on every guest where a leg's login may not."""
     if built is None:
         return None
     return dataclasses.replace(built, open_setup_host=base.open_host, setup_login=base.login)
@@ -870,12 +883,5 @@ def bed_space() -> "list[ResolvedCell]":
                 hooked(partial(_hooked_open, cell)) if cell.term == "ssh" and not proxied else None
             ),
         )
-        middle = chain_middle(entry, cell.term, family=family_of(host))
-        resolved.append(
-            dataclasses.replace(
-                base,
-                proxied=_bed_leg(base, entry, PROXIED, switch_user, ()),
-                chained=_bed_leg(base, entry, CHAINED, switch_user, (middle,)) if middle else None,
-            )
-        )
+        resolved.append(_bed_legs(base, entry, family_of(host)))
     return resolved

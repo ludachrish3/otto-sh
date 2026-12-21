@@ -139,7 +139,7 @@ default -- issue #192's shape exactly."""
 
 DEFAULT_OBSERVATIONS_DIR = CHECKOUT_ROOT / "reports" / "conformance-observations"
 
-RECORD_SUMMARY_LIMIT = 6400
+RECORD_SUMMARY_LIMIT = 9400
 """Cap on ONE record's failure summary. The nodeid a record also carries is how
 a reader reproduces the failure in full, so this exists to bound a pathological
 ``longrepr`` line rather than to shorten a real reason.

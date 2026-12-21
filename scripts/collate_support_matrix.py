@@ -202,7 +202,7 @@ class Collation:
         return not self.refused
 
 
-FAILURE_SUMMARY_LIMIT = 6000
+FAILURE_SUMMARY_LIMIT = 9000
 """How much of a cell's joined failure text reaches the artifact.
 
 A CAP, and `scripts/render_support_matrix.py` marks any cell that reached it --
@@ -232,6 +232,11 @@ draws 22 cells of the GNU profile, each an expected failure naming its legs and
 issues, and their joined reason is 3939 characters whole. 6000 holds it with room
 for a reason a few words longer; a cell that joins more than 6000 is cut and says
 so.
+
+MEASURED 2026-12-20 again, which is why 6000 was wrong. The transfer contract's
+ftp cells join the GNU profile's row, so it joins 31 segments, each naming its
+legs and issues, and their joined reason is 7537 characters whole. 9000 holds
+it with room for a reason a few words longer.
 """
 
 
