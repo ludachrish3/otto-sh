@@ -2612,6 +2612,52 @@ the transfer contract, and a login two hops deep.
   either leg, which waits on the path contract taking legs; `login` on
   the chained leg.
 
+**As built, part 5: a transfer with a credential of its own
+(2026-12-21).** No new surface. Only `ftp` can be given a credential of
+its own: a credential's scope names a protocol that signs in for itself,
+and `scp`, `sftp`, `nc` and the `shell` transfer ride the terminal's.
+So this part is the `ftp` cells, which the transfer contract left out
+until now.
+
+- On a base `ftp` cell the login naming no user is judged as on any
+  carrier and holds, since `ftp` signs in as the login there. Every named
+  user is owed the same parts and is refused before anything moves, with
+  `NotImplementedError` (#2284). Only that refusal, by class and by the
+  sentence of the verb asked, counts toward the expected failure, and
+  only when the place on the host and the local directory are unchanged.
+- A third leg, `own-credential`: the same lab entry with the second
+  user's credential scoped to the transfer and placed first, so the
+  transfer signs in as that account and the terminal login is unchanged.
+  It exists where the cell's transfer signs in for itself, which the
+  product's registry answers. The leg proves its terminal login before it
+  is asked. Naming no user, the file is owed to the terminal login and is
+  the transfer account's today: five parts, one strict expected failure
+  (#2283). Its named users are refused as on the base cell.
+- On the proxied and the chained leg `ftp` signs in as the direct end of
+  the credential chain, so the login's five parts fail there as they do
+  over `scp` and `sftp` (#2275, now worded for every carrier that opens a
+  connection of its own).
+- A part of a wrong-account login counts toward its expected failure only
+  in the known shape: a refused transfer is the carrier's permission
+  denial and left nothing, and a transfer that should have been denied
+  succeeded.
+- Where no named user answers a denial over the carrier's own route, the
+  login is also asked a closed directory and a withheld file, and the
+  positive control shows those judges fail, so the `ftp` denial shapes
+  are read by parts that pass.
+- The suite reads a lab entry's credentials for itself, with one rule for
+  whether a credential applies to a protocol, and a unit test holds that
+  reading equal to the product's over every bed entry and leg.
+- Checked on no device: commands and `login` on the own-credential leg
+  (measured once by hand: the terminal is the login); `~/` and relative
+  paths on it (measured once: the transfer account's home), which wait on
+  the path contract taking legs; the chrooted `ftp` server with a
+  credential of its own.
+- The module takes about 420 s on its own at three workers, against
+  about 300 s before. The lane's ceiling went from 3,150 s to 3,450 s by
+  the Makefile's step, from the last measured lane (2,935 s) plus the
+  module's growth.
+
 ## Landing 3 — sessions and terminal mode: the record and the page
 
 The same harness, with no product code. It is decided here because landing 4
