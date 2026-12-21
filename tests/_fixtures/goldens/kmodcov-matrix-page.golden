@@ -26,8 +26,10 @@ and have no column.
 
 ## Loaded on a booted kernel
 
-Every cell in this section loaded the module on a running kernel: the bed's 6.8
-kernel, or an old-kernel QEMU guest.
+Every cell in this section gave the module to a running kernel's loader: the bed's
+6.8 kernel, or an old-kernel QEMU guest. Given a version control's damaged module,
+the kernel must do what its loader contract says: refuse it, load it with a warning,
+or load it and force-taint the kernel.
 
 ### Bed columns
 
@@ -55,53 +57,59 @@ A bed cell is ✅ only when that control passed in the same run.
 
 One column per guest kernel and build route: the gcc of the guest's era through
 kbuild (gcc 4.7.3, 4.8.4, 5.4.0, 9.4.0, 11.4.0 or 15.2.0; the compiler column below names each), clang 21
-without it. A measured cell loaded the module on the guest and was driven by otto;
-a column marked *not measured yet* below proves nothing so far. The live columns are
-the plain guest kernels (`-plain`), built without the kernel's debug options. The
-debug guest kernels' columns follow them: the lane no longer runs them, and their
-cells are what was measured on the date each says. A debug 2.6.16 cell is ✅ only
-when its attribution note backs it; a pass without the note stays ○.
+without it. In a measured cell otto drove the guest's booted kernel. A measured
+version-control cell proves the kernel did with a damaged module what its loader
+contract says: refuse it, load it with a warning, or load it and force-taint the
+kernel. A column marked *not measured yet* below proves nothing so far. The live
+columns are the plain guest kernels (`-plain`), built without the kernel's debug
+options. The debug guest kernels' columns follow them: the lane no longer runs them,
+and their cells are what was measured on the date each says. A debug 2.6.16 cell is
+✅ only when its attribution note backs it; a pass without the note stays ○.
 
 | contract | `kg2616-64-plain-gcc` | `kg2616-64-plain-clang` | `kg2616-32-plain-gcc` | `kg2616-32-plain-clang` | `kg2625-64-plain-gcc` | `kg2625-64-plain-clang` | `kg2625-32-plain-gcc` | `kg2625-32-plain-clang` | `kg2632-64-plain-gcc` | `kg2632-64-plain-clang` | `kg313-64-plain-gcc` | `kg313-64-plain-clang` | `kg44-64-plain-gcc` | `kg44-64-plain-clang` | `kg54-64-plain-gcc` | `kg54-64-plain-clang` | `kg515-64-plain-gcc` | `kg515-64-plain-clang` | `kg515-32-plain-gcc` | `kg515-32-plain-clang` | `kg617-64-plain-gcc` | `kg617-64-plain-clang` | `kg2616-64-gcc` | `kg2616-64-clang` | `kg2616-32-gcc` | `kg2616-32-clang` | `kg2625-64-gcc` | `kg2625-64-clang` | `kg2625-32-gcc` | `kg2625-32-clang` | `kg2632-64-gcc` | `kg2632-64-clang` | `kg313-64-gcc` | `kg313-64-clang` | `kg44-64-gcc` | `kg44-64-clang` | `kg54-64-gcc` | `kg54-64-clang` | `kg515-64-gcc` | `kg515-64-clang` | `kg515-32-gcc` | `kg515-32-clang` | `kg617-64-gcc` | `kg617-64-clang` |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| guest: the library loads with the version and interface of its build | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| guest: the consumer's control files have the documented modes | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| guest: a dump writes one file per unit with exact counts | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| guest: reset zeroes, then the counts are exact | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| guest: a mid-run dump and the unload dump do not double count | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| guest: unloading writes the counters and leaves nothing loaded | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| guest: the library does not unload while a consumer holds it | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| guest: loading again sums with the earlier capture | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| guest: two consumers keep independent counts | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| guest: a consumer of the other compiler family is refused | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| guest: an unwritable cov_dir fails the dump and leaves the modules working | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| guest: debugfs is not mounted while the module method runs | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| guest: otto test --cov reports exact hits end to end | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: the library loads with the version and interface of its build | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: the consumer's control files have the documented modes | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: a dump writes one file per unit with exact counts | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: reset zeroes, then the counts are exact | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: a mid-run dump and the unload dump do not double count | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: unloading writes the counters and leaves nothing loaded | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: the library does not unload while a consumer holds it | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: loading again sums with the earlier capture | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: two consumers keep independent counts | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: a consumer of the other compiler family is refused | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: an unwritable cov_dir fails the dump and leaves the modules working | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: debugfs is not mounted while the module method runs | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| guest: otto test --cov reports exact hits end to end | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| versions: a module with no version table is refused or taints | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| versions: a module missing one version is refused or warned about | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| versions: a module with a wrong version is refused | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| versions: a library without export versions is refused with its consumer, or taints | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 
 | column | guest | word | compiler | build route | measured | attribution note | kernel checks | access |
 |---|---|---|---|---|---|---|---|---|
-| `kg2616-64-plain-gcc` | kg2616-64-plain | 64-bit | gcc 4.7.3 | kbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg2616-64-plain-clang` | kg2616-64-plain | 64-bit | clang 21.1.8 | nokbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg2616-32-plain-gcc` | kg2616-32-plain | 32-bit | gcc 4.7.3 | kbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg2616-32-plain-clang` | kg2616-32-plain | 32-bit | clang 21.1.8 | nokbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg2625-64-plain-gcc` | kg2625-64-plain | 64-bit | gcc 4.7.3 | kbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg2625-64-plain-clang` | kg2625-64-plain | 64-bit | clang 21.1.8 | nokbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg2625-32-plain-gcc` | kg2625-32-plain | 32-bit | gcc 4.7.3 | kbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg2625-32-plain-clang` | kg2625-32-plain | 32-bit | clang 21.1.8 | nokbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg2632-64-plain-gcc` | kg2632-64-plain | 64-bit | gcc 4.7.3 | kbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg2632-64-plain-clang` | kg2632-64-plain | 64-bit | clang 21.1.8 | nokbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg313-64-plain-gcc` | kg313-64-plain | 64-bit | gcc 4.8.4 | kbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg313-64-plain-clang` | kg313-64-plain | 64-bit | clang 21.1.8 | nokbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg44-64-plain-gcc` | kg44-64-plain | 64-bit | gcc 5.4.0 | kbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg44-64-plain-clang` | kg44-64-plain | 64-bit | clang 21.1.8 | nokbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg54-64-plain-gcc` | kg54-64-plain | 64-bit | gcc 9.4.0 | kbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg54-64-plain-clang` | kg54-64-plain | 64-bit | clang 21.1.8 | nokbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg515-64-plain-gcc` | kg515-64-plain | 64-bit | gcc 11.4.0 | kbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg515-64-plain-clang` | kg515-64-plain | 64-bit | clang 21.1.8 | nokbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg515-32-plain-gcc` | kg515-32-plain | 32-bit | gcc 11.4.0 | kbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg515-32-plain-clang` | kg515-32-plain | 32-bit | clang 21.1.8 | nokbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg617-64-plain-gcc` | kg617-64-plain | 64-bit | gcc 15.2.0 | kbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
-| `kg617-64-plain-clang` | kg617-64-plain | 64-bit | clang 21.1.8 | nokbuild | not measured yet | not needed | MODVERSIONS | telnet, ssh |
+| `kg2616-64-plain-gcc` | kg2616-64-plain | 64-bit | gcc 4.7.3 | kbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg2616-64-plain-clang` | kg2616-64-plain | 64-bit | clang 21.1.8 | nokbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg2616-32-plain-gcc` | kg2616-32-plain | 32-bit | gcc 4.7.3 | kbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg2616-32-plain-clang` | kg2616-32-plain | 32-bit | clang 21.1.8 | nokbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg2625-64-plain-gcc` | kg2625-64-plain | 64-bit | gcc 4.7.3 | kbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg2625-64-plain-clang` | kg2625-64-plain | 64-bit | clang 21.1.8 | nokbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg2625-32-plain-gcc` | kg2625-32-plain | 32-bit | gcc 4.7.3 | kbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg2625-32-plain-clang` | kg2625-32-plain | 32-bit | clang 21.1.8 | nokbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg2632-64-plain-gcc` | kg2632-64-plain | 64-bit | gcc 4.7.3 | kbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg2632-64-plain-clang` | kg2632-64-plain | 64-bit | clang 21.1.8 | nokbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg313-64-plain-gcc` | kg313-64-plain | 64-bit | gcc 4.8.4 | kbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg313-64-plain-clang` | kg313-64-plain | 64-bit | clang 21.1.8 | nokbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg44-64-plain-gcc` | kg44-64-plain | 64-bit | gcc 5.4.0 | kbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg44-64-plain-clang` | kg44-64-plain | 64-bit | clang 21.1.8 | nokbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg54-64-plain-gcc` | kg54-64-plain | 64-bit | gcc 9.4.0 | kbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg54-64-plain-clang` | kg54-64-plain | 64-bit | clang 21.1.8 | nokbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg515-64-plain-gcc` | kg515-64-plain | 64-bit | gcc 11.4.0 | kbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg515-64-plain-clang` | kg515-64-plain | 64-bit | clang 21.1.8 | nokbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg515-32-plain-gcc` | kg515-32-plain | 32-bit | gcc 11.4.0 | kbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg515-32-plain-clang` | kg515-32-plain | 32-bit | clang 21.1.8 | nokbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg617-64-plain-gcc` | kg617-64-plain | 64-bit | gcc 15.2.0 | kbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
+| `kg617-64-plain-clang` | kg617-64-plain | 64-bit | clang 21.1.8 | nokbuild | measured, as of 2026-12-22 | not needed | MODVERSIONS | telnet, ssh |
 | `kg2616-64-gcc` | kg2616-64 | 64-bit | gcc 4.7.3 | kbuild | measured 2026-12-14, no longer run | FINDINGS-5 present | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM | telnet, ssh |
 | `kg2616-64-clang` | kg2616-64 | 64-bit | clang 21.1.8 | nokbuild | measured 2026-12-14, no longer run | FINDINGS-5 present | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM | telnet, ssh |
 | `kg2616-32-gcc` | kg2616-32 | 32-bit | gcc 4.7.3 | kbuild | measured 2026-12-14, no longer run | FINDINGS-5 present | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM, M686, HIGHMEM4G, DEBUG_HIGHMEM | telnet, ssh |
@@ -132,21 +140,23 @@ address checker and leak detector where its era has them: the library and the de
 built with the era gcc through kbuild, loaded, exercised, dumped with exact counts and
 unloaded, and the kernel log clean of the checks' reports.
 
-No contract measures in this venue yet, so its columns hold no cells: `kg2616-64-roundtrip`, `kg2616-32-roundtrip`, `kg2625-64-roundtrip`, `kg2625-32-roundtrip`, `kg2632-64-roundtrip`, `kg313-64-roundtrip`, `kg44-64-roundtrip`, `kg54-64-roundtrip`, `kg515-64-roundtrip`, `kg515-32-roundtrip`, `kg617-64-roundtrip`.
+| contract | `kg2616-64-roundtrip` | `kg2616-32-roundtrip` | `kg2625-64-roundtrip` | `kg2625-32-roundtrip` | `kg2632-64-roundtrip` | `kg313-64-roundtrip` | `kg44-64-roundtrip` | `kg54-64-roundtrip` | `kg515-64-roundtrip` | `kg515-32-roundtrip` | `kg617-64-roundtrip` |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| round trip: the library loads, counts exactly and unloads under the kernel's checks | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 | column | guest | word | compiler | build route | measured | attribution note | kernel checks | access |
 |---|---|---|---|---|---|---|---|---|
-| `kg2616-64-roundtrip` | kg2616-64 | 64-bit | gcc 4.7.3 | kbuild | not measured yet | not needed | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM | telnet, ssh |
-| `kg2616-32-roundtrip` | kg2616-32 | 32-bit | gcc 4.7.3 | kbuild | not measured yet | not needed | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM, M686, HIGHMEM4G, DEBUG_HIGHMEM | telnet, ssh |
-| `kg2625-64-roundtrip` | kg2625-64 | 64-bit | gcc 4.7.3 | kbuild | not measured yet | not needed | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM, DEBUG_LIST, DEBUG_SG, DEBUG_RT_MUTEXES, PROVE_LOCKING, DEBUG_PAGEALLOC | telnet, ssh |
-| `kg2625-32-roundtrip` | kg2625-32 | 32-bit | gcc 4.7.3 | kbuild | not measured yet | not needed | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM, DEBUG_LIST, DEBUG_SG, DEBUG_RT_MUTEXES, PROVE_LOCKING, DEBUG_PAGEALLOC, M686, HIGHMEM4G, DEBUG_HIGHMEM | telnet, ssh |
-| `kg2632-64-roundtrip` | kg2632-64 | 64-bit | gcc 4.7.3 | kbuild | not measured yet | not needed | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM, DEBUG_LIST, DEBUG_SG, DEBUG_RT_MUTEXES, PROVE_LOCKING, DEBUG_NOTIFIERS, DEBUG_WRITECOUNT, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DETECT_HUNG_TASK, DEBUG_KMEMLEAK, PM, ACPI, X86_PM_TIMER, HPET_TIMER | telnet, ssh |
-| `kg313-64-roundtrip` | kg313-64 | 64-bit | gcc 4.8.4 | kbuild | not measured yet | not needed | DEBUG_KERNEL, DEBUG_FS, SLUB_DEBUG, SLUB_DEBUG_ON, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DEBUG_OBJECTS_TIMERS, DEBUG_OBJECTS_WORK, DEBUG_OBJECTS_RCU_HEAD, DEBUG_OBJECTS_PERCPU_COUNTER, DEBUG_KMEMLEAK, DEBUG_VM, DEBUG_VM_RB, DEBUG_VIRTUAL, DEBUG_MEMORY_INIT, DEBUG_PER_CPU_MAPS, DEBUG_SHIRQ, DETECT_HUNG_TASK, DEBUG_PREEMPT, DEBUG_RT_MUTEXES, DEBUG_SPINLOCK, DEBUG_MUTEXES, PROVE_LOCKING, DEBUG_ATOMIC_SLEEP, DEBUG_LIST, DEBUG_SG, DEBUG_NOTIFIERS, DEBUG_PAGEALLOC, DEBUG_STACKOVERFLOW, DEBUG_CREDENTIALS, LOCKUP_DETECTOR, PROVE_RCU, DEBUG_PI_LIST, DEBUG_WRITECOUNT | telnet, ssh |
-| `kg44-64-roundtrip` | kg44-64 | 64-bit | gcc 5.4.0 | kbuild | not measured yet | not needed | DEBUG_KERNEL, DEBUG_FS, SLUB_DEBUG, SLUB_DEBUG_ON, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DEBUG_OBJECTS_TIMERS, DEBUG_OBJECTS_WORK, DEBUG_OBJECTS_RCU_HEAD, DEBUG_OBJECTS_PERCPU_COUNTER, DEBUG_KMEMLEAK, DEBUG_VM, DEBUG_VM_RB, DEBUG_VIRTUAL, DEBUG_MEMORY_INIT, DEBUG_PER_CPU_MAPS, DEBUG_SHIRQ, DETECT_HUNG_TASK, DEBUG_PREEMPT, DEBUG_RT_MUTEXES, DEBUG_SPINLOCK, DEBUG_MUTEXES, PROVE_LOCKING, DEBUG_ATOMIC_SLEEP, DEBUG_LIST, DEBUG_SG, DEBUG_NOTIFIERS, DEBUG_PAGEALLOC, DEBUG_STACKOVERFLOW, DEBUG_CREDENTIALS, LOCKUP_DETECTOR, DEBUG_PI_LIST, SCHED_STACK_END_CHECK, DEBUG_VM_VMACACHE, RCU_EQS_DEBUG, PROVE_RCU, KASAN | telnet, ssh |
-| `kg54-64-roundtrip` | kg54-64 | 64-bit | gcc 9.4.0 | kbuild | not measured yet | not needed | DEBUG_KERNEL, DEBUG_FS, SLUB_DEBUG, SLUB_DEBUG_ON, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DEBUG_OBJECTS_TIMERS, DEBUG_OBJECTS_WORK, DEBUG_OBJECTS_RCU_HEAD, DEBUG_OBJECTS_PERCPU_COUNTER, DEBUG_KMEMLEAK, DEBUG_VM, DEBUG_VM_RB, DEBUG_VIRTUAL, DEBUG_MEMORY_INIT, DEBUG_PER_CPU_MAPS, DEBUG_SHIRQ, DETECT_HUNG_TASK, DEBUG_PREEMPT, DEBUG_RT_MUTEXES, DEBUG_SPINLOCK, DEBUG_MUTEXES, PROVE_LOCKING, DEBUG_ATOMIC_SLEEP, DEBUG_LIST, DEBUG_SG, DEBUG_NOTIFIERS, DEBUG_PAGEALLOC, DEBUG_CREDENTIALS, SOFTLOCKUP_DETECTOR, SCHED_STACK_END_CHECK, DEBUG_VM_VMACACHE, DEBUG_VM_PGFLAGS, DEBUG_PLIST, WQ_WATCHDOG, PAGE_POISONING, RCU_EQS_DEBUG, LOCKUP_DETECTOR, PROVE_RCU, DEBUG_RWSEMS, DEBUG_WW_MUTEX_SLOWPATH, KASAN, KASAN_GENERIC | telnet, ssh |
-| `kg515-64-roundtrip` | kg515-64 | 64-bit | gcc 11.4.0 | kbuild | not measured yet | not needed | DEBUG_KERNEL, DEBUG_FS, SLUB_DEBUG, SLUB_DEBUG_ON, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DEBUG_OBJECTS_TIMERS, DEBUG_OBJECTS_WORK, DEBUG_OBJECTS_RCU_HEAD, DEBUG_OBJECTS_PERCPU_COUNTER, DEBUG_KMEMLEAK, DEBUG_VM, DEBUG_VM_RB, DEBUG_VIRTUAL, DEBUG_MEMORY_INIT, DEBUG_PER_CPU_MAPS, DEBUG_SHIRQ, DETECT_HUNG_TASK, DEBUG_PREEMPT, DEBUG_RT_MUTEXES, DEBUG_SPINLOCK, DEBUG_MUTEXES, PROVE_LOCKING, DEBUG_ATOMIC_SLEEP, DEBUG_LIST, DEBUG_SG, DEBUG_NOTIFIERS, DEBUG_PAGEALLOC, DEBUG_CREDENTIALS, SOFTLOCKUP_DETECTOR, SCHED_STACK_END_CHECK, DEBUG_VM_VMACACHE, DEBUG_VM_PGFLAGS, DEBUG_VM_PGTABLE, DEBUG_PLIST, WQ_WATCHDOG, PAGE_POISONING, DEBUG_WX, DEBUG_IRQFLAGS, CSD_LOCK_WAIT_DEBUG, RCU_EQS_DEBUG, LOCKUP_DETECTOR, PROVE_RCU, DEBUG_RWSEMS, DEBUG_WW_MUTEX_SLOWPATH, KASAN, KASAN_GENERIC | telnet, ssh |
-| `kg515-32-roundtrip` | kg515-32 | 32-bit | gcc 11.4.0 | kbuild | not measured yet | not needed | DEBUG_KERNEL, DEBUG_FS, SLUB_DEBUG, SLUB_DEBUG_ON, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DEBUG_OBJECTS_TIMERS, DEBUG_OBJECTS_WORK, DEBUG_OBJECTS_RCU_HEAD, DEBUG_OBJECTS_PERCPU_COUNTER, DEBUG_KMEMLEAK, DEBUG_VM, DEBUG_VM_RB, DEBUG_VIRTUAL, DEBUG_MEMORY_INIT, DEBUG_PER_CPU_MAPS, DEBUG_SHIRQ, DETECT_HUNG_TASK, DEBUG_PREEMPT, DEBUG_RT_MUTEXES, DEBUG_SPINLOCK, DEBUG_MUTEXES, PROVE_LOCKING, DEBUG_ATOMIC_SLEEP, DEBUG_LIST, DEBUG_SG, DEBUG_NOTIFIERS, DEBUG_PAGEALLOC, DEBUG_STACKOVERFLOW, DEBUG_CREDENTIALS, SOFTLOCKUP_DETECTOR, SCHED_STACK_END_CHECK, DEBUG_VM_VMACACHE, DEBUG_VM_PGFLAGS, DEBUG_VM_PGTABLE, DEBUG_PLIST, WQ_WATCHDOG, PAGE_POISONING, DEBUG_IRQFLAGS, RCU_EQS_DEBUG, LOCKUP_DETECTOR, PROVE_RCU, DEBUG_RWSEMS, DEBUG_WW_MUTEX_SLOWPATH, M686, HIGHMEM4G, DEBUG_HIGHMEM, DEBUG_KMAP_LOCAL | telnet, ssh |
-| `kg617-64-roundtrip` | kg617-64 | 64-bit | gcc 15.2.0 | kbuild | not measured yet | not needed | DEBUG_KERNEL, DEBUG_FS, SLUB_DEBUG, SLUB_DEBUG_ON, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DEBUG_OBJECTS_TIMERS, DEBUG_OBJECTS_WORK, DEBUG_OBJECTS_RCU_HEAD, DEBUG_OBJECTS_PERCPU_COUNTER, DEBUG_KMEMLEAK, DEBUG_VM, DEBUG_VM_RB, DEBUG_VIRTUAL, DEBUG_MEMORY_INIT, DEBUG_PER_CPU_MAPS, DEBUG_SHIRQ, DETECT_HUNG_TASK, DEBUG_PREEMPT, DEBUG_RT_MUTEXES, DEBUG_SPINLOCK, DEBUG_MUTEXES, PROVE_LOCKING, DEBUG_ATOMIC_SLEEP, DEBUG_LIST, DEBUG_SG, DEBUG_NOTIFIERS, DEBUG_PAGEALLOC, SOFTLOCKUP_DETECTOR, SOFTLOCKUP_DETECTOR_INTR_STORM, SCHED_STACK_END_CHECK, DEBUG_VM_PGFLAGS, DEBUG_VM_PGTABLE, DEBUG_VM_MAPLE_TREE, DEBUG_PLIST, WQ_WATCHDOG, PAGE_POISONING, DEBUG_WX, DEBUG_IRQFLAGS, CSD_LOCK_WAIT_DEBUG, DETECT_HUNG_TASK_BLOCKER, PAGE_TABLE_CHECK, SLUB_RCU_DEBUG, RCU_EQS_DEBUG, LOCKUP_DETECTOR, PROVE_RCU, DEBUG_RWSEMS, DEBUG_WW_MUTEX_SLOWPATH, DEBUG_VM_IRQSOFF, DEBUG_MAPLE_TREE, KASAN, KASAN_GENERIC | telnet, ssh |
+| `kg2616-64-roundtrip` | kg2616-64 | 64-bit | gcc 4.7.3 | kbuild | measured, as of 2026-12-22 | not needed | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM | telnet, ssh |
+| `kg2616-32-roundtrip` | kg2616-32 | 32-bit | gcc 4.7.3 | kbuild | measured, as of 2026-12-22 | not needed | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM, M686, HIGHMEM4G, DEBUG_HIGHMEM | telnet, ssh |
+| `kg2625-64-roundtrip` | kg2625-64 | 64-bit | gcc 4.7.3 | kbuild | measured, as of 2026-12-22 | not needed | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM, DEBUG_LIST, DEBUG_SG, DEBUG_RT_MUTEXES, PROVE_LOCKING, DEBUG_PAGEALLOC | telnet, ssh |
+| `kg2625-32-roundtrip` | kg2625-32 | 32-bit | gcc 4.7.3 | kbuild | measured, as of 2026-12-22 | not needed | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM, DEBUG_LIST, DEBUG_SG, DEBUG_RT_MUTEXES, PROVE_LOCKING, DEBUG_PAGEALLOC, M686, HIGHMEM4G, DEBUG_HIGHMEM | telnet, ssh |
+| `kg2632-64-roundtrip` | kg2632-64 | 64-bit | gcc 4.7.3 | kbuild | measured, as of 2026-12-22 | not needed | DEBUG_KERNEL, DEBUG_FS, DETECT_SOFTLOCKUP, DEBUG_SLAB, DEBUG_MUTEXES, DEBUG_SPINLOCK, DEBUG_SPINLOCK_SLEEP, DEBUG_VM, DEBUG_LIST, DEBUG_SG, DEBUG_RT_MUTEXES, PROVE_LOCKING, DEBUG_NOTIFIERS, DEBUG_WRITECOUNT, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DETECT_HUNG_TASK, DEBUG_KMEMLEAK, PM, ACPI, X86_PM_TIMER, HPET_TIMER | telnet, ssh |
+| `kg313-64-roundtrip` | kg313-64 | 64-bit | gcc 4.8.4 | kbuild | measured, as of 2026-12-22 | not needed | DEBUG_KERNEL, DEBUG_FS, SLUB_DEBUG, SLUB_DEBUG_ON, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DEBUG_OBJECTS_TIMERS, DEBUG_OBJECTS_WORK, DEBUG_OBJECTS_RCU_HEAD, DEBUG_OBJECTS_PERCPU_COUNTER, DEBUG_KMEMLEAK, DEBUG_VM, DEBUG_VM_RB, DEBUG_VIRTUAL, DEBUG_MEMORY_INIT, DEBUG_PER_CPU_MAPS, DEBUG_SHIRQ, DETECT_HUNG_TASK, DEBUG_PREEMPT, DEBUG_RT_MUTEXES, DEBUG_SPINLOCK, DEBUG_MUTEXES, PROVE_LOCKING, DEBUG_ATOMIC_SLEEP, DEBUG_LIST, DEBUG_SG, DEBUG_NOTIFIERS, DEBUG_PAGEALLOC, DEBUG_STACKOVERFLOW, DEBUG_CREDENTIALS, LOCKUP_DETECTOR, PROVE_RCU, DEBUG_PI_LIST, DEBUG_WRITECOUNT | telnet, ssh |
+| `kg44-64-roundtrip` | kg44-64 | 64-bit | gcc 5.4.0 | kbuild | measured, as of 2026-12-22 | not needed | DEBUG_KERNEL, DEBUG_FS, SLUB_DEBUG, SLUB_DEBUG_ON, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DEBUG_OBJECTS_TIMERS, DEBUG_OBJECTS_WORK, DEBUG_OBJECTS_RCU_HEAD, DEBUG_OBJECTS_PERCPU_COUNTER, DEBUG_KMEMLEAK, DEBUG_VM, DEBUG_VM_RB, DEBUG_VIRTUAL, DEBUG_MEMORY_INIT, DEBUG_PER_CPU_MAPS, DEBUG_SHIRQ, DETECT_HUNG_TASK, DEBUG_PREEMPT, DEBUG_RT_MUTEXES, DEBUG_SPINLOCK, DEBUG_MUTEXES, PROVE_LOCKING, DEBUG_ATOMIC_SLEEP, DEBUG_LIST, DEBUG_SG, DEBUG_NOTIFIERS, DEBUG_PAGEALLOC, DEBUG_STACKOVERFLOW, DEBUG_CREDENTIALS, LOCKUP_DETECTOR, DEBUG_PI_LIST, SCHED_STACK_END_CHECK, DEBUG_VM_VMACACHE, RCU_EQS_DEBUG, PROVE_RCU, KASAN | telnet, ssh |
+| `kg54-64-roundtrip` | kg54-64 | 64-bit | gcc 9.4.0 | kbuild | measured, as of 2026-12-22 | not needed | DEBUG_KERNEL, DEBUG_FS, SLUB_DEBUG, SLUB_DEBUG_ON, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DEBUG_OBJECTS_TIMERS, DEBUG_OBJECTS_WORK, DEBUG_OBJECTS_RCU_HEAD, DEBUG_OBJECTS_PERCPU_COUNTER, DEBUG_KMEMLEAK, DEBUG_VM, DEBUG_VM_RB, DEBUG_VIRTUAL, DEBUG_MEMORY_INIT, DEBUG_PER_CPU_MAPS, DEBUG_SHIRQ, DETECT_HUNG_TASK, DEBUG_PREEMPT, DEBUG_RT_MUTEXES, DEBUG_SPINLOCK, DEBUG_MUTEXES, PROVE_LOCKING, DEBUG_ATOMIC_SLEEP, DEBUG_LIST, DEBUG_SG, DEBUG_NOTIFIERS, DEBUG_PAGEALLOC, DEBUG_CREDENTIALS, SOFTLOCKUP_DETECTOR, SCHED_STACK_END_CHECK, DEBUG_VM_VMACACHE, DEBUG_VM_PGFLAGS, DEBUG_PLIST, WQ_WATCHDOG, PAGE_POISONING, RCU_EQS_DEBUG, LOCKUP_DETECTOR, PROVE_RCU, DEBUG_RWSEMS, DEBUG_WW_MUTEX_SLOWPATH, KASAN, KASAN_GENERIC | telnet, ssh |
+| `kg515-64-roundtrip` | kg515-64 | 64-bit | gcc 11.4.0 | kbuild | measured, as of 2026-12-22 | not needed | DEBUG_KERNEL, DEBUG_FS, SLUB_DEBUG, SLUB_DEBUG_ON, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DEBUG_OBJECTS_TIMERS, DEBUG_OBJECTS_WORK, DEBUG_OBJECTS_RCU_HEAD, DEBUG_OBJECTS_PERCPU_COUNTER, DEBUG_KMEMLEAK, DEBUG_VM, DEBUG_VM_RB, DEBUG_VIRTUAL, DEBUG_MEMORY_INIT, DEBUG_PER_CPU_MAPS, DEBUG_SHIRQ, DETECT_HUNG_TASK, DEBUG_PREEMPT, DEBUG_RT_MUTEXES, DEBUG_SPINLOCK, DEBUG_MUTEXES, PROVE_LOCKING, DEBUG_ATOMIC_SLEEP, DEBUG_LIST, DEBUG_SG, DEBUG_NOTIFIERS, DEBUG_PAGEALLOC, DEBUG_CREDENTIALS, SOFTLOCKUP_DETECTOR, SCHED_STACK_END_CHECK, DEBUG_VM_VMACACHE, DEBUG_VM_PGFLAGS, DEBUG_VM_PGTABLE, DEBUG_PLIST, WQ_WATCHDOG, PAGE_POISONING, DEBUG_WX, DEBUG_IRQFLAGS, CSD_LOCK_WAIT_DEBUG, RCU_EQS_DEBUG, LOCKUP_DETECTOR, PROVE_RCU, DEBUG_RWSEMS, DEBUG_WW_MUTEX_SLOWPATH, KASAN, KASAN_GENERIC | telnet, ssh |
+| `kg515-32-roundtrip` | kg515-32 | 32-bit | gcc 11.4.0 | kbuild | measured, as of 2026-12-22 | not needed | DEBUG_KERNEL, DEBUG_FS, SLUB_DEBUG, SLUB_DEBUG_ON, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DEBUG_OBJECTS_TIMERS, DEBUG_OBJECTS_WORK, DEBUG_OBJECTS_RCU_HEAD, DEBUG_OBJECTS_PERCPU_COUNTER, DEBUG_KMEMLEAK, DEBUG_VM, DEBUG_VM_RB, DEBUG_VIRTUAL, DEBUG_MEMORY_INIT, DEBUG_PER_CPU_MAPS, DEBUG_SHIRQ, DETECT_HUNG_TASK, DEBUG_PREEMPT, DEBUG_RT_MUTEXES, DEBUG_SPINLOCK, DEBUG_MUTEXES, PROVE_LOCKING, DEBUG_ATOMIC_SLEEP, DEBUG_LIST, DEBUG_SG, DEBUG_NOTIFIERS, DEBUG_PAGEALLOC, DEBUG_STACKOVERFLOW, DEBUG_CREDENTIALS, SOFTLOCKUP_DETECTOR, SCHED_STACK_END_CHECK, DEBUG_VM_VMACACHE, DEBUG_VM_PGFLAGS, DEBUG_VM_PGTABLE, DEBUG_PLIST, WQ_WATCHDOG, PAGE_POISONING, DEBUG_IRQFLAGS, RCU_EQS_DEBUG, LOCKUP_DETECTOR, PROVE_RCU, DEBUG_RWSEMS, DEBUG_WW_MUTEX_SLOWPATH, M686, HIGHMEM4G, DEBUG_HIGHMEM, DEBUG_KMAP_LOCAL | telnet, ssh |
+| `kg617-64-roundtrip` | kg617-64 | 64-bit | gcc 15.2.0 | kbuild | measured, as of 2026-12-22 | not needed | DEBUG_KERNEL, DEBUG_FS, SLUB_DEBUG, SLUB_DEBUG_ON, DEBUG_OBJECTS, DEBUG_OBJECTS_FREE, DEBUG_OBJECTS_TIMERS, DEBUG_OBJECTS_WORK, DEBUG_OBJECTS_RCU_HEAD, DEBUG_OBJECTS_PERCPU_COUNTER, DEBUG_KMEMLEAK, DEBUG_VM, DEBUG_VM_RB, DEBUG_VIRTUAL, DEBUG_MEMORY_INIT, DEBUG_PER_CPU_MAPS, DEBUG_SHIRQ, DETECT_HUNG_TASK, DEBUG_PREEMPT, DEBUG_RT_MUTEXES, DEBUG_SPINLOCK, DEBUG_MUTEXES, PROVE_LOCKING, DEBUG_ATOMIC_SLEEP, DEBUG_LIST, DEBUG_SG, DEBUG_NOTIFIERS, DEBUG_PAGEALLOC, SOFTLOCKUP_DETECTOR, SOFTLOCKUP_DETECTOR_INTR_STORM, SCHED_STACK_END_CHECK, DEBUG_VM_PGFLAGS, DEBUG_VM_PGTABLE, DEBUG_VM_MAPLE_TREE, DEBUG_PLIST, WQ_WATCHDOG, PAGE_POISONING, DEBUG_WX, DEBUG_IRQFLAGS, CSD_LOCK_WAIT_DEBUG, DETECT_HUNG_TASK_BLOCKER, PAGE_TABLE_CHECK, SLUB_RCU_DEBUG, RCU_EQS_DEBUG, LOCKUP_DETECTOR, PROVE_RCU, DEBUG_RWSEMS, DEBUG_WW_MUTEX_SLOWPATH, DEBUG_VM_IRQSOFF, DEBUG_MAPLE_TREE, KASAN, KASAN_GENERIC | telnet, ssh |
 
 ### Coverage-method columns
 
@@ -160,12 +170,12 @@ the kernel method on the twin, so it names both guests' kernel and compiler.
 
 | column | twin | base guest | word | compiler | measured | twin kernel | twin compiler | base kernel | base compiler | attribution note | access |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `kg313-64-gcov` | kg313-64-gcov | kg313-64 | 64-bit | gcc 4.8.4 | measured, as of 2026-12-19 | 3.13.11 | 4.8.4 | 3.13.11 | 4.8.4 | not run | telnet, ssh |
-| `kg44-64-gcov` | kg44-64-gcov | kg44-64 | 64-bit | gcc 5.4.0 | measured, as of 2026-12-19 | 4.4.302 | 5.4.0 | 4.4.302 | 5.4.0 | not run | telnet, ssh |
-| `kg54-64-gcov` | kg54-64-gcov | kg54-64 | 64-bit | gcc 9.4.0 | measured, as of 2026-12-19 | 5.4.302 | 9.4.0 | 5.4.302 | 9.4.0 | not run | telnet, ssh |
-| `kg515-64-gcov` | kg515-64-gcov | kg515-64 | 64-bit | gcc 11.4.0 | measured, as of 2026-12-19 | 5.15.227 | 11.4.0 | 5.15.227 | 11.4.0 | not run | telnet, ssh |
-| `kg515-32-gcov` | kg515-32-gcov | kg515-32 | 32-bit | gcc 11.4.0 | measured, as of 2026-12-19 | 5.15.227 | 11.4.0 | 5.15.227 | 11.4.0 | not run | telnet, ssh |
-| `kg617-64-gcov` | kg617-64-gcov | kg617-64 | 64-bit | gcc 15.2.0 | measured, as of 2026-12-19 | 6.17.13 | 15.2.0 | 6.17.13 | 15.2.0 | not run | telnet, ssh |
+| `kg313-64-gcov` | kg313-64-gcov | kg313-64 | 64-bit | gcc 4.8.4 | measured, as of 2026-12-22 | 3.13.11 | 4.8.4 | 3.13.11 | 4.8.4 | not run | telnet, ssh |
+| `kg44-64-gcov` | kg44-64-gcov | kg44-64 | 64-bit | gcc 5.4.0 | measured, as of 2026-12-22 | 4.4.302 | 5.4.0 | 4.4.302 | 5.4.0 | not run | telnet, ssh |
+| `kg54-64-gcov` | kg54-64-gcov | kg54-64 | 64-bit | gcc 9.4.0 | measured, as of 2026-12-22 | 5.4.302 | 9.4.0 | 5.4.302 | 9.4.0 | not run | telnet, ssh |
+| `kg515-64-gcov` | kg515-64-gcov | kg515-64 | 64-bit | gcc 11.4.0 | measured, as of 2026-12-22 | 5.15.227 | 11.4.0 | 5.15.227 | 11.4.0 | not run | telnet, ssh |
+| `kg515-32-gcov` | kg515-32-gcov | kg515-32 | 32-bit | gcc 11.4.0 | measured, as of 2026-12-22 | 5.15.227 | 11.4.0 | 5.15.227 | 11.4.0 | not run | telnet, ssh |
+| `kg617-64-gcov` | kg617-64-gcov | kg617-64 | 64-bit | gcc 15.2.0 | measured, as of 2026-12-22 | 6.17.13 | 15.2.0 | 6.17.13 | 15.2.0 | not run | telnet, ssh |
 
 ## Compiled only
 
@@ -192,47 +202,47 @@ control, and its cells prove what a build can prove.
 
 | column | venue | proof | compiler version | kernel release | as of | control |
 |---|---|---|---|---|---|---|
-| `gcc-9` | bed | loaded | 9.5.0 | 6.8.0-86-generic | 2026-12-14 | ✅ measured-ok |
-| `gcc-10` | bed | loaded | 10.5.0 | 6.8.0-86-generic | 2026-12-14 | ✅ measured-ok |
-| `gcc-11` | bed | loaded | 11.5.0 | 6.8.0-86-generic | 2026-12-14 | ✅ measured-ok |
-| `gcc-12` | bed | loaded | 12.4.0 | 6.8.0-86-generic | 2026-12-14 | ✅ measured-ok |
-| `gcc-13` | bed | loaded | 13.3.0 | 6.8.0-86-generic | 2026-12-14 | ✅ measured-ok |
-| `gcc-14` | bed | loaded | 14.2.0 | 6.8.0-86-generic | 2026-12-14 | ✅ measured-ok |
-| `clang` | bed | loaded | 18.1.3 | 6.8.0-86-generic | 2026-12-14 | ✅ measured-ok |
-| `x86_64-cross` | build | compiled | 13.3.0 | 6.8.0 | 2026-12-14 | none — a build-only column proves what a build can prove |
-| `2.6.16-x86_64` | build | compiled | 4.7.3 | 2.6.16.62 | 2026-12-14 | none — a build-only column proves what a build can prove |
-| `2.6.16-i386` | build | compiled | 4.7.3 | 2.6.16.62 | 2026-12-14 | none — a build-only column proves what a build can prove |
-| `2.6.25-x86_64` | build | compiled | 4.7.3 | 2.6.25.20 | 2026-12-14 | none — a build-only column proves what a build can prove |
-| `2.6.25-i386` | build | compiled | 4.7.3 | 2.6.25.20 | 2026-12-14 | none — a build-only column proves what a build can prove |
-| `2.6.32` | build | compiled | 4.7.3 | 2.6.32.71 | 2026-12-14 | none — a build-only column proves what a build can prove |
-| `2.6.32-guest` | build | compiled | 4.7.3 | 2.6.32.71 | 2026-12-14 | none — a build-only column proves what a build can prove |
-| `3.13` | build | compiled | 4.8.4 | 3.13.0-170-generic | 2026-12-14 | none — a build-only column proves what a build can prove |
-| `4.4` | build | compiled | 5.4.0 | 4.4.0-210-generic | 2026-12-14 | none — a build-only column proves what a build can prove |
-| `5.4` | build | compiled | 9.4.0 | 5.4.0-218-generic | 2026-12-14 | none — a build-only column proves what a build can prove |
-| `5.15` | build | compiled | 11.4.0 | 5.15.0-198-generic | 2026-12-14 | none — a build-only column proves what a build can prove |
-| `6.17` | build | compiled | 15.2.0 | 6.17.0-41-generic | 2026-12-14 | none — a build-only column proves what a build can prove |
-| `kg2616-64-plain-gcc` | guest | not measured yet | — | — | — | — |
-| `kg2616-64-plain-clang` | guest | not measured yet | — | — | — | — |
-| `kg2616-32-plain-gcc` | guest | not measured yet | — | — | — | — |
-| `kg2616-32-plain-clang` | guest | not measured yet | — | — | — | — |
-| `kg2625-64-plain-gcc` | guest | not measured yet | — | — | — | — |
-| `kg2625-64-plain-clang` | guest | not measured yet | — | — | — | — |
-| `kg2625-32-plain-gcc` | guest | not measured yet | — | — | — | — |
-| `kg2625-32-plain-clang` | guest | not measured yet | — | — | — | — |
-| `kg2632-64-plain-gcc` | guest | not measured yet | — | — | — | — |
-| `kg2632-64-plain-clang` | guest | not measured yet | — | — | — | — |
-| `kg313-64-plain-gcc` | guest | not measured yet | — | — | — | — |
-| `kg313-64-plain-clang` | guest | not measured yet | — | — | — | — |
-| `kg44-64-plain-gcc` | guest | not measured yet | — | — | — | — |
-| `kg44-64-plain-clang` | guest | not measured yet | — | — | — | — |
-| `kg54-64-plain-gcc` | guest | not measured yet | — | — | — | — |
-| `kg54-64-plain-clang` | guest | not measured yet | — | — | — | — |
-| `kg515-64-plain-gcc` | guest | not measured yet | — | — | — | — |
-| `kg515-64-plain-clang` | guest | not measured yet | — | — | — | — |
-| `kg515-32-plain-gcc` | guest | not measured yet | — | — | — | — |
-| `kg515-32-plain-clang` | guest | not measured yet | — | — | — | — |
-| `kg617-64-plain-gcc` | guest | not measured yet | — | — | — | — |
-| `kg617-64-plain-clang` | guest | not measured yet | — | — | — | — |
+| `gcc-9` | bed | loaded | 9.5.0 | 6.8.0-86-generic | 2026-12-22 | ✅ measured-ok |
+| `gcc-10` | bed | loaded | 10.5.0 | 6.8.0-86-generic | 2026-12-22 | ✅ measured-ok |
+| `gcc-11` | bed | loaded | 11.5.0 | 6.8.0-86-generic | 2026-12-22 | ✅ measured-ok |
+| `gcc-12` | bed | loaded | 12.4.0 | 6.8.0-86-generic | 2026-12-22 | ✅ measured-ok |
+| `gcc-13` | bed | loaded | 13.3.0 | 6.8.0-86-generic | 2026-12-22 | ✅ measured-ok |
+| `gcc-14` | bed | loaded | 14.2.0 | 6.8.0-86-generic | 2026-12-22 | ✅ measured-ok |
+| `clang` | bed | loaded | 18.1.3 | 6.8.0-86-generic | 2026-12-22 | ✅ measured-ok |
+| `x86_64-cross` | build | compiled | 13.3.0 | 6.8.0 | 2026-12-22 | none — a build-only column proves what a build can prove |
+| `2.6.16-x86_64` | build | compiled | 4.7.3 | 2.6.16.62 | 2026-12-22 | none — a build-only column proves what a build can prove |
+| `2.6.16-i386` | build | compiled | 4.7.3 | 2.6.16.62 | 2026-12-22 | none — a build-only column proves what a build can prove |
+| `2.6.25-x86_64` | build | compiled | 4.7.3 | 2.6.25.20 | 2026-12-22 | none — a build-only column proves what a build can prove |
+| `2.6.25-i386` | build | compiled | 4.7.3 | 2.6.25.20 | 2026-12-22 | none — a build-only column proves what a build can prove |
+| `2.6.32` | build | compiled | 4.7.3 | 2.6.32.71 | 2026-12-22 | none — a build-only column proves what a build can prove |
+| `2.6.32-guest` | build | compiled | 4.7.3 | 2.6.32.71 | 2026-12-22 | none — a build-only column proves what a build can prove |
+| `3.13` | build | compiled | 4.8.4 | 3.13.0-170-generic | 2026-12-22 | none — a build-only column proves what a build can prove |
+| `4.4` | build | compiled | 5.4.0 | 4.4.0-210-generic | 2026-12-22 | none — a build-only column proves what a build can prove |
+| `5.4` | build | compiled | 9.4.0 | 5.4.0-218-generic | 2026-12-22 | none — a build-only column proves what a build can prove |
+| `5.15` | build | compiled | 11.4.0 | 5.15.0-198-generic | 2026-12-22 | none — a build-only column proves what a build can prove |
+| `6.17` | build | compiled | 15.2.0 | 6.17.0-41-generic | 2026-12-22 | none — a build-only column proves what a build can prove |
+| `kg2616-64-plain-gcc` | guest | loaded | 4.7.3 | 2.6.16.62 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2616-64-plain-clang` | guest | loaded | 21.1.8 | 2.6.16.62 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2616-32-plain-gcc` | guest | loaded | 4.7.3 | 2.6.16.62 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2616-32-plain-clang` | guest | loaded | 21.1.8 | 2.6.16.62 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2625-64-plain-gcc` | guest | loaded | 4.7.3 | 2.6.25.20 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2625-64-plain-clang` | guest | loaded | 21.1.8 | 2.6.25.20 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2625-32-plain-gcc` | guest | loaded | 4.7.3 | 2.6.25.20 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2625-32-plain-clang` | guest | loaded | 21.1.8 | 2.6.25.20 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2632-64-plain-gcc` | guest | loaded | 4.7.3 | 2.6.32.71 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2632-64-plain-clang` | guest | loaded | 21.1.8 | 2.6.32.71 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg313-64-plain-gcc` | guest | loaded | 4.8.4 | 3.13.11 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg313-64-plain-clang` | guest | loaded | 21.1.8 | 3.13.11 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg44-64-plain-gcc` | guest | loaded | 5.4.0 | 4.4.302 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg44-64-plain-clang` | guest | loaded | 21.1.8 | 4.4.302 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg54-64-plain-gcc` | guest | loaded | 9.4.0 | 5.4.302 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg54-64-plain-clang` | guest | loaded | 21.1.8 | 5.4.302 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg515-64-plain-gcc` | guest | loaded | 11.4.0 | 5.15.227 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg515-64-plain-clang` | guest | loaded | 21.1.8 | 5.15.227 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg515-32-plain-gcc` | guest | loaded | 11.4.0 | 5.15.227 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg515-32-plain-clang` | guest | loaded | 21.1.8 | 5.15.227 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg617-64-plain-gcc` | guest | loaded | 15.2.0 | 6.17.13 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg617-64-plain-clang` | guest | loaded | 21.1.8 | 6.17.13 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
 | `kg2616-64-gcc` | guest | loaded | 4.7.3 | 2.6.16.62 | 2026-12-14 | none — the module was loaded on the guest's booted kernel |
 | `kg2616-64-clang` | guest | loaded | 21.1.8 | 2.6.16.62 | 2026-12-14 | none — the module was loaded on the guest's booted kernel |
 | `kg2616-32-gcc` | guest | loaded | 4.7.3 | 2.6.16.62 | 2026-12-14 | none — the module was loaded on the guest's booted kernel |
@@ -255,28 +265,29 @@ control, and its cells prove what a build can prove.
 | `kg515-32-clang` | guest | loaded | 21.1.8 | 5.15.227 | 2026-12-19 | none — the module was loaded on the guest's booted kernel |
 | `kg617-64-gcc` | guest | loaded | 15.2.0 | 6.17.13 | 2026-12-19 | none — the module was loaded on the guest's booted kernel |
 | `kg617-64-clang` | guest | loaded | 21.1.8 | 6.17.13 | 2026-12-19 | none — the module was loaded on the guest's booted kernel |
-| `kg2616-64-roundtrip` | roundtrip | not measured yet | — | — | — | — |
-| `kg2616-32-roundtrip` | roundtrip | not measured yet | — | — | — | — |
-| `kg2625-64-roundtrip` | roundtrip | not measured yet | — | — | — | — |
-| `kg2625-32-roundtrip` | roundtrip | not measured yet | — | — | — | — |
-| `kg2632-64-roundtrip` | roundtrip | not measured yet | — | — | — | — |
-| `kg313-64-roundtrip` | roundtrip | not measured yet | — | — | — | — |
-| `kg44-64-roundtrip` | roundtrip | not measured yet | — | — | — | — |
-| `kg54-64-roundtrip` | roundtrip | not measured yet | — | — | — | — |
-| `kg515-64-roundtrip` | roundtrip | not measured yet | — | — | — | — |
-| `kg515-32-roundtrip` | roundtrip | not measured yet | — | — | — | — |
-| `kg617-64-roundtrip` | roundtrip | not measured yet | — | — | — | — |
-| `kg313-64-gcov` | methods | loaded | 4.8.4 | 3.13.11 | 2026-12-19 | none — both methods ran on booted kernels; the methods table names the base guest's |
-| `kg44-64-gcov` | methods | loaded | 5.4.0 | 4.4.302 | 2026-12-19 | none — both methods ran on booted kernels; the methods table names the base guest's |
-| `kg54-64-gcov` | methods | loaded | 9.4.0 | 5.4.302 | 2026-12-19 | none — both methods ran on booted kernels; the methods table names the base guest's |
-| `kg515-64-gcov` | methods | loaded | 11.4.0 | 5.15.227 | 2026-12-19 | none — both methods ran on booted kernels; the methods table names the base guest's |
-| `kg515-32-gcov` | methods | loaded | 11.4.0 | 5.15.227 | 2026-12-19 | none — both methods ran on booted kernels; the methods table names the base guest's |
-| `kg617-64-gcov` | methods | loaded | 15.2.0 | 6.17.13 | 2026-12-19 | none — both methods ran on booted kernels; the methods table names the base guest's |
+| `kg2616-64-roundtrip` | roundtrip | loaded | 4.7.3 | 2.6.16.62 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2616-32-roundtrip` | roundtrip | loaded | 4.7.3 | 2.6.16.62 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2625-64-roundtrip` | roundtrip | loaded | 4.7.3 | 2.6.25.20 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2625-32-roundtrip` | roundtrip | loaded | 4.7.3 | 2.6.25.20 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg2632-64-roundtrip` | roundtrip | loaded | 4.7.3 | 2.6.32.71 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg313-64-roundtrip` | roundtrip | loaded | 4.8.4 | 3.13.11 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg44-64-roundtrip` | roundtrip | loaded | 5.4.0 | 4.4.302 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg54-64-roundtrip` | roundtrip | loaded | 9.4.0 | 5.4.302 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg515-64-roundtrip` | roundtrip | loaded | 11.4.0 | 5.15.227 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg515-32-roundtrip` | roundtrip | loaded | 11.4.0 | 5.15.227 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg617-64-roundtrip` | roundtrip | loaded | 15.2.0 | 6.17.13 | 2026-12-22 | none — the module was loaded on the guest's booted kernel |
+| `kg313-64-gcov` | methods | loaded | 4.8.4 | 3.13.11 | 2026-12-22 | none — both methods ran on booted kernels; the methods table names the base guest's |
+| `kg44-64-gcov` | methods | loaded | 5.4.0 | 4.4.302 | 2026-12-22 | none — both methods ran on booted kernels; the methods table names the base guest's |
+| `kg54-64-gcov` | methods | loaded | 9.4.0 | 5.4.302 | 2026-12-22 | none — both methods ran on booted kernels; the methods table names the base guest's |
+| `kg515-64-gcov` | methods | loaded | 11.4.0 | 5.15.227 | 2026-12-22 | none — both methods ran on booted kernels; the methods table names the base guest's |
+| `kg515-32-gcov` | methods | loaded | 11.4.0 | 5.15.227 | 2026-12-22 | none — both methods ran on booted kernels; the methods table names the base guest's |
+| `kg617-64-gcov` | methods | loaded | 15.2.0 | 6.17.13 | 2026-12-22 | none — both methods ran on booted kernels; the methods table names the base guest's |
 
 ## Legend
 
 - ✅ `measured-ok` — the contract passed on this compiler in the last measured run, and (bed columns) the column's control passed in the same run
 - ❌ `measured-broken` — the contract failed or errored, or it passed under a control that did not — the failure summary says which
 - ○ `untested` — no run has drawn this cell; not a claim either way
+- n/a — the contract is not run on this column: a retired column stopped before the contract was added
 
 Rendered 2026-12-18 from `schemas/kmodcov_matrix.json` (format 1).

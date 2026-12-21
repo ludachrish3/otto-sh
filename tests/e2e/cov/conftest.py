@@ -15,7 +15,12 @@ rather than swallow.
 
 import pytest
 
-from tests.e2e.cov._kmodcov_cells import TreeStager
+from tests.e2e.cov._kmodcov_cells import (
+    CellBuildCache,
+    TreeStager,
+    cells_from_env,
+    tree_grouped_order,
+)
 from tests.e2e.cov._kmodcov_observation import observations_dir, record_phase
 
 
@@ -24,6 +29,38 @@ def pytest_runtest_makereport(item, call):
     report = yield
     record_phase(item, report, observations_dir())
     return report
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(items):
+    """Run every item of one guest build tree together, whichever module it is in.
+
+    The conformance cells and the version controls of a cell share its tree; grouped
+    by tree (``tree_grouped_order``), one staging of it serves both modules. Within a
+    tree the conformance cells run first, so the version controls reuse their builds
+    whatever order pytest-randomly collected the modules in (this hook runs last).
+    Items of no cell keep their order.
+    """
+    columns = [
+        item.callspec.params.get("kmodcov_guest") if hasattr(item, "callspec") else None
+        for item in items
+    ]
+    if not any(columns):
+        return
+    tree_of = {c.column: c.kernel_id for c in cells_from_env()}
+    order = tree_grouped_order(
+        [
+            (tree_of.get(c) if c else None, item.path.name)
+            for c, item in zip(columns, items, strict=True)
+        ]
+    )
+    items[:] = [items[i] for i in order]
+
+
+@pytest.fixture(scope="session")
+def kmodcov_cell_builds():
+    """Each cell's build by column, so a second module on a cell does not build it again."""
+    return CellBuildCache()
 
 
 @pytest.fixture(scope="session")

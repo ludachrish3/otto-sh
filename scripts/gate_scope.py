@@ -230,6 +230,7 @@ UNIT_TREES = {
         "tests/unit/test_kmodcov_guest_wait.py",
         "tests/unit/test_kmodcov_kernel_columns.py",
         "tests/unit/test_kmodcov_lds.py",
+        "tests/unit/test_kmodcov_loader_table.py",
         "tests/unit/test_kmodcov_log_watch.py",
         "tests/unit/test_kmodcov_matrix.py",
         "tests/unit/test_kmodcov_methods_data.py",

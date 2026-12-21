@@ -31,6 +31,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from _pytest.compat import NOTSET
 
 from tests._fixtures.kmodcov_matrix import (
     CLEARANCE,
@@ -109,15 +110,18 @@ def profile_of_item(item) -> "tuple[str, str] | None":
     out of step with its fixture, and that is raised rather than swallowed:
     a hook that silently mis-filed a record would let a bed result count
     toward a build column (or the reverse) with nothing in the artifact to
-    say so.
+    say so. A placing parameter that is no column id at all is raised the
+    same way.
     """
     callspec = getattr(item, "callspec", None)
     params = callspec.params if callspec is not None else {}
     placed = next(
-        ((str(params[name]), venue) for name, venue in PARAM_VENUES.items() if name in params),
+        ((params[name], venue) for name, venue in PARAM_VENUES.items() if name in params),
         None,
     )
-    if placed is None:
+    # pytest's stand-in for an empty parameter set (a module with no cell to run)
+    # is NOTSET: it measures nothing.
+    if placed is None or placed[0] is NOTSET:
         return None
     surface = surface_for(contract_of(item.nodeid))
     if surface is None:
@@ -126,6 +130,12 @@ def profile_of_item(item) -> "tuple[str, str] | None":
         raise RuntimeError(
             f"{item.nodeid}: placed in venue {placed[1]!r} by its fixture/param, "
             f"but the surface table declares {surface.venue!r} for this contract"
+        )
+    if not isinstance(placed[0], str):
+        raise RuntimeError(  # noqa: TRY004 -- a placement error, as the one above
+            f"{item.nodeid}: placed by the fixture parameter {placed[0]!r}, a "
+            f"{type(placed[0]).__name__}, not a column id: a placing fixture is "
+            "parametrized with column ids alone"
         )
     return placed
 

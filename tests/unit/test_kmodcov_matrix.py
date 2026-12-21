@@ -1,5 +1,6 @@
 """The kmodcov compatibility matrix: the artifact agrees with the tree and with its schema."""
 
+import dataclasses
 import datetime as dt
 import json
 import re
@@ -10,6 +11,7 @@ from jsonschema import Draft202012Validator
 from scripts.render_kmodcov_matrix import main as render_main
 from scripts.render_kmodcov_matrix import render
 from tests._fixtures import kmodcov_guests, kmodcov_matrix, kmodcov_routes
+from tests._fixtures.kmodcov_loader import LOADER_ON_VERSIONED
 from tests._fixtures.kmodcov_matrix import (
     BED,
     BUILD,
@@ -155,11 +157,13 @@ def test_a_renamed_row_carries_its_cell_and_its_nodeid_is_rewritten(committed):
 def test_the_grid_pairs_every_row_with_every_column_of_its_venue_and_nothing_else(committed):
     venue_of_surface = {s["id"]: s["venue"] for s in committed["surfaces"]}
     venue_of_profile = {p["id"]: p["venue"] for p in committed["profiles"]}
+    retired = {p["id"] for p in committed["profiles"] if p.get("lane") == "retired"}
+    live_only = {s.id for s in SURFACES if s.live_only}
     expected = {
         (s, p)
         for s, sv in venue_of_surface.items()
         for p, pv in venue_of_profile.items()
-        if sv == pv
+        if sv == pv and not (s in live_only and p in retired)
     }
     actual = {(s, p) for s, row in committed["cells"].items() for p in row}
     assert actual == expected
@@ -618,7 +622,7 @@ def test_every_published_guest_is_a_conformance_a_method_or_a_round_trip_guest()
     live = [p for p in guest_profiles() if p.lane is None]
     retired = [p for p in guest_profiles() if p.lane == kmodcov_matrix.RETIRED]
     assert sorted({p.guest for p in live}) == sorted(conformance_guests())
-    assert sorted({p.guest for p in retired}) == sorted(round_trip_guests())
+    assert [p.id for p in retired] == [f"{g}-{c}" for g in DEBUG for c in ("gcc", "clang")]
     assert sorted(p.guest for p in round_trip_profiles()) == sorted(round_trip_guests())
     words = {p.guest: p.word for p in guest_profiles()}
     assert words["kg2616-32"] == words["kg2616-32-plain"] == 32
@@ -679,9 +683,9 @@ def test_the_guest_column_titles_are_the_committed_ones(committed):
 def test_the_2_6_column_titles_do_not_move(committed):
     want = [(p["id"], p["title"]) for p in committed["profiles"] if p["venue"] == GUEST]
     got = [(p.id, p.title) for p in guest_profiles()]
-    assert len(got) == 10
-    debug = [(i, t) for i, t in want if "-plain-" not in i]
-    assert got == debug[: len(got)]
+    # Nothing live is published, and the retired columns do not depend on that.
+    assert len(got) == 22
+    assert got == [(i, t) for i, t in want if "-plain-" not in i]
     assert methods_profiles() == []
 
 
@@ -721,10 +725,10 @@ def _unsupported(doc: dict, profile_id: str) -> dict:
     return doc
 
 
-def test_the_schema_accepts_a_methods_column_and_an_unsupported_one(committed):
+def test_the_schema_accepts_a_methods_column_and_an_unsupported_one(committed, validator):
     doc = _unsupported(json.loads(json.dumps(committed)), "kg2632-64-clang")
     doc["profiles"].append(_methods_column(attribution="FINDINGS-9-kg54-64-gcov"))
-    assert validation_errors(doc) == []
+    assert list(validator.iter_errors(doc)) == []
 
 
 @pytest.mark.parametrize(
@@ -925,3 +929,451 @@ def test_only_a_debug_guest_column_may_be_retired(committed, column):
     doc = json.loads(json.dumps(committed))
     next(p for p in doc["profiles"] if p["id"] == column)["lane"] = "retired"
     assert validation_errors(doc)
+
+
+_VERSIONS_MODULE = "tests/e2e/cov/test_kmodcov_versions_e2e.py"
+VERSION_ROWS = {
+    "guest-version-no-table": "test_a_module_with_no_version_table_is_refused_or_taints",
+    "guest-version-one-missing": "test_a_module_missing_one_version_is_refused_or_warned",
+    "guest-version-wrong-crc": "test_a_module_with_a_wrong_version_is_refused",
+    "guest-version-library-without-crcs": (
+        "test_a_library_without_export_versions_is_refused_or_taints"
+    ),
+}
+
+
+def test_the_version_controls_are_live_guest_rows():
+    rows = {s.id: s for s in SURFACES if s.contract.startswith(_VERSIONS_MODULE)}
+    assert {i: s.contract.split("::")[1] for i, s in rows.items()} == VERSION_ROWS
+    assert all(s.venue == GUEST and s.live_only and not s.control for s in rows.values())
+    # Every other row is crossed with each column of its venue, retired ones too.
+    assert {s.id for s in SURFACES if s.live_only} == set(VERSION_ROWS)
+
+
+def test_the_version_rows_sit_on_the_plain_columns_only(committed):
+    plain = [p["id"] for p in committed["profiles"] if p["venue"] == GUEST and "lane" not in p]
+    assert len(plain) == 22
+    for row in VERSION_ROWS:
+        assert list(committed["cells"][row]) == plain, row
+    # A row the tree adds starts untested on every plain column; a fold may measure them.
+    fresh = build_matrix(None)
+    for row in VERSION_ROWS:
+        assert all(c == {"status": "untested"} for c in fresh["cells"][row].values())
+
+
+def test_the_debug_round_trip_row_sits_on_the_round_trip_columns(committed):
+    (row,) = [s for s in SURFACES if s.venue == kmodcov_matrix.ROUNDTRIP]
+    assert row.id == "guest-debug-round-trip"
+    assert row.contract == (
+        "tests/e2e/cov/test_kmodcov_debug_round_trip_e2e.py"
+        "::test_library_round_trips_under_the_checks"
+    )
+    trips = [p["id"] for p in committed["profiles"] if p["venue"] == kmodcov_matrix.ROUNDTRIP]
+    assert trips == [f"{g}-roundtrip" for g in DEBUG]
+    assert list(committed["cells"][row.id]) == trips
+
+
+def test_a_row_not_run_on_a_retired_column_shows_no_state_there():
+    # A freshly built matrix: what a fold measures does not move this test.
+    page = render(build_matrix(None), rendered_on=dt.date(2026, 12, 21))
+    header = next(x for x in page.splitlines() if "`kg2616-64-plain-gcc`" in x and "contract" in x)
+    columns = [c.strip(" `") for c in header.strip("|").split("|")][1:]
+    title = next(s.title for s in SURFACES if s.id == "guest-version-wrong-crc")
+    row = next(x for x in page.splitlines() if x.startswith(f"| {title} |"))
+    cells = [c.strip() for c in row.strip("|").split("|")][1:]
+    by_column = dict(zip(columns, cells, strict=True))
+    assert by_column["kg2616-64-plain-gcc"] == "○"
+    assert by_column["kg2616-64-gcc"] == "n/a"
+    assert "- n/a — the contract is not run on this column" in page
+
+
+def test_a_live_row_missing_from_a_live_column_is_an_error_not_a_hole(committed):
+    doc = json.loads(json.dumps(committed))
+    del doc["cells"]["guest-version-wrong-crc"]["kg2616-64-plain-gcc"]
+    with pytest.raises(KeyError, match="kg2616-64-plain-gcc"):
+        render(doc, rendered_on=dt.date(2026, 12, 21))
+
+
+def test_a_crossed_row_missing_from_a_retired_column_is_an_error(committed):
+    doc = json.loads(json.dumps(committed))
+    del doc["cells"]["guest-reset-zeroes"]["kg2616-64-gcc"]
+    with pytest.raises(KeyError, match="kg2616-64-gcc"):
+        render(doc, rendered_on=dt.date(2026, 12, 21))
+
+
+# Retired membership and metadata are data: no live list adds, drops or relabels one.
+
+
+def _unpublish(monkeypatch, gid: str) -> None:
+    published = tuple(g for g in kmodcov_guests.published_guests() if g != gid)
+    monkeypatch.setattr(kmodcov_guests, "published_guests", lambda: published)
+
+
+def _without_column(matrix: dict, column: str) -> dict:
+    doc = json.loads(json.dumps(matrix))
+    doc["profiles"] = [p for p in doc["profiles"] if p["id"] != column]
+    for row in doc["cells"].values():
+        row.pop(column, None)
+    return doc
+
+
+def test_unpublishing_a_debug_guest_keeps_its_retired_columns(committed, monkeypatch):
+    _unpublish(monkeypatch, "kg54-64")
+    assert "kg54-64" not in round_trip_guests()
+    doc = _without_column(committed, "kg54-64-roundtrip")
+    assert build_matrix(doc) == doc
+    assert doc["cells"]["guest-reset-zeroes"]["kg54-64-gcc"]["status"] == "measured-ok"
+
+
+def test_a_new_debug_guest_brings_no_retired_column(monkeypatch):
+    before = [p.id for p in guest_profiles()]
+    more = [*round_trip_guests(), "kg54-64-plain"]
+    monkeypatch.setattr(kmodcov_matrix, "round_trip_guests", lambda: more)
+    assert "kg54-64-plain-roundtrip" in [p.id for p in round_trip_profiles()]
+    assert [p.id for p in guest_profiles()] == before
+
+
+def test_a_recipe_change_does_not_relabel_a_retired_column(committed, monkeypatch):
+    recipe = json.loads(json.dumps(kmodcov_guests.load_guest_recipe()))
+    recipe["kernels"]["kg54-64"]["checks"] = ["NEW_CHECK"]
+    monkeypatch.setattr(kmodcov_guests, "load_guest_recipe", lambda: recipe)
+    by_id = {p["id"]: p for p in build_matrix(committed)["profiles"]}
+    assert by_id["kg54-64-roundtrip"]["checks"] == ["NEW_CHECK"]
+    was = next(p for p in committed["profiles"] if p["id"] == "kg54-64-gcc")
+    assert by_id["kg54-64-gcc"] == was
+
+
+@pytest.mark.parametrize("gone", ["kg54-64-plain", "kg54-64-gcov"])
+def test_a_column_neither_live_nor_retired_is_refused_not_dropped(committed, monkeypatch, gone):
+    _unpublish(monkeypatch, gone)
+    with pytest.raises(ValueError, match=f"{gone}.*neither live nor retired"):
+        build_matrix(committed)
+    assert any("neither live nor retired" in e and gone in e for e in validation_errors(committed))
+
+
+def test_a_retired_column_that_is_also_live_is_refused(committed, monkeypatch):
+    live = [*conformance_guests(), "kg54-64"]
+    monkeypatch.setattr(kmodcov_matrix, "conformance_guests", lambda: live)
+    for call in (guest_profiles, lambda: build_matrix(committed)):
+        with pytest.raises(ValueError, match="both live and retired: kg54-64-gcc, kg54-64-clang"):
+            call()
+    assert any("both live and retired" in e for e in validation_errors(committed))
+
+
+def test_the_schema_requires_the_lane_of_a_debug_conformance_column(committed, validator):
+    doc = json.loads(json.dumps(committed))
+    next(p for p in doc["profiles"] if p["id"] == "kg2625-64-gcc").pop("lane")
+    assert [e.message for e in validator.iter_errors(doc)] == ["'lane' is a required property"]
+
+
+def test_a_retired_column_missing_from_the_matrix_is_an_error(committed):
+    errors = validation_errors(_without_column(committed, "kg2625-64-gcc"))
+    assert any("kg2625-64-gcc" in e and "missing" in e for e in errors), errors
+
+
+@pytest.mark.parametrize("measured", [True, False])
+def test_a_live_only_cell_under_a_retired_column_is_an_error(committed, measured):
+    row = next(s for s in SURFACES if s.live_only)
+    doc = json.loads(json.dumps(committed))
+    cell = {**doc["cells"]["guest-reset-zeroes"]["kg2625-64-gcc"], "nodeid": row.contract}
+    doc["cells"][row.id]["kg2625-64-gcc"] = cell if measured else {"status": "untested"}
+    errors = validation_errors(doc)
+    assert len(errors) == 1
+    assert f"cells/{row.id}/kg2625-64-gcc" in errors[0]
+
+
+@pytest.mark.parametrize(
+    ("live_only", "column"), [(True, "kg2625-64-plain-gcc"), (False, "kg2625-64-gcc")]
+)
+def test_only_a_live_only_row_may_be_absent_and_only_under_a_retired_column(
+    committed, live_only, column
+):
+    row = next(s for s in SURFACES if s.venue == GUEST and s.live_only is live_only)
+    doc = json.loads(json.dumps(committed))
+    del doc["cells"][row.id][column]
+    errors = validation_errors(doc)
+    assert len(errors) == 1
+    assert f"cells/{row.id}/{column}: missing" in errors[0]
+
+
+def test_the_page_names_every_outcome_a_version_control_can_have():
+    # Refused; loaded and force-tainted; loaded with a warning alone (a missing entry, 5.4 on).
+    outcomes = {
+        "refused" if not o.loads[-1].loads else "tainted" if o.forced else "warned"
+        for controls in LOADER_ON_VERSIONED.values()
+        for o in controls.values()
+    }
+    assert outcomes == {"refused", "tainted", "warned"}
+    page = " ".join(render(load_matrix()).split())
+    said = "refuse it, load it with a warning, or load it and force-taint the kernel"
+    assert page.count(said) == 2
+    assert "A measured cell ran the module" not in page
+
+
+# Nothing the page publishes is taken on trust: each field equals its source, or is an error.
+
+
+def _column(doc: dict, column: str) -> dict:
+    return next(p for p in doc["profiles"] if p["id"] == column)
+
+
+@pytest.mark.parametrize(
+    ("column", "field", "value"),
+    [
+        ("kg54-64-gcc", "checks", ["FAKE"]),
+        ("kg54-64-plain-gcc", "checks", ["FAKE"]),
+        ("kg54-64-roundtrip", "checks", ["FAKE"]),
+        ("kg54-64-gcov", "checks", ["GCOV_KERNEL"]),
+        ("kg54-64-gcc", "compiler", "gcc 9.9.9"),
+        ("kg54-64-gcc", "word", 32),
+        ("kg54-64-gcc", "access", ["console"]),
+        ("kg54-64-gcc", "guest", "kg44-64"),
+        ("kg54-64-plain-gcc", "route", "nokbuild"),
+        ("kg54-64-gcov", "base", "kg44-64"),
+        ("gcc-12", "title", "gcc 99"),
+    ],
+)
+def test_a_profile_field_that_is_not_its_sources_is_an_error(committed, column, field, value):
+    doc = json.loads(json.dumps(committed))
+    _column(doc, column)[field] = value
+    errors = validation_errors(doc)
+    assert len(errors) == 1, errors
+    assert f"profiles/{column}/{field}: {value!r}" in errors[0]
+
+
+def test_a_retired_column_cannot_turn_unsupported(committed):
+    doc = json.loads(json.dumps(committed))
+    _unsupported(doc, "kg54-64-gcc")
+    assert any("profiles/kg54-64-gcc/unsupported" in e for e in validation_errors(doc))
+
+
+@pytest.mark.parametrize(
+    ("column", "note"), [("kg2616-64-gcc", None), ("kg54-64-plain-gcc", "FINDINGS-5")]
+)
+def test_an_attribution_is_the_clearance_note_its_measured_cells_need(committed, column, note):
+    doc = json.loads(json.dumps(committed))
+    if note is None:
+        del _column(doc, column)["attribution"]
+    else:
+        _column(doc, column)["attribution"] = note
+    errors = validation_errors(doc)
+    assert len(errors) == 1, errors
+    assert f"profiles/{column}/attribution" in errors[0]
+
+
+@pytest.mark.parametrize("cell", [{"status": "untested"}, None], ids=["untested", "measured"])
+def test_a_cell_of_an_undeclared_column_is_an_error(committed, cell):
+    doc = json.loads(json.dumps(committed))
+    row = doc["cells"]["guest-reset-zeroes"]
+    row["kg99-64-gcc"] = cell or dict(row["kg54-64-gcc"])
+    errors = validation_errors(doc)
+    assert len(errors) == 1, errors
+    assert "cells/guest-reset-zeroes/kg99-64-gcc: undeclared column" in errors[0]
+
+
+def test_a_row_of_cells_for_an_undeclared_surface_is_an_error(committed):
+    doc = json.loads(json.dumps(committed))
+    doc["cells"]["guest-invented"] = {}
+    assert validation_errors(doc) == ["cells/guest-invented: undeclared surface"]
+
+
+def test_an_invented_surface_is_an_error_even_when_declared(committed):
+    doc = json.loads(json.dumps(committed))
+    doc["surfaces"].append({**doc["surfaces"][0], "id": "invented"})
+    doc["cells"]["invented"] = {}
+    assert any("surfaces/invented" in e for e in validation_errors(doc))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("title", "x"), ("control", True), ("venue", "bed"), ("contract", "t")]
+)
+def test_a_surface_field_that_is_not_the_tables_is_an_error(committed, field, value):
+    doc = json.loads(json.dumps(committed))
+    row = next(s for s in doc["surfaces"] if s["id"] == "guest-reset-zeroes")
+    row[field] = "tests/x.py::test_x" if field == "contract" else value
+    assert any(f"surfaces/guest-reset-zeroes/{field}" in e for e in validation_errors(doc))
+
+
+@pytest.mark.parametrize("axis", ["profiles", "surfaces"])
+def test_a_declared_twice_or_missing_entry_is_an_error(committed, axis):
+    doc = json.loads(json.dumps(committed))
+    entry = doc[axis][-1]
+    doc[axis].append(entry)
+    assert validation_errors(doc) == [f"{axis}/{entry['id']}: declared twice"]
+    doc[axis] = doc[axis][:-2]
+    assert any(f"{axis}/{entry['id']}: missing" in e for e in validation_errors(doc))
+
+
+@pytest.mark.parametrize(
+    ("row", "column", "field", "value"),
+    [
+        ("guest-reset-zeroes", "kg54-64-gcc", "as_of", "2026-12-20"),
+        ("guest-reset-zeroes", "kg54-64-gcc", "kernel_release", "9.9.9"),
+        ("guest-reset-zeroes", "kg54-64-gcc", "compiler_version", "9.9.9"),
+        ("guest-reset-zeroes", "kg54-64-gcc", "nodeid", "tests/x.py::test_x"),
+        ("methods-agree", "kg54-64-gcov", "as_of", "2026-13-40"),
+        ("methods-agree", "kg54-64-gcov", "control", CONTROL_SURFACE.contract),
+        ("parse-hits", "gcc-12", "control", None),
+        ("parse-hits", "gcc-12", "venue", "build"),
+    ],
+)
+def test_a_cell_field_its_row_or_column_contradicts_is_an_error(
+    committed, row, column, field, value
+):
+    doc = json.loads(json.dumps(committed))
+    doc["cells"][row][column][field] = value
+    errors = validation_errors(doc)
+    assert len(errors) == 1, errors
+    assert f"cells/{row}/{column}/{field}: {value!r}" in errors[0]
+
+
+def test_a_retired_cell_cannot_turn_broken(committed):
+    doc = json.loads(json.dumps(committed))
+    doc["cells"]["guest-reset-zeroes"]["kg54-64-gcc"].update(
+        status="measured-broken", outcome="failed", failure_summary="x"
+    )
+    errors = validation_errors(doc)
+    assert len(errors) == 1, errors
+    assert "cells/guest-reset-zeroes/kg54-64-gcc/status" in errors[0]
+
+
+# A test renamed in place: a live cell follows its row, a retired one stays what was run.
+
+
+def _rename_contract(monkeypatch, row_id: str, new_id: "str | None" = None) -> str:
+    """Rename *row_id*'s test in the table (and the row to *new_id*); return the new nodeid."""
+    row = next(s for s in SURFACES if s.id == row_id)
+    renamed = dataclasses.replace(row, id=new_id or row_id, contract=f"{row.contract}_renamed")
+    table = tuple(renamed if s is row else s for s in SURFACES)
+    monkeypatch.setattr(kmodcov_matrix, "SURFACES", table)
+    if row.control:
+        monkeypatch.setattr(kmodcov_matrix, "CONTROL_SURFACE", renamed)
+    return renamed.contract
+
+
+def _all_measured(matrix: dict) -> dict:
+    """*matrix* with every untested cell measured, as a run of the whole lane leaves it."""
+    doc = json.loads(json.dumps(matrix))
+    for s in doc["surfaces"]:
+        control = CONTROL_SURFACE.contract if s["venue"] == BED else None
+        ok = {**_OK, "nodeid": s["contract"], "venue": s["venue"], "control": control}
+        if s["venue"] == METHODS:
+            ok.update(base_release="5.4.302", base_compiler_version="9.4.0")
+        row = doc["cells"][s["id"]]
+        row.update({c: dict(ok) for c, cell in row.items() if cell["status"] == "untested"})
+    return doc
+
+
+def _live_measured(matrix: dict) -> "list[tuple[str, str]]":
+    live = {p["id"] for p in matrix["profiles"] if "lane" not in p}
+    return [
+        (row_id, column)
+        for row_id, row in matrix["cells"].items()
+        for column, cell in row.items()
+        if column in live and cell["status"] != "untested"
+    ]
+
+
+@pytest.mark.parametrize("fill", [False, True], ids=["as-committed", "all-measured"])
+@pytest.mark.parametrize(
+    "row_id",
+    ["guest-library-version", "guest-version-no-table", "methods-agree", "build-names-compiler"],
+)
+def test_a_test_renamed_in_place_validates_once_regenerated(committed, monkeypatch, row_id, fill):
+    before = _all_measured(committed) if fill else committed
+    assert validation_errors(before) == []
+    stale = [where for where in _live_measured(before) if where[0] == row_id]
+    new = _rename_contract(monkeypatch, row_id)
+    errors = [e for e in validation_errors(before) if e.startswith("cells/")]
+    assert len(errors) == len(stale)
+    for (row, column), error in zip(stale, errors, strict=True):
+        assert error.startswith(f"cells/{row}/{column}/nodeid: ")
+        assert "rewrite_matrix_axes" in error
+    rebuilt = build_matrix(json.loads(json.dumps(before)))
+    assert validation_errors(rebuilt) == []
+    want = json.loads(json.dumps(before["cells"]))
+    for row, column in stale:
+        want[row][column]["nodeid"] = new
+    assert rebuilt["cells"] == want
+
+
+@pytest.mark.parametrize("fill", [False, True], ids=["as-committed", "all-measured"])
+def test_a_renamed_control_validates_once_regenerated(committed, monkeypatch, fill):
+    before = _all_measured(committed) if fill else committed
+    bed = {s.id for s in SURFACES if s.venue == BED}
+    stale = [where for where in _live_measured(before) if where[0] in bed]
+    assert stale
+    new = _rename_contract(monkeypatch, CONTROL_SURFACE.id)
+    errors = validation_errors(before)
+    assert all("rewrite_matrix_axes" in e for e in errors), errors
+    assert len([e for e in errors if "/control: " in e]) == len(stale)
+    rebuilt = build_matrix(json.loads(json.dumps(before)))
+    assert validation_errors(rebuilt) == []
+    want = json.loads(json.dumps(before["cells"]))
+    for row, column in stale:
+        want[row][column]["control"] = new
+        if row == CONTROL_SURFACE.id:
+            want[row][column]["nodeid"] = new
+    assert rebuilt["cells"] == want
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("nodeid", "tests/x.py::test_x"),
+        ("venue", "roundtrip"),
+        ("control", CONTROL_SURFACE.contract),
+    ],
+)
+def test_regeneration_corrects_every_derived_field_of_a_live_cell(committed, field, value):
+    row, column = "guest-library-version", "kg54-64-plain-gcc"
+    full = _all_measured(committed)
+    doc = json.loads(json.dumps(full))
+    doc["cells"][row][column][field] = value
+    errors = validation_errors(doc)
+    assert len(errors) == 1, errors
+    assert f"cells/{row}/{column}/{field}: " in errors[0]
+    assert build_matrix(doc) == full
+
+
+def test_a_row_renamed_with_its_test_keeps_the_retired_cells_as_recorded(committed, monkeypatch):
+    _rename_contract(monkeypatch, "guest-library-version", "guest-library-renamed")
+    names = {"guest-library-version": "guest-library-renamed"}
+    monkeypatch.setattr(kmodcov_matrix, "RENAMED_ROWS", names)
+    rebuilt = build_matrix(json.loads(json.dumps(committed)))
+    assert validation_errors(rebuilt) == []
+    was = committed["cells"]["guest-library-version"]["kg54-64-gcc"]
+    assert rebuilt["cells"]["guest-library-renamed"]["kg54-64-gcc"] == was
+
+
+def _retired_data(monkeypatch, tmp_path, change) -> None:
+    data = json.loads(kmodcov_matrix.RETIRED_PATH.read_text(encoding="utf-8"))
+    change(next(e for e in data if e["id"] == "kg54-64-gcc"))
+    path = tmp_path / "retired.json"
+    path.write_text(json.dumps(data))
+    monkeypatch.setattr(kmodcov_matrix, "RETIRED_PATH", path)
+
+
+def test_a_retired_column_may_record_more_than_one_run(committed, monkeypatch, tmp_path):
+    row = "guest-reset-zeroes"
+
+    def second_run(entry):
+        first = entry["measured"][0]
+        later = {**first, "as_of": "2026-12-20", "nodeids": {row: first["nodeids"].pop(row)}}
+        entry["measured"].append(later)
+
+    _retired_data(monkeypatch, tmp_path, second_run)
+    doc = json.loads(json.dumps(committed))
+    doc["cells"][row]["kg54-64-gcc"]["as_of"] = "2026-12-20"
+    assert validation_errors(doc) == []
+
+
+@pytest.mark.parametrize("gap", ["measured", "nodeids"])
+def test_a_retired_cell_no_run_records_is_an_error(committed, monkeypatch, tmp_path, gap):
+    def remove(entry):
+        (entry if gap == "measured" else entry["measured"][0]).pop(gap)
+
+    _retired_data(monkeypatch, tmp_path, remove)
+    errors = validation_errors(committed)
+    assert len(errors) == 13
+    assert all("kg54-64-gcc: measured, but" in e for e in errors), errors

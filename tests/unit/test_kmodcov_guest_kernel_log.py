@@ -8,7 +8,16 @@ checked bare, behind a ``<N>`` log level and behind a printk timestamp.
 
 import pytest
 
-from tests._fixtures.kmodcov_kernel_log import kernel_log_faults
+from tests._fixtures.kmodcov_kernel_log import (
+    ABSENT_TAINT,
+    FORCED_MODULE,
+    diagnostics_mismatch,
+    forced_taint,
+    kernel_log_faults,
+    markers_pattern,
+    taint_file_absent,
+    taint_value,
+)
 
 FAULT_LINES = {
     "warn-on": "WARNING: at drivers/base/core.c:122 device_release+0x5c/0x70()",
@@ -91,3 +100,151 @@ def test_a_fault_spliced_onto_user_text_is_still_a_fault(line):
 )
 def test_modern_boot_banners_are_not_faults(line, prefix):
     assert kernel_log_faults(f"{prefix}{line}\n") == []
+
+
+# --- Symbol versions: the loader's diagnostics, and the forced-module taint ---
+
+VERSION_LINES = {
+    "no-version-for": 'otto_kmod_demo: no version for "struct_module" found: kernel tainted.',
+    "no-export-versions": "otto_kmodcov: No versions for exported symbols. Tainting kernel.",
+    "disagrees": "otto_kmod_demo: disagrees about version of symbol kmodcov_register",
+    "no-symbol-version": "otto_kmod_demo: no symbol version for kmodcov_register",
+    "unknown-symbol": "otto_kmod_demo: Unknown symbol kmodcov_register (err -22)",
+    "version-magic": (
+        "otto_kmod_demo: version magic '2.6.25.20 SMP mod_unload ' "
+        "should be '2.6.25.20 SMP mod_unload 686 '"
+    ),
+}
+
+
+@pytest.mark.parametrize("prefix", list(PREFIXES.values()), ids=list(PREFIXES))
+@pytest.mark.parametrize("line", list(VERSION_LINES.values()), ids=list(VERSION_LINES))
+def test_a_version_diagnostic_is_a_fault_of_the_suites(line, prefix):
+    assert kernel_log_faults(f"{prefix}{line}\n") == [f"{prefix}{line}"]
+
+
+def test_the_version_diagnostics_are_not_in_the_image_smokes_markers():
+    # The smoke loads its own module, built without versions, on every image.
+    for line in VERSION_LINES.values():
+        assert markers_pattern().search(line) is None, line
+
+
+def test_the_out_of_tree_taint_line_is_not_a_fault():
+    assert kernel_log_faults("otto_kmodcov: loading out-of-tree module taints kernel.\n") == []
+
+
+@pytest.mark.parametrize(
+    ("output", "taint"),
+    [("0", 0), ("4096\n", 4096), ("4098", 4098), (ABSENT_TAINT, None)],
+)
+def test_the_taint_value_is_read_or_absent(output, taint):
+    assert taint_value(output) == taint
+
+
+@pytest.mark.parametrize("output", ["", "cat: can't open", "12a"])
+def test_a_taint_value_that_is_neither_a_number_nor_absent_is_refused(output):
+    with pytest.raises(ValueError, match="taint"):
+        taint_value(output)
+
+
+def test_the_forced_bit_is_bit_one():
+    assert FORCED_MODULE == 2
+
+
+@pytest.mark.parametrize(
+    ("taint", "log", "forced"),
+    [
+        (0, "", False),
+        (4096, "otto_kmodcov: loading out-of-tree module taints kernel.\n", False),
+        (4098, "", True),
+        (2, "", True),
+        # Read from the kernel, the value is the evidence; the log is not consulted.
+        (4096, VERSION_LINES["no-version-for"] + "\n", False),
+        # No /proc/sys (the plain 2.6.16 images): the log is the evidence.
+        (None, "", False),
+        (None, "otto_kmodcov: loading out-of-tree module taints kernel.\n", False),
+        (None, VERSION_LINES["no-version-for"] + "\n", True),
+        (None, VERSION_LINES["no-export-versions"] + "\n", True),
+    ],
+)
+def test_forced_taint_reads_the_value_or_else_the_log(taint, log, forced):
+    assert forced_taint(taint, log) is forced
+
+
+def test_expected_diagnostics_match_one_to_one_with_or_without_an_err_suffix():
+    faults = [
+        "<4>[  3.1] otto_kmod_demo: disagrees about version of symbol kmodcov_register",
+        "<4>[  3.1] otto_kmod_demo: Unknown symbol kmodcov_register (err -22)",
+        "otto_kmod_demo: Unknown symbol __gcov_init",
+    ]
+    expected = [
+        "otto_kmod_demo: Unknown symbol __gcov_init",
+        "otto_kmod_demo: disagrees about version of symbol kmodcov_register",
+        "otto_kmod_demo: Unknown symbol kmodcov_register",
+    ]
+    assert diagnostics_mismatch(faults, expected) == ([], [])
+
+
+def test_an_unexpected_line_and_a_missing_one_are_both_named():
+    faults = [
+        "otto_kmod_demo: Unknown symbol kmodcov_register_all",
+        "WARNING: at kernel/module.c:1 x()",
+    ]
+    unexpected, missing = diagnostics_mismatch(
+        faults, ["otto_kmod_demo: Unknown symbol kmodcov_register"]
+    )
+    assert unexpected == faults
+    assert missing == ["otto_kmod_demo: Unknown symbol kmodcov_register"]
+
+
+def test_a_line_expected_once_and_printed_twice_is_unexpected_the_second_time():
+    line = "otto_kmod_demo: no symbol version for kmodcov_register"
+    assert diagnostics_mismatch([line, line], [line]) == ([line], [])
+
+
+@pytest.mark.parametrize(
+    ("release", "absent"),
+    [
+        ("2.6.16.62", True),
+        ("2.6.25.20", False),
+        ("2.6.32.71", False),
+        ("3.13.11", False),
+        ("6.17.13", False),
+    ],
+)
+def test_only_the_2_6_16_guests_have_no_taint_file(release, absent):
+    assert taint_file_absent(release) is absent
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # An independent fault on the line: never consumed by an expected diagnostic.
+        "BUG: corrupted state otto_kmod_demo: Unknown symbol kmodcov_register (err -22)",
+        # Another module whose name merely ends with the expected one.
+        "xotto_kmod_demo: Unknown symbol kmodcov_register",
+        "<4>[    3.1] my_otto_kmod_demo: Unknown symbol kmodcov_register",
+        # An errno suffix belongs to Unknown symbol lines only.
+        "otto_kmod_demo: disagrees about version of symbol kmodcov_register (err -22)",
+        # Text after the diagnostic.
+        "otto_kmod_demo: Unknown symbol kmodcov_register (err -22) and more",
+    ],
+)
+def test_an_expected_diagnostic_matches_only_its_whole_line(line):
+    expected = [
+        "otto_kmod_demo: Unknown symbol kmodcov_register",
+        "otto_kmod_demo: disagrees about version of symbol kmodcov_register",
+    ]
+    unexpected, _ = diagnostics_mismatch([line], expected)
+    assert unexpected == [line]
+
+
+@pytest.mark.parametrize("prefix", list(PREFIXES.values()), ids=list(PREFIXES))
+# 3.13 and 4.4 print (err 0) for a symbol nothing exports.
+@pytest.mark.parametrize("suffix", ["", " (err 0)", " (err -2)", " (err -22)"])
+def test_an_expected_unknown_symbol_matches_behind_any_kernel_prefix(prefix, suffix):
+    line = f"{prefix}otto_kmod_demo: Unknown symbol kmodcov_register{suffix}"
+    assert diagnostics_mismatch([line], ["otto_kmod_demo: Unknown symbol kmodcov_register"]) == (
+        [],
+        [],
+    )
