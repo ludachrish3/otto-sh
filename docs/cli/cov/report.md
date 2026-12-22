@@ -374,7 +374,9 @@ configure.
   tier colour to lend, and file rows tint neutral. The per-tier columns show
   that product's own numbers instead: on the directory page each tier's
   Line % counts only the lines the product's runs in that tier hit, and on
-  the file page each tier cell shows the product's hits in that tier.
+  the file page each tier cell shows the product's hits in that tier. The
+  file page's stats card shows the product's Line % per tier too, the same
+  figures as the file's row in the directory tree.
 
   A tier the product has no runs in reads `—` in the directory tree (the
   stats card says "no data"); a tier where it has runs but no hits reads

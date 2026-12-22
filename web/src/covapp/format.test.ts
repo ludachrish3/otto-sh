@@ -15,6 +15,7 @@ import {
   keyColumnLabel,
   lineInScope,
   lineTierHits,
+  pctOf,
   type RowFilter,
   rowCounts,
   scopeLine,
@@ -22,7 +23,7 @@ import {
 } from "./format";
 import { emptyStats, makeIndex, makeRun, tierSetsFor } from "./testUtils";
 import { EVERY_TIER, type TierSelection } from "./tiers";
-import type { FileChunk, Stats } from "./types";
+import type { FileChunk, IndexPayload, Stats } from "./types";
 
 describe("keyColumnLabel", () => {
   it("names both dimensions when a ticket and a context compose", () => {
@@ -212,7 +213,7 @@ describe("lineInScope", () => {
       },
       excluded: [],
     };
-    expect(focusedFileRow(onIndex, chunk, onAppScope)[0]?.line).toEqual([1, 3]);
+    expect(focusedFileRow(onIndex, chunk, onAppScope, EVERY_TIER)[0]?.line).toEqual([1, 3]);
   });
 
   it("contexts off: a product scope reads the line's product fold, no run map needed", () => {
@@ -342,7 +343,7 @@ describe("lineInScope", () => {
       },
       excluded: [],
     };
-    expect(focusedFileRow(index, chunk, appScope)[0]?.line).toEqual([1, 3]);
+    expect(focusedFileRow(index, chunk, appScope, EVERY_TIER)[0]?.line).toEqual([1, 3]);
   });
 });
 
@@ -770,5 +771,199 @@ describe("chunkTierRows under a tier selection", () => {
       branch: [1, 2],
       excluded: false,
     });
+  });
+});
+
+/** A file's `product_tier_sets` for one product, built from raw evidence and
+ * the run table, never through `lineTierHits`: each item is one line's (or,
+ * for branches later, one branch's) recorded `run` map and `product` fold;
+ * its signature is the `+`-joined tier indices (in `tier_order`) of the
+ * product's tiers that hit it. Contexts on: the tiers of the product's runs
+ * with a positive `run` entry. Contexts off: the tiers with a positive
+ * `product[product]` entry. */
+function tierSetsOf(
+  index: IndexPayload,
+  product: string,
+  items: {
+    run?: Record<string, number> | undefined;
+    product?: Record<string, Record<string, number>> | undefined;
+  }[],
+  contexts: boolean,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const item of items) {
+    const hit = new Set<string>();
+    if (contexts) {
+      for (const run of index.runs) {
+        if (run.product === product && (item.run?.[String(run.id)] ?? 0) > 0) hit.add(run.tier);
+      }
+    } else {
+      for (const [tier, n] of Object.entries(item.product?.[product] ?? {})) {
+        if (n > 0) hit.add(tier);
+      }
+    }
+    const sig = index.tier_order
+      .map((tier, i) => (hit.has(tier) ? String(i) : null))
+      .filter((p) => p !== null)
+      .join("+");
+    if (sig !== "") out[sig] = (out[sig] ?? 0) + 1;
+  }
+  return out;
+}
+
+// The file page's card for a bare product: one row per tier (as the directory
+// card's `focusedTreeRow`), then the summary. Tiers: app runs in system (run 1),
+// unit (run 2) and manual (run 3, never hits anything); perf has no app run.
+// Run 4 is a productless system run.
+describe("focusedFileRow under a bare product", () => {
+  const baseRuns = [
+    makeRun({ id: 1, label: "h1/app", tier: "system", product: "app" }),
+    makeRun({ id: 2, label: "h2/app", tier: "unit", product: "app" }),
+    makeRun({ id: 3, label: "h3/app", tier: "manual", product: "app" }),
+    makeRun({ id: 4, label: "system", tier: "system", product: "" }),
+  ];
+  const build = (contexts: boolean) =>
+    makeIndex({
+      tier_order: ["system", "unit", "manual", "perf"],
+      tier_colors: { system: "green", unit: "blue", manual: "tan", perf: "red" },
+      products: ["app"],
+      runs: baseRuns,
+      breakdown: { contexts, products: true },
+    });
+  const lineOf = (
+    runs: Record<string, number>,
+    fold: Record<string, Record<string, number>>,
+    contexts: boolean,
+  ) => ({
+    hits: { system: 1 },
+    branches: [],
+    state: null as null,
+    ...(contexts ? { run: runs } : { product: fold }),
+  });
+  // L1 hit in system and unit, L2 in system only, L3 by nobody, L4 only by the
+  // productless run (no app hit).
+  const chunkFor = (contexts: boolean): FileChunk => ({
+    stamp: "stamp-1",
+    chunk: "a.c",
+    path: "a.c",
+    source: "a\nb\nc\nd\n",
+    lines: {
+      "1": lineOf({ "1": 2, "2": 1 }, { app: { system: 2, unit: 1 } }, contexts),
+      "2": lineOf({ "1": 1 }, { app: { system: 1 } }, contexts),
+      "3": { hits: {}, branches: [], state: null },
+      "4": {
+        hits: { system: 1 },
+        branches: [],
+        state: null,
+        ...(contexts ? { run: { "4": 1 } } : {}),
+      },
+    },
+    excluded: [],
+  });
+  const scopeOf = (contexts: boolean, selection: TierSelection) => {
+    const index = build(contexts);
+    const scope = resolveScope(index, null, "app", selection, { contextsRecorded: contexts });
+    if (scope === undefined) throw new Error("unresolved");
+    return { index, scope };
+  };
+
+  for (const contexts of [true, false]) {
+    it(`contexts ${contexts ? "on" : "off"}: leads with each tier's own line count, then the summary`, () => {
+      const { index, scope } = scopeOf(contexts, EVERY_TIER);
+      const rows = focusedFileRow(index, chunkFor(contexts), scope, EVERY_TIER);
+      expect(rows.map((r) => r.key)).toEqual(["system", "unit", "manual", "perf", "ctx"]);
+      // L1 is hit in two tiers: it counts in each.
+      expect(rows.map((r) => r.line)).toEqual([[2, 4], [1, 4], [0, 4], null, [2, 4]]);
+      expect(rows.map((r) => r.branch)).toEqual([null, null, null, null, null]);
+      expect(rows.map((r) => r.excluded ?? false)).toEqual([false, false, false, false, false]);
+      expect(rows[4]?.dotColor).toBeUndefined();
+    });
+
+    it(`contexts ${contexts ? "on" : "off"}: a tier the picker leaves out keeps its figure, dimmed`, () => {
+      const unitOnly: TierSelection = { indices: new Set([1]), hideAsserted: false };
+      const { index, scope } = scopeOf(contexts, unitOnly);
+      const rows = focusedFileRow(index, chunkFor(contexts), scope, unitOnly);
+      expect(rows.map((r) => r.line)).toEqual([[2, 4], [1, 4], [0, 4], null, [1, 4]]);
+      expect(rows.map((r) => r.excluded ?? false)).toEqual([true, false, true, true, false]);
+    });
+
+    it(`contexts ${contexts ? "on" : "off"}: a picker that leaves the product no runs keeps every figure, all dimmed`, () => {
+      const perfOnly: TierSelection = { indices: new Set([3]), hideAsserted: false };
+      const { index, scope } = scopeOf(contexts, perfOnly);
+      expect(scope.emptiedBySelection).toBe(true);
+      const rows = focusedFileRow(index, chunkFor(contexts), scope, perfOnly);
+      expect(rows.map((r) => r.line)).toEqual([[2, 4], [1, 4], [0, 4], null, [0, 4]]);
+      expect(rows.map((r) => r.excluded ?? false)).toEqual([true, true, true, false, false]);
+    });
+
+    it(`contexts ${contexts ? "on" : "off"}: the card and the file's tree row show the same per-tier Line %, under each tier pin`, () => {
+      const unitOnly: TierSelection = { indices: new Set([1]), hideAsserted: false };
+      const perfOnly: TierSelection = { indices: new Set([3]), hideAsserted: false };
+      const chunk = chunkFor(contexts);
+      for (const selection of [EVERY_TIER, unitOnly, perfOnly]) {
+        const { index, scope } = scopeOf(contexts, selection);
+        // The tree side comes from the evidence, not from literals.
+        const stats = emptyStats({
+          lines: {
+            tier_sets: {},
+            total: Object.keys(chunk.lines).length,
+            hit: 0,
+            per_tier: {},
+            asserted_per_tier: {},
+            asserted_only: 0,
+          },
+          product_tier_sets: {
+            app: tierSetsOf(
+              index,
+              "app",
+              Object.values(chunk.lines).map((l) => ({ run: l.run, product: l.product })),
+              contexts,
+            ),
+          },
+        });
+        const tree = focusedTreeRow(index, stats, scope, selection);
+        const card = focusedFileRow(index, chunk, scope, selection);
+        const pcts = (rows: typeof tree) => rows.map((r) => [r.key, pctOf(r.line ?? "na")]);
+        expect(pcts(card)).toEqual(pcts(tree));
+        expect(card.map((r) => [r.line, r.excluded ?? false])).toEqual(
+          tree.map((r) => [r.line, r.excluded ?? false]),
+        );
+      }
+      // Literal anchor, so the two sides cannot be wrong together.
+      const { index, scope } = scopeOf(contexts, EVERY_TIER);
+      expect(focusedFileRow(index, chunk, scope, EVERY_TIER).map((r) => r.line)).toEqual([
+        [2, 4],
+        [1, 4],
+        [0, 4],
+        null,
+        [2, 4],
+      ]);
+    });
+  }
+
+  it("a context with runs in two tiers, and a context with a product, keep the single-row card", () => {
+    const index = makeIndex({
+      tier_order: ["system", "unit"],
+      products: ["app"],
+      runs: [
+        makeRun({ id: 1, label: "nightly", tier: "system", product: "app" }),
+        makeRun({ id: 2, label: "nightly", tier: "unit", product: "app" }),
+      ],
+    });
+    const chunk: FileChunk = {
+      stamp: "stamp-1",
+      chunk: "a.c",
+      path: "a.c",
+      source: "a\n",
+      lines: { "1": { hits: { system: 1 }, branches: [], state: null, run: { "1": 1, "2": 1 } } },
+      excluded: [],
+    };
+    for (const product of [null, "app"]) {
+      const scope = resolveScope(index, "nightly", product, EVERY_TIER, { contextsRecorded: true });
+      if (scope === undefined) throw new Error("unresolved");
+      const rows = focusedFileRow(index, chunk, scope, EVERY_TIER);
+      expect(rows.map((r) => r.key)).toEqual(["ctx"]);
+      expect(rows[0]?.line).toEqual([1, 1]);
+    }
   });
 });
