@@ -173,6 +173,11 @@
       "contract": "tests/conformance/test_path_home_contract.py::test_a_relative_path_is_taken_from_the_home"
     },
     {
+      "id": "transfer-path-relative-user",
+      "title": "transfer: with a user named, a relative remote path is taken from their home",
+      "contract": "tests/conformance/test_path_home_user_contract.py::test_a_relative_path_is_taken_from_the_named_user_s_home"
+    },
+    {
       "id": "transfer-path-tilde",
       "title": "transfer: `~` in a remote path is the login's home, and `~name` is refused",
       "contract": "tests/conformance/test_path_home_contract.py::test_a_tilde_is_the_home_and_a_named_home_is_refused"
@@ -17833,6 +17838,300 @@
           {
             "element": "zephyr44_llext",
             "probed": "tests/conformance/test_path_home_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      }
+    },
+    "transfer-path-relative-user": {
+      "busybox-1.16.1": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-22",
+        "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1161:telnet:nc]); tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1161:telnet:shell])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1161",
+            "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1161:telnet:nc])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.21.1": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-22",
+        "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1211:telnet:nc]); tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1211:telnet:shell])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1211",
+            "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1211:telnet:nc])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.28.1": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-22",
+        "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1281:telnet:nc]); tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1281:telnet:shell])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1281",
+            "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1281:telnet:nc])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.31.0": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-22",
+        "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1310:telnet:nc]); tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1310:telnet:shell])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1310",
+            "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1310:telnet:nc])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "busybox-1.35.0": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-22",
+        "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1350:console:shell]); tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1350:ssh:nc]); tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1350:ssh:shell]); tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1350:telnet:nc]); tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1350:telnet:shell])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "bb1350",
+            "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-busybox[bb1350:console:shell])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "gnu": {
+        "status": "measured-broken",
+        "nodeid": "tests/conformance/test_path_home_user_contract.py::test_a_relative_path_is_taken_from_the_named_user_s_home",
+        "venue": "bed",
+        "as_of": "2026-12-22",
+        "observed_on": [
+          "test1",
+          "test2",
+          "test3",
+          "test4"
+        ],
+        "observed_cells": [
+          {
+            "cell_label": "bed-unix[test1:ssh:scp]",
+            "element": "test1",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `scp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test1:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:ftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "ftp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `ftp` take a relative remote path from when a user is named: whose home the file is in and whose it is, inside as_user() for each user with a login of their own",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test2:console:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:scp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `scp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test2:console:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:console:sftp]",
+            "element": "test2",
+            "term": "console",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `sftp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test2:console:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:ftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "ftp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `ftp` take a relative remote path from when a user is named: whose home the file is in and whose it is, inside as_user() for each user with a login of their own",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test2:ssh:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:nc]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "where put() and get() over `nc` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test2:ssh:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:scp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `scp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test2:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:ssh:sftp]",
+            "element": "test2",
+            "term": "ssh",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `sftp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test2:ssh:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:ftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "ftp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `ftp` take a relative remote path from when a user is named: whose home the file is in and whose it is, inside as_user() for each user with a login of their own",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test2:telnet:ftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:nc]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "nc",
+            "outcome": "passed",
+            "observable": "where put() and get() over `nc` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test2:telnet:nc]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:scp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `scp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test2:telnet:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test2:telnet:sftp]",
+            "element": "test2",
+            "term": "telnet",
+            "transfer": "sftp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `sftp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test2:telnet:sftp]]"
+          },
+          {
+            "cell_label": "bed-unix[test3:ssh:scp]",
+            "element": "test3",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `scp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test3:ssh:scp]]"
+          },
+          {
+            "cell_label": "bed-unix[test4:ssh:scp]",
+            "element": "test4",
+            "term": "ssh",
+            "transfer": "scp",
+            "outcome": "xfailed",
+            "observable": "where put() and get() over `scp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own",
+            "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test4:ssh:scp]]"
+          }
+        ],
+        "not_observable": [],
+        "observable": "where put() and get() over `ftp` take a relative remote path from when a user is named: whose home the file is in and whose it is, inside as_user() for each user with a login of their own (on test2) | where put() and get() over `nc` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy (on test2) | where put() and get() over `scp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own (on test4) | where put() and get() over `scp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy (on test1, test2, test3) | where put() and get() over `scp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy (on test2) | where put() and get() over `sftp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for each user with a login of their own and root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy (on test2) | where put() and get() over `sftp` take a relative remote path from when a user is named: whose home the file is in and whose it is, with user= for root, and inside as_user() for each user with a login of their own; and how each fails today where the user's home does not exist, with user= for each user reached through a login proxy (on test2)",
+        "positive_control": "tests/conformance/test_path_home_user_contract.py::test_control_a_file_in_the_login_s_home_is_refused[bed-unix[test1:ssh:scp]]",
+        "failure_summary": "bed-unix[test1:ssh:scp]: call: expected failure -- inside as_user(), scp takes a relative remote path from the login's home, and moves the file as the login (#2306); bed-unix[test2:console:ftp]: call: expected failure -- inside as_user(), ftp takes a relative remote path from the login's home, and moves the file as the login (#2306); bed-unix[test2:console:scp]: call: expected failure -- inside as_user(), scp takes a relative remote path from the login's home, and moves the file as the login (#2306); bed-unix[test2:console:sftp]: call: expected failure -- inside as_user(), sftp takes a relative remote path from the login's home, and moves the file as the login (#2306); bed-unix[test2:ssh:ftp]: call: expected failure -- inside as_user(), ftp takes a relative remote path from the login's home, and moves the file as the login (#2306); bed-unix[test2:ssh:scp]: call: expected failure -- inside as_user(), scp takes a relative remote path from the login's home, and moves the file as the login (#2306); bed-unix[test2:ssh:sftp]: call: expected failure -- inside as_user(), sftp takes a relative remote path from the login's home, and moves the file as the login (#2306); bed-unix[test2:telnet:ftp]: call: expected failure -- inside as_user(), ftp takes a relative remote path from the login's home, and moves the file as the login (#2306); bed-unix[test2:telnet:scp]: call: expected failure -- inside as_user(), scp takes a relative remote path from the login's home, and moves the file as the login (#2306); bed-unix[test2:telnet:sftp]: call: expected failure -- inside as_user(), sftp takes a relative remote path from the login's home, and moves the file as the login (#2306); bed-unix[test3:ssh:scp]: call: expected failure -- inside as_user(), scp takes a relative remote path from the login's home, and moves the file as the login (#2306); bed-unix[test4:ssh:scp]: call: expected failure -- inside as_user(), scp takes a relative remote path from the login's home, and moves the file as the login (#2306)"
+      },
+      "zephyr-2.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-22",
+        "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr27_fat",
+            "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-3.7": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-22",
+        "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console]); tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console]); tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console]); tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr37_fat",
+            "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_lfs",
+            "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_nofs",
+            "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr37_llext",
+            "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          }
+        ]
+      },
+      "zephyr-4.4": {
+        "status": "not-observable",
+        "venue": "bed",
+        "as_of": "2026-12-22",
+        "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console]); tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
+        "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
+        "observed_on": [],
+        "observed_cells": [],
+        "not_observable": [
+          {
+            "element": "zephyr44_lfs",
+            "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console])",
+            "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
+          },
+          {
+            "element": "zephyr44_llext",
+            "probed": "tests/conformance/test_path_home_user_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console])",
             "probe_result": "False -- the contract declares this drawn cell outside its applicable domain"
           }
         ]

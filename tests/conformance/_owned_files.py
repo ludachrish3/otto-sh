@@ -36,7 +36,9 @@ inside a judged part.
 REMOVAL RUNS IN ``finally``, elevated, with ``rm`` rather than ``rm -f`` (a
 success says a file was there and is not now; ``tests/conformance/_controls.py``,
 ``remove_command``), and the path is read once more after it: a removal that
-answers success and leaves the file is a failure. Judged only once the body
+answers success and leaves the file is a failure. A caller that judges for itself
+what became of its file has whatever is at the path removed instead
+(:func:`owned_file`'s *removes_anything*). Judged only once the body
 has passed; when the body failed, its exception is the one raised and a
 cleanup failure is logged beside it, never in its place.
 
@@ -47,13 +49,15 @@ vocabulary spells it, and no Zephyr board has accounts).
 import contextlib
 import dataclasses
 import logging
+import re
 import shlex
-from collections.abc import AsyncIterator, Awaitable, Callable
-from pathlib import Path, PurePath
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from pathlib import Path, PurePath, PurePosixPath
 from typing import NoReturn
 
 from otto.host.host import BaseHost
 from otto.result import CommandResult
+from otto.utils import WaitTimeoutError, wait_for_async
 from tests.conformance._controls import removal_answers, removal_succeeded, remove_command
 from tests.conformance._framing import clean, judge_removals
 from tests.conformance._halves import (
@@ -341,9 +345,10 @@ async def _removed(
     """Remove what is at *path* with *command*, elevated; why it is not cleanly gone, or
     ``None``. Never raises.
 
-    A success says something was there (``rm``, never ``rm -f``), and the path
-    is read once more after it (:func:`present`): a removal that answers
-    success and leaves anything is a failure.
+    What a success says of the path before it is *command*'s own: a plain ``rm`` or
+    ``rm -r`` fails where nothing was there, and :data:`WHOLE_REMOVAL_TEMPLATE` does not.
+    Either way the path is read once more after it (:func:`present`): a removal that
+    answers success and leaves anything is a failure.
     """
     label = cell_label(resolved)
     try:
@@ -381,29 +386,53 @@ async def _removed_on_exit(
         raise OwnedFileError(left)
 
 
+WHOLE_REMOVAL_TEMPLATE = "rm -rf {path}"
+"""Removes whatever is at a path: a directory with everything in it, a symbolic link and
+never what it leads to; nothing there is a success too. THE ONE SPELLING, for a path the
+caller vouches is its own."""
+
+
 @contextlib.asynccontextmanager
 async def owned_file(
-    setup: BaseHost, resolved: ResolvedCell, scratch: Path, *, owner: str, mode: int = OWNER_ONLY
+    setup: BaseHost,
+    resolved: ResolvedCell,
+    scratch: Path,
+    *,
+    owner: str,
+    mode: int = OWNER_ONLY,
+    name: "str | None" = None,
+    removes_anything: bool = False,
 ) -> AsyncIterator[OwnedFile]:
     """A file under *scratch* owned by *owner* with *mode* (600 by default), proved, and
-    removed on exit.
+    removed on exit. Named *name* where one is given, else a fresh name of its own.
 
     Created exclusively (``set -C``): a name that is already taken fails the
     fixture and nothing is removed. Its removal is armed once this call made
     it, so a failed owner, mode or read proof still removes it. *setup* is the
     host from :func:`setup_host`. No call passes ``user=``.
 
+    With *removes_anything* the exit removes whatever is at that exact path by then, a
+    directory or a link put in the file's place included, and a file already gone is no
+    failure: for a caller that judges in the body what became of the file.
+
     Raises:
         OwnedFileError: creating or proving the file failed (before the body
             runs), or the body passed and the file could not be removed.
     """
     file = OwnedFile(
-        path=scratch / f"{fresh_token()}.secret", token=fresh_token(), owner=owner, mode=mode
+        path=scratch / (name or f"{fresh_token()}.secret"),
+        token=fresh_token(),
+        owner=owner,
+        mode=mode,
     )
     words = resolved.vocabulary
     path = quoted(words, file.path)
     await _created(setup, resolved, file.path, f"umask 077 && set -C && echo {file.token} > {path}")
-    removal = remove_command(words, file.path)
+    removal = (
+        WHOLE_REMOVAL_TEMPLATE.format(path=path)
+        if removes_anything
+        else remove_command(words, file.path)
+    )
     async with _removed_on_exit(file.path, lambda: _removed(setup, resolved, file.path, removal)):
         await _owned_and_moded(setup, resolved, file)
         await _prove_read(setup, resolved, file)
@@ -473,6 +502,151 @@ async def present(setup: BaseHost, resolved: ResolvedCell, path: PurePath) -> bo
     return False
 
 
+NAME_TEST = "[ -L {path} ] || [ -e {path} ]"
+"""Whether anything is at a name, a symbolic link that leads nowhere included, which
+``test -e`` alone does not see: THE ONE TEST of a name rather than of what it leads to."""
+
+FILE_KIND, DIR_KIND, LINK_KIND = "f", "d", "l"
+"""What :func:`found_names` says is at a name: a regular file, a directory, a symbolic link
+(not followed). Any other kind is another letter."""
+
+
+@dataclasses.dataclass(frozen=True)
+class FoundName:
+    """Something at one of the names a search was made for."""
+
+    path: PurePath
+    kind: str
+    """:data:`FILE_KIND`, :data:`DIR_KIND`, :data:`LINK_KIND`, or another letter."""
+
+
+_FOUND_LINE = re.compile(r"([a-zA-Z]) (/.*)")
+
+_SEARCH_WAIT_S = 10.0
+"""How long :func:`found_names` goes on for a search nothing vanished under."""
+
+
+_FIND_FAILED_STATUS = 1
+"""The status GNU ``find`` ends with when it complained of something and went on to the end."""
+
+
+def search_command(
+    words: Vocabulary,
+    names: "Sequence[str]",
+    *,
+    directories: "Sequence[PurePath]",
+    under: PurePath,
+) -> str:
+    """The one command :func:`found_names` sends: a line ``<kind> <path>`` for each thing
+    found, and :data:`LISTED` last only where ``find`` succeeded, whose status is its own."""
+    within = " ".join(quoted(words, directory) for directory in directories)
+    wanted = " ".join(shlex.quote(name) for name in names)
+    either = " -o ".join(f"-name {shlex.quote(name)}" for name in names)
+    body = (
+        f"for d in {within}; do for n in {wanted}; do "
+        'p="$d/$n"; ' + NAME_TEST.format(path='"$p"') + "; case $? in "
+        '0) if [ -L "$p" ]; then k=l; elif [ -d "$p" ]; then k=d; '
+        'elif [ -f "$p" ]; then k=f; else k=o; fi; echo "$k $p";; '
+        f'{words.absent_exit_status}) ;; *) echo "unread $p";; esac; done; done; '
+        f"find {quoted(words, under)} -ignore_readdir_race -mindepth 1 \\( {either} \\) "
+        f"-printf '%y %p\\n' 2>&1 && echo {LISTED}"
+    )
+    return f"sh -c {shlex.quote(body)}"
+
+
+async def found_names(
+    setup: BaseHost,
+    resolved: ResolvedCell,
+    names: "Sequence[str]",
+    *,
+    directories: "Sequence[PurePath]",
+    under: PurePath,
+) -> "list[FoundName]":
+    """Everything at one of *names*, as root sees it, in one elevated call: directly in one of
+    *directories* (one that does not exist holds nothing), and at any depth below *under*.
+
+    GNU userlands only (``find -printf``). Only a search ``find`` itself calls a success is
+    read. Another process may remove things below *under* meanwhile:
+    ``-ignore_readdir_race`` passes over a name gone before ``find`` looked at it, and a
+    directory gone between that look and its listing, which the option does not promise to
+    cover, makes ``find`` fail; where that is all it complains of, the whole search is made
+    again. Only a directory that is gone is: one replaced by a file meanwhile ("Not a
+    directory") is refused like any other complaint.
+
+    Raises:
+        OwnedFileError: the search failed otherwise, or something vanished under every one,
+            or the answer holds anything it cannot account for: a test that answered neither
+            yes nor no, another complaint of ``find``'s, or no end.
+    """
+    command = search_command(resolved.vocabulary, names, directories=directories, under=under)
+    asked = await _searched_whole(setup, resolved, command, under)
+    found: "dict[PurePath, FoundName]" = {}
+    try:
+        lines = listed_names(asked.output)
+    except ValueError:
+        _refuse(resolved, "searching for the names", asked)
+    for line in lines:
+        said = _FOUND_LINE.fullmatch(line)
+        if said is not None:
+            # A name in / is spelled with two slashes, which PurePosixPath keeps.
+            path = PurePosixPath(re.sub("^/+", "/", said[2]))
+            if path.name in names and (path.parent in directories or under in path.parents):
+                found[path] = FoundName(path, said[1])
+                continue
+        _refuse(resolved, f"searching for the names answered {line!r}", asked)
+    return sorted(found.values(), key=lambda one: str(one.path))
+
+
+async def _searched_whole(
+    setup: BaseHost, resolved: ResolvedCell, command: str, under: PurePath
+) -> CommandResult:
+    """The answer of the search *command*, status 0, made again while it ends with
+    :data:`_FIND_FAILED_STATUS` and complains only of directories gone below *under*. Any
+    other status, a killed search's included, is refused at once.
+
+    Raises:
+        OwnedFileError: it failed otherwise, or something vanished under every search.
+    """
+    vanished = re.compile(rf"find: \W?{re.escape(str(under))}/.+: No such file or directory")
+    answers: "list[CommandResult]" = []
+
+    async def whole() -> bool:
+        asked = await as_root(setup, resolved, command)
+        answers.append(asked)
+        if asked.retcode == 0:
+            return True
+        lines = [line for line in asked.output.split("\n") if line]
+        complaints = [line for line in lines if _FOUND_LINE.fullmatch(line) is None]
+        only_gone = bool(complaints) and all(vanished.fullmatch(line) for line in complaints)
+        if asked.retcode != _FIND_FAILED_STATUS or not only_gone:
+            _refuse(resolved, "searching for the names failed", asked)
+        return False
+
+    try:
+        await wait_for_async(whole, _SEARCH_WAIT_S, on_timeout="never whole")
+    except WaitTimeoutError:
+        _refuse(resolved, "something vanished under every search for the names", answers[-1])
+    return answers[-1]
+
+
+async def remove_found(
+    setup: BaseHost, resolved: ResolvedCell, found: "Sequence[FoundName]"
+) -> "list[str]":
+    """Remove what is at each of *found*, as root, what is deepest first; why any is not
+    cleanly gone, empty where all are. Never raises. A directory goes with everything in
+    it. The caller vouches that each path is its own."""
+    left: "list[str]" = []
+    for one in sorted(found, key=lambda one: len(one.path.parts), reverse=True):
+        if one.kind == DIR_KIND:
+            removal = WHOLE_REMOVAL_TEMPLATE.format(path=quoted(resolved.vocabulary, one.path))
+        else:
+            removal = remove_command(resolved.vocabulary, Path(one.path))
+        why = await _removed(setup, resolved, one.path, removal)
+        if why is not None:
+            left.append(why)
+    return left
+
+
 async def entries(setup: BaseHost, resolved: ResolvedCell, path: PurePath) -> "list[str] | None":
     """The names in the directory at *path*, as root lists them, sorted; ``None`` where
     nothing is there.
@@ -490,6 +664,22 @@ async def entries(setup: BaseHost, resolved: ResolvedCell, path: PurePath) -> "l
         return listed_names(listed.output)
     except ValueError:
         _refuse(resolved, f"root could not list {path}", listed)
+
+
+def holds_exactly(
+    state: "FileState | None", owner: str, token: str, mode: "int | None" = None
+) -> bool:
+    """Whether *state* is a file of *owner* holding exactly :func:`file_bytes` of *token*,
+    its size included (a read's output drops a last newline, so its text alone does not show
+    one that is missing), with *mode* where one is given: THE ONE TEST of a file's owner and
+    bytes."""
+    owed = file_bytes(token)
+    return (
+        state is not None
+        and (state.owner, state.size) == (owner, len(owed))
+        and read_back(state) == owed
+        and (mode is None or state.mode == mode)
+    )
 
 
 async def file_state(setup: BaseHost, resolved: ResolvedCell, path: PurePath) -> "FileState | None":

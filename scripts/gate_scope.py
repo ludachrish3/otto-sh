@@ -708,6 +708,13 @@ SPECIAL_TREES = [
         ["make conformance-bed"],
         ["make conformance-bed"],
     ),
+    # The relative path contract for a named user is bed-only because a hermetic cell's
+    # users are stand-ins with no home of their own.
+    (
+        "tests/conformance/test_path_home_user_contract.py",
+        ["make conformance-bed"],
+        ["make conformance-bed"],
+    ),
     # The container stop contract draws only the bed's container cells, so it is bed-only too.
     (
         "tests/conformance/test_failure_container_stop_contract.py",

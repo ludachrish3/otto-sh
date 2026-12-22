@@ -24,13 +24,16 @@ BED = "bed"
 #: hermetic venue ``tests/conformance/conftest.py`` does not collect it at all: an
 #: item there could only fail, and a domain excluding every hermetic cell would
 #: trip the conftest's empty-domain refusal, which stays as it is for every other
-#: module. ``scripts/gate_scope.py`` routes each to the bed lane alone, and
+#: module. The relative path contract for a named user is here because a hermetic
+#: cell's users are stand-ins with no home of their own for a path to be taken from.
+#: ``scripts/gate_scope.py`` routes each to the bed lane alone, and
 #: ``tests/unit/scripts/test_gate_scope.py`` holds the two to each other.
 BED_ONLY_MODULES: "tuple[str, ...]" = (
     "test_frame_login_contract.py",
     "test_identity_login_contract.py",
     "test_identity_transfer_contract.py",
     "test_put_placement_contract.py",
+    "test_path_home_user_contract.py",
     "test_failure_container_stop_contract.py",
 )
 

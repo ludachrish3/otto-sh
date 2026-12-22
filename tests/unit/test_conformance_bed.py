@@ -97,6 +97,7 @@ from tests.conformance import test_options_contract as _options_contract
 from tests.conformance import test_output_contract as _output_contract
 from tests.conformance import test_path_contract as _path_contract
 from tests.conformance import test_path_home_contract as _path_home_contract
+from tests.conformance import test_path_home_user_contract as _path_home_user_contract
 from tests.conformance import test_state_contract as _state_contract
 from tests.conformance import test_terminal_contract as _terminal_contract
 from tests.conformance import test_timeout_contract as _timeout_contract
@@ -1968,6 +1969,12 @@ PATH_DOMAIN_BED = [
 #: the path domain, every one but the Zephyr guests' (23 cells).
 PATH_HOME_DOMAIN_BED = [label for label in PATH_DOMAIN_BED if not label.startswith("bed-zephyr")]
 
+#: The bed cells the relative path contract for a named user runs on: the home path
+#: domain's, without the BusyBox guests, which declare no user to name (14 cells).
+PATH_HOME_USER_DOMAIN_BED = [
+    label for label in PATH_HOME_DOMAIN_BED if label.startswith("bed-unix")
+]
+
 #: The hermetic cells the home path contracts run on: the loopback ssh host's.
 PATH_HOME_DOMAIN_HERMETIC = ["loopback-ssh[loopback:ssh:scp]", "loopback-ssh[loopback:ssh:sftp]"]
 
@@ -2000,12 +2007,14 @@ def _domain(
         (_path_contract, "hermetic", PATH_DOMAIN_HERMETIC),
         (_path_home_contract, "bed", PATH_HOME_DOMAIN_BED),
         (_path_home_contract, "hermetic", PATH_HOME_DOMAIN_HERMETIC),
+        (_path_home_user_contract, "bed", PATH_HOME_USER_DOMAIN_BED),
     ],
     ids=[
         "path on the bed",
         "path on the hermetic venue",
         "home on the bed",
         "home on the hermetic venue",
+        "a named user's home on the bed",
     ],
 )
 def test_a_path_contract_runs_on_its_pinned_cells(module, venue, pinned, monkeypatch):

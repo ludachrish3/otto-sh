@@ -44,7 +44,7 @@ from tests.conformance._options import (
     owed_refusal,
     value_mismatch,
 )
-from tests.conformance._resolved import ELEVATION, ResolvedCell, Target
+from tests.conformance._resolved import ELEVATION, OWN_LOGIN, ResolvedCell, Target
 from tests.conformance._sample import cell_label
 
 
@@ -141,11 +141,17 @@ def root_target(resolved: ResolvedCell) -> "Target | None":
     return next((t for t in resolved.targets if t.reached_by == ELEVATION), None)
 
 
-def root_refused_on_console(resolved: ResolvedCell) -> bool:
-    """Whether otto refuses a transfer as root on *resolved*: on a console, where the cell
-    declares root's credential, otto would sign in as root, and a console carries every
-    transfer on its one session as its login (``UnixHost._refuse_console_transfer``)."""
-    return on_console(resolved) and resolved.root_by_name
+def refused_on_console(resolved: ResolvedCell, target: Target) -> bool:
+    """Whether otto refuses a transfer as *target* on *resolved*: on a console, for an account
+    otto would sign in as, since a console carries every transfer on its one session as its
+    login (``UnixHost._refuse_console_transfer``). That is a user with a login of their own,
+    and root where the cell declares root's credential (``root_by_name``), which otto logs in
+    with before elevating (``elevated_transfer.elevates_now``). THE ONE RULE."""
+    if not on_console(resolved):
+        return False
+    if target.reached_by == ELEVATION:
+        return resolved.root_by_name
+    return target.reached_by == OWN_LOGIN
 
 
 def asks_the_login(resolved: ResolvedCell) -> bool:

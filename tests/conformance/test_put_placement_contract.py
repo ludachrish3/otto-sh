@@ -78,11 +78,12 @@ from tests._fixtures.witness_shell import running_program_template
 from tests.conformance._entry import UNIX
 from tests.conformance._framing import clean
 from tests.conformance._halves import md5_of, md5sum_answer
-from tests.conformance._identity import passing_directions, root_refused_on_console, root_target
+from tests.conformance._identity import passing_directions, refused_on_console, root_target
 from tests.conformance._known_failure import NC_LINK_SIZE_ISSUE, KnownFailure
 from tests.conformance._options import described, fresh_token, proves_files
 from tests.conformance._owned_files import (
     DIR_LISTING_TEMPLATE,
+    NAME_TEST,
     OwnedFile,
     OwnedFileError,
     as_root,
@@ -101,10 +102,9 @@ from tests.conformance._transferred import (
     FTP_PUT_REFUSAL,
     NC_PUT_REFUSAL,
     Got,
-    entry_matches,
-    entry_of,
     failed,
     failed_result,
+    failed_saying,
     judge_transferred,
     refused_unchanged,
     shape_pattern,
@@ -254,9 +254,10 @@ def root_not_asked(resolved: ResolvedCell) -> "str | None":
     """Why root is not asked on *resolved*, whose login is not root; ``None`` where it is."""
     if signs_in_for_itself(resolved.cell.transfer):
         return NO_USER_ARG
-    if root_target(resolved) is None:
+    root = root_target(resolved)
+    if root is None:
         return NO_ELEVATION
-    if root_refused_on_console(resolved):
+    if refused_on_console(resolved, root):
         return CONSOLE_REFUSES_ROOT
     return None
 
@@ -394,7 +395,7 @@ class Place:
 
 
 NODE_READ = (
-    "echo @; if [ -L {path} ] || [ -e {path} ]; then "
+    "echo @; if " + NAME_TEST + "; then "
     "stat -c '%i %u %a %h' {path} && "
     'if [ -L {path} ]; then echo "L $(readlink {path})"; else echo F; fi && '
     "{checksum}; else echo ABSENT; fi"
@@ -703,10 +704,9 @@ refusal (a lost connection, a put that never ran) is no refusal."""
 def busy_refused(case: Case, refusal: "str | None") -> bool:
     """Whether *case*'s put failed with *refusal*, its backend's own refusal of a running
     program's file, in its per-file entry for its source."""
-    entry = entry_of(case.got, case.source)
-    if refusal is None or not failed(case.got) or entry is None or not failed(entry):
-        return False
-    return entry_matches(case.got, case.source, shape_pattern(refusal, case.path, case.source))
+    return refusal is not None and failed_saying(
+        case.got, case.source, shape_pattern(refusal, case.path, case.source)
+    )
 
 
 def known_size_mismatch(case: Case) -> bool:
@@ -923,10 +923,9 @@ async def ask(placer: Placer, subject: Placed, row: Today, part: "Callable[..., 
     async with placer.symlink(subject) as linked:
         with part(f"{p}/link/placed"):
             judge_link_placed(linked, result, label, f"{what} a symbolic link")
-        name = f"{p}/link/reported"
         known = row.link_report_issue is None or succeeded(linked.got)
         known = known or known_size_mismatch(linked)
-        with part(name, None if known else f"{name} (failed, but not with the known refusal)"):
+        with part(f"{p}/link/reported", known):
             judge_reported(linked.got, label, f"{what} a symbolic link")
     if subject.runs_program:
         async with placer.running(subject) as ran:
@@ -951,12 +950,6 @@ async def test_a_put_onto_a_file_that_exists_leaves_what_today_s_table_says(
     resolved = resolved_cell
     label = cell_label(resolved)
     parts = Parts(label)
-    asked: "list[str]" = []
-
-    def part(name: str, failed_as: "str | None" = None):
-        asked.append(name)
-        return parts.part(failed_as or name)
-
     rows = [(subject, today(resolved, subject)) for subject in placement_subjects(resolved)]
     missing = [subject.prefix for subject, row in rows if row is None]
     assert not missing, (
@@ -969,8 +962,8 @@ async def test_a_put_onto_a_file_that_exists_leaves_what_today_s_table_says(
         placer = Placer(host, resolved, setup, remote_scratch, transfer_work)
         for subject, row in rows:
             assert row is not None
-            await ask(placer, subject, row, part)
-    assert asked == part_names(resolved), f"{label}: asked {asked}"
+            await ask(placer, subject, row, parts.bounded)
+    assert parts.asked == part_names(resolved), f"{label}: asked {parts.asked}"
     parts.finish()
 
 

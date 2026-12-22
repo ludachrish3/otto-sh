@@ -326,7 +326,7 @@ class Device:
             if not self._parent_ok(account, path, 0o2):
                 return self._denied(src, path, "put", user)
             self.files[path] = [account, 0o644, content]
-        return Result(status=Status.Success, value={src: Result(status=Status.Success)})
+        return _transferred.done_result(src)
 
     async def get(self, src: Path, dest: Path, *, user=None, show_progress=True) -> Result:
         repeat = self._enter("get", user, src)
@@ -357,10 +357,10 @@ class Device:
                 return _transferred.failed_result(src, f"{src}: No such file")
             return self._denied(src, path, "get", user)
         if self.repeat_writes_nothing and (user, path) in self.fetched:
-            return Result(status=Status.Success, value={src: Result(status=Status.Success)})
+            return _transferred.done_result(src)
         self.fetched.add((user, path))
         local.write_text(f"{self.files[path][2]}\n")
-        return Result(status=Status.Success, value={src: Result(status=Status.Success)})
+        return _transferred.done_result(src)
 
 
 _DENIALS = {

@@ -40,6 +40,13 @@ def token_source(work: Path, name: str, token: str) -> Path:
     return local_source(work / fresh_token(), name, file_bytes(token))
 
 
+def first_byte_changed(data: bytes) -> bytes:
+    """*data* with its first byte changed and nothing else: as many bytes, so only a judge
+    that reads them tells the two apart. THE ONE CORRUPTION a control or a modelled device
+    offers as wrong bytes. *data* is not empty."""
+    return bytes([data[0] ^ 0x01]) + data[1:]
+
+
 def succeeded(got: Got) -> bool:
     """Whether *got* is a transfer that answered success: ``Success`` itself, never a
     ``Skipped`` that ``Result.is_ok`` also passes."""
@@ -97,16 +104,29 @@ def entry_said(got: Got, key: "Path | PurePath") -> str:
     return entry.msg if entry is not None else ""
 
 
-def shape_pattern(shape: str, path: PurePath, source: "PurePath | None" = None) -> str:
-    """*shape* as a regex about *path* (its ``{path}``) and *source* (its ``{source}``),
-    both escaped: THE ONE FORMATTING of a measured message shape."""
-    return shape.format(path=re.escape(str(path)), source=re.escape(str(source)) if source else "")
+def shape_pattern(
+    shape: str, path: PurePath, source: "PurePath | None" = None, **named: object
+) -> str:
+    """*shape* as a regex about *path* (its ``{path}``), *source* (its ``{source}``) and
+    whatever else it names (*named*), each escaped: THE ONE FORMATTING of a measured message
+    shape."""
+    return shape.format(
+        path=re.escape(str(path)),
+        source=re.escape(str(source)) if source else "",
+        **{key: re.escape(str(value)) for key, value in named.items()},
+    )
 
 
 def entry_matches(got: Got, key: "Path | PurePath", pattern: str) -> bool:
     """Whether *got*'s per-file entry for *key* matches *pattern*: THE ONE MATCHING of a
     file's own message against a shape."""
     return re.search(pattern, entry_said(got, key)) is not None
+
+
+def failed_saying(got: Got, key: "Path | PurePath", pattern: str) -> bool:
+    """Whether *got* answered failure, and so did its per-file entry for *key*, whose message
+    matches *pattern*: THE ONE TEST of a file refused in a measured way."""
+    return failed(got) and failed(entry_of(got, key)) and entry_matches(got, key, pattern)
 
 
 NC_PUT_REFUSAL = (
@@ -122,12 +142,28 @@ FTP_PUT_REFUSAL = r"cannot write {path}: .*\b553\b"
 same shape for a permission denial and for a running program's file (measured on the bed)."""
 
 
+def done_result(source: Path) -> Result:
+    """A transfer of *source* that answered success, as a carrier reports one: what a control
+    or a modelled device offers as a success."""
+    return Result(status=Status.Success, value={source: Result(status=Status.Success)})
+
+
 def failed_result(source: Path, msg: str) -> Result:
     """A failed transfer of *source* saying *msg*, as a carrier reports one: what a control
     offers as a failure."""
     return Result(
         status=Status.Error, msg=msg, value={source: Result(status=Status.Error, msg=msg)}
     )
+
+
+def local_bytes(path: Path) -> "bytes | None":
+    """What the local file at *path* holds, or ``None`` where no file is there."""
+    return path.read_bytes() if path.is_file() else None
+
+
+def local_files(folder: Path) -> "tuple[tuple[str, bytes | None], ...]":
+    """Each name in *folder*, sorted, with its bytes (``None``: not a file)."""
+    return tuple((name, local_bytes(folder / name)) for name in local_entries(folder))
 
 
 def local_entries(folder: Path) -> "list[str]":

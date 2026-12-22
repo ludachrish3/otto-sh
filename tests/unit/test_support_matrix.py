@@ -4118,6 +4118,8 @@ def test_every_output_arm_holds_a_case_with_a_blank_line_for_the_log_control():
 #: A transfer identity control needs a device whose put and get obey file permissions,
 #: which the fake host here does not model; its own unit file models one. A put placement
 #: control needs one with inodes, links and running programs; so does its own unit file.
+#: A named user's relative path control needs one with accounts and their homes; so does
+#: its own.
 NOT_DRIVEN_HERE = {
     "identity-login": (
         "tests/unit/test_conformance_identity_login.py",
@@ -4139,6 +4141,13 @@ NOT_DRIVEN_HERE = {
         (
             "test_the_control_passes_on_each_honest_device",
             "test_each_wrong_offer_is_refused_by_the_judge_it_names",
+        ),
+    ),
+    "transfer-path-relative-user": (
+        "tests/unit/test_conformance_path_home_user.py",
+        (
+            "test_the_control_passes_on_an_honest_device",
+            "test_each_judge_made_lax_lets_its_wrong_offers_through_the_control",
         ),
     ),
     "login-frame": (
@@ -7837,6 +7846,7 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "transfer-path-space",
         "transfer-path-duplicate",
         "transfer-path-relative",
+        "transfer-path-relative-user",
         "transfer-path-tilde",
         "transfer-path-semicolon",
         "timeout",
@@ -8305,7 +8315,7 @@ def test_a_surface_with_one_observable_still_promises_it(committed):
     """
     page = _page(committed)
     unbranched = [surface.id for surface in SURFACES if not VOICE[surface.id].branches]
-    assert len(unbranched) == 35, f"the tree's branching surfaces have changed: {unbranched}"
+    assert len(unbranched) == 36, f"the tree's branching surfaces have changed: {unbranched}"
     for surface_id in unbranched:
         cell = committed["cells"][surface_id]["gnu"]
         assert promise_of(surface_id, cell).capability == VOICE[surface_id].capability
